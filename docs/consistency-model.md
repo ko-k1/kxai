@@ -1,3 +1,10 @@
+---
+title: Consistency Model
+tags: [consistency, locking, transactions, mvcc, conflict]
+related: [scheduler.md, workflow.md, repository-model.md, semantic-indexing.md]
+glossary: [Semantic Consistency, Semantic Lock, Transaction Model, MVCC, Consistency Level, Deadlock, Conflict Detection]
+---
+
 # Consistency Model
 
 ## Core Principle
@@ -152,3 +159,59 @@ Workers can operate with **optimistic concurrency** — assuming no conflict and
 ```
 
 This allows maximum parallelism while maintaining consistency guarantees for critical resources.
+
+## Consistency Decision Rules
+
+```
+GIVEN a resource R and an agent A wanting to modify R:
+
+IF R.consistency_level == Strong THEN
+    REQUIRE semantic_lock(R, A, Exclusive)
+    IF lock_acquired THEN
+        A.execute()
+        validate(A.changes)
+        IF validation_passed THEN
+            release_lock(R)
+            commit(A.changes)
+        ELSE
+            release_lock(R)
+            rollback(A.changes)
+            A.retry() OR escalate()
+        END IF
+    ELSE
+        A.wait(lock_timeout) OR A.suspend()
+    END IF
+
+ELSE IF R.consistency_level == Eventual THEN
+    ALLOW optimistic_concurrency(A, R)
+    A.execute()
+    validate(A.changes)
+    IF validation_passed THEN
+        IF no_conflict(A.changes, R.current_state) THEN
+            commit(A.changes)
+        ELSE
+            A.rebase_on(R.current_state)
+            A.retry()
+        END IF
+    END IF
+
+ELSE IF R.consistency_level == Causal THEN
+    REQUIRE causal_context(A, R)
+    A.execute()
+    validate(A.changes)
+    commit(A.changes)  # Causal ordering preserved by event log
+END IF
+```
+
+---
+
+## Related Documents
+
+| Document | Relationship |
+|----------|-------------|
+| [Scheduler](scheduler.md) | Uses consistency for parallelism detection |
+| [Workflow](workflow.md) | Transaction lifecycle in end-to-end flow |
+| [Repository Model](repository-model.md) | Snapshot isolation support |
+| [Semantic Indexing](semantic-indexing.md) | Source of semantic lock boundaries |
+| [Glossary](glossary.md) | Consistency-related terminology |
+| [ADR-0003](adr/0003-semantic-locking.md) | Decision record for semantic locking |

@@ -1,3 +1,10 @@
+---
+title: Task System
+tags: [tasks, lifecycle, state-machine, dependencies, validation]
+related: [scheduler.md, workflow.md, consistency-model.md, failure-mode.md]
+glossary: [Task, TaskKind, TaskState, DAG, TaskBudget, TaskBudget, Validation Pipeline]
+---
+
 # Task System
 
 ## Core Model
@@ -45,47 +52,81 @@ enum TaskKind {
 ## Task State Machine
 
 ```
-         ┌──────────┐
-         │  Pending │ ◄── Created with unmet dependencies
-         └────┬─────┘
-              │ All dependencies resolved
-              ▼
-         ┌──────────┐
-         │  Queued   │ ◄── Waiting for available worker
-         └────┬─────┘
-              │ Worker assigned
-              ▼
-         ┌──────────┐
-         │  Running  │ ◄── Worker is executing
-         └────┬─────┘
-              │
-     ┌────────┼────────┐
-     ▼        ▼        ▼
- ┌──────┐ ┌──────┐ ┌──────┐
- │Passed│ │Failed│ │Retry │
- └──┬───┘ └──┬───┘ └──────┘
-    │        │        │
-    ▼        │        ▼
- ┌──────┐    │    ┌──────────┐
- │Merged│    │    │  Running  │
- └──────┘    │    └──────────┘
-             │
-             ▼
-         ┌──────────┐
-         │ Cancelled│
-         └──────────┘
+              ┌──────────┐
+              │  Pending │ ◄── Created with unmet dependencies
+              └────┬─────┘
+                   │ All dependencies resolved
+                   ▼
+              ┌──────────┐
+              │  Queued   │ ◄── Waiting for available worker
+              └────┬─────┘
+                   │ Worker assigned
+                   ▼
+              ┌──────────┐
+              │  Running  │ ◄── Worker is executing
+              └────┬─────┘
+                   │
+          ┌────────┼────────┬──────────┐
+          ▼        ▼        ▼          ▼
+      ┌──────┐ ┌──────┐ ┌────────┐ ┌───────┐
+      │Passed│ │Failed│ │ Retry  │ │Suspended│
+      └──┬───┘ └──┬───┘ └───┬────┘ └───┬───┘
+         │        │         │          │
+         ▼        │         ▼          │
+      ┌──────┐    │    ┌──────────┐    │
+      │Merged│    │    │  Running  │    │
+      └──────┘    │    └──────────┘    │
+                  │                    │ (resume)
+                  ▼                    │
+              ┌──────────┐             │
+              │ RetryExh │◄──── retries│ exhausted
+              └────┬─────┘             │
+                   │                   │
+                   ▼                   ▼
+              ┌──────────┐     ┌──────────┐
+              │ Cancelled│     │ Suspended│
+              └──────────┘     └──────────┘
 ```
 
 ```rust
 enum TaskState {
-    Pending,     // Dependencies not yet met
-    Queued,      // Ready but no worker available
-    Running,     // Worker is actively processing
-    Passed,      // Validation passed, ready for merge
-    Failed,      // Irrecoverable failure
-    Cancelled,   // Explicitly cancelled
-    Merged,      // Change committed to main
+    Pending,        // Dependencies not yet met
+    Queued,         // Ready but no worker available
+    Running,        // Worker is actively processing
+    Passed,         // Validation passed, ready for merge
+    Failed,         // Irrecoverable failure
+    RetryExhausted, // All retry attempts consumed
+    Suspended,      // Paused (resource contention, human review, dependency wait)
+    Cancelled,      // Explicitly cancelled
+    Merged,         // Change committed to main
 }
+```
+
+### Retry State Machine Details
+
+The retry mechanism guards against transient failures:
+
+```
+Running → ValidationFailed
+   → if retries_remaining > 0:
+       → state = Retry
+       → retries_remaining -= 1
+       → strategy: escalate model or adjust context
+       → on next available slot → Running
+   → else:
+       → state = RetryExhausted
+       → escalate to human
+       → cancel dependents
+
+Retry → Running (retry attempt)
+   → Passed → Merged
+   → Failed again → check retries_remaining again
+
+Retry strategies:
+  - Escalate model tier (fast → balanced → powerful)
+  - Adjust context (expand scope, add error messages)
+  - Different agent type (if available)
+  - Optimistic: same config (for transient errors)
 ```
 
 ## Dependency Graph
@@ -182,3 +223,40 @@ After a worker completes a task, the system runs these checks **before** any mer
 4. **Security policy** — Capability and vulnerability scan
 5. **Integration test** — Existing tests must pass
 6. **Semantic consistency** — No broken interfaces or traits
+
+---
+
+## Related Documents
+
+| Document | Relationship |
+|----------|-------------|
+| [Scheduler](scheduler.md) | Consumes tasks, manages queue and dispatch |
+| [Workflow](workflow.md) | End-to-end orchestration using task lifecycle |
+| [Consistency Model](consistency-model.md) | Transaction semantics for task execution |
+| [Failure Mode](failure-mode.md) | Task-level failure modes and recovery |
+| [Glossary](glossary.md) | Task-related terminology |
+
+## Task State Transition Rules
+
+```
+ALLOWED transitions:
+  Pending    → Queued    (all dependencies resolved)
+  Queued     → Running   (worker assigned)
+  Running    → Passed    (validation succeeds)
+  Running    → Failed    (irrecoverable error)
+  Running    → Retry     (transient failure, retries remain)
+  Running    → Suspended (resource contention, human review)
+  Suspended  → Running   (resume trigger satisfied)
+  Retry      → Running   (retry attempt dispatched)
+  Passed     → Merged    (change committed)
+  Retry      → RetryExhausted (all retries consumed)
+  Failed     → Cancelled (explicit or dependency cascade)
+  RetryExhausted → Cancelled
+
+FORBIDDEN transitions:
+  Pending    → Running   (dependencies not checked)
+  Queued     → Passed    (no execution occurred)
+  Failed     → Running   (must go through Retry with escalation)
+  Merged     → any       (final state)
+  Cancelled  → any       (final state)
+```

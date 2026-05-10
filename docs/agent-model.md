@@ -1,3 +1,10 @@
+---
+title: Agent Model
+tags: [agents, lifecycle, actors, capabilities]
+related: [architecture.md, event-system.md, security-model.md, workflow.md]
+glossary: [Agent, Actor, Mailbox, Capability, Root Coordinator, Domain Lead, Worker, Lifecycle, Suspension]
+---
+
 # Agent Model
 
 ## Core Definition
@@ -72,31 +79,77 @@ Root Coordinator
 ## Agent Lifecycle
 
 ```
-1. Spawn Trigger
-   ─ Event matches agent's subscription
-   ─ Coordinator decides to spawn
+                    ┌─────────────┐
+                    │   Spawned   │ Event match or coordinator decision
+                    └──────┬──────┘
+                           │
+                    ┌──────▼──────┐
+                    │  Assembling │ Context assembly + repository snapshot
+                    └──────┬──────┘
+                           │
+                    ┌──────▼──────┐
+              ┌─────│  Executing  │ Agent processes task (LLM invoked if needed)
+              │     └──────┬──────┘
+              │            │
+              │     ┌──────▼──────┐
+              │     │ Suspended   │ Paused: resource contention, human review,
+              │     └──────┬──────┘ dependency wait, or budget hold
+              │            │ (resume)
+              │            │
+              │            ▼
+              │     ┌──────────────┐
+              │     │  Validating  │ AST → TypeCheck → Lint → Security → Tests
+              │     └──────┬───────┘
+              │            │
+              │     ┌──────┴────────┐
+              │     │               │
+              │     ▼               ▼
+              │  ┌────────┐  ┌───────────┐
+              │  │ Passing │  │  Failing  │
+              │  └───┬────┘  └─────┬─────┘
+              │      │             │
+              │      ▼             ▼
+              │  ┌────────┐ ┌──────────────┐
+              │  │ Merged │ │ Retry (if <  │──→ back to Executing
+              │  └────────┘ │ max retries) │
+              │            └──────┬───────┘
+              │                   │ (exhausted)
+              │                   ▼
+              │            ┌──────────────┐
+              │            │RetryExhausted│
+              │            └──────┬───────┘
+              │                   │
+              └── all paths ──────┤
+                                  ▼
+                            ┌──────────┐
+                            │ Destroyed│ Resources freed, event logged
+                            └──────────┘
+```
 
-2. Context Assembly
-   ─ Relevant memory layers assembled
-   ─ Repository snapshot created
-   ─ Task context injected
+### Suspension
 
-3. Execution
-   ─ Agent receives context
-   ─ LLM invoked (if needed)
-   ─ Actions produced
+Agents can be suspended (not killed). Suspension preserves the agent's state and snapshot but pauses execution.
 
-4. Validation
-   ─ AST check
-   ─ Typecheck
-   ─ Lint
-   ─ Security policy
-   ─ Tests
+```
+Suspension triggers:
+  - Resource contention (another agent needs a locked resource)
+  - Human review requested (task requires approval)
+  - Dependency blocked (upstream task not yet complete)
+  - Budget hold (token budget for this period exhausted)
+  - Coordinator preemption (higher priority task needs the worker slot)
 
-5. Completion
-   ─ On success: commit proposal → merge
-   ─ On failure: retry or escalate
-   ─ Agent destroyed
+Resume triggers:
+  - Resource released (lock acquired after wait)
+  - Human approves (review completed)
+  - Dependency resolved (upstream task completed)
+  - Budget refreshed (new token allocation period)
+
+Suspension rules:
+  - Suspended agents retain their snapshot (no freshness guarantee)
+  - Suspended agents' locks are released (must re-acquire on resume)
+  - Suspension time counts toward task deadline
+  - Max suspension duration: configurable (default: 5 minutes)
+  - After max suspension: task is cancelled, agent destroyed
 ```
 
 ## Spawn Conditions
@@ -181,3 +234,44 @@ enum Message {
 | Worker | Single task execution | Ephemeral |
 | Reviewer | Code review | Ephemeral |
 | Planner | Task decomposition | Ephemeral |
+
+---
+
+## Decision Rules
+
+```
+IF event matches agent_type.subscription THEN
+    IF spawn_conditions_met(complexity, impact, dependencies) THEN
+        agent = spawn(agent_type, task)
+        agent.assign_capabilities(task.scope)
+        agent.assemble_context(memory_hierarchy)
+        agent.execute()
+    ELSE
+        task.queue_for_later()
+    END IF
+END IF
+
+IF agent fails validation AND agent.retries_remaining > 0 THEN
+    agent.state = Retry
+    agent.escalate_model_tier()
+    agent.retries_remaining -= 1
+    agent.reassemble_context_with_errors()
+    agent.execute()
+ELSE IF agent fails validation THEN
+    agent.state = RetryExhausted
+    escalate_to_human(agent.task, agent.error_history)
+END IF
+```
+
+---
+
+## Related Documents
+
+| Document | Relationship |
+|----------|-------------|
+| [Architecture](architecture.md) | The hierarchy and event bus agents operate on |
+| [Event System](event-system.md) | Message types and event bus for agent communication |
+| [Security Model](security-model.md) | Capability enforcement and sandbox isolation |
+| [Workflow](workflow.md) | How agents participate in the end-to-end flow |
+| [Glossary](glossary.md) | Agent-related terminology |
+| [ADR-0002](adr/0002-actor-model.md) | Decision record for actor model |

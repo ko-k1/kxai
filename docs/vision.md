@@ -1,6 +1,15 @@
+---
+title: Vision
+tags: [philosophy, core, design-principle]
+related: [architecture.md, workflow.md, roadmap.md]
+glossary: [AI as cognition, system-first, deterministic core, exception-handler pattern]
+---
+
 # Vision
 
-## AI is cognition, not infrastructure.
+## Core Principle
+
+**AI is cognition, not infrastructure.**
 
 kxai is built on a single design principle: **AI should never be the system itself — it should be the reasoning engine that the system invokes when deterministic logic is insufficient.**
 
@@ -60,3 +69,16 @@ This means the system runs autonomously the vast majority of the time. AI is cal
 - Unrestricted agent permissions
 - Real-time synchronous AI invocation (AI should never block the pipeline)
 - Replacing existing developer tools (kxai orchestrates them)
+
+---
+
+## Related Documents
+
+| Document | Relationship |
+|----------|-------------|
+| [Architecture](architecture.md) | Implements this vision as a concrete system structure |
+| [Workflow](workflow.md) | Realizes the "AI as exception handler" pattern |
+| [Roadmap](roadmap.md) | Phased plan to build toward this vision |
+| [Glossary](glossary.md) | Terminology used throughout this document |
+| [ADR-0001](adr/0001-event-driven-runtime.md) | Architecture decision: event-driven over RPC |
+| [ADR-0002](adr/0002-actor-model.md) | Architecture decision: actor model for agents |

@@ -55,6 +55,28 @@ The system is designed around a core principle: **deterministic parts belong to 
 | [Workflow](docs/workflow.md) | End-to-end execution flow |
 | [Repository Model](docs/repository-model.md) | Source control abstraction |
 | [Roadmap](docs/roadmap.md) | Implementation phases and milestones |
+| [Configuration](docs/configuration.md) | Config file, env vars, CLI flags, validation |
+| [Error Handling](docs/error-handling.md) | Error type hierarchy, propagation, recovery strategies |
+| [Glossary](docs/glossary.md) | Complete terminology reference |
+| [Model Router](docs/model-router.md) | Cost-aware model selection and escalation |
+| [Scheduler](docs/scheduler.md) | Task graph processing, resource allocation |
+| [Security Model](docs/security-model.md) | Capability security, isolation, prompt injection prevention |
+| [Failure Mode](docs/failure-mode.md) | Failure catalog, detection, recovery |
+| [Observability](docs/observability.md) | Tracing, metrics, reasoning log |
+| [Semantic Indexing](docs/semantic-indexing.md) | Code understanding (tree-sitter, symbol graph) |
+| [Knowledge Compression](docs/knowledge-compression.md) | Context reduction for AI invocations |
+| [Testing Strategy](docs/testing-strategy.md) | Mock-first, multi-level testing |
+| [Interaction Model](docs/interaction-model.md) | CLI, Discord bot, web dashboard, API |
+| [Project Structure](docs/project-structure.md) | Crate layout and dependency rules |
+| [Future Directions](docs/future-directions.md) | Self-improving scheduler, negotiation protocol, CRDT, recursive agents |
+
+### Architecture Decision Records (ADR)
+
+| Document | Description |
+|----------|-------------|
+| [ADR-0001](docs/adr/0001-event-driven-runtime.md) | Event-driven architecture |
+| [ADR-0002](docs/adr/0002-actor-model.md) | Actor model for agents |
+| [ADR-0003](docs/adr/0003-semantic-locking.md) | Semantic locking over file-level locking |
 
 ## Getting Started
 

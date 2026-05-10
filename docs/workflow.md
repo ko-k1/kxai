@@ -1,3 +1,10 @@
+---
+title: Workflow
+tags: [execution, pipeline, validation, merge, human-checkpoint]
+related: [vision.md, architecture.md, agent-model.md, task-system.md, testing-strategy.md]
+glossary: [Validation Pipeline, Commit Proposal, Human Checkpoint, AI Invocation as Exception Handling, Observability]
+---
+
 # Workflow
 
 ## End-to-End Execution Flow
@@ -236,3 +243,55 @@ This enables:
 - Performance bottleneck detection
 - Token and cost auditing
 - Replay for debugging
+
+## Workflow Decision Rules
+
+```
+ON TaskCreated(task):
+    IF task.dependencies.any_unresolved() THEN
+        task.state = Pending
+        WAIT_FOR task.dependencies
+    ELSE
+        task.state = Queued
+        scheduler.enqueue(task)
+    END IF
+
+ON WorkerSpawned(worker, task):
+    worker.snapshot = repository.snapshot(task.scope)
+    worker.context = context_assembler.assemble(task)
+    worker.execute()
+
+ON WorkerCompleted(worker, result):
+    validation_results = validation_pipeline.run_all(result.changes)
+    IF validation_results.all_passed() THEN
+        proposal = CommitProposal {
+            task: worker.task,
+            changes: result.changes,
+            validation: validation_results,
+        }
+        proposal_id = repository.propose_change(proposal)
+        IF repository.conflict_check(proposal_id).none() THEN
+            repository.commit(proposal_id)
+            event_bus.publish(CommitAccepted(proposal_id))
+        ELSE
+            repository.reject(proposal_id)
+            event_bus.publish(CommitRejected(proposal_id, conflict_report))
+        END IF
+    ELSE
+        event_bus.publish(ValidationFailed(worker.task.id, validation_results))
+        handle_task_failure(worker.task, validation_results)
+    END IF
+```
+
+---
+
+## Related Documents
+
+| Document | Relationship |
+|----------|-------------|
+| [Vision](vision.md) | The "AI as exception handler" philosophy this implements |
+| [Architecture](architecture.md) | The runtime structure that executes this workflow |
+| [Agent Model](agent-model.md) | Agent lifecycle within the workflow |
+| [Task System](task-system.md) | Task state machine driven by this workflow |
+| [Testing Strategy](testing-strategy.md) | How to test this workflow end-to-end |
+| [Glossary](glossary.md) | Workflow-related terminology |

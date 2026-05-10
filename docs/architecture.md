@@ -1,3 +1,10 @@
+---
+title: Architecture
+tags: [core, system-structure, layers, hierarchy]
+related: [vision.md, agent-model.md, event-system.md, project-structure.md]
+glossary: [Root Coordinator, Domain Lead, Worker, Event Bus, Context Architecture, layer]
+---
+
 # Architecture
 
 ## High-Level Structure
@@ -94,6 +101,16 @@ Agents are plugin-like modules that run on the core runtime.
 
 5. **Shared nothing between workers** — Workers operate on isolated snapshots. All state is passed explicitly through messages or the event bus.
 
+## Decision Summary
+
+| Decision | Choice | Rationale |
+|----------|--------|-----------|
+| Communication model | Event-driven publish/subscribe | Loose coupling, natural parallelism |
+| Computation model | Actor model with isolated state | Maps to Rust ownership, prevents shared-state bugs |
+| Hierarchy depth | 3 layers (Root → Lead → Worker) | Balances context isolation with coordination overhead |
+| Process model | Single-process first, distributed later | Simpler debugging, easier to make correct |
+| AI integration | Last, behind a Brain trait | Deterministic core testable without LLM dependency |
+
 ## Context Architecture
 
 ```
@@ -113,4 +130,17 @@ Task Snapshot            │
 Ephemeral Context        │
   current reasoning      │  Discarded after task
                          ┘
-```
+
+---
+
+## Related Documents
+
+| Document | Relationship |
+|----------|-------------|
+| [Vision](vision.md) | The philosophy this architecture realizes |
+| [Agent Model](agent-model.md) | How agents use this architecture's event bus and hierarchy |
+| [Event System](event-system.md) | The event bus implementation |
+| [Project Structure](project-structure.md) | How this architecture maps to Rust crates |
+| [Glossary](glossary.md) | Terminology used in this document |
+| [ADR-0001](adr/0001-event-driven-runtime.md) | Decision record for event-driven architecture |
+| [ADR-0002](adr/0002-actor-model.md) | Decision record for actor model |

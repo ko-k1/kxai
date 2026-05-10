@@ -1,39 +1,146 @@
+---
+title: Event System
+tags: [events, communication, bus, sourcing, errors]
+related: [architecture.md, agent-model.md, scheduler.md, observability.md, error-handling.md]
+glossary: [Event, Event Bus, Event Sourcing, Append-Only Log, Subscription, Reasoning Log, SystemError]
+---
+
 # Event System
 
 ## Design Principle
 
 kxai is **event-driven by default**. Agents react to events rather than being called directly. This enables loose coupling, natural parallelism, and full observability.
 
-## Core Event Types
+## Error Type Definition
+
+Events carry typed errors. The full error hierarchy:
+
+```rust
+/// Top-level system error type
+enum SystemError {
+    // Task execution errors
+    Task(TaskError),
+
+    // Agent lifecycle errors
+    Agent(AgentError),
+
+    // Repository / source control errors
+    Repository(RepoError),
+
+    // Build and validation errors
+    Build(BuildError),
+
+    // LLM invocation errors
+    LLM(LLMError),
+
+    // Consistency / locking errors
+    Consistency(ConsistencyError),
+
+    // Capability violations
+    Capability(CapabilityViolation),
+
+    // Resource exhaustion
+    Resource(ResourceError),
+
+    // Timeout (catches all timed-out operations)
+    Timeout { operation: &'static str, duration: Duration },
+
+    // Internal system error (bugs, invariants)
+    Internal(String),
+}
+
+enum TaskError {
+    DependencyFailed { task_id: TaskId, reason: String },
+    BudgetExceeded { kind: BudgetKind, limit: u64, actual: u64 },
+    InvalidState { expected: TaskState, actual: TaskState },
+    RetryExhausted { attempts: u8, last_error: Box<SystemError> },
+    Timeout(Duration),
+}
+
+enum AgentError {
+    SpawnFailed(String),
+    MailboxFull { agent_id: AgentId, dropped_messages: u64 },
+    CapabilityViolation(CapabilityViolation),
+    UnexpectedTermination { agent_id: AgentId, exit_code: i32 },
+    MailboxTimeout { agent_id: AgentId, waited: Duration },
+}
+
+enum RepoError {
+    SnapshotStale { snapshot_id: SnapshotId, current_head: CommitId },
+    FileNotFound(PathBuf),
+    WriteDenied { path: PathBuf, agent: AgentId, capability: Capability },
+    MergeConflict { path: PathBuf, details: String },
+    RollbackFailed { snapshot: SnapshotId, reason: String },
+    SemanticConflict { affected_traits: Vec<TraitId>, impacted_agents: Vec<AgentId> },
+}
+
+enum BuildError {
+    Compilation { target: String, errors: Vec<CompileError> },
+    TestFailure { test: String, output: String },
+    LintViolation { file: PathBuf, violations: Vec<LintViolation> },
+    SecurityPolicy { file: PathBuf, policy: String },
+}
+
+enum LLMError {
+    Timeout { model: String, duration: Duration },
+    TokenLimit { requested: u64, max: u64 },
+    ProviderError { provider: String, status_code: u16, message: String },
+    InvalidResponse { reason: String, raw_output: String },
+    ContextOverflow { tokens: u64, limit: u64 },
+    RateLimited { retry_after: Duration },
+}
+
+enum ConsistencyError {
+    DeadlockDetected { agents: Vec<AgentId>, resources: Vec<ResourceId> },
+    LockConflict { resource: ResourceId, held_by: AgentId, requested_by: AgentId },
+    LockTimeout { resource: ResourceId, holder: AgentId, duration: Duration },
+    SnapshotStale { expected: SnapshotId, actual: SnapshotId },
+}
+
+enum CapabilityViolation {
+    InsufficientPermissions { agent: AgentId, required: Capability, actual: Vec<Capability> },
+    ResourceOutOfScope { agent: AgentId, path: PathBuf, task_scope: Vec<PathBuf> },
+    ActionDenied { agent: AgentId, action: Action, resource: String },
+}
+
+enum ResourceError {
+    TokenBudgetExceeded { budget: u64, consumed: u64 },
+    ConcurrencyLimitReached { limit: u64, domain: String },
+    DiskQuotaExceeded { path: PathBuf, quota: u64 },
+    MemoryQuotaExceeded { agent: AgentId, quota: u64 },
+}
+```
+
+## Core Event Types (with Error types resolved)
 
 ```rust
 enum Event {
     // Task lifecycle
     TaskCreated(TaskId),
     TaskStarted(TaskId),
-    TaskCompleted(TaskId, Result),
-    TaskFailed(TaskId, Error),
+    TaskCompleted(TaskId, Result<(), SystemError>),
+    TaskFailed(TaskId, SystemError),
     TaskBlocked(TaskId, Vec<TaskId>),
 
     // Agent lifecycle
     AgentSpawned(AgentId),
     AgentReady(AgentId),
     AgentCompleted(AgentId),
-    AgentFailed(AgentId, Error),
+    AgentFailed(AgentId, AgentError),
 
     // Repository events
     SnapshotCreated(RepoSnapshot),
     ChangeProposed(ChangeProposal),
     CommitAccepted{ id: CommitId, agent: AgentId },
-    CommitRejected{ id: CommitId, reason: String },
+    CommitRejected{ id: CommitId, error: RepoError },
     RollbackInitiated(RepoSnapshot),
 
     // Build and validation
     BuildStarted(String),
-    BuildFailed(String, Vec<Error>),
+    BuildFailed(String, BuildError),
     BuildPassed(String),
     TestPassed(String),
-    TestFailed(String, Vec<Error>),
+    TestFailed(String, BuildError),
 
     // Semantic events
     SchemaChanged(TraitId),
@@ -44,6 +151,7 @@ enum Event {
     LockAcquired(ResourceId, AgentId),
     LockReleased(ResourceId),
     ConflictDetected(Conflict),
+    ResourceWarning(ResourceError),
     Tick,  // Heartbeat
 }
 ```
@@ -152,3 +260,17 @@ NATS JetStream or Redis Streams
 - At-least-once delivery
 - Stream replay
 ```
+
+---
+
+## Related Documents
+
+| Document | Relationship |
+|----------|-------------|
+| [Architecture](architecture.md) | How the event bus fits in the system |
+| [Agent Model](agent-model.md) | How agents consume and produce events |
+| [Scheduler](scheduler.md) | Event-driven scheduler loop consumes system events |
+| [Observability](observability.md) | Event sourcing as foundation for tracing |
+| [Error Handling](error-handling.md) | Error types that appear in events |
+| [Glossary](glossary.md) | Event-related terminology |
+| [ADR-0001](adr/0001-event-driven-runtime.md) | Decision record for event-driven architecture |
