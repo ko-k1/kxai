@@ -1,0 +1,7 @@
+[package]
+name = "kxai-semantic"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+kxai-shared = { path = "../shared" }

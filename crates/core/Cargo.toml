@@ -1,0 +1,15 @@
+[package]
+name = "kxai-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+kxai-shared = { path = "../shared" }
+tokio.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+uuid.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+futures.workspace = true
+tracing.workspace = true

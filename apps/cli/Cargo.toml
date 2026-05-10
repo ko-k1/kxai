@@ -1,0 +1,11 @@
+[package]
+name = "kxai-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+kxai-shared = { path = "../../crates/shared" }
+kxai-core = { path = "../../crates/core" }
+tokio.workspace = true
+anyhow.workspace = true
+clap = { version = "4", features = ["derive"] }

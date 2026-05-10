@@ -1,0 +1,110 @@
+use std::collections::HashMap;
+
+use chrono::Utc;
+use kxai_shared::error::SystemError;
+use kxai_shared::event::{Event, EventRecord};
+use kxai_shared::id::{AgentId, EventId};
+use tokio::sync::broadcast;
+
+const CHANNEL_CAPACITY: usize = 256;
+
+pub struct EventBus {
+    tx: broadcast::Sender<Event>,
+    log: tokio::sync::Mutex<Vec<EventRecord>>,
+    subscriptions: tokio::sync::RwLock<HashMap<AgentId, Vec<EventPattern>>>,
+}
+
+#[derive(Debug, Clone)]
+pub enum EventPattern {
+    All,
+    Exact(Event),
+    TaskRelated(kxai_shared::id::TaskId),
+    AgentRelated(kxai_shared::id::AgentId),
+    FailureEvents,
+}
+
+impl EventBus {
+    pub fn new() -> Self {
+        let (tx, _) = broadcast::channel(CHANNEL_CAPACITY);
+        Self {
+            tx,
+            log: tokio::sync::Mutex::new(Vec::new()),
+            subscriptions: tokio::sync::RwLock::new(HashMap::new()),
+        }
+    }
+
+    pub fn subscribe(&self, _agent_id: AgentId) -> broadcast::Receiver<Event> {
+        self.tx.subscribe()
+    }
+
+    pub fn add_subscription(&self, agent_id: AgentId, pattern: EventPattern) {
+        let mut subs = self.subscriptions.blocking_write();
+        subs.entry(agent_id).or_default().push(pattern);
+    }
+
+    pub async fn publish(
+        &self,
+        event: Event,
+        agent_id: Option<AgentId>,
+        reasoning: Option<String>,
+        parent_id: Option<EventId>,
+    ) -> Result<(), SystemError> {
+        let record = EventRecord {
+            id: EventId::new(),
+            timestamp: Utc::now(),
+            agent_id,
+            event: event.clone(),
+            reasoning,
+            parent_id,
+        };
+
+        {
+            let mut log = self.log.lock().await;
+            log.push(record);
+        }
+
+        self.tx
+            .send(event)
+            .map_err(|_| SystemError::Internal("event bus send failed".into()))?;
+
+        Ok(())
+    }
+
+    pub async fn replay(&self, from_index: usize) -> Vec<EventRecord> {
+        let log = self.log.lock().await;
+        if from_index >= log.len() {
+            return vec![];
+        }
+        log[from_index..].to_vec()
+    }
+
+    pub async fn event_count(&self) -> usize {
+        let log = self.log.lock().await;
+        log.len()
+    }
+
+    pub fn is_subscribed(&self, agent_id: AgentId, event: &Event) -> bool {
+        let subs = self.subscriptions.blocking_read();
+        let patterns = match subs.get(&agent_id) {
+            Some(p) => p,
+            None => return false,
+        };
+        patterns.iter().any(|p| match p {
+            EventPattern::All => true,
+            EventPattern::Exact(e) => std::mem::discriminant(e) == std::mem::discriminant(event),
+            EventPattern::TaskRelated(_) => {
+                matches!(event, Event::TaskCreated(_) | Event::TaskStarted(_) | Event::TaskCompleted(_, _) | Event::TaskFailed(_, _) | Event::TaskBlocked(_, _))
+            }
+            EventPattern::AgentRelated(id) => {
+                match event {
+                    Event::AgentSpawned(a) | Event::AgentReady(a) | Event::AgentCompleted(a) => *a == *id,
+                    Event::AgentFailed(a, _) => *a == *id,
+                    _ => false,
+                }
+            }
+            EventPattern::FailureEvents => {
+                matches!(event, Event::TaskFailed(_, _) | Event::AgentFailed(_, _) | Event::BuildFailed(_, _) | Event::CommitRejected { .. })
+            }
+        })
+    }
+}

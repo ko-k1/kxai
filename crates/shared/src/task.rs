@@ -1,0 +1,110 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::id::TaskId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TaskKind {
+    Implement,
+    Refactor,
+    Fix,
+    Review,
+    Test,
+    Benchmark,
+    Plan,
+    Investigate,
+    Optimize,
+    Document,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TaskState {
+    Pending,
+    Queued,
+    Running,
+    Passed,
+    Failed,
+    Retry,
+    RetryExhausted,
+    Suspended,
+    Cancelled,
+    Merged,
+}
+
+impl TaskState {
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, TaskState::Merged | TaskState::Cancelled | TaskState::RetryExhausted)
+    }
+
+    pub fn can_transition_to(&self, next: TaskState) -> bool {
+        match (self, next) {
+            (TaskState::Pending, TaskState::Queued) => true,
+            (TaskState::Queued, TaskState::Running) => true,
+            (TaskState::Running, TaskState::Passed) => true,
+            (TaskState::Running, TaskState::Failed) => true,
+            (TaskState::Running, TaskState::Retry) => true,
+            (TaskState::Running, TaskState::Suspended) => true,
+            (TaskState::Suspended, TaskState::Running) => true,
+            (TaskState::Retry, TaskState::Running) => true,
+            (TaskState::Passed, TaskState::Merged) => true,
+            (TaskState::Retry, TaskState::RetryExhausted) => true,
+            (TaskState::Failed, TaskState::Cancelled) => true,
+            (TaskState::RetryExhausted, TaskState::Cancelled) => true,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskBudget {
+    pub max_tokens: u64,
+    pub max_duration_secs: u64,
+    pub max_retries: u8,
+    pub complexity_limit: u8,
+}
+
+impl Default for TaskBudget {
+    fn default() -> Self {
+        Self {
+            max_tokens: 4000,
+            max_duration_secs: 120,
+            max_retries: 3,
+            complexity_limit: 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContextRef {
+    pub kind: ContextKind,
+    pub id: String,
+    pub scope: Scope,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum ContextKind {
+    File,
+    Symbol,
+    Module,
+    Schema,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Scope {
+    ReadOnly,
+    ReadWrite,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Task {
+    pub id: TaskId,
+    pub kind: TaskKind,
+    pub state: TaskState,
+    pub priority: u8,
+    pub dependencies: Vec<TaskId>,
+    pub owner: Option<crate::id::AgentId>,
+    pub context_refs: Vec<ContextRef>,
+    pub budget: TaskBudget,
+    pub created_at: DateTime<Utc>,
+    pub deadline: Option<DateTime<Utc>>,
+}
