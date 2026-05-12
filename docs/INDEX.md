@@ -198,6 +198,25 @@ contains_decisions: false
 
 ## Cross-Cutting Documents
 
+### coding-restriction.md
+```yaml
+title: Coding Restrictions
+task_type: reference
+priority: required
+reading_order: 6
+concepts:
+  - Allowed vs Denied operations matrix by agent type
+  - General coding restrictions (file size, code quality, semantic integrity)
+  - Agent-scope enforcement rules
+  - Validation gate requirements (6-stage pipeline)
+  - Budget constraints (tokens, time, retries)
+  - Forbidden patterns (code execution, system access, state mutation, bypass)
+  - Human escalation triggers
+depends_on: [security-model.md, agent-model.md]
+referenced_by: [project-manager.md]
+contains_decisions: false
+```
+
 ### configuration.md
 ```yaml
 title: Configuration
@@ -250,6 +269,26 @@ concepts:
   - Observability of routing decisions
 depends_on: [task-system.md, workflow.md]
 referenced_by: [scheduler.md, failure-mode.md]
+contains_decisions: false
+```
+
+### project-manager.md
+```yaml
+title: Project Manager
+task_type: howto
+priority: required
+reading_order: 5
+concepts:
+  - Task decomposition into TaskKind units
+  - Dependency planning (implicit, explicit, DAG construction)
+  - Workflow state transitions and state management rules
+  - Handoff protocol between agents (contract, rules, example)
+  - Progress tracking per step and human-facing reporting
+  - Quality gates (6-stage pipeline + additional rules)
+  - Human escalation criteria (12 conditions with protocol)
+  - Decision record (ADR) guidelines
+depends_on: [workflow.md, task-system.md]
+referenced_by: []
 contains_decisions: false
 ```
 
@@ -523,8 +562,12 @@ glossary.md
   → roadmap.md
   → architecture.md
   → agent-model.md
-  → event-system.md
+  → security-model.md
+  → coding-restriction.md
+  → workflow.md
   → task-system.md
+  → project-manager.md
+  → event-system.md
 ```
 
 ### System Design (Architect)
@@ -546,6 +589,10 @@ architecture.md
   → event-system.md
   → agent-model.md
   → repository-model.md
+  → security-model.md
+  → coding-restriction.md
+  → workflow.md
+  → project-manager.md
   → configuration.md
   → error-handling.md
   → testing-strategy.md
