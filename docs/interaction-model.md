@@ -1,3 +1,12 @@
+---
+title: Interaction Model
+tags: [cli, discord, slack, api, ui, interface]
+related: [workflow.md, configuration.md]
+glossary: [CLI, API, Discord Bot, Slack Bot, Web Dashboard, Event-Driven Control]
+priority: required
+reading_order: 8
+---
+
 # Interaction Model
 
 ## Design Principle
@@ -100,7 +109,7 @@ task_abc123: Add OAuth support
 
 ## Discord / Slack Bot
 
-Chat interface for quick operations. Designed for non-blocking, async control.
+Planned future chat interface for quick operations. Designed for non-blocking, async control once the integration is implemented.
 
 ### Command Pattern
 

@@ -1,3 +1,12 @@
+---
+title: Observability
+tags: [observability, tracing, metrics, logging, monitoring]
+related: [event-system.md, workflow.md, model-router.md, scheduler.md]
+glossary: [Observability, Tracing, Metrics, Reasoning Log, Structured Logging, Span Tree]
+priority: required
+reading_order: 6
+---
+
 # Observability
 
 ## Design Principle

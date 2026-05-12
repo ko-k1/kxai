@@ -1,3 +1,12 @@
+---
+title: Semantic Indexing
+tags: [semantic, parsing, ast, symbol, graph, tree-sitter]
+related: [architecture.md, knowledge-compression.md, memory-model.md, consistency-model.md]
+glossary: [Semantic Index, tree-sitter, Symbol Table, Code Graph, Impact Analysis, Symbol Resolution]
+priority: required
+reading_order: 5
+---
+
 # Semantic Indexing
 
 ## Design Principle

@@ -345,6 +345,22 @@ referenced_by: [workflow.md, model-router.md]
 contains_decisions: false
 ```
 
+### interaction-model.md
+```yaml
+title: Interaction Model
+task_type: reference
+priority: required
+reading_order: 6
+concepts:
+  - CLI commands (task, agent, system control, observability, configuration)
+  - Web dashboard
+  - REST API
+  - Event-driven control for advanced users
+depends_on: [workflow.md, configuration.md]
+referenced_by: []
+contains_decisions: false
+```
+
 ### failure-mode.md
 ```yaml
 title: Failure Mode Catalog

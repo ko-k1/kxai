@@ -1,3 +1,12 @@
+---
+title: Project Structure
+tags: [project, structure, crates, layout, organization]
+related: [architecture.md, configuration.md]
+glossary: [Project Structure, Crate Layout, Dependency Direction, Feature Flag, Role vs Runtime]
+priority: required
+reading_order: 0
+---
+
 # Project Structure
 
 ## Recommended Crate Layout

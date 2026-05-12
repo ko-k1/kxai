@@ -3,6 +3,8 @@ title: Security Model
 tags: [security, capabilities, sandbox, isolation, prompt-injection]
 related: [agent-model.md, repository-model.md, configuration.md, failure-mode.md]
 glossary: [Capability Security, Sandbox, Prompt Injection, Threat Model, Capability Violation, Deny by Default]
+priority: required
+reading_order: 5
 ---
 
 # Security Model

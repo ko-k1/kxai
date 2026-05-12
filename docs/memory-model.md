@@ -3,6 +3,8 @@ title: Memory Model
 tags: [memory, context, hierarchy, cache, compression]
 related: [knowledge-compression.md, semantic-indexing.md, workflow.md]
 glossary: [Memory Hierarchy, Structural Memory, Episodic Memory, Semantic Memory, Working Memory, Global Memory, Domain Memory, Task Memory, Ephemeral Context, Context Assembly]
+priority: required
+reading_order: 5
 ---
 
 # Memory Model

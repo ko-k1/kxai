@@ -1,4 +1,13 @@
-# ADR 0002: Actor Model for Agents
+---
+title: ADR-0002: Actor Model for Agents
+tags: [adr, decision, actor-model, agents]
+related: [architecture.md, adr/0001-event-driven-runtime.md, agent-model.md]
+glossary: [Actor Model, Agent, Mailbox, Supervision Tree, Dead Letter Queue]
+priority: required
+reading_order: 3
+---
+
+# ADR-0002: Actor Model for Agents
 
 **Status:** Accepted (Phase 1)
 **Date:** 2026-05-11

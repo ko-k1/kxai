@@ -1,3 +1,12 @@
+---
+title: Failure Mode Catalog
+tags: [failure, errors, recovery, resilience, fault-tolerance]
+related: [error-handling.md, consistency-model.md, security-model.md, testing-strategy.md]
+glossary: [Failure Mode, Failure Response Matrix, Failure Detection, Failure Recovery, Severity]
+priority: required
+reading_order: 6
+---
+
 # Failure Mode Catalog
 
 ## Design Principle

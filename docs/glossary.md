@@ -1,3 +1,12 @@
+---
+title: Glossary
+tags: [reference, terminology, glossary, definitions]
+related: []
+glossary: [Complete terminology reference across 60+ terms]
+priority: required
+reading_order: 0
+---
+
 # Glossary
 
 ## A

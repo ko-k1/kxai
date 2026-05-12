@@ -2,7 +2,9 @@
 title: Task System
 tags: [tasks, lifecycle, state-machine, dependencies, validation]
 related: [scheduler.md, workflow.md, consistency-model.md, failure-mode.md]
-glossary: [Task, TaskKind, TaskState, DAG, TaskBudget, TaskBudget, Validation Pipeline]
+glossary: [Task, TaskKind, TaskState, DAG, TaskBudget, Validation Pipeline]
+priority: required
+reading_order: 4
 ---
 
 # Task System

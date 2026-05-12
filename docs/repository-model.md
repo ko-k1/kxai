@@ -3,6 +3,8 @@ title: Repository Model
 tags: [repository, git, snapshot, source-control, abstraction]
 related: [consistency-model.md, security-model.md, project-structure.md]
 glossary: [Repository, Snapshot, Change Proposal, Repository Trait, Merge Strategy]
+priority: required
+reading_order: 6
 ---
 
 # Repository Model

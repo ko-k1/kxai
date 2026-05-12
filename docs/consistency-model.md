@@ -3,6 +3,8 @@ title: Consistency Model
 tags: [consistency, locking, transactions, mvcc, conflict]
 related: [scheduler.md, workflow.md, repository-model.md, semantic-indexing.md]
 glossary: [Semantic Consistency, Semantic Lock, Transaction Model, MVCC, Consistency Level, Deadlock, Conflict Detection]
+priority: required
+reading_order: 5
 ---
 
 # Consistency Model

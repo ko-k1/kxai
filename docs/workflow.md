@@ -3,6 +3,8 @@ title: Workflow
 tags: [execution, pipeline, validation, merge, human-checkpoint]
 related: [vision.md, architecture.md, agent-model.md, task-system.md, testing-strategy.md]
 glossary: [Validation Pipeline, Commit Proposal, Human Checkpoint, AI Invocation as Exception Handling, Observability]
+priority: required
+reading_order: 3
 ---
 
 # Workflow

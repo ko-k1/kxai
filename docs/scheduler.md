@@ -3,6 +3,8 @@ title: Scheduler
 tags: [scheduling, orchestration, resource-management, dag]
 related: [task-system.md, consistency-model.md, event-system.md, workflow.md]
 glossary: [Scheduler, Task Graph, Topological Sort, Parallelism Detection, Resource Allocation, Priority, Deadlock]
+priority: required
+reading_order: 6
 ---
 
 # Scheduler

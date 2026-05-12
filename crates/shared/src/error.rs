@@ -111,6 +111,12 @@ pub enum RepoError {
     #[error("Rollback failed for {snapshot}: {reason}")]
     RollbackFailed { snapshot: SnapshotId, reason: String },
 
+    #[error("Lock poisoned: {0}")]
+    LockPoisoned(String),
+
+    #[error("Invalid glob pattern: {0}")]
+    InvalidGlobPattern(String),
+
     #[error("Semantic conflict: affected traits {affected_traits:?}, impacted agents {impacted_agents:?}")]
     SemanticConflict { affected_traits: Vec<TraitId>, impacted_agents: Vec<AgentId> },
 }

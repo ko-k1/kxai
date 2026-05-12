@@ -3,6 +3,8 @@ title: Agent Model
 tags: [agents, lifecycle, actors, capabilities]
 related: [architecture.md, event-system.md, security-model.md, workflow.md]
 glossary: [Agent, Actor, Mailbox, Capability, Root Coordinator, Domain Lead, Worker, Lifecycle, Suspension]
+priority: required
+reading_order: 3
 ---
 
 # Agent Model

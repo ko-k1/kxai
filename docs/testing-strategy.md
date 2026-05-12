@@ -1,3 +1,12 @@
+---
+title: Testing Strategy
+tags: [testing, quality, ci, validation]
+related: [workflow.md, agent-model.md, roadmap.md]
+glossary: [Testing Strategy, Mock LLM, Validation Pipeline, CI Pipeline, Integration Test]
+priority: required
+reading_order: 7
+---
+
 # Testing Strategy
 
 ## Design Principle

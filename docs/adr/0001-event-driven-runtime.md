@@ -1,4 +1,13 @@
-# ADR 0001: Event-Driven Runtime
+---
+title: ADR-0001: Event-Driven Runtime
+tags: [adr, decision, event-driven, architecture]
+related: [architecture.md, event-system.md]
+glossary: [Event-Driven Architecture, Event Bus, Event Sourcing, Append-Only Log]
+priority: required
+reading_order: 3
+---
+
+# ADR-0001: Event-Driven Runtime
 
 **Status:** Accepted (Phase 1)
 **Date:** 2026-05-11

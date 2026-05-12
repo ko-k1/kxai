@@ -3,6 +3,8 @@ title: Event System
 tags: [events, communication, bus, sourcing, errors]
 related: [architecture.md, agent-model.md, scheduler.md, observability.md, error-handling.md]
 glossary: [Event, Event Bus, Event Sourcing, Append-Only Log, Subscription, Reasoning Log, SystemError]
+priority: required
+reading_order: 4
 ---
 
 # Event System

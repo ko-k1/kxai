@@ -1,10 +1,13 @@
 use async_trait::async_trait;
 use kxai_shared::capability::Capability;
 use kxai_shared::error::AgentError;
-use kxai_shared::event::Event;
+use kxai_shared::event::FileChange;
 use kxai_shared::id::AgentId;
 use kxai_shared::message::Message;
+use kxai_shared::id::TaskId;
+use kxai_shared::task::Task;
 use serde::{Deserialize, Serialize};
+use std::error::Error;
 use tokio::sync::mpsc;
 
 use crate::event::EventBus;
@@ -55,12 +58,25 @@ impl AgentState {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct AgentOutput {
+    pub task_id: TaskId,
+    pub agent_id: AgentId,
+    pub changes: Vec<FileChange>,
+    pub reasoning: String,
+    pub token_usage: u64,
+}
+
 #[async_trait]
 pub trait AgentBehavior: Send + Sync {
-    async fn handle_event(&self, event: &Event, bus: &EventBus);
-    async fn execute(&self, mailbox: &mut Mailbox) -> Result<(), AgentError>;
-    async fn suspend(&self);
-    async fn resume(&self);
+    async fn execute(&self, mailbox: &mut Mailbox, bus: &EventBus) -> Result<AgentOutput, AgentError>;
+}
+
+pub type BehaviorCreationError = Box<dyn Error + Send + Sync>;
+
+#[async_trait]
+pub trait BehaviorFactory: Send + Sync {
+    async fn create_behavior(&self, task: &Task, agent_id: AgentId) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError>;
 }
 
 pub struct Agent {
@@ -69,6 +85,7 @@ pub struct Agent {
     pub capabilities: Vec<Capability>,
     pub state: AgentState,
     pub mailbox: Mailbox,
+    pub behavior: Option<Box<dyn AgentBehavior>>,
 }
 
 impl Agent {
@@ -80,6 +97,23 @@ impl Agent {
             capabilities,
             state: AgentState::Spawned,
             mailbox: Mailbox::new(id),
+            behavior: None,
+        }
+    }
+
+    pub fn with_id_and_behavior(
+        id: AgentId,
+        role: AgentRole,
+        capabilities: Vec<Capability>,
+        behavior: Box<dyn AgentBehavior>,
+    ) -> Self {
+        Self {
+            id,
+            role,
+            capabilities,
+            state: AgentState::Spawned,
+            mailbox: Mailbox::new(id),
+            behavior: Some(behavior),
         }
     }
 

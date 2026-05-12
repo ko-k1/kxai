@@ -3,6 +3,8 @@ title: Architecture
 tags: [core, system-structure, layers, hierarchy]
 related: [vision.md, agent-model.md, event-system.md, project-structure.md]
 glossary: [Root Coordinator, Domain Lead, Worker, Event Bus, Context Architecture, layer]
+priority: required
+reading_order: 2
 ---
 
 # Architecture

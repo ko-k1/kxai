@@ -3,6 +3,8 @@ title: Vision
 tags: [philosophy, core, design-principle]
 related: [architecture.md, workflow.md, roadmap.md]
 glossary: [AI as cognition, system-first, deterministic core, exception-handler pattern]
+priority: required
+reading_order: 1
 ---
 
 # Vision

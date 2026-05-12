@@ -1,3 +1,12 @@
+---
+title: Knowledge Compression
+tags: [compression, context, tokens, optimization, pruning]
+related: [memory-model.md, semantic-indexing.md, workflow.md, model-router.md]
+glossary: [Knowledge Compression, Compression Pipeline, Dependency Pruning, Graph Reduction, Relevance Scoring, Context Assembly]
+priority: recommended
+reading_order: 7
+---
+
 # Knowledge Compression
 
 ## The Problem

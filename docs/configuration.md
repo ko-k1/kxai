@@ -3,6 +3,8 @@ title: Configuration
 tags: [config, environment, cli, setup, deployment]
 related: [architecture.md, project-structure.md, security-model.md]
 glossary: [Configuration, CLI, Environment Variable, Config Validation]
+priority: required
+reading_order: 7
 ---
 
 # Configuration

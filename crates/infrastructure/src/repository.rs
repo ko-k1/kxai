@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::PathBuf;
+use std::sync::RwLock;
 
 use async_trait::async_trait;
 use kxai_shared::error::RepoError;
@@ -21,13 +22,13 @@ pub trait Repository: Send + Sync {
 }
 
 pub struct MockRepository {
-    files: HashMap<PathBuf, Vec<u8>>,
+    files: RwLock<HashMap<PathBuf, Vec<u8>>>,
 }
 
 impl MockRepository {
     pub fn new() -> Self {
         Self {
-            files: HashMap::new(),
+            files: RwLock::new(HashMap::new()),
         }
     }
 }
@@ -35,20 +36,22 @@ impl MockRepository {
 #[async_trait]
 impl Repository for MockRepository {
     async fn read_file(&self, path: &PathBuf) -> Result<Vec<u8>, RepoError> {
-        self.files
+        let files = self.files.read().map_err(|e| RepoError::LockPoisoned(format!("read_file lock poisoned: {e:?}")))?;
+        files
             .get(path)
             .cloned()
             .ok_or_else(|| RepoError::FileNotFound(path.clone()))
     }
 
-    async fn write_file(&self, _path: &PathBuf, _content: &[u8]) -> Result<(), RepoError> {
-        // Note: in a real impl this would need interior mutability
+    async fn write_file(&self, path: &PathBuf, content: &[u8]) -> Result<(), RepoError> {
+        let mut files = self.files.write().map_err(|e| RepoError::LockPoisoned(format!("write_file lock poisoned: {e:?}")))?;
+        files.insert(path.clone(), content.to_vec());
         Ok(())
     }
 
     async fn snapshot(&self, _scope: &[PathBuf]) -> Result<RepoSnapshot, RepoError> {
-        let files = self
-            .files
+        let files = self.files.read().map_err(|e| RepoError::LockPoisoned(format!("snapshot lock poisoned: {e:?}")))?;
+        let entries = files
             .iter()
             .map(|(path, content)| {
                 let mut hasher = DefaultHasher::new();
@@ -64,11 +67,26 @@ impl Repository for MockRepository {
         Ok(RepoSnapshot {
             id: SnapshotId::new(),
             parent: None,
-            files,
+            files: entries,
         })
     }
 
-    async fn propose_change(&self, _proposal: ChangeProposal) -> Result<(), RepoError> {
+    async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError> {
+        let mut files = self.files.write().map_err(|e| RepoError::LockPoisoned(format!("propose_change lock poisoned: {e:?}")))?;
+        for change in &proposal.changes {
+            let path = PathBuf::from(&change.path);
+            match change.change_type {
+                kxai_shared::event::ChangeType::Create | kxai_shared::event::ChangeType::Modify => {
+                    files.insert(path, change.new_content.clone());
+                }
+                kxai_shared::event::ChangeType::Delete => {
+                    files.remove(&path);
+                }
+                kxai_shared::event::ChangeType::Rename => {
+                    return Err(RepoError::FileNotFound(path));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -81,11 +99,20 @@ impl Repository for MockRepository {
     }
 
     async fn exists(&self, path: &PathBuf) -> Result<bool, RepoError> {
-        Ok(self.files.contains_key(path))
+        let files = self.files.read().map_err(|e| RepoError::LockPoisoned(format!("exists lock poisoned: {e:?}")))?;
+        Ok(files.contains_key(path))
     }
 
-    async fn glob(&self, _pattern: &str) -> Result<Vec<PathBuf>, RepoError> {
-        Ok(self.files.keys().cloned().collect())
+    async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, RepoError> {
+        let files = self.files.read().map_err(|e| RepoError::LockPoisoned(format!("glob lock poisoned: {e:?}")))?;
+        let globber = globset::Glob::new(pattern)
+            .map_err(|e| RepoError::InvalidGlobPattern(e.to_string()))?;
+        let matcher = globber.compile_matcher();
+
+        Ok(files.keys()
+            .cloned()
+            .filter(|path| matcher.is_match(path))
+            .collect())
     }
 
     async fn diff(&self, _from: &SnapshotId, _to: &SnapshotId) -> Result<Vec<FileChange>, RepoError> {
