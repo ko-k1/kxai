@@ -4,8 +4,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::id::{AgentId, CommitId, ResourceId, SnapshotId, TaskId, TraitId};
 use crate::capability::Capability;
+use crate::id::{AgentId, CommitId, ResourceId, SnapshotId, TaskId, TraitId};
 use crate::task::TaskState;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Error)]
@@ -35,7 +35,10 @@ pub enum SystemError {
     Resource(#[from] ResourceError),
 
     #[error("Timeout: {operation} after {duration:?}")]
-    Timeout { operation: String, duration: Duration },
+    Timeout {
+        operation: String,
+        duration: Duration,
+    },
 
     #[error("Internal error: {0}")]
     Internal(String),
@@ -47,13 +50,29 @@ pub enum TaskError {
     DependencyFailed { task_id: TaskId, reason: String },
 
     #[error("Budget exceeded: {kind} limit {limit}, actual {actual}")]
-    BudgetExceeded { kind: BudgetKind, limit: u64, actual: u64 },
+    BudgetExceeded {
+        kind: BudgetKind,
+        limit: u64,
+        actual: u64,
+    },
 
     #[error("Invalid state transition: expected {expected:?}, actual {actual:?}")]
-    InvalidState { expected: TaskState, actual: TaskState },
+    InvalidState {
+        expected: TaskState,
+        actual: TaskState,
+    },
 
     #[error("Retry exhausted after {attempts} attempts: {last_error}")]
-    RetryExhausted { attempts: u8, last_error: Box<SystemError> },
+    RetryExhausted {
+        attempts: u8,
+        last_error: Box<SystemError>,
+    },
+
+    #[error("Validation failed: {reasons:?} (fatal: {is_fatal})")]
+    ValidationFailed {
+        reasons: Vec<String>,
+        is_fatal: bool,
+    },
 
     #[error("Task timeout after {0:?}")]
     Timeout(Duration),
@@ -82,7 +101,10 @@ pub enum AgentError {
     SpawnFailed(String),
 
     #[error("Mailbox full for {agent_id}, dropped {dropped_messages} messages")]
-    MailboxFull { agent_id: AgentId, dropped_messages: u64 },
+    MailboxFull {
+        agent_id: AgentId,
+        dropped_messages: u64,
+    },
 
     #[error("Capability violation: {0}")]
     CapabilityViolation(#[from] CapabilityViolation),
@@ -97,19 +119,29 @@ pub enum AgentError {
 #[derive(Debug, Clone, Serialize, Deserialize, Error)]
 pub enum RepoError {
     #[error("Snapshot stale: {snapshot_id} is behind current head {current_head}")]
-    SnapshotStale { snapshot_id: SnapshotId, current_head: CommitId },
+    SnapshotStale {
+        snapshot_id: SnapshotId,
+        current_head: CommitId,
+    },
 
     #[error("File not found: {0}")]
     FileNotFound(PathBuf),
 
     #[error("Write denied: {path} by {agent} - {capability:?}")]
-    WriteDenied { path: PathBuf, agent: AgentId, capability: Capability },
+    WriteDenied {
+        path: PathBuf,
+        agent: AgentId,
+        capability: Capability,
+    },
 
     #[error("Merge conflict: {path} - {details}")]
     MergeConflict { path: PathBuf, details: String },
 
     #[error("Rollback failed for {snapshot}: {reason}")]
-    RollbackFailed { snapshot: SnapshotId, reason: String },
+    RollbackFailed {
+        snapshot: SnapshotId,
+        reason: String,
+    },
 
     #[error("Lock poisoned: {0}")]
     LockPoisoned(String),
@@ -117,20 +149,34 @@ pub enum RepoError {
     #[error("Invalid glob pattern: {0}")]
     InvalidGlobPattern(String),
 
-    #[error("Semantic conflict: affected traits {affected_traits:?}, impacted agents {impacted_agents:?}")]
-    SemanticConflict { affected_traits: Vec<TraitId>, impacted_agents: Vec<AgentId> },
+    #[error(
+        "Semantic conflict: affected traits {affected_traits:?}, impacted agents {impacted_agents:?}"
+    )]
+    SemanticConflict {
+        affected_traits: Vec<TraitId>,
+        impacted_agents: Vec<AgentId>,
+    },
+
+    #[error("Proposal not found: {0:?}")]
+    ProposalNotFound(crate::id::ProposalId),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Error)]
 pub enum BuildError {
     #[error("Compilation failed for {target}: {errors:?}")]
-    Compilation { target: String, errors: Vec<CompileError> },
+    Compilation {
+        target: String,
+        errors: Vec<CompileError>,
+    },
 
     #[error("Test failure: {test} - {output}")]
     TestFailure { test: String, output: String },
 
     #[error("Lint violation in {file}: {violations:?}")]
-    LintViolation { file: PathBuf, violations: Vec<LintViolation> },
+    LintViolation {
+        file: PathBuf,
+        violations: Vec<LintViolation>,
+    },
 
     #[error("Security policy violation: {file} - {policy}")]
     SecurityPolicy { file: PathBuf, policy: String },
@@ -159,7 +205,11 @@ pub enum LLMError {
     TokenLimit { requested: u64, max: u64 },
 
     #[error("Provider error: {provider} - {status_code} - {message}")]
-    ProviderError { provider: String, status_code: u16, message: String },
+    ProviderError {
+        provider: String,
+        status_code: u16,
+        message: String,
+    },
 
     #[error("Invalid response: {reason}")]
     InvalidResponse { reason: String },
@@ -174,28 +224,54 @@ pub enum LLMError {
 #[derive(Debug, Clone, Serialize, Deserialize, Error)]
 pub enum ConsistencyError {
     #[error("Deadlock detected: agents {agents:?} on resources {resources:?}")]
-    DeadlockDetected { agents: Vec<AgentId>, resources: Vec<ResourceId> },
+    DeadlockDetected {
+        agents: Vec<AgentId>,
+        resources: Vec<ResourceId>,
+    },
 
     #[error("Lock conflict: {resource} held by {held_by}, requested by {requested_by}")]
-    LockConflict { resource: ResourceId, held_by: AgentId, requested_by: AgentId },
+    LockConflict {
+        resource: ResourceId,
+        held_by: AgentId,
+        requested_by: AgentId,
+    },
 
     #[error("Lock timeout: {resource} held by {holder} for {duration:?}")]
-    LockTimeout { resource: ResourceId, holder: AgentId, duration: Duration },
+    LockTimeout {
+        resource: ResourceId,
+        holder: AgentId,
+        duration: Duration,
+    },
 
     #[error("Snapshot stale: expected {expected}, actual {actual}")]
-    SnapshotStale { expected: SnapshotId, actual: SnapshotId },
+    SnapshotStale {
+        expected: SnapshotId,
+        actual: SnapshotId,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Error)]
 pub enum CapabilityViolation {
     #[error("Insufficient permissions for {agent}: required {required:?}, has {actual:?}")]
-    InsufficientPermissions { agent: AgentId, required: Capability, actual: Vec<Capability> },
+    InsufficientPermissions {
+        agent: AgentId,
+        required: Capability,
+        actual: Vec<Capability>,
+    },
 
     #[error("Resource out of scope: {agent} tried to access {path}, task scope {task_scope:?}")]
-    ResourceOutOfScope { agent: AgentId, path: PathBuf, task_scope: Vec<PathBuf> },
+    ResourceOutOfScope {
+        agent: AgentId,
+        path: PathBuf,
+        task_scope: Vec<PathBuf>,
+    },
 
     #[error("Action denied: {agent} cannot {action:?} on {resource}")]
-    ActionDenied { agent: AgentId, action: super::capability::Action, resource: String },
+    ActionDenied {
+        agent: AgentId,
+        action: super::capability::Action,
+        resource: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Error)]

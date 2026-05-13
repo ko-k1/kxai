@@ -7,10 +7,16 @@ use kxai_shared::task::Task;
 pub struct ValidationResult {
     pub check_name: String,
     pub passed: bool,
+    /// "hard" validations are blocking (must pass), "soft" validations are advisory (warnings)
+    pub is_hard: bool,
     pub message: Option<String>,
 }
 
 #[async_trait]
 pub trait ValidationPipeline: Send + Sync {
-    async fn validate(&self, changes: &[FileChange], task: &Task) -> Result<Vec<ValidationResult>, SystemError>;
+    async fn validate(
+        &self,
+        changes: &[FileChange],
+        task: &Task,
+    ) -> Result<Vec<ValidationResult>, SystemError>;
 }

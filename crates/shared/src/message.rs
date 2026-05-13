@@ -10,10 +10,20 @@ use crate::task::Task;
 pub enum Message {
     TaskRequest(Task),
     TaskResult(Result<TaskResultPayload, SystemError>),
-    CapabilityRequest { agent: AgentId, required: Capability },
-    CapabilityResponse { granted: bool },
-    LockRequest { resource: ResourceId, agent: AgentId },
-    LockResponse { acquired: bool },
+    CapabilityRequest {
+        agent: AgentId,
+        required: Capability,
+    },
+    CapabilityResponse {
+        granted: bool,
+    },
+    LockRequest {
+        resource: ResourceId,
+        agent: AgentId,
+    },
+    LockResponse {
+        acquired: bool,
+    },
     Event(Event),
     Shutdown,
 }

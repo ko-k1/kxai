@@ -5,8 +5,6 @@ use std::time::Duration;
 use clap::Parser;
 use kxai_agents::MockWorkerAgent;
 use kxai_core::agent::{AgentBehavior, BehaviorFactory};
-use kxai_shared::event::Event;
-use kxai_shared::id::AgentId;
 use kxai_core::event::EventBus;
 use kxai_core::runtime::Runtime;
 use kxai_core::scheduler::Scheduler;
@@ -15,9 +13,13 @@ use kxai_core::workflow::WorkflowDriver;
 use kxai_infrastructure::fs_repo::FilesystemRepository;
 use kxai_infrastructure::llm::MockBrain;
 use kxai_infrastructure::repository::{MockRepository, Repository};
-use kxai_infrastructure::validation::MockValidationPipeline;
+use kxai_infrastructure::validation::{
+    CommandValidationPipeline, MockValidationPipeline, ValidationConfig,
+};
 use kxai_infrastructure::workflow::MockWorkflowDriver;
-use kxai_shared::task::{Task, TaskKind, TaskBudget, ContextRef};
+use kxai_shared::event::Event;
+use kxai_shared::id::AgentId;
+use kxai_shared::task::{ContextRef, Task, TaskBudget, TaskKind};
 use tokio::sync::RwLock;
 use tracing::{error, info};
 
@@ -26,6 +28,13 @@ use tracing::{error, info};
 struct Cli {
     #[arg(long)]
     task: Option<String>,
+
+    #[arg(
+        long,
+        value_delimiter = ',',
+        help = "Repository-relative target file paths"
+    )]
+    targets: Vec<PathBuf>,
 
     #[arg(long, default_value = "implement")]
     kind: String,
@@ -36,7 +45,13 @@ struct Cli {
     #[arg(long)]
     repo_path: Option<PathBuf>,
 
-    #[arg(long, help = "Timeout in seconds to wait for task completion before force shutdown")]
+    #[arg(long, default_value = "3")]
+    retry_limit: u8,
+
+    #[arg(
+        long,
+        help = "Timeout in seconds to wait for task completion before force shutdown"
+    )]
     timeout: Option<u64>,
 }
 
@@ -53,9 +68,13 @@ impl AppBehaviorFactory {
 
 #[async_trait::async_trait]
 impl BehaviorFactory for AppBehaviorFactory {
-    async fn create_behavior(&self, task: &Task, agent_id: AgentId) -> Result<Box<dyn AgentBehavior>, kxai_core::agent::BehaviorCreationError> {
+    async fn create_behavior(
+        &self,
+        task: &Task,
+        agent_id: AgentId,
+    ) -> Result<Box<dyn AgentBehavior>, kxai_core::agent::BehaviorCreationError> {
         Ok(Box::new(MockWorkerAgent::new(
-            task.id,
+            task.clone(),
             agent_id,
             self.brain.clone(),
             self.repo.clone(),
@@ -74,6 +93,18 @@ async fn main() -> anyhow::Result<()> {
 
     let cli = Cli::parse();
 
+    // Validate targets for path traversal
+    for target in &cli.targets {
+        if target.is_absolute() {
+            anyhow::bail!("target path must be relative, got: {}", target.display());
+        }
+        for component in target.components() {
+            if matches!(component, std::path::Component::ParentDir) {
+                anyhow::bail!("target path contains '..', which is not allowed: {}", target.display());
+            }
+        }
+    }
+
     let event_bus = Arc::new(EventBus::new());
     let scheduler = Arc::new(RwLock::new(Scheduler::new(cli.workers)));
 
@@ -88,7 +119,16 @@ async fn main() -> anyhow::Result<()> {
             Arc::new(MockRepository::new())
         }
     };
-    let validation: Arc<dyn ValidationPipeline> = Arc::new(MockValidationPipeline);
+    let validation: Arc<dyn ValidationPipeline> = match &cli.repo_path {
+        Some(path) => Arc::new(CommandValidationPipeline::new(
+            path.clone(),
+            ValidationConfig {
+                timeout: Duration::from_secs(cli.timeout.unwrap_or(120)),
+                ..ValidationConfig::default()
+            },
+        )),
+        None => Arc::new(MockValidationPipeline),
+    };
     let workflow_driver: Arc<dyn WorkflowDriver> =
         Arc::new(MockWorkflowDriver::new(repo.clone(), validation.clone()));
 
@@ -108,6 +148,10 @@ async fn main() -> anyhow::Result<()> {
     });
 
     if let Some(description) = cli.task {
+        if cli.targets.is_empty() {
+            anyhow::bail!("at least one --targets path is required when --task is set");
+        }
+
         let kind = match cli.kind.to_lowercase().as_str() {
             "fix" => TaskKind::Fix,
             "refactor" => TaskKind::Refactor,
@@ -118,30 +162,43 @@ async fn main() -> anyhow::Result<()> {
 
         let task = Task {
             id: kxai_shared::id::TaskId::new(),
+            description: description.clone(),
             kind,
             state: kxai_shared::task::TaskState::Pending,
             priority: 100,
             dependencies: vec![],
             owner: None,
-            context_refs: vec![ContextRef {
-                kind: kxai_shared::task::ContextKind::File,
-                id: description.clone(),
-                scope: kxai_shared::task::Scope::ReadWrite,
-            }],
-            budget: TaskBudget::default(),
+            context_refs: cli
+                .targets
+                .iter()
+                .map(|target| ContextRef {
+                    kind: kxai_shared::task::ContextKind::File,
+                    id: target.to_string_lossy().to_string(),
+                    scope: kxai_shared::task::Scope::ReadWrite,
+                })
+                .collect(),
+            budget: TaskBudget {
+                max_retries: cli.retry_limit,
+                ..TaskBudget::default()
+            },
             created_at: chrono::Utc::now(),
             deadline: None,
         };
 
         let task_id = task.id;
         info!("submitting task: {} ({})", task_id, description);
-        cmd_tx.send(kxai_core::runtime::RuntimeCommand::SubmitTask(task)).await?;
+        cmd_tx
+            .send(kxai_core::runtime::RuntimeCommand::SubmitTask(task))
+            .await?;
 
         let mut event_rx = event_bus.subscribe(kxai_shared::id::AgentId::new());
         let completion_waiter = async {
             loop {
                 match event_rx.recv().await {
-                    Ok(Event::TaskCompleted(event_task_id, _)) | Ok(Event::TaskFailed(event_task_id, _)) if event_task_id == task_id => {
+                    Ok(Event::TaskCompleted(event_task_id, _))
+                    | Ok(Event::TaskFailed(event_task_id, _))
+                        if event_task_id == task_id =>
+                    {
                         break;
                     }
                     Ok(_) => continue,
@@ -161,14 +218,20 @@ async fn main() -> anyhow::Result<()> {
         }
 
         info!("shutting down gracefully");
-        if let Err(e) = cmd_tx.send(kxai_core::runtime::RuntimeCommand::Shutdown).await {
+        if let Err(e) = cmd_tx
+            .send(kxai_core::runtime::RuntimeCommand::Shutdown)
+            .await
+        {
             error!("failed to send Shutdown command: {}", e);
         }
     } else {
         info!("no task specified, waiting for ctrl-c");
         tokio::signal::ctrl_c().await?;
         info!("received ctrl-c, shutting down gracefully");
-        if let Err(e) = cmd_tx.send(kxai_core::runtime::RuntimeCommand::Shutdown).await {
+        if let Err(e) = cmd_tx
+            .send(kxai_core::runtime::RuntimeCommand::Shutdown)
+            .await
+        {
             error!("failed to send Shutdown command: {}", e);
         }
     }

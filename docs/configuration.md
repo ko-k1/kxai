@@ -158,6 +158,14 @@ api_bind_address = "127.0.0.1:8080"
 | `DATABASE_URL` | `storage.postgres.url` | |
 | `DISCORD_TOKEN` | `interaction.discord_token` | |
 
+### Build-time Environment Variables
+
+| Variable | Purpose | Example |
+|----------|---------|----------|
+| `KXAI_LIB_SEARCH_PATH` | Native library search path used by the workspace build script for linker search | `/opt/kxai/lib` |
+
+`KXAI_LIB_SEARCH_PATH` must point to a valid directory containing native libraries required by the linker. The workspace build script checks this value at build time and fails fast if it is missing or empty.
+
 ## CLI Flags
 
 ```

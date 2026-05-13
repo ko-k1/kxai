@@ -2,12 +2,13 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use kxai_core::validation::ValidationPipeline;
-use kxai_core::workflow::WorkflowDriver;
+use kxai_core::workflow::{WorkflowDriver, WorkflowResult};
 use kxai_shared::error::SystemError;
 use kxai_shared::event::{ChangeProposal, FileChange};
-use kxai_shared::id::{AgentId, CommitId, ProposalId, TaskId};
+use kxai_shared::id::{AgentId, ProposalId, SnapshotId};
+use kxai_shared::task::Task;
 
-use crate::repository::Repository;
+use crate::repository::{Repository, enforce_task_scope};
 
 pub struct MockWorkflowDriver {
     repo: Arc<dyn Repository>,
@@ -24,49 +25,100 @@ impl MockWorkflowDriver {
 impl WorkflowDriver for MockWorkflowDriver {
     async fn complete_task(
         &self,
-        task_id: TaskId,
+        task: &Task,
         agent_id: AgentId,
+        based_on_snapshot: SnapshotId,
         changes: Vec<FileChange>,
         reasoning: String,
-    ) -> Result<CommitId, SystemError> {
-        // MockWorkflowDriver currently lacks a real task store for the task metadata.
-        // These values are placeholders for validation and commit semantics only.
-        let task = kxai_shared::task::Task {
-            id: task_id,
-            kind: kxai_shared::task::TaskKind::Implement,
-            state: kxai_shared::task::TaskState::Passed,
-            priority: 0,
-            dependencies: vec![],
-            owner: Some(agent_id),
-            context_refs: vec![],
-            budget: kxai_shared::task::TaskBudget::default(),
-            created_at: chrono::Utc::now(),
-            deadline: None,
-        };
-        let results = self.validation.validate(&changes, &task).await?;
+    ) -> Result<WorkflowResult, SystemError> {
+        enforce_task_scope(task, &changes, agent_id).map_err(SystemError::Repository)?;
+        let results = self.validation.validate(&changes, task).await?;
         if !results.iter().all(|r| r.passed) {
-            let details = results
-                .iter()
-                .filter(|r| !r.passed)
-                .filter_map(|r| r.message.clone())
-                .collect::<Vec<_>>()
-                .join(", ");
-            return Err(SystemError::Internal(format!("validation failed: {details}")));
+            let is_fatal = results.iter().any(|r| !r.passed && r.is_hard);
+            return Ok(WorkflowResult::ValidationFailed { results, is_fatal });
         }
 
         let proposal_id = ProposalId::new();
         let proposal = ChangeProposal {
             id: proposal_id,
-            task_id,
+            task_id: task.id,
             agent_id,
-            based_on_snapshot: kxai_shared::id::SnapshotId::new(), // Placeholder: real workflow should provide prior snapshot id
+            based_on_snapshot,
             changes: changes.clone(),
             reasoning,
         };
-        self.repo.propose_change(proposal).await.map_err(|e| SystemError::Repository(e))?;
+        self.repo
+            .propose_change(proposal)
+            .await
+            .map_err(|e| SystemError::Repository(e))?;
 
-        let commit_id = self.repo.commit(proposal_id).await.map_err(|e| SystemError::Repository(e))?;
+        let commit_id = self
+            .repo
+            .commit(proposal_id)
+            .await
+            .map_err(|e| SystemError::Repository(e))?;
 
-        Ok(commit_id)
+        Ok(WorkflowResult::Committed(commit_id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use chrono::Utc;
+    use kxai_core::validation::ValidationPipeline;
+    use kxai_shared::event::{ChangeType, FileChange};
+    use kxai_shared::id::{AgentId, SnapshotId, TaskId};
+    use kxai_shared::task::{
+        ContextKind, ContextRef, Scope, Task, TaskBudget, TaskKind, TaskState,
+    };
+
+    use crate::repository::MockRepository;
+    use crate::validation::MockValidationPipeline;
+
+    use super::{MockWorkflowDriver, WorkflowDriver, WorkflowResult};
+
+    fn task() -> Task {
+        Task {
+            id: TaskId::new(),
+            description: "workflow".into(),
+            kind: TaskKind::Implement,
+            state: TaskState::Running,
+            priority: 0,
+            dependencies: vec![],
+            owner: None,
+            context_refs: vec![ContextRef {
+                kind: ContextKind::File,
+                id: "src/lib.rs".into(),
+                scope: Scope::ReadWrite,
+            }],
+            budget: TaskBudget::default(),
+            created_at: Utc::now(),
+            deadline: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn workflow_commits_scoped_changes() {
+        let repo = Arc::new(MockRepository::new());
+        let validation: Arc<dyn ValidationPipeline> = Arc::new(MockValidationPipeline);
+        let driver = MockWorkflowDriver::new(repo, validation);
+        let result = driver
+            .complete_task(
+                &task(),
+                AgentId::new(),
+                SnapshotId::new(),
+                vec![FileChange {
+                    path: "src/lib.rs".into(),
+                    old_hash: None,
+                    new_content: b"content".to_vec(),
+                    change_type: ChangeType::Modify,
+                }],
+                "reason".into(),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(result, WorkflowResult::Committed(_)));
     }
 }

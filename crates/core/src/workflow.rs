@@ -1,15 +1,42 @@
 use async_trait::async_trait;
 use kxai_shared::error::SystemError;
 use kxai_shared::event::FileChange;
-use kxai_shared::id::{AgentId, CommitId, TaskId};
+use kxai_shared::id::{AgentId, CommitId, SnapshotId};
+use kxai_shared::task::Task;
+
+use crate::validation::ValidationResult;
+
+/// `WorkflowResult` describes the outcome of completing a workflow task.
+///
+/// The workflow API returns this enum when a task has either been accepted and committed
+/// or rejected because validation did not pass.
+///
+/// `Committed(CommitId)` indicates a successful commit of the task's changes.
+/// `CommitId` is the identifier assigned to the committed revision or transaction
+/// within the workflow/source state system.
+///
+/// `ValidationFailed { results, is_fatal }` indicates one or more validation
+/// checks failed. `results` contains the individual `ValidationResult` entries
+/// that describe each failed validation rule or condition. `is_fatal` signals whether
+/// the failure is blocking: fatal validation failures should stop downstream workflow
+/// progress, while non-fatal failures may be reported for review or recovery.
+#[derive(Debug, Clone)]
+pub enum WorkflowResult {
+    Committed(CommitId),
+    ValidationFailed {
+        results: Vec<ValidationResult>,
+        is_fatal: bool,
+    },
+}
 
 #[async_trait]
 pub trait WorkflowDriver: Send + Sync {
     async fn complete_task(
         &self,
-        task_id: TaskId,
+        task: &Task,
         agent_id: AgentId,
+        based_on_snapshot: SnapshotId,
         changes: Vec<FileChange>,
         reasoning: String,
-    ) -> Result<CommitId, SystemError>;
+    ) -> Result<WorkflowResult, SystemError>;
 }

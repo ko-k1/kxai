@@ -1,0 +1,23 @@
+#!/bin/bash
+# Wrapper for when no gcc is available. Uses rust-lld or passes through.
+if [ "$1" = "--print-prog-name" ] || [ "$1" = "-print-prog-name" ] || [[ "$1" == --print-prog-name=* ]]; then
+    prog=""
+    if [[ "$1" == *"="* ]]; then
+        prog="${1#*=}"
+    elif [ -n "$2" ]; then
+        prog="$2"
+        shift
+    fi
+    if [ -z "$prog" ] || [ "$prog" = "ld" ]; then
+        echo "rust-lld"
+    else
+        echo "$prog"
+    fi
+    exit 0
+fi
+if [ "$1" = "--version" ] || [ "$1" = "-dumpversion" ]; then
+    echo "cc-wrapper (rust-lld) 1.0"
+    exit 0
+fi
+# Pass through to rust-lld with gnu flavor
+exec rust-lld -flavor gnu "$@"

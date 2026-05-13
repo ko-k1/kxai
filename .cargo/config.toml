@@ -1,0 +1,3 @@
+[target.aarch64-unknown-linux-gnu]
+# The native linker search path is supplied by the workspace build script via LIB_SEARCH_PATH.
+# This avoids unsupported literal interpolation of ${LIB_SEARCH_PATH} in Cargo config.

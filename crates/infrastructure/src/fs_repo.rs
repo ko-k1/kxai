@@ -20,7 +20,9 @@ impl FilesystemRepository {
     pub fn new(base_path: PathBuf) -> Self {
         std::fs::create_dir_all(&base_path).expect("failed to create base_path");
         Self {
-            base_path: base_path.canonicalize().expect("base_path must be a valid directory"),
+            base_path: base_path
+                .canonicalize()
+                .expect("base_path must be a valid directory"),
             proposals: Mutex::new(HashMap::new()),
             snapshots: Mutex::new(HashMap::new()),
             commits: Mutex::new(Vec::new()),
@@ -35,7 +37,8 @@ impl FilesystemRepository {
             Ok(_) => Err(RepoError::FileNotFound(path.to_path_buf())),
             Err(_) => {
                 let parent = joined.parent().unwrap_or(&self.base_path);
-                let canonical_parent = parent.canonicalize()
+                let canonical_parent = parent
+                    .canonicalize()
                     .map_err(|_| RepoError::FileNotFound(path.to_path_buf()))?;
                 let resolved = canonical_parent.join(joined.file_name().unwrap_or_default());
                 if resolved.starts_with(&self.base_path) {
@@ -72,16 +75,20 @@ impl FilesystemRepository {
 impl Repository for FilesystemRepository {
     async fn read_file(&self, path: &PathBuf) -> Result<Vec<u8>, RepoError> {
         let resolved = self.resolve(path)?;
-        tokio::fs::read(&resolved).await.map_err(|_| RepoError::FileNotFound(path.clone()))
+        tokio::fs::read(&resolved)
+            .await
+            .map_err(|_| RepoError::FileNotFound(path.clone()))
     }
 
     async fn write_file(&self, path: &PathBuf, content: &[u8]) -> Result<(), RepoError> {
         let resolved = self.resolve(path)?;
         if let Some(parent) = resolved.parent() {
-            tokio::fs::create_dir_all(parent).await
+            tokio::fs::create_dir_all(parent)
+                .await
                 .map_err(|_| RepoError::FileNotFound(path.clone()))?;
         }
-        tokio::fs::write(&resolved, content).await
+        tokio::fs::write(&resolved, content)
+            .await
             .map_err(|_| RepoError::FileNotFound(path.clone()))
     }
 
@@ -89,7 +96,8 @@ impl Repository for FilesystemRepository {
         let files = if scope.is_empty() {
             self.walk_files(&self.base_path)
         } else {
-            scope.iter()
+            scope
+                .iter()
                 .map(|p| self.base_path.join(p))
                 .filter(|p| p.exists())
                 .flat_map(|p| {
@@ -104,7 +112,8 @@ impl Repository for FilesystemRepository {
 
         let mut entries = HashMap::new();
         for path in files {
-            let rel = path.strip_prefix(&self.base_path)
+            let rel = path
+                .strip_prefix(&self.base_path)
                 .unwrap_or(&path)
                 .to_path_buf();
             let content = tokio::fs::read(&path)
@@ -139,7 +148,9 @@ impl Repository for FilesystemRepository {
     async fn commit(&self, proposal_id: ProposalId) -> Result<CommitId, RepoError> {
         let proposal = {
             let proposals = self.proposals.lock().unwrap();
-            proposals.get(&proposal_id).cloned()
+            proposals
+                .get(&proposal_id)
+                .cloned()
                 .ok_or_else(|| RepoError::FileNotFound(PathBuf::from("proposal not found")))?
         };
 
@@ -150,15 +161,18 @@ impl Repository for FilesystemRepository {
             match change.change_type {
                 ChangeType::Create | ChangeType::Modify => {
                     if let Some(parent) = resolved.parent() {
-                        tokio::fs::create_dir_all(parent).await
+                        tokio::fs::create_dir_all(parent)
+                            .await
                             .map_err(|_| RepoError::FileNotFound(path.clone()))?;
                     }
-                    tokio::fs::write(&resolved, &change.new_content).await
+                    tokio::fs::write(&resolved, &change.new_content)
+                        .await
                         .map_err(|_| RepoError::FileNotFound(path))?;
                 }
                 ChangeType::Delete => {
                     if resolved.exists() {
-                        tokio::fs::remove_file(&resolved).await
+                        tokio::fs::remove_file(&resolved)
+                            .await
                             .map_err(|_| RepoError::FileNotFound(path))?;
                     }
                 }
@@ -205,9 +219,11 @@ impl Repository for FilesystemRepository {
     async fn diff(&self, from: &SnapshotId, to: &SnapshotId) -> Result<Vec<FileChange>, RepoError> {
         let (from_files, to_files) = {
             let snapshots = self.snapshots.lock().unwrap();
-            let from_snap = snapshots.get(from)
+            let from_snap = snapshots
+                .get(from)
                 .ok_or_else(|| RepoError::FileNotFound(PathBuf::from("from snapshot not found")))?;
-            let to_snap = snapshots.get(to)
+            let to_snap = snapshots
+                .get(to)
                 .ok_or_else(|| RepoError::FileNotFound(PathBuf::from("to snapshot not found")))?;
             (from_snap.files.clone(), to_snap.files.clone())
         };

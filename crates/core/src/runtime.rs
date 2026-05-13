@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use kxai_shared::error::{AgentError, SystemError};
+use kxai_shared::error::{AgentError, SystemError, TaskError};
 use kxai_shared::event::Event;
 use kxai_shared::task::{Task, TaskState};
 use tokio::sync::{RwLock, mpsc};
@@ -10,7 +10,8 @@ use tracing::{error, info, warn};
 use crate::agent::{Agent, AgentRole, BehaviorFactory};
 use crate::event::EventBus;
 use crate::scheduler::Scheduler;
-use crate::workflow::WorkflowDriver;
+use crate::task::TaskStateMachine;
+use crate::workflow::{WorkflowDriver, WorkflowResult};
 
 pub enum RuntimeCommand {
     SubmitTask(Task),
@@ -26,6 +27,7 @@ pub struct Runtime {
     cmd_rx: mpsc::Receiver<RuntimeCommand>,
     tasks: Arc<RwLock<HashMap<kxai_shared::id::TaskId, Task>>>,
     running_agents: Arc<RwLock<HashMap<kxai_shared::id::AgentId, kxai_shared::id::TaskId>>>,
+    retry_counts: Arc<RwLock<HashMap<kxai_shared::id::TaskId, u8>>>,
 }
 
 impl Runtime {
@@ -45,6 +47,7 @@ impl Runtime {
             cmd_rx,
             tasks: Arc::new(RwLock::new(HashMap::new())),
             running_agents: Arc::new(RwLock::new(HashMap::new())),
+            retry_counts: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -94,12 +97,18 @@ impl Runtime {
                 scheduler.enqueue(task.clone());
             }
             self.tasks.write().await.insert(task_id, task);
-            let _ = self.event_bus.publish(Event::TaskCreated(task_id), None, None, None).await;
+            let _ = self
+                .event_bus
+                .publish(Event::TaskCreated(task_id), None, None, None)
+                .await;
             self.dispatch_pending().await;
         } else {
             task.state = TaskState::Pending;
             self.tasks.write().await.insert(task_id, task);
-            let _ = self.event_bus.publish(Event::TaskCreated(task_id), None, None, None).await;
+            let _ = self
+                .event_bus
+                .publish(Event::TaskCreated(task_id), None, None, None)
+                .await;
         }
     }
 
@@ -109,19 +118,94 @@ impl Runtime {
                 info!("task completed: {}", task_id);
                 let mut tasks = self.tasks.write().await;
                 if let Some(task) = tasks.get_mut(&task_id) {
-                    let _ = crate::task::TaskStateMachine::transition(task, TaskState::Merged);
+                    let _ = TaskStateMachine::transition(task, TaskState::Merged);
                 }
                 drop(tasks);
-                self.running_agents.write().await.retain(|_, v| *v != task_id);
+                self.running_agents
+                    .write()
+                    .await
+                    .retain(|_, v| *v != task_id);
+                self.retry_counts.write().await.remove(&task_id);
             }
             Event::TaskFailed(task_id, err) => {
-                warn!("task failed: {}: {}", task_id, err);
-                let mut tasks = self.tasks.write().await;
-                if let Some(task) = tasks.get_mut(&task_id) {
-                    let _ = crate::task::TaskStateMachine::transition(task, TaskState::Failed);
+                // Check if this is a retryable validation failure
+                let should_retry = matches!(&err, SystemError::Task(TaskError::ValidationFailed { is_fatal, .. }) if !is_fatal);
+
+                if should_retry {
+                    let mut retry_counts = self.retry_counts.write().await;
+                    let attempt = retry_counts.get(&task_id).copied().unwrap_or(0) + 1;
+                    let max_retries = {
+                        let tasks = self.tasks.read().await;
+                        tasks
+                            .get(&task_id)
+                            .map(|t| t.budget.max_retries)
+                            .unwrap_or(3)
+                    };
+
+                    if attempt > max_retries {
+                        warn!(
+                            "task {} retry exhausted after {} attempts",
+                            task_id,
+                            attempt - 1
+                        );
+                        let mut tasks = self.tasks.write().await;
+                        if let Some(task) = tasks.get_mut(&task_id) {
+                            let _ = TaskStateMachine::transition(task, TaskState::RetryExhausted);
+                        }
+                        drop(tasks);
+                        retry_counts.remove(&task_id);
+                        self.running_agents
+                            .write()
+                            .await
+                            .retain(|_, v| *v != task_id);
+                        self.scheduler.write().await.fail_task(task_id);
+                    } else {
+                        info!(
+                            "task {} validation failed, retry {}/{}",
+                            task_id, attempt, max_retries
+                        );
+                        retry_counts.insert(task_id, attempt);
+                        let mut tasks = self.tasks.write().await;
+                        if let Some(task) = tasks.get_mut(&task_id) {
+                            if let Err(e) = TaskStateMachine::transition(task, TaskState::Retry) {
+                                error!("failed to transition task {} to Retry: {}", task_id, e);
+                                return;
+                            }
+                            if let Err(e) = TaskStateMachine::transition(task, TaskState::Queued) {
+                                error!("failed to transition task {} to Queued: {}", task_id, e);
+                                return;
+                            }
+                        }
+                        let queued = tasks.get(&task_id).cloned();
+                        drop(tasks);
+                        self.running_agents
+                            .write()
+                            .await
+                            .retain(|_, v| *v != task_id);
+                        {
+                            let mut scheduler = self.scheduler.write().await;
+                            scheduler.complete_task(task_id);
+                            if let Some(t) = queued {
+                                scheduler.enqueue(t);
+                            }
+                        }
+                        self.dispatch_pending().await;
+                        return;
+                    }
+                } else {
+                    warn!("task failed: {}: {}", task_id, err);
+                    let mut tasks = self.tasks.write().await;
+                    if let Some(task) = tasks.get_mut(&task_id) {
+                        let _ = TaskStateMachine::transition(task, TaskState::Failed);
+                    }
+                    drop(tasks);
+                    self.running_agents
+                        .write()
+                        .await
+                        .retain(|_, v| *v != task_id);
+                    self.retry_counts.write().await.remove(&task_id);
+                    self.scheduler.write().await.fail_task(task_id);
                 }
-                drop(tasks);
-                self.running_agents.write().await.retain(|_, v| *v != task_id);
             }
             _ => {}
         }
@@ -143,12 +227,20 @@ impl Runtime {
             Ok(behavior) => behavior,
             Err(err) => {
                 error!("failed to create behavior for task {}: {}", task_id, err);
-                let _ = self.event_bus.publish(
-                    Event::TaskFailed(task_id, SystemError::Agent(AgentError::SpawnFailed(format!("behavior creation failed: {err}")))),
-                    None,
-                    None,
-                    None,
-                ).await;
+                let _ = self
+                    .event_bus
+                    .publish(
+                        Event::TaskFailed(
+                            task_id,
+                            SystemError::Agent(AgentError::SpawnFailed(format!(
+                                "behavior creation failed: {err}"
+                            ))),
+                        ),
+                        None,
+                        None,
+                        None,
+                    )
+                    .await;
                 return;
             }
         };
@@ -157,7 +249,10 @@ impl Runtime {
         let behavior = match agent.behavior {
             Some(behavior) => behavior,
             None => {
-                error!("expected behavior from Agent::with_id_and_behavior for agent_id {}", agent_id);
+                error!(
+                    "expected behavior from Agent::with_id_and_behavior for agent_id {}",
+                    agent_id
+                );
                 return;
             }
         };
@@ -170,45 +265,136 @@ impl Runtime {
         }
         self.running_agents.write().await.insert(agent_id, task_id);
 
-        let _ = self.event_bus.publish(Event::TaskStarted(task_id), None, None, None).await;
-        let _ = self.event_bus.publish(Event::AgentSpawned(agent_id), Some(agent_id), None, None).await;
+        let _ = self
+            .event_bus
+            .publish(Event::TaskStarted(task_id), None, None, None)
+            .await;
+        let _ = self
+            .event_bus
+            .publish(Event::AgentSpawned(agent_id), Some(agent_id), None, None)
+            .await;
 
         let event_bus = self.event_bus.clone();
         let workflow_driver = self.workflow_driver.clone();
+        let tasks = self.tasks.clone();
         let mut mailbox = agent.mailbox;
 
         tokio::spawn(async move {
             match behavior.execute(&mut mailbox, &event_bus).await {
                 Ok(output) => {
-                    match workflow_driver.complete_task(
-                        output.task_id,
-                        output.agent_id,
-                        output.changes,
-                        output.reasoning,
-                    ).await {
-                        Ok(_commit_id) => {
-                            let _ = event_bus.publish(
-                                Event::TaskCompleted(output.task_id, Ok(())),
+                    let task = {
+                        let tasks = tasks.read().await;
+                        tasks.get(&output.task_id).cloned()
+                    };
+                    let Some(task) = task else {
+                        let _ = event_bus
+                            .publish(
+                                Event::TaskFailed(
+                                    output.task_id,
+                                    SystemError::Internal(
+                                        "task disappeared before workflow completion".into(),
+                                    ),
+                                ),
                                 Some(output.agent_id),
-                                None, None,
-                            ).await;
-                        }
+                                None,
+                                None,
+                            )
+                            .await;
+                        return;
+                    };
+
+                    let _ = event_bus
+                        .publish(
+                            Event::AIThinkCompleted {
+                                agent_id: output.agent_id,
+                                task_id: output.task_id,
+                                token_usage: output.token_usage,
+                                latency_ms: output.latency_ms,
+                                model: output.model.clone(),
+                            },
+                            Some(output.agent_id),
+                            Some(output.reasoning.clone()),
+                            None,
+                        )
+                        .await;
+
+                    match workflow_driver
+                        .complete_task(
+                            &task,
+                            output.agent_id,
+                            output.snapshot_id,
+                            output.changes,
+                            output.reasoning,
+                        )
+                        .await
+                    {
+                        Ok(result) => match result {
+                            WorkflowResult::Committed(commit_id) => {
+                                let _ = event_bus
+                                    .publish(
+                                        Event::CommitAccepted {
+                                            id: commit_id,
+                                            agent: output.agent_id,
+                                        },
+                                        Some(output.agent_id),
+                                        None,
+                                        None,
+                                    )
+                                    .await;
+                                let _ = event_bus
+                                    .publish(
+                                        Event::TaskCompleted(output.task_id, Ok(())),
+                                        Some(output.agent_id),
+                                        None,
+                                        None,
+                                    )
+                                    .await;
+                            }
+                            WorkflowResult::ValidationFailed { results, is_fatal } => {
+                                let reasons: Vec<String> = results
+                                    .iter()
+                                    .filter(|r| !r.passed)
+                                    .map(|r| {
+                                        let msg = r.message.as_deref().unwrap_or("failed");
+                                        format!("{}: {}", r.check_name, msg)
+                                    })
+                                    .collect();
+                                let err = SystemError::Task(TaskError::ValidationFailed {
+                                    reasons,
+                                    is_fatal,
+                                });
+                                let _ = event_bus
+                                    .publish(
+                                        Event::TaskFailed(output.task_id, err),
+                                        Some(output.agent_id),
+                                        None,
+                                        None,
+                                    )
+                                    .await;
+                            }
+                        },
                         Err(e) => {
-                            let _ = event_bus.publish(
-                                Event::TaskFailed(output.task_id, e),
-                                Some(output.agent_id),
-                                None, None,
-                            ).await;
+                            let _ = event_bus
+                                .publish(
+                                    Event::TaskFailed(output.task_id, e),
+                                    Some(output.agent_id),
+                                    None,
+                                    None,
+                                )
+                                .await;
                         }
                     }
                 }
                 Err(e) => {
                     let sys_err = SystemError::Agent(e);
-                    let _ = event_bus.publish(
-                        Event::TaskFailed(task_id, sys_err),
-                        Some(agent_id),
-                        None, None,
-                    ).await;
+                    let _ = event_bus
+                        .publish(
+                            Event::TaskFailed(task_id, sys_err),
+                            Some(agent_id),
+                            None,
+                            None,
+                        )
+                        .await;
                 }
             }
         });

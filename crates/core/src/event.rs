@@ -92,18 +92,29 @@ impl EventBus {
         patterns.iter().any(|p| match p {
             EventPattern::All => true,
             EventPattern::Exact(e) => std::mem::discriminant(e) == std::mem::discriminant(event),
-            EventPattern::TaskRelated(_) => {
-                matches!(event, Event::TaskCreated(_) | Event::TaskStarted(_) | Event::TaskCompleted(_, _) | Event::TaskFailed(_, _) | Event::TaskBlocked(_, _))
+            EventPattern::TaskRelated(expected_id) => match event {
+                Event::TaskCreated(id) => id == expected_id,
+                Event::TaskStarted(id) => id == expected_id,
+                Event::TaskCompleted(id, _) => id == expected_id,
+                Event::TaskFailed(id, _) => id == expected_id,
+                Event::TaskBlocked(id, _) => id == expected_id,
+                _ => false,
             }
-            EventPattern::AgentRelated(id) => {
-                match event {
-                    Event::AgentSpawned(a) | Event::AgentReady(a) | Event::AgentCompleted(a) => *a == *id,
-                    Event::AgentFailed(a, _) => *a == *id,
-                    _ => false,
+            EventPattern::AgentRelated(id) => match event {
+                Event::AgentSpawned(a) | Event::AgentReady(a) | Event::AgentCompleted(a) => {
+                    *a == *id
                 }
-            }
+                Event::AgentFailed(a, _) => *a == *id,
+                _ => false,
+            },
             EventPattern::FailureEvents => {
-                matches!(event, Event::TaskFailed(_, _) | Event::AgentFailed(_, _) | Event::BuildFailed(_, _) | Event::CommitRejected { .. })
+                matches!(
+                    event,
+                    Event::TaskFailed(_, _)
+                        | Event::AgentFailed(_, _)
+                        | Event::BuildFailed(_, _)
+                        | Event::CommitRejected { .. }
+                )
             }
         })
     }

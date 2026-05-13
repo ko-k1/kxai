@@ -1,5 +1,5 @@
-use std::collections::{HashMap, BinaryHeap};
 use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap};
 
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::task::{Task, TaskState};
@@ -104,9 +104,9 @@ impl Scheduler {
         }
 
         let deps = self.dag.dependencies_of(task.id);
-        let all_deps_met = deps.iter().all(|dep_id| {
-            !self.running_tasks.contains_key(dep_id)
-        });
+        let all_deps_met = deps
+            .iter()
+            .all(|dep_id| !self.running_tasks.contains_key(dep_id));
 
         all_deps_met
     }

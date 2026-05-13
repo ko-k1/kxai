@@ -33,7 +33,10 @@ pub enum TaskState {
 
 impl TaskState {
     pub fn is_terminal(&self) -> bool {
-        matches!(self, TaskState::Merged | TaskState::Cancelled | TaskState::RetryExhausted)
+        matches!(
+            self,
+            TaskState::Merged | TaskState::Cancelled | TaskState::RetryExhausted
+        )
     }
 
     pub fn can_transition_to(&self, next: TaskState) -> bool {
@@ -45,6 +48,7 @@ impl TaskState {
             (TaskState::Running, TaskState::Retry) => true,
             (TaskState::Running, TaskState::Suspended) => true,
             (TaskState::Suspended, TaskState::Running) => true,
+            (TaskState::Retry, TaskState::Queued) => true,
             (TaskState::Retry, TaskState::Running) => true,
             (TaskState::Passed, TaskState::Merged) => true,
             (TaskState::Retry, TaskState::RetryExhausted) => true,
@@ -98,6 +102,7 @@ pub enum Scope {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     pub id: TaskId,
+    pub description: String,
     pub kind: TaskKind,
     pub state: TaskState,
     pub priority: u8,
@@ -107,4 +112,22 @@ pub struct Task {
     pub budget: TaskBudget,
     pub created_at: DateTime<Utc>,
     pub deadline: Option<DateTime<Utc>>,
+}
+
+impl Task {
+    pub fn target_paths(&self) -> Vec<std::path::PathBuf> {
+        self.context_refs
+            .iter()
+            .filter(|ctx| matches!(ctx.kind, ContextKind::File))
+            .map(|ctx| std::path::PathBuf::from(&ctx.id))
+            .collect()
+    }
+
+    pub fn writable_paths(&self) -> Vec<std::path::PathBuf> {
+        self.context_refs
+            .iter()
+            .filter(|ctx| matches!(ctx.kind, ContextKind::File) && ctx.scope == Scope::ReadWrite)
+            .map(|ctx| std::path::PathBuf::from(&ctx.id))
+            .collect()
+    }
 }

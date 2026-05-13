@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.0.4] — 2026-05-13
+
+### Added
+- **Explicit task descriptions and target scopes**: `Task` now carries a human-facing `description`, and file targets are expressed separately through scoped `context_refs`.
+- **Scoped worker execution metadata**: `AgentOutput` now includes `latency_ms`, `model`, and `snapshot_id` so the runtime can publish richer observability events for real task execution.
+- **Task-scope enforcement tests**: Added repository-level tests covering in-scope vs out-of-scope writes, plus workflow and validation tests for the Phase 2 single-agent path.
+
+### Changed
+- **Coordinator CLI task contract**: `--task` remains the human description, and repository-relative file targets are now passed explicitly with `--targets`.
+- **`MockWorkerAgent` execution flow**: The worker now snapshots task target paths, reads repository content into the mock-brain context, emits `AIThinkStarted`, and writes changes only to declared writable task paths instead of always producing `generated.rs`.
+- **`WorkflowDriver::complete_task()` inputs**: Workflow completion now uses the real `Task` and `SnapshotId` rather than reconstructing placeholder task metadata.
+- **`MockRepository` proposal lifecycle**: Proposed changes are now stored separately and only applied on commit, matching workflow semantics more closely.
+
+### Added
+- **Rust-focused deterministic validation pipeline**: `CommandValidationPipeline` runs practical Phase 2 checks for Rust workspaces using `cargo check`, `cargo clippy`, `cargo test`, and deterministic AST/security/semantic checks.
+
+### Fixed
+- **Out-of-scope change handling**: Workflow completion now rejects changes that target paths outside the task’s writable scope before validation or commit.
+- **Observability event accuracy**: Runtime `AIThinkCompleted` events now use the worker’s real token, latency, model, and reasoning data instead of placeholder values.
+
+## [0.0.3] — 2026-05-12
+
+### Added
+- **`is_hard: bool` field on `ValidationResult`**: Each validation gate now carries an `is_hard` flag. Hard gates (AST, TypeCheck, Security, Semantic) cause immediate fatal failure; soft gates (Lint, Tests) are eligible for retry.
+- **`ValidationFailed` variant on `TaskError`**: Carries `Vec<String>` reasons and `bool is_fatal` — signals retryable vs fatal failure to the runtime event loop.
+- **`AIThinkStarted` / `AIThinkCompleted` variants on `Event`**: Carry `agent_id`, `task_id`, `token_usage`, `latency_ms`, `model` for observability.
+- **`WorkflowResult` enum in `kxai_core::workflow`**: Three variants — `Committed(CommitId)`, `ValidationFailed { results, is_fatal }`, `Fatal(SystemError)` — replaces raw `Result<CommitId, SystemError>` return type.
+- **`retry_counts` field on `Runtime`**: `Arc<RwLock<HashMap<TaskId, u8>>>` tracking per-task retry attempts.
+- **Retry handling in `Runtime::handle_event()`**: On `ValidationFailed { is_fatal: false }` with retry budget remaining, transitions task to `Retry → Queued`, increments count, re-enqueues for dispatch. On hard failure or exhausted retries, transitions to `RetryExhausted`/`Failed`.
+- **Per-phase event publishing in `Runtime::dispatch_pending()`**: Spawned task now publishes `AIThinkCompleted`, `CommitAccepted`, or `TaskFailed` with appropriate error details.
+
+### Changed
+- **`WorkflowDriver::complete_task()` return type**: Now returns `Result<WorkflowResult, SystemError>` — validation failures are `Ok(WorkflowResult::ValidationFailed)` rather than `Err(...)`, treating them as recoverable workflow outcomes.
+- **`TaskStateMachine::can_transition_to`**: Added `(Retry, Queued) => true` transition to unblock retry re-enqueue by scheduler.
+
+### Fixed
+- **`MockValidationPipeline`**: Added `is_hard` field to all 6 `ValidationResult` literals — AST, TypeCheck, Security, Semantic are hard; Lint, Tests are soft.
+- **`MockWorkflowDriver::complete_task()`**: Updated to return `WorkflowResult`. Validation failures now return `Ok(WorkflowResult::ValidationFailed { results, is_fatal })` with `is_fatal` computed from hard gate failures. Repository errors remain `Err(SystemError)`.
+- **Removed unused `CommitId` import** from `MockWorkflowDriver`.
+
 ## [0.0.2] — 2026-05-12
 
 ### Fixed

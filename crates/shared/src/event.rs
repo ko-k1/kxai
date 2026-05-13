@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::error::SystemError;
-use crate::id::{AgentId, CommitId, EventId, ResourceId, SnapshotId, TaskId, TraitId, InterfaceId};
+use crate::id::{AgentId, CommitId, EventId, InterfaceId, ResourceId, SnapshotId, TaskId, TraitId};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Event {
@@ -17,10 +17,29 @@ pub enum Event {
     AgentCompleted(AgentId),
     AgentFailed(AgentId, crate::error::AgentError),
 
+    AIThinkStarted {
+        agent_id: AgentId,
+        task_id: TaskId,
+        model: String,
+    },
+    AIThinkCompleted {
+        agent_id: AgentId,
+        task_id: TaskId,
+        token_usage: u64,
+        latency_ms: u64,
+        model: String,
+    },
+
     SnapshotCreated(RepoSnapshot),
     ChangeProposed(ChangeProposal),
-    CommitAccepted { id: CommitId, agent: AgentId },
-    CommitRejected { id: CommitId, error: crate::error::RepoError },
+    CommitAccepted {
+        id: CommitId,
+        agent: AgentId,
+    },
+    CommitRejected {
+        id: CommitId,
+        error: crate::error::RepoError,
+    },
     RollbackInitiated(RepoSnapshot),
 
     BuildStarted(String),

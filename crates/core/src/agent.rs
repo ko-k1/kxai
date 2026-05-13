@@ -3,8 +3,8 @@ use kxai_shared::capability::Capability;
 use kxai_shared::error::AgentError;
 use kxai_shared::event::FileChange;
 use kxai_shared::id::AgentId;
-use kxai_shared::message::Message;
 use kxai_shared::id::TaskId;
+use kxai_shared::message::Message;
 use kxai_shared::task::Task;
 use serde::{Deserialize, Serialize};
 use std::error::Error;
@@ -65,18 +65,29 @@ pub struct AgentOutput {
     pub changes: Vec<FileChange>,
     pub reasoning: String,
     pub token_usage: u64,
+    pub latency_ms: u64,
+    pub model: String,
+    pub snapshot_id: kxai_shared::id::SnapshotId,
 }
 
 #[async_trait]
 pub trait AgentBehavior: Send + Sync {
-    async fn execute(&self, mailbox: &mut Mailbox, bus: &EventBus) -> Result<AgentOutput, AgentError>;
+    async fn execute(
+        &self,
+        mailbox: &mut Mailbox,
+        bus: &EventBus,
+    ) -> Result<AgentOutput, AgentError>;
 }
 
 pub type BehaviorCreationError = Box<dyn Error + Send + Sync>;
 
 #[async_trait]
 pub trait BehaviorFactory: Send + Sync {
-    async fn create_behavior(&self, task: &Task, agent_id: AgentId) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError>;
+    async fn create_behavior(
+        &self,
+        task: &Task,
+        agent_id: AgentId,
+    ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError>;
 }
 
 pub struct Agent {

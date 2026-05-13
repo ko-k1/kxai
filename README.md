@@ -80,4 +80,6 @@ The system is designed around a core principle: **deterministic parts belong to 
 
 ## Getting Started
 
+`KXAI_LIB_SEARCH_PATH` must be set to a valid native library search path before building the workspace. The build script validates this variable and fails fast with a clear message if it is missing or empty.
+
 *Coming soon.*

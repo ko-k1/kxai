@@ -77,7 +77,12 @@ impl Dag {
         true
     }
 
-    fn has_cycle(&self, node: TaskId, visited: &mut HashSet<TaskId>, in_progress: &mut HashSet<TaskId>) -> bool {
+    fn has_cycle(
+        &self,
+        node: TaskId,
+        visited: &mut HashSet<TaskId>,
+        in_progress: &mut HashSet<TaskId>,
+    ) -> bool {
         if in_progress.contains(&node) {
             return true;
         }
@@ -147,7 +152,14 @@ impl Dag {
             let depth = self
                 .reverse_edges
                 .get(&node)
-                .map(|deps| deps.iter().filter_map(|d| depths.get(d)).max().copied().unwrap_or(0) + 1)
+                .map(|deps| {
+                    deps.iter()
+                        .filter_map(|d| depths.get(d))
+                        .max()
+                        .copied()
+                        .unwrap_or(0)
+                        + 1
+                })
                 .unwrap_or(1);
             depths.insert(node, depth);
         }

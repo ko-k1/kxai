@@ -1,6 +1,6 @@
-pub mod error;
-pub mod id;
 pub mod capability;
-pub mod task;
+pub mod error;
 pub mod event;
+pub mod id;
 pub mod message;
+pub mod task;
