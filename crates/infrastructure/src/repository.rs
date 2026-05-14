@@ -27,6 +27,12 @@ pub struct MockRepository {
     proposals: RwLock<HashMap<kxai_shared::id::ProposalId, ChangeProposal>>,
 }
 
+impl Default for MockRepository {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl MockRepository {
     pub fn new() -> Self {
         Self {
@@ -106,7 +112,7 @@ impl Repository for MockRepository {
             proposals
                 .get(&proposal_id)
                 .cloned()
-                .ok_or_else(|| RepoError::ProposalNotFound(proposal_id))?
+                .ok_or(RepoError::ProposalNotFound(proposal_id))?
         };
         let mut files = self
             .files
@@ -151,9 +157,7 @@ impl Repository for MockRepository {
         let matcher = globber.compile_matcher();
 
         Ok(files
-            .keys()
-            .cloned()
-            .filter(|path| matcher.is_match(path))
+            .keys().filter(|&path| matcher.is_match(path)).cloned()
             .collect())
     }
 

@@ -126,6 +126,7 @@ impl Runtime {
                     .await
                     .retain(|_, v| *v != task_id);
                 self.retry_counts.write().await.remove(&task_id);
+                self.scheduler.write().await.complete_task(task_id);
             }
             Event::TaskFailed(task_id, err) => {
                 // Check if this is a retryable validation failure
@@ -184,13 +185,12 @@ impl Runtime {
                             .retain(|_, v| *v != task_id);
                         {
                             let mut scheduler = self.scheduler.write().await;
-                            scheduler.complete_task(task_id);
+                            scheduler.retry_task(task_id);
                             if let Some(t) = queued {
                                 scheduler.enqueue(t);
                             }
                         }
                         self.dispatch_pending().await;
-                        return;
                     }
                 } else {
                     warn!("task failed: {}: {}", task_id, err);

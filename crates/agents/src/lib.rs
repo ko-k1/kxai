@@ -17,6 +17,7 @@ pub struct MockWorkerAgent {
     agent_id: AgentId,
     brain: Arc<dyn Brain>,
     repo: Arc<dyn Repository>,
+    model_name: String,
 }
 
 impl MockWorkerAgent {
@@ -25,13 +26,18 @@ impl MockWorkerAgent {
         agent_id: AgentId,
         brain: Arc<dyn Brain>,
         repo: Arc<dyn Repository>,
-    ) -> Self {
-        Self {
+        model_name: String,
+    ) -> Result<Self, anyhow::Error> {
+        if model_name.trim().is_empty() {
+            return Err(anyhow::anyhow!("model_name cannot be empty"));
+        }
+        Ok(Self {
             task,
             agent_id,
             brain,
             repo,
-        }
+            model_name,
+        })
     }
 }
 
@@ -73,7 +79,7 @@ impl AgentBehavior for MockWorkerAgent {
                 Event::AIThinkStarted {
                     agent_id: self.agent_id,
                     task_id: self.task.id,
-                    model: "mock-brain".into(),
+                    model: self.model_name.clone(),
                 },
                 Some(self.agent_id),
                 None,
@@ -137,7 +143,7 @@ impl AgentBehavior for MockWorkerAgent {
             reasoning: format!("Applied mock change for task '{}'", self.task.description),
             token_usage: response.token_usage,
             latency_ms,
-            model: "mock-brain".into(),
+            model: self.model_name.clone(),
             snapshot_id: snapshot.id,
         })
     }

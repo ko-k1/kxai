@@ -204,10 +204,10 @@ pub enum LLMError {
     #[error("Token limit: requested {requested}, max {max}")]
     TokenLimit { requested: u64, max: u64 },
 
-    #[error("Provider error: {provider} - {status_code} - {message}")]
+    #[error("Provider error: {provider} - {status_code:?} - {message}")]
     ProviderError {
         provider: String,
-        status_code: u16,
+        status_code: Option<u16>,
         message: String,
     },
 

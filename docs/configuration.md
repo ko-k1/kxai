@@ -49,7 +49,7 @@ heartbeat_interval_ms = 5000
 agent_timeout_s = 120
 
 [llm]
-provider = "openai"              # openai, anthropic, mock, local
+provider = "openai"              # mock, openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, openrouter, z-ai, 302-ai, opencode, opencode-proxy
 api_key = "${OPENAI_API_KEY}"    # env var reference
 default_model = "gpt-4o"
 fallback_model = "gpt-4o-mini"
@@ -153,8 +153,17 @@ api_bind_address = "127.0.0.1:8080"
 | `KXAI_DEFAULT_MODEL` | `llm.default_model` | `KXAI_DEFAULT_MODEL=claude-sonnet-4` |
 | `KXAI_TOKEN_BUDGET` | `system.token_budget_per_minute` | `KXAI_TOKEN_BUDGET=100000` |
 | `KXAI_SANDBOX_MODE` | `sandbox.mode` | `KXAI_SANDBOX_MODE=container` |
-| `OPENAI_API_KEY` | Used by LLM adapter | |
-| `ANTHROPIC_API_KEY` | Used by LLM adapter | |
+| `OPENAI_API_KEY` | Used by OpenAI adapter | |
+| `ANTHROPIC_API_KEY` | Used by Anthropic adapter | |
+| `GEMINI_API_KEY` | Used by Gemini adapter | |
+| `DEEPSEEK_API_KEY` | Used by DeepSeek adapter | |
+| `GROQ_API_KEY` | Used by Groq adapter | |
+| `OPENROUTER_API_KEY` | Used by OpenRouter adapter | |
+| `ZAI_API_KEY` | Used by z.ai adapter | |
+| `THREE02_AI_API_KEY` | Used by 302.ai adapter | |
+| `OPENCODE_API_KEY` | Used by Opencode adapter | |
+| `OPENCODE_PROXY_API_KEY` | Used by Opencode-proxy adapter | |
+| `KXAI_LLM_API_KEY` | Fallback for any provider when provider-specific key is unset | |
 | `DATABASE_URL` | `storage.postgres.url` | |
 | `DISCORD_TOKEN` | `interaction.discord_token` | |
 
@@ -187,9 +196,14 @@ Global Options:
       --log-format <FORMAT>    Output format (text, json)
 
 Start Command Options:
-  --port <PORT>                API server port [default: 8080]
-  --workers <N>                Max concurrent workers
-  --sandbox <MODE>             Sandbox mode
+      --port <PORT>                API server port [default: 8080]
+      --workers <N>                Max concurrent workers
+      --sandbox <MODE>             Sandbox mode
+      --llm-provider <PROVIDER>    LLM provider [default: mock] (mock, openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, openrouter, z-ai, 302-ai, opencode, opencode-proxy)
+      --llm-api-key <KEY>          LLM API key (overrides {PROVIDER}_API_KEY / KXAI_LLM_API_KEY env)
+      --llm-model <MODEL>          Model name [default: mock-model]
+      --llm-base-url <URL>         Base URL for OpenAI-compatible providers
+      --llm-temperature <TEMP>     Temperature for generation [default: 0.7]
 
 Task Command Options:
   create --kind <KIND> --scope <SCOPE> --description <DESC>

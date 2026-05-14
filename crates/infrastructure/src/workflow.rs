@@ -50,13 +50,13 @@ impl WorkflowDriver for MockWorkflowDriver {
         self.repo
             .propose_change(proposal)
             .await
-            .map_err(|e| SystemError::Repository(e))?;
+            .map_err(SystemError::Repository)?;
 
         let commit_id = self
             .repo
             .commit(proposal_id)
             .await
-            .map_err(|e| SystemError::Repository(e))?;
+            .map_err(SystemError::Repository)?;
 
         Ok(WorkflowResult::Committed(commit_id))
     }

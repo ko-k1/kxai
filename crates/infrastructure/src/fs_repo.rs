@@ -256,7 +256,7 @@ impl Repository for FilesystemRepository {
             }
         }
 
-        for (path, _to_entry) in &to_files {
+        for path in to_files.keys() {
             if !from_files.contains_key(path) {
                 let resolved = self.base_path.join(path);
                 let content = tokio::fs::read(&resolved)

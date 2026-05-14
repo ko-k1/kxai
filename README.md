@@ -38,7 +38,7 @@ The system is designed around a core principle: **deterministic parts belong to 
 - **Agent Model**: Actor-based via Tokio channels or NATS
 - **Source Abstraction**: gitoxide / libgit2
 - **Semantic Analysis**: tree-sitter
-- **LLM Integration**: OpenAI-compatible API (pluggable)
+- **LLM Integration**: OpenAI-compatible, Anthropic/Claude, Google Gemini (pluggable, 11 provider presets)
 - **Storage**: SQLite (dev) → PostgreSQL (production)
 
 ## Documentation

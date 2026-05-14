@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::task::{Task, TaskState};
@@ -38,6 +38,7 @@ pub struct Scheduler {
     queue: BinaryHeap<ScheduledTask>,
     dag: Dag,
     running_tasks: HashMap<TaskId, AgentId>,
+    completed_tasks: HashSet<TaskId>,
     max_concurrent: usize,
     domain_limits: HashMap<String, usize>,
 }
@@ -48,6 +49,7 @@ impl Scheduler {
             queue: BinaryHeap::new(),
             dag: Dag::new(),
             running_tasks: HashMap::new(),
+            completed_tasks: HashSet::new(),
             max_concurrent,
             domain_limits: HashMap::new(),
         }
@@ -104,18 +106,20 @@ impl Scheduler {
         }
 
         let deps = self.dag.dependencies_of(task.id);
-        let all_deps_met = deps
-            .iter()
-            .all(|dep_id| !self.running_tasks.contains_key(dep_id));
 
-        all_deps_met
+        deps.iter().all(|dep_id| self.completed_tasks.contains(dep_id))
     }
 
     pub fn complete_task(&mut self, task_id: TaskId) {
         self.running_tasks.remove(&task_id);
+        self.completed_tasks.insert(task_id);
     }
 
     pub fn fail_task(&mut self, task_id: TaskId) {
+        self.running_tasks.remove(&task_id);
+    }
+
+    pub fn retry_task(&mut self, task_id: TaskId) {
         self.running_tasks.remove(&task_id);
     }
 

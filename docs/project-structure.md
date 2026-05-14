@@ -91,11 +91,12 @@ ai-cluster/
 │   │   │   │   ├── nats.rs
 │   │   │   │   └── redis.rs
 │   │   │   ├── llm/            # LLM adapter implementations
-│   │   │   │   ├── mod.rs
-│   │   │   │   ├── openai.rs
-│   │   │   │   ├── anthropic.rs
+│   │   │   │   ├── mod.rs      # Brain trait, Context, Response, re-exports
 │   │   │   │   ├── mock.rs
-│   │   │   │   └── config.rs
+│   │   │   │   ├── openai_compat.rs  # OpenAI + ~10 compatible providers
+│   │   │   │   ├── anthropic.rs
+│   │   │   │   ├── gemini.rs
+│   │   │   │   └── opencode.rs  # Native opencode serve adapter
 │   │   │   └── sandbox/        # Worker isolation backends
 │   │   │       ├── mod.rs
 │   │   │       ├── worktree.rs
@@ -274,6 +275,8 @@ storage-postgres = ["dep:sqlx-postgres"]
 queue-nats = ["dep:nats"]
 llm-openai = ["dep:async-openai"]
 llm-anthropic = ["dep:anthropic-sdk-rust"]
+llm-gemini = ["dep:reqwest"]
+llm-opencode = ["dep:reqwest"]
 sandbox-container = ["dep:bollard"]
 ```
 

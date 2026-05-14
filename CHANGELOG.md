@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.0.5] — 2026-05-14
+
+### Added
+- **Multi-provider LLM adapter system**: Three provider families behind a shared `Brain` trait:
+  - `OpenAiCompatibleBrain` — OpenAI-compatible API (OpenAI, DeepSeek, Groq, LM Studio, Ollama, OpenRouter, z.ai, 302.ai, and any provider sharing the `/chat/completions` wire format)
+  - `AnthropicBrain` — Anthropic/Claude Messages API with `x-api-key` auth and `anthropic-version` header
+  - `GeminiBrain` — Google Gemini AI Studio `generateContent` API with `x-goog-api-key` auth
+- **`reqwest` HTTP client** (`rustls-tls`) added to `kxai-infrastructure` for all LLM provider calls
+- **Coordinator `--llm-provider` CLI arg**: Selects provider at runtime (`mock`, `openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `lm-studio`, `ollama`, `openrouter`, `z-ai`, `302-ai`, `opencode`, `opencode-proxy`)
+- **Provider presets**: Each named provider maps to a default `base_url` and `model` — overridable via `--llm-base-url` and `--llm-model`
+- **API key resolution**: Priority chain — `--llm-api-key` CLI arg → `{PROVIDER}_API_KEY` env var → `KXAI_LLM_API_KEY` env var
+- **`model_name` field on `MockWorkerAgent`**: Threaded from coordinator through `BehaviorFactory`, used in `AIThinkStarted` and `AgentOutput` observability events instead of hardcoded `"mock-brain"`
+- **`OpencodeBrain`** — Native adapter for `opencode serve` REST API (`POST /session/:id/message`), HTTP Basic Auth, session reuse across `think()` calls
+- **Two new provider presets**: `--llm-provider opencode` (native adapter, default `http://localhost:4096`) and `--llm-provider opencode-proxy` (OpenAI-compatible via opencode-cli-proxy, default `http://localhost:18080/v1`)
+- **`OPENCODE_API_KEY` env var**: Resolved with priority `--llm-api-key` > `OPENCODE_API_KEY` > `KXAI_LLM_API_KEY`
+
+### Changed
+- **`crates/infrastructure/src/llm.rs`**: Converted to `llm/mod.rs` directory module with per-adapter sub-modules (`mock.rs`, `openai_compat.rs`, `anthropic.rs`, `gemini.rs`). All existing import paths (`kxai_infrastructure::llm::*`) unchanged.
+- **`AppBehaviorFactory`**: Stores `Arc<dyn Brain>` instead of `Arc<MockBrain>` to support any LLM provider
+- **`MockWorkerAgent::new()`**: Accepts additional `model_name: String` parameter for observability
+- **Documentation**: Updated `docs/configuration.md` (provider list, env vars, CLI flags), `docs/project-structure.md` (llm/ directory listing), and `README.md` (Stack line) to reflect opencode provider additions
+
 ## [0.0.4] — 2026-05-13
 
 ### Added

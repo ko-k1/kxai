@@ -12,7 +12,7 @@ impl TaskId {
 
 impl Default for TaskId {
     fn default() -> Self {
-        Self::new()
+        Self(Uuid::nil())
     }
 }
 
@@ -33,7 +33,7 @@ impl AgentId {
 
 impl Default for AgentId {
     fn default() -> Self {
-        Self::new()
+        Self(Uuid::nil())
     }
 }
 
@@ -45,6 +45,12 @@ impl std::fmt::Display for AgentId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct EventId(pub Uuid);
+
+impl Default for EventId {
+    fn default() -> Self {
+        Self(Uuid::nil())
+    }
+}
 
 impl EventId {
     pub fn new() -> Self {
@@ -61,6 +67,12 @@ impl std::fmt::Display for EventId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SnapshotId(pub Uuid);
 
+impl Default for SnapshotId {
+    fn default() -> Self {
+        Self(Uuid::nil())
+    }
+}
+
 impl SnapshotId {
     pub fn new() -> Self {
         Self(Uuid::now_v7())
@@ -75,6 +87,12 @@ impl std::fmt::Display for SnapshotId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ProposalId(pub Uuid);
+
+impl Default for ProposalId {
+    fn default() -> Self {
+        Self(Uuid::nil())
+    }
+}
 
 impl ProposalId {
     pub fn new() -> Self {
@@ -91,6 +109,12 @@ impl std::fmt::Display for ProposalId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CommitId(pub Uuid);
 
+impl Default for CommitId {
+    fn default() -> Self {
+        Self(Uuid::nil())
+    }
+}
+
 impl CommitId {
     pub fn new() -> Self {
         Self(Uuid::now_v7())
@@ -105,6 +129,12 @@ impl std::fmt::Display for CommitId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TraitId(pub Uuid);
+
+impl Default for TraitId {
+    fn default() -> Self {
+        Self(Uuid::nil())
+    }
+}
 
 impl TraitId {
     pub fn new() -> Self {
@@ -121,6 +151,12 @@ impl std::fmt::Display for TraitId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct InterfaceId(pub Uuid);
 
+impl Default for InterfaceId {
+    fn default() -> Self {
+        Self(Uuid::nil())
+    }
+}
+
 impl InterfaceId {
     pub fn new() -> Self {
         Self(Uuid::now_v7())
@@ -135,6 +171,12 @@ impl std::fmt::Display for InterfaceId {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ResourceId(pub Uuid);
+
+impl Default for ResourceId {
+    fn default() -> Self {
+        Self(Uuid::nil())
+    }
+}
 
 impl ResourceId {
     pub fn new() -> Self {
