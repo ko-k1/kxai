@@ -1,6 +1,6 @@
 ---
 title: Project Status
-last_updated: 2026-05-15
+last_updated: 2026-05-16
 build_command: KXAI_LIB_SEARCH_PATH=/usr/lib cargo build -p kxai-shared -p kxai-core -p kxai-client -p kxai-cli -p kxai-tui -p kxaid
 test_command: KXAI_LIB_SEARCH_PATH=/usr/lib cargo test -p kxai-shared -p kxai-core -p kxai-client -p kxai-cli -p kxai-tui -p kxaid
 ---
@@ -22,7 +22,7 @@ test_command: KXAI_LIB_SEARCH_PATH=/usr/lib cargo test -p kxai-shared -p kxai-co
 | `kxai-cli` | bin | ✅ | ✅ pass |
 | `kxai-tui` | bin | ✅ | ✅ pass |
 | `kxaid` | bin | ✅ | ✅ pass |
-| `kxai-gui` | bin | ❌ blocked | — |
+| `kxai-gui` | bin | ✅ (needs GPU deps) | — |
 
 ## Consumer Apps
 
@@ -69,13 +69,15 @@ test_command: KXAI_LIB_SEARCH_PATH=/usr/lib cargo test -p kxai-shared -p kxai-co
 
 ## Known Gaps
 
-1. **SubscriberRegistry not wired** — `fan_out()` never called, TCP subscribers get no events
+1. **SubscriberRegistry not wired** — `fan_out()` removed, TCP subscribers get no events
 2. **TCP cancel/retry are stubs** — HTTP versions work, TCP handlers echo IDs
 3. **No real LLM integration** — MockBrain completes instantly (~8ms)
 4. **CLI has 4 stub commands** — `trace`, `config`, `agent`, partial `status`
 5. **Scheduler only tracks queued tasks** — no API for running/completed
-6. **GUI blocked on environment** — needs macOS/Linux GPU drivers
-7. **Docs are aspirational** — architecture/interaction-model docs describe a system different from actual build
+6. **GUI needs GPU deps** — compiles on macOS/Linux with Metal/X11 but not Windows
+7. **Docs partially synced** — `project-structure.md` updated; `architecture.md` still aspirational
+8. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
+9. **Unbounded channel risk** — `SubscriberRegistry::register()` switched to bounded (cap 1024)
 
 ## Common Commands
 

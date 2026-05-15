@@ -1,6 +1,6 @@
 ---
 title: Project Tasks
-last_updated: 2026-05-15
+last_updated: 2026-05-16
 ---
 
 # Project Tasks
@@ -8,12 +8,11 @@ last_updated: 2026-05-15
 ## Active
 
 ### T-001: Wire SubscriberRegistry to EventBus
-- **Status**: pending | **Priority**: high | **Area**: daemon
+- **Status**: blocked (needs event forwarding path) | **Priority**: high | **Area**: daemon
 - **Depends on**: —
-- **Desc**: `SubscriberRegistry::fan_out()` exists but is never called.
-  TCP event subscribers (`subscribe` RPC) receive zero events.
-  Wire it into the daemon's event publication path so that events
-  published on the EventBus are forwarded to all registered subscribers.
+- **Desc**: `SubscriberRegistry::fan_out()` was removed during dead code cleanup.
+  TCP event subscribers still exist in the protocol but receive zero events.
+  Wire the registry into the daemon's event publication path.
 - **Acceptance**: Opening a subscribe connection on a dedicated TCP
   socket yields events in real-time as tasks are submitted.
 
@@ -60,17 +59,11 @@ last_updated: 2026-05-15
   Needs real implementations or explicit error messages.
 
 ### T-006: Dead code cleanup
-- **Status**: pending | **Priority**: low | **Area**: all
-- **Depends on**: —
-- **Desc**: Multiple warnings across all crates:
-  - `apps/kxaid/src/handler.rs:68`: unused `send_event` fn
-  - `apps/kxaid/src/subscriber.rs:50`: unused `fan_out` method
-  - `apps/kxaid/src/config.rs`: unused config fields (`port`, `workers`, `llm_temperature`)
-  - `apps/kxaid/src/handler.rs:186`: unused `cmd_tx` param in `handle_cancel_task`
-  - `apps/kxai-tui/src/app.rs:14`: unused `Submit` variant in `Mode` enum
-  - `apps/kxai-tui/src/app.rs:24`: unused `running_count` field
-  - `apps/kxai-cli/src/commands/init.rs:45`: unused `scheduler` field
-  - Various unused output formatters in `apps/kxai-cli/src/output/format.rs`
+- **Status**: ✅ done | **Priority**: low | **Area**: all
+- **Desc**: All 14+ compiler warnings fixed. Removed `send_event`, `fan_out`,
+  `JsonOutput`, `print_json`, `print_key_value`, `SummaryBuilder`, `running_count`,
+  unused config fields, unused imports. `Mode::Submit` kept with `#[allow(dead_code)]`.
+  `cmd_tx` param prefixed with `_`.
 
 ### T-007: Real LLM integration for daemon
 - **Status**: pending | **Priority**: medium | **Area**: daemon
@@ -105,13 +98,11 @@ last_updated: 2026-05-15
   not just queued ones.
 
 ### T-010: Doc sync — aspirational docs vs actual codebase
-- **Status**: pending | **Priority**: low | **Area**: docs
-- **Depends on**: —
-- **Desc**: `docs/architecture.md`, `docs/interaction-model.md`,
-  `docs/project-structure.md`, `docs/configuration.md`, and `docs/roadmap.md`
-  describe a planned system (agent hierarchy, NATS, PostgreSQL, multi-process)
-  that differs significantly from the actual daemon+TCP+client architecture.
-  Update to reflect reality while keeping the longer-term vision as "Planned" sections.
+- **Status**: partial | **Priority**: low | **Area**: docs
+- **Desc**: `docs/project-structure.md` updated to match current layout.
+  `docs/architecture.md`, `docs/interaction-model.md`, `docs/configuration.md`,
+  and `docs/roadmap.md` still describe a planned system (NATS, PostgreSQL, multi-process)
+  that differs from actual daemon+TCP+client architecture.
 
 ## Backlog
 

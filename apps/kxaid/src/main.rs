@@ -137,7 +137,7 @@ async fn main() -> anyhow::Result<()> {
     );
     let running_agents = runtime.running_agents_arc();
     let tasks = runtime.tasks_arc();
-    let cmd_tx = runtime.command_sender();
+    let _cmd_tx = runtime.command_sender();
 
     let runtime_handle = tokio::spawn(async move {
         runtime.run().await;
@@ -163,7 +163,7 @@ async fn main() -> anyhow::Result<()> {
     let start_time = Instant::now();
 
     let daemon_state = Arc::new(DaemonState {
-        cmd_tx: cmd_tx.clone(),
+        cmd_tx: _cmd_tx.clone(),
         running_agents,
         tasks,
         scheduler: scheduler.clone(),
@@ -209,7 +209,7 @@ async fn main() -> anyhow::Result<()> {
     tokio::signal::ctrl_c().await?;
     info!("received ctrl-c, shutting down daemon");
 
-    if let Err(e) = cmd_tx.send(kxai_core::runtime::RuntimeCommand::Shutdown).await {
+    if let Err(e) = _cmd_tx.send(kxai_core::runtime::RuntimeCommand::Shutdown).await {
         error!("failed to send shutdown: {e}");
     }
 
@@ -228,20 +228,14 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-// ── Inline brain/behavior factory setup ──
-// Replicating the essential pieces from CLI's init.rs to avoid circular deps.
+// ── Brain creation ──
 
-use std::sync::Arc as StdArc;
-
-use kxai_agents::MockWorkerAgent;
-use kxai_core::agent::{AgentBehavior, BehaviorCreationError, BehaviorFactory};
+use kxai_agents::factory::AppBehaviorFactory;
 use kxai_infrastructure::llm::{
     Brain, MockBrain, OpenAiCompatibleBrain, OpencodeBrain,
 };
 use kxai_infrastructure::llm::opencode::OpencodeConfig;
 use kxai_infrastructure::llm::openai_compat::OpenAiCompatConfig;
-use kxai_shared::id::AgentId;
-use kxai_shared::task::Task;
 
 fn create_brain(
     provider: &str,
@@ -249,16 +243,16 @@ fn create_brain(
     model: Option<&str>,
     base_url: Option<&str>,
     temperature: f64,
-) -> anyhow::Result<(StdArc<dyn Brain>, String)> {
+) -> anyhow::Result<(Arc<dyn Brain>, String)> {
     if provider == "mock" {
-        return Ok((StdArc::new(MockBrain), "mock-brain".into()));
+        return Ok((Arc::new(MockBrain), "mock-brain".into()));
     }
 
     if provider == "opencode" {
         let password = api_key.clone().unwrap_or_default();
         let model = model.unwrap_or("default").to_string();
         return Ok((
-            StdArc::new(OpencodeBrain::new(OpencodeConfig {
+            Arc::new(OpencodeBrain::new(OpencodeConfig {
                 base_url: base_url.unwrap_or("http://localhost:4096").to_string(),
                 password,
                 model: model.clone(),
@@ -269,13 +263,12 @@ fn create_brain(
         ));
     }
 
-    // OpenAI-compatible fallback
     let resolved_model = model.unwrap_or("gpt-4o").to_string();
     let resolved_base_url = base_url.unwrap_or("https://api.openai.com/v1").to_string();
     let resolved_key = api_key.unwrap_or_default();
 
     Ok((
-        StdArc::new(OpenAiCompatibleBrain::new(OpenAiCompatConfig {
+        Arc::new(OpenAiCompatibleBrain::new(OpenAiCompatConfig {
             base_url: resolved_base_url,
             api_key: resolved_key,
             model: resolved_model.clone(),
@@ -286,41 +279,10 @@ fn create_brain(
     ))
 }
 
-pub struct AppBehaviorFactory {
-    brain: StdArc<dyn Brain>,
-    repo: StdArc<dyn Repository>,
-    model_name: String,
-}
-
-impl AppBehaviorFactory {
-    fn new(brain: StdArc<dyn Brain>, repo: StdArc<dyn Repository>, model_name: String) -> Self {
-        Self { brain, repo, model_name }
-    }
-}
-
-#[async_trait::async_trait]
-impl BehaviorFactory for AppBehaviorFactory {
-    async fn create_behavior(
-        &self,
-        task: &Task,
-        agent_id: AgentId,
-    ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
-        let agent = MockWorkerAgent::new(
-            task.clone(),
-            agent_id,
-            self.brain.clone(),
-            self.repo.clone(),
-            self.model_name.clone(),
-        )
-        .map_err(|e| -> BehaviorCreationError { e.into() })?;
-        Ok(Box::new(agent))
-    }
-}
-
 fn create_behavior_factory(
-    brain: StdArc<dyn Brain>,
-    repo: StdArc<dyn Repository>,
+    brain: Arc<dyn Brain>,
+    repo: Arc<dyn Repository>,
     model_name: String,
-) -> StdArc<dyn BehaviorFactory> {
-    StdArc::new(AppBehaviorFactory::new(brain, repo, model_name))
+) -> Arc<dyn kxai_core::agent::BehaviorFactory> {
+    Arc::new(AppBehaviorFactory::new(brain, repo, model_name))
 }

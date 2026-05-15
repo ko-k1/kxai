@@ -5,6 +5,8 @@ use kxai_shared::event::EventRecord;
 use kxai_shared::protocol::SubscribeFilter;
 use tokio::sync::{RwLock, mpsc};
 
+const SUBSCRIBER_CHANNEL_CAPACITY: usize = 1024;
+
 /// Holds all active event subscriptions.
 /// Currently a stub — all subscribed clients receive every event.
 /// Future: filter evaluation, backpressure, reconnect replay.
@@ -15,8 +17,8 @@ pub struct SubscriberRegistry {
 
 pub struct Subscriber {
     pub id: u64,
-    pub sender: mpsc::UnboundedSender<EventRecord>,
-    pub filter: SubscribeFilter,
+    pub _sender: mpsc::Sender<EventRecord>,
+    pub _filter: SubscribeFilter,
 }
 
 impl SubscriberRegistry {
@@ -30,13 +32,13 @@ impl SubscriberRegistry {
     pub async fn register(
         &self,
         filter: SubscribeFilter,
-    ) -> (u64, mpsc::UnboundedReceiver<EventRecord>) {
+    ) -> (u64, mpsc::Receiver<EventRecord>) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(SUBSCRIBER_CHANNEL_CAPACITY);
         let sub = Subscriber {
             id,
-            sender: tx,
-            filter,
+            _sender: tx,
+            _filter: filter,
         };
         self.subs.write().await.push(sub);
         (id, rx)
@@ -44,15 +46,6 @@ impl SubscriberRegistry {
 
     pub async fn unregister(&self, id: u64) {
         self.subs.write().await.retain(|s| s.id != id);
-    }
-
-    /// Fan out an event to all subscribers (filter-aware in future).
-    pub async fn fan_out(&self, event: &EventRecord) {
-        let subs = self.subs.read().await;
-        for sub in subs.iter() {
-            // Future: apply sub.filter to decide if this event matches
-            let _ = sub.sender.send(event.clone());
-        }
     }
 
     pub async fn subscriber_count(&self) -> usize {

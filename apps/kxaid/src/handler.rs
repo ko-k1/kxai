@@ -65,13 +65,6 @@ async fn send_response(writer: &Arc<Mutex<tokio::io::WriteHalf<TcpStream>>>, res
     }
 }
 
-async fn send_event(writer: &Arc<Mutex<tokio::io::WriteHalf<TcpStream>>>, frame: &EventFrame) {
-    let mut w = writer.lock().await;
-    if let Err(e) = transport::send_frame_raw(&mut *w, frame).await {
-        error!("failed to send event: {e}");
-    }
-}
-
 async fn dispatch(
     req: &RequestEnvelope,
     state: &DaemonState,
@@ -183,7 +176,7 @@ async fn handle_get_task(req: &RequestEnvelope) -> ResponseEnvelope {
 
 async fn handle_cancel_task(
     req: &RequestEnvelope,
-    cmd_tx: &mpsc::Sender<RuntimeCommand>,
+    _cmd_tx: &mpsc::Sender<RuntimeCommand>,
 ) -> ResponseEnvelope {
     let task_id_str = req.params["task_id"].as_str().unwrap_or("");
     // Future: parse TaskId from string and send CancelTask

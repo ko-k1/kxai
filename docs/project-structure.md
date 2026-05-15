@@ -14,12 +14,11 @@ reading_order: 0
 The project follows the principle that **"role" and "runtime" must be separated** — the core runtime is like an OS kernel, and agents are user-space processes that run on top of it.
 
 ```
-ai-cluster/
+kxai/
 │
 ├── Cargo.toml                  # Workspace root
 ├── Cargo.lock
 ├── rust-toolchain.toml         # Rust version pinning
-├── .clippy.toml                # Lint configuration
 │
 ├── crates/
 │   │
@@ -27,199 +26,130 @@ ai-cluster/
 │   │   │                       # No AI dependency. Deterministic. Pluggable.
 │   │   │
 │   │   ├── Cargo.toml
-│   │   ├── src/
-│   │   │   ├── lib.rs
-│   │   │   ├── agent/          # Agent trait, lifecycle, mailbox
-│   │   │   │   ├── mod.rs
-│   │   │   │   ├── lifecycle.rs
-│   │   │   │   ├── mailbox.rs
-│   │   │   │   └── traits.rs
-│   │   │   ├── task/           # Task model, state machine, dependency graph
-│   │   │   │   ├── mod.rs
-│   │   │   │   ├── state.rs
-│   │   │   │   ├── dag.rs
-│   │   │   │   └── budget.rs
-│   │   │   ├── event/          # Event types, bus, sourcing
-│   │   │   │   ├── mod.rs
-│   │   │   │   ├── bus.rs
-│   │   │   │   ├── sourcing.rs
-│   │   │   │   └── types.rs
-│   │   │   ├── message/        # Inter-agent message protocol
-│   │   │   │   ├── mod.rs
-│   │   │   │   └── types.rs
-│   │   │   ├── memory/         # Memory layers (global/domain/task)
-│   │   │   │   ├── mod.rs
-│   │   │   │   ├── global.rs
-│   │   │   │   ├── domain.rs
-│   │   │   │   ├── task.rs
-│   │   │   │   └── cache.rs
-│   │   │   ├── scheduler/      # Task scheduling, resource management
-│   │   │   │   ├── mod.rs
-│   │   │   │   ├── topological.rs
-│   │   │   │   └── resource.rs
-│   │   │   ├── runtime/        # Agent runtime, coordination
-│   │   │   │   ├── mod.rs
-│   │   │   │   └── coordinator.rs
-│   │   │   └── types/          # Shared types (ids, errors, etc.)
-│   │   │       ├── mod.rs
-│   │   │       ├── id.rs
-│   │   │       └── error.rs
-│   │   │
-│   │   ├── tests/              # Core runtime unit tests
-│   │   │   └── ...
-│   │   └── benches/            # Core runtime benchmarks
-│   │       └── ...
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       ├── agent.rs        # Agent trait, lifecycle, mailbox
+│   │       ├── task.rs         # Task model, state machine, DAG
+│   │       ├── event.rs        # Event bus, patterns, sourcing
+│   │       ├── message.rs      # Inter-agent message protocol
+│   │       ├── memory.rs       # Memory layers
+│   │       ├── scheduler.rs    # Task scheduling, priority aging
+│   │       ├── runtime.rs      # Agent runtime, coordination
+│   │       ├── validation.rs   # Validation pipeline trait
+│   │       └── workflow.rs     # Workflow driver trait
 │   │
 │   ├── infrastructure/         # === PLUGGABLE BACKENDS ===
 │   │   │                       # Implementations of core traits
 │   │   │
 │   │   ├── Cargo.toml
-│   │   ├── src/
-│   │   │   ├── lib.rs
-│   │   │   ├── repository/     # Git-backed repository
-│   │   │   │   ├── mod.rs
-│   │   │   │   ├── git_impl.rs
-│   │   │   │   ├── mock_impl.rs
-│   │   │   │   └── tempdir_impl.rs
-│   │   │   ├── storage/        # Persistence (SQLite → PostgreSQL)
-│   │   │   │   ├── mod.rs
-│   │   │   │   ├── sqlite.rs
-│   │   │   │   └── schema.rs
-│   │   │   ├── queue/          # Event/message queue backend
-│   │   │   │   ├── mod.rs
-│   │   │   │   ├── memory.rs
-│   │   │   │   ├── nats.rs
-│   │   │   │   └── redis.rs
-│   │   │   ├── llm/            # LLM adapter implementations
-│   │   │   │   ├── mod.rs      # Brain trait, Context, Response, re-exports
-│   │   │   │   ├── mock.rs
-│   │   │   │   ├── openai_compat.rs  # OpenAI + ~10 compatible providers
-│   │   │   │   ├── anthropic.rs
-│   │   │   │   ├── gemini.rs
-│   │   │   │   └── opencode.rs  # Native opencode serve adapter
-│   │   │   └── sandbox/        # Worker isolation backends
-│   │   │       ├── mod.rs
-│   │   │       ├── worktree.rs
-│   │   │       ├── container.rs
-│   │   │       └── tempdir.rs
-│   │   │
-│   │   └── tests/
-│   │       └── ...
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       ├── fs_repo.rs      # Filesystem-backed repository
+│   │       ├── repository.rs   # Repository trait + mock
+│   │       ├── llm/            # LLM adapter implementations
+│   │       │   ├── mod.rs      # Brain trait, Context, Response
+│   │       │   ├── mock.rs
+│   │       │   ├── openai_compat.rs
+│   │       │   ├── anthropic.rs
+│   │       │   ├── gemini.rs
+│   │       │   └── opencode.rs
+│   │       ├── validation.rs   # Command validation pipeline
+│   │       └── workflow.rs     # Workflow driver impls
 │   │
 │   ├── semantic/               # === CODE UNDERSTANDING ===
 │   │   │                       # Deterministic, no AI involvement
 │   │   │
 │   │   ├── Cargo.toml
-│   │   ├── src/
-│   │   │   ├── lib.rs
-│   │   │   ├── parser/         # tree-sitter based AST parser
-│   │   │   │   ├── mod.rs
-│   │   │   │   ├── rust.rs
-│   │   │   │   └── typescript.rs
-│   │   │   ├── symbols/        # Symbol resolution
-│   │   │   │   ├── mod.rs
-│   │   │   │   └── resolver.rs
-│   │   │   ├── graph/          # Code graphs (dependency, call, ownership)
-│   │   │   │   ├── mod.rs
-│   │   │   │   ├── dependency.rs
-│   │   │   │   ├── call.rs
-│   │   │   │   └── ownership.rs
-│   │   │   └── indexing/       # Persistent index
-│   │   │       ├── mod.rs
-│   │   │       └── store.rs
-│   │   │
-│   │   └── tests/
-│   │       └── ...
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       ├── parser.rs       # AST parser stubs
+│   │       ├── symbols.rs      # Symbol table
+│   │       ├── graph.rs        # Code graphs (dependency, call, ownership)
+│   │       └── indexing.rs     # Semantic index + impact analysis
 │   │
 │   ├── agents/                 # === BUILT-IN AGENTS ===
 │   │   │                       # Plugin-like, run on core runtime
 │   │   │
 │   │   ├── Cargo.toml
-│   │   ├── src/
-│   │   │   ├── lib.rs
-│   │   │   ├── backend/        # Backend code generation
-│   │   │   │   ├── mod.rs
-│   │   │   │   └── agent.rs
-│   │   │   ├── frontend/       # Frontend code generation
-│   │   │   │   ├── mod.rs
-│   │   │   │   └── agent.rs
-│   │   │   ├── reviewer/       # Code review
-│   │   │   │   ├── mod.rs
-│   │   │   │   └── agent.rs
-│   │   │   ├── planner/        # Task decomposition
-│   │   │   │   ├── mod.rs
-│   │   │   │   └── agent.rs
-│   │   │   └── tester/         # Test generation
-│   │   │       ├── mod.rs
-│   │   │       └── agent.rs
-│   │   │
-│   │   └── tests/
-│   │       └── ...
+│   │   └── src/
+│   │       ├── lib.rs          # MockWorkerAgent
+│   │       └── factory.rs      # AppBehaviorFactory (shared)
 │   │
-│   └── shared/                 # === SHARED UTILITIES ===
+│   ├── client/                 # === DAEMON CLIENT ===
+│   │   │
+│   │   ├── Cargo.toml
+│   │   └── src/
+│   │       ├── lib.rs
+│   │       ├── client.rs       # DaemonClient + EventStream
+│   │       ├── discovery.rs    # Port file discovery
+│   │       └── transport.rs    # Frame I/O
+│   │
+│   └── shared/                 # === SHARED TYPES ===
 │       │
 │       ├── Cargo.toml
 │       └── src/
 │           ├── lib.rs
-│           ├── types/          # Shared types across all crates
-│           │   ├── mod.rs
-│           │   ├── task.rs
-│           │   ├── agent.rs
-│           │   ├── event.rs
-│           │   └── capability.rs
-│           ├── protocol/       # Serialization protocol
-│           │   ├── mod.rs
-│           │   └── serde.rs
-│           └── utils/          # Common utilities
-│               ├── mod.rs
-│               ├── id_gen.rs
-│               └── time.rs
+│           ├── id.rs
+│           ├── task.rs
+│           ├── agent.rs
+│           ├── protocol.rs
+│           ├── event.rs
+│           ├── error.rs
+│           └── capability.rs
 │
 ├── apps/                       # === EXECUTABLES ===
 │   │
-│   ├── coordinator/            # Coordinator daemon
+│   ├── kxaid/                  # Daemon (TCP + HTTP)
 │   │   ├── Cargo.toml
 │   │   └── src/
-│   │       └── main.rs
+│   │       ├── main.rs
+│   │       ├── config.rs
+│   │       ├── handler.rs      # TCP dispatch
+│   │       ├── http.rs         # Axum REST + SSE
+│   │       └── subscriber.rs   # Event subscriber registry
 │   │
-│   ├── worker/                 # Worker daemon (for distributed mode)
+│   ├── cli/                    # CLI interface
 │   │   ├── Cargo.toml
 │   │   └── src/
-│   │       └── main.rs
+│   │       ├── main.rs
+│   │       ├── commands/
+│   │       │   ├── mod.rs
+│   │       │   ├── init.rs     # Runtime + brain initialization
+│   │       │   ├── task.rs
+│   │       │   ├── agent.rs
+│   │       │   ├── status.rs
+│   │       │   ├── start.rs
+│   │       │   ├── trace.rs
+│   │       │   └── config.rs
+│   │       └── output/
+│   │           ├── mod.rs
+│   │           └── format.rs   # print_table only
 │   │
-│   └── cli/                    # CLI interface
+│   ├── tui/                    # TUI dashboard (ratatui)
+│   │   ├── Cargo.toml
+│   │   └── src/
+│   │       ├── main.rs
+│   │       ├── app.rs
+│   │       └── ui.rs
+│   │
+│   └── gui/                    # GUI (gpui, macOS/Linux only)
 │       ├── Cargo.toml
 │       └── src/
 │           ├── main.rs
-│           ├── commands/       # CLI subcommands
-│           │   ├── mod.rs
-│           │   ├── task.rs
-│           │   ├── agent.rs
-│           │   ├── status.rs
-│           │   └── config.rs
-│           └── output/         # Output formatting (table, json)
-│               ├── mod.rs
-│               └── format.rs
+│           ├── app.rs
+│           ├── views.rs
+│           └── theme.rs
 │
 ├── docs/                       # Documentation
-│   ├── README.md
 │   ├── vision.md
-│   ├── architecture.md
-│   ├── agent-model.md
 │   ├── ...
 │   └── adr/
 │       └── ...
 │
-├── scripts/                    # Development scripts
-│   ├── setup.sh
-│   └── ci.sh
-│
-└── tests/                      # Integration tests (end-to-end)
-    ├── common/
-    │   └── mod.rs
-    ├── mock_llm.rs
-    ├── single_agent.rs
-    └── multi_agent.rs
+└── dev/                        # Dev tracking
+    ├── progress.md
+    ├── status.md
+    └── tasks.md
 ```
 
 ## Key Design Rules
@@ -232,16 +162,16 @@ The core runtime crate (`crates/core`) must not depend on:
 - `crates/semantic` (semantic indexing is optional enhancement, not core)
 - Any LLM SDK
 
-The core only depends on `shared/types` for common type definitions.
+The core only depends on `kxai-shared` for common type definitions.
 
 ### 2. Role vs. Runtime Separation
 
 ```
-core/agent/     = "how agents work" (lifecycle, mailbox, state)
-agents/backend/ = "what this agent does" (business logic)
+core/src/agent.rs     = "how agents work" (lifecycle, mailbox, state)
+agents/src/lib.rs     = "what this agent does" (business logic)
 
-agents/ depends on core/agent/
-core/agent/ does NOT depend on agents/
+agents/ depends on core/agent
+core/ does NOT depend on agents/
 ```
 
 This is the OS kernel / user-space process analogy — the kernel doesn't know what user-space programs do.
@@ -252,18 +182,19 @@ In Phase 1-3, everything runs in a single process:
 
 ```
 Apps:
-  coordinator/   → main binary
-  cli/           → same binary, different mode
+  kxaid/   → daemon (TCP + HTTP)
+  cli/     → CLI tool (connects to daemon or runs self-contained)
+  tui/     → TUI dashboard (connects to daemon)
 
-Crates linked: core, infrastructure (memory queue, mock LLM, SQLite)
+Crates linked: core, infrastructure, agents, shared, client
 ```
 
-In Phase 5, split into separate processes:
+In Phase 5+, split into distributed processes:
 
 ```
-coordinator/   → separate daemon process
-worker/        → separate daemon process (can run on other machines)
-cli/           → connects to coordinator via gRPC/NATS
+kxaid/   → daemon process (per project)
+worker/  → worker processes (can run on other machines, future)
+cli/     → connects to daemon via TCP
 ```
 
 ### 4. Feature Flags for Backend Selection
@@ -283,19 +214,19 @@ sandbox-container = ["dep:bollard"]
 ## Crate Dependency Direction
 
 ```
-shared/types  (no deps on other crates)
+kxai-shared  (no deps on other workspace crates)
+    ↑
+    ├──────────────┐
+core/             client/  (depends on shared only)
     ↑
     │
-core/  (depends on shared/types)
+semantic/  (depends on shared)
     ↑
     │
-semantic/  (depends on shared/types)
+infrastructure/  (depends on core + shared)
     ↑
     │
-infrastructure/  (depends on core traits, shared/types)
-    ↑
-    │
-agents/  (depends on core traits, shared/types)
+agents/  (depends on core + infrastructure + shared)
     ↑
     │
 apps/  (depends on everything, wires it together)

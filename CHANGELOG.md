@@ -1,6 +1,36 @@
 # Changelog
 
-## [0.0.7] — 2026-05-15
+## [0.0.8] — 2026-05-16
+
+### Removed
+- **28 empty sub-directories**: Removed all empty planned-module scaffolding under `crates/*/` (agents/backend, agents/frontend, agents/planner, agents/reviewer, agents/tester, apps/*, core/agent, core/event, core/memory, core/message, core/runtime, core/scheduler, core/task, infrastructure/*, semantic/*, shared/*). Actual source code lives in `crates/*/src/` files, not separate directories.
+- **`apps/coordinator/`**: Deleted entirely. Its functionality (submit task + wait for completion) was already fully duplicated in `apps/cli/src/commands/task.rs:handle_task_create_self_contained()` and `apps/kxaid/src/main.rs`. The `AppBehaviorFactory` and `create_brain` were also duplicated.
+- **`chatlog.txt`**: Stale 2563-line AI chat log from early development.
+- **`scripts/cc-wrapper`**: Linux bash script, unused on Windows.
+- **Root `src/`**: Empty stub directory.
+
+### Changed
+- **Workspace `Cargo.toml`**: Version bumped to `0.0.8`.
+- **`crates/semantic/`**: Populated with real module stubs — `parser.rs` (AST parsing interface), `symbols.rs` (SymbolTable), `graph.rs` (DependencyGraph, CallGraph, OwnershipGraph, TraitImplGraph), `indexing.rs` (SemanticIndex + ImpactAnalysis). Interfaces aligned with `docs/semantic-indexing.md`.
+- **`crates/agents/src/factory.rs`**: New shared module. `AppBehaviorFactory` moved from both `kxaid/main.rs` and `cli/init.rs` into a single definition here. Both binaries now import from `kxai_agents::factory`.
+- **`apps/kxaid/src/main.rs`**: Replaced inline `AppBehaviorFactory`/`BehaviorFactory` impl with import from `kxai_agents::factory`. Removed `StdArc` alias — now uses `Arc` directly.
+- **`apps/cli/src/commands/init.rs`**: Replaced inline `AppBehaviorFactory` with import from `kxai_agents::factory::AppBehaviorFactory`.
+- **`apps/kxaid/src/subscriber.rs`**: Switched from `mpsc::unbounded_channel()` to `mpsc::channel(1024)` — prevents OOM from slow subscribers.
+- **`crates/core/src/event.rs`**: EventBus `publish()` now logs a warning via `tracing::warn!` when `tx.send()` fails (zero active subscribers).
+- **`crates/core/src/scheduler.rs`**: `calculate_priority()` now includes age weight from `chrono::Utc::now() - task.created_at` — stale tasks get priority boost up to +999.
+- **`crates/infrastructure/src/fs_repo.rs`**: `walk_files()` converted from recursive to iterative stack-based traversal — prevents stack overflow on deep directory trees.
+- **`docs/project-structure.md`**: Tree diagram updated to match current flat module layout. App list reflects actual binaries (`kxaid`, `cli`, `tui`, `gui`). Key design rules and dependency diagram updated.
+- **`dev/tasks.md`**: T-006 (dead code cleanup) marked done. T-001 updated (fan_out removed). T-010 marked partial (project-structure.md synced).
+- **`dev/status.md`**: GUI build status updated. Known gaps refreshed with bounded channel rate-limiting note.
+
+### Fixed
+- **GUI crash on startup**: `apps/gui/src/app.rs` `cx.spawn()` ran on gpui's executor (no Tokio runtime), so `DaemonClient::connect()` → `TcpStream::connect()` → `Handle::current()` panicked with "there is no reactor running". Fixed by creating and entering a `tokio::runtime::Runtime` in `main.rs` before the gpui event loop, making the Tokio runtime available to all gpui-spawned tasks.
+- **All 14 compiler warnings eliminated**:
+  - `kxai-gui`: Removed unused `ACCENT_PURPLE`, `BORDER_FOCUS` from `theme.rs`
+  - `kxai-tui`: Removed unused `running_count` field from `App`
+  - `kxai-cli`: Removed `JsonOutput`, `print_json`, `print_key_value`, `SummaryBuilder` from `format.rs`
+  - `kxaid`: Removed unused `send_event` fn, `fan_out` method; prefixed unused fields with `_`/`#[allow(dead_code)]`
+  - `kxai-semantic`: Added `#[derive(Clone)]` to `SourceSpan`, removed unused `Range` import, prefixed unused `old_source` param
 
 ### Added
 - **gpui GUI** (`apps/gui/`): Native desktop app with dark theme (github-dark palette). `App` model with `Nav` enum (TaskList/TaskDetail/Submit) and `DaemonState` (Disconnected/Connecting/Connected). Async daemon connect via `kxai-client`, event subscription via `mpsc` channel, `WeakView<App>` callback pattern for `'static` closures. Views: task list table, task detail with event log + Cancel/Retry, submit form placeholder, disconnected/connecting splash. Uses gpui 0.2 from crates.io, opens 1024×720 window.

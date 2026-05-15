@@ -12,6 +12,8 @@ use kxai_shared::id::AgentId;
 use kxai_shared::task::Task;
 use tracing::{error, info};
 
+pub mod factory;
+
 pub struct MockWorkerAgent {
     task: Task,
     agent_id: AgentId,

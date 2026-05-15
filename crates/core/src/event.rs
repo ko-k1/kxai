@@ -5,6 +5,7 @@ use kxai_shared::error::SystemError;
 use kxai_shared::event::{Event, EventRecord};
 use kxai_shared::id::{AgentId, EventId};
 use tokio::sync::broadcast;
+use tracing::warn;
 
 const CHANNEL_CAPACITY: usize = 256;
 
@@ -69,9 +70,10 @@ impl EventBus {
             log.push(record);
         }
 
-        self.tx
-            .send(event)
-            .map_err(|_| SystemError::Internal("event bus send failed".into()))?;
+        if let Err(e) = self.tx.send(event) {
+            warn!("event bus send failed (no active receivers): {e}");
+            return Err(SystemError::Internal("event bus send failed".into()));
+        }
 
         Ok(())
     }

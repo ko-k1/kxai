@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
+use chrono::Utc;
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::task::{Task, TaskState};
 
@@ -70,8 +71,9 @@ impl Scheduler {
 
     fn calculate_priority(&self, task: &Task) -> u64 {
         let priority_weight = (255 - task.priority) as u64;
-        let age_weight = 0;
-        priority_weight * 1000 + age_weight
+        let elapsed = Utc::now() - task.created_at;
+        let age_hours = elapsed.num_hours().max(0) as u64;
+        priority_weight * 1000 + age_hours.min(999)
     }
 
     pub fn schedule_next(&mut self) -> Option<Task> {

@@ -52,12 +52,11 @@ impl App {
         matches!(self.daemon, DaemonState::Connecting)
     }
 
-    pub fn connect(&mut self, cx: &mut ViewContext<Self>) {
+    pub fn connect(&mut self, cx: &mut Context<Self>) {
         self.daemon = DaemonState::Connecting;
         cx.notify();
 
-        let this = cx.view().downgrade();
-        cx.spawn(|_| async move {
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             match DaemonClient::connect(Path::new(".")).await {
                 Ok(client) => {
                     let port = client.port();
@@ -77,7 +76,7 @@ impl App {
                                 c.list_tasks().await.ok().unwrap_or_default()
                             };
 
-                            this.update(&mut |this: &mut App, cx| {
+                            this.update(cx, |this, cx| {
                                 this.daemon = DaemonState::Connected {
                                     client: client_clone,
                                     event_rx: rx,
@@ -89,7 +88,7 @@ impl App {
                         }
                         Err(e) => {
                             error!("subscribe failed: {e}");
-                            this.update(&mut |this: &mut App, cx| {
+                            this.update(cx, |this, cx| {
                                 this.daemon = DaemonState::Disconnected;
                                 cx.notify();
                             })
@@ -99,7 +98,7 @@ impl App {
                 }
                 Err(e) => {
                     error!("connect failed: {e}");
-                    this.update(&mut |this: &mut App, cx| {
+                    this.update(cx, |this, cx| {
                         this.daemon = DaemonState::Disconnected;
                         cx.notify();
                     })
@@ -146,16 +145,15 @@ impl App {
         }
     }
 
-    pub fn refresh_tasks(&mut self, cx: &mut ViewContext<Self>) {
-        let this = cx.view().downgrade();
+    pub fn refresh_tasks(&mut self, cx: &mut Context<Self>) {
         if let DaemonState::Connected { client, .. } = &self.daemon {
             let client = client.clone();
-            cx.spawn(|_| async move {
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 let tasks = {
                     let mut c = client.lock().await;
                     c.list_tasks().await.ok().unwrap_or_default()
                 };
-                this.update(&mut |this: &mut App, _cx| {
+                this.update(cx, |this, _cx| {
                     this.tasks = tasks;
                 })
                 .ok();
@@ -164,14 +162,13 @@ impl App {
         }
     }
 
-    pub fn cancel_task(&mut self, task_id: TaskId, cx: &mut ViewContext<Self>) {
-        let this = cx.view().downgrade();
+    pub fn cancel_task(&mut self, task_id: TaskId, cx: &mut Context<Self>) {
         if let DaemonState::Connected { client, .. } = &self.daemon {
             let client = client.clone();
-            cx.spawn(|_| async move {
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 let mut c = client.lock().await;
                 let _ = c.cancel_task(&task_id).await;
-                this.update(&mut |this: &mut App, cx| {
+                this.update(cx, |this, cx| {
                     this.nav = Nav::TaskList;
                     this.refresh_tasks(cx);
                 })
@@ -181,14 +178,13 @@ impl App {
         }
     }
 
-    pub fn retry_task(&mut self, task_id: TaskId, cx: &mut ViewContext<Self>) {
-        let this = cx.view().downgrade();
+    pub fn retry_task(&mut self, task_id: TaskId, cx: &mut Context<Self>) {
         if let DaemonState::Connected { client, .. } = &self.daemon {
             let client = client.clone();
-            cx.spawn(|_| async move {
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 let mut c = client.lock().await;
                 let _ = c.retry_task(&task_id).await;
-                this.update(&mut |this: &mut App, cx| {
+                this.update(cx, |this, cx| {
                     this.nav = Nav::TaskList;
                     this.refresh_tasks(cx);
                 })
@@ -202,16 +198,15 @@ impl App {
         &mut self,
         description: String,
         targets: Vec<String>,
-        cx: &mut ViewContext<Self>,
+        cx: &mut Context<Self>,
     ) {
-        let this = cx.view().downgrade();
         if let DaemonState::Connected { client, .. } = &self.daemon {
             let client = client.clone();
-            cx.spawn(|_| async move {
+            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 let mut c = client.lock().await;
                 let target_refs: Vec<&str> = targets.iter().map(|s| s.as_str()).collect();
                 let _ = c.submit_task(&description, &target_refs, "auto", None).await;
-                this.update(&mut |this: &mut App, cx| {
+                this.update(cx, |this, cx| {
                     this.nav = Nav::TaskList;
                     this.refresh_tasks(cx);
                 })
@@ -221,12 +216,12 @@ impl App {
         }
     }
 
-    pub fn select_task(&mut self, id: TaskId, cx: &mut ViewContext<Self>) {
+    pub fn select_task(&mut self, id: TaskId, cx: &mut Context<Self>) {
         self.nav = Nav::TaskDetail(id);
         cx.notify();
     }
 
-    pub fn navigate_to(&mut self, target: Nav, cx: &mut ViewContext<Self>) {
+    pub fn navigate_to(&mut self, target: Nav, cx: &mut Context<Self>) {
         self.nav = target;
         cx.notify();
     }
@@ -243,9 +238,9 @@ impl App {
 }
 
 impl Render for App {
-    fn render(&mut self, cx: &mut ViewContext<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.poll_events();
-        let app_view = cx.view().downgrade();
+        let weak_app = cx.weak_entity();
         let connected = self.is_connected();
         let connecting = self.is_connecting();
 
@@ -255,20 +250,17 @@ impl Render for App {
             views::render_disconnected().into_any_element()
         } else {
             match self.nav.clone() {
-                Nav::TaskList => views::render_task_list(
-                    &self.tasks,
-                    None,
-                    &app_view,
-                    cx,
-                )
-                .into_any_element(),
+                Nav::TaskList => {
+                    views::render_task_list(&self.tasks, &weak_app).into_any_element()
+                }
                 Nav::TaskDetail(task_id) => {
                     let task = self.current_task().cloned();
-                    let events: Vec<String> = self.events.iter().rev().take(50).cloned().collect();
-                    views::render_task_detail(task, &events, task_id, &app_view, cx)
+                    let events: Vec<String> =
+                        self.events.iter().rev().take(50).cloned().collect();
+                    views::render_task_detail(task, &events, task_id, &weak_app)
                         .into_any_element()
                 }
-                Nav::SubmitTask => views::render_submit_form(&app_view, cx).into_any_element(),
+                Nav::SubmitTask => views::render_submit_form(&weak_app).into_any_element(),
             }
         };
 
@@ -277,7 +269,7 @@ impl Render for App {
             .flex_row()
             .size_full()
             .bg(theme::BG_BASE)
-            .child(render_sidebar(&self.nav, connected, &app_view, cx))
+            .child(render_sidebar(&self.nav, connected, &weak_app))
             .child(content)
     }
 }
@@ -285,8 +277,7 @@ impl Render for App {
 fn render_sidebar(
     nav: &Nav,
     connected: bool,
-    app_view: &WeakView<App>,
-    cx: &mut WindowContext,
+    app_view: &WeakEntity<App>,
 ) -> impl IntoElement {
     let is_task_list = matches!(nav, Nav::TaskList { .. } | Nav::TaskDetail { .. });
     let is_submit = matches!(nav, Nav::SubmitTask);
@@ -296,16 +287,18 @@ fn render_sidebar(
         .flex_col()
         .w(px(200.))
         .bg(theme::BG_SURFACE)
-        .border_r(1., theme::BORDER)
+        .border_r_1()
+        .border_color(theme::BORDER)
         .child(
             div()
                 .px(px(16.))
                 .py(px(16.))
                 .child(
-                    label("kxai")
-                        .size(px(20.))
+                    div()
+                        .text_size(px(20.))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(theme::ACCENT_BLUE),
+                        .text_color(theme::ACCENT_BLUE)
+                        .child("kxai"),
                 ),
         )
         .child(
@@ -321,7 +314,6 @@ fn render_sidebar(
                     is_task_list,
                     app_view,
                     Nav::TaskList,
-                    cx,
                 ))
                 .child(sidebar_item(
                     "+",
@@ -329,7 +321,6 @@ fn render_sidebar(
                     is_submit,
                     app_view,
                     Nav::SubmitTask,
-                    cx,
                 )),
         )
         .flex_1()
@@ -352,13 +343,14 @@ fn render_sidebar(
                         }),
                 )
                 .child(
-                    label(if connected {
-                        "Connected"
-                    } else {
-                        "Disconnected"
-                    })
-                    .text_color(theme::TEXT_SECONDARY)
-                    .size(px(12.)),
+                    div()
+                        .text_color(theme::TEXT_SECONDARY)
+                        .text_size(px(12.))
+                        .child(if connected {
+                            SharedString::from("Connected")
+                        } else {
+                            SharedString::from("Disconnected")
+                        }),
                 ),
         )
 }
@@ -367,13 +359,13 @@ fn sidebar_item(
     icon: &str,
     label_text: &str,
     active: bool,
-    app_view: &WeakView<App>,
+    app_view: &WeakEntity<App>,
     target: Nav,
-    _cx: &mut WindowContext,
 ) -> impl IntoElement {
     let app = app_view.clone();
     let label_owned = label_text.to_string();
     let icon_owned = icon.to_string();
+    let id = format!("sidebar-{label_text}");
 
     div()
         .flex()
@@ -382,16 +374,36 @@ fn sidebar_item(
         .px(px(12.))
         .py(px(8.))
         .rounded(px(6.))
-        .bg(if active { theme::BG_ACTIVE } else { theme::BG_SURFACE })
-        .hover(|style| style.bg(theme::BG_HOVER))
+        .bg(if active {
+            theme::BG_ACTIVE
+        } else {
+            theme::BG_SURFACE
+        })
+        .hover(|style| StyleRefinement {
+            background: Some(theme::BG_HOVER.into()),
+            ..style
+        })
         .cursor_pointer()
         .gap(px(8.))
-        .on_click(move |_event: &ClickEvent, cx: &mut WindowContext| {
-            app.update(cx, |app, cx| {
-                app.navigate_to(target.clone(), cx);
-            })
-            .ok();
-        })
-        .child(label(icon_owned).size(px(16.)).text_color(theme::TEXT_SECONDARY))
-        .child(label(label_owned).text_color(theme::TEXT_PRIMARY).size(px(14.)))
+        .child(
+            div()
+                .text_size(px(16.))
+                .text_color(theme::TEXT_SECONDARY)
+                .child(icon_owned),
+        )
+        .child(
+            div()
+                .text_color(theme::TEXT_PRIMARY)
+                .text_size(px(14.))
+                .child(label_owned),
+        )
+        .id(SharedString::from(id))
+        .on_click(
+            move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
+                app.update(cx, |app, cx| {
+                    app.navigate_to(target.clone(), cx);
+                })
+                .ok();
+            },
+        )
 }

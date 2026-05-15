@@ -11,6 +11,7 @@ use tokio::sync::Mutex;
 pub enum Mode {
     TaskList,
     TaskDetail(TaskId),
+    #[allow(dead_code)]
     Submit,
 }
 
@@ -21,7 +22,6 @@ pub struct App {
     pub mode: Mode,
     pub connected: bool,
     pub status_message: String,
-    pub running_count: usize,
 
     client: Option<Arc<Mutex<DaemonClient>>>,
     event_rx: tokio::sync::mpsc::UnboundedReceiver<EventFrame>,
@@ -49,11 +49,6 @@ impl App {
             .await
             .ok()
             .unwrap_or_default();
-        let running = tasks
-            .iter()
-            .filter(|t| t.state == "running" || t.state == "in_progress")
-            .count();
-
         Ok(Self {
             tasks,
             events: Vec::new(),
@@ -61,7 +56,6 @@ impl App {
             mode: Mode::TaskList,
             connected: true,
             status_message: "Connected".into(),
-            running_count: running,
             client: Some(client_clone),
             event_rx: rx,
             last_refresh: Instant::now(),
@@ -77,7 +71,6 @@ impl App {
             mode: Mode::TaskList,
             connected: false,
             status_message: "Daemon not found — start kxaid".into(),
-            running_count: 0,
             client: None,
             event_rx: rx,
             last_refresh: Instant::now(),

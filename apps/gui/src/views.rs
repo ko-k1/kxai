@@ -7,30 +7,28 @@ use crate::theme;
 
 pub fn render_task_list(
     tasks: &[TaskSummary],
-    _selected: Option<&TaskId>,
-    app_view: &WeakView<App>,
-    cx: &mut WindowContext,
+    app_view: &WeakEntity<App>,
 ) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
         .size_full()
-        .child(render_header("Tasks", app_view, cx))
+        .child(render_header("Tasks", app_view))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
-                .overflow_y_scroll()
                 .child(render_table_header())
-                .children(tasks.iter().map(|task| render_task_row(task, app_view))),
+                .children(tasks.iter().map(|task| render_task_row(task, app_view)))
+                .id("task-list-scroll")
+                .overflow_y_scroll(),
         )
 }
 
 fn render_header(
-    title: &str,
-    app_view: &WeakView<App>,
-    _cx: &mut WindowContext,
+    title: &'static str,
+    app_view: &WeakEntity<App>,
 ) -> impl IntoElement {
     let app = app_view.clone();
     div()
@@ -41,10 +39,11 @@ fn render_header(
         .px(px(16.))
         .py(px(12.))
         .child(
-            label(title)
-                .size(px(18.))
+            div()
+                .text_size(px(18.))
                 .font_weight(FontWeight::BOLD)
-                .text_color(theme::TEXT_PRIMARY),
+                .text_color(theme::TEXT_PRIMARY)
+                .child(title),
         )
         .child(
             div()
@@ -53,14 +52,25 @@ fn render_header(
                 .bg(theme::ACCENT_BLUE)
                 .rounded(px(6.))
                 .cursor_pointer()
-                .hover(|style| style.bg(theme::BG_HOVER))
-                .on_click(move |_event: &ClickEvent, cx: &mut WindowContext| {
-                    app.update(cx, |app, cx| {
-                        app.navigate_to(Nav::SubmitTask, cx);
-                    })
-                    .ok();
+                .hover(|style| StyleRefinement {
+                    background: Some(theme::BG_HOVER.into()),
+                    ..style
                 })
-                .child(label("+ New Task").text_color(theme::TEXT_PRIMARY).size(px(13.))),
+                .child(
+                    div()
+                        .text_color(theme::TEXT_PRIMARY)
+                        .text_size(px(13.))
+                        .child("+ New Task"),
+                )
+                .id("new-task-btn")
+                .on_click(
+                    move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
+                        app.update(cx, |app, cx| {
+                            app.navigate_to(Nav::SubmitTask, cx);
+                        })
+                        .ok();
+                    },
+                ),
         )
 }
 
@@ -71,16 +81,47 @@ fn render_table_header() -> impl IntoElement {
         .px(px(16.))
         .py(px(8.))
         .bg(theme::BG_SURFACE)
-        .border_b(1., theme::BORDER)
+        .border_b_1()
+        .border_color(theme::BORDER)
         .gap(px(16.))
-        .child(label("ID").w(px(120.)).text_color(theme::TEXT_SECONDARY).size(px(12.)))
-        .child(label("Description").flex_1().text_color(theme::TEXT_SECONDARY).size(px(12.)))
-        .child(label("Kind").w(px(80.)).text_color(theme::TEXT_SECONDARY).size(px(12.)))
-        .child(label("State").w(px(80.)).text_color(theme::TEXT_SECONDARY).size(px(12.)))
-        .child(label("Created").w(px(140.)).text_color(theme::TEXT_SECONDARY).size(px(12.)))
+        .child(
+            div()
+                .w(px(120.))
+                .text_color(theme::TEXT_SECONDARY)
+                .text_size(px(12.))
+                .child("ID"),
+        )
+        .child(
+            div()
+                .flex_1()
+                .text_color(theme::TEXT_SECONDARY)
+                .text_size(px(12.))
+                .child("Description"),
+        )
+        .child(
+            div()
+                .w(px(80.))
+                .text_color(theme::TEXT_SECONDARY)
+                .text_size(px(12.))
+                .child("Kind"),
+        )
+        .child(
+            div()
+                .w(px(80.))
+                .text_color(theme::TEXT_SECONDARY)
+                .text_size(px(12.))
+                .child("State"),
+        )
+        .child(
+            div()
+                .w(px(140.))
+                .text_color(theme::TEXT_SECONDARY)
+                .text_size(px(12.))
+                .child("Created"),
+        )
 }
 
-fn render_task_row(task: &TaskSummary, app_view: &WeakView<App>) -> impl IntoElement {
+fn render_task_row(task: &TaskSummary, app_view: &WeakEntity<App>) -> impl IntoElement {
     let app = app_view.clone();
     let task_id_str = task.id.clone();
     let desc = task.description.clone();
@@ -95,48 +136,80 @@ fn render_task_row(task: &TaskSummary, app_view: &WeakView<App>) -> impl IntoEle
         .px(px(16.))
         .py(px(10.))
         .bg(theme::BG_BASE)
-        .hover(|style| style.bg(theme::BG_HOVER))
-        .cursor_pointer()
-        .border_b(1., theme::BORDER)
-        .gap(px(16.))
-        .on_click(move |_event: &ClickEvent, cx: &mut WindowContext| {
-            if let Ok(tid) = task_id_str.parse::<TaskId>() {
-                app.update(cx, |app, cx| {
-                    app.select_task(tid, cx);
-                })
-                .ok();
-            }
+        .hover(|style| StyleRefinement {
+            background: Some(theme::BG_HOVER.into()),
+            ..style
         })
-        .child(label(task_id_str).w(px(120.)).text_color(theme::TEXT_MUTED).size(px(12.)))
-        .child(label(desc).flex_1().text_color(theme::TEXT_PRIMARY).size(px(13.)))
-        .child(label(kind).w(px(80.)).text_color(theme::TEXT_SECONDARY).size(px(12.)))
+        .cursor_pointer()
+        .border_b_1()
+        .border_color(theme::BORDER)
+        .gap(px(16.))
+        .child(
+            div()
+                .w(px(120.))
+                .text_color(theme::TEXT_MUTED)
+                .text_size(px(12.))
+                .child(task_id_str.clone()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .text_color(theme::TEXT_PRIMARY)
+                .text_size(px(13.))
+                .child(desc),
+        )
+        .child(
+            div()
+                .w(px(80.))
+                .text_color(theme::TEXT_SECONDARY)
+                .text_size(px(12.))
+                .child(kind),
+        )
         .child(render_state_badge(&state))
-        .child(label(created).w(px(140.)).text_color(theme::TEXT_MUTED).size(px(12.)))
+        .child(
+            div()
+                .w(px(140.))
+                .text_color(theme::TEXT_MUTED)
+                .text_size(px(12.))
+                .child(created),
+        )
+        .id(SharedString::from(task_id_str.clone()))
+        .on_click(
+            move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
+                if let Ok(tid) = task_id_str.parse::<TaskId>() {
+                    app.update(cx, |app, cx| {
+                        app.select_task(tid, cx);
+                    })
+                    .ok();
+                }
+            },
+        )
 }
 
 pub fn render_state_badge(state: &str) -> impl IntoElement {
-    let (color, label_text) = match state {
-        "running" | "in_progress" => (theme::ACCENT_BLUE, state),
-        "completed" | "success" => (theme::ACCENT_GREEN, state),
-        "failed" => (theme::ACCENT_RED, state),
-        "queued" | "pending" => (theme::ACCENT_ORANGE, state),
-        "cancelled" => (theme::TEXT_MUTED, state),
-        _ => (theme::TEXT_SECONDARY, state),
+    let color = match state {
+        "running" | "in_progress" => theme::ACCENT_BLUE,
+        "completed" | "success" => theme::ACCENT_GREEN,
+        "failed" => theme::ACCENT_RED,
+        "queued" | "pending" => theme::ACCENT_ORANGE,
+        "cancelled" => theme::TEXT_MUTED,
+        _ => theme::TEXT_SECONDARY,
     };
+
     div()
         .w(px(80.))
         .child(
             div()
-                .inline()
                 .px(px(6.))
                 .py(px(2.))
                 .bg(color)
                 .rounded(px(4.))
                 .child(
-                    label(label_text)
-                        .size(px(11.))
+                    div()
+                        .text_size(px(11.))
                         .text_color(theme::TEXT_PRIMARY)
-                        .font_weight(FontWeight::MEDIUM),
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(state.to_string()),
                 ),
         )
 }
@@ -145,8 +218,7 @@ pub fn render_task_detail(
     task: Option<TaskSummary>,
     events: &[String],
     task_id: TaskId,
-    app_view: &WeakView<App>,
-    _cx: &mut WindowContext,
+    app_view: &WeakEntity<App>,
 ) -> impl IntoElement {
     let app_back = app_view.clone();
     let app_cancel = app_view.clone();
@@ -166,14 +238,25 @@ pub fn render_task_detail(
                 .bg(theme::BG_SURFACE)
                 .rounded(px(6.))
                 .cursor_pointer()
-                .hover(|style| style.bg(theme::BG_HOVER))
-                .on_click(move |_event: &ClickEvent, cx: &mut WindowContext| {
-                    app_back.update(cx, |app, cx| {
-                        app.navigate_to(Nav::TaskList, cx);
-                    })
-                    .ok();
+                .hover(|style| StyleRefinement {
+                    background: Some(theme::BG_HOVER.into()),
+                    ..style
                 })
-                .child(label("← Back").text_color(theme::TEXT_PRIMARY).size(px(13.))),
+                .child(
+                    div()
+                        .text_color(theme::TEXT_PRIMARY)
+                        .text_size(px(13.))
+                        .child("← Back"),
+                )
+                .id("back-btn")
+                .on_click(
+                    move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
+                        app_back.update(cx, |app, cx| {
+                            app.navigate_to(Nav::TaskList, cx);
+                        })
+                        .ok();
+                    },
+                ),
         );
 
     let body = match task {
@@ -195,10 +278,11 @@ pub fn render_task_detail(
                         .items_center()
                         .gap(px(12.))
                         .child(
-                            label(desc)
-                                .size(px(18.))
+                            div()
+                                .text_size(px(18.))
                                 .font_weight(FontWeight::BOLD)
-                                .text_color(theme::TEXT_PRIMARY),
+                                .text_color(theme::TEXT_PRIMARY)
+                                .child(desc),
                         )
                         .child(state_badge)
                         .flex_1()
@@ -214,17 +298,27 @@ pub fn render_task_detail(
                                         .bg(theme::ACCENT_RED)
                                         .rounded(px(6.))
                                         .cursor_pointer()
-                                        .hover(|style| style.bg(theme::BG_HOVER))
-                                        .on_click({
-                                            let app = app_cancel.clone();
-                                            move |_event: &ClickEvent, cx: &mut WindowContext| {
-                                                app.update(cx, |app, cx| {
+                                        .hover(|style| StyleRefinement {
+                                            background: Some(theme::BG_HOVER.into()),
+                                            ..style
+                                        })
+                                        .child(
+                                            div()
+                                                .text_color(theme::TEXT_PRIMARY)
+                                                .text_size(px(13.))
+                                                .child("Cancel"),
+                                        )
+                                        .id("cancel-btn")
+                                        .on_click(
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  cx: &mut gpui::App| {
+                                                app_cancel.update(cx, |app, cx| {
                                                     app.cancel_task(task_id, cx);
                                                 })
                                                 .ok();
-                                            }
-                                        })
-                                        .child(label("Cancel").text_color(theme::TEXT_PRIMARY).size(px(13.))),
+                                            },
+                                        ),
                                 )
                                 .child(
                                     div()
@@ -233,16 +327,27 @@ pub fn render_task_detail(
                                         .bg(theme::ACCENT_ORANGE)
                                         .rounded(px(6.))
                                         .cursor_pointer()
-                                        .hover(|style| style.bg(theme::BG_HOVER))
+                                        .hover(|style| StyleRefinement {
+                                            background: Some(theme::BG_HOVER.into()),
+                                            ..style
+                                        })
+                                        .child(
+                                            div()
+                                                .text_color(theme::TEXT_PRIMARY)
+                                                .text_size(px(13.))
+                                                .child("Retry"),
+                                        )
+                                        .id("retry-btn")
                                         .on_click(
-                                            move |_event: &ClickEvent, cx: &mut WindowContext| {
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  cx: &mut gpui::App| {
                                                 app_retry.update(cx, |app, cx| {
                                                     app.retry_task(task_id, cx);
                                                 })
                                                 .ok();
                                             },
-                                        )
-                                        .child(label("Retry").text_color(theme::TEXT_PRIMARY).size(px(13.))),
+                                        ),
                                 ),
                         ),
                 )
@@ -255,19 +360,22 @@ pub fn render_task_detail(
                         .bg(theme::BG_SURFACE)
                         .gap(px(32.))
                         .child(
-                            label(format!("Kind: {kind}"))
+                            div()
                                 .text_color(theme::TEXT_SECONDARY)
-                                .size(px(12.)),
+                                .text_size(px(12.))
+                                .child(format!("Kind: {kind}")),
                         )
                         .child(
-                            label(format!("ID: {id_str}"))
+                            div()
                                 .text_color(theme::TEXT_SECONDARY)
-                                .size(px(12.)),
+                                .text_size(px(12.))
+                                .child(format!("ID: {id_str}")),
                         )
                         .child(
-                            label(format!("Created: {created}"))
+                            div()
                                 .text_color(theme::TEXT_SECONDARY)
-                                .size(px(12.)),
+                                .text_size(px(12.))
+                                .child(format!("Created: {created}")),
                         ),
                 )
                 .child(
@@ -275,7 +383,6 @@ pub fn render_task_detail(
                         .flex_1()
                         .flex()
                         .flex_col()
-                        .overflow_y_scroll()
                         .px(px(16.))
                         .py(px(8.))
                         .gap(px(4.))
@@ -286,11 +393,14 @@ pub fn render_task_detail(
                                 .bg(theme::BG_SURFACE)
                                 .rounded(px(4.))
                                 .child(
-                                    label(event.clone())
-                                        .size(px(12.))
-                                        .text_color(theme::TEXT_SECONDARY),
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(theme::TEXT_SECONDARY)
+                                        .child(event.clone()),
                                 )
-                        })),
+                        }))
+                        .id("event-list-scroll")
+                        .overflow_y_scroll(),
                 )
         }
         None => div()
@@ -298,7 +408,11 @@ pub fn render_task_detail(
             .flex()
             .items_center()
             .justify_center()
-            .child(label("Task not found").text_color(theme::TEXT_SECONDARY)),
+            .child(
+                div()
+                    .text_color(theme::TEXT_SECONDARY)
+                    .child("Task not found"),
+            ),
     };
 
     div()
@@ -309,11 +423,9 @@ pub fn render_task_detail(
         .child(body)
 }
 
-pub fn render_submit_form(
-    app_view: &WeakView<App>,
-    _cx: &mut WindowContext,
-) -> impl IntoElement {
+pub fn render_submit_form(app_view: &WeakEntity<App>) -> impl IntoElement {
     let app_back = app_view.clone();
+    let app_cancel = app_view.clone();
     let app_submit = app_view.clone();
 
     div()
@@ -335,20 +447,32 @@ pub fn render_submit_form(
                         .bg(theme::BG_SURFACE)
                         .rounded(px(6.))
                         .cursor_pointer()
-                        .hover(|style| style.bg(theme::BG_HOVER))
-                        .on_click(move |_event: &ClickEvent, cx: &mut WindowContext| {
-                            app_back.update(cx, |app, cx| {
-                                app.navigate_to(Nav::TaskList, cx);
-                            })
-                            .ok();
+                        .hover(|style| StyleRefinement {
+                            background: Some(theme::BG_HOVER.into()),
+                            ..style
                         })
-                        .child(label("← Back").text_color(theme::TEXT_PRIMARY).size(px(13.))),
+                        .child(
+                            div()
+                                .text_color(theme::TEXT_PRIMARY)
+                                .text_size(px(13.))
+                                .child("← Back"),
+                        )
+                        .id("submit-back-btn")
+                        .on_click(
+                            move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
+                                app_back.update(cx, |app, cx| {
+                                    app.navigate_to(Nav::TaskList, cx);
+                                })
+                                .ok();
+                            },
+                        ),
                 )
                 .child(
-                    label("New Task")
-                        .size(px(18.))
+                    div()
+                        .text_size(px(18.))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(theme::TEXT_PRIMARY),
+                        .text_color(theme::TEXT_PRIMARY)
+                        .child("New Task"),
                 ),
         )
         .child(
@@ -366,9 +490,10 @@ pub fn render_submit_form(
                         .flex_col()
                         .gap(px(4.))
                         .child(
-                            label("Description")
+                            div()
                                 .text_color(theme::TEXT_SECONDARY)
-                                .size(px(12.)),
+                                .text_size(px(12.))
+                                .child("Description"),
                         )
                         .child(
                             div()
@@ -376,11 +501,13 @@ pub fn render_submit_form(
                                 .py(px(8.))
                                 .bg(theme::BG_SURFACE)
                                 .rounded(px(6.))
-                                .border(1., theme::BORDER)
+                                .border_1()
+                                .border_color(theme::BORDER)
                                 .child(
-                                    label("Describe what you want to accomplish...")
+                                    div()
                                         .text_color(theme::TEXT_MUTED)
-                                        .size(px(14.)),
+                                        .text_size(px(14.))
+                                        .child("Describe what you want to accomplish..."),
                                 ),
                         ),
                 )
@@ -390,9 +517,10 @@ pub fn render_submit_form(
                         .flex_col()
                         .gap(px(4.))
                         .child(
-                            label("Targets (one per line)")
+                            div()
                                 .text_color(theme::TEXT_SECONDARY)
-                                .size(px(12.)),
+                                .text_size(px(12.))
+                                .child("Targets (one per line)"),
                         )
                         .child(
                             div()
@@ -400,11 +528,13 @@ pub fn render_submit_form(
                                 .py(px(8.))
                                 .bg(theme::BG_SURFACE)
                                 .rounded(px(6.))
-                                .border(1., theme::BORDER)
+                                .border_1()
+                                .border_color(theme::BORDER)
                                 .child(
-                                    label("file1.rs\nfile2.rs\n...")
+                                    div()
                                         .text_color(theme::TEXT_MUTED)
-                                        .size(px(14.)),
+                                        .text_size(px(14.))
+                                        .child("file1.rs\nfile2.rs\n..."),
                                 ),
                         ),
                 )
@@ -420,20 +550,26 @@ pub fn render_submit_form(
                                 .bg(theme::BG_SURFACE)
                                 .rounded(px(6.))
                                 .cursor_pointer()
-                                .hover(|style| style.bg(theme::BG_HOVER))
-                                .on_click({
-                                    let app = app_view.clone();
-                                    move |_event: &ClickEvent, cx: &mut WindowContext| {
-                                        app.update(cx, |app, cx| {
+                                .hover(|style| StyleRefinement {
+                                    background: Some(theme::BG_HOVER.into()),
+                                    ..style
+                                })
+                                .child(
+                                    div()
+                                        .text_color(theme::TEXT_PRIMARY)
+                                        .text_size(px(14.))
+                                        .child("Cancel"),
+                                )
+                                .id("submit-cancel-btn")
+                                .on_click(
+                                    move |_event: &ClickEvent,
+                                          _window: &mut Window,
+                                          cx: &mut gpui::App| {
+                                        app_cancel.update(cx, |app, cx| {
                                             app.navigate_to(Nav::TaskList, cx);
                                         })
                                         .ok();
-                                    }
-                                })
-                                .child(
-                                    label("Cancel")
-                                        .text_color(theme::TEXT_PRIMARY)
-                                        .size(px(14.)),
+                                    },
                                 ),
                         )
                         .child(
@@ -444,19 +580,26 @@ pub fn render_submit_form(
                                 .rounded(px(6.))
                                 .cursor_pointer()
                                 .font_weight(FontWeight::MEDIUM)
-                                .hover(|style| style.bg(theme::BG_HOVER))
+                                .hover(|style| StyleRefinement {
+                                    background: Some(theme::BG_HOVER.into()),
+                                    ..style
+                                })
+                                .child(
+                                    div()
+                                        .text_color(theme::TEXT_PRIMARY)
+                                        .text_size(px(14.))
+                                        .child("Submit Task"),
+                                )
+                                .id("submit-task-btn")
                                 .on_click(
-                                    move |_event: &ClickEvent, cx: &mut WindowContext| {
+                                    move |_event: &ClickEvent,
+                                          _window: &mut Window,
+                                          cx: &mut gpui::App| {
                                         app_submit.update(cx, |app, cx| {
                                             app.submit_task("task".into(), vec![], cx);
                                         })
                                         .ok();
                                     },
-                                )
-                                .child(
-                                    label("Submit Task")
-                                        .text_color(theme::TEXT_PRIMARY)
-                                        .size(px(14.)),
                                 ),
                         ),
                 ),
@@ -472,20 +615,23 @@ pub fn render_disconnected() -> impl IntoElement {
         .size_full()
         .gap(px(12.))
         .child(
-            label("kxai Daemon Not Running")
-                .size(px(24.))
+            div()
+                .text_size(px(24.))
                 .font_weight(FontWeight::BOLD)
-                .text_color(theme::ACCENT_ORANGE),
+                .text_color(theme::ACCENT_ORANGE)
+                .child("kxai Daemon Not Running"),
         )
         .child(
-            label("Start the daemon with: kxaid")
-                .size(px(14.))
-                .text_color(theme::TEXT_SECONDARY),
+            div()
+                .text_size(px(14.))
+                .text_color(theme::TEXT_SECONDARY)
+                .child("Start the daemon with: kxaid"),
         )
         .child(
-            label("Then relaunch this application.")
-                .size(px(14.))
-                .text_color(theme::TEXT_SECONDARY),
+            div()
+                .text_size(px(14.))
+                .text_color(theme::TEXT_SECONDARY)
+                .child("Then relaunch this application."),
         )
 }
 
@@ -497,8 +643,9 @@ pub fn render_connecting() -> impl IntoElement {
         .justify_center()
         .size_full()
         .child(
-            label("Connecting to daemon...")
-                .size(px(18.))
-                .text_color(theme::TEXT_SECONDARY),
+            div()
+                .text_size(px(18.))
+                .text_color(theme::TEXT_SECONDARY)
+                .child("Connecting to daemon..."),
         )
 }
