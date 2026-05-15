@@ -6,6 +6,15 @@ edition.workspace = true
 [dependencies]
 kxai-shared = { path = "../../crates/shared" }
 kxai-core = { path = "../../crates/core" }
+kxai-infrastructure = { path = "../../crates/infrastructure" }
+kxai-agents = { path = "../../crates/agents" }
+kxai-client = { path = "../../crates/client" }
 tokio.workspace = true
 anyhow.workspace = true
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+chrono.workspace = true
+async-trait.workspace = true

@@ -1,3 +1,5 @@
+use std::str::FromStr;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -7,6 +9,14 @@ pub struct TaskId(pub Uuid);
 impl TaskId {
     pub fn new() -> Self {
         Self(Uuid::now_v7())
+    }
+}
+
+impl FromStr for TaskId {
+    type Err = uuid::Error;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.strip_prefix("task-").unwrap_or(s);
+        Ok(Self(s.parse()?))
     }
 }
 

@@ -1,0 +1,83 @@
+mod app;
+mod event;
+mod ui;
+
+use std::io;
+use std::time::Duration;
+
+use anyhow::Context;
+use crossterm::{
+    event::{DisableMouseCapture, EnableMouseCapture},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use ratatui::{backend::CrosstermBackend, Terminal};
+use tracing_subscriber::EnvFilter;
+
+use crate::app::App;
+use crate::event::handle_key;
+
+fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,kxai_tui=debug")),
+        )
+        .init();
+
+    let rt = tokio::runtime::Runtime::new().context("create tokio runtime")?;
+    let _guard = rt.enter();
+
+    let mut app = match rt.block_on(App::new()) {
+        Ok(app) => app,
+        Err(_) => App::new_disconnected(),
+    };
+
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+    terminal.clear()?;
+
+    let tick_rate = Duration::from_millis(100);
+    let result = run(&mut terminal, &mut app, tick_rate);
+
+    disable_raw_mode()?;
+    execute!(
+        terminal.backend_mut(),
+        LeaveAlternateScreen,
+        DisableMouseCapture
+    )?;
+    terminal.show_cursor()?;
+
+    result
+}
+
+fn run(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    app: &mut App,
+    tick_rate: Duration,
+) -> anyhow::Result<()> {
+    loop {
+        app.poll_events();
+        app.auto_refresh();
+
+        terminal.draw(|f| ui::draw(f, app))?;
+
+        if crossterm::event::poll(tick_rate)? {
+            match crossterm::event::read()? {
+                crossterm::event::Event::Key(key) => {
+                    let quit = handle_key(key, app);
+                    if quit {
+                        return Ok(());
+                    }
+                }
+                crossterm::event::Event::Resize(_, _) => {
+                    terminal.clear()?;
+                }
+                _ => {}
+            }
+        }
+    }
+}

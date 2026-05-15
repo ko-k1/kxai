@@ -89,6 +89,46 @@ impl EventBus {
         log.len()
     }
 
+    pub async fn events_for_task(&self, task_id: kxai_shared::id::TaskId) -> Vec<EventRecord> {
+        let log = self.log.lock().await;
+        log.iter()
+            .filter(|r| {
+                let event_task = match &r.event {
+                    Event::TaskCreated(id)
+                    | Event::TaskStarted(id)
+                    | Event::TaskCompleted(id, _)
+                    | Event::TaskFailed(id, _)
+                    | Event::TaskBlocked(id, _) => *id,
+                    Event::AIThinkStarted { task_id, .. }
+                    | Event::AIThinkCompleted { task_id, .. } => *task_id,
+                    _ => return false,
+                };
+                event_task == task_id
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub async fn events_for_agent(&self, agent_id: AgentId) -> Vec<EventRecord> {
+        let log = self.log.lock().await;
+        log.iter()
+            .filter(|r| {
+                if r.agent_id == Some(agent_id) {
+                    return true;
+                }
+                matches!(
+                    &r.event,
+                    Event::AgentSpawned(id)
+                        | Event::AgentReady(id)
+                        | Event::AgentCompleted(id)
+                        | Event::AgentFailed(id, _)
+                    if *id == agent_id
+                )
+            })
+            .cloned()
+            .collect()
+    }
+
     pub fn is_subscribed(&self, agent_id: AgentId, event: &Event) -> bool {
         let subs = self.subscriptions.blocking_read();
         let patterns = match subs.get(&agent_id) {

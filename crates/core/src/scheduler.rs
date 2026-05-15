@@ -142,4 +142,8 @@ impl Scheduler {
     pub fn dag(&self) -> &Dag {
         &self.dag
     }
+
+    pub fn queued_tasks(&self) -> Vec<Task> {
+        self.queue.iter().map(|st| st.task.clone()).collect()
+    }
 }

@@ -1,5 +1,63 @@
 # Changelog
 
+## [0.0.7] — 2026-05-15
+
+### Added
+- **gpui GUI** (`apps/gui/`): Native desktop app with dark theme (github-dark palette). `App` model with `Nav` enum (TaskList/TaskDetail/Submit) and `DaemonState` (Disconnected/Connecting/Connected). Async daemon connect via `kxai-client`, event subscription via `mpsc` channel, `WeakView<App>` callback pattern for `'static` closures. Views: task list table, task detail with event log + Cancel/Retry, submit form placeholder, disconnected/connecting splash. Uses gpui 0.2 from crates.io, opens 1024×720 window.
+- **ratatui TUI** (`apps/tui/`): Terminal dashboard with `App` state machine (`Mode` enum: TaskList/TaskDetail/Submit). Async daemon connect/subscribe with `mpsc` event channel, 5-second auto-refresh timer. Keyboard navigation: `j/k` scroll, `Enter` detail, `Esc` back, `r` refresh, `c` cancel, `t` retry, `q`/`Ctrl-C` quit. Dark theme render with task table (ID/Desc/Kind/State/Created), detail panel with info + 100-event log, status bar with connection indicator + key hints, centered disconnect splash. Crossterm raw mode + alternate screen.
+- **`FromStr` for `TaskId`**: Added `FromStr` impl to `kxai_shared::id::TaskId` — strips optional `"task-"` prefix, parses inner UUID. Required by GUI and TUI for `task.id.parse::<TaskId>()`.
+- **HTTP dashboard** (`apps/kxaid/src/http.rs`): Axum 0.8 REST server with 7 endpoints — `GET /` (SPA), `GET/POST /api/tasks`, `POST /api/tasks/{id}/cancel`, `POST /api/tasks/{id}/retry`, `GET /api/status`, `GET /api/events` (SSE). Bridges EventBus broadcast channel to SSE for live event streaming.
+- **SPA dashboard** (`apps/kxaid/web/index.html`): Dark-themed single-page app with sidebar task list + filter, detail panel with live event log, Cancel/Retry buttons, submit modal, SSE for real-time updates, periodic status refresh.
+- **`DaemonState::tasks` field**: Exposes the runtime's `Arc<RwLock<HashMap<TaskId, Task>>>` to both TCP and HTTP handlers.
+- **Daemon `--http-port` flag**: Optional HTTP server on configurable port. Start with `kxaid --http-port 8080`, open `http://127.0.0.1:8080`.
+- **Project dev tracking** (`dev/`): `INDEX.md` (directory manifest), `tasks.md` (10 active + 4 backlog tasks), `status.md` (live project snapshot), `progress.md` (comprehensive progress by work stream).
+- **`tower-http` workspace dependency**: CORS middleware for HTTP dashboard.
+
+### Changed
+- **Workspace `Cargo.toml`**: Added `apps/gui`, `apps/tui` to workspace members. Added `axum`, `tower-http` workspace deps.
+- **`apps/kxaid/Cargo.toml`**: Added `axum`, `tower-http`, `futures` dependencies.
+- **`apps/kxaid/src/handler.rs`**: Added `tasks: Arc<RwLock<HashMap<TaskId, Task>>>` field to `DaemonState`.
+- **`apps/kxaid/src/main.rs`**: Extracts `tasks_arc()` from runtime, passes to DaemonState. Replaces HTTP placeholder with real server spawn on `--http-port`. Clean abort on shutdown.
+- **CLI stubs**: `task list` auto-detects daemon with graceful fallback; `cancel`/`retry`/`status` attempt daemon connection.
+
+### Fixed
+- **Unused import warnings**: Removed unused `AsyncWriteExt`, `RuntimeCommand`, `AnthropicBrain`, `GeminiBrain` imports across daemon and CLI.
+
+## [0.0.6] — 2026-05-15
+
+### Added
+- **CLI module structure**: New `apps/cli/src/commands/` (init, task, agent, start, config, status, trace) and `apps/cli/src/output/` (format) subdirectories following `docs/project-structure.md`.
+- **`RuntimeCommand::CancelTask(TaskId)`**: New command variant on `Runtime` for cancelling running tasks.
+- **`Runtime::tasks_arc()` / `Runtime::running_agents_arc()`**: Public accessors exposing shared state Arcs for CLI introspection.
+- **`EventBus::events_for_task()` / `EventBus::events_for_agent()`**: Filter methods returning events scoped to a specific task or agent.
+- **`Scheduler::queued_tasks()`**: Peek method returning cloned list of queued tasks without consuming from the priority queue.
+- **`kxai task create`**: Self-contained single-process task submission — validates targets, initializes runtime, streams live event stream to console, prints results table, shuts down cleanly.
+- **`kxai start`**: Daemon mode with 30s heartbeat ticks and ctrl-c shutdown.
+- **`kxai config show` / `kxai config validate`**: Configuration introspection with provider listing.
+- **Output formatting**: `print_table()`, `print_json()`, `print_key_value()`, `SummaryBuilder` in `apps/cli/src/output/format.rs`.
+
+### Changed
+- **Coordinator merged into CLI**: All provider preset logic, `AppBehaviorFactory`, `create_brain()`, key resolution helpers extracted from `apps/coordinator/src/main.rs` into `apps/cli/src/commands/init.rs`. Coordinator crate removed from workspace members.
+- **`apps/cli/src/main.rs`**: Rewritten from stub to full command dispatcher with clap subcommands (task, agent, start, status, trace, log, metrics, config).
+- **`apps/cli/Cargo.toml`**: Added `serde`, `async-trait` dependencies and `env` feature for clap.
+- **Workspace `Cargo.toml`**: Removed `apps/coordinator` from `[workspace.members]`.
+
+### Removed
+- **`apps/coordinator`**: Removed from workspace build. Provider init logic preserved in `apps/cli/src/commands/init.rs`.
+
+### Added
+- **Daemon IPC protocol** (`crates/shared/src/protocol.rs`): Wire types for length-prefixed JSON-over-TCP — `RequestEnvelope`, `ResponseEnvelope`, `EventFrame`, `SubscribeFilter`, `DaemonInfo`, structured method params/results. String-based method dispatch for forward compatibility.
+- **Client library** (`crates/client/`): `DaemonClient` with typed methods for all daemon RPCs (submit_task, list_tasks, cancel_task, retry_task, list_agents, kill_agent, daemon_status). `EventStream` for dedicated connection event subscription. Discovery via `.kxai/daemon.json` port file with directory-walking resolution. Generic length-prefixed TCP frame I/O (`transport.rs`) supporting `AsyncRead`/`AsyncWrite`.
+- **Daemon binary** (`apps/kxaid/`): TCP listener on `127.0.0.1` with split-stream connection handler, `SubscriberRegistry` with event forwarder spawning per subscription, `DaemonState` shared struct. Config file support (`.kxai/config.toml`) with CLI overrides.
+- **CLI `--connect` flag**: `kxai task create --connect` discovers and submits to a running daemon, opens dedicated `EventStream` connection for live events, prints results. `kxai task list` auto-detects daemon when available. `kxai task status/cancel/retry` similarly attempt daemon connection with graceful fallback.
+- **`serde_json` dependency** added to `kxai-shared`.
+- **`toml` workspace dependency** added for daemon config file support.
+
+### Changed
+- **Workspace `Cargo.toml`**: Added `crates/client`, `apps/kxaid` to workspace members.
+- **`crates/client/src/transport.rs`**: Refactored to generic `AsyncRead`/`AsyncWrite` traits so both client and daemon share the same framing functions.
+- **`apps/kxaid/src/handler.rs`**: Refactored to `tokio::io::split` TcpStream into read/write halves with `Arc<Mutex<WriteHalf>>`, enabling concurrent response and event writing.
+
 ## [0.0.5] — 2026-05-14
 
 ### Added

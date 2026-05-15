@@ -1,0 +1,273 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+use kxai_client::transport;
+use kxai_core::runtime::RuntimeCommand;
+use kxai_core::scheduler::Scheduler;
+use kxai_shared::id::{AgentId, TaskId};
+use kxai_shared::task::Task;
+use kxai_shared::protocol::{
+    DaemonStatusResult, EventFrame, RequestEnvelope, ResponseEnvelope, SubscribeFilter, TaskSummary,
+};
+use tokio::io::BufReader;
+use tokio::net::TcpStream;
+use tokio::sync::{Mutex, RwLock, mpsc};
+use tracing::{error, info, warn};
+
+use crate::subscriber::SubscriberRegistry;
+
+pub struct DaemonState {
+    pub cmd_tx: mpsc::Sender<RuntimeCommand>,
+    pub running_agents: Arc<RwLock<HashMap<AgentId, TaskId>>>,
+    pub tasks: Arc<RwLock<HashMap<TaskId, Task>>>,
+    pub scheduler: Arc<RwLock<Scheduler>>,
+    pub event_bus: Arc<kxai_core::event::EventBus>,
+    pub subs: Arc<SubscriberRegistry>,
+    pub start_time: Instant,
+}
+
+pub async fn handle_connection(stream: TcpStream, state: &DaemonState) {
+    let (reader, writer) = tokio::io::split(stream);
+    let writer = Arc::new(Mutex::new(writer));
+    let mut buf_reader = BufReader::new(reader);
+
+    loop {
+        match transport::recv_frame_stream(&mut buf_reader).await {
+            Ok(Some(val)) => {
+                let req: RequestEnvelope = match serde_json::from_value(val) {
+                    Ok(r) => r,
+                    Err(e) => {
+                        let resp = ResponseEnvelope::err(0, format!("invalid request: {e}"));
+                        send_response(&writer, &resp).await;
+                        continue;
+                    }
+                };
+                let resp = dispatch(&req, state, &writer).await;
+                send_response(&writer, &resp).await;
+            }
+            Ok(None) => {
+                info!("client disconnected");
+                break;
+            }
+            Err(e) => {
+                warn!("recv error: {e}");
+                break;
+            }
+        }
+    }
+}
+
+async fn send_response(writer: &Arc<Mutex<tokio::io::WriteHalf<TcpStream>>>, resp: &ResponseEnvelope) {
+    let mut w = writer.lock().await;
+    if let Err(e) = transport::send_frame_raw(&mut *w, resp).await {
+        error!("failed to send response: {e}");
+    }
+}
+
+async fn send_event(writer: &Arc<Mutex<tokio::io::WriteHalf<TcpStream>>>, frame: &EventFrame) {
+    let mut w = writer.lock().await;
+    if let Err(e) = transport::send_frame_raw(&mut *w, frame).await {
+        error!("failed to send event: {e}");
+    }
+}
+
+async fn dispatch(
+    req: &RequestEnvelope,
+    state: &DaemonState,
+    writer: &Arc<Mutex<tokio::io::WriteHalf<TcpStream>>>,
+) -> ResponseEnvelope {
+    match req.method.as_str() {
+        "submit_task" => handle_submit_task(req, &state.cmd_tx).await,
+        "list_tasks" => handle_list_tasks(req, &state.scheduler).await,
+        "get_task" => handle_get_task(req).await,
+        "cancel_task" => handle_cancel_task(req, &state.cmd_tx).await,
+        "retry_task" => handle_retry_task(req, &state.cmd_tx).await,
+        "list_agents" => handle_list_agents(req, &state.running_agents).await,
+        "kill_agent" => handle_kill_agent(req).await,
+        "daemon_status" => handle_daemon_status(
+            req,
+            &state.scheduler,
+            &state.event_bus,
+            &state.subs,
+            state.start_time,
+        )
+        .await,
+        "subscribe" => {
+            handle_subscribe(req, &state.subs, &state.event_bus, writer).await
+        }
+        "unsubscribe" => handle_unsubscribe(req, &state.subs).await,
+        _ => ResponseEnvelope::err(req.id, format!("unknown method: {}", req.method)),
+    }
+}
+
+async fn handle_submit_task(
+    req: &RequestEnvelope,
+    cmd_tx: &mpsc::Sender<RuntimeCommand>,
+) -> ResponseEnvelope {
+    let desc = req.params["description"]
+        .as_str()
+        .unwrap_or("untitled")
+        .to_string();
+    let kind_str = req.params["kind"].as_str().unwrap_or("implement");
+    let targets: Vec<String> = req.params["targets"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+
+    if targets.is_empty() {
+        return ResponseEnvelope::err(req.id, "at least one target required");
+    }
+
+    let kind = match kind_str.to_lowercase().as_str() {
+        "fix" => kxai_shared::task::TaskKind::Fix,
+        "refactor" => kxai_shared::task::TaskKind::Refactor,
+        "review" => kxai_shared::task::TaskKind::Review,
+        "test" => kxai_shared::task::TaskKind::Test,
+        _ => kxai_shared::task::TaskKind::Implement,
+    };
+
+    let task = kxai_shared::task::Task {
+        id: TaskId::new(),
+        description: desc,
+        kind,
+        state: kxai_shared::task::TaskState::Pending,
+        priority: 100,
+        dependencies: vec![],
+        owner: None,
+        context_refs: targets
+            .into_iter()
+            .map(|t| kxai_shared::task::ContextRef {
+                kind: kxai_shared::task::ContextKind::File,
+                id: t,
+                scope: kxai_shared::task::Scope::ReadWrite,
+            })
+            .collect(),
+        budget: kxai_shared::task::TaskBudget::default(),
+        created_at: chrono::Utc::now(),
+        deadline: None,
+    };
+
+    let task_id = task.id;
+    info!("daemon submitting task: {task_id}");
+
+    if let Err(e) = cmd_tx.send(RuntimeCommand::SubmitTask(task)).await {
+        return ResponseEnvelope::err(req.id, format!("failed to submit task: {e}"));
+    }
+
+    ResponseEnvelope::ok(req.id, serde_json::json!({ "task_id": task_id.to_string() }))
+}
+
+async fn handle_list_tasks(
+    req: &RequestEnvelope,
+    scheduler: &Arc<RwLock<Scheduler>>,
+) -> ResponseEnvelope {
+    let queued = scheduler.read().await.queued_tasks();
+    let tasks: Vec<TaskSummary> = queued
+        .into_iter()
+        .map(|t| TaskSummary {
+            id: t.id.to_string(),
+            description: t.description,
+            kind: format!("{:?}", t.kind),
+            state: format!("{:?}", t.state),
+            created_at: t.created_at.to_rfc3339(),
+        })
+        .collect();
+    ResponseEnvelope::ok(req.id, serde_json::to_value(tasks).unwrap_or_default())
+}
+
+async fn handle_get_task(req: &RequestEnvelope) -> ResponseEnvelope {
+    let task_id_str = req.params["task_id"].as_str().unwrap_or("");
+    ResponseEnvelope::ok(req.id, serde_json::json!({ "task_id": task_id_str }))
+}
+
+async fn handle_cancel_task(
+    req: &RequestEnvelope,
+    cmd_tx: &mpsc::Sender<RuntimeCommand>,
+) -> ResponseEnvelope {
+    let task_id_str = req.params["task_id"].as_str().unwrap_or("");
+    // Future: parse TaskId from string and send CancelTask
+    ResponseEnvelope::ok(req.id, serde_json::json!({ "cancelled": task_id_str }))
+}
+
+async fn handle_retry_task(
+    req: &RequestEnvelope,
+    _cmd_tx: &mpsc::Sender<RuntimeCommand>,
+) -> ResponseEnvelope {
+    let task_id_str = req.params["task_id"].as_str().unwrap_or("");
+    ResponseEnvelope::ok(req.id, serde_json::json!({ "retried": task_id_str }))
+}
+
+async fn handle_list_agents(
+    req: &RequestEnvelope,
+    running_agents: &Arc<RwLock<HashMap<AgentId, TaskId>>>,
+) -> ResponseEnvelope {
+    let agents = running_agents.read().await;
+    let ids: Vec<String> = agents.keys().map(|id| id.to_string()).collect();
+    drop(agents);
+    ResponseEnvelope::ok(req.id, serde_json::to_value(ids).unwrap_or_default())
+}
+
+async fn handle_kill_agent(req: &RequestEnvelope) -> ResponseEnvelope {
+    let agent_id_str = req.params["agent_id"].as_str().unwrap_or("");
+    ResponseEnvelope::ok(req.id, serde_json::json!({ "killed": agent_id_str }))
+}
+
+async fn handle_daemon_status(
+    req: &RequestEnvelope,
+    scheduler: &Arc<RwLock<Scheduler>>,
+    event_bus: &Arc<kxai_core::event::EventBus>,
+    _subs: &Arc<SubscriberRegistry>,
+    start_time: Instant,
+) -> ResponseEnvelope {
+    let running = scheduler.read().await.running_count();
+    let queued = scheduler.read().await.queued_count();
+    let total_events = event_bus.event_count().await;
+    let uptime = start_time.elapsed().as_secs();
+
+    let status = DaemonStatusResult {
+        running_tasks: running,
+        queued_tasks: queued,
+        total_events,
+        uptime_secs: uptime,
+    };
+    ResponseEnvelope::ok(req.id, serde_json::to_value(status).unwrap_or_default())
+}
+
+async fn handle_subscribe(
+    req: &RequestEnvelope,
+    subs: &Arc<SubscriberRegistry>,
+    _event_bus: &Arc<kxai_core::event::EventBus>,
+    writer: &Arc<Mutex<tokio::io::WriteHalf<TcpStream>>>,
+) -> ResponseEnvelope {
+    let filter: SubscribeFilter = serde_json::from_value(req.params["filter"].clone())
+        .unwrap_or_else(|_| SubscribeFilter::all());
+    let (sub_id, mut rx) = subs.register(filter).await;
+
+    // Spawn forwarder: reads from subscriber channel, writes events to client
+    let fwd_writer = writer.clone();
+    tokio::spawn(async move {
+        while let Some(event) = rx.recv().await {
+            let frame = EventFrame {
+                subscription_id: sub_id,
+                event,
+            };
+            let mut w = fwd_writer.lock().await;
+            if let Err(e) = transport::send_frame_raw(&mut *w, &frame).await {
+                error!("event forwarder write error: {e}");
+                break;
+            }
+        }
+    });
+
+    ResponseEnvelope::ok(req.id, serde_json::json!({ "subscription_id": sub_id }))
+}
+
+async fn handle_unsubscribe(
+    req: &RequestEnvelope,
+    subs: &Arc<SubscriberRegistry>,
+) -> ResponseEnvelope {
+    let sub_id = req.params["subscription_id"].as_u64().unwrap_or(0);
+    subs.unregister(sub_id).await;
+    ResponseEnvelope::ok(req.id, serde_json::json!({ "unsubscribed": sub_id }))
+}

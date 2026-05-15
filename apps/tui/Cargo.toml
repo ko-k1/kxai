@@ -1,0 +1,15 @@
+[package]
+name = "kxai-tui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+kxai-shared = { path = "../../crates/shared" }
+kxai-client = { path = "../../crates/client" }
+ratatui = "0.30"
+crossterm = "0.28"
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true
+chrono.workspace = true

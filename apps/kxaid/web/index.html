@@ -1,0 +1,645 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>kxaid dashboard</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --text-muted: #8b949e;
+    --accent: #58a6ff;
+    --success: #3fb950;
+    --warning: #d29922;
+    --danger: #f85149;
+    --state-pending: #8b949e;
+    --state-queued: #d29922;
+    --state-running: #58a6ff;
+    --state-completed: #3fb950;
+    --state-failed: #f85149;
+    --state-cancelled: #8b949e;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-shrink: 0;
+  }
+  header h1 { font-size: 18px; font-weight: 600; }
+  header h1 span { color: var(--accent); }
+  #status-bar {
+    display: flex;
+    gap: 16px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  #status-bar .stat { display: flex; align-items: center; gap: 4px; }
+  #status-bar .dot {
+    width: 8px; height: 8px; border-radius: 50%; display: inline-block;
+  }
+  .dot.online { background: var(--success); }
+  .dot.offline { background: var(--danger); }
+  .main {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+  }
+  .sidebar {
+    width: 380px;
+    min-width: 300px;
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    background: var(--surface);
+  }
+  .sidebar-toolbar {
+    display: flex;
+    gap: 8px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    align-items: center;
+  }
+  .sidebar-toolbar input {
+    flex: 1;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 10px;
+    color: var(--text);
+    font-size: 13px;
+    outline: none;
+  }
+  .sidebar-toolbar input:focus { border-color: var(--accent); }
+  #task-list {
+    flex: 1;
+    overflow-y: auto;
+    list-style: none;
+  }
+  #task-list li {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  #task-list li:hover { background: rgba(88,166,255,0.08); }
+  #task-list li.selected { background: rgba(88,166,255,0.15); border-left: 3px solid var(--accent); }
+  .task-item-id { font-size: 11px; color: var(--text-muted); font-family: monospace; }
+  .task-item-desc { font-size: 14px; margin: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .task-item-meta { display: flex; gap: 8px; font-size: 11px; align-items: center; }
+  .state-badge {
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 8px;
+    text-transform: uppercase;
+  }
+  .state-Pending, .state-pending { background: var(--state-pending); color: #000; }
+  .state-Queued, .state-queued { background: var(--state-queued); color: #000; }
+  .state-Running, .state-running { background: var(--state-running); color: #000; }
+  .state-Completed, .state-Merged, .state-completed { background: var(--state-completed); color: #000; }
+  .state-Failed, .state-failed { background: var(--state-failed); color: #fff; }
+  .state-Cancelled, .state-RetryExhausted, .state-cancelled { background: var(--state-cancelled); color: #000; }
+  .detail {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 20px;
+    overflow-y: auto;
+  }
+  .detail-empty {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    font-size: 14px;
+  }
+  .detail-header { margin-bottom: 16px; }
+  .detail-header h2 { font-size: 16px; margin-bottom: 4px; word-break: break-all; }
+  .detail-header .meta { display: flex; gap: 12px; font-size: 12px; color: var(--text-muted); flex-wrap: wrap; }
+  .detail-actions { display: flex; gap: 8px; margin-bottom: 16px; }
+  .btn {
+    padding: 6px 14px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 0.15s;
+  }
+  .btn:hover { background: var(--border); }
+  .btn-primary { background: var(--accent); color: #000; border-color: var(--accent); }
+  .btn-primary:hover { opacity: 0.9; }
+  .btn-danger { border-color: var(--danger); color: var(--danger); }
+  .btn-danger:hover { background: var(--danger); color: #fff; }
+  .detail-section { margin-bottom: 16px; }
+  .detail-section h3 { font-size: 13px; color: var(--text-muted); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .detail-section table { width: 100%; font-size: 13px; }
+  .detail-section td { padding: 4px 8px 4px 0; }
+  .detail-section td:first-child { color: var(--text-muted); width: 100px; }
+  #event-log {
+    max-height: 300px;
+    overflow-y: auto;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px;
+    font-family: monospace;
+    font-size: 11px;
+  }
+  #event-log .ev { padding: 2px 0; display: flex; gap: 8px; }
+  #event-log .ev-time { color: var(--text-muted); white-space: nowrap; }
+  .modal-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.6);
+    align-items: center;
+    justify-content: center;
+    z-index: 100;
+  }
+  .modal-overlay.open { display: flex; }
+  .modal {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 24px;
+    width: 480px;
+    max-width: 90vw;
+    max-height: 85vh;
+    overflow-y: auto;
+  }
+  .modal h2 { font-size: 18px; margin-bottom: 16px; }
+  .form-group { margin-bottom: 14px; }
+  .form-group label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom: 4px; }
+  .form-group input, .form-group select, .form-group textarea {
+    width: 100%;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px 10px;
+    color: var(--text);
+    font-size: 14px;
+    outline: none;
+    font-family: inherit;
+  }
+  .form-group input:focus, .form-group select:focus, .form-group textarea:focus { border-color: var(--accent); }
+  .form-group textarea { resize: vertical; min-height: 60px; }
+  .form-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
+  .conn-indicator {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+  }
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-track { background: var(--bg); }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🔧 <span>kxaid</span> dashboard</h1>
+  <div id="status-bar">
+    <div class="stat"><span class="dot offline" id="conn-dot"></span><span id="conn-label">disconnected</span></div>
+    <div class="stat" id="stat-running">▶ running: -</div>
+    <div class="stat" id="stat-queued">⏳ queued: -</div>
+    <div class="stat" id="stat-tasks">📋 tasks: -</div>
+    <div class="stat" id="stat-uptime">⏱ uptime: -</div>
+  </div>
+</header>
+<div class="main">
+  <div class="sidebar">
+    <div class="sidebar-toolbar">
+      <input type="text" id="filter-input" placeholder="Filter tasks..." oninput="renderList()">
+      <button class="btn btn-primary" onclick="openModal()">+ New</button>
+    </div>
+    <ul id="task-list"></ul>
+  </div>
+  <div class="detail" id="detail-panel">
+    <div class="detail-empty">Select a task to view details</div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="modal-overlay">
+  <div class="modal">
+    <h2>New Task</h2>
+    <div class="form-group">
+      <label>Description</label>
+      <input type="text" id="form-desc" placeholder="e.g. Add login feature">
+    </div>
+    <div class="form-group">
+      <label>Kind</label>
+      <select id="form-kind">
+        <option value="implement">Implement</option>
+        <option value="fix">Fix</option>
+        <option value="refactor">Refactor</option>
+        <option value="review">Review</option>
+        <option value="test">Test</option>
+      </select>
+    </div>
+    <div class="form-group">
+      <label>Targets (one per line)</label>
+      <textarea id="form-targets" placeholder="src/main.rs&#10;src/lib.rs"></textarea>
+    </div>
+    <div class="form-actions">
+      <button class="btn" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" onclick="submitTask()">Submit</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let tasks = [];
+let selectedId = null;
+const modalOverlay = document.getElementById('modal-overlay');
+const modalElement = modalOverlay.querySelector('.modal');
+let lastFocusedElement = null;
+let modalKeydownHandler = null;
+
+function normalizeTaskId(id) {
+  if (id === null || id === undefined) return null;
+  const value = typeof id === 'string' ? id : String(id);
+  return value.startsWith('task-') ? value : `task-${value}`;
+}
+
+function getFocusableModalElements() {
+  return Array.from(
+    modalElement.querySelectorAll(
+      'a[href], area[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), iframe, object, embed, [tabindex]:not([tabindex="-1"]), [contenteditable]'
+    )
+  ).filter(el => el.offsetParent !== null);
+}
+
+function fmtTime(iso) {
+  const d = new Date(iso);
+  return d.toLocaleTimeString();
+}
+
+function fmtDate(iso) {
+  const d = new Date(iso);
+  return d.toLocaleDateString() + ' ' + d.toLocaleTimeString();
+}
+
+function fmtUptime(s) {
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = Math.floor(s % 60);
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${sec}s`;
+  return `${sec}s`;
+}
+
+function shortId(id) {
+  return id.length > 12 ? id.slice(0, 12) + '…' : id;
+}
+
+function stateClass(state) {
+  return 'state-' + state.toLowerCase();
+}
+
+function renderList() {
+  const filter = (document.getElementById('filter-input').value || '').toLowerCase();
+  const filtered = filter
+    ? tasks.filter(t => t.description.toLowerCase().includes(filter) || t.id.includes(filter))
+    : tasks;
+  const ul = document.getElementById('task-list');
+  ul.innerHTML = filtered.map(t => `
+    <li class="${t.id === selectedId ? 'selected' : ''}" data-task-id="${escHtml(t.id)}">
+      <div class="task-item-id">${shortId(t.id)}</div>
+      <div class="task-item-desc">${escHtml(t.description)}</div>
+      <div class="task-item-meta">
+        <span class="state-badge ${stateClass(t.state)}">${escHtml(t.state)}</span>
+        <span style="color:var(--text-muted)">${escHtml(t.kind)}</span>
+        <span style="color:var(--text-muted)">${escHtml(fmtTime(t.created_at))}</span>
+      </div>
+    </li>
+  `).join('');
+}
+
+document.getElementById('task-list').addEventListener('click', (e) => {
+  const li = e.target.closest('li[data-task-id]');
+  if (li) selectTask(li.dataset.taskId);
+});
+
+document.getElementById('detail-panel').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-action]');
+  if (!btn || !selectedId) return;
+  if (btn.dataset.action === 'cancel') cancelTask(selectedId);
+  if (btn.dataset.action === 'retry') retryTask(selectedId);
+});
+
+function escHtml(s) {
+  const div = document.createElement('div');
+  div.textContent = s;
+  return div.innerHTML;
+}
+
+async function selectTask(id) {
+  selectedId = id;
+  renderList();
+  const t = tasks.find(x => x.id === id);
+  if (!t) return;
+  const panel = document.getElementById('detail-panel');
+  panel.innerHTML = `
+    <div class="detail-header">
+      <h2>${escHtml(t.description)}</h2>
+      <div class="meta">
+        <span class="state-badge ${stateClass(t.state)}">${t.state}</span>
+        <span>${t.kind}</span>
+        <span>ID: ${t.id}</span>
+        <span>${fmtDate(t.created_at)}</span>
+      </div>
+    </div>
+    <div class="detail-actions">
+      <button class="btn btn-danger" data-action="cancel">Cancel</button>
+      <button class="btn" data-action="retry">Retry</button>
+    </div>
+    <div class="detail-section">
+      <h3>Event Log</h3>
+      <div id="event-log">Loading events...</div>
+    </div>
+  `;
+  fetchEventsForTask(t.id);
+}
+
+async function fetchEventsForTask(taskId) {
+  // We don't have a per-task events API, so we just subscribe to SSE
+  // The event log will be populated by the SSE stream
+  // For now, show that events come via live stream
+  const el = document.getElementById('event-log');
+  if (el) el.innerHTML = '<div class="ev" style="color:var(--text-muted)">Listening for live events...</div>';
+}
+
+function updateTaskMetadata(task) {
+  const titleEl = document.querySelector('.detail-header h2');
+  const metaEl = document.querySelector('.detail-header .meta');
+  if (!titleEl || !metaEl) return;
+  titleEl.textContent = task.description;
+  metaEl.innerHTML = `
+        <span class="state-badge ${stateClass(task.state)}">${escHtml(task.state)}</span>
+        <span>${escHtml(task.kind)}</span>
+        <span>ID: ${escHtml(task.id)}</span>
+        <span>${escHtml(fmtDate(task.created_at))}</span>
+  `;
+}
+
+// SSE connection
+let eventSource = null;
+function connectSSE() {
+  if (eventSource) eventSource.close();
+  eventSource = new EventSource('/api/events');
+  eventSource.addEventListener('event', (e) => {
+    try {
+      const ev = JSON.parse(e.data);
+      handleEvent(ev);
+    } catch (err) {
+      // ignore parse errors
+    }
+  });
+  eventSource.addEventListener('lag', (e) => {
+    console.warn('SSE lag:', e.data);
+  });
+  eventSource.onopen = () => {
+    document.getElementById('conn-dot').className = 'dot online';
+    document.getElementById('conn-label').textContent = 'live';
+    document.getElementById('conn-label').style.color = 'var(--success)';
+  };
+  eventSource.onerror = () => {
+    document.getElementById('conn-dot').className = 'dot offline';
+    document.getElementById('conn-label').textContent = 'disconnected';
+    document.getElementById('conn-label').style.color = 'var(--danger)';
+  };
+}
+
+function handleEvent(ev) {
+  // ev is an Event enum serialized as JSON
+  // Update tasks for task-related events
+  if (ev.TaskCreated) {
+    refreshTasks();
+  } else if (ev.TaskStarted) {
+    refreshTasks();
+  } else if (ev.TaskCompleted) {
+    refreshTasks();
+  } else if (ev.TaskFailed) {
+    refreshTasks();
+  }
+  // Update event log if viewing the relevant task
+  updateEventLog(ev);
+}
+
+function updateEventLog(ev) {
+  const el = document.getElementById('event-log');
+  if (!el) return;
+  // Check if the event matches the selected task
+  let taskId = null;
+  const variants = ['TaskCreated', 'TaskStarted', 'TaskCompleted', 'TaskFailed', 'TaskBlocked',
+    'AIThinkStarted', 'AIThinkCompleted', 'AgentSpawned', 'AgentReady', 'AgentCompleted', 'AgentFailed',
+    'BuildStarted', 'BuildFailed', 'BuildPassed', 'TestPassed', 'TestFailed',
+    'SnapshotCreated', 'ChangeProposed', 'CommitAccepted', 'CommitRejected'];
+  for (const v of variants) {
+    const val = ev[v];
+    if (val !== undefined && val !== null) {
+      if (typeof val === 'object') {
+        taskId = val.task_id || val;
+      } else {
+        taskId = val;
+      }
+      break;
+    }
+  }
+  if (taskId && typeof taskId === 'object' && taskId.TaskId) {
+    taskId = 'task-' + taskId.TaskId;
+  }
+  if (taskId && typeof taskId === 'object' && taskId.AgentId) {
+    taskId = null; // agent events don't have task_id at top level
+  }
+
+  const selectedNormalized = normalizeTaskId(selectedId);
+  if (!selectedNormalized) return;
+  const eventNormalized = normalizeTaskId(taskId);
+  if (!eventNormalized || eventNormalized !== selectedNormalized) return;
+
+  // Just append the event type
+  const eventName = Object.keys(ev)[0] || 'Unknown';
+  const time = new Date().toLocaleTimeString();
+  const div = document.createElement('div');
+  div.className = 'ev';
+  div.innerHTML = `<span class="ev-time">${time}</span><span>${eventName}</span>`;
+  el.appendChild(div);
+  el.scrollTop = el.scrollHeight;
+}
+
+// Fetch /api/status every 5 seconds
+async function refreshStatus() {
+  try {
+    const r = await fetch('/api/status');
+    const s = await r.json();
+    document.getElementById('stat-running').innerHTML = `▶ running: ${s.running_tasks}`;
+    document.getElementById('stat-queued').innerHTML = `⏳ queued: ${s.queued_tasks}`;
+    document.getElementById('stat-tasks').innerHTML = `📋 tasks: ${s.total_tasks}`;
+    document.getElementById('stat-uptime').innerHTML = `⏱ uptime: ${fmtUptime(s.uptime_secs)}`;
+  } catch (e) {
+    // ignore
+  }
+}
+
+async function refreshTasks() {
+  try {
+    const r = await fetch('/api/tasks');
+    tasks = await r.json();
+    renderList();
+    if (selectedId) {
+      const task = tasks.find(t => t.id === selectedId);
+      if (task) {
+        updateTaskMetadata(task);
+      } else {
+        selectedId = null;
+      }
+    }
+  } catch (e) {
+    // ignore
+  }
+}
+
+async function cancelTask(id) {
+  try {
+    const r = await fetch(`/api/tasks/${id}/cancel`, { method: 'POST' });
+    if (r.ok) {
+      refreshTasks();
+    } else {
+      const err = await parseApiError(r);
+      alert('Cancel failed: ' + err);
+    }
+  } catch (e) {
+    alert('Cancel failed: ' + e.message);
+  }
+}
+
+async function retryTask(id) {
+  try {
+    const r = await fetch(`/api/tasks/${id}/retry`, { method: 'POST' });
+    if (r.ok) {
+      refreshTasks();
+    } else {
+      const err = await parseApiError(r);
+      alert('Retry failed: ' + err);
+    }
+  } catch (e) {
+    alert('Retry failed: ' + e.message);
+  }
+}
+
+async function parseApiError(r) {
+  const text = await r.text();
+  if (!text) return r.statusText || 'unknown error';
+  try {
+    const payload = JSON.parse(text);
+    return payload.error || payload.message || text || r.statusText || 'unknown error';
+  } catch {
+    return text || r.statusText || 'unknown error';
+  }
+}
+
+function openModal() {
+  lastFocusedElement = document.activeElement;
+  modalOverlay.classList.add('open');
+
+  const focusable = getFocusableModalElements();
+  if (focusable.length > 0) {
+    focusable[0].focus();
+  }
+
+  modalKeydownHandler = (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeModal();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const focusableElements = getFocusableModalElements();
+    if (!focusableElements.length) return;
+    const currentIndex = focusableElements.indexOf(document.activeElement);
+    if (e.shiftKey) {
+      if (currentIndex === 0 || currentIndex === -1) {
+        e.preventDefault();
+        focusableElements[focusableElements.length - 1].focus();
+      }
+    } else {
+      if (currentIndex === focusableElements.length - 1) {
+        e.preventDefault();
+        focusableElements[0].focus();
+      }
+    }
+  };
+
+  document.addEventListener('keydown', modalKeydownHandler);
+}
+
+function closeModal() {
+  modalOverlay.classList.remove('open');
+  if (modalKeydownHandler) {
+    document.removeEventListener('keydown', modalKeydownHandler);
+    modalKeydownHandler = null;
+  }
+  if (lastFocusedElement && lastFocusedElement.focus) {
+    lastFocusedElement.focus();
+  }
+  lastFocusedElement = null;
+}
+
+async function submitTask() {
+  const desc = document.getElementById('form-desc').value.trim();
+  const kind = document.getElementById('form-kind').value;
+  const targetsStr = document.getElementById('form-targets').value.trim();
+  const targets = targetsStr ? targetsStr.split('\n').map(s => s.trim()).filter(Boolean) : [];
+
+  if (!desc) { alert('Description is required'); return; }
+  if (targets.length === 0) { alert('At least one target is required'); return; }
+
+  try {
+    const r = await fetch('/api/tasks', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ description: desc, kind, targets }),
+    });
+    if (r.ok) {
+      const data = await r.json();
+      closeModal();
+      document.getElementById('form-desc').value = '';
+      document.getElementById('form-targets').value = '';
+      refreshTasks();
+    } else {
+      const err = await parseApiError(r);
+      alert('Submit failed: ' + err);
+    }
+  } catch (e) {
+    alert('Submit failed: ' + e.message);
+  }
+}
+
+// Init
+connectSSE();
+refreshTasks();
+refreshStatus();
+setInterval(refreshStatus, 5000);
+setInterval(refreshTasks, 10000); // periodic full refresh as backup
+</script>
+</body>
+</html>

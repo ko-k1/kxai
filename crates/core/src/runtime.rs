@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use kxai_shared::error::{AgentError, SystemError, TaskError};
 use kxai_shared::event::Event;
+use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::task::{Task, TaskState};
 use tokio::sync::{RwLock, mpsc};
 use tracing::{error, info, warn};
@@ -15,6 +16,7 @@ use crate::workflow::{WorkflowDriver, WorkflowResult};
 
 pub enum RuntimeCommand {
     SubmitTask(Task),
+    CancelTask(TaskId),
     Shutdown,
 }
 
@@ -59,6 +61,14 @@ impl Runtime {
         &self.event_bus
     }
 
+    pub fn tasks_arc(&self) -> Arc<RwLock<HashMap<TaskId, Task>>> {
+        self.tasks.clone()
+    }
+
+    pub fn running_agents_arc(&self) -> Arc<RwLock<HashMap<AgentId, TaskId>>> {
+        self.running_agents.clone()
+    }
+
     pub async fn run(&mut self) {
         info!("kxai runtime starting");
 
@@ -70,6 +80,10 @@ impl Runtime {
                     match cmd {
                         Some(RuntimeCommand::SubmitTask(task)) => {
                             self.handle_submit_task(task).await;
+                        }
+                        Some(RuntimeCommand::CancelTask(task_id)) => {
+                            info!("cancelling task: {}", task_id);
+                            self.handle_cancel_task(task_id).await;
                         }
                         Some(RuntimeCommand::Shutdown) | None => {
                             info!("kxai runtime shutting down");
@@ -84,6 +98,53 @@ impl Runtime {
                 }
             }
         }
+    }
+
+    async fn handle_cancel_task(&self, task_id: TaskId) {
+        let mut tasks = self.tasks.write().await;
+        if let Some(task) = tasks.get_mut(&task_id) {
+            if task.state.is_terminal() {
+                warn!("task {} already in terminal state {:?}", task_id, task.state);
+                return;
+            }
+            // Attempt to transition to Cancelled and abort if it fails to avoid
+            // leaving the system in an inconsistent state.
+            if let Err(e) = TaskStateMachine::transition(task, TaskState::Cancelled) {
+                error!("failed to transition task {} to Cancelled: {}", task_id, e);
+                drop(tasks);
+                let _ = self
+                    .event_bus
+                    .publish(
+                        Event::TaskFailed(
+                            task_id,
+                            SystemError::Internal(format!("failed to cancel task: {e}")),
+                        ),
+                        None,
+                        None,
+                        None,
+                    )
+                    .await;
+                return;
+            }
+        }
+        drop(tasks);
+        // Only perform cancellation side-effects after a successful transition.
+        self.running_agents.write().await.retain(|_, v| *v != task_id);
+        self.retry_counts.write().await.remove(&task_id);
+        // Inform scheduler the task was cancelled (treated like a failure for resource accounting).
+        self.scheduler.write().await.fail_task(task_id);
+
+        // Publish a TaskFailed with a TaskError indicating user cancellation so
+        // listeners can distinguish a user-initiated cancel from an internal error.
+        let cancel_err = SystemError::Task(TaskError::DependencyFailed {
+            task_id,
+            reason: "cancelled by user".into(),
+        });
+
+        let _ = self
+            .event_bus
+            .publish(Event::TaskFailed(task_id, cancel_err), None, None, None)
+            .await;
     }
 
     async fn handle_submit_task(&self, mut task: Task) {
