@@ -246,6 +246,7 @@ async fn handle_task_create_self_contained(
         repo_path: args.repo_path,
         workers: args.workers,
         timeout: args.timeout,
+        sandbox: None,
     };
 
     let ctx = initialize_runtime(config).await?;

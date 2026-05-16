@@ -1,4 +1,7 @@
 use clap::Args;
+use kxai_client::client::DaemonClient;
+use kxai_shared::id::AgentId;
+use crate::output::format;
 
 #[derive(Args)]
 pub struct AgentCommand {
@@ -22,17 +25,47 @@ pub async fn handle_agent(command: AgentCommand) -> anyhow::Result<()> {
 }
 
 async fn handle_agent_list() -> anyhow::Result<()> {
-    println!("Agent listing requires a running daemon (single-process mode does not support cross-invocation state).");
-    println!("Use `kxai start` to run in daemon mode, then query agents from another terminal.");
+    let cwd = std::env::current_dir()?;
+    let mut client = match DaemonClient::connect(&cwd).await {
+        Ok(c) => c,
+        Err(_) => {
+            println!("Daemon not found. Start one with `kxaid`.");
+            return Ok(());
+        }
+    };
+    let agents = client.list_agents().await?;
+    if agents.is_empty() {
+        println!("No agents.");
+    } else {
+        let rows: Vec<Vec<String>> = agents.into_iter().map(|id| vec![id]).collect();
+        format::print_table(&["Agent ID"], &rows);
+    }
     Ok(())
 }
 
 async fn handle_agent_inspect(_agent_id: String) -> anyhow::Result<()> {
     println!("Agent inspect requires a running daemon. Not available in single-process mode.");
+    println!("(no inspect RPC exists on the daemon yet)");
     Ok(())
 }
 
-async fn handle_agent_kill(_agent_id: String) -> anyhow::Result<()> {
-    println!("Agent kill requires a running daemon. Not available in single-process mode.");
+async fn handle_agent_kill(agent_id: String) -> anyhow::Result<()> {
+    let cwd = std::env::current_dir()?;
+    let mut client = match DaemonClient::connect(&cwd).await {
+        Ok(c) => c,
+        Err(_) => {
+            println!("Daemon not found. Start one with `kxaid`.");
+            return Ok(());
+        }
+    };
+    let id: AgentId = match agent_id.parse() {
+        Ok(id) => id,
+        Err(_) => {
+            println!("Invalid agent id: {agent_id}");
+            return Ok(());
+        }
+    };
+    client.kill_agent(&id).await?;
+    println!("Kill request sent for agent {agent_id}");
     Ok(())
 }

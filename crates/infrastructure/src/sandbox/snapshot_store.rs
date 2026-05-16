@@ -222,7 +222,7 @@ mod tests {
         let data_dir = dir.path().join("data");
         std::fs::create_dir_all(&data_dir).unwrap();
 
-        let cs: Arc<dyn ContentStore> = Arc::new(crate::sandbox::content_store::FsContentStore::new(data_dir.join("cs")).unwrap());
+        let cs: Arc<dyn ContentStore> = Arc::new(crate::sandbox::content_store::FsContentStore::new(data_dir.join("cs"), None).unwrap());
         let ts: Arc<dyn TreeStore> = Arc::new(
             crate::sandbox::tree_store::FsTreeStore::new(data_dir.join("ts")).unwrap(),
         );

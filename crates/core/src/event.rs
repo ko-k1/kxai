@@ -11,6 +11,7 @@ const CHANNEL_CAPACITY: usize = 256;
 
 pub struct EventBus {
     tx: broadcast::Sender<Event>,
+    record_tx: broadcast::Sender<EventRecord>,
     log: tokio::sync::Mutex<Vec<EventRecord>>,
     subscriptions: tokio::sync::RwLock<HashMap<AgentId, Vec<EventPattern>>>,
 }
@@ -33,11 +34,17 @@ impl Default for EventBus {
 impl EventBus {
     pub fn new() -> Self {
         let (tx, _) = broadcast::channel(CHANNEL_CAPACITY);
+        let (record_tx, _) = broadcast::channel(CHANNEL_CAPACITY);
         Self {
             tx,
+            record_tx,
             log: tokio::sync::Mutex::new(Vec::new()),
             subscriptions: tokio::sync::RwLock::new(HashMap::new()),
         }
+    }
+
+    pub fn subscribe_records(&self) -> broadcast::Receiver<EventRecord> {
+        self.record_tx.subscribe()
     }
 
     pub fn subscribe(&self, _agent_id: AgentId) -> broadcast::Receiver<Event> {
@@ -65,6 +72,8 @@ impl EventBus {
             parent_id,
         };
 
+        let record_for_broadcast = record.clone();
+
         {
             let mut log = self.log.lock().await;
             log.push(record);
@@ -74,6 +83,8 @@ impl EventBus {
             warn!("event bus send failed (no active receivers): {e}");
             return Err(SystemError::Internal("event bus send failed".into()));
         }
+
+        let _ = self.record_tx.send(record_for_broadcast);
 
         Ok(())
     }

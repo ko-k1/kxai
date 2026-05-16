@@ -41,6 +41,14 @@ impl AgentId {
     }
 }
 
+impl FromStr for AgentId {
+    type Err = uuid::Error;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let s = s.strip_prefix("agent-").unwrap_or(s);
+        Ok(Self(s.parse()?))
+    }
+}
+
 impl Default for AgentId {
     fn default() -> Self {
         Self(Uuid::nil())

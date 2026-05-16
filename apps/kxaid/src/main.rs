@@ -114,7 +114,7 @@ async fn main() -> anyhow::Result<()> {
     let repo: Arc<dyn Repository> = match &repo_path {
         Some(path) => {
             info!("using filesystem repository: {}", path.display());
-            Arc::new(FilesystemRepository::create(path.clone()))
+            Arc::new(FilesystemRepository::create(path.clone(), file_config.sandbox))
         }
         None => {
             info!("using in-memory mock repository");
@@ -165,6 +165,7 @@ async fn main() -> anyhow::Result<()> {
     info!("daemon listening on {addr}");
 
     let subs = Arc::new(SubscriberRegistry::new());
+    subs.spawn_fan_out(&event_bus);
     let start_time = Instant::now();
 
     let daemon_state = Arc::new(DaemonState {

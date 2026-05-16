@@ -108,8 +108,7 @@ languages = ["rust", "typescript", "python"]
 rebuild_on_start = false
 
 [sandbox]
-mode = "tempdir"                 # tempdir, worktree, container
-keep_on_failure = false          # preserve sandbox dir for debugging
+max_blob_size = 10_485_760       # Max blob size in bytes (optional, no limit when absent)
 
 [security]
 deny_by_default = true
@@ -239,7 +238,7 @@ Validation rules:
 - LLM provider must have corresponding API key
 - If storage=postgres, DATABASE_URL must be set
 - Queue backend must be valid (memory, nats, redis)
-- Sandbox mode must be supported on this platform
+- Sandbox max_blob_size must be a positive integer if set
 - Token budgets must be positive integers
 - Worker limits must be between 1 and 1000
 - Model configs must have unique provider+model combinations

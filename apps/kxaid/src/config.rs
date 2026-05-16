@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use kxai_infrastructure::sandbox::SandboxConfig;
 use serde::Deserialize;
 
 /// Optional TOML config file at `kxai.toml` (project root).
@@ -17,6 +18,7 @@ pub struct DaemonConfig {
     pub llm_temperature: Option<f64>,
     pub repo_path: Option<PathBuf>,
     pub http_port: Option<u16>,
+    pub sandbox: Option<SandboxConfig>,
 }
 
 impl DaemonConfig {
@@ -43,6 +45,7 @@ impl Default for DaemonConfig {
             llm_temperature: None,
             repo_path: None,
             http_port: None,
+            sandbox: None,
         }
     }
 }

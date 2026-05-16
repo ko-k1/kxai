@@ -7,6 +7,7 @@ use kxai_core::runtime::RuntimeCommand;
 use kxai_core::scheduler::Scheduler;
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::task::Task;
+use kxai_shared::task::TaskState;
 use kxai_shared::protocol::{
     DaemonStatusResult, EventFrame, RequestEnvelope, ResponseEnvelope, SubscribeFilter, TaskSummary,
 };
@@ -75,7 +76,7 @@ async fn dispatch(
         "list_tasks" => handle_list_tasks(req, &state.scheduler).await,
         "get_task" => handle_get_task(req).await,
         "cancel_task" => handle_cancel_task(req, &state.cmd_tx).await,
-        "retry_task" => handle_retry_task(req, &state.cmd_tx).await,
+        "retry_task" => handle_retry_task(req, &state.cmd_tx, &state.tasks).await,
         "list_agents" => handle_list_agents(req, &state.running_agents).await,
         "kill_agent" => handle_kill_agent(req).await,
         "daemon_status" => handle_daemon_status(
@@ -176,19 +177,71 @@ async fn handle_get_task(req: &RequestEnvelope) -> ResponseEnvelope {
 
 async fn handle_cancel_task(
     req: &RequestEnvelope,
-    _cmd_tx: &mpsc::Sender<RuntimeCommand>,
+    cmd_tx: &mpsc::Sender<RuntimeCommand>,
 ) -> ResponseEnvelope {
-    let task_id_str = req.params["task_id"].as_str().unwrap_or("");
-    // Future: parse TaskId from string and send CancelTask
-    ResponseEnvelope::ok(req.id, serde_json::json!({ "cancelled": task_id_str }))
+    let task_id_str = match req.params["task_id"].as_str() {
+        Some(s) if !s.is_empty() => s,
+        _ => return ResponseEnvelope::err(req.id, "missing task_id"),
+    };
+    let task_id: TaskId = match task_id_str.parse() {
+        Ok(id) => id,
+        Err(_) => return ResponseEnvelope::err(req.id, "invalid task_id"),
+    };
+    info!("daemon cancelling task: {task_id}");
+    if let Err(e) = cmd_tx.send(RuntimeCommand::CancelTask(task_id)).await {
+        return ResponseEnvelope::err(req.id, format!("failed to cancel: {e}"));
+    }
+    ResponseEnvelope::ok(req.id, serde_json::json!({ "cancelled": task_id.to_string() }))
 }
 
 async fn handle_retry_task(
     req: &RequestEnvelope,
-    _cmd_tx: &mpsc::Sender<RuntimeCommand>,
+    cmd_tx: &mpsc::Sender<RuntimeCommand>,
+    tasks: &Arc<RwLock<HashMap<TaskId, Task>>>,
 ) -> ResponseEnvelope {
-    let task_id_str = req.params["task_id"].as_str().unwrap_or("");
-    ResponseEnvelope::ok(req.id, serde_json::json!({ "retried": task_id_str }))
+    let task_id_str = match req.params["task_id"].as_str() {
+        Some(s) if !s.is_empty() => s,
+        _ => return ResponseEnvelope::err(req.id, "missing task_id"),
+    };
+    let task_id: TaskId = match task_id_str.parse() {
+        Ok(id) => id,
+        Err(_) => return ResponseEnvelope::err(req.id, "invalid task_id"),
+    };
+
+    let orig = {
+        let t = tasks.read().await;
+        t.get(&task_id).cloned()
+    };
+    let orig = match orig {
+        Some(task) => task,
+        None => return ResponseEnvelope::err(req.id, format!("task {task_id} not found")),
+    };
+
+    let new_task = Task {
+        id: TaskId::new(),
+        description: orig.description,
+        kind: orig.kind,
+        state: TaskState::Pending,
+        priority: orig.priority,
+        dependencies: vec![],
+        owner: None,
+        context_refs: orig.context_refs,
+        budget: orig.budget,
+        created_at: chrono::Utc::now(),
+        deadline: None,
+    };
+    let new_id = new_task.id;
+
+    info!("daemon retrying task {task_id} as new task {new_id}");
+
+    if let Err(e) = cmd_tx.send(RuntimeCommand::SubmitTask(new_task)).await {
+        return ResponseEnvelope::err(req.id, format!("failed to retry: {e}"));
+    }
+
+    ResponseEnvelope::ok(req.id, serde_json::json!({
+        "retried": task_id.to_string(),
+        "new_task_id": new_id.to_string(),
+    }))
 }
 
 async fn handle_list_agents(

@@ -1,4 +1,6 @@
 use clap::Args;
+use kxai_client::discovery;
+use crate::output::format;
 
 #[derive(Args)]
 pub struct ConfigCommand {
@@ -20,18 +22,61 @@ pub async fn handle_config(command: ConfigCommand) -> anyhow::Result<()> {
 }
 
 async fn handle_config_show() -> anyhow::Result<()> {
-    println!("Configuration (Phase 2 - self-contained mode):");
-    println!("  Mode: single-process per invocation");
-    println!("  Persistence: disabled (no cross-invocation state)");
-    println!("  LLM providers are configured via CLI flags on `kxai task create` or `kxai start`");
+    let cwd = std::env::current_dir()?;
+    let root = match discovery::find_project_root(&cwd) {
+        Some(r) => r,
+        None => {
+            println!("No kxai.toml found. All settings use defaults or CLI flags.");
+            return Ok(());
+        }
+    };
+    let config_path = root.join("kxai.toml");
+    if !config_path.exists() {
+        println!("No kxai.toml found. All settings use defaults or CLI flags.");
+        return Ok(());
+    }
+    let contents = std::fs::read_to_string(&config_path)?;
+    println!("Configuration file: {}", config_path.display());
     println!();
-    println!("Supported LLM providers: mock, openai, anthropic, gemini, deepseek, groq,");
-    println!("  lm-studio, ollama, openrouter, opencode, opencode-proxy, z-ai, 302-ai");
+    let value: toml::Value = toml::from_str(&contents)
+        .map_err(|e| anyhow::anyhow!("failed to parse kxai.toml: {e}"))?;
+    let rows: Vec<Vec<String>> = match &value {
+        toml::Value::Table(t) => t
+            .iter()
+            .map(|(k, v)| vec![k.clone(), v.to_string()])
+            .collect(),
+        _ => vec![],
+    };
+    if rows.is_empty() {
+        println!("  (empty)");
+    } else {
+        format::print_table(&["Key", "Value"], &rows);
+    }
     Ok(())
 }
 
 async fn handle_config_validate() -> anyhow::Result<()> {
-    println!("Configuration validation: Not yet implemented (Phase 3+).");
-    println!("In single-process mode, configuration is provided via CLI flags and validated at runtime.");
+    let cwd = std::env::current_dir()?;
+    let root = match discovery::find_project_root(&cwd) {
+        Some(r) => r,
+        None => {
+            println!("No kxai.toml found — nothing to validate.");
+            return Ok(());
+        }
+    };
+    let config_path = root.join("kxai.toml");
+    if !config_path.exists() {
+        println!("No kxai.toml found — nothing to validate.");
+        return Ok(());
+    }
+    let contents = std::fs::read_to_string(&config_path)?;
+    match toml::from_str::<toml::Value>(&contents) {
+        Ok(_) => {
+            println!("kxai.toml is valid TOML and parses correctly.");
+        }
+        Err(e) => {
+            println!("kxai.toml parse error: {e}");
+        }
+    }
     Ok(())
 }

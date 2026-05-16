@@ -41,6 +41,7 @@ pub async fn handle_start(cmd: StartCommand) -> anyhow::Result<()> {
         repo_path: cmd.repo_path,
         workers: cmd.workers,
         timeout: None,
+        sandbox: None,
     };
 
     // Reuse the shared initializer to avoid duplicating runtime setup logic

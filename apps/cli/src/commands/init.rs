@@ -37,6 +37,7 @@ pub struct CliConfig {
     pub repo_path: Option<PathBuf>,
     pub workers: Option<usize>,
     pub timeout: Option<u64>,
+    pub sandbox: Option<kxai_infrastructure::sandbox::SandboxConfig>,
 }
 
 /// Flat kxai.toml config file (project root).
@@ -51,6 +52,7 @@ struct FileConfig {
     repo_path: Option<PathBuf>,
     workers: Option<usize>,
     timeout: Option<u64>,
+    sandbox: Option<kxai_infrastructure::sandbox::SandboxConfig>,
 }
 
 impl FileConfig {
@@ -76,6 +78,7 @@ fn resolve_config(config: CliConfig) -> CliConfig {
         repo_path: config.repo_path.or(file.repo_path),
         workers: config.workers.or(file.workers),
         timeout: config.timeout.or(file.timeout),
+        sandbox: config.sandbox.or(file.sandbox),
     }
 }
 
@@ -348,7 +351,7 @@ pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeCont
     let repo: Arc<dyn Repository> = match &config.repo_path {
         Some(path) => {
             info!("using filesystem repository: {}", path.display());
-            Arc::new(FilesystemRepository::create(path.clone()))
+            Arc::new(FilesystemRepository::create(path.clone(), config.sandbox))
         }
         None => {
             info!("using in-memory mock repository");

@@ -51,14 +51,23 @@ impl FilesystemRepository {
             Ok(_) => Err(RepoError::FileNotFound(path.to_path_buf())),
             Err(_) => {
                 let parent = joined.parent().unwrap_or(&self.base_path);
-                let canonical_parent = parent
-                    .canonicalize()
-                    .map_err(|_| RepoError::FileNotFound(path.to_path_buf()))?;
-                let resolved = canonical_parent.join(joined.file_name().unwrap_or_default());
-                if resolved.starts_with(&self.base_path) {
-                    Ok(resolved)
-                } else {
-                    Err(RepoError::FileNotFound(path.to_path_buf()))
+                match parent.canonicalize() {
+                    Ok(canonical_parent) => {
+                        let resolved = canonical_parent.join(joined.file_name().unwrap_or_default());
+                        if resolved.starts_with(&self.base_path) {
+                            Ok(resolved)
+                        } else {
+                            Err(RepoError::FileNotFound(path.to_path_buf()))
+                        }
+                    }
+                    Err(_) => {
+                        // Parent dir doesn't exist yet; verify structurally
+                        if joined.starts_with(&self.base_path) {
+                            Ok(joined)
+                        } else {
+                            Err(RepoError::FileNotFound(path.to_path_buf()))
+                        }
+                    }
                 }
             }
         }
@@ -335,12 +344,13 @@ impl FilesystemRepository {
         &self.base_path
     }
 
-    pub fn create(base_path: PathBuf) -> Self {
+    pub fn create(base_path: PathBuf, sandbox: Option<crate::sandbox::SandboxConfig>) -> Self {
         let data_dir = base_path.join(".kxai-store");
         std::fs::create_dir_all(&data_dir).expect("failed to create .kxai-store");
 
+        let max_blob_size = sandbox.and_then(|s| s.max_blob_size);
         let cs: Arc<dyn ContentStore> =
-            Arc::new(FsContentStore::new(data_dir.join("blobs")).expect("failed to create ContentStore"));
+            Arc::new(FsContentStore::new(data_dir.join("blobs"), max_blob_size).expect("failed to create ContentStore"));
         let ts: Arc<dyn TreeStore> =
             Arc::new(FsTreeStore::new(data_dir.join("trees")).expect("failed to create TreeStore"));
         let ss: Arc<dyn SnapshotStore> =
@@ -358,7 +368,13 @@ mod tests {
     use crate::sandbox::snapshot_store::FsSnapshotStore;
     use crate::sandbox::tree_store::FsTreeStore;
 
+    use kxai_shared::capability::{Action, Capability, ResourcePattern};
+    use kxai_shared::id::{AgentId, TaskId};
+
     use super::*;
+
+    use crate::capability::CapabilityEnforcer;
+    use crate::repository::Repository;
 
     fn test_repo() -> (tempfile::TempDir, FilesystemRepository) {
         let dir = tempfile::tempdir().unwrap();
@@ -367,7 +383,7 @@ mod tests {
         let base = dir.path().join("repo");
         std::fs::create_dir_all(&base).unwrap();
 
-        let cs: Arc<dyn ContentStore> = Arc::new(FsContentStore::new(data_dir.join("blobs")).unwrap());
+        let cs: Arc<dyn ContentStore> = Arc::new(FsContentStore::new(data_dir.join("blobs"), None).unwrap());
         let ts: Arc<dyn TreeStore> = Arc::new(
             FsTreeStore::new(data_dir.join("trees")).unwrap(),
         );
@@ -411,5 +427,122 @@ mod tests {
         let resolved = repo.base_path().join(&path);
         let tmp_path = resolved.with_extension("kxai-tmp");
         assert!(!tmp_path.exists(), "temp file should be cleaned up after write");
+    }
+
+    #[tokio::test]
+    async fn sandbox_full_lifecycle() {
+        let (_dir, repo) = test_repo();
+
+        repo.write_file(&PathBuf::from("src/main.rs"), b"fn main() {}")
+            .await
+            .unwrap();
+        repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn helper() {}")
+            .await
+            .unwrap();
+
+        let snap = repo
+            .snapshot(&[
+                PathBuf::from("src/main.rs"),
+                PathBuf::from("src/lib.rs"),
+            ])
+            .await
+            .unwrap();
+
+        let proposal_id = ProposalId::new();
+        let proposal = ChangeProposal {
+            id: proposal_id,
+            task_id: TaskId::new(),
+            agent_id: AgentId::new(),
+            based_on_snapshot: snap.id,
+            changes: vec![
+                FileChange {
+                    path: "src/main.rs".into(),
+                    old_hash: None,
+                    new_content: b"fn main() { helper(); }".to_vec(),
+                    change_type: ChangeType::Modify,
+                },
+                FileChange {
+                    path: "src/lib.rs".into(),
+                    old_hash: None,
+                    new_content: b"pub fn helper() -> i32 { 42 }".to_vec(),
+                    change_type: ChangeType::Modify,
+                },
+            ],
+            reasoning: "add helper return value".into(),
+        };
+        repo.propose_change(proposal).await.unwrap();
+        let _ = repo.commit(proposal_id).await.unwrap();
+
+        assert_eq!(
+            repo.read_file(&PathBuf::from("src/main.rs")).await.unwrap(),
+            b"fn main() { helper(); }"
+        );
+        assert_eq!(
+            repo.read_file(&PathBuf::from("src/lib.rs")).await.unwrap(),
+            b"pub fn helper() -> i32 { 42 }"
+        );
+
+        repo.rollback(snap).await.unwrap();
+
+        assert_eq!(
+            repo.read_file(&PathBuf::from("src/main.rs")).await.unwrap(),
+            b"fn main() {}"
+        );
+        assert_eq!(
+            repo.read_file(&PathBuf::from("src/lib.rs")).await.unwrap(),
+            b"pub fn helper() {}"
+        );
+    }
+
+    #[tokio::test]
+    async fn sandbox_capability_deny_on_real_fs() {
+        let (_dir, repo) = test_repo();
+        let repo: Arc<dyn Repository> = Arc::new(repo);
+
+        let enforcer = CapabilityEnforcer::new(
+            repo,
+            AgentId::new(),
+            vec![Capability {
+                resource: ResourcePattern("src/**".into()),
+                actions: vec![Action::Read, Action::Write],
+            }],
+        );
+
+        enforcer
+            .write_file(&PathBuf::from("src/lib.rs"), b"code")
+            .await
+            .unwrap();
+
+        let result = enforcer
+            .write_file(&PathBuf::from("Cargo.toml"), b"code")
+            .await;
+        assert!(matches!(result, Err(RepoError::WriteDenied { .. })));
+    }
+
+    #[tokio::test]
+    async fn sandbox_rollback_cleans_orphans() {
+        let (_dir, repo) = test_repo();
+
+        repo.write_file(&PathBuf::from("a.txt"), b"a").await.unwrap();
+        repo.write_file(&PathBuf::from("b.txt"), b"b").await.unwrap();
+
+        let snap = repo
+            .snapshot(&[PathBuf::from("a.txt"), PathBuf::from("b.txt")])
+            .await
+            .unwrap();
+
+        repo.write_file(&PathBuf::from("c.txt"), b"c").await.unwrap();
+
+        repo.rollback(snap).await.unwrap();
+
+        assert!(repo.read_file(&PathBuf::from("c.txt")).await.is_err());
+        assert_eq!(
+            repo.read_file(&PathBuf::from("a.txt")).await.unwrap(),
+            b"a"
+        );
+        assert_eq!(
+            repo.read_file(&PathBuf::from("b.txt")).await.unwrap(),
+            b"b"
+        );
     }
 }

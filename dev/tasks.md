@@ -8,28 +8,26 @@ last_updated: 2026-05-16
 ## Active
 
 ### T-001: Wire SubscriberRegistry to EventBus
-- **Status**: blocked (needs event forwarding path) | **Priority**: high | **Area**: daemon
+- **Status**: ✅ done | **Priority**: high | **Area**: daemon
 - **Depends on**: —
-- **Desc**: `SubscriberRegistry::fan_out()` was removed during dead code cleanup.
-  TCP event subscribers still exist in the protocol but receive zero events.
-  Wire the registry into the daemon's event publication path.
+- **Desc**: Added `record_tx` broadcast channel to `EventBus` — `publish()` now sends
+  full `EventRecord` on `record_tx` after storing in log. `SubscriberRegistry::spawn_fan_out()`
+  subscribes to `subscribe_records()` and forwards all events to TCP subscriber channels.
 - **Acceptance**: Opening a subscribe connection on a dedicated TCP
   socket yields events in real-time as tasks are submitted.
 
 ### T-002: Implement real cancel/retry in TCP handler
-- **Status**: pending | **Priority**: high | **Area**: daemon
+- **Status**: ✅ done | **Priority**: high | **Area**: daemon
 - **Depends on**: —
-- **Desc**: `handle_cancel_task` and `handle_retry_task` in
-  `apps/kxaid/src/handler.rs:182-197` are stubs — they echo the
-  task_id string back without sending any `RuntimeCommand`.
-  (The HTTP handlers in `http.rs` implement the real logic;
-  TCP handlers need the same treatment.)
+- **Desc**: `handle_cancel_task` parses task_id, sends `CancelTask` via
+  `cmd_tx`. `handle_retry_task` looks up original task in `state.tasks`,
+  clones it with fresh ID + `Pending` state, submits via `SubmitTask`.
 - **Acceptance**: `cancel_task` RPC sends `RuntimeCommand::CancelTask`
   and updates task state. `retry_task` clones the original task and
   re-submits with a fresh ID.
 
 ### T-003: Event filtering in SubscriberRegistry
-- **Status**: pending | **Priority**: medium | **Area**: daemon
+- **Status**: ✅ done | **Priority**: medium | **Area**: daemon
 - **Depends on**: T-001
 - **Desc**: `SubscribeFilter` (kind + value) is parsed from the
   subscribe request and stored, but `fan_out()` ignores it and
@@ -48,7 +46,7 @@ last_updated: 2026-05-16
 - **Acceptance**: `cargo build -p kxai-gui` succeeds and launches a window.
 
 ### T-005: CLI command stubs
-- **Status**: pending | **Priority**: medium | **Area**: cli
+- **Status**: ✅ done | **Priority**: medium | **Area**: cli
 - **Depends on**: —
 - **Desc**: Several CLI commands exist as stubs in `apps/cli/src/commands/`:
   - `trace.rs` — no-op
@@ -140,7 +138,7 @@ last_updated: 2026-05-16
 - **Acceptance**: Agent without `Write` on `src/**` is denied. Violations logged with agent+path.
 
 ### T-016: Sandbox integration test
-- **Status**: pending | **Priority**: medium | **Area**: all
+- **Status**: ✅ done | **Priority**: medium | **Area**: all
 - **Depends on**: T-015
 - **Desc**: Full flow: snapshot → apply changes → commit → rollback → verify files match original.
   Test capability deny, atomic-write crash safety, rollback correctness.

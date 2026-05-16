@@ -27,6 +27,37 @@
 
 ### Fixed
 - **`CommandValidationPipeline` tests**: `semantic_validation_rejects_out_of_scope_change` and `security_validation_rejects_forbidden_pattern` now use `CommandValidationPipeline::new()` directly (no `cargo` subprocess needed for pure-logic tests).
+- **`resolve()` handles non-existent parent directories**: When writing a file to a path whose parent directory doesn't exist yet, `resolve()` now falls back to a structural prefix check instead of failing. Previously, `write_file` to a new subdirectory would fail because `canonicalize()` on the non-existent parent returned an error.
+
+### Added
+- **Sandbox integration tests** (`crates/infrastructure/src/fs_repo.rs`):
+  - `sandbox_full_lifecycle`: snapshot → propose → commit → rollback → verify both files restored correctly.
+  - `sandbox_capability_deny_on_real_fs`: `CapabilityEnforcer` wrapping a real `FilesystemRepository` rejects writes outside the granted `ResourcePattern`.
+  - `sandbox_rollback_cleans_orphans`: rollback removes files that were created after the snapshot point.
+- **19/19 tests passing** (was 16, added 3 sandbox integration tests).
+
+### Added
+- **EventRecord broadcast channel in EventBus** (`crates/core/src/event.rs`): New `record_tx` broadcast channel alongside existing `tx`. `publish()` now sends the full `EventRecord` (with id, timestamp, agent_id, reasoning, parent_id) to `record_tx` after storing in the log and broadcasting `Event`. New `subscribe_records()` method returns a `broadcast::Receiver<EventRecord>` for external consumers.
+- **Real TCP cancel/retry handlers** (`apps/kxaid/src/handler.rs`): `handle_cancel_task` now parses `task_id` from params, sends `RuntimeCommand::CancelTask(task_id)`. `handle_retry_task` looks up the original task from `state.tasks`, clones it with a fresh `TaskId` and `TaskState::Pending`, and submits via `RuntimeCommand::SubmitTask`. Both return structured JSON responses with proper error handling (missing param, invalid parse, send failure, task not found).
+- **Event filtering in SubscriberRegistry** (`crates/shared/src/protocol.rs`, `apps/kxaid/src/subscriber.rs`): Added `SubscribeFilter::matches()` that evaluates `kind` field ("all"|"task"|"agent") against `EventRecord` before forwarding. `spawn_fan_out()` now skips subscribers whose filter doesn't match. Filter evaluation matches existing `EventBus::events_for_task` / `events_for_agent` patterns.
+
+### Changed
+- **SubscriberRegistry now wired to EventBus** (`apps/kxaid/src/subscriber.rs`): `spawn_fan_out()` subscribes to `event_bus.subscribe_records()` and forwards every `EventRecord` to all registered TCP subscriber channels via `try_send`. Previously the per-subscriber `mpsc` channels existed but nothing wrote to them — TCP subscribers received zero events.
+- **Subscriber fields renamed**: `_sender` → `sender`, `_filter` → `filter` in `Subscriber` struct — no longer underscore-prefixed since both are now in use.
+- **Daemon wires fan-out** (`apps/kxaid/src/main.rs`): `subs.spawn_fan_out(&event_bus)` called after `SubscriberRegistry::new()`.
+- **Capability enforcement wired into agent creation** (`crates/agents/src/factory.rs`): `AppBehaviorFactory::create_behavior()` now derives `Vec<Capability>` from `task.context_refs` — maps `File` + `ReadWrite` scope to `[Read, Write]`, `ReadOnly` scope to `[Read]`. Wraps the agent's `Arc<dyn Repository>` in `CapabilityEnforcer` before passing to `MockWorkerAgent`. Non-File or empty context_refs fall back to the raw repo (no change in behavior).
+- **CLI stubs → real implementations** (`apps/cli/src/commands/`):
+  - `status.rs`: connects to daemon, calls `daemon_status()`, displays running/queued tasks, total events, uptime in table.
+  - `trace.rs`: `trace <id>` subscribes to task events via daemon, prints them until terminal event. `log <id>` same but with timestamps. `metrics` calls `daemon_status()`.
+  - `agent.rs`: `list` calls daemon `list_agents()`. `kill <id>` calls `kill_agent()`. `inspect` remains a stub (no RPC exists).
+  - `config.rs`: `show` reads `kxai.toml` via `discovery::find_project_root()` and displays parsed table. `validate` checks TOML parse validity.
+- **`AgentId::FromStr` impl** (`crates/shared/src/id.rs`): same `"agent-"` prefix stripping pattern as `TaskId` — enables `agent_id.parse()` in CLI and client code.
+- **Config-driven sandbox blob size limit** (`crates/infrastructure/src/sandbox/`):
+  - `SandboxConfig` struct in new `sandbox_config.rs` — parsed from `[sandbox]` section in `kxai.toml` (`max_blob_size` field, `Option<u64>`)
+  - `FsContentStore::new()` accepts `max_blob_size: Option<u64>`, checks in `store_blob()` before writing — returns `RepoError::BlobTooLarge` when exceeded
+  - `FilesystemRepository::create()` accepts `Option<SandboxConfig>`, passes through to blob store
+  - Both daemon (`DaemonConfig`) and CLI (`FileConfig`/`CliConfig`) parse the `[sandbox]` section and thread it through to repository creation
+  - No `[sandbox]` in config = no limit enforced (backward compatible)
 
 ## [0.0.8] — 2026-05-16
 

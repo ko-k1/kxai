@@ -69,15 +69,13 @@ test_command: cargo test --workspace --exclude kxai-gui
 
 ## Known Gaps
 
-1. **SubscriberRegistry not wired** — `fan_out()` removed, TCP subscribers get no events
-2. **TCP cancel/retry are stubs** — HTTP versions work, TCP handlers echo IDs
-3. **No real LLM integration** — MockBrain completes instantly (~8ms)
-4. **CLI has 4 stub commands** — `trace`, `config`, `agent`, partial `status`
-5. **Scheduler only tracks queued tasks** — no API for running/completed
-6. **GUI needs GPU deps** — compiles on macOS/Linux with Metal/X11 but not Windows
-7. **Docs partially synced** — `project-structure.md` updated; `architecture.md` still aspirational
-8. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
-9. **Unbounded channel risk** — `SubscriberRegistry::register()` switched to bounded (cap 1024)
+1. **No real LLM integration** — MockBrain completes instantly (~8ms)
+2. **CLI has 4 stub commands** — `trace`, `config`, `agent`, partial `status`
+3. **Scheduler only tracks queued tasks** — no API for running/completed
+4. **GUI needs GPU deps** — compiles on macOS/Linux with Metal/X11 but not Windows
+5. **Docs partially synced** — `project-structure.md` updated; `architecture.md` still aspirational
+6. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
+7. **Unbounded channel risk** — `SubscriberRegistry::register()` switched to bounded (cap 1024)
 
 ## Common Commands
 

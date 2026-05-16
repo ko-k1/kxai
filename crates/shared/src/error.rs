@@ -149,6 +149,9 @@ pub enum RepoError {
     #[error("Invalid glob pattern: {0}")]
     InvalidGlobPattern(String),
 
+    #[error("Blob too large: {size} bytes (max {max})")]
+    BlobTooLarge { size: u64, max: u64 },
+
     #[error(
         "Semantic conflict: affected traits {affected_traits:?}, impacted agents {impacted_agents:?}"
     )]
