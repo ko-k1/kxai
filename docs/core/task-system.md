@@ -1,7 +1,7 @@
 ---
 title: Task System
 tags: [tasks, lifecycle, state-machine, dependencies, validation]
-related: [scheduler.md, workflow.md, consistency-model.md, failure-mode.md]
+related: [../core/scheduler.md, ../core/workflow.md, ../core/consistency-model.md, ../quality/failure-mode.md]
 glossary: [Task, TaskKind, TaskState, DAG, TaskBudget, Validation Pipeline]
 priority: required
 reading_order: 4
@@ -232,10 +232,10 @@ After a worker completes a task, the system runs these checks **before** any mer
 
 | Document | Relationship |
 |----------|-------------|
-| [Scheduler](scheduler.md) | Consumes tasks, manages queue and dispatch |
-| [Workflow](workflow.md) | End-to-end orchestration using task lifecycle |
-| [Consistency Model](consistency-model.md) | Transaction semantics for task execution |
-| [Failure Mode](failure-mode.md) | Task-level failure modes and recovery |
+| [Scheduler](../core/scheduler.md) | Consumes tasks, manages queue and dispatch |
+| [Workflow](../core/workflow.md) | End-to-end orchestration using task lifecycle |
+| [Consistency Model](../core/consistency-model.md) | Transaction semantics for task execution |
+| [Failure Mode](../quality/failure-mode.md) | Task-level failure modes and recovery |
 | [Glossary](glossary.md) | Task-related terminology |
 
 ## Task State Transition Rules

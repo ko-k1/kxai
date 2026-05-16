@@ -109,7 +109,7 @@ async fn main() -> anyhow::Result<()> {
     let repo: Arc<dyn Repository> = match &repo_path {
         Some(path) => {
             info!("using filesystem repository: {}", path.display());
-            Arc::new(FilesystemRepository::new(path.clone()))
+            Arc::new(FilesystemRepository::create(path.clone()))
         }
         None => {
             info!("using in-memory mock repository");

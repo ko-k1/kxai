@@ -1,7 +1,7 @@
 ---
 title: Event System
 tags: [events, communication, bus, sourcing, errors]
-related: [architecture.md, agent-model.md, scheduler.md, observability.md, error-handling.md]
+related: [../architecture/architecture.md, ../agents/agent-model.md, ../core/scheduler.md, ../operations/observability.md, ../quality/error-handling.md]
 glossary: [Event, Event Bus, Event Sourcing, Append-Only Log, Subscription, Reasoning Log, SystemError]
 priority: required
 reading_order: 4
@@ -269,10 +269,10 @@ NATS JetStream or Redis Streams
 
 | Document | Relationship |
 |----------|-------------|
-| [Architecture](architecture.md) | How the event bus fits in the system |
-| [Agent Model](agent-model.md) | How agents consume and produce events |
-| [Scheduler](scheduler.md) | Event-driven scheduler loop consumes system events |
-| [Observability](observability.md) | Event sourcing as foundation for tracing |
-| [Error Handling](error-handling.md) | Error types that appear in events |
+| [Architecture](../architecture/architecture.md) | How the event bus fits in the system |
+| [Agent Model](../agents/agent-model.md) | How agents consume and produce events |
+| [Scheduler](../core/scheduler.md) | Event-driven scheduler loop consumes system events |
+| [Observability](../operations/observability.md) | Event sourcing as foundation for tracing |
+| [Error Handling](../quality/error-handling.md) | Error types that appear in events |
 | [Glossary](glossary.md) | Event-related terminology |
 | [ADR-0001](adr/0001-event-driven-runtime.md) | Decision record for event-driven architecture |

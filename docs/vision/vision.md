@@ -1,7 +1,7 @@
 ---
 title: Vision
 tags: [philosophy, core, design-principle]
-related: [architecture.md, workflow.md, roadmap.md]
+related: [../architecture/architecture.md, ../core/workflow.md, ../vision/roadmap.md]
 glossary: [AI as cognition, system-first, deterministic core, exception-handler pattern]
 priority: required
 reading_order: 1
@@ -78,9 +78,9 @@ This means the system runs autonomously the vast majority of the time. AI is cal
 
 | Document | Relationship |
 |----------|-------------|
-| [Architecture](architecture.md) | Implements this vision as a concrete system structure |
-| [Workflow](workflow.md) | Realizes the "AI as exception handler" pattern |
-| [Roadmap](roadmap.md) | Phased plan to build toward this vision |
+| [Architecture](../architecture/architecture.md) | Implements this vision as a concrete system structure |
+| [Workflow](../core/workflow.md) | Realizes the "AI as exception handler" pattern |
+| [Roadmap](../vision/roadmap.md) | Phased plan to build toward this vision |
 | [Glossary](glossary.md) | Terminology used throughout this document |
 | [ADR-0001](adr/0001-event-driven-runtime.md) | Architecture decision: event-driven over RPC |
 | [ADR-0002](adr/0002-actor-model.md) | Architecture decision: actor model for agents |

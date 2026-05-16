@@ -1,7 +1,7 @@
 ---
 title: Agent Model
 tags: [agents, lifecycle, actors, capabilities]
-related: [architecture.md, event-system.md, security-model.md, workflow.md]
+related: [../architecture/architecture.md, ../core/event-system.md, ../core/security-model.md, ../core/workflow.md]
 glossary: [Agent, Actor, Mailbox, Capability, Root Coordinator, Domain Lead, Worker, Lifecycle, Suspension]
 priority: required
 reading_order: 3
@@ -271,9 +271,9 @@ END IF
 
 | Document | Relationship |
 |----------|-------------|
-| [Architecture](architecture.md) | The hierarchy and event bus agents operate on |
-| [Event System](event-system.md) | Message types and event bus for agent communication |
-| [Security Model](security-model.md) | Capability enforcement and sandbox isolation |
-| [Workflow](workflow.md) | How agents participate in the end-to-end flow |
+| [Architecture](../architecture/architecture.md) | The hierarchy and event bus agents operate on |
+| [Event System](../core/event-system.md) | Message types and event bus for agent communication |
+| [Security Model](../core/security-model.md) | Capability enforcement and sandbox isolation |
+| [Workflow](../core/workflow.md) | How agents participate in the end-to-end flow |
 | [Glossary](glossary.md) | Agent-related terminology |
 | [ADR-0002](adr/0002-actor-model.md) | Decision record for actor model |

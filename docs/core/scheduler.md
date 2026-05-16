@@ -1,7 +1,7 @@
 ---
 title: Scheduler
 tags: [scheduling, orchestration, resource-management, dag]
-related: [task-system.md, consistency-model.md, event-system.md, workflow.md]
+related: [../core/task-system.md, ../core/consistency-model.md, ../core/event-system.md, ../core/workflow.md]
 glossary: [Scheduler, Task Graph, Topological Sort, Parallelism Detection, Resource Allocation, Priority, Deadlock]
 priority: required
 reading_order: 6
@@ -249,8 +249,8 @@ The scheduler consciously mirrors database query planning:
 
 | Document | Relationship |
 |----------|-------------|
-| [Task System](task-system.md) | The tasks the scheduler processes |
-| [Consistency Model](consistency-model.md) | Lock-aware scheduling and conflict detection |
-| [Event System](event-system.md) | Events that drive the scheduler loop |
-| [Workflow](workflow.md) | How scheduling fits in end-to-end execution |
+| [Task System](../core/task-system.md) | The tasks the scheduler processes |
+| [Consistency Model](../core/consistency-model.md) | Lock-aware scheduling and conflict detection |
+| [Event System](../core/event-system.md) | Events that drive the scheduler loop |
+| [Workflow](../core/workflow.md) | How scheduling fits in end-to-end execution |
 | [Glossary](glossary.md) | Scheduling-related terminology |

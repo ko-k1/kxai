@@ -304,7 +304,7 @@ pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeCont
     let repo: Arc<dyn Repository> = match &config.repo_path {
         Some(path) => {
             info!("using filesystem repository: {}", path.display());
-            Arc::new(FilesystemRepository::new(path.clone()))
+            Arc::new(FilesystemRepository::create(path.clone()))
         }
         None => {
             info!("using in-memory mock repository");

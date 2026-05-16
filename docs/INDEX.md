@@ -7,6 +7,22 @@ description: AI-friendly manifest of all documentation. Machine-parseable metada
 
 This index provides structured metadata for every document in the kxai system. Each entry includes the document's purpose, key concepts defined, cross-references to related documents, and practical usage guidance.
 
+## Directory Structure
+
+Documents are organized into category directories by concern:
+
+| Directory | Contents |
+|-----------|----------|
+| `vision/` | Philosophy, roadmap, future directions |
+| `architecture/` | System structure, crate layout, configuration |
+| `core/` | Runtime components: tasks, scheduler, events, repository, security, consistency, workflow |
+| `agents/` | Agent model, memory hierarchy, interaction surfaces |
+| `quality/` | Testing, error handling, failure modes, coding restrictions |
+| `operations/` | Observability, model routing, knowledge compression, semantic indexing, project management |
+| `adr/` | Architecture Decision Records |
+
+Cross-references between docs use relative paths (`../category/file.md`). The two root-level files — `INDEX.md` (this file) and `glossary.md` — reference others as `category/file.md`.
+
 ## How to Use This Index
 
 - **task_type**: What kind of question this document answers (design, reference, architecture, decision, howto, concept, reference, roadmap)
@@ -19,7 +35,7 @@ This index provides structured metadata for every document in the kxai system. E
 
 ## Core Documents
 
-### vision.md
+### vision/vision.md
 ```yaml
 title: Vision
 task_type: concept
@@ -31,11 +47,11 @@ concepts:
   - Deterministic core
   - AI as exception handler
 depends_on: []
-referenced_by: [architecture.md, workflow.md]
+referenced_by: [architecture/architecture.md, core/workflow.md]
 contains_decisions: false
 ```
 
-### architecture.md
+### architecture/architecture.md
 ```yaml
 title: Architecture
 task_type: concept
@@ -46,12 +62,12 @@ concepts:
   - Event bus architecture
   - Context architecture (Global → Domain → Task → Ephemeral)
   - Layer breakdown (Core, Infrastructure, Semantic, Agent)
-depends_on: [vision.md]
-referenced_by: [agent-model.md, event-system.md, scheduler.md, project-structure.md]
+depends_on: [vision/vision.md]
+referenced_by: [agents/agent-model.md, core/event-system.md, core/scheduler.md, architecture/project-structure.md]
 contains_decisions: false
 ```
 
-### agent-model.md
+### agents/agent-model.md
 ```yaml
 title: Agent Model
 task_type: concept
@@ -64,8 +80,8 @@ concepts:
   - Agent lifecycle (Spawn, Assemble, Execute, Suspend, Validate, Complete)
   - Capability security
   - Communication via message passing
-depends_on: [architecture.md, event-system.md]
-referenced_by: [security-model.md, workflow.md, agent-model.md]
+depends_on: [architecture/architecture.md, core/event-system.md]
+referenced_by: [core/security-model.md, core/workflow.md, agents/agent-model.md]
 contains_decisions: false
 ```
 
@@ -87,7 +103,7 @@ contains_decisions: false
 
 ## System Component Documents
 
-### event-system.md
+### core/event-system.md
 ```yaml
 title: Event System
 task_type: reference
@@ -100,12 +116,12 @@ concepts:
   - Event sourcing (append-only log)
   - Subscription model
   - Event schema evolution
-depends_on: [architecture.md]
-referenced_by: [agent-model.md, scheduler.md, workflow.md, observability.md]
+depends_on: [architecture/architecture.md]
+referenced_by: [agents/agent-model.md, core/scheduler.md, core/workflow.md, operations/observability.md]
 contains_decisions: false
 ```
 
-### task-system.md
+### core/task-system.md
 ```yaml
 title: Task System
 task_type: reference
@@ -118,12 +134,12 @@ concepts:
   - Task budget (tokens, time, retries)
   - Retry exhaustion handling
   - Deterministic validation (6-stage pipeline)
-depends_on: [architecture.md]
-referenced_by: [scheduler.md, workflow.md, consistency-model.md, failure-mode.md]
+depends_on: [architecture/architecture.md]
+referenced_by: [core/scheduler.md, core/workflow.md, core/consistency-model.md, quality/failure-mode.md]
 contains_decisions: false
 ```
 
-### memory-model.md
+### agents/memory-model.md
 ```yaml
 title: Memory Model
 task_type: concept
@@ -136,12 +152,12 @@ concepts:
   - TTL and eviction policy per layer
   - Context assembly algorithm (7-step pipeline)
   - Cache strategy (L1/L2/L3, invalidation)
-depends_on: [architecture.md, semantic-indexing.md]
-referenced_by: [knowledge-compression.md, workflow.md]
+depends_on: [architecture/architecture.md, operations/semantic-indexing.md]
+referenced_by: [operations/knowledge-compression.md, core/workflow.md]
 contains_decisions: false
 ```
 
-### consistency-model.md
+### core/consistency-model.md
 ```yaml
 title: Consistency Model
 task_type: concept
@@ -154,12 +170,12 @@ concepts:
   - Conflict detection (5 levels: line, symbol, interface, ownership, semantic)
   - MVCC-like snapshots
   - Consistency levels (Strong, Eventual, Causal)
-depends_on: [architecture.md, task-system.md]
-referenced_by: [scheduler.md, workflow.md, repository-model.md]
+depends_on: [architecture/architecture.md, core/task-system.md]
+referenced_by: [core/scheduler.md, core/workflow.md, core/repository-model.md]
 contains_decisions: false
 ```
 
-### workflow.md
+### core/workflow.md
 ```yaml
 title: Workflow
 task_type: howto
@@ -172,12 +188,12 @@ concepts:
   - Commit proposal and merge/reject flow
   - Human checkpoints
   - Observability per step
-depends_on: [vision.md, architecture.md, agent-model.md, task-system.md]
-referenced_by: [testing-strategy.md, interaction-model.md]
+depends_on: [vision/vision.md, architecture/architecture.md, agents/agent-model.md, core/task-system.md]
+referenced_by: [quality/testing-strategy.md, agents/interaction-model.md]
 contains_decisions: false
 ```
 
-### repository-model.md
+### core/repository-model.md
 ```yaml
 title: Repository Model
 task_type: reference
@@ -189,8 +205,8 @@ concepts:
   - Change proposal pipeline
   - Git integration (gitoxide/libgit2)
   - File system abstraction for semantic analysis
-depends_on: [architecture.md]
-referenced_by: [consistency-model.md, security-model.md, project-structure.md]
+depends_on: [architecture/architecture.md]
+referenced_by: [core/consistency-model.md, core/security-model.md, architecture/project-structure.md]
 contains_decisions: false
 ```
 
@@ -198,7 +214,7 @@ contains_decisions: false
 
 ## Cross-Cutting Documents
 
-### coding-restriction.md
+### quality/coding-restriction.md
 ```yaml
 title: Coding Restrictions
 task_type: reference
@@ -212,12 +228,12 @@ concepts:
   - Budget constraints (tokens, time, retries)
   - Forbidden patterns (code execution, system access, state mutation, bypass)
   - Human escalation triggers
-depends_on: [security-model.md, agent-model.md]
-referenced_by: [project-manager.md]
+depends_on: [core/security-model.md, agents/agent-model.md]
+referenced_by: [operations/project-manager.md]
 contains_decisions: false
 ```
 
-### configuration.md
+### architecture/configuration.md
 ```yaml
 title: Configuration
 task_type: reference
@@ -229,12 +245,12 @@ concepts:
   - Environment variables (13 variables)
   - CLI flags and commands
   - Startup validation
-depends_on: [architecture.md]
-referenced_by: [project-structure.md]
+depends_on: [architecture/architecture.md]
+referenced_by: [architecture/project-structure.md]
 contains_decisions: false
 ```
 
-### error-handling.md
+### quality/error-handling.md
 ```yaml
 title: Error Handling
 task_type: reference
@@ -248,12 +264,12 @@ concepts:
   - Cascading failure rules
   - Logging conventions
   - Edge cases (poisoned agent, split-brain)
-depends_on: [event-system.md, task-system.md]
-referenced_by: [failure-mode.md, observability.md]
+depends_on: [core/event-system.md, core/task-system.md]
+referenced_by: [quality/failure-mode.md, operations/observability.md]
 contains_decisions: false
 ```
 
-### model-router.md
+### operations/model-router.md
 ```yaml
 title: Model Router
 task_type: reference
@@ -267,12 +283,12 @@ concepts:
   - Fallback chain per task type
   - Provider abstraction (Anthropic, OpenAI, Google, Local)
   - Observability of routing decisions
-depends_on: [task-system.md, workflow.md]
-referenced_by: [scheduler.md, failure-mode.md]
+depends_on: [core/task-system.md, core/workflow.md]
+referenced_by: [core/scheduler.md, quality/failure-mode.md]
 contains_decisions: false
 ```
 
-### project-manager.md
+### operations/project-manager.md
 ```yaml
 title: Project Manager
 task_type: howto
@@ -287,12 +303,12 @@ concepts:
   - Quality gates (6-stage pipeline + additional rules)
   - Human escalation criteria (12 conditions with protocol)
   - Decision record (ADR) guidelines
-depends_on: [workflow.md, task-system.md]
+depends_on: [core/workflow.md, core/task-system.md]
 referenced_by: []
 contains_decisions: false
 ```
 
-### scheduler.md
+### core/scheduler.md
 ```yaml
 title: Scheduler
 task_type: concept
@@ -305,12 +321,12 @@ concepts:
   - Priority assignment (user priority, criticality, urgency, depth)
   - DBMS query-planner approach
   - Scheduler loop (event-driven)
-depends_on: [task-system.md, consistency-model.md, event-system.md]
-referenced_by: [workflow.md, future-directions.md]
+depends_on: [core/task-system.md, core/consistency-model.md, core/event-system.md]
+referenced_by: [core/workflow.md, vision/future-directions.md]
 contains_decisions: false
 ```
 
-### security-model.md
+### core/security-model.md
 ```yaml
 title: Security Model
 task_type: reference
@@ -324,12 +340,12 @@ concepts:
   - Capability violation response
   - Secrets management
   - Audit trail for security events
-depends_on: [agent-model.md, repository-model.md]
-referenced_by: [configuration.md, failure-mode.md]
+depends_on: [agents/agent-model.md, core/repository-model.md]
+referenced_by: [architecture/configuration.md, quality/failure-mode.md]
 contains_decisions: false
 ```
 
-### observability.md
+### operations/observability.md
 ```yaml
 title: Observability
 task_type: reference
@@ -342,12 +358,12 @@ concepts:
   - Metrics collection (per-agent, per-task, system-wide)
   - Structured logging conventions
   - Distributed tracing (OpenTelemetry, Phase 5)
-depends_on: [event-system.md, workflow.md]
-referenced_by: [model-router.md, scheduler.md]
+depends_on: [core/event-system.md, core/workflow.md]
+referenced_by: [operations/model-router.md, core/scheduler.md]
 contains_decisions: false
 ```
 
-### semantic-indexing.md
+### operations/semantic-indexing.md
 ```yaml
 title: Semantic Indexing
 task_type: concept
@@ -360,12 +376,12 @@ concepts:
   - Impact analysis ("what breaks if this changes")
   - Cache strategy (incremental update, invalidation)
   - Integration points (scheduler, repository, consistency, memory)
-depends_on: [architecture.md]
-referenced_by: [knowledge-compression.md, memory-model.md, consistency-model.md]
+depends_on: [architecture/architecture.md]
+referenced_by: [operations/knowledge-compression.md, agents/memory-model.md, core/consistency-model.md]
 contains_decisions: false
 ```
 
-### knowledge-compression.md
+### operations/knowledge-compression.md
 ```yaml
 title: Knowledge Compression
 task_type: concept
@@ -379,12 +395,12 @@ concepts:
   - Relevance scoring (0.0-1.0 with token budget enforcement)
   - Compression ratios per memory layer
   - Context assembly flow
-depends_on: [memory-model.md, semantic-indexing.md]
-referenced_by: [workflow.md, model-router.md]
+depends_on: [agents/memory-model.md, operations/semantic-indexing.md]
+referenced_by: [core/workflow.md, operations/model-router.md]
 contains_decisions: false
 ```
 
-### interaction-model.md
+### agents/interaction-model.md
 ```yaml
 title: Interaction Model
 task_type: reference
@@ -395,12 +411,12 @@ concepts:
   - Web dashboard
   - REST API
   - Event-driven control for advanced users
-depends_on: [workflow.md, configuration.md]
+depends_on: [core/workflow.md, architecture/configuration.md]
 referenced_by: []
 contains_decisions: false
 ```
 
-### failure-mode.md
+### quality/failure-mode.md
 ```yaml
 title: Failure Mode Catalog
 task_type: reference
@@ -411,8 +427,8 @@ concepts:
   - Each mode: description, detection, recovery, prevention
   - Failure response matrix (9 strategies × 20 modes)
   - Categories: Coordination, Quality, Structural, AI, Security, Resource, Logic
-depends_on: [error-handling.md, consistency-model.md, security-model.md]
-referenced_by: [testing-strategy.md, error-handling.md]
+depends_on: [quality/error-handling.md, core/consistency-model.md, core/security-model.md]
+referenced_by: [quality/testing-strategy.md, quality/error-handling.md]
 contains_decisions: false
 ```
 
@@ -420,7 +436,7 @@ contains_decisions: false
 
 ## Development Documents
 
-### testing-strategy.md
+### quality/testing-strategy.md
 ```yaml
 title: Testing Strategy
 task_type: howto
@@ -432,12 +448,12 @@ concepts:
   - Phase-based coverage targets
   - CI pipeline definition
   - What NOT to test
-depends_on: [workflow.md, agent-model.md]
-referenced_by: [roadmap.md]
+depends_on: [core/workflow.md, agents/agent-model.md]
+referenced_by: [vision/roadmap.md]
 contains_decisions: false
 ```
 
-### project-structure.md
+### architecture/project-structure.md
 ```yaml
 title: Project Structure
 task_type: reference
@@ -449,7 +465,7 @@ concepts:
   - Feature flags for backend selection
   - Single-process first architecture
   - Dependency direction graph (shared → core → semantic → infrastructure → agents → apps)
-depends_on: [architecture.md, configuration.md]
+depends_on: [architecture/architecture.md, architecture/configuration.md]
 referenced_by: []
 contains_decisions: false
 ```
@@ -458,7 +474,7 @@ contains_decisions: false
 
 ## Planning Documents
 
-### roadmap.md
+### vision/roadmap.md
 ```yaml
 title: Roadmap
 task_type: roadmap
@@ -473,12 +489,12 @@ concepts:
   - Phase 5: Distributed System
   - Future Directions (brief)
   - Anti-patterns to avoid
-depends_on: [vision.md, architecture.md]
-referenced_by: [testing-strategy.md]
+depends_on: [vision/vision.md, architecture/architecture.md]
+referenced_by: [quality/testing-strategy.md]
 contains_decisions: false
 ```
 
-### future-directions.md
+### vision/future-directions.md
 ```yaml
 title: Future Directions
 task_type: roadmap
@@ -494,7 +510,7 @@ concepts:
   - Custom Agent SDK
   - Distributed build cache
   - Multi-repository support
-depends_on: [roadmap.md, scheduler.md, consistency-model.md]
+depends_on: [vision/roadmap.md, core/scheduler.md, core/consistency-model.md]
 referenced_by: []
 contains_decisions: false
 ```
@@ -514,8 +530,8 @@ concepts:
   - Decision: Event-driven over RPC
   - Rationale: Loose coupling, natural parallelism, audit trail
   - Consequences: Eventual consistency complexity, tracing requirement
-depends_on: [architecture.md]
-referenced_by: [event-system.md]
+depends_on: [architecture/architecture.md]
+referenced_by: [core/event-system.md]
 contains_decisions: true
 ```
 
@@ -530,8 +546,8 @@ concepts:
   - Decision: Agents as actors with isolated state
   - Rationale: Maps to Rust ownership, message-passing culture, supervision trees
   - Consequences: Timeout handling required, message flow debugging complexity
-depends_on: [architecture.md, adr/0001-event-driven-runtime.md]
-referenced_by: [agent-model.md]
+depends_on: [architecture/architecture.md, adr/0001-event-driven-runtime.md]
+referenced_by: [agents/agent-model.md]
 contains_decisions: true
 ```
 
@@ -546,8 +562,8 @@ concepts:
   - Decision: Semantic-level locking over file-level
   - Rationale: AI agents break interfaces without touching same files
   - Consequences: Tree-sitter dependency, granularity tuning challenge
-depends_on: [consistency-model.md, semantic-indexing.md]
-referenced_by: [consistency-model.md]
+depends_on: [core/consistency-model.md, operations/semantic-indexing.md]
+referenced_by: [core/consistency-model.md]
 contains_decisions: true
 ```
 
@@ -558,53 +574,53 @@ contains_decisions: true
 ### Required Reading (New Developer)
 ```
 glossary.md
-  → vision.md
-  → roadmap.md
-  → architecture.md
-  → agent-model.md
-  → security-model.md
-  → coding-restriction.md
-  → workflow.md
-  → task-system.md
-  → project-manager.md
-  → event-system.md
+  → vision/vision.md
+  → vision/roadmap.md
+  → architecture/architecture.md
+  → agents/agent-model.md
+  → core/security-model.md
+  → quality/coding-restriction.md
+  → core/workflow.md
+  → core/task-system.md
+  → operations/project-manager.md
+  → core/event-system.md
 ```
 
 ### System Design (Architect)
 ```
-vision.md
-  → architecture.md
-  → consistency-model.md
-  → memory-model.md
-  → semantic-indexing.md
-  → scheduler.md
-  → knowledge-compression.md
+vision/vision.md
+  → architecture/architecture.md
+  → core/consistency-model.md
+  → agents/memory-model.md
+  → operations/semantic-indexing.md
+  → core/scheduler.md
+  → operations/knowledge-compression.md
 ```
 
 ### Implementation (Phase 1)
 ```
-architecture.md
-  → project-structure.md
-  → task-system.md
-  → event-system.md
-  → agent-model.md
-  → repository-model.md
-  → security-model.md
-  → coding-restriction.md
-  → workflow.md
-  → project-manager.md
-  → configuration.md
-  → error-handling.md
-  → testing-strategy.md
+architecture/architecture.md
+  → architecture/project-structure.md
+  → core/task-system.md
+  → core/event-system.md
+  → agents/agent-model.md
+  → core/repository-model.md
+  → core/security-model.md
+  → quality/coding-restriction.md
+  → core/workflow.md
+  → operations/project-manager.md
+  → architecture/configuration.md
+  → quality/error-handling.md
+  → quality/testing-strategy.md
 ```
 
 ### Operations
 ```
-configuration.md
-  → error-handling.md
-  → failure-mode.md
-  → observability.md
-  → security-model.md
+architecture/configuration.md
+  → quality/error-handling.md
+  → quality/failure-mode.md
+  → operations/observability.md
+  → core/security-model.md
 ```
 
 ### Decision Records

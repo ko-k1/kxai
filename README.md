@@ -45,30 +45,30 @@ The system is designed around a core principle: **deterministic parts belong to 
 
 | Document | Description |
 |----------|-------------|
-| [Vision](docs/vision.md) | Core philosophy and design principles |
-| [Architecture](docs/architecture.md) | System structure and layer boundaries |
-| [Agent Model](docs/agent-model.md) | Agent lifecycle, capabilities, communication |
-| [Event System](docs/event-system.md) | Event types, bus, sourcing |
-| [Task System](docs/task-system.md) | Task model, state machine, dependency graph |
-| [Memory Model](docs/memory-model.md) | Multi-layer memory hierarchy |
-| [Consistency Model](docs/consistency-model.md) | Semantic consistency, locking, transactions |
-| [Workflow](docs/workflow.md) | End-to-end execution flow |
-| [Repository Model](docs/repository-model.md) | Source control abstraction |
-| [Roadmap](docs/roadmap.md) | Implementation phases and milestones |
-| [Configuration](docs/configuration.md) | Config file, env vars, CLI flags, validation |
-| [Error Handling](docs/error-handling.md) | Error type hierarchy, propagation, recovery strategies |
+| [Vision](docs/vision/vision.md) | Core philosophy and design principles |
+| [Architecture](docs/architecture/architecture.md) | System structure and layer boundaries |
+| [Agent Model](docs/agents/agent-model.md) | Agent lifecycle, capabilities, communication |
+| [Event System](docs/core/event-system.md) | Event types, bus, sourcing |
+| [Task System](docs/core/task-system.md) | Task model, state machine, dependency graph |
+| [Memory Model](docs/agents/memory-model.md) | Multi-layer memory hierarchy |
+| [Consistency Model](docs/core/consistency-model.md) | Semantic consistency, locking, transactions |
+| [Workflow](docs/core/workflow.md) | End-to-end execution flow |
+| [Repository Model](docs/core/repository-model.md) | Source control abstraction |
+| [Roadmap](docs/vision/roadmap.md) | Implementation phases and milestones |
+| [Configuration](docs/architecture/configuration.md) | Config file, env vars, CLI flags, validation |
+| [Error Handling](docs/quality/error-handling.md) | Error type hierarchy, propagation, recovery strategies |
 | [Glossary](docs/glossary.md) | Complete terminology reference |
-| [Model Router](docs/model-router.md) | Cost-aware model selection and escalation |
-| [Scheduler](docs/scheduler.md) | Task graph processing, resource allocation |
-| [Security Model](docs/security-model.md) | Capability security, isolation, prompt injection prevention |
-| [Failure Mode](docs/failure-mode.md) | Failure catalog, detection, recovery |
-| [Observability](docs/observability.md) | Tracing, metrics, reasoning log |
-| [Semantic Indexing](docs/semantic-indexing.md) | Code understanding (tree-sitter, symbol graph) |
-| [Knowledge Compression](docs/knowledge-compression.md) | Context reduction for AI invocations |
-| [Testing Strategy](docs/testing-strategy.md) | Mock-first, multi-level testing |
-| [Interaction Model](docs/interaction-model.md) | CLI, Discord bot, web dashboard, API |
-| [Project Structure](docs/project-structure.md) | Crate layout and dependency rules |
-| [Future Directions](docs/future-directions.md) | Self-improving scheduler, negotiation protocol, CRDT, recursive agents |
+| [Model Router](docs/operations/model-router.md) | Cost-aware model selection and escalation |
+| [Scheduler](docs/core/scheduler.md) | Task graph processing, resource allocation |
+| [Security Model](docs/core/security-model.md) | Capability security, isolation, prompt injection prevention |
+| [Failure Mode](docs/quality/failure-mode.md) | Failure catalog, detection, recovery |
+| [Observability](docs/operations/observability.md) | Tracing, metrics, reasoning log |
+| [Semantic Indexing](docs/operations/semantic-indexing.md) | Code understanding (tree-sitter, symbol graph) |
+| [Knowledge Compression](docs/operations/knowledge-compression.md) | Context reduction for AI invocations |
+| [Testing Strategy](docs/quality/testing-strategy.md) | Mock-first, multi-level testing |
+| [Interaction Model](docs/agents/interaction-model.md) | CLI, Discord bot, web dashboard, API |
+| [Project Structure](docs/architecture/project-structure.md) | Crate layout and dependency rules |
+| [Future Directions](docs/vision/future-directions.md) | Self-improving scheduler, negotiation protocol, CRDT, recursive agents |
 
 ### Architecture Decision Records (ADR)
 

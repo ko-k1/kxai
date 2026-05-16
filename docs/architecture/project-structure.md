@@ -1,7 +1,7 @@
 ---
 title: Project Structure
 tags: [project, structure, crates, layout, organization]
-related: [architecture.md, configuration.md]
+related: [../architecture/architecture.md, ../architecture/configuration.md]
 glossary: [Project Structure, Crate Layout, Dependency Direction, Feature Flag, Role vs Runtime]
 priority: required
 reading_order: 0
@@ -141,7 +141,7 @@ kxai/
 │           └── theme.rs
 │
 ├── docs/                       # Documentation
-│   ├── vision.md
+│   ├── ../vision/vision.md
 │   ├── ...
 │   └── adr/
 │       └── ...

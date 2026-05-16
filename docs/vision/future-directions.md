@@ -1,7 +1,7 @@
 ---
 title: Future Directions
 tags: [future, roadmap, vision, extensions]
-related: [roadmap.md, scheduler.md, consistency-model.md]
+related: [../vision/roadmap.md, ../core/scheduler.md, ../core/consistency-model.md]
 glossary: [Self-Improving Scheduler, Recursive Agent, Negotiation Protocol, CRDT, Custom Agent SDK]
 priority: optional
 reading_order: 9

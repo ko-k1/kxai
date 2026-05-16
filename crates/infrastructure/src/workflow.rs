@@ -8,16 +8,46 @@ use kxai_shared::event::{ChangeProposal, FileChange};
 use kxai_shared::id::{AgentId, ProposalId, SnapshotId};
 use kxai_shared::task::Task;
 
+use crate::capability::CapabilityEnforcer;
 use crate::repository::{Repository, enforce_task_scope};
 
 pub struct MockWorkflowDriver {
     repo: Arc<dyn Repository>,
     validation: Arc<dyn ValidationPipeline>,
+    capabilities: Vec<kxai_shared::capability::Capability>,
 }
 
 impl MockWorkflowDriver {
     pub fn new(repo: Arc<dyn Repository>, validation: Arc<dyn ValidationPipeline>) -> Self {
-        Self { repo, validation }
+        Self {
+            repo,
+            validation,
+            capabilities: vec![],
+        }
+    }
+
+    pub fn with_capabilities(
+        repo: Arc<dyn Repository>,
+        validation: Arc<dyn ValidationPipeline>,
+        capabilities: Vec<kxai_shared::capability::Capability>,
+    ) -> Self {
+        Self {
+            repo,
+            validation,
+            capabilities,
+        }
+    }
+
+    fn repo_for_agent(&self, agent_id: AgentId) -> Arc<dyn Repository> {
+        if self.capabilities.is_empty() {
+            self.repo.clone()
+        } else {
+            Arc::new(CapabilityEnforcer::new(
+                self.repo.clone(),
+                agent_id,
+                self.capabilities.clone(),
+            ))
+        }
     }
 }
 
@@ -47,13 +77,13 @@ impl WorkflowDriver for MockWorkflowDriver {
             changes: changes.clone(),
             reasoning,
         };
-        self.repo
+        let repo = self.repo_for_agent(agent_id);
+        repo
             .propose_change(proposal)
             .await
             .map_err(SystemError::Repository)?;
 
-        let commit_id = self
-            .repo
+        let commit_id = repo
             .commit(proposal_id)
             .await
             .map_err(SystemError::Repository)?;

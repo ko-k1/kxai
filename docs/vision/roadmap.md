@@ -1,7 +1,7 @@
 ---
 title: Roadmap
 tags: [roadmap, planning, phases, milestones]
-related: [vision.md, architecture.md, testing-strategy.md]
+related: [../vision/vision.md, ../architecture/architecture.md, ../quality/testing-strategy.md]
 glossary: [Roadmap, Phase, Implementation Plan, Anti-pattern]
 priority: required
 reading_order: 1

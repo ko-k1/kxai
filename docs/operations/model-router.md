@@ -1,7 +1,7 @@
 ---
 title: Model Router
 tags: [llm, routing, cost, model-selection, escalation]
-related: [task-system.md, workflow.md, scheduler.md, failure-mode.md]
+related: [../core/task-system.md, ../core/workflow.md, ../core/scheduler.md, ../quality/failure-mode.md]
 glossary: [Model Router, Model Tier, Complexity Score, Fallback Chain, Cost Escalation, Provider Abstraction]
 priority: required
 reading_order: 7

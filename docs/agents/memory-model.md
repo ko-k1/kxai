@@ -1,7 +1,7 @@
 ---
 title: Memory Model
 tags: [memory, context, hierarchy, cache, compression]
-related: [knowledge-compression.md, semantic-indexing.md, workflow.md]
+related: [../operations/knowledge-compression.md, ../operations/semantic-indexing.md, ../core/workflow.md]
 glossary: [Memory Hierarchy, Structural Memory, Episodic Memory, Semantic Memory, Working Memory, Global Memory, Domain Memory, Task Memory, Ephemeral Context, Context Assembly]
 priority: required
 reading_order: 5
@@ -301,7 +301,7 @@ Output: CompressedContext
 
 | Document | Relationship |
 |----------|-------------|
-| [Knowledge Compression](knowledge-compression.md) | How context is reduced for AI invocation |
-| [Semantic Indexing](semantic-indexing.md) | Source of structural memory (symbols, graphs) |
-| [Workflow](workflow.md) | How memory feeds the context assembly step |
+| [Knowledge Compression](../operations/knowledge-compression.md) | How context is reduced for AI invocation |
+| [Semantic Indexing](../operations/semantic-indexing.md) | Source of structural memory (symbols, graphs) |
+| [Workflow](../core/workflow.md) | How memory feeds the context assembly step |
 | [Glossary](glossary.md) | Memory-related terminology |

@@ -1,7 +1,7 @@
 ---
 title: Consistency Model
 tags: [consistency, locking, transactions, mvcc, conflict]
-related: [scheduler.md, workflow.md, repository-model.md, semantic-indexing.md]
+related: [../core/scheduler.md, ../core/workflow.md, ../core/repository-model.md, ../operations/semantic-indexing.md]
 glossary: [Semantic Consistency, Semantic Lock, Transaction Model, MVCC, Consistency Level, Deadlock, Conflict Detection]
 priority: required
 reading_order: 5
@@ -211,9 +211,9 @@ END IF
 
 | Document | Relationship |
 |----------|-------------|
-| [Scheduler](scheduler.md) | Uses consistency for parallelism detection |
-| [Workflow](workflow.md) | Transaction lifecycle in end-to-end flow |
-| [Repository Model](repository-model.md) | Snapshot isolation support |
-| [Semantic Indexing](semantic-indexing.md) | Source of semantic lock boundaries |
+| [Scheduler](../core/scheduler.md) | Uses consistency for parallelism detection |
+| [Workflow](../core/workflow.md) | Transaction lifecycle in end-to-end flow |
+| [Repository Model](../core/repository-model.md) | Snapshot isolation support |
+| [Semantic Indexing](../operations/semantic-indexing.md) | Source of semantic lock boundaries |
 | [Glossary](glossary.md) | Consistency-related terminology |
 | [ADR-0003](adr/0003-semantic-locking.md) | Decision record for semantic locking |

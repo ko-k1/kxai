@@ -1,7 +1,7 @@
 ---
 title: Architecture
 tags: [core, system-structure, layers, hierarchy]
-related: [vision.md, agent-model.md, event-system.md, project-structure.md]
+related: [../vision/vision.md, ../agents/agent-model.md, ../core/event-system.md, ../architecture/project-structure.md]
 glossary: [Root Coordinator, Domain Lead, Worker, Event Bus, Context Architecture, layer]
 priority: required
 reading_order: 2
@@ -139,10 +139,10 @@ Ephemeral Context        │
 
 | Document | Relationship |
 |----------|-------------|
-| [Vision](vision.md) | The philosophy this architecture realizes |
-| [Agent Model](agent-model.md) | How agents use this architecture's event bus and hierarchy |
-| [Event System](event-system.md) | The event bus implementation |
-| [Project Structure](project-structure.md) | How this architecture maps to Rust crates |
+| [Vision](../vision/vision.md) | The philosophy this architecture realizes |
+| [Agent Model](../agents/agent-model.md) | How agents use this architecture's event bus and hierarchy |
+| [Event System](../core/event-system.md) | The event bus implementation |
+| [Project Structure](../architecture/project-structure.md) | How this architecture maps to Rust crates |
 | [Glossary](glossary.md) | Terminology used in this document |
 | [ADR-0001](adr/0001-event-driven-runtime.md) | Decision record for event-driven architecture |
 | [ADR-0002](adr/0002-actor-model.md) | Decision record for actor model |

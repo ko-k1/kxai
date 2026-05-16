@@ -1,7 +1,7 @@
 ---
 title: Failure Mode Catalog
 tags: [failure, errors, recovery, resilience, fault-tolerance]
-related: [error-handling.md, consistency-model.md, security-model.md, testing-strategy.md]
+related: [../quality/error-handling.md, ../core/consistency-model.md, ../core/security-model.md, ../quality/testing-strategy.md]
 glossary: [Failure Mode, Failure Response Matrix, Failure Detection, Failure Recovery, Severity]
 priority: required
 reading_order: 6

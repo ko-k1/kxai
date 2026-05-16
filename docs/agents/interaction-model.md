@@ -1,7 +1,7 @@
 ---
 title: Interaction Model
 tags: [cli, discord, slack, api, ui, interface]
-related: [workflow.md, configuration.md]
+related: [../core/workflow.md, ../architecture/configuration.md]
 glossary: [CLI, API, Discord Bot, Slack Bot, Web Dashboard, Event-Driven Control]
 priority: required
 reading_order: 8

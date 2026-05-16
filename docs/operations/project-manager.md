@@ -1,7 +1,7 @@
 ---
 title: Project Manager
 tags: [project-management, workflow, planning, task-organization, handoff]
-related: [workflow.md, task-system.md, scheduler.md, agent-model.md, coding-restriction.md]
+related: [../core/workflow.md, ../core/task-system.md, ../core/scheduler.md, ../agents/agent-model.md, ../quality/coding-restriction.md]
 glossary: [Project Manager, Task Decomposition, Dependency Planning, Workflow State, Handoff Protocol, Human Escalation, Quality Gate, Decision Record]
 priority: required
 reading_order: 3
@@ -465,10 +465,10 @@ How will this be implemented?
 
 | Document | Relationship |
 |----------|-------------|
-| [Workflow](workflow.md) | End-to-end execution flow that PM conventions build on |
-| [Task System](task-system.md) | Task model and state machine used by project manager |
-| [Scheduler](scheduler.md) | How tasks are ordered and dispatched |
-| [Agent Model](agent-model.md) | Agent roles and lifecycle that PM coordinates |
-| [Coding Restrictions](coding-restriction.md) | Constraints that shape what tasks can do |
-| [Error Handling](error-handling.md) | Error recovery strategies referenced in escalation |
+| [Workflow](../core/workflow.md) | End-to-end execution flow that PM conventions build on |
+| [Task System](../core/task-system.md) | Task model and state machine used by project manager |
+| [Scheduler](../core/scheduler.md) | How tasks are ordered and dispatched |
+| [Agent Model](../agents/agent-model.md) | Agent roles and lifecycle that PM coordinates |
+| [Coding Restrictions](../quality/coding-restriction.md) | Constraints that shape what tasks can do |
+| [Error Handling](../quality/error-handling.md) | Error recovery strategies referenced in escalation |
 | [Glossary](glossary.md) | Terminology used in this document |

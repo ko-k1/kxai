@@ -1,7 +1,7 @@
 ---
 title: Repository Model
 tags: [repository, git, snapshot, source-control, abstraction]
-related: [consistency-model.md, security-model.md, project-structure.md]
+related: [../core/consistency-model.md, ../core/security-model.md, ../architecture/project-structure.md]
 glossary: [Repository, Snapshot, Change Proposal, Repository Trait, Merge Strategy]
 priority: required
 reading_order: 6
@@ -192,7 +192,7 @@ A fully virtual repository backed by the semantic layer would allow:
 
 | Document | Relationship |
 |----------|-------------|
-| [Consistency Model](consistency-model.md) | Transaction semantics for snapshots and merge |
-| [Security Model](security-model.md) | Capability enforcement on repository operations |
-| [Project Structure](project-structure.md) | Implementation via gitoxide/libgit2 |
+| [Consistency Model](../core/consistency-model.md) | Transaction semantics for snapshots and merge |
+| [Security Model](../core/security-model.md) | Capability enforcement on repository operations |
+| [Project Structure](../architecture/project-structure.md) | Implementation via gitoxide/libgit2 |
 | [Glossary](glossary.md) | Repository-related terminology |

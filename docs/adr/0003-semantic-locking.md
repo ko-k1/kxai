@@ -1,7 +1,7 @@
 ---
 title: ADR-0003: Semantic Locking over File-Level Locking
 tags: [adr, decision, locking, semantic, consistency]
-related: [consistency-model.md, semantic-indexing.md]
+related: [../core/consistency-model.md, ../operations/semantic-indexing.md]
 glossary: [Semantic Lock, Semantic Conflict, File-Level Lock, Lock Granularity]
 priority: recommended
 reading_order: 6

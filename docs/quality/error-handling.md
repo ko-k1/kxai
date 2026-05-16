@@ -1,7 +1,7 @@
 ---
 title: Error Handling
 tags: [errors, recovery, logging, resilience, edge-cases]
-related: [event-system.md, task-system.md, failure-mode.md, observability.md]
+related: [../core/event-system.md, ../core/task-system.md, ../quality/failure-mode.md, ../operations/observability.md]
 glossary: [SystemError, Recovery Strategy, Error Cascading, Backoff Strategy, Poisoned Agent State]
 priority: required
 reading_order: 7

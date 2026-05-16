@@ -1,7 +1,7 @@
 ---
 title: Coding Restrictions
 tags: [restrictions, coding-rules, constraints, agent-behavior, scope]
-related: [security-model.md, consistency-model.md, agent-model.md, project-manager.md]
+related: [../core/security-model.md, ../core/consistency-model.md, ../agents/agent-model.md, ../operations/project-manager.md]
 glossary: [Coding Restriction, Scope Bound, Validation Gate, Token Budget, Capability Bound, Forbidden Pattern, Deny by Default]
 priority: required
 reading_order: 3
@@ -230,9 +230,9 @@ Category: Data
 
 | Document | Relationship |
 |----------|-------------|
-| [Security Model](security-model.md) | Capability enforcement and isolation backing these restrictions |
-| [Consistency Model](consistency-model.md) | Semantic locking and integrity rules referenced here |
-| [Agent Model](agent-model.md) | Agent roles and capabilities that these restrictions govern |
-| [Project Manager](project-manager.md) | Workflow rules that complement these coding restrictions |
-| [Error Handling](error-handling.md) | What happens when a restriction is violated |
+| [Security Model](../core/security-model.md) | Capability enforcement and isolation backing these restrictions |
+| [Consistency Model](../core/consistency-model.md) | Semantic locking and integrity rules referenced here |
+| [Agent Model](../agents/agent-model.md) | Agent roles and capabilities that these restrictions govern |
+| [Project Manager](../operations/project-manager.md) | Workflow rules that complement these coding restrictions |
+| [Error Handling](../quality/error-handling.md) | What happens when a restriction is violated |
 | [Glossary](glossary.md) | Terminology used in this document |

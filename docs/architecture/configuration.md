@@ -1,7 +1,7 @@
 ---
 title: Configuration
 tags: [config, environment, cli, setup, deployment]
-related: [architecture.md, project-structure.md, security-model.md]
+related: [../architecture/architecture.md, ../architecture/project-structure.md, ../core/security-model.md]
 glossary: [Configuration, CLI, Environment Variable, Config Validation]
 priority: required
 reading_order: 7
@@ -252,7 +252,7 @@ Validation errors are reported as a batch (not fail-fast) so all config issues a
 
 | Document | Relationship |
 |----------|-------------|
-| [Architecture](architecture.md) | The system being configured |
-| [Project Structure](project-structure.md) | How config files relate to crate layout |
-| [Security Model](security-model.md) | Security configuration (capabilities, sandbox) |
+| [Architecture](../architecture/architecture.md) | The system being configured |
+| [Project Structure](../architecture/project-structure.md) | How config files relate to crate layout |
+| [Security Model](../core/security-model.md) | Security configuration (capabilities, sandbox) |
 | [Glossary](glossary.md) | Configuration-related terminology |

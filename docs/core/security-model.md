@@ -1,7 +1,7 @@
 ---
 title: Security Model
 tags: [security, capabilities, sandbox, isolation, prompt-injection]
-related: [agent-model.md, repository-model.md, configuration.md, failure-mode.md]
+related: [../agents/agent-model.md, ../core/repository-model.md, ../architecture/configuration.md, ../quality/failure-mode.md]
 glossary: [Capability Security, Sandbox, Prompt Injection, Threat Model, Capability Violation, Deny by Default]
 priority: required
 reading_order: 5
@@ -122,6 +122,154 @@ WORKDIR /workspace
 # No access to host filesystem
 # Limited CPU and memory
 ```
+
+## Content-Addressable Sandbox (Implemented)
+
+Rather than VM/container isolation (future), kxai's current sandbox follows NixOS's
+atomic filesystem state philosophy: every change is a content-addressed, immutable,
+and fully reversible transition between known-good snapshots.
+
+### Three-Layer Store Architecture
+
+```
+┌─────────────────────────────────────────────────┐
+│                 SnapshotStore                    │
+│  snapshot(scope) → Id   apply(id)   rollback(id)│
+│  commit(tree_id) → CommitId   log() → []        │
+├─────────────────────────────────────────────────┤
+│                   TreeStore                     │
+│  store_tree(path→BlobId) → TreeId               │
+│  load_tree(id) → entries   diff(a,b) → changes  │
+├─────────────────────────────────────────────────┤
+│                 ContentStore                    │
+│  store_blob(data) → BlobId   load_blob(id)      │
+│  (blake3-hash-addressed, dedup, flat .blob dir) │
+└─────────────────────────────────────────────────┘
+```
+
+#### ContentStore (Blob Layer)
+
+Content-addressable blob storage. Every file is stored once, keyed by its blake3 hash.
+
+```rust
+#[async_trait]
+pub trait ContentStore: Send + Sync {
+    async fn store_blob(&self, data: &[u8]) -> Result<BlobId, RepoError>;
+    async fn load_blob(&self, id: &BlobId) -> Result<Vec<u8>, RepoError>;
+    async fn blob_exists(&self, id: &BlobId) -> Result<bool, RepoError>;
+}
+```
+
+- `store_blob` computes blake3 hash, writes to `{data_dir}/blobs/{hash}.blob`
+- Dedup: same content → same `BlobId` → one file on disk
+- Blobs are immutable — written once, never modified
+
+#### TreeStore (Directory Layer)
+
+Maps sorted path→BlobId into an immutable content-addressed tree.
+
+```rust
+#[async_trait]
+pub trait TreeStore: Send + Sync {
+    async fn store_tree(&self, entries: BTreeMap<PathBuf, BlobId>) -> Result<TreeId, RepoError>;
+    async fn load_tree(&self, id: &TreeId) -> Result<BTreeMap<PathBuf, BlobId>, RepoError>;
+    async fn diff(&self, from: &TreeId, to: &TreeId) -> Result<Vec<TreeDiffEntry>, RepoError>;
+}
+```
+
+- Tree is serialized as canonical sorted JSON → hashed with blake3 → `TreeId`
+- Same path→blob mapping always produces the same `TreeId`
+- `diff()` returns additions, modifications, and removals between any two trees
+
+#### SnapshotStore (State Layer)
+
+Wraps ContentStore + TreeStore to provide NixOS-style atomic state transitions.
+
+```rust
+#[async_trait]
+pub trait SnapshotStore: Send + Sync {
+    async fn snapshot(&self, base_path: &Path, scope: &[PathBuf]) -> Result<(SnapshotId, TreeId), RepoError>;
+    async fn apply(&self, tree_id: &TreeId, base_path: &Path) -> Result<(), RepoError>;
+    async fn commit(&self, tree_id: TreeId, label: String) -> Result<CommitId, RepoError>;
+    async fn rollback(&self, snapshot_id: &SnapshotId) -> Result<(), RepoError>;
+    async fn log(&self) -> Result<Vec<CommitEntry>, RepoError>;
+}
+```
+
+- `snapshot(scope)` — walks files, stores blobs via ContentStore, stores tree via TreeStore
+- `apply(tree_id)` — atomically restores all files from a tree (all-write-to-temp-then-rename)
+- `commit(tree_id)` — persists a permanent commit reference point
+- `rollback(snapshot_id)` — convenience: looks up the tree, calls `apply()`
+- `log()` — ordered commit chain for navigation
+
+### Atomic Write Protocol
+
+Every filesystem write follows the NixOS/etckeeper pattern:
+
+```
+1. Write new content to {target}.kxai-tmp (same filesystem/volume)
+2. fs::rename("{target}.kxai-tmp", target)  ← atomic on NTFS
+3. On crash mid-write: temp file is orphaned (harmless), target unchanged
+4. On snapshot apply: ALL files written to temp first, then renamed in sequence
+```
+
+On Windows/NTFS, `fs::rename()` is a metadata-only operation on the same volume.
+It is crash-atomic — the rename either completes or it doesn't. No partial writes.
+
+### Rollback Chain
+
+Every state transition is recorded, forming a git-like reflog:
+
+```
+session start → snapshot A → apply changes → snapshot B → commit C
+                        ↑                                        │
+                        └───────── rollback(A) ──────────────────┘
+```
+
+- `rollback(SnapshotId)` restores the filesystem to exactly that snapshot's file state
+- The operation is all-or-nothing: either all files are restored or none
+- After rollback, the previous state is still in the commit log (can roll forward again)
+
+### Updated Isolation Table
+
+| Level | Method | Isolation | Persistence | Status |
+|-------|--------|-----------|-------------|--------|
+| 0 | In-memory HashMap | None | Volatile | ✅ MockRepository |
+| 1 | ContentStore + atomic write | File-level | Persistent, rollback-capable | 🚧 Implemented below |
+| 2 | Git worktree | Branch-level | Persistent | 📋 Future |
+| 3 | Container | OS-level | Persistent | 📋 Future |
+| 4 | Firecracker microVM | Hardware-level | Persistent | 📋 Future |
+
+### Capability Enforcement Layer
+
+Every repository operation passes through a `CapabilityEnforcer` at the boundary:
+
+```
+Agent action → CapabilityEnforcer → Repository (SnapshotStore-backed)
+                    │
+                    ├── Does path match a ResourcePattern?
+                    ├── Is the Action (Read/Write) in allowed actions?
+                    ├── Is path within the task's Scope?*
+                    └── Are file count/size limits respected?
+```
+
+The enforcer is parameterized per-agent-call:
+
+```rust
+pub struct CapabilityEnforcer {
+    inner: Arc<dyn Repository>,
+    agent_id: AgentId,
+    capabilities: Vec<Capability>,
+}
+
+// On write_file(path):
+//   for each cap in capabilities:
+//     if cap.resource.matches(path) && cap.actions.contains(Write) → allow
+//   deny → RepoError::WriteDenied { path, agent, capability }
+```
+
+`read_file`, `write_file`, `exists`, and `glob` are enforced.
+System operations (`snapshot`, `propose_change`, `commit`, `rollback`, `diff`) pass through.
 
 ## Prompt Injection Prevention
 
