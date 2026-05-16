@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.0.9] — 2026-05-16
+
+### Removed
+- **`KXAI_LIB_SEARCH_PATH` build gate**: `crates/shared/build.rs` no longer reads or validates this env var. No native libraries are linked anywhere in the workspace. `cargo build --workspace --exclude kxai-gui` now succeeds with zero env vars.
+- **`kxai-semantic` from workspace members**: Stub crate with no code, no tests, and no dependents. Removed from root `Cargo.toml`.
+- **`.kxai/config.toml` convention**: Config file location changed to `kxai.toml` at project root (daemon and CLI).
+
+### Changed
+- **Config file moved to `kxai.toml`**: `apps/kxaid/src/config.rs` now reads `project_root/kxai.toml` instead of `.kxai/config.toml`. `apps/cli/src/commands/init.rs` added `FileConfig` struct + `resolve_config()` — CLI runtime merges `kxai.toml` values with CLI args (CLI args take priority).
+- **`CommandValidationPipeline` gracefully degrades without `cargo`**: `crates/infrastructure/src/validation.rs` probes for `cargo` at construction. When absent, `TypeCheck`, `Lint`, and `Tests` checks return `passed: true` with a "cargo not available on PATH, skipping" message instead of failing.
+- **`dev/status.md`**: Build/test commands simplified — `cargo build --workspace --exclude kxai-gui` and `cargo test --workspace --exclude kxai-gui`. No env var gymnastics.
+- **`dev/tasks.md`**: T-011 through T-015 (sandbox) and T-017 (isolation) marked done.
+
+### Added
+- **Content-addressable sandbox** (`crates/infrastructure/src/sandbox/`):
+  - `ContentStore` trait + `FsContentStore` — blake3-addressed blob store, flat `.blob` directory, content dedup by hash.
+  - `TreeStore` trait + `FsTreeStore` — canonical sorted JSON tree hashed to `TreeId`, `diff()` returns added/removed/modified entries with old/new `BlobId`s.
+  - `SnapshotStore` trait + `FsSnapshotStore` — `snapshot(scope)` walks files, `apply(tree_id)` restores atomically, `commit()` creates permanent references in a chain, `rollback()` restores original base_path. All files written to temp then `fs::rename` (atomic/crash-safe).
+- **`CapabilityEnforcer`** (`crates/infrastructure/src/capability.rs`): Wraps `Arc<dyn Repository>`, checks `ResourcePattern + Action` on read/write/delete before delegating.
+- **Atomic writes in `FilesystemRepository`**: `write_file` and `commit` use `write-to-temp → fs::rename` pattern. Temp files are `{target}.kxai-tmp`.
+- **Real rollback in `FilesystemRepository`**: `rollback()` now restores files from content store and cleans up orphaned files. No longer a stub.
+- **`MockWorkflowDriver::with_capabilities()`**: Constructor that wraps repository in `CapabilityEnforcer` for per-agent permission control.
+- **Docs reorganized into subdirectories**: `vision/`, `architecture/`, `core/`, `agents/`, `quality/`, `operations/` — all cross-references updated across 29 files.
+- **`docs/workflow.md` condensed**: Removed ASCII diagrams and embedded code while preserving all meaning-critical content.
+
+### Fixed
+- **`CommandValidationPipeline` tests**: `semantic_validation_rejects_out_of_scope_change` and `security_validation_rejects_forbidden_pattern` now use `CommandValidationPipeline::new()` directly (no `cargo` subprocess needed for pure-logic tests).
+
 ## [0.0.8] — 2026-05-16
 
 ### Removed

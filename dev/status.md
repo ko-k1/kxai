@@ -1,15 +1,15 @@
 ---
 title: Project Status
 last_updated: 2026-05-16
-build_command: KXAI_LIB_SEARCH_PATH=/usr/lib cargo build -p kxai-shared -p kxai-core -p kxai-client -p kxai-cli -p kxai-tui -p kxaid
-test_command: KXAI_LIB_SEARCH_PATH=/usr/lib cargo test -p kxai-shared -p kxai-core -p kxai-client -p kxai-cli -p kxai-tui -p kxaid
+build_command: cargo build --workspace --exclude kxai-gui
+test_command: cargo test --workspace --exclude kxai-gui
 ---
 
 # Project Status
 
 ## Build
 - **Status**: ✅ 0 errors
-- **Env**: `KXAI_LIB_SEARCH_PATH=/usr/lib` required (checked by build.rs)
+- **Env**: None required
 - **Edition**: Rust 2024
 
 | Package | Type | Build | Tests |
@@ -22,7 +22,7 @@ test_command: KXAI_LIB_SEARCH_PATH=/usr/lib cargo test -p kxai-shared -p kxai-co
 | `kxai-cli` | bin | ✅ | ✅ pass |
 | `kxai-tui` | bin | ✅ | ✅ pass |
 | `kxaid` | bin | ✅ | ✅ pass |
-| `kxai-gui` | bin | ✅ (needs GPU deps) | — |
+| `kxai-gui` | bin | ⚠️ needs GPU deps | — |
 
 ## Consumer Apps
 
@@ -31,7 +31,7 @@ test_command: KXAI_LIB_SEARCH_PATH=/usr/lib cargo test -p kxai-shared -p kxai-co
 | **kxaid** (daemon) | ✅ working | `kxaid --port 42137 --http-port 8080` | TCP IPC + HTTP dashboard. Both cancel/retry work via HTTP; TCP handlers are stubs |
 | **kxai** (CLI) | ✅ working | `kxai task create -d "fix" -t src/main.rs` | Self-contained or `--connect` for daemon mode. Other commands are stubs |
 | **kxai-tui** | ✅ working | `kxai-tui` | Terminal dashboard with j/k nav, cancel/retry, event log. Connects to daemon via auto-detect |
-| **kxai-gui** | ❌ blocked | — | Needs macOS/Linux with GPU drivers for gpui |
+| **kxai-gui** | ⚠️ needs GPU deps | — | Needs macOS/Linux with GPU drivers for gpui |
 
 ## Architecture Overview
 
@@ -82,18 +82,18 @@ test_command: KXAI_LIB_SEARCH_PATH=/usr/lib cargo test -p kxai-shared -p kxai-co
 ## Common Commands
 
 ```bash
-# Build everything except GUI
-KXAI_LIB_SEARCH_PATH=/usr/lib cargo build -p kxai-shared -p kxai-core -p kxai-client -p kxai-cli -p kxai-tui -p kxaid
+# Build everything except the GUI
+cargo build --workspace --exclude kxai-gui
 
 # Run daemon with HTTP dashboard
-KXAI_LIB_SEARCH_PATH=/usr/lib cargo run -p kxaid -- --http-port 8080
+cargo run -p kxaid -- --http-port 8080
 
 # Submit task via CLI (self-contained)
-KXAI_LIB_SEARCH_PATH=/usr/lib cargo run -p kxai -- task create -d "test task" -t src/main.rs
+cargo run -p kxai -- task create -d "test task" -t src/main.rs
 
 # Open TUI dashboard
-KXAI_LIB_SEARCH_PATH=/usr/lib cargo run -p kxai-tui
+cargo run -p kxai-tui
 
 # Run all tests
-KXAI_LIB_SEARCH_PATH=/usr/lib cargo test -p kxai-shared -p kxai-core -p kxai-client -p kxai-cli -p kxai-tui -p kxaid
+cargo test --workspace --exclude kxai-gui
 ```

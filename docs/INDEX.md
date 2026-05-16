@@ -363,6 +363,23 @@ referenced_by: [operations/model-router.md, core/scheduler.md]
 contains_decisions: false
 ```
 
+### operations/self-contained.md
+```yaml
+title: Self-Contained
+task_type: concept
+priority: required
+reading_order: 2
+concepts:
+  - Zero-external-dependency design
+  - Build isolation (no env vars, no native libs)
+  - Runtime isolation (no databases, no queues, no required services)
+  - Platform isolation (cross-platform, zero #[cfg] guards)
+  - Test isolation (tempfile/in-memory, no external services)
+depends_on: [architecture/architecture.md, core/repository-model.md]
+referenced_by: [architecture/configuration.md]
+contains_decisions: false
+```
+
 ### operations/semantic-indexing.md
 ```yaml
 title: Semantic Indexing
@@ -577,6 +594,7 @@ glossary.md
   → vision/vision.md
   → vision/roadmap.md
   → architecture/architecture.md
+  → operations/self-contained.md
   → agents/agent-model.md
   → core/security-model.md
   → quality/coding-restriction.md
@@ -620,6 +638,7 @@ architecture/configuration.md
   → quality/error-handling.md
   → quality/failure-mode.md
   → operations/observability.md
+  → operations/self-contained.md
   → core/security-model.md
 ```
 

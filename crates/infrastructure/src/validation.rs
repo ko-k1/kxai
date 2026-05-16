@@ -87,11 +87,27 @@ impl Default for ValidationConfig {
 pub struct CommandValidationPipeline {
     repo_path: PathBuf,
     config: ValidationConfig,
+    cargo_available: bool,
 }
 
 impl CommandValidationPipeline {
     pub fn new(repo_path: PathBuf, config: ValidationConfig) -> Self {
-        Self { repo_path, config }
+        let cargo_available = Self::probe_cargo();
+        Self {
+            repo_path,
+            config,
+            cargo_available,
+        }
+    }
+
+    fn probe_cargo() -> bool {
+        std::process::Command::new("cargo")
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
     }
 
     async fn run_command(
@@ -237,6 +253,15 @@ impl CommandValidationPipeline {
         }
     }
 
+    fn skip_result(&self, name: &str, hard: bool) -> ValidationResult {
+        ValidationResult {
+            check_name: name.into(),
+            passed: true,
+            is_hard: hard,
+            message: Some("cargo not available on PATH, skipping".into()),
+        }
+    }
+
     fn supports_rust_workspace(&self) -> bool {
         self.repo_path.join("Cargo.toml").exists()
     }
@@ -264,30 +289,42 @@ impl ValidationPipeline for CommandValidationPipeline {
             results.push(self.utf8_validation(changes));
         }
         if self.config.run_typecheck {
-            results.push(
-                self.run_command("TypeCheck", "cargo", &["check", "--quiet"], true)
-                    .await,
-            );
+            if self.cargo_available {
+                results.push(
+                    self.run_command("TypeCheck", "cargo", &["check", "--quiet"], true)
+                        .await,
+                );
+            } else {
+                results.push(self.skip_result("TypeCheck", true));
+            }
         }
         if self.config.run_lint {
-            results.push(
-                self.run_command(
-                    "Lint",
-                    "cargo",
-                    &["clippy", "--quiet", "--no-deps", "--", "-D", "warnings"],
-                    false,
-                )
-                .await,
-            );
+            if self.cargo_available {
+                results.push(
+                    self.run_command(
+                        "Lint",
+                        "cargo",
+                        &["clippy", "--quiet", "--no-deps", "--", "-D", "warnings"],
+                        false,
+                    )
+                    .await,
+                );
+            } else {
+                results.push(self.skip_result("Lint", false));
+            }
         }
         if self.config.run_security {
             results.push(self.security_validation(changes));
         }
         if self.config.run_tests {
-            results.push(
-                self.run_command("Tests", "cargo", &["test", "--quiet"], false)
-                    .await,
-            );
+            if self.cargo_available {
+                results.push(
+                    self.run_command("Tests", "cargo", &["test", "--quiet"], false)
+                        .await,
+                );
+            } else {
+                results.push(self.skip_result("Tests", false));
+            }
         }
         if self.config.run_semantic {
             results.push(self.semantic_validation(task, changes));

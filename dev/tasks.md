@@ -105,35 +105,35 @@ last_updated: 2026-05-16
   that differs from actual daemon+TCP+client architecture.
 
 ### T-011: ContentStore — content-addressed blob layer
-- **Status**: pending | **Priority**: high | **Area**: infrastructure
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: —
 - **Desc**: Implement `ContentStore` trait + `FsContentStore`. Blake3-hash-keyed,
   flat `.blob` directory. Dedup: same content → same `BlobId` → one file on disk.
 - **Acceptance**: `store_blob` / `load_blob` round-trips. Duplicate content creates one blob file.
 
 ### T-012: TreeStore — immutable directory tree
-- **Status**: pending | **Priority**: high | **Area**: infrastructure
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-011
 - **Desc**: `TreeStore` maps `BTreeMap<Path, BlobId>` → content-addressed `TreeId`.
   `diff(a, b)` returns additions/modifications/deletions. Deterministic: same entries → same hash.
 - **Acceptance**: `diff()` correctly identifies changes. Serialization is canonical.
 
 ### T-013: SnapshotStore — atomic state transitions + rollback
-- **Status**: pending | **Priority**: high | **Area**: infrastructure
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-012
 - **Desc**: `snapshot(scope) → Id`, `apply(id)`, `commit(tree_id) → CommitId`, `rollback(id)`.
   All files written to temp first, then `rename()` atomically. Commit chain for navigation.
 - **Acceptance**: `apply` is crash-safe. `rollback` fully restores. `commit` creates permanent ref.
 
 ### T-014: Wire SnapshotStore into FilesystemRepository
-- **Status**: pending | **Priority**: high | **Area**: infrastructure
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-013
 - **Desc**: Replace in-memory `snapshots`/`commits` HashMaps with ContentStore+SnapshotStore.
   Make `rollback` real (currently `RollbackFailed` stub). `write_file` uses atomic temp+rename.
 - **Acceptance**: `snapshot → write → rollback` restores original files exactly. Crash-safe writes.
 
 ### T-015: Capability enforcement layer at Repository
-- **Status**: pending | **Priority**: high | **Area**: infrastructure
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-014
 - **Desc**: `CapabilityEnforcer` wraps a `Repository`. Checks `ResourcePattern` + `Action` on every
   read/write/delete before delegating. Wired into `MockWorkflowDriver::complete_task`.
@@ -145,6 +145,16 @@ last_updated: 2026-05-16
 - **Desc**: Full flow: snapshot → apply changes → commit → rollback → verify files match original.
   Test capability deny, atomic-write crash safety, rollback correctness.
 - **Acceptance**: `cargo test --workspace` green. Full end-to-end sandbox test passes.
+
+### T-017: Project isolation — remove build gates, dead crates, external deps at runtime
+- **Status**: ✅ done | **Priority**: high | **Area**: all
+- **Desc**: Removed `KXAI_LIB_SEARCH_PATH` build gate (`crates/shared/build.rs`),
+  removed `kxai-semantic` from workspace members, config file moved to
+  `kxai.toml` at project root (daemon + CLI), `CommandValidationPipeline`
+  gracefully degrades when `cargo` is not on `$PATH`.
+- **Acceptance**: `cargo build --workspace --exclude kxai-gui` succeeds without
+  any env vars. `cargo test --workspace --exclude kxai-gui` passes.
+  Daemon reads `kxai.toml` from project root. CLI merges `kxai.toml` with CLI args.
 
 ## Backlog
 

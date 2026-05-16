@@ -5,6 +5,20 @@ use kxai_shared::protocol::DaemonInfo;
 use crate::error::ClientError;
 
 const PORT_FILE: &str = ".kxai/daemon.json";
+const CONFIG_FILE: &str = "kxai.toml";
+
+/// Walk up from `start_dir` looking for `kxai.toml`.
+/// Returns the directory containing the file, or None.
+pub fn find_project_root(start_dir: &Path) -> Option<PathBuf> {
+    let mut current = Some(start_dir.to_path_buf());
+    while let Some(dir) = current {
+        if dir.join(CONFIG_FILE).exists() {
+            return Some(dir);
+        }
+        current = dir.parent().map(|p| p.to_path_buf());
+    }
+    None
+}
 
 /// Walk up from `start_dir` looking for `.kxai/daemon.json`.
 pub fn find_daemon(start_dir: &Path) -> Option<DaemonInfo> {

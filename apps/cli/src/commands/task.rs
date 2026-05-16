@@ -42,8 +42,8 @@ pub struct TaskCreateArgs {
     #[arg(long, default_value = "implement")]
     pub kind: String,
 
-    #[arg(long, default_value = "5")]
-    pub workers: usize,
+    #[arg(long)]
+    pub workers: Option<usize>,
 
     #[arg(long, default_value = "3")]
     pub retry_limit: u8,
@@ -54,8 +54,8 @@ pub struct TaskCreateArgs {
     )]
     pub timeout: Option<u64>,
 
-    #[arg(long, default_value = "mock")]
-    pub llm_provider: String,
+    #[arg(long)]
+    pub llm_provider: Option<String>,
 
     #[arg(long, env = "KXAI_LLM_API_KEY")]
     pub llm_api_key: Option<String>,
@@ -66,8 +66,8 @@ pub struct TaskCreateArgs {
     #[arg(long)]
     pub llm_base_url: Option<String>,
 
-    #[arg(long, default_value = "0.7")]
-    pub llm_temperature: f64,
+    #[arg(long)]
+    pub llm_temperature: Option<f64>,
 
     #[arg(long)]
     pub repo_path: Option<PathBuf>,
@@ -133,7 +133,7 @@ async fn handle_task_create_daemon(
     let targets: Vec<&str> = args.targets.iter().map(|t| t.to_str().unwrap_or("")).collect();
 
     let result = client
-        .submit_task(&args.description, &targets, &args.kind, Some(&args.llm_provider))
+        .submit_task(&args.description, &targets, &args.kind, args.llm_provider.as_deref())
         .await?;
 
     let task_id = result.task_id;

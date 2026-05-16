@@ -9,14 +9,14 @@ use crate::commands::init::{initialize_runtime, CliConfig};
 
 #[derive(Args)]
 pub struct StartCommand {
-    #[arg(long, default_value = "5")]
-    pub workers: usize,
+    #[arg(long)]
+    pub workers: Option<usize>,
 
     #[arg(long)]
     pub repo_path: Option<PathBuf>,
 
-    #[arg(long, default_value = "mock")]
-    pub llm_provider: String,
+    #[arg(long)]
+    pub llm_provider: Option<String>,
 
     #[arg(long, env = "KXAI_LLM_API_KEY")]
     pub llm_api_key: Option<String>,
@@ -27,8 +27,8 @@ pub struct StartCommand {
     #[arg(long)]
     pub llm_base_url: Option<String>,
 
-    #[arg(long, default_value = "0.7")]
-    pub llm_temperature: f64,
+    #[arg(long)]
+    pub llm_temperature: Option<f64>,
 }
 
 pub async fn handle_start(cmd: StartCommand) -> anyhow::Result<()> {

@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kxai_agents::factory::AppBehaviorFactory;
+use kxai_client::discovery;
 use kxai_core::agent::BehaviorFactory;
 use kxai_core::event::EventBus;
 use kxai_core::runtime::{Runtime, RuntimeCommand};
@@ -22,19 +23,60 @@ use kxai_infrastructure::validation::{
     CommandValidationPipeline, MockValidationPipeline, ValidationConfig,
 };
 use kxai_infrastructure::workflow::MockWorkflowDriver;
+use serde::Deserialize;
 use tokio::sync::RwLock;
 use tokio::sync::mpsc;
 use tracing::info;
 
 pub struct CliConfig {
-    pub llm_provider: String,
+    pub llm_provider: Option<String>,
     pub llm_api_key: Option<String>,
     pub llm_model: Option<String>,
     pub llm_base_url: Option<String>,
-    pub llm_temperature: f64,
+    pub llm_temperature: Option<f64>,
     pub repo_path: Option<PathBuf>,
-    pub workers: usize,
+    pub workers: Option<usize>,
     pub timeout: Option<u64>,
+}
+
+/// Flat kxai.toml config file (project root).
+/// CLI args override these values in CliConfig.
+#[derive(Debug, Clone, Deserialize)]
+struct FileConfig {
+    llm_provider: Option<String>,
+    llm_api_key: Option<String>,
+    llm_model: Option<String>,
+    llm_base_url: Option<String>,
+    llm_temperature: Option<f64>,
+    repo_path: Option<PathBuf>,
+    workers: Option<usize>,
+    timeout: Option<u64>,
+}
+
+impl FileConfig {
+    fn load() -> Option<Self> {
+        let cwd = std::env::current_dir().ok()?;
+        let root = discovery::find_project_root(&cwd)?;
+        let contents = std::fs::read_to_string(root.join("kxai.toml")).ok()?;
+        toml::from_str(&contents).ok()
+    }
+}
+
+/// Merge file config into CLI-provided config.
+/// CLI args (explicit) override kxai.toml values.
+fn resolve_config(config: CliConfig) -> CliConfig {
+    let Some(file) = FileConfig::load() else { return config };
+
+    CliConfig {
+        llm_provider: config.llm_provider.or(file.llm_provider),
+        llm_api_key: config.llm_api_key.or(file.llm_api_key),
+        llm_model: config.llm_model.or(file.llm_model),
+        llm_base_url: config.llm_base_url.or(file.llm_base_url),
+        llm_temperature: config.llm_temperature.or(file.llm_temperature),
+        repo_path: config.repo_path.or(file.repo_path),
+        workers: config.workers.or(file.workers),
+        timeout: config.timeout.or(file.timeout),
+    }
 }
 
 pub struct RuntimeContext {
@@ -160,7 +202,7 @@ fn resolve_api_key(config: &CliConfig, provider: &str) -> Option<String> {
 // ── Brain creation ──────────────────────────────────────────────────
 
 pub fn create_brain(config: &CliConfig) -> anyhow::Result<(Arc<dyn Brain>, String)> {
-    let provider = config.llm_provider.as_str();
+    let provider = config.llm_provider.as_deref().unwrap_or("mock");
 
     if provider == "mock" {
         return Ok((Arc::new(MockBrain), "mock-brain".into()));
@@ -181,7 +223,7 @@ pub fn create_brain(config: &CliConfig) -> anyhow::Result<(Arc<dyn Brain>, Strin
                 password,
                 model: model.clone(),
                 max_tokens: 4000,
-                temperature: config.llm_temperature,
+                temperature: config.llm_temperature.unwrap_or(0.7),
             })),
             model,
         ));
@@ -202,7 +244,7 @@ pub fn create_brain(config: &CliConfig) -> anyhow::Result<(Arc<dyn Brain>, Strin
                 api_key,
                 model: model.clone(),
                 provider_name: "opencode-proxy".into(),
-                temperature: config.llm_temperature,
+                temperature: config.llm_temperature.unwrap_or(0.7),
             })?),
             model,
         ));
@@ -234,7 +276,7 @@ pub fn create_brain(config: &CliConfig) -> anyhow::Result<(Arc<dyn Brain>, Strin
         .as_deref()
         .unwrap_or(preset.model)
         .to_string();
-    let temperature = config.llm_temperature;
+    let temperature = config.llm_temperature.unwrap_or(0.7);
 
     if preset.needs_key {
         let key = resolve_api_key(config, provider).ok_or_else(|| {
@@ -292,13 +334,15 @@ pub fn create_brain(config: &CliConfig) -> anyhow::Result<(Arc<dyn Brain>, Strin
 // ── Runtime initialization ──────────────────────────────────────────
 
 pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeContext> {
+    let config = resolve_config(config);
     let event_bus = Arc::new(EventBus::new());
-    let scheduler = Arc::new(RwLock::new(Scheduler::new(config.workers)));
+    let scheduler = Arc::new(RwLock::new(Scheduler::new(config.workers.unwrap_or(5))));
 
     let (brain, model_name) = create_brain(&config)?;
     info!(
         "using LLM provider '{}' with model '{}'",
-        config.llm_provider, model_name
+        config.llm_provider.as_deref().unwrap_or("mock"),
+        model_name
     );
 
     let repo: Arc<dyn Repository> = match &config.repo_path {

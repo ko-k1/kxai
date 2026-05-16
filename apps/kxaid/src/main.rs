@@ -72,8 +72,13 @@ async fn main() -> anyhow::Result<()> {
 
     let cli = Cli::parse();
 
-    // Discover project root from current dir (for config and port file)
-    let project_root = std::env::current_dir()?;
+    // Discover project root by walking up from current dir
+    let cwd = std::env::current_dir()?;
+    let project_root = discovery::find_project_root(&cwd)
+        .unwrap_or_else(|| {
+            info!("no kxai.toml found, using current directory as project root");
+            cwd.clone()
+        });
 
     // Load config file, CLI overrides
     let file_config = DaemonConfig::load(&project_root);

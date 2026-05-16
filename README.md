@@ -34,12 +34,27 @@ The system is designed around a core principle: **deterministic parts belong to 
 
 ## Stack
 
-- **Core Runtime**: Rust, Tokio, Serde, sqlx
-- **Agent Model**: Actor-based via Tokio channels or NATS
-- **Source Abstraction**: gitoxide / libgit2
-- **Semantic Analysis**: tree-sitter
-- **LLM Integration**: OpenAI-compatible, Anthropic/Claude, Google Gemini (pluggable, 11 provider presets)
-- **Storage**: SQLite (dev) → PostgreSQL (production)
+- **Core Runtime**: Rust, Tokio, Serde
+- **Agent Model**: Actor-based via Tokio channels
+- **LLM Integration**: OpenAI-compatible, Anthropic/Claude, Google Gemini (pluggable, 11 provider presets, all optional — defaults to `MockBrain`)
+- **Storage**: Content-addressed blob store (blake3) or in-memory
+
+## Self-Contained
+
+kxai is a **zero-external-dependency** application. It does not require any other services, databases, native libraries, or environment variables to build, test, and run:
+
+| Requirement | Status |
+|-------------|--------|
+| Environment variables | None — `cargo build --workspace --exclude kxai-gui` works as-is |
+| Native libraries | None linked — the entire workspace is pure Rust |
+| External databases | None — runtime state is in-memory or on-filesystem (`.kxai-store/`) |
+| External message queues | None — event bus uses in-process Tokio broadcast channels |
+| External LLM APIs | Optional — `MockBrain` is the default; real providers are pluggable |
+| Runtime `cargo` dependency | Optional — `CommandValidationPipeline` skips cargo checks gracefully when absent |
+| Config file | Optional — `kxai.toml` at project root, defaults if missing |
+| Platform support | Cross-platform (Windows, macOS, Linux) — no `#[cfg]` platform guards |
+
+All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, no network — `cargo test` is fully isolated.
 
 ## Documentation
 
@@ -68,6 +83,7 @@ The system is designed around a core principle: **deterministic parts belong to 
 | [Testing Strategy](docs/quality/testing-strategy.md) | Mock-first, multi-level testing |
 | [Interaction Model](docs/agents/interaction-model.md) | CLI, Discord bot, web dashboard, API |
 | [Project Structure](docs/architecture/project-structure.md) | Crate layout and dependency rules |
+| [Self-Contained](docs/operations/self-contained.md) | Zero-external-dependency design, build/runtime/platform isolation |
 | [Future Directions](docs/vision/future-directions.md) | Self-improving scheduler, negotiation protocol, CRDT, recursive agents |
 
 ### Architecture Decision Records (ADR)
@@ -80,6 +96,18 @@ The system is designed around a core principle: **deterministic parts belong to 
 
 ## Getting Started
 
-`KXAI_LIB_SEARCH_PATH` must be set to a valid native library search path before building the workspace. The build script validates this variable and fails fast with a clear message if it is missing or empty.
+```bash
+# Build everything except the GUI
+cargo build --workspace --exclude kxai-gui
 
-*Coming soon.*
+# Run the daemon with HTTP dashboard
+cargo run -p kxaid -- --http-port 8080
+
+# Submit a task via CLI (self-contained mode)
+cargo run -p kxai -- task create -d "test task" -t src/main.rs
+
+# Open terminal dashboard
+cargo run -p kxai-tui
+```
+
+All state is kept at the project root: `kxai.toml` (config), `.kxai/` (port file), `.kxai-store/` (content-addressed blob data).

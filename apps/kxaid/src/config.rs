@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-/// Optional TOML config file at `.kxai/config.toml`.
+/// Optional TOML config file at `kxai.toml` (project root).
 /// CLI flags override these values.
 #[derive(Debug, Clone, Deserialize)]
 pub struct DaemonConfig {
@@ -21,7 +21,7 @@ pub struct DaemonConfig {
 
 impl DaemonConfig {
     pub fn load(project_root: &PathBuf) -> Self {
-        let path = project_root.join(".kxai").join("config.toml");
+        let path = project_root.join("kxai.toml");
         match std::fs::read_to_string(&path) {
             Ok(contents) => toml::from_str(&contents).unwrap_or_else(|e| {
                 eprintln!("warning: failed to parse {}: {e}", path.display());
