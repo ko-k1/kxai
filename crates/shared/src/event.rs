@@ -29,6 +29,11 @@ pub enum Event {
         latency_ms: u64,
         model: String,
     },
+    AIThinkToken {
+        agent_id: AgentId,
+        task_id: TaskId,
+        token: String,
+    },
 
     SnapshotCreated(RepoSnapshot),
     ChangeProposed(ChangeProposal),
@@ -57,6 +62,75 @@ pub enum Event {
     ConflictDetected(Conflict),
     ResourceWarning(crate::error::ResourceError),
     Tick,
+}
+
+impl Event {
+    pub fn format_readable(&self) -> String {
+        match self {
+            Event::TaskCreated(id) => format!("📋 Task created: {id}"),
+            Event::TaskStarted(id) => format!("▶ Task started: {id}"),
+            Event::TaskCompleted(id, _) => format!("✅ Task completed: {id}"),
+            Event::TaskFailed(id, err) => format!("❌ Task failed: {id} — {err}"),
+            Event::TaskBlocked(id, deps) => {
+                format!("⏳ Task blocked: {id} (waiting for {} dep(s))", deps.len())
+            }
+            Event::AgentSpawned(id) => format!("🤖 Agent spawned: {id}"),
+            Event::AgentReady(id) => format!("🤖 Agent ready: {id}"),
+            Event::AgentCompleted(id) => format!("🤖 Agent completed: {id}"),
+            Event::AgentFailed(id, err) => format!("🤖 Agent failed: {id} — {err}"),
+            Event::AIThinkStarted { agent_id, task_id, model } => {
+                format!("🧠 Agent {agent_id} thinking on {task_id} (model: {model})")
+            }
+            Event::AIThinkCompleted { agent_id, task_id, token_usage, latency_ms, model } => {
+                format!(
+                    "🧠 Agent {agent_id} finished thinking ({token_usage} tokens, {latency_ms}ms, {model}) — task: {task_id}"
+                )
+            }
+            Event::AIThinkToken { agent_id: _, task_id: _, token } => {
+                format!("💭 {token}")
+            }
+            Event::SnapshotCreated(snap) => format!("📸 Snapshot: {}", snap.id),
+            Event::ChangeProposed(proposal) => {
+                let files: Vec<&str> = proposal.changes.iter().map(|c| c.path.as_str()).collect();
+                let mut s = format!("📝 Changes proposed ({} file(s))", files.len());
+                if !files.is_empty() {
+                    s.push_str(&format!("\n   Files: {}", files.join(", ")));
+                }
+                if !proposal.reasoning.is_empty() {
+                    s.push_str(&format!("\n   Reasoning: {}", proposal.reasoning));
+                }
+                s
+            }
+            Event::CommitAccepted { id, agent } => {
+                format!("✔ Commit accepted: {id} (agent: {agent})")
+            }
+            Event::CommitRejected { id, error } => {
+                format!("✘ Commit rejected: {id} — {error}")
+            }
+            Event::RollbackInitiated(snap) => format!("↩ Rollback to snapshot: {}", snap.id),
+            Event::BuildStarted(name) => format!("🔨 Build started: {name}"),
+            Event::BuildFailed(name, err) => format!("🔨 Build failed: {name} — {err}"),
+            Event::BuildPassed(name) => format!("🔨 Build passed: {name}"),
+            Event::TestPassed(name) => format!("✅ Test passed: {name}"),
+            Event::TestFailed(name, err) => format!("❌ Test failed: {name} — {err}"),
+            Event::SchemaChanged(id) => format!("Schema changed: {id}"),
+            Event::InterfaceChanged(id) => format!("Interface changed: {id}"),
+            Event::OwnershipChanged(id) => format!("Ownership changed: {id}"),
+            Event::LockAcquired(res, agent) => format!("🔒 Lock acquired: {res} by {agent}"),
+            Event::LockReleased(res) => format!("🔓 Lock released: {res}"),
+            Event::ConflictDetected(c) => format!("⚠ Conflict: {}", c.description),
+            Event::ResourceWarning(err) => format!("⚠ Resource warning: {err}"),
+            Event::Tick => String::new(),
+        }
+    }
+
+    pub fn format_readable_with_reasoning(&self, reasoning: Option<&str>) -> String {
+        let base = self.format_readable();
+        match reasoning {
+            Some(r) if !r.is_empty() => format!("{base}\n   Reasoning: {r}"),
+            _ => base,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

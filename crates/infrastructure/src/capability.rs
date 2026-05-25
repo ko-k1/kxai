@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -29,7 +29,7 @@ impl CapabilityEnforcer {
         }
     }
 
-    fn check_capability(&self, path: &PathBuf, action: Action) -> Result<(), RepoError> {
+    fn check_capability(&self, path: &Path, action: Action) -> Result<(), RepoError> {
         let path_str = path.to_string_lossy();
         for cap in &self.capabilities {
             if cap.actions.contains(&action) && cap.resource.matches(&path_str) {
@@ -47,7 +47,7 @@ impl CapabilityEnforcer {
             "capability denied"
         );
         Err(RepoError::WriteDenied {
-            path: path.clone(),
+            path: path.to_path_buf(),
             agent: self.agent_id,
             capability: denied,
         })
@@ -56,12 +56,12 @@ impl CapabilityEnforcer {
 
 #[async_trait]
 impl Repository for CapabilityEnforcer {
-    async fn read_file(&self, path: &PathBuf) -> Result<Vec<u8>, RepoError> {
+    async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
         self.check_capability(path, Action::Read)?;
         self.inner.read_file(path).await
     }
 
-    async fn write_file(&self, path: &PathBuf, content: &[u8]) -> Result<(), RepoError> {
+    async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         self.check_capability(path, Action::Write)?;
         self.inner.write_file(path, content).await
     }
@@ -74,7 +74,10 @@ impl Repository for CapabilityEnforcer {
         self.inner.propose_change(proposal).await
     }
 
-    async fn commit(&self, proposal_id: kxai_shared::id::ProposalId) -> Result<CommitId, RepoError> {
+    async fn commit(
+        &self,
+        proposal_id: kxai_shared::id::ProposalId,
+    ) -> Result<CommitId, RepoError> {
         self.inner.commit(proposal_id).await
     }
 
@@ -82,7 +85,7 @@ impl Repository for CapabilityEnforcer {
         self.inner.rollback(snapshot).await
     }
 
-    async fn exists(&self, path: &PathBuf) -> Result<bool, RepoError> {
+    async fn exists(&self, path: &Path) -> Result<bool, RepoError> {
         self.check_capability(path, Action::Read)?;
         self.inner.exists(path).await
     }
@@ -183,9 +186,7 @@ mod tests {
             }],
         );
 
-        let result = enforcer
-            .read_file(&PathBuf::from("Cargo.toml"))
-            .await;
+        let result = enforcer.read_file(&PathBuf::from("Cargo.toml")).await;
         assert!(result.is_err());
     }
 }

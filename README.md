@@ -9,19 +9,19 @@ The system is designed around a core principle: **deterministic parts belong to 
 ## Architecture Overview
 
 ```
-                ┌──────────────┐
-                │ Root Agent   │
-                └──────┬───────┘
-                       │
-          ┌────────────┼────────────┐
-          ▼            ▼            ▼
-    Backend Lead  Frontend Lead  Infra Lead
-          │
-     Event Bus
-          │
-   ┌──────┼──────┐
-   ▼      ▼      ▼
- Worker  Worker  Worker
+                    ┌──────────────┐
+                    │   kxaid      │  ← TCP listener (:42137) + optional HTTP server
+                    │  (daemon)    │
+                    └──────┬───────┘
+                           │ TCP (length-prefixed JSON frames)
+              ┌────────────┼──────────────┐
+              ▼            ▼              ▼
+        ┌──────────┐ ┌──────────┐ ┌──────────────┐
+        │ kxai     │ │ kxai-tui │ │ kxai-gui     │
+        │ (CLI)    │ │ (TUI)    │ │ (GUI, gpui)  │
+        └──────────┘ └──────────┘ └──────────────┘
+
+        HTTP clients → kxaid :42138 → SPA dashboard + REST API + SSE event stream
 ```
 
 ## Design Pillars
@@ -47,11 +47,11 @@ kxai is a **zero-external-dependency** application. It does not require any othe
 |-------------|--------|
 | Environment variables | None — `cargo build --workspace --exclude kxai-gui` works as-is |
 | Native libraries | None linked — the entire workspace is pure Rust |
-| External databases | None — runtime state is in-memory or on-filesystem (`.kxai-store/`) |
+| External databases | None — runtime state is in-memory or on-filesystem (`.kxai/store/`) |
 | External message queues | None — event bus uses in-process Tokio broadcast channels |
 | External LLM APIs | Optional — `MockBrain` is the default; real providers are pluggable |
 | Runtime `cargo` dependency | Optional — `CommandValidationPipeline` skips cargo checks gracefully when absent |
-| Config file | Optional — `kxai.toml` at project root, defaults if missing |
+| Config file | Optional — `.kxai/kxai.toml` at project root, defaults if missing |
 | Platform support | Cross-platform (Windows, macOS, Linux) — no `#[cfg]` platform guards |
 
 All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, no network — `cargo test` is fully isolated.
@@ -64,6 +64,7 @@ All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, n
 | [Architecture](docs/architecture/architecture.md) | System structure and layer boundaries |
 | [Agent Model](docs/agents/agent-model.md) | Agent lifecycle, capabilities, communication |
 | [Event System](docs/core/event-system.md) | Event types, bus, sourcing |
+| [MCP Architecture](docs/mcp/architecture.md) | Protocol layer: tools, resources, sampling, distributed node model |
 | [Task System](docs/core/task-system.md) | Task model, state machine, dependency graph |
 | [Memory Model](docs/agents/memory-model.md) | Multi-layer memory hierarchy |
 | [Consistency Model](docs/core/consistency-model.md) | Semantic consistency, locking, transactions |
@@ -110,4 +111,4 @@ cargo run -p kxai -- task create -d "test task" -t src/main.rs
 cargo run -p kxai-tui
 ```
 
-All state is kept at the project root: `kxai.toml` (config), `.kxai/` (port file), `.kxai-store/` (content-addressed blob data).
+All state is kept at the project root: `.kxai/kxai.toml` (config), `.kxai/daemon.json` (port file), `.kxai/store/` (content-addressed blob data).

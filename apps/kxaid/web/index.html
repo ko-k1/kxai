@@ -163,7 +163,16 @@
     font-family: monospace;
     font-size: 11px;
   }
-  #event-log .ev { padding: 2px 0; display: flex; gap: 8px; }
+  #event-log .ev { padding: 2px 0; display: flex; gap: 8px; flex-direction: column; }
+  #event-log .ev.ev-success { color: var(--success); }
+  #event-log .ev.ev-error { color: var(--danger); }
+  #event-log .ev.ev-think { color: var(--warning); font-weight: 600; }
+  #event-log .ev.ev-think-token { color: var(--text-muted); font-style: italic; padding-left: 16px; font-size: 10px; }
+  #event-log .ev.ev-changes { color: var(--warning); }
+  #event-log .ev.ev-changes .reasoning-detail { color: var(--warning); font-size: 11px; padding-left: 16px; white-space: pre-wrap; }
+  #event-log .ev.ev-active { color: var(--accent); }
+  #event-log .ev.ev-warn { color: var(--warning); }
+  #event-log .ev.ev-default { color: var(--text); }
   #event-log .ev-time { color: var(--text-muted); white-space: nowrap; }
   .modal-overlay {
     display: none;
@@ -428,27 +437,88 @@ function connectSSE() {
   };
 }
 
-function handleEvent(ev) {
-  // ev is an Event enum serialized as JSON
-  // Update tasks for task-related events
-  if (ev.TaskCreated) {
-    refreshTasks();
-  } else if (ev.TaskStarted) {
-    refreshTasks();
-  } else if (ev.TaskCompleted) {
-    refreshTasks();
-  } else if (ev.TaskFailed) {
-    refreshTasks();
-  }
-  // Update event log if viewing the relevant task
-  updateEventLog(ev);
+// Track thinking state per task
+const thinkingState = {};
+const thinkingBuffer = {}; // taskNormalizedId -> accumulated text
+const THINK_MAX_CHARS = 1200;
+
+function eventIcon(name) {
+  const icons = {
+    TaskCreated: '📋', TaskStarted: '▶', TaskCompleted: '✅', TaskFailed: '❌', TaskBlocked: '⏳',
+    AIThinkStarted: '🧠', AIThinkCompleted: '🧠',
+    AgentSpawned: '🤖', AgentReady: '🤖', AgentCompleted: '🤖', AgentFailed: '🤖',
+    BuildStarted: '🔨', BuildFailed: '🔨', BuildPassed: '🔨',
+    TestPassed: '✅', TestFailed: '❌',
+    SnapshotCreated: '📸', ChangeProposed: '📝',
+    CommitAccepted: '✔', CommitRejected: '✘',
+    RollbackInitiated: '↩',
+    LockAcquired: '🔒', LockReleased: '🔓', ConflictDetected: '⚠',
+  };
+  return icons[name] || '';
 }
 
-function updateEventLog(ev) {
-  const el = document.getElementById('event-log');
-  if (!el) return;
-  // Check if the event matches the selected task
-  let taskId = null;
+function formatEventText(name, payload) {
+  switch (name) {
+    case 'TaskCreated': return `Task created: ${payload}`;
+    case 'TaskStarted': return `Task started: ${payload}`;
+    case 'TaskCompleted': return `Task completed: ${payload}`;
+    case 'TaskFailed': return `Task failed: ${payload}`;
+    case 'TaskBlocked': return `Task blocked: ${payload}`;
+    case 'AIThinkStarted': return `Agent thinking on task ${payload.task_id} (model: ${payload.model})`;
+    case 'AIThinkCompleted': return `Agent finished thinking (${payload.token_usage} tokens, ${payload.latency_ms}ms, ${payload.model})`;
+    case 'AgentSpawned': return `Agent spawned: ${payload}`;
+    case 'AgentReady': return `Agent ready: ${payload}`;
+    case 'AgentCompleted': return `Agent completed: ${payload}`;
+    case 'AgentFailed': return `Agent failed: ${payload}`;
+    case 'SnapshotCreated': return `Snapshot: ${payload.id || payload}`;
+    case 'ChangeProposed': {
+      const files = (payload.changes || []).map(c => c.path).join(', ');
+      let text = `Changes proposed (${(payload.changes || []).length} file(s))`;
+      if (files) text += ` — ${files}`;
+      if (payload.reasoning) text += ` — ${payload.reasoning}`;
+      return text;
+    }
+    case 'CommitAccepted': return `Commit accepted: ${payload.id}`;
+    case 'CommitRejected': return `Commit rejected: ${payload.error || ''}`;
+    case 'RollbackInitiated': return `Rollback to snapshot: ${payload.id}`;
+    case 'BuildStarted': return `Build started: ${payload}`;
+    case 'BuildFailed': return `Build failed: ${payload}`;
+    case 'BuildPassed': return `Build passed: ${payload}`;
+    case 'TestPassed': return `Test passed: ${payload}`;
+    case 'TestFailed': return `Test failed: ${payload}`;
+    case 'LockAcquired': return `Lock acquired: ${payload}`;
+    case 'LockReleased': return `Lock released: ${payload}`;
+    case 'ConflictDetected': return `Conflict: ${payload.description || ''}`;
+    default: return name;
+  }
+}
+
+function handleEvent(ev) {
+  const eventName = Object.keys(ev)[0] || 'Unknown';
+  const payload = ev[eventName];
+  // Update tasks for task-related events
+  if (eventName === 'TaskCreated' || eventName === 'TaskStarted'
+      || eventName === 'TaskCompleted' || eventName === 'TaskFailed') {
+    refreshTasks();
+  }
+  // Track thinking state
+  let taskId = extractTaskId(ev);
+  const nid = taskId ? normalizeTaskId(taskId) : null;
+  if (nid) {
+    if (eventName === 'AIThinkStarted') {
+      thinkingState[nid] = true;
+      thinkingBuffer[nid] = '';
+    } else if (eventName === 'AIThinkCompleted') {
+      thinkingState[nid] = false;
+    }
+  }
+  // Update event log if viewing the relevant task
+  updateEventLog(ev, eventName, payload, nid);
+  // Update thinking indicator
+  updateThinkingIndicator();
+}
+
+function extractTaskId(ev) {
   const variants = ['TaskCreated', 'TaskStarted', 'TaskCompleted', 'TaskFailed', 'TaskBlocked',
     'AIThinkStarted', 'AIThinkCompleted', 'AgentSpawned', 'AgentReady', 'AgentCompleted', 'AgentFailed',
     'BuildStarted', 'BuildFailed', 'BuildPassed', 'TestPassed', 'TestFailed',
@@ -456,32 +526,125 @@ function updateEventLog(ev) {
   for (const v of variants) {
     const val = ev[v];
     if (val !== undefined && val !== null) {
-      if (typeof val === 'object') {
-        taskId = val.task_id || val;
-      } else {
-        taskId = val;
+      if (typeof val === 'object' && val !== null) {
+        return val.task_id || val;
       }
-      break;
+      return val;
     }
   }
-  if (taskId && typeof taskId === 'object' && taskId.TaskId) {
-    taskId = 'task-' + taskId.TaskId;
+  return null;
+}
+
+function updateThinkingIndicator() {
+  const existing = document.getElementById('thinking-indicator');
+  const selected = normalizeTaskId(selectedId);
+  const isThinking = selected && thinkingState[selected];
+  if (isThinking && !existing) {
+    const panel = document.getElementById('detail-panel');
+    if (!panel) return;
+    const actionsDiv = panel.querySelector('.detail-actions');
+    if (actionsDiv) {
+      const indicator = document.createElement('div');
+      indicator.id = 'thinking-indicator';
+      indicator.style.cssText = 'margin-bottom:12px;padding:8px 12px;background:var(--warning);border-radius:6px;font-size:13px;font-weight:600;color:#000;';
+      indicator.textContent = '🧠 Agent thinking...';
+      actionsDiv.after(indicator);
+    }
+  } else if (!isThinking && existing) {
+    existing.remove();
   }
-  if (taskId && typeof taskId === 'object' && taskId.AgentId) {
-    taskId = null; // agent events don't have task_id at top level
-  }
+}
+
+function truncateText(s, max) {
+  if (s.length <= max) return s;
+  return s.slice(0, max) + `... [${s.length - max} more chars]`;
+}
+
+// Returns a DOM id for the thinking block element for a given task
+function thinkBlockId(taskNid) {
+  return 'think-block-' + taskNid.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function updateEventLog(ev, eventName, payload, taskNid) {
+  const el = document.getElementById('event-log');
+  if (!el) return;
 
   const selectedNormalized = normalizeTaskId(selectedId);
   if (!selectedNormalized) return;
-  const eventNormalized = normalizeTaskId(taskId);
-  if (!eventNormalized || eventNormalized !== selectedNormalized) return;
+  if (!taskNid || taskNid !== selectedNormalized) return;
 
-  // Just append the event type
-  const eventName = Object.keys(ev)[0] || 'Unknown';
   const time = new Date().toLocaleTimeString();
+
+  if (eventName === 'AIThinkStarted') {
+    // Create a single thinking block that will be updated live
+    const blockId = thinkBlockId(taskNid);
+    let existing = document.getElementById(blockId);
+    if (!existing) {
+      existing = document.createElement('div');
+      existing.id = blockId;
+      existing.className = 'ev ev-think';
+      existing.innerHTML = `<span class="ev-time">${time}</span><span class="ev-thinking-text">🧠 </span>`;
+      el.appendChild(existing);
+    }
+    el.scrollTop = el.scrollHeight;
+    return;
+  }
+
+  if (eventName === 'AIThinkToken') {
+    const token = (payload.token || '');
+    if (!token.trim() || token.length <= 1) return;
+    // Accumulate into buffer
+    if (thinkingBuffer[taskNid] === undefined) thinkingBuffer[taskNid] = '';
+    thinkingBuffer[taskNid] += token;
+    // Update the live thinking block
+    const blockId = thinkBlockId(taskNid);
+    const block = document.getElementById(blockId);
+    if (block) {
+      const textSpan = block.querySelector('.ev-thinking-text');
+      if (textSpan) {
+        textSpan.textContent = '🧠 ' + truncateText(thinkingBuffer[taskNid], THINK_MAX_CHARS);
+      }
+      el.scrollTop = el.scrollHeight;
+    }
+    return;
+  }
+
+  if (eventName === 'AIThinkCompleted') {
+    const blockId = thinkBlockId(taskNid);
+    const block = document.getElementById(blockId);
+    if (block) {
+      // Replace the thinking block with final reasoning
+      const reasoning = payload.reasoning || thinkingBuffer[taskNid] || '';
+      const finalText = reasoning
+        ? truncateText(reasoning, THINK_MAX_CHARS)
+        : 'Agent finished thinking';
+      block.innerHTML = `<span class="ev-time">${time}</span><span class="ev-thinking-text">🧠 ${escHtml(finalText)}</span>`;
+      block.className = 'ev ev-active';
+    }
+    delete thinkingBuffer[taskNid];
+    el.scrollTop = el.scrollHeight;
+    return;
+  }
+
+  // All other events: append as a normal entry
+  const icon = eventIcon(eventName);
+  const text = formatEventText(eventName, payload);
   const div = document.createElement('div');
   div.className = 'ev';
-  div.innerHTML = `<span class="ev-time">${time}</span><span>${eventName}</span>`;
+
+  if (eventName === 'ChangeProposed') {
+    const summary = `${icon} Changes proposed (${(payload.changes || []).length} file(s))`;
+    div.innerHTML = `<span class="ev-time">${time}</span><span>${escHtml(summary)}</span>`;
+    if (payload.reasoning) {
+      const details = document.createElement('div');
+      details.className = 'reasoning-detail';
+      details.textContent = payload.reasoning;
+      div.appendChild(details);
+    }
+  } else {
+    div.innerHTML = `<span class="ev-time">${time}</span><span>${icon} ${escHtml(text)}</span>`;
+  }
+
   el.appendChild(div);
   el.scrollTop = el.scrollHeight;
 }

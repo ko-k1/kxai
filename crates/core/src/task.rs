@@ -74,10 +74,9 @@ impl Dag {
         let mut in_progress = HashSet::new();
 
         for &node in &self.nodes {
-            if !visited.contains(&node)
-                && self.has_cycle(node, &mut visited, &mut in_progress) {
-                    return false;
-                }
+            if !visited.contains(&node) && self.has_cycle(node, &mut visited, &mut in_progress) {
+                return false;
+            }
         }
         true
     }

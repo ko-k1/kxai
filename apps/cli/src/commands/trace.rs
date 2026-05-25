@@ -1,8 +1,8 @@
+use crate::output::format;
 use clap::Args;
 use kxai_client::client::DaemonClient;
 use kxai_shared::event::Event;
 use kxai_shared::protocol::SubscribeFilter;
-use crate::output::format;
 
 #[derive(Args)]
 pub struct TraceCommand {
@@ -30,7 +30,9 @@ pub async fn handle_trace(args: TraceCommand) -> anyhow::Result<()> {
             return Ok(());
         }
     };
-    let mut events = client.subscribe_events(SubscribeFilter::task_str(&task_id)).await?;
+    let mut events = client
+        .subscribe_events(SubscribeFilter::task_str(&task_id))
+        .await?;
     println!("Events for task {task_id}:");
     loop {
         match events.recv().await {
@@ -72,7 +74,9 @@ pub async fn handle_log(args: LogCommand) -> anyhow::Result<()> {
             return Ok(());
         }
     };
-    let mut events = client.subscribe_events(SubscribeFilter::task_str(&task_id)).await?;
+    let mut events = client
+        .subscribe_events(SubscribeFilter::task_str(&task_id))
+        .await?;
     println!("Log for task {task_id}:");
     loop {
         match events.recv().await {
@@ -140,11 +144,19 @@ fn display_event(event: &Event) -> Option<String> {
         Event::AgentReady(id) => Some(format!("agent {id}: ready")),
         Event::AgentCompleted(id) => Some(format!("agent {id}: completed")),
         Event::AgentFailed(id, err) => Some(format!("agent {id}: failed {err}")),
-        Event::AIThinkStarted { agent_id, model, .. } => {
-            Some(format!("agent {agent_id}: thinking ({model})"))
-        }
-        Event::AIThinkCompleted { agent_id, latency_ms, .. } => {
-            Some(format!("agent {agent_id}: done in {latency_ms}ms"))
+        Event::AIThinkStarted {
+            agent_id, model, ..
+        } => Some(format!("agent {agent_id}: thinking ({model})")),
+        Event::AIThinkCompleted {
+            agent_id,
+            latency_ms,
+            ..
+        } => Some(format!("agent {agent_id}: done in {latency_ms}ms")),
+        Event::AIThinkToken { token, .. } => {
+            print!("{token}");
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            None
         }
         Event::SnapshotCreated(_) => Some("snapshot created".into()),
         Event::CommitAccepted { id, agent } => Some(format!("commit {id} accepted by {agent}")),

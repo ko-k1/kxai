@@ -11,7 +11,9 @@ pub struct DependencyGraph {
 
 impl DependencyGraph {
     pub fn new() -> Self {
-        Self { edges: HashMap::new() }
+        Self {
+            edges: HashMap::new(),
+        }
     }
 
     pub fn add_dependency(&mut self, from: ModulePath, to: ModulePath) {
@@ -19,7 +21,10 @@ impl DependencyGraph {
     }
 
     pub fn dependencies_of(&self, module: &str) -> Vec<&ModulePath> {
-        self.edges.get(module).map(|s| s.iter().collect()).unwrap_or_default()
+        self.edges
+            .get(module)
+            .map(|s| s.iter().collect())
+            .unwrap_or_default()
     }
 
     pub fn dependents_of(&self, module: &str) -> Vec<ModulePath> {
@@ -45,7 +50,9 @@ pub struct CallGraph {
 
 impl CallGraph {
     pub fn new() -> Self {
-        Self { edges: HashMap::new() }
+        Self {
+            edges: HashMap::new(),
+        }
     }
 
     pub fn add_call(&mut self, caller: FunctionName, callee: FunctionName) {
@@ -53,7 +60,10 @@ impl CallGraph {
     }
 
     pub fn callees_of(&self, function: &str) -> Vec<&FunctionName> {
-        self.edges.get(function).map(|s| s.iter().collect()).unwrap_or_default()
+        self.edges
+            .get(function)
+            .map(|s| s.iter().collect())
+            .unwrap_or_default()
     }
 
     pub fn callers_of(&self, function: &str) -> Vec<FunctionName> {
@@ -79,7 +89,9 @@ pub struct OwnershipGraph {
 
 impl OwnershipGraph {
     pub fn new() -> Self {
-        Self { domains: HashMap::new() }
+        Self {
+            domains: HashMap::new(),
+        }
     }
 
     pub fn assign(&mut self, domain: DomainName, path: String) {
@@ -96,7 +108,10 @@ impl OwnershipGraph {
     }
 
     pub fn paths_in_domain(&self, domain: &str) -> Vec<&String> {
-        self.domains.get(domain).map(|s| s.iter().collect()).unwrap_or_default()
+        self.domains
+            .get(domain)
+            .map(|s| s.iter().collect())
+            .unwrap_or_default()
     }
 }
 
@@ -112,15 +127,23 @@ pub struct TraitImplGraph {
 
 impl TraitImplGraph {
     pub fn new() -> Self {
-        Self { trait_impls: HashMap::new() }
+        Self {
+            trait_impls: HashMap::new(),
+        }
     }
 
     pub fn add_implementor(&mut self, trait_name: TraitName, implementor: String) {
-        self.trait_impls.entry(trait_name).or_default().insert(implementor);
+        self.trait_impls
+            .entry(trait_name)
+            .or_default()
+            .insert(implementor);
     }
 
     pub fn implementors_of(&self, trait_name: &str) -> Vec<&String> {
-        self.trait_impls.get(trait_name).map(|s| s.iter().collect()).unwrap_or_default()
+        self.trait_impls
+            .get(trait_name)
+            .map(|s| s.iter().collect())
+            .unwrap_or_default()
     }
 
     pub fn traits_implemented_by(&self, implementor: &str) -> Vec<TraitName> {

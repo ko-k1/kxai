@@ -40,7 +40,10 @@ impl FsContentStore {
     pub fn new(data_dir: PathBuf, max_blob_size: Option<u64>) -> std::io::Result<Self> {
         let blobs_path = data_dir.join("blobs");
         std::fs::create_dir_all(&blobs_path)?;
-        Ok(Self { blobs_path, max_blob_size })
+        Ok(Self {
+            blobs_path,
+            max_blob_size,
+        })
     }
 
     fn blob_path(&self, id: &BlobId) -> PathBuf {
@@ -51,13 +54,13 @@ impl FsContentStore {
 #[async_trait]
 impl ContentStore for FsContentStore {
     async fn store_blob(&self, data: &[u8]) -> Result<BlobId, RepoError> {
-        if let Some(max) = self.max_blob_size {
-            if data.len() as u64 > max {
-                return Err(RepoError::BlobTooLarge {
-                    size: data.len() as u64,
-                    max,
-                });
-            }
+        if let Some(max) = self.max_blob_size
+            && data.len() as u64 > max
+        {
+            return Err(RepoError::BlobTooLarge {
+                size: data.len() as u64,
+                max,
+            });
         }
         let id = BlobId::new(data);
         let path = self.blob_path(&id);

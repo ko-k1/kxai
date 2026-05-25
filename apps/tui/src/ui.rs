@@ -3,12 +3,11 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{
-        Block, BorderType, Borders, Cell, Clear, Paragraph, Row, Table,
-    },
+    widgets::{Block, BorderType, Borders, Cell, Clear, Paragraph, Row, Table, Wrap},
 };
 
-use crate::app::{App, Mode};
+use crate::app::{App, FocusField, Mode};
+use crate::chat_ui::ChatEntryKind;
 
 const ACCENT: Color = Color::Rgb(88, 166, 255);
 const SUCCESS: Color = Color::Rgb(63, 185, 80);
@@ -42,12 +41,16 @@ fn draw_body(f: &mut Frame, area: Rect, app: &mut App) {
         Mode::TaskList => draw_task_list(f, area, app),
         Mode::TaskDetail(_) => draw_task_detail(f, area, app),
         Mode::Submit => draw_submit(f, area, app),
+        Mode::Chat => draw_chat(f, area, app),
     }
 }
 
 fn draw_disconnected(f: &mut Frame, area: Rect) {
     let text = Text::from(Line::from(vec![
-        Span::styled("kxai Daemon Not Running\n\n", Style::default().fg(WARN).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "kxai Daemon Not Running\n\n",
+            Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+        ),
         Span::raw("Start the daemon with: "),
         Span::styled("kxaid", Style::default().fg(ACCENT)),
         Span::raw("\nThen press "),
@@ -129,7 +132,6 @@ fn draw_task_detail(f: &mut Frame, area: Rect, app: &mut App) {
         .margin(1)
         .split(area);
 
-    // Info block
     let task = app.detail_task();
     if let Some(ref task) = task {
         let state_style = state_color(&task.state);
@@ -147,7 +149,12 @@ fn draw_task_detail(f: &mut Frame, area: Rect, app: &mut App) {
                 Span::raw(&task.kind),
                 Span::raw("  "),
                 Span::styled("State: ", Style::default().fg(MUTED)),
-                Span::styled(&task.state, Style::default().fg(state_style).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    &task.state,
+                    Style::default()
+                        .fg(state_style)
+                        .add_modifier(Modifier::BOLD),
+                ),
             ]),
             Line::from(vec![
                 Span::styled("Created: ", Style::default().fg(MUTED)),
@@ -168,34 +175,52 @@ fn draw_task_detail(f: &mut Frame, area: Rect, app: &mut App) {
             "Task not found",
             Style::default().fg(MUTED),
         )));
-        f.render_widget(no_task.block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(BORDER)),
-        ), chunks[0]);
+        f.render_widget(
+            no_task.block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(BORDER)),
+            ),
+            chunks[0],
+        );
     }
 
-    // Events block
-    let events: Vec<Line> = app
-        .events
-        .iter()
-        .rev()
-        .take(100)
-        .map(|e| {
-            let _event_type = e.split(' ').next().unwrap_or(e);
-            let color = if e.contains("Completed") || e.contains("Passed") {
-                SUCCESS
-            } else if e.contains("Failed") || e.contains("Error") {
-                ERROR
-            } else if e.contains("Started") || e.contains("Spawned") {
-                ACCENT
-            } else {
-                TEXT
-            };
-            Line::from(Span::styled(e.clone(), Style::default().fg(color)))
-        })
-        .collect();
+    let mut event_lines: Vec<Line> = Vec::new();
+
+    if app.is_thinking() {
+        let spinner = app.thinking_animation.as_ref().map_or("⠋", |a| a.current());
+        event_lines.push(Line::from(Span::styled(
+            format!("{spinner} Agent thinking..."),
+            Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+        )));
+        event_lines.push(Line::from(Span::styled(
+            "━".repeat(40),
+            Style::default().fg(BORDER),
+        )));
+    }
+
+    event_lines.extend(app.events.iter().rev().take(100).map(|e| {
+        let color = if e.starts_with('✅') || e.starts_with('✔') {
+            SUCCESS
+        } else if e.starts_with('❌') || e.starts_with('✘') {
+            ERROR
+        } else if e.starts_with('⠋') || e.starts_with('⠙') || e.starts_with('⠹')
+            || e.starts_with('⠸') || e.starts_with('⠼') || e.starts_with('⠴')
+            || e.starts_with('⠦') || e.starts_with('⠧')
+        {
+            WARN
+        } else if e.starts_with('▶') || e.starts_with('📋') || e.starts_with('🤖') {
+            ACCENT
+        } else if e.starts_with('⚠') || e.starts_with('📝') {
+            WARN
+        } else if e.starts_with('🔨') {
+            ACCENT
+        } else {
+            TEXT
+        };
+        Line::from(Span::styled(e.clone(), Style::default().fg(color)))
+    }));
 
     let events_block = Block::default()
         .borders(Borders::ALL)
@@ -205,23 +230,168 @@ fn draw_task_detail(f: &mut Frame, area: Rect, app: &mut App) {
         .title_style(Style::default().fg(ACCENT));
 
     f.render_widget(
-        Paragraph::new(Text::from(events)).block(events_block),
+        Paragraph::new(Text::from(event_lines)).block(events_block),
         chunks[1],
     );
 }
 
-fn draw_submit(f: &mut Frame, area: Rect, _app: &mut App) {
-    let text = Text::from(Line::from(Span::styled(
-        "Submit form — coming soon.\nPress Esc to go back.",
-        Style::default().fg(MUTED),
-    )));
-    let block = Block::default()
+fn draw_submit(f: &mut Frame, area: Rect, app: &mut App) {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Length(5),
+            Constraint::Length(3),
+        ])
+        .margin(2)
+        .split(area);
+
+    let desc_focus = app.focus_field == FocusField::Description;
+    let desc_border = if desc_focus { ACCENT } else { BORDER };
+    let desc_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(desc_border))
+        .title(" Description ")
+        .title_style(Style::default().fg(if desc_focus { ACCENT } else { MUTED }));
+    let desc_text = if app.description.is_empty() && !desc_focus {
+        Span::styled(
+            "Describe what you want to accomplish...",
+            Style::default().fg(MUTED),
+        )
+    } else {
+        Span::raw(&app.description)
+    };
+    f.render_widget(
+        Paragraph::new(Text::from(Line::from(desc_text))).block(desc_block),
+        chunks[0],
+    );
+
+    let targets_focus = app.focus_field == FocusField::Targets;
+    let targets_border = if targets_focus { ACCENT } else { BORDER };
+    let targets_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(targets_border))
+        .title(" Targets (one per line) ")
+        .title_style(Style::default().fg(if targets_focus { ACCENT } else { MUTED }));
+    let targets_text = if app.targets.is_empty() && !targets_focus {
+        Span::styled("file1.rs\nfile2.rs\n...", Style::default().fg(MUTED))
+    } else {
+        Span::raw(&app.targets)
+    };
+    f.render_widget(
+        Paragraph::new(Text::from(Line::from(targets_text))).block(targets_block),
+        chunks[1],
+    );
+
+    let actions = Line::from(vec![
+        Span::styled(
+            "  [Enter] Submit  ",
+            Style::default().fg(if !app.description.is_empty() {
+                SUCCESS
+            } else {
+                MUTED
+            }),
+        ),
+        Span::styled("[Esc] Cancel", Style::default().fg(ERROR)),
+    ]);
+    let actions_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(BORDER))
-        .title(" Submit Task ")
-        .title_style(Style::default().fg(ACCENT));
-    f.render_widget(Paragraph::new(text).block(block).centered(), area);
+        .title(" Actions ")
+        .title_style(Style::default().fg(MUTED));
+    f.render_widget(
+        Paragraph::new(actions).block(actions_block).centered(),
+        chunks[2],
+    );
+}
+
+fn draw_chat(f: &mut Frame, area: Rect, app: &mut App) {
+    let chat = match app.chat_ui.as_mut() {
+        Some(c) => c,
+        None => return,
+    };
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1), Constraint::Length(3)])
+        .split(area);
+
+    let lines: Vec<Line> = chat
+        .entries
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| {
+            let (prefix, color) = match entry.kind {
+                ChatEntryKind::UserMessage => ("You", ACCENT),
+                ChatEntryKind::AssistantToken => ("AI", SUCCESS),
+                ChatEntryKind::ToolCall => ("Tool", WARN),
+                ChatEntryKind::ToolSuccess => ("  OK", SUCCESS),
+                ChatEntryKind::ToolError => ("  ERR", ERROR),
+                ChatEntryKind::System => ("", MUTED),
+            };
+            let style = if i == chat.scroll {
+                Style::default().bg(SELECTED)
+            } else {
+                Style::default()
+            };
+            if prefix.is_empty() {
+                Line::from(Span::styled(&entry.text, Style::default().fg(color))).style(style)
+            } else {
+                Line::from(vec![
+                    Span::styled(
+                        format!("[{prefix}] "),
+                        Style::default().fg(color).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(&entry.text, Style::default().fg(TEXT)),
+                ])
+                .style(style)
+            }
+        })
+        .collect();
+
+    let msg_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(BORDER))
+        .title(" Chat ")
+        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+
+    let msg_para = Paragraph::new(Text::from(lines))
+        .block(msg_block)
+        .scroll((chat.scroll as u16, 0))
+        .wrap(Wrap { trim: false });
+    f.render_widget(msg_para, chunks[0]);
+
+    let input_border = if chat.agent_busy { MUTED } else { ACCENT };
+    let input_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(input_border))
+        .title(" Input ")
+        .title_style(Style::default().fg(if chat.agent_busy { MUTED } else { ACCENT }));
+    let input_line = if chat.agent_busy && chat.input.is_empty() {
+        let text = "Thinking...";
+        let phase = app.thinking_wave_phase;
+        let chars: Vec<Span> = text.chars().enumerate().map(|(i, c)| {
+            let angle = phase + i as f64 * 0.5;
+            let shaped = angle + 0.35 * (2.0 * angle).sin();
+            let w = (shaped.sin() + 1.0) * 0.5;
+            let r = (90.0 + (245.0 - 90.0) * w) as u8;
+            let g = (95.0 + (248.0 - 95.0) * w) as u8;
+            let b = (105.0 + (250.0 - 105.0) * w) as u8;
+            Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+        }).collect();
+        Line::from(chars)
+    } else {
+        Line::from(Span::raw(&chat.input))
+    };
+    f.render_widget(
+        Paragraph::new(Text::from(input_line)).block(input_block),
+        chunks[1],
+    );
 }
 
 fn draw_status_bar(f: &mut Frame, area: Rect, app: &mut App) {
@@ -234,36 +404,36 @@ fn draw_status_bar(f: &mut Frame, area: Rect, app: &mut App) {
         .count();
 
     let mode_hint = match app.mode {
-        Mode::TaskList => "[j/k] nav  [Enter] detail  [r] refresh  [c] cancel  [q] quit",
+        Mode::TaskList => {
+            "[j/k] nav  [Enter] detail  [n] new  [c] cancel  [r] refresh  [i] chat  [q] quit"
+        }
         Mode::TaskDetail(_) => "[Esc] back  [c] cancel  [t] retry  [q] quit",
-        Mode::Submit => "[Esc] back",
+        Mode::Submit => "[Tab] switch  [Enter] submit  [Esc] back",
+        Mode::Chat => "[Enter] send  [Esc] back  [/] commands  [q] quit",
     };
 
     let status = Line::from(vec![
         Span::styled("●", Style::default().fg(connected_color)),
         Span::raw(" "),
         Span::styled(
-            if app.connected { "Connected" } else { "Disconnected" },
+            if app.connected {
+                "Connected"
+            } else {
+                "Disconnected"
+            },
             Style::default().fg(connected_color),
         ),
         Span::raw(" | "),
-        Span::styled(
-            format!("Tasks: {task_count}"),
-            Style::default().fg(TEXT),
-        ),
+        Span::styled(format!("Tasks: {task_count}"), Style::default().fg(TEXT)),
         Span::raw(" | "),
-        Span::styled(
-            format!("Running: {running}"),
-            Style::default().fg(ACCENT),
-        ),
+        Span::styled(format!("Running: {running}"), Style::default().fg(ACCENT)),
         Span::raw("  "),
         Span::styled(mode_hint, Style::default().fg(MUTED)),
         Span::raw("  "),
         Span::styled(&app.status_message, Style::default().fg(MUTED)),
     ]);
 
-    let block = Block::default()
-        .style(Style::default().bg(SURFACE).fg(TEXT));
+    let block = Block::default().style(Style::default().bg(SURFACE).fg(TEXT));
     f.render_widget(Paragraph::new(status).block(block), area);
 }
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.0.10] — 2026-05-16
+
+### Fixed
+- **`DaemonConfig` missing `llm_api_key` field** (`apps/kxaid/src/config.rs`): The `DaemonConfig` struct did not include `llm_api_key: Option<String>`, so writing `llm_api_key = "..."` in `kxai.toml` was silently ignored by serde (unknown field dropped). Added the field and merged it into the brain creation chain: `cli.llm_api_key.or(file_config.llm_api_key)`.
+- **3 dead-code config fields never merged** (`apps/kxaid/src/config.rs`): `port`, `workers`, `llm_temperature` were parsed from `kxai.toml` but never applied — CLI defaults always won. Changed to `file_config.{field}.unwrap_or(cli.{field})` so kxai.toml values take effect. Removed all `#[allow(dead_code)]` annotations.
+- **`llm_provider` merge logic fragile** (`apps/kxaid/src/main.rs`): Used `if cli.llm_provider == "mock" && file_config.llm_provider.is_some()` heuristic that couldn't distinguish clap's default from explicit `--llm-provider mock`. Changed `Cli.llm_provider` from `String` with `default_value = "mock"` to `Option<String>`, merge: `cli.llm_provider.or(file_config.llm_provider).unwrap_or("mock")`.
+- **All 4 provider paths silently accept empty API keys** (`apps/kxaid/src/main.rs`): `opencode`, `anthropic`, `gemini`, and the generic `OpenAiCompatibleBrain` path all used `resolve_api_key(...).unwrap_or_default()` — empty string → no `Authorization` header → 401 at runtime. Changed to `ok_or_else(|| anyhow!("...Provide --llm-api-key, set {PROVIDER}_API_KEY..."))?` — fails at daemon startup with a clear error message. Matches CLI behavior from `init.rs`.
+- **Empty string `Some("")` bypasses key resolution** (`apps/kxaid/src/main.rs`, `apps/cli/src/commands/init.rs`): `KXAI_LLM_API_KEY=""` env or `llm_api_key = ""` in kxai.toml produced `Some("")`. `resolve_api_key` checked `cli_key.or_else(...)` where `cli_key` was `Some`, so the `.filter(|k| !k.is_empty())` inside the closure never ran. Added `.filter(|k| !k.is_empty())` on `cli_key` before `.or_else()` in all 3 resolve functions (daemon `resolve_api_key`, CLI `resolve_api_key`, CLI `resolve_opencode_key`).
+- **`DaemonConfig::load` signature**: Changed `&PathBuf` to `&Path` (idiomatic, accepts both `&PathBuf` and `&Path`).
+
+### Added
+- **Auto-generated config template** (`apps/kxaid/src/main.rs`): `generate_config_template()` writes a commented-out `.kxai/kxai.toml` on daemon first start — all fields documented, never overwrites existing file. Users discover available options without reading source.
+- **`opencode-zen` provider preset**: Base URL `https://opencode.ai/zen/v1`, model `big-pickle`. Added to daemon and CLI `PROVIDER_PRESETS`, config template, and `--llm-provider` help text. Uses standard `OpenAiCompatibleBrain` — any `OPENCODE_ZEN_API_KEY` env var or `llm_api_key` in kxai.toml works.
+
+### Changed
+- **`PROVIDER_PRESETS` destructuring** (`apps/kxaid/src/main.rs`): Changed from tuple destructuring `(preset_base_url, preset_model)` to full `preset` reference — preserves `needs_key` field for conditional startup validation. All values use `preset.map(|p| p.field).unwrap_or(default)`.
+- **`lm-studio` preset `_needs_key` renamed to `needs_key`**: Matches CLI's `ProviderDefaults` naming convention. Field now actively read at startup.
+- **Config + daemon data consolidated under `.kxai/`**: All kxaid state now lives in a single `.kxai/` directory at project root. Config file moved from `kxai.toml` → `.kxai/kxai.toml`. Blob store moved from `.kxai-store/` → `.kxai/store/`. Port file already at `.kxai/daemon.json` (unchanged). All 6 source locations updated across discovery, daemon config, CLI init, CLI config, fs_repo, and docs.
+
 ## [0.0.9] — 2026-05-16
 
 ### Removed
@@ -52,6 +71,13 @@
   - `agent.rs`: `list` calls daemon `list_agents()`. `kill <id>` calls `kill_agent()`. `inspect` remains a stub (no RPC exists).
   - `config.rs`: `show` reads `kxai.toml` via `discovery::find_project_root()` and displays parsed table. `validate` checks TOML parse validity.
 - **`AgentId::FromStr` impl** (`crates/shared/src/id.rs`): same `"agent-"` prefix stripping pattern as `TaskId` — enables `agent_id.parse()` in CLI and client code.
+- **Real LLM provider support for daemon** (`apps/kxaid/src/main.rs`):
+  - Added `ProviderDefaults` + `PROVIDER_PRESETS` (12 providers) with per-provider default base URLs and models
+  - Added `resolve_api_key()` helper — fallback chain: `--llm-api-key` → `{PROVIDER}_API_KEY` env → `KXAI_LLM_API_KEY` env
+  - Added native `AnthropicBrain` and `GeminiBrain` branches for correct wire protocol handling
+  - Daemon catch-all now looks up provider presets for base_url/model instead of hardcoded OpenAI defaults
+  - `kxaid --llm-provider anthropic` now works natively (previously fell through to wrong brain type)
+  - All 12 providers supported: openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, openrouter, z-ai, 302-ai, opencode, opencode-proxy
 - **Config-driven sandbox blob size limit** (`crates/infrastructure/src/sandbox/`):
   - `SandboxConfig` struct in new `sandbox_config.rs` — parsed from `[sandbox]` section in `kxai.toml` (`max_blob_size` field, `Option<u64>`)
   - `FsContentStore::new()` accepts `max_blob_size: Option<u64>`, checks in `store_blob()` before writing — returns `RepoError::BlobTooLarge` when exceeded

@@ -5,13 +5,26 @@ use kxai_shared::event::FileChange;
 use kxai_shared::id::AgentId;
 use kxai_shared::id::TaskId;
 use kxai_shared::message::Message;
-use kxai_shared::task::Task;
+use kxai_shared::task::{Task, ToolPermissions};
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use tokio::sync::mpsc;
 
 use crate::event::EventBus;
 use crate::message::Mailbox;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentProfile {
+    pub name: String,
+    pub provider: String,
+    pub model: String,
+    #[serde(skip_serializing, default = "String::new")]
+    pub api_key: String,
+    pub base_url: Option<String>,
+    pub temperature: f64,
+    pub prompt: String,
+    pub tool_permissions: ToolPermissions,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AgentRole {
@@ -41,20 +54,20 @@ impl AgentState {
     }
 
     pub fn can_transition_to(&self, next: AgentState) -> bool {
-        match (self, next) {
-            (AgentState::Spawned, AgentState::Assembling) => true,
-            (AgentState::Assembling, AgentState::Executing) => true,
-            (AgentState::Executing, AgentState::Validating) => true,
-            (AgentState::Executing, AgentState::Suspended) => true,
-            (AgentState::Suspended, AgentState::Executing) => true,
-            (AgentState::Validating, AgentState::Passing) => true,
-            (AgentState::Validating, AgentState::Failing) => true,
-            (AgentState::Failing, AgentState::Retrying) => true,
-            (AgentState::Failing, AgentState::Destroyed) => true,
-            (AgentState::Retrying, AgentState::Executing) => true,
-            (AgentState::Passing, AgentState::Destroyed) => true,
-            _ => false,
-        }
+        matches!(
+            (self, next),
+            (AgentState::Spawned, AgentState::Assembling)
+                | (AgentState::Assembling, AgentState::Executing)
+                | (AgentState::Executing, AgentState::Validating)
+                | (AgentState::Executing, AgentState::Suspended)
+                | (AgentState::Suspended, AgentState::Executing)
+                | (AgentState::Validating, AgentState::Passing)
+                | (AgentState::Validating, AgentState::Failing)
+                | (AgentState::Failing, AgentState::Retrying)
+                | (AgentState::Failing, AgentState::Destroyed)
+                | (AgentState::Retrying, AgentState::Executing)
+                | (AgentState::Passing, AgentState::Destroyed)
+        )
     }
 }
 

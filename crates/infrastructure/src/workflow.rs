@@ -78,8 +78,7 @@ impl WorkflowDriver for MockWorkflowDriver {
             reasoning,
         };
         let repo = self.repo_for_agent(agent_id);
-        repo
-            .propose_change(proposal)
+        repo.propose_change(proposal)
             .await
             .map_err(SystemError::Repository)?;
 
@@ -101,7 +100,7 @@ mod tests {
     use kxai_shared::event::{ChangeType, FileChange};
     use kxai_shared::id::{AgentId, SnapshotId, TaskId};
     use kxai_shared::task::{
-        ContextKind, ContextRef, Scope, Task, TaskBudget, TaskKind, TaskState,
+        ContextKind, ContextRef, Scope, Task, TaskBudget, TaskKind, TaskState, ToolPermissions,
     };
 
     use crate::repository::MockRepository;
@@ -126,6 +125,9 @@ mod tests {
             budget: TaskBudget::default(),
             created_at: Utc::now(),
             deadline: None,
+            agent_profile: None,
+            tool_permissions: ToolPermissions::default(),
+            retry_feedback: Vec::new(),
         }
     }
 

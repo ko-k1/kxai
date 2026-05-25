@@ -19,10 +19,7 @@ use tracing::info;
 
 use crate::handler::DaemonState;
 
-pub async fn start_http_server(
-    state: Arc<DaemonState>,
-    http_port: u16,
-) -> anyhow::Result<()> {
+pub async fn start_http_server(state: Arc<DaemonState>, http_port: u16) -> anyhow::Result<()> {
     let app = Router::new()
         .route("/", get(root_handler))
         .route("/api/tasks", get(list_tasks).post(submit_task))
@@ -45,9 +42,7 @@ async fn root_handler() -> Html<&'static str> {
     Html(include_str!("../web/index.html"))
 }
 
-async fn list_tasks(
-    State(state): State<Arc<DaemonState>>,
-) -> Json<Vec<TaskSummary>> {
+async fn list_tasks(State(state): State<Arc<DaemonState>>) -> Json<Vec<TaskSummary>> {
     let tasks = state.tasks.read().await;
     let summaries: Vec<TaskSummary> = tasks
         .values()
@@ -74,11 +69,18 @@ async fn submit_task(
     let kind_str = payload["kind"].as_str().unwrap_or("implement");
     let targets: Vec<String> = payload["targets"]
         .as_array()
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
 
     if targets.is_empty() {
-        return Err((axum::http::StatusCode::BAD_REQUEST, "at least one target required".into()));
+        return Err((
+            axum::http::StatusCode::BAD_REQUEST,
+            "at least one target required".into(),
+        ));
     }
 
     let kind = match kind_str.to_lowercase().as_str() {
@@ -108,13 +110,19 @@ async fn submit_task(
         budget: kxai_shared::task::TaskBudget::default(),
         created_at: chrono::Utc::now(),
         deadline: None,
+        agent_profile: None,
+        tool_permissions: kxai_shared::task::ToolPermissions::default(),
+        retry_feedback: Vec::new(),
     };
 
     let task_id = task.id;
     info!("HTTP: submitting task: {task_id}");
 
     if let Err(e) = state.cmd_tx.send(RuntimeCommand::SubmitTask(task)).await {
-        return Err((axum::http::StatusCode::INTERNAL_SERVER_ERROR, format!("failed to submit task: {e}")));
+        return Err((
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to submit task: {e}"),
+        ));
     }
 
     Ok(Json(serde_json::json!({ "task_id": task_id.to_string() })))
@@ -124,26 +132,37 @@ async fn cancel_task(
     State(state): State<Arc<DaemonState>>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let task_id = id
-        .parse::<kxai_shared::id::TaskId>()
-        .map_err(|e| (axum::http::StatusCode::BAD_REQUEST, format!("invalid task id: {e}")))?;
+    let task_id = id.parse::<kxai_shared::id::TaskId>().map_err(|e| {
+        (
+            axum::http::StatusCode::BAD_REQUEST,
+            format!("invalid task id: {e}"),
+        )
+    })?;
 
     info!("HTTP: cancelling task: {task_id}");
 
     if let Err(e) = state.cmd_tx.send(RuntimeCommand::CancelTask(task_id)).await {
-        return Err((axum::http::StatusCode::INTERNAL_SERVER_ERROR, format!("failed to cancel: {e}")));
+        return Err((
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to cancel: {e}"),
+        ));
     }
 
-    Ok(Json(serde_json::json!({ "cancelled": task_id.to_string() })))
+    Ok(Json(
+        serde_json::json!({ "cancelled": task_id.to_string() }),
+    ))
 }
 
 async fn retry_task(
     State(state): State<Arc<DaemonState>>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let task_id = id
-        .parse::<kxai_shared::id::TaskId>()
-        .map_err(|e| (axum::http::StatusCode::BAD_REQUEST, format!("invalid task id: {e}")))?;
+    let task_id = id.parse::<kxai_shared::id::TaskId>().map_err(|e| {
+        (
+            axum::http::StatusCode::BAD_REQUEST,
+            format!("invalid task id: {e}"),
+        )
+    })?;
 
     // Look up the original task
     let orig = {
@@ -152,7 +171,10 @@ async fn retry_task(
     };
 
     let orig = orig.ok_or_else(|| {
-        (axum::http::StatusCode::NOT_FOUND, format!("task {task_id} not found"))
+        (
+            axum::http::StatusCode::NOT_FOUND,
+            format!("task {task_id} not found"),
+        )
     })?;
 
     // Create a new task with same description/kind/targets but fresh ID
@@ -168,13 +190,23 @@ async fn retry_task(
         budget: orig.budget,
         created_at: chrono::Utc::now(),
         deadline: None,
+        agent_profile: orig.agent_profile.clone(),
+        tool_permissions: orig.tool_permissions,
+        retry_feedback: Vec::new(),
     };
     let new_id = new_task.id;
 
     info!("HTTP: retrying task {task_id} as new task {new_id}");
 
-    if let Err(e) = state.cmd_tx.send(RuntimeCommand::SubmitTask(new_task)).await {
-        return Err((axum::http::StatusCode::INTERNAL_SERVER_ERROR, format!("failed to retry: {e}")));
+    if let Err(e) = state
+        .cmd_tx
+        .send(RuntimeCommand::SubmitTask(new_task))
+        .await
+    {
+        return Err((
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+            format!("failed to retry: {e}"),
+        ));
     }
 
     Ok(Json(serde_json::json!({
@@ -183,9 +215,7 @@ async fn retry_task(
     })))
 }
 
-async fn status_handler(
-    State(state): State<Arc<DaemonState>>,
-) -> Json<serde_json::Value> {
+async fn status_handler(State(state): State<Arc<DaemonState>>) -> Json<serde_json::Value> {
     let running = state.scheduler.read().await.running_count();
     let queued = state.scheduler.read().await.queued_count();
     let total_events = state.event_bus.event_count().await;
@@ -218,26 +248,23 @@ async fn event_stream_handler(
 fn event_stream(
     rx: broadcast::Receiver<Event>,
 ) -> impl Stream<Item = Result<SseEvent, Infallible>> {
-    stream::unfold(
-        (rx, 0u64),
-        |(mut rx, seq)| async move {
-            match rx.recv().await {
-                Ok(event) => {
-                    let data = serde_json::to_string(&event).unwrap_or_default();
-                    let sse = SseEvent::default()
-                        .id(seq.to_string())
-                        .event("event")
-                        .data(data);
-                    Some((Ok(sse), (rx, seq + 1)))
-                }
-                Err(broadcast::error::RecvError::Lagged(n)) => {
-                    let sse = SseEvent::default()
-                        .event("lag")
-                        .data(format!("dropped {} events", n));
-                    Some((Ok(sse), (rx, seq + 1)))
-                }
-                Err(broadcast::error::RecvError::Closed) => None,
+    stream::unfold((rx, 0u64), |(mut rx, seq)| async move {
+        match rx.recv().await {
+            Ok(event) => {
+                let data = serde_json::to_string(&event).unwrap_or_default();
+                let sse = SseEvent::default()
+                    .id(seq.to_string())
+                    .event("event")
+                    .data(data);
+                Some((Ok(sse), (rx, seq + 1)))
             }
-        },
-    )
+            Err(broadcast::error::RecvError::Lagged(n)) => {
+                let sse = SseEvent::default()
+                    .event("lag")
+                    .data(format!("dropped {} events", n));
+                Some((Ok(sse), (rx, seq + 1)))
+            }
+            Err(broadcast::error::RecvError::Closed) => None,
+        }
+    })
 }

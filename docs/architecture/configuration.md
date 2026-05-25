@@ -1,8 +1,8 @@
 ---
 title: Configuration
-tags: [config, environment, cli, setup, deployment]
-related: [../architecture/architecture.md, ../architecture/project-structure.md, ../core/security-model.md]
-glossary: [Configuration, CLI, Environment Variable, Config Validation]
+tags: [config, environment, cli, setup]
+related: [../architecture/architecture.md, ../architecture/project-structure.md]
+glossary: [Configuration, CLI, Environment Variable]
 priority: required
 reading_order: 7
 ---
@@ -11,239 +11,164 @@ reading_order: 7
 
 ## Design Principle
 
-Configuration follows a **layered override** pattern: defaults → config file → environment variables → CLI flags. Each layer overrides the previous one. All configuration is validated at startup.
+Configuration follows a **layered override** pattern: defaults → config file → CLI flags. Each layer overrides the previous one. All fields are optional.
 
 ```
 CLI flags (highest priority)
     ↑
-Environment variables
-    ↑
-Config file (kxai.toml)
+Config file (.kxai/kxai.toml)
     ↑
 Built-in defaults
 ```
 
-## Config File (kxai.toml)
+No environment variables are read for config values directly. The daemon reads `KXAI_LLM_API_KEY` as an alternative API key source, but all other configuration comes from defaults + file + CLI.
 
-The primary configuration surface. Located at project root or specified via `--config`.
+## Config File (.kxai/kxai.toml)
+
+Located at project root in `.kxai/`. A commented-out template is auto-generated on first daemon start. The file is optional — all settings have defaults.
 
 ```toml
-[system]
-name = "kxai-cluster"
-data_dir = "./data"              # SQLite databases, logs, cache
-log_level = "info"               # trace, debug, info, warn, error
-max_concurrent_workers = 5       # Global worker limit
-token_budget_per_minute = 50000  # Global token rate limit
+# LLM provider: mock, openai, anthropic, gemini, deepseek, groq,
+#   lm-studio, ollama, openrouter, z-ai, 302-ai, opencode, opencode-proxy, opencode-zen
+# llm_provider = "mock"
 
-[scheduler]
-default_priority = 100
-max_queue_depth = 1000
-deadlock_check_interval_ms = 1000
-stale_task_timeout_s = 300
+# API key — can also be set via {PROVIDER}_API_KEY or KXAI_LLM_API_KEY env var.
+# llm_api_key = "sk-..."
 
-[agent]
-default_model_tier = "balanced"  # fast, balanced, powerful
-max_retries = 3
-max_suspension_duration_s = 300
-heartbeat_interval_ms = 5000
-agent_timeout_s = 120
+# Model name override (provider-dependent default)
+# llm_model = "claude-sonnet-4-20250514"
 
-[llm]
-provider = "openai"              # mock, openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, openrouter, z-ai, 302-ai, opencode, opencode-proxy
-api_key = "${OPENAI_API_KEY}"    # env var reference
-default_model = "gpt-4o"
-fallback_model = "gpt-4o-mini"
+# Base URL override (provider-dependent default)
+# llm_base_url = "https://api.anthropic.com"
 
-[llm.models.fast]
-provider = "openai"
-model = "gpt-4o-mini"
-max_tokens = 2000
-timeout_s = 30
-cost_per_1k_input = 0.00015
-cost_per_1k_output = 0.0006
+# Temperature (0.0–1.0, default 0.7)
+# llm_temperature = 0.7
 
-[llm.models.balanced]
-provider = "openai"
-model = "gpt-4o"
-max_tokens = 4000
-timeout_s = 60
-cost_per_1k_input = 0.0025
-cost_per_1k_output = 0.01
+# TCP port (default 42137)
+# port = 42137
 
-[llm.models.powerful]
-provider = "anthropic"
-model = "claude-opus-4"
-max_tokens = 8000
-timeout_s = 120
-cost_per_1k_input = 0.015
-cost_per_1k_output = 0.075
+# Worker threads (default 5)
+# workers = 5
 
-[storage]
-backend = "sqlite"               # sqlite, postgres
+# HTTP dashboard port (default 42138)
+# http_port = 42138
 
-[storage.sqlite]
-path = "./data/kxai.db"
-journal_mode = "wal"             # WAL mode for concurrent access
+# Repository path (default: in-memory mock)
+# repo_path = "."
 
-[storage.postgres]
-url = "${DATABASE_URL}"
-max_connections = 20
-pool_timeout_s = 30
-
-[queue]
-backend = "memory"               # memory, nats, redis
-
-[queue.nats]
-url = "nats://localhost:4222"
-consumer_group = "kxai-workers"
-
-[queue.redis]
-url = "redis://localhost:6379"
-stream_key = "kxai:tasks"
-
-[semantic]
-enabled = true
-index_path = "./data/index"
-languages = ["rust", "typescript", "python"]
-rebuild_on_start = false
-
-[sandbox]
-max_blob_size = 10_485_760       # Max blob size in bytes (optional, no limit when absent)
-
-[security]
-deny_by_default = true
-require_human_approval = [       # Task kinds needing human sign-off
-    "architecture_change",
-    "api_breaking_change",
-    "security_sensitive",
-    "dependency_major_update",
-]
-max_file_deletions_per_task = 10
-allowed_commands = [
-    "cargo *",
-    "npm *",
-    "pytest *",
-]
-
-[observability]
-tracing_enabled = true
-metrics_export_interval_s = 60
-log_events = true
-log_reasoning = true
-trace_retention_days = 30
-
-[interaction]
-cli_prompt_format = "detailed"   # detailed, compact, json
-enable_discord_bot = false
-discord_token = "${DISCORD_TOKEN}"
-enable_api_server = true
-api_bind_address = "127.0.0.1:8080"
+# Sandbox limits
+# [sandbox]
+# max_blob_size = 1_048_576
 ```
 
-## Environment Variables
+All fields are `Option<T>` in the `DaemonConfig` struct — any subset of settings can be present.
 
-| Variable | Overrides | Example |
-|----------|-----------|---------|
-| `KXAI_CONFIG` | Config file path | `KXAI_CONFIG=/etc/kxai/config.toml` |
-| `KXAI_DATA_DIR` | `system.data_dir` | `KXAI_DATA_DIR=./production-data` |
-| `KXAI_LOG_LEVEL` | `system.log_level` | `KXAI_LOG_LEVEL=debug` |
-| `KXAI_MAX_WORKERS` | `system.max_concurrent_workers` | `KXAI_MAX_WORKERS=10` |
-| `KXAI_LLM_PROVIDER` | `llm.provider` | `KXAI_LLM_PROVIDER=anthropic` |
-| `KXAI_DEFAULT_MODEL` | `llm.default_model` | `KXAI_DEFAULT_MODEL=claude-sonnet-4` |
-| `KXAI_TOKEN_BUDGET` | `system.token_budget_per_minute` | `KXAI_TOKEN_BUDGET=100000` |
-| `KXAI_SANDBOX_MODE` | `sandbox.mode` | `KXAI_SANDBOX_MODE=container` |
-| `OPENAI_API_KEY` | Used by OpenAI adapter | |
-| `ANTHROPIC_API_KEY` | Used by Anthropic adapter | |
-| `GEMINI_API_KEY` | Used by Gemini adapter | |
-| `DEEPSEEK_API_KEY` | Used by DeepSeek adapter | |
-| `GROQ_API_KEY` | Used by Groq adapter | |
-| `OPENROUTER_API_KEY` | Used by OpenRouter adapter | |
-| `ZAI_API_KEY` | Used by z.ai adapter | |
-| `THREE02_AI_API_KEY` | Used by 302.ai adapter | |
-| `OPENCODE_API_KEY` | Used by Opencode adapter | |
-| `OPENCODE_PROXY_API_KEY` | Used by Opencode-proxy adapter | |
-| `KXAI_LLM_API_KEY` | Fallback for any provider when provider-specific key is unset | |
-| `DATABASE_URL` | `storage.postgres.url` | |
-| `DISCORD_TOKEN` | `interaction.discord_token` | |
-
-### Build-time Environment Variables
-
-| Variable | Purpose | Example |
-|----------|---------|----------|
-| `KXAI_LIB_SEARCH_PATH` | Native library search path used by the workspace build script for linker search | `/opt/kxai/lib` |
-
-`KXAI_LIB_SEARCH_PATH` must point to a valid directory containing native libraries required by the linker. The workspace build script checks this value at build time and fails fast if it is missing or empty.
-
-## CLI Flags
-
-```
-kxai [OPTIONS] [COMMAND]
-
-Commands:
-  start         Start the coordinator daemon
-  task          Create, list, or manage tasks
-  agent         Inspect or manage agents
-  status        Show system status
-  config        View or validate configuration
-  metrics       Show system metrics
-
-Global Options:
-  -c, --config <FILE>          Config file path
-      --data-dir <DIR>         Data directory
-  -v, --verbose...             Increase log verbosity
-  -q, --quiet...               Decrease log verbosity
-      --log-format <FORMAT>    Output format (text, json)
-
-Start Command Options:
-      --port <PORT>                API server port [default: 8080]
-      --workers <N>                Max concurrent workers
-      --sandbox <MODE>             Sandbox mode
-      --llm-provider <PROVIDER>    LLM provider [default: mock] (mock, openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, openrouter, z-ai, 302-ai, opencode, opencode-proxy)
-      --llm-api-key <KEY>          LLM API key (overrides {PROVIDER}_API_KEY / KXAI_LLM_API_KEY env)
-      --llm-model <MODEL>          Model name [default: mock-model]
-      --llm-base-url <URL>         Base URL for OpenAI-compatible providers
-      --llm-temperature <TEMP>     Temperature for generation [default: 0.7]
-
-Task Command Options:
-  create --kind <KIND> --scope <SCOPE> --description <DESC>
-  list [--status <STATUS>] [--limit <N>]
-  status <TASK_ID>
-  cancel <TASK_ID>
-  retry <TASK_ID>
-```
-
-## Validation
-
-At startup, the system validates all configuration:
+## Configuration Struct
 
 ```rust
-#[derive(Deserialize)]
-struct Config {
-    system: SystemConfig,
-    scheduler: SchedulerConfig,
-    agent: AgentConfig,
-    llm: LLMConfig,
-    storage: StorageConfig,
-    queue: QueueConfig,
-    semantic: SemanticConfig,
-    sandbox: SandboxConfig,
-    security: SecurityConfig,
-    observability: ObservabilityConfig,
-    interaction: InteractionConfig,
+#[derive(Debug, Clone, Deserialize, Default)]
+pub struct DaemonConfig {
+    pub port: Option<u16>,
+    pub workers: Option<usize>,
+    pub llm_provider: Option<String>,
+    pub llm_api_key: Option<String>,
+    pub llm_model: Option<String>,
+    pub llm_base_url: Option<String>,
+    pub llm_temperature: Option<f64>,
+    pub repo_path: Option<PathBuf>,
+    pub http_port: Option<u16>,
+    pub sandbox: Option<SandboxConfig>,
 }
 ```
 
-Validation rules:
-- All file paths must be writable (data_dir, index_path)
-- LLM provider must have corresponding API key
-- If storage=postgres, DATABASE_URL must be set
-- Queue backend must be valid (memory, nats, redis)
-- Sandbox max_blob_size must be a positive integer if set
-- Token budgets must be positive integers
-- Worker limits must be between 1 and 1000
-- Model configs must have unique provider+model combinations
+Config loading is lazy — `DaemonConfig::load(project_root)` reads `.kxai/kxai.toml` if it exists and parses it with `toml::from_str`. Parse errors produce a warning and fall back to defaults.
 
-Validation errors are reported as a batch (not fail-fast) so all config issues are visible at once.
+## CLI Flags
+
+### Daemon (`kxaid`)
+
+```
+Usage: kxaid [OPTIONS]
+
+Options:
+      --port <PORT>                  TCP port [default: 42137]
+      --workers <WORKERS>            Worker threads [default: 5]
+      --repo-path <REPO_PATH>        Repository path (default: in-memory mock)
+      --llm-provider <LLM_PROVIDER>  LLM provider: mock, openai, anthropic,
+                                     gemini, deepseek, groq, lm-studio, ollama,
+                                     openrouter, z-ai, 302-ai, opencode,
+                                     opencode-proxy, opencode-zen
+      --llm-api-key <LLM_API_KEY>    LLM API key (env: KXAI_LLM_API_KEY)
+      --llm-model <LLM_MODEL>        Model name override
+      --llm-base-url <LLM_BASE_URL>  Base URL override
+      --llm-temperature <LLM_TEMPERATURE>  Temperature [default: 0.7]
+      --http-port <HTTP_PORT>        HTTP dashboard port [default: 42138]
+  -h, --help                         Print help
+  -V, --version                      Print version
+```
+
+### CLI (`kxai`)
+
+```
+Usage: kxai <COMMAND>
+
+Commands:
+  task    Manage tasks (create, list, status, cancel, retry)
+  agent   Manage agents (list, inspect, kill)
+  chat    Interactive chat with conversational agent
+  start   Run runtime in daemon mode
+  status  Show system status
+  trace   Show trace for a task
+  log     Show log for a task
+  metrics Show metrics
+  config  Manage configuration (show, validate)
+  help    Print this message or the help of the given subcommand
+```
+
+### TUI (`kxai-tui`)
+
+No CLI flags. Connects to a running daemon via auto-discovered port.
+
+### Task Create Options (`kxai task create`)
+
+```
+Usage: kxai task create <DESCRIPTION> [OPTIONS]
+
+Options:
+  -t, --targets <TARGETS>      Repository-relative target file paths
+      --kind <KIND>            Task kind: implement, fix, refactor, review, test
+                                 [default: implement]
+      --workers <WORKERS>      Worker thread count
+      --retry-limit <RETRY_LIMIT>  [default: 3]
+      --timeout <TIMEOUT>      Timeout in seconds
+      --llm-provider <PROVIDER>
+      --llm-api-key <KEY>      env: KXAI_LLM_API_KEY
+      --llm-model <MODEL>
+      --llm-base-url <URL>
+      --llm-temperature <TEMP>
+      --repo-path <PATH>
+      --connect                Connect to running daemon (instead of self-contained)
+  -h, --help                   Print help
+```
+
+## API Key Resolution
+
+API keys are resolved in this priority order:
+
+1. `--llm-api-key` CLI flag
+2. `llm_api_key` config file setting
+3. `{PROVIDER}_API_KEY` environment variable (e.g., `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`)
+4. `KXAI_LLM_API_KEY` environment variable (fallback)
+5. Provider-specific default (may be empty)
+
+## Sandbox Limits
+
+When a `repo_path` is configured, the daemon creates a `FilesystemRepository` with an optional `SandboxConfig`:
+
+```toml
+[sandbox]
+max_blob_size = 1_048_576  # Max blob size in bytes (optional, no limit when absent)
+```
 
 ---
 
@@ -253,5 +178,4 @@ Validation errors are reported as a batch (not fail-fast) so all config issues a
 |----------|-------------|
 | [Architecture](../architecture/architecture.md) | The system being configured |
 | [Project Structure](../architecture/project-structure.md) | How config files relate to crate layout |
-| [Security Model](../core/security-model.md) | Security configuration (capabilities, sandbox) |
 | [Glossary](glossary.md) | Configuration-related terminology |

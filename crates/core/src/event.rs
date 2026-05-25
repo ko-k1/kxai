@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use chrono::Utc;
 use kxai_shared::error::SystemError;
@@ -9,11 +10,12 @@ use tracing::warn;
 
 const CHANNEL_CAPACITY: usize = 256;
 
+#[derive(Clone)]
 pub struct EventBus {
     tx: broadcast::Sender<Event>,
     record_tx: broadcast::Sender<EventRecord>,
-    log: tokio::sync::Mutex<Vec<EventRecord>>,
-    subscriptions: tokio::sync::RwLock<HashMap<AgentId, Vec<EventPattern>>>,
+    log: Arc<tokio::sync::Mutex<Vec<EventRecord>>>,
+    subscriptions: Arc<tokio::sync::RwLock<HashMap<AgentId, Vec<EventPattern>>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -38,8 +40,8 @@ impl EventBus {
         Self {
             tx,
             record_tx,
-            log: tokio::sync::Mutex::new(Vec::new()),
-            subscriptions: tokio::sync::RwLock::new(HashMap::new()),
+            log: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+            subscriptions: Arc::new(tokio::sync::RwLock::new(HashMap::new())),
         }
     }
 
@@ -113,7 +115,8 @@ impl EventBus {
                     | Event::TaskFailed(id, _)
                     | Event::TaskBlocked(id, _) => *id,
                     Event::AIThinkStarted { task_id, .. }
-                    | Event::AIThinkCompleted { task_id, .. } => *task_id,
+                    | Event::AIThinkCompleted { task_id, .. }
+                    | Event::AIThinkToken { task_id, .. } => *task_id,
                     _ => return false,
                 };
                 event_task == task_id
@@ -157,8 +160,9 @@ impl EventBus {
                 Event::TaskCompleted(id, _) => id == expected_id,
                 Event::TaskFailed(id, _) => id == expected_id,
                 Event::TaskBlocked(id, _) => id == expected_id,
+                Event::AIThinkToken { task_id, .. } => task_id == expected_id,
                 _ => false,
-            }
+            },
             EventPattern::AgentRelated(id) => match event {
                 Event::AgentSpawned(a) | Event::AgentReady(a) | Event::AgentCompleted(a) => {
                     *a == *id

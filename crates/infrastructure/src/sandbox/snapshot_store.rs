@@ -7,6 +7,7 @@ use chrono::{DateTime, Utc};
 use kxai_shared::error::RepoError;
 use kxai_shared::id::{CommitId, SnapshotId};
 use serde::{Deserialize, Serialize};
+use tokio::io::AsyncWriteExt;
 
 use super::content_store::ContentStore;
 use super::tree_store::{TreeId, TreeStore};
@@ -47,6 +48,7 @@ pub struct FsSnapshotStore {
     content_store: Arc<dyn ContentStore>,
     tree_store: Arc<dyn TreeStore>,
     base_path: PathBuf,
+    commits_path: PathBuf,
     snapshots: Mutex<HashMap<SnapshotId, SnapshotRecord>>,
     commits: Mutex<Vec<CommitEntry>>,
 }
@@ -59,12 +61,34 @@ impl FsSnapshotStore {
     ) -> std::io::Result<Self> {
         let snapshots_dir = data_dir.join("snapshots");
         std::fs::create_dir_all(&snapshots_dir)?;
+        let commits_path = data_dir.join("commits.jsonl");
+        let commits = if commits_path.exists() {
+            let content = std::fs::read_to_string(&commits_path).unwrap_or_default();
+            content
+                .lines()
+                .filter_map(|line| {
+                    if line.trim().is_empty() {
+                        return None;
+                    }
+                    match serde_json::from_str::<CommitEntry>(line) {
+                        Ok(entry) => Some(entry),
+                        Err(e) => {
+                            eprintln!("warning: skipping corrupt commit entry: {e}");
+                            None
+                        }
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         Ok(Self {
             content_store,
             tree_store,
             base_path: snapshots_dir,
+            commits_path,
             snapshots: Mutex::new(HashMap::new()),
-            commits: Mutex::new(Vec::new()),
+            commits: Mutex::new(commits),
         })
     }
 
@@ -95,7 +119,9 @@ impl FsSnapshotStore {
     }
 
     fn walk_dir(base: &Path, dir: &Path, files: &mut Vec<(PathBuf, PathBuf)>) {
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
@@ -129,13 +155,13 @@ impl SnapshotStore for FsSnapshotStore {
         let tree_id = self.tree_store.store_tree(&entries).await?;
         let snapshot_id = SnapshotId::new();
 
-        self.snapshots
-            .lock()
-            .unwrap()
-            .insert(snapshot_id, SnapshotRecord {
+        self.snapshots.lock().unwrap().insert(
+            snapshot_id,
+            SnapshotRecord {
                 tree_id: tree_id.clone(),
                 base_path: base_path.to_path_buf(),
-            });
+            },
+        );
 
         Ok((snapshot_id, tree_id))
     }
@@ -165,9 +191,7 @@ impl SnapshotStore for FsSnapshotStore {
         for (abs_path, _) in &pending {
             let tmp_path = abs_path.with_extension("kxai-tmp");
             tokio::fs::rename(&tmp_path, abs_path).await.map_err(|e| {
-                RepoError::FileNotFound(PathBuf::from(format!(
-                    "atomic rename failed: {e}"
-                )))
+                RepoError::FileNotFound(PathBuf::from(format!("atomic rename failed: {e}")))
             })?;
         }
 
@@ -188,6 +212,25 @@ impl SnapshotStore for FsSnapshotStore {
             label,
         };
         let commit_id = entry.commit_id;
+
+        let line =
+            serde_json::to_string(&entry).map_err(|e| RepoError::LockPoisoned(e.to_string()))?;
+        let mut file = tokio::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.commits_path)
+            .await
+            .map_err(|e| RepoError::FileNotFound(PathBuf::from(e.to_string())))?;
+        file.write_all(line.as_bytes())
+            .await
+            .map_err(|e| RepoError::FileNotFound(PathBuf::from(e.to_string())))?;
+        file.write_all(b"\n")
+            .await
+            .map_err(|e| RepoError::FileNotFound(PathBuf::from(e.to_string())))?;
+        file.flush()
+            .await
+            .map_err(|e| RepoError::FileNotFound(PathBuf::from(e.to_string())))?;
+
         self.commits.lock().unwrap().push(entry);
         Ok(commit_id)
     }
@@ -222,10 +265,11 @@ mod tests {
         let data_dir = dir.path().join("data");
         std::fs::create_dir_all(&data_dir).unwrap();
 
-        let cs: Arc<dyn ContentStore> = Arc::new(crate::sandbox::content_store::FsContentStore::new(data_dir.join("cs"), None).unwrap());
-        let ts: Arc<dyn TreeStore> = Arc::new(
-            crate::sandbox::tree_store::FsTreeStore::new(data_dir.join("ts")).unwrap(),
+        let cs: Arc<dyn ContentStore> = Arc::new(
+            crate::sandbox::content_store::FsContentStore::new(data_dir.join("cs"), None).unwrap(),
         );
+        let ts: Arc<dyn TreeStore> =
+            Arc::new(crate::sandbox::tree_store::FsTreeStore::new(data_dir.join("ts")).unwrap());
         let ss = FsSnapshotStore::new(data_dir, cs, ts).unwrap();
         (dir, ss)
     }
@@ -265,5 +309,32 @@ mod tests {
         assert_eq!(log[0].commit_id, c1);
         assert_eq!(log[1].commit_id, c2);
         assert_eq!(log[1].parent, Some(c1));
+    }
+
+    #[tokio::test]
+    async fn commits_persist_across_store_instances() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = dir.path().join("data");
+        std::fs::create_dir_all(&data_dir).unwrap();
+
+        let cs: Arc<dyn ContentStore> = Arc::new(
+            crate::sandbox::content_store::FsContentStore::new(data_dir.join("cs"), None).unwrap(),
+        );
+        let ts: Arc<dyn TreeStore> =
+            Arc::new(crate::sandbox::tree_store::FsTreeStore::new(data_dir.join("ts")).unwrap());
+
+        let ss1 = FsSnapshotStore::new(data_dir.clone(), cs.clone(), ts.clone()).unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("f.txt"), b"v1").unwrap();
+        let (_snap, tree) = ss1.snapshot(&work, &[]).await.unwrap();
+        let c1 = ss1.commit(tree, "persistent".into()).await.unwrap();
+        drop(ss1);
+
+        let ss2 = FsSnapshotStore::new(data_dir, cs, ts).unwrap();
+        let log = ss2.log().await.unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].commit_id, c1);
+        assert_eq!(log[0].label, "persistent");
     }
 }

@@ -44,10 +44,13 @@ kxai/
 │   │   ├── Cargo.toml
 │   │   └── src/
 │   │       ├── lib.rs
-│   │       ├── fs_repo.rs      # Filesystem-backed repository
+│   │       ├── fs_repo/        # Filesystem-backed repository
+│   │       │   ├── mod.rs          # Struct + constructor + resolve
+│   │       │   ├── repository_impl.rs  # Repository trait impl
+│   │       │   └── tests.rs        # Integration tests
 │   │       ├── repository.rs   # Repository trait + mock
-│   │       ├── llm/            # LLM adapter implementations
-│   │       │   ├── mod.rs      # Brain trait, Context, Response
+│   │       ├── llm/            # LLM adapter implementations (SamplingBackend trait)
+│   │       │   ├── mod.rs      # SamplingBackend trait, Conversation, Response
 │   │       │   ├── mock.rs
 │   │       │   ├── openai_compat.rs
 │   │       │   ├── anthropic.rs
@@ -250,10 +253,6 @@ uuid = { version = "1", features = ["v7", "serde"] }
 # Error handling
 thiserror = "2"
 anyhow = "1"
-
-# Async
-futures = "0.3"
-tokio-stream = "0.1"
 
 # Repository
 git2 = "0.19"      # or: gix = "0.60" (gitoxide)

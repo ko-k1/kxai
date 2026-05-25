@@ -1,9 +1,20 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 
-use crate::app::{App, Mode};
+use crate::app::{App, FocusField, Mode};
 
 /// Handle a key event. Returns `true` if the app should quit.
 pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
+    if key.kind == KeyEventKind::Release {
+        return false;
+    }
+    match app.mode {
+        Mode::Submit => handle_submit_key(key, app),
+        Mode::Chat => handle_chat_key(key, app),
+        _ => handle_task_key(key, app),
+    }
+}
+
+fn handle_task_key(key: KeyEvent, app: &mut App) -> bool {
     match key.code {
         KeyCode::Char('q') | KeyCode::Char('Q') => {
             if key.modifiers == KeyModifiers::NONE {
@@ -11,7 +22,7 @@ pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
             }
             false
         }
-        KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => return true,
+        KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => true,
 
         // Navigation
         KeyCode::Char('j') | KeyCode::Down => {
@@ -23,6 +34,19 @@ pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
             false
         }
 
+        // New task
+        KeyCode::Char('n') => {
+            app.reset_form();
+            app.mode = Mode::Submit;
+            false
+        }
+
+        // Chat mode
+        KeyCode::Char('i') => {
+            app.switch_to_chat();
+            false
+        }
+
         // Refresh
         KeyCode::Char('r') => {
             app.refresh();
@@ -31,12 +55,11 @@ pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
 
         // Enter -> task detail
         KeyCode::Enter => {
-            if app.mode == Mode::TaskList {
-                if let Some(task) = app.selected_task() {
-                    if let Ok(id) = task.id.parse() {
-                        app.mode = Mode::TaskDetail(id);
-                    }
-                }
+            if app.mode == Mode::TaskList
+                && let Some(task) = app.selected_task()
+                && let Ok(id) = task.id.parse()
+            {
+                app.mode = Mode::TaskDetail(id);
             }
             false
         }
@@ -59,11 +82,85 @@ pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
             false
         }
 
-        // Tab -> cycle submit (todo)
-        KeyCode::Tab => {
+        _ => false,
+    }
+}
+
+fn handle_submit_key(key: KeyEvent, app: &mut App) -> bool {
+    match key.code {
+        KeyCode::Esc => {
+            app.reset_form();
+            app.mode = Mode::TaskList;
             false
         }
+        KeyCode::Enter => {
+            app.submit_task_to_daemon();
+            app.mode = Mode::TaskList;
+            false
+        }
+        KeyCode::Tab => {
+            app.focus_field = match app.focus_field {
+                FocusField::Description => FocusField::Targets,
+                FocusField::Targets => FocusField::Description,
+            };
+            false
+        }
+        KeyCode::Backspace => {
+            match app.focus_field {
+                FocusField::Description => {
+                    app.description.pop();
+                }
+                FocusField::Targets => {
+                    app.targets.pop();
+                }
+            }
+            false
+        }
+        KeyCode::Char(c) => {
+            match app.focus_field {
+                FocusField::Description => app.description.push(c),
+                FocusField::Targets => app.targets.push(c),
+            }
+            false
+        }
+        _ => false,
+    }
+}
 
+fn handle_chat_key(key: KeyEvent, app: &mut App) -> bool {
+    let chat = match app.chat_ui.as_mut() {
+        Some(c) => c,
+        None => {
+            app.mode = Mode::TaskList;
+            return false;
+        }
+    };
+
+    match key.code {
+        KeyCode::Esc => {
+            app.mode = Mode::TaskList;
+            false
+        }
+        KeyCode::Enter => {
+            chat.send();
+            false
+        }
+        KeyCode::Backspace => {
+            chat.input.pop();
+            false
+        }
+        KeyCode::Up => {
+            chat.scroll_up();
+            false
+        }
+        KeyCode::Down => {
+            chat.scroll_down();
+            false
+        }
+        KeyCode::Char(c) => {
+            chat.input.push(c);
+            false
+        }
         _ => false,
     }
 }

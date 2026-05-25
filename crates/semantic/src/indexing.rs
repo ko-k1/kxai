@@ -1,8 +1,8 @@
-use std::path::PathBuf;
 use std::collections::HashMap;
+use std::path::PathBuf;
 
+use crate::graph::{CallGraph, DependencyGraph, OwnershipGraph, TraitImplGraph};
 use crate::symbols::{Symbol, SymbolTable};
-use crate::graph::{DependencyGraph, CallGraph, OwnershipGraph, TraitImplGraph};
 
 pub struct ValidationKind;
 

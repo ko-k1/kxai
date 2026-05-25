@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 use async_trait::async_trait;
@@ -10,14 +10,14 @@ use kxai_shared::id::{CommitId, SnapshotId};
 
 #[async_trait]
 pub trait Repository: Send + Sync {
-    async fn read_file(&self, path: &PathBuf) -> Result<Vec<u8>, RepoError>;
-    async fn write_file(&self, path: &PathBuf, content: &[u8]) -> Result<(), RepoError>;
+    async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError>;
+    async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError>;
     async fn snapshot(&self, scope: &[PathBuf]) -> Result<RepoSnapshot, RepoError>;
     async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError>;
     async fn commit(&self, proposal_id: kxai_shared::id::ProposalId)
     -> Result<CommitId, RepoError>;
     async fn rollback(&self, snapshot: RepoSnapshot) -> Result<(), RepoError>;
-    async fn exists(&self, path: &PathBuf) -> Result<bool, RepoError>;
+    async fn exists(&self, path: &Path) -> Result<bool, RepoError>;
     async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, RepoError>;
     async fn diff(&self, from: &SnapshotId, to: &SnapshotId) -> Result<Vec<FileChange>, RepoError>;
 }
@@ -44,7 +44,7 @@ impl MockRepository {
 
 #[async_trait]
 impl Repository for MockRepository {
-    async fn read_file(&self, path: &PathBuf) -> Result<Vec<u8>, RepoError> {
+    async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
         let files = self
             .files
             .read()
@@ -52,15 +52,15 @@ impl Repository for MockRepository {
         files
             .get(path)
             .cloned()
-            .ok_or_else(|| RepoError::FileNotFound(path.clone()))
+            .ok_or_else(|| RepoError::FileNotFound(path.to_path_buf()))
     }
 
-    async fn write_file(&self, path: &PathBuf, content: &[u8]) -> Result<(), RepoError> {
+    async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         let mut files = self
             .files
             .write()
             .map_err(|e| RepoError::LockPoisoned(format!("write_file lock poisoned: {e:?}")))?;
-        files.insert(path.clone(), content.to_vec());
+        files.insert(path.to_path_buf(), content.to_vec());
         Ok(())
     }
 
@@ -139,7 +139,7 @@ impl Repository for MockRepository {
         Ok(())
     }
 
-    async fn exists(&self, path: &PathBuf) -> Result<bool, RepoError> {
+    async fn exists(&self, path: &Path) -> Result<bool, RepoError> {
         let files = self
             .files
             .read()
@@ -157,7 +157,9 @@ impl Repository for MockRepository {
         let matcher = globber.compile_matcher();
 
         Ok(files
-            .keys().filter(|&path| matcher.is_match(path)).cloned()
+            .keys()
+            .filter(|&path| matcher.is_match(path))
+            .cloned()
             .collect())
     }
 
@@ -216,7 +218,7 @@ mod tests {
     use kxai_shared::event::{ChangeType, FileChange};
     use kxai_shared::id::{AgentId, TaskId};
     use kxai_shared::task::{
-        ContextKind, ContextRef, Scope, Task, TaskBudget, TaskKind, TaskState,
+        ContextKind, ContextRef, Scope, Task, TaskBudget, TaskKind, TaskState, ToolPermissions,
     };
 
     use super::enforce_task_scope;
@@ -238,6 +240,9 @@ mod tests {
             budget: TaskBudget::default(),
             created_at: Utc::now(),
             deadline: None,
+            agent_profile: None,
+            tool_permissions: ToolPermissions::default(),
+            retry_feedback: Vec::new(),
         }
     }
 

@@ -1,8 +1,10 @@
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::*;
 use kxai_client::{DaemonClient, EventStream};
+use kxai_shared::event::Event;
 use kxai_shared::id::TaskId;
 use kxai_shared::protocol::{EventFrame, SubscribeFilter, TaskSummary};
 use tokio::sync::Mutex;
@@ -10,6 +12,12 @@ use tracing::error;
 
 use crate::theme;
 use crate::views;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum FormField {
+    Description,
+    Targets,
+}
 
 #[derive(Clone, PartialEq)]
 pub enum Nav {
@@ -32,6 +40,13 @@ pub struct App {
     daemon: DaemonState,
     pub tasks: Vec<TaskSummary>,
     pub events: Vec<String>,
+    pub description: SharedString,
+    pub targets: SharedString,
+    pub focus_field: FormField,
+    pub submitting: bool,
+    pub submit_message: Option<(bool, SharedString)>,
+    pub thinking_buffer: Option<String>,
+    pub think_event_index: Option<usize>,
 }
 
 impl App {
@@ -41,6 +56,13 @@ impl App {
             daemon: DaemonState::Disconnected,
             tasks: Vec::new(),
             events: Vec::new(),
+            description: SharedString::default(),
+            targets: SharedString::default(),
+            focus_field: FormField::Description,
+            submitting: false,
+            submit_message: None,
+            thinking_buffer: None,
+            think_event_index: None,
         }
     }
 
@@ -56,8 +78,12 @@ impl App {
         self.daemon = DaemonState::Connecting;
         cx.notify();
 
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            match DaemonClient::connect(Path::new(".")).await {
+        cx.spawn(
+            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match DaemonClient::connect(
+                Path::new("."),
+            )
+            .await
+            {
                 Ok(client) => {
                     let port = client.port();
                     let client = Arc::new(Mutex::new(client));
@@ -104,9 +130,86 @@ impl App {
                     })
                     .ok();
                 }
+            },
+        )
+        .detach();
+    }
+
+    pub fn reset_form(&mut self, cx: &mut Context<Self>) {
+        self.description = SharedString::default();
+        self.targets = SharedString::default();
+        self.focus_field = FormField::Description;
+        self.submitting = false;
+        self.submit_message = None;
+        cx.notify();
+    }
+
+    pub fn cycle_focus(&mut self, cx: &mut Context<Self>) {
+        self.focus_field = match self.focus_field {
+            FormField::Description => FormField::Targets,
+            FormField::Targets => FormField::Description,
+        };
+        cx.notify();
+    }
+
+    pub fn do_submit(&mut self, cx: &mut Context<Self>) {
+        if self.description.is_empty() || self.submitting {
+            return;
+        }
+        self.submitting = true;
+        self.submit_message = None;
+        cx.notify();
+
+        let desc = self.description.clone();
+        let targets_str = self.targets.clone();
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let targets: Vec<&str> = targets_str
+                .lines()
+                .map(|l| l.trim())
+                .filter(|l| !l.is_empty())
+                .collect();
+            match Self::do_submit_inner(desc.as_ref(), &targets).await {
+                Ok(_) => {
+                    this.update(cx, |this, cx| {
+                        this.submitting = false;
+                        this.submit_message = Some((false, "Task submitted successfully".into()));
+                        this.reset_form(cx);
+                        this.refresh_tasks(cx);
+                    })
+                    .ok();
+                }
+                Err(e) => {
+                    this.update(cx, |this, cx| {
+                        this.submitting = false;
+                        this.submit_message = Some((true, format!("Submit failed: {e}").into()));
+                        cx.notify();
+                    })
+                    .ok();
+                }
             }
+            // Auto-clear message after 3s
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            this.update(cx, |this, cx| {
+                this.submit_message = None;
+                cx.notify();
+            })
+            .ok();
         })
         .detach();
+    }
+
+    async fn do_submit_inner(description: &str, targets: &[&str]) -> Result<(), String> {
+        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+        let daemon_info = kxai_client::discovery::find_daemon(&cwd)
+            .ok_or_else(|| "daemon not found".to_string())?;
+        let mut client = DaemonClient::connect_to("127.0.0.1", daemon_info.port)
+            .await
+            .map_err(|e| e.to_string())?;
+        client
+            .submit_task(description, targets, "auto", None)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     async fn subscribe(port: u16) -> Result<EventStream, kxai_client::ClientError> {
@@ -137,11 +240,69 @@ impl App {
     pub fn poll_events(&mut self) {
         if let DaemonState::Connected { event_rx, .. } = &mut self.daemon {
             while let Ok(frame) = event_rx.try_recv() {
-                let s = format!("{frame:?}");
-                if !self.events.contains(&s) {
-                    self.events.push(s);
+                match &frame.event.event {
+                    Event::AIThinkStarted { .. } => {
+                        self.thinking_buffer = Some(String::new());
+                        self.events.push("🧠 Agent thinking...".into());
+                        self.think_event_index = Some(self.events.len() - 1);
+                    }
+                    Event::AIThinkToken { token, .. } => {
+                        if let Some(buf) = &mut self.thinking_buffer {
+                            buf.push_str(token);
+                            let display = format!("🧠 {}", Self::truncate(buf, 600));
+                            if let Some(idx) = self.think_event_index
+                                && idx < self.events.len()
+                            {
+                                self.events[idx] = display;
+                            }
+                        }
+                    }
+                    Event::AIThinkCompleted { .. } => {
+                        let reasoning = frame.event.reasoning.as_deref().unwrap_or("").to_string();
+                        let final_text = if !reasoning.is_empty() {
+                            Self::truncate(&reasoning, 800).to_string()
+                        } else if let Some(buf) = &self.thinking_buffer {
+                            let text = buf.trim();
+                            if text.is_empty() {
+                                "Agent finished thinking".into()
+                            } else {
+                                Self::truncate(text, 800).to_string()
+                            }
+                        } else {
+                            "Agent finished thinking".into()
+                        };
+                        let display = format!("🧠 {final_text}");
+                        if let Some(idx) = self.think_event_index
+                            && idx < self.events.len()
+                        {
+                            self.events[idx] = display;
+                        } else {
+                            self.events.push(display);
+                        }
+                        self.thinking_buffer = None;
+                        self.think_event_index = None;
+                    }
+                    _ => {
+                        let s = frame.event.event.format_readable_with_reasoning(
+                            frame.event.reasoning.as_deref(),
+                        );
+                        if !s.is_empty() && !self.events.contains(&s) {
+                            self.events.push(s);
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    pub fn truncate(s: &str, max: usize) -> String {
+        let total_chars = s.chars().count();
+        if total_chars <= max {
+            s.to_string()
+        } else {
+            let prefix: String = s.chars().take(max).collect();
+            let remaining = total_chars - max;
+            format!("{prefix}... [{remaining} more chars]")
         }
     }
 
@@ -194,28 +355,6 @@ impl App {
         }
     }
 
-    pub fn submit_task(
-        &mut self,
-        description: String,
-        targets: Vec<String>,
-        cx: &mut Context<Self>,
-    ) {
-        if let DaemonState::Connected { client, .. } = &self.daemon {
-            let client = client.clone();
-            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                let mut c = client.lock().await;
-                let target_refs: Vec<&str> = targets.iter().map(|s| s.as_str()).collect();
-                let _ = c.submit_task(&description, &target_refs, "auto", None).await;
-                this.update(cx, |this, cx| {
-                    this.nav = Nav::TaskList;
-                    this.refresh_tasks(cx);
-                })
-                .ok();
-            })
-            .detach();
-        }
-    }
-
     pub fn select_task(&mut self, id: TaskId, cx: &mut Context<Self>) {
         self.nav = Nav::TaskDetail(id);
         cx.notify();
@@ -235,6 +374,10 @@ impl App {
             _ => None,
         }
     }
+
+    pub fn is_thinking(&self) -> bool {
+        self.thinking_buffer.is_some()
+    }
 }
 
 impl Render for App {
@@ -250,17 +393,28 @@ impl Render for App {
             views::render_disconnected().into_any_element()
         } else {
             match self.nav.clone() {
-                Nav::TaskList => {
-                    views::render_task_list(&self.tasks, &weak_app).into_any_element()
-                }
+                Nav::TaskList => views::render_task_list(&self.tasks, &weak_app).into_any_element(),
                 Nav::TaskDetail(task_id) => {
                     let task = self.current_task().cloned();
-                    let events: Vec<String> =
-                        self.events.iter().rev().take(50).cloned().collect();
-                    views::render_task_detail(task, &events, task_id, &weak_app)
-                        .into_any_element()
+                    let events: Vec<String> = self.events.iter().rev().take(50).cloned().collect();
+                    views::render_task_detail(
+                        task,
+                        &events,
+                        task_id,
+                        self.is_thinking(),
+                        &weak_app,
+                    )
+                    .into_any_element()
                 }
-                Nav::SubmitTask => views::render_submit_form(&weak_app).into_any_element(),
+                Nav::SubmitTask => views::render_submit_form(
+                    self.description.as_ref(),
+                    self.targets.as_ref(),
+                    self.focus_field,
+                    self.submitting,
+                    self.submit_message.clone(),
+                    &weak_app,
+                )
+                .into_any_element(),
             }
         };
 
@@ -274,12 +428,8 @@ impl Render for App {
     }
 }
 
-fn render_sidebar(
-    nav: &Nav,
-    connected: bool,
-    app_view: &WeakEntity<App>,
-) -> impl IntoElement {
-    let is_task_list = matches!(nav, Nav::TaskList { .. } | Nav::TaskDetail { .. });
+fn render_sidebar(nav: &Nav, connected: bool, app_view: &WeakEntity<App>) -> impl IntoElement {
+    let is_task_list = matches!(nav, Nav::TaskList | Nav::TaskDetail { .. });
     let is_submit = matches!(nav, Nav::SubmitTask);
 
     div()
@@ -290,16 +440,13 @@ fn render_sidebar(
         .border_r_1()
         .border_color(theme::BORDER)
         .child(
-            div()
-                .px(px(16.))
-                .py(px(16.))
-                .child(
-                    div()
-                        .text_size(px(20.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme::ACCENT_BLUE)
-                        .child("kxai"),
-                ),
+            div().px(px(16.)).py(px(16.)).child(
+                div()
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme::ACCENT_BLUE)
+                    .child("kxai"),
+            ),
         )
         .child(
             div()
@@ -332,16 +479,11 @@ fn render_sidebar(
                 .flex_row()
                 .items_center()
                 .gap(px(6.))
-                .child(
-                    div()
-                        .size(px(8.))
-                        .rounded(px(4.))
-                        .bg(if connected {
-                            theme::ACCENT_GREEN
-                        } else {
-                            theme::ACCENT_RED
-                        }),
-                )
+                .child(div().size(px(8.)).rounded(px(4.)).bg(if connected {
+                    theme::ACCENT_GREEN
+                } else {
+                    theme::ACCENT_RED
+                }))
                 .child(
                     div()
                         .text_color(theme::TEXT_SECONDARY)

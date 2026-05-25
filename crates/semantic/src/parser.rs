@@ -40,11 +40,15 @@ impl Parser {
     }
 
     pub fn parse(&mut self, source: &str) -> Tree {
-        Tree { source: source.to_string() }
+        Tree {
+            source: source.to_string(),
+        }
     }
 
     pub fn incremental_parse(&mut self, _old_source: &str, new_source: &str) -> Tree {
-        Tree { source: new_source.to_string() }
+        Tree {
+            source: new_source.to_string(),
+        }
     }
 
     pub fn query(&self, _pattern: &str) -> Vec<Match> {
@@ -52,6 +56,11 @@ impl Parser {
     }
 
     pub fn add_file(&mut self, path: &str, source: &str) {
-        self.trees.push((path.to_string(), Tree { source: source.to_string() }));
+        self.trees.push((
+            path.to_string(),
+            Tree {
+                source: source.to_string(),
+            },
+        ));
     }
 }

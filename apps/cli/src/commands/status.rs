@@ -1,5 +1,5 @@
-use kxai_client::client::DaemonClient;
 use crate::output::format;
+use kxai_client::client::DaemonClient;
 
 pub async fn handle_status() -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;

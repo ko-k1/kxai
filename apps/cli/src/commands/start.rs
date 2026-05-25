@@ -5,7 +5,7 @@ use clap::Args;
 use kxai_core::runtime::RuntimeCommand;
 use tracing::{error, info};
 
-use crate::commands::init::{initialize_runtime, CliConfig};
+use crate::commands::init::{CliConfig, initialize_runtime};
 
 #[derive(Args)]
 pub struct StartCommand {

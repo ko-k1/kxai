@@ -16,6 +16,7 @@ Documents are organized into category directories by concern:
 | `vision/` | Philosophy, roadmap, future directions |
 | `architecture/` | System structure, crate layout, configuration |
 | `core/` | Runtime components: tasks, scheduler, events, repository, security, consistency, workflow |
+| `mcp/` | Protocol layer: tools, resources, sampling, MCP server architecture |
 | `agents/` | Agent model, memory hierarchy, interaction surfaces |
 | `quality/` | Testing, error handling, failure modes, coding restrictions |
 | `operations/` | Observability, model routing, knowledge compression, semantic indexing, project management |
@@ -58,12 +59,13 @@ task_type: concept
 priority: required
 reading_order: 2
 concepts:
-  - Three-layer hierarchy (Root → Lead → Worker)
-  - Event bus architecture
-  - Context architecture (Global → Domain → Task → Ephemeral)
-  - Layer breakdown (Core, Infrastructure, Semantic, Agent)
+  - Single-process daemon (kxaid) with TCP + HTTP
+  - Event bus architecture (Tokio broadcast)
+  - Stateless consumer clients (CLI, TUI, GUI)
+  - DaemonClient auto-discovery via port file
+  - Crate dependency layers (shared → core → infrastructure → apps)
 depends_on: [vision/vision.md]
-referenced_by: [agents/agent-model.md, core/event-system.md, core/scheduler.md, architecture/project-structure.md]
+referenced_by: [core/event-system.md, core/scheduler.md, architecture/project-structure.md, architecture/configuration.md, agents/interaction-model.md]
 contains_decisions: false
 ```
 
@@ -118,6 +120,28 @@ concepts:
   - Event schema evolution
 depends_on: [architecture/architecture.md]
 referenced_by: [agents/agent-model.md, core/scheduler.md, core/workflow.md, operations/observability.md]
+contains_decisions: false
+```
+
+### mcp/architecture.md
+```yaml
+title: MCP Architecture
+task_type: concept
+priority: required
+reading_order: 5
+concepts:
+  - MCP as protocol layer for distributed AI cluster
+  - Node model (NodeId, rank, capabilities, MCP server+client)
+  - Rank invariant (child.rank < parent.rank)
+  - Signed capability grants from parent
+  - A2A direct peer communication
+  - Escalation protocol (child → parent on insufficient permission)
+  - Log Store (append-only, agent context via log query)
+  - Log-driven context assembly (replaces build_system_prompt)
+  - Brain → SamplingBackend refactoring
+  - Three complementary layers: MCP, Event Bus, Log Store
+depends_on: [architecture/architecture.md, agents/agent-model.md, core/event-system.md]
+referenced_by: [agents/agent-model.md, core/event-system.md, core/workflow.md, architecture/project-structure.md]
 contains_decisions: false
 ```
 
@@ -424,12 +448,34 @@ task_type: reference
 priority: required
 reading_order: 6
 concepts:
-  - CLI commands (task, agent, system control, observability, configuration)
-  - Web dashboard
-  - REST API
-  - Event-driven control for advanced users
-depends_on: [core/workflow.md, architecture/configuration.md]
+  - Daemon + client topology (kxaid ↔ CLI/TUI/GUI)
+  - TCP IPC protocol (length-prefixed JSON frames)
+  - CLI commands (task, agent, chat, start, status, trace, log, config, metrics)
+  - TUI terminal dashboard (Ratatui)
+  - HTTP REST API + SSE event stream + SPA dashboard
+depends_on: [architecture/architecture.md, architecture/configuration.md]
 referenced_by: []
+contains_decisions: false
+```
+
+### agents/conversational-agent.md
+```yaml
+title: Conversational Agent
+task_type: concept
+priority: required
+reading_order: 4
+concepts:
+  - Conversational agent (interactive LLM REPL with tool-use)
+  - Tool trait hierarchy (ToolDef, ToolCall, ToolResult)
+  - ChatEvent stream (Token, ToolCallMade, ToolSuccess, ToolError, ConfirmRequest, Done)
+  - Built-in tools (search_files, grep_code, read_file, write_file, run_command, ask_llm, run_coding_task)
+  - Provider-agnostic tool calling (Anthropic tool_use, Gemini functionCall, OpenAI tool_calls)
+  - Safety: confirmation-first destructive ops, undo system
+  - Sandboxed coding tasks (child WorkerAgent via existing pipeline)
+  - Visibility levels (collapsed/expanded per UI layer)
+  - CLI REPL, TUI chat mode, GUI chat (planned)
+depends_on: [agents/agent-model.md, architecture/architecture.md]
+referenced_by: [core/workflow.md, adr/0004-conversational-agent.md]
 contains_decisions: false
 ```
 
@@ -584,6 +630,22 @@ referenced_by: [core/consistency-model.md]
 contains_decisions: true
 ```
 
+### adr/0004-conversational-agent.md
+```yaml
+title: ADR-0004 Conversational Agent
+task_type: decision
+priority: required
+reading_order: 4
+status: Accepted (Phase 2)
+concepts:
+  - Decision: Build conversational agent with tool-use instead of extending task pipeline
+  - Rationale: Interactive REPL, full provider compatibility, confirmation-first safety
+  - Consequences: CLI/TUI/GUI chat modes, undo backups, conversation memory management
+depends_on: [agents/conversational-agent.md, architecture/architecture.md]
+referenced_by: [agents/conversational-agent.md]
+contains_decisions: true
+```
+
 ---
 
 ## Reading Paths
@@ -596,9 +658,11 @@ glossary.md
   → architecture/architecture.md
   → operations/self-contained.md
   → agents/agent-model.md
+  → agents/conversational-agent.md
   → core/security-model.md
   → quality/coding-restriction.md
   → core/workflow.md
+  → mcp/architecture.md
   → core/task-system.md
   → operations/project-manager.md
   → core/event-system.md
@@ -608,6 +672,7 @@ glossary.md
 ```
 vision/vision.md
   → architecture/architecture.md
+  → mcp/architecture.md
   → core/consistency-model.md
   → agents/memory-model.md
   → operations/semantic-indexing.md
@@ -615,13 +680,15 @@ vision/vision.md
   → operations/knowledge-compression.md
 ```
 
-### Implementation (Phase 1)
+### Implementation (Phase 1-2)
 ```
 architecture/architecture.md
   → architecture/project-structure.md
   → core/task-system.md
   → core/event-system.md
+  → mcp/architecture.md
   → agents/agent-model.md
+  → agents/conversational-agent.md
   → core/repository-model.md
   → core/security-model.md
   → quality/coding-restriction.md
@@ -630,6 +697,15 @@ architecture/architecture.md
   → architecture/configuration.md
   → quality/error-handling.md
   → quality/testing-strategy.md
+```
+
+### Conversational Agent Implementation (Phase 2)
+```
+agents/conversational-agent.md
+  → adr/0004-conversational-agent.md
+  → agents/agent-model.md
+  → core/workflow.md
+  → architecture/architecture.md
 ```
 
 ### Operations

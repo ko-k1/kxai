@@ -109,7 +109,8 @@ impl Scheduler {
 
         let deps = self.dag.dependencies_of(task.id);
 
-        deps.iter().all(|dep_id| self.completed_tasks.contains(dep_id))
+        deps.iter()
+            .all(|dep_id| self.completed_tasks.contains(dep_id))
     }
 
     pub fn complete_task(&mut self, task_id: TaskId) {

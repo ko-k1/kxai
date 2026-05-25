@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::sync::Mutex;
 
-use super::{Brain, Context, Response};
+use super::{Conversation, MessageRole, Response, SamplingBackend};
 
 pub struct OpencodeConfig {
     pub base_url: String,
@@ -15,7 +15,7 @@ pub struct OpencodeConfig {
     pub temperature: f64,
 }
 
-pub struct OpencodeBrain {
+pub struct OpencodeBackend {
     client: Client,
     base_url: String,
     password: String,
@@ -25,7 +25,7 @@ pub struct OpencodeBrain {
     session_id: Mutex<Option<String>>,
 }
 
-impl OpencodeBrain {
+impl OpencodeBackend {
     pub fn new(config: OpencodeConfig) -> Self {
         let client = Client::builder()
             .timeout(Duration::from_secs(120))
@@ -93,11 +93,10 @@ impl OpencodeBrain {
             id: String,
         }
 
-        let session: SessionResponse = resp.json().await.map_err(|e| {
-            LLMError::InvalidResponse {
+        let session: SessionResponse =
+            resp.json().await.map_err(|e| LLMError::InvalidResponse {
                 reason: format!("failed to parse session response: {e}"),
-            }
-        })?;
+            })?;
 
         Ok(session.id)
     }
@@ -140,20 +139,36 @@ struct ResponsePart {
 }
 
 #[async_trait]
-impl Brain for OpencodeBrain {
-    async fn think(&self, input: Context) -> Result<Response, LLMError> {
+impl SamplingBackend for OpencodeBackend {
+    async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
         let session_id = self.ensure_session().await?;
 
         let url = format!("{}/session/{}/message", self.base_url, session_id);
 
+        let mut parts = Vec::new();
+        for msg in &conversation.messages {
+            let prefix = match msg.role {
+                MessageRole::User => "[User] ",
+                MessageRole::Assistant => "[Assistant] ",
+                MessageRole::Tool => "[Tool] ",
+            };
+            parts.push(MessagePart {
+                part_type: "text".into(),
+                text: format!("{}{}", prefix, msg.content),
+            });
+        }
+
+        let max_tokens = if conversation.max_tokens > 0 {
+            conversation.max_tokens
+        } else {
+            self.max_tokens
+        };
+
         let body = MessageBody {
             model: self.model.clone(),
-            system: input.system_prompt,
-            parts: vec![MessagePart {
-                part_type: "text".into(),
-                text: input.prompt,
-            }],
-            max_tokens: self.max_tokens,
+            system: conversation.system_prompt,
+            parts,
+            max_tokens,
             temperature: self.temperature,
         };
 
@@ -203,11 +218,10 @@ impl Brain for OpencodeBrain {
             };
         }
 
-        let msg_resp: MessageResponse = resp.json().await.map_err(|e| {
-            LLMError::InvalidResponse {
+        let msg_resp: MessageResponse =
+            resp.json().await.map_err(|e| LLMError::InvalidResponse {
                 reason: format!("failed to parse response: {e}"),
-            }
-        })?;
+            })?;
 
         let content: String = msg_resp
             .parts
@@ -217,14 +231,12 @@ impl Brain for OpencodeBrain {
             .collect::<Vec<_>>()
             .join("\n");
 
-        let token_usage = msg_resp
-            .info
-            .tokens
-            .unwrap_or((content.len() / 4) as u64);
+        let token_usage = msg_resp.info.tokens.unwrap_or((content.len() / 4) as u64);
 
         Ok(Response {
             content,
             token_usage,
+            tool_calls: Vec::new(),
         })
     }
 }

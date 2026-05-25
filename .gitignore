@@ -1,2 +1,7 @@
 /target
-.kxai/daemon.json
+.kxai/
+*.swp
+*.swo
+*~
+.DS_Store
+.opencode

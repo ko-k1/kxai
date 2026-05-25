@@ -1,0 +1,105 @@
+---
+title: ADR-0004: Conversational Agent with Tool-Use
+tags: [adr, decision, conversational-agent, tool-use, interactive]
+related: [../agents/conversational-agent.md, ../architecture/architecture.md]
+glossary: [Tool, ToolCall, ChatEvent, ConversationalAgent, ConfirmRequest, ToolResult]
+priority: required
+reading_order: 4
+---
+
+# ADR-0004: Conversational Agent with Tool-Use
+
+**Status:** Accepted (Phase 2)
+**Date:** 2026-05-17
+
+## Context
+
+The original kxai design is a batch-task system: user describes a coding task, scheduler spawns an agent, agent produces file changes, validation pipeline approves or rejects. The user has no interactive access to the LLM — only task submission and status polling.
+
+This limits kxai to code-modification workflows. Users cannot:
+- Ask questions about the codebase and get immediate answers
+- Explore files interactively
+- Request changes with back-and-forth refinement
+- Run commands and see results in the same conversation
+- Search for code patterns without creating a task
+
+The system already has all the infrastructure needed for an interactive mode: `SamplingBackend` (LLM abstraction), `Repository` (file access), `Scheduler` (task management). What's missing is the conversational glue.
+
+## Decision
+
+Build a **conversational agent** that runs an interactive LLM-powered loop with tool-use capability. The agent is a new component alongside the existing task pipeline, not a replacement for it.
+
+### Key Design Choices
+
+**1. Tool-Use over fixed commands**
+- The LLM decides when to use tools (search, read, write, run) based on user intent
+- Tools are defined as JSON schemas; the LLM emits structured tool calls mid-conversation
+- Provider-native formats (Anthropic `tool_use`, Gemini `functionCall`, OpenAI `tool_calls`) render reliably across all supported backends
+
+**2. Streaming events over callbacks**
+- The agent emits a `ChatEvent` stream that each UI layer (CLI, TUI, GUI) renders differently
+- `Token` events for real-time streaming text
+- `ToolCallMade`/`ToolSuccess`/`ToolError` for tool execution visibility
+- `ConfirmRequest` for destructive operation confirmation
+- This decouples the agent from the UI — the same agent works in CLI, TUI, and future web UI
+
+**3. Confirmation-first for destructive operations**
+- `write_file` and `run_command` are flagged as destructive
+- Unless `allow_destructive: true`, the agent emits `ConfirmRequest` and pauses
+- User can accept, deny, or set `--allow-destructive` to skip prompts
+- `/undo` command reverts the last destructive operation from backup files
+
+**4. Coding tasks remain sandboxed**
+- When the user asks to implement a feature, the conversational agent spawns a child `WorkerAgent` through the existing task pipeline
+- The child operates in its own sandbox (snapshot → changes → validation)
+- Changes are not mingled with the conversational agent's state
+- The existing validation pipeline (6 stages) still applies
+
+## Rationale
+
+- **Full provider compatibility**: Tool-use works identically across Anthropic, OpenAI, Gemini, and local models — no provider lock-in
+- **Progressive disclosure**: Simple questions get direct answers. Complex tasks trigger tools. The user sees tool calls but doesn't need to understand them
+- **Safety without friction**: Default confirm mode protects beginners. Power users use `--allow-destructive`. Undo provides a safety net
+- **Reuses existing infrastructure**: `SamplingBackend`, `Repository`, `Scheduler`, `WorkerAgent` — no new fundamental components
+- **Future-proof**: Tools map directly to MCP protocol methods (planned M10). The `Tool` trait abstraction means adding MCP transport later changes nothing at the agent level
+
+## Consequences
+
+- Conversation history grows unboundedly (mitigation: sliding window, `max_turns` limit)
+- Tool call round-trips add latency (mitigation: streaming tokens during LLM response, fast non-destructive tools)
+- CLI REPL doesn't persist conversation across sessions (mitigation: planned for later — `/save` and `/load`)
+- `write_file` undo backups consume disk space (mitigation: auto-clean backups older than 24h, configurable)
+- TUI/GUI chat mode adds UI complexity (mitigation: CLI first, TUI second, GUI last)
+
+## Alternatives Considered
+
+### 1. Extend the task system with a "Chat" task kind
+- A `TaskKind::Chat` agent would produce text responses instead of file changes
+- Problems: User must submit a task and poll for completion — no interactivity, no streaming, no mid-conversation tool calls
+
+### 2. Direct LLM passthrough (no tools)
+- Just pipe user input to the LLM and stream the response back
+- Problems: Cannot search, read, write, or run — the user must manually provide all context. No integration with the codebase
+
+### 3. Chat as a daemon endpoint
+- The daemon exposes a `/chat` endpoint that clients connect to via WebSocket
+- Problems: Requires daemon to be running. Adds significant complexity for the initial version. Can be done later as a migration (the conversational agent is daemon-agnostic)
+
+## Implementation Plan
+
+See [`../agents/conversational-agent.md`](../agents/conversational-agent.md) for the full implementation plan. High-level phases:
+
+1. Core types (`Tool` trait, `ChatEvent`, `ChatConfig`, `ConversationalAgent`)
+2. Backend tool support (`think_with_tools_stream` on `SamplingBackend`)
+3. Non-destructive tools (search, grep, read, ask)
+4. CLI chat command
+5. Destructive tools (write, run, coding task)
+6. Full provider coverage
+7. TUI chat mode
+
+## References
+
+- [`../agents/conversational-agent.md`](../agents/conversational-agent.md) — Full architecture document
+- [`../agents/agent-model.md`](../agents/agent-model.md) — Base agent model
+- [`../core/workflow.md`](../core/workflow.md) — Task pipeline (used by `run_coding_task`)
+- [`../mcp/architecture.md`](../mcp/architecture.md) — Future MCP tool protocol

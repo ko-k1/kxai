@@ -33,20 +33,10 @@ pub enum TreeDiffKind {
 
 #[async_trait]
 pub trait TreeStore: Send + Sync {
-    async fn store_tree(
-        &self,
-        entries: &BTreeMap<PathBuf, BlobId>,
-    ) -> Result<TreeId, RepoError>;
-    async fn load_tree(
-        &self,
-        id: &TreeId,
-    ) -> Result<BTreeMap<PathBuf, BlobId>, RepoError>;
+    async fn store_tree(&self, entries: &BTreeMap<PathBuf, BlobId>) -> Result<TreeId, RepoError>;
+    async fn load_tree(&self, id: &TreeId) -> Result<BTreeMap<PathBuf, BlobId>, RepoError>;
     async fn tree_exists(&self, id: &TreeId) -> Result<bool, RepoError>;
-    async fn diff(
-        &self,
-        from: &TreeId,
-        to: &TreeId,
-    ) -> Result<Vec<TreeDiffEntry>, RepoError>;
+    async fn diff(&self, from: &TreeId, to: &TreeId) -> Result<Vec<TreeDiffEntry>, RepoError>;
 }
 
 fn canonical_json(entries: &BTreeMap<PathBuf, BlobId>) -> Result<Vec<u8>, RepoError> {
@@ -95,9 +85,7 @@ impl FsTreeStore {
     pub fn new(data_dir: PathBuf) -> std::io::Result<Self> {
         let trees_path = data_dir.join("trees");
         std::fs::create_dir_all(&trees_path)?;
-        Ok(Self {
-            trees_path,
-        })
+        Ok(Self { trees_path })
     }
 
     fn tree_path(&self, id: &TreeId) -> PathBuf {
@@ -107,10 +95,7 @@ impl FsTreeStore {
 
 #[async_trait]
 impl TreeStore for FsTreeStore {
-    async fn store_tree(
-        &self,
-        entries: &BTreeMap<PathBuf, BlobId>,
-    ) -> Result<TreeId, RepoError> {
+    async fn store_tree(&self, entries: &BTreeMap<PathBuf, BlobId>) -> Result<TreeId, RepoError> {
         let json = canonical_json(entries)?;
         let hash = blake3::hash(&json);
         let id = TreeId(hash.to_hex().to_string());
@@ -123,10 +108,7 @@ impl TreeStore for FsTreeStore {
         Ok(id)
     }
 
-    async fn load_tree(
-        &self,
-        id: &TreeId,
-    ) -> Result<BTreeMap<PathBuf, BlobId>, RepoError> {
+    async fn load_tree(&self, id: &TreeId) -> Result<BTreeMap<PathBuf, BlobId>, RepoError> {
         let path = self.tree_path(id);
         let data = tokio::fs::read(&path)
             .await
@@ -138,11 +120,7 @@ impl TreeStore for FsTreeStore {
         Ok(self.tree_path(id).exists())
     }
 
-    async fn diff(
-        &self,
-        from: &TreeId,
-        to: &TreeId,
-    ) -> Result<Vec<TreeDiffEntry>, RepoError> {
+    async fn diff(&self, from: &TreeId, to: &TreeId) -> Result<Vec<TreeDiffEntry>, RepoError> {
         let from_entries = self.load_tree(from).await?;
         let to_entries = self.load_tree(to).await?;
 
@@ -243,11 +221,14 @@ mod tests {
         let diffs = ts.diff(&from_id, &to_id).await.unwrap();
         assert_eq!(diffs.len(), 3);
 
-        let kinds: Vec<&str> = diffs.iter().map(|d| match d.kind {
-            TreeDiffKind::Added => "add",
-            TreeDiffKind::Removed => "remove",
-            TreeDiffKind::Modified => "modify",
-        }).collect();
+        let kinds: Vec<&str> = diffs
+            .iter()
+            .map(|d| match d.kind {
+                TreeDiffKind::Added => "add",
+                TreeDiffKind::Removed => "remove",
+                TreeDiffKind::Modified => "modify",
+            })
+            .collect();
 
         assert!(kinds.contains(&"add"));
         assert!(kinds.contains(&"remove"));

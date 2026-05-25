@@ -1,6 +1,6 @@
+use crate::output::format;
 use clap::Args;
 use kxai_client::discovery;
-use crate::output::format;
 
 #[derive(Args)]
 pub struct ConfigCommand {
@@ -26,20 +26,20 @@ async fn handle_config_show() -> anyhow::Result<()> {
     let root = match discovery::find_project_root(&cwd) {
         Some(r) => r,
         None => {
-            println!("No kxai.toml found. All settings use defaults or CLI flags.");
+            println!("No .kxai/kxai.toml found. All settings use defaults or CLI flags.");
             return Ok(());
         }
     };
-    let config_path = root.join("kxai.toml");
+    let config_path = root.join(".kxai/kxai.toml");
     if !config_path.exists() {
-        println!("No kxai.toml found. All settings use defaults or CLI flags.");
+        println!("No .kxai/kxai.toml found. All settings use defaults or CLI flags.");
         return Ok(());
     }
     let contents = std::fs::read_to_string(&config_path)?;
     println!("Configuration file: {}", config_path.display());
     println!();
     let value: toml::Value = toml::from_str(&contents)
-        .map_err(|e| anyhow::anyhow!("failed to parse kxai.toml: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("failed to parse .kxai/kxai.toml: {e}"))?;
     let rows: Vec<Vec<String>> = match &value {
         toml::Value::Table(t) => t
             .iter()
@@ -60,22 +60,22 @@ async fn handle_config_validate() -> anyhow::Result<()> {
     let root = match discovery::find_project_root(&cwd) {
         Some(r) => r,
         None => {
-            println!("No kxai.toml found — nothing to validate.");
+            println!("No .kxai/kxai.toml found — nothing to validate.");
             return Ok(());
         }
     };
-    let config_path = root.join("kxai.toml");
+    let config_path = root.join(".kxai/kxai.toml");
     if !config_path.exists() {
-        println!("No kxai.toml found — nothing to validate.");
+        println!("No .kxai/kxai.toml found — nothing to validate.");
         return Ok(());
     }
     let contents = std::fs::read_to_string(&config_path)?;
     match toml::from_str::<toml::Value>(&contents) {
         Ok(_) => {
-            println!("kxai.toml is valid TOML and parses correctly.");
+            println!(".kxai/kxai.toml is valid TOML and parses correctly.");
         }
         Err(e) => {
-            println!("kxai.toml parse error: {e}");
+            println!(".kxai/kxai.toml parse error: {e}");
         }
     }
     Ok(())

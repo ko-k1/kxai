@@ -4,6 +4,7 @@ members = [
     "crates/shared",
     "crates/core",
     "crates/infrastructure",
+    "crates/semantic",
     "crates/agents",
     "crates/client",
     "apps/cli",
@@ -13,7 +14,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.9"
+version = "0.0.10"
 edition = "2024"
 license = "MIT"
 
@@ -26,7 +27,6 @@ uuid = { version = "1", features = ["v7", "serde"] }
 thiserror = "2"
 anyhow = "1"
 futures = "0.3"
-tokio-stream = "0.1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 chrono = { version = "0.4", features = ["serde"] }

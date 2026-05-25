@@ -4,6 +4,7 @@ use std::sync::Arc;
 use kxai_shared::error::{AgentError, SystemError, TaskError};
 use kxai_shared::event::Event;
 use kxai_shared::id::{AgentId, TaskId};
+use kxai_shared::message::Message;
 use kxai_shared::task::{Task, TaskState};
 use tokio::sync::{RwLock, mpsc};
 use tracing::{error, info, warn};
@@ -30,6 +31,7 @@ pub struct Runtime {
     tasks: Arc<RwLock<HashMap<kxai_shared::id::TaskId, Task>>>,
     running_agents: Arc<RwLock<HashMap<kxai_shared::id::AgentId, kxai_shared::id::TaskId>>>,
     retry_counts: Arc<RwLock<HashMap<kxai_shared::id::TaskId, u8>>>,
+    agent_mailboxes: Arc<RwLock<HashMap<kxai_shared::id::AgentId, mpsc::Sender<Message>>>>,
 }
 
 impl Runtime {
@@ -50,6 +52,7 @@ impl Runtime {
             tasks: Arc::new(RwLock::new(HashMap::new())),
             running_agents: Arc::new(RwLock::new(HashMap::new())),
             retry_counts: Arc::new(RwLock::new(HashMap::new())),
+            agent_mailboxes: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
@@ -67,6 +70,41 @@ impl Runtime {
 
     pub fn running_agents_arc(&self) -> Arc<RwLock<HashMap<AgentId, TaskId>>> {
         self.running_agents.clone()
+    }
+
+    pub fn agent_mailboxes_arc(&self) -> Arc<RwLock<HashMap<AgentId, mpsc::Sender<Message>>>> {
+        self.agent_mailboxes.clone()
+    }
+
+    pub fn send_to_agent(&self, agent_id: &AgentId, msg: Message) -> Result<(), SystemError> {
+        let mailboxes = self.agent_mailboxes.blocking_read();
+        match mailboxes.get(agent_id) {
+            Some(sender) => sender.try_send(msg).map_err(|e| {
+                SystemError::Internal(format!("failed to send message to agent {agent_id}: {e}"))
+            }),
+            None => Err(SystemError::Internal(format!(
+                "agent {agent_id} not found in mailboxes registry"
+            ))),
+        }
+    }
+
+    /// Remove all agent mailboxes associated with a task (cleanup).
+    async fn unregister_mailboxes_for_task(&self, task_id: TaskId) {
+        let agent_ids: Vec<AgentId> = {
+            let agents = self.running_agents.read().await;
+            agents
+                .iter()
+                .filter(|(_, tid)| **tid == task_id)
+                .map(|(aid, _)| *aid)
+                .collect()
+        };
+        if agent_ids.is_empty() {
+            return;
+        }
+        let mut mailboxes = self.agent_mailboxes.write().await;
+        for aid in &agent_ids {
+            mailboxes.remove(aid);
+        }
     }
 
     pub async fn run(&mut self) {
@@ -104,7 +142,10 @@ impl Runtime {
         let mut tasks = self.tasks.write().await;
         if let Some(task) = tasks.get_mut(&task_id) {
             if task.state.is_terminal() {
-                warn!("task {} already in terminal state {:?}", task_id, task.state);
+                warn!(
+                    "task {} already in terminal state {:?}",
+                    task_id, task.state
+                );
                 return;
             }
             // Attempt to transition to Cancelled and abort if it fails to avoid
@@ -129,7 +170,11 @@ impl Runtime {
         }
         drop(tasks);
         // Only perform cancellation side-effects after a successful transition.
-        self.running_agents.write().await.retain(|_, v| *v != task_id);
+        self.running_agents
+            .write()
+            .await
+            .retain(|_, v| *v != task_id);
+        self.unregister_mailboxes_for_task(task_id).await;
         self.retry_counts.write().await.remove(&task_id);
         // Inform scheduler the task was cancelled (treated like a failure for resource accounting).
         self.scheduler.write().await.fail_task(task_id);
@@ -186,6 +231,7 @@ impl Runtime {
                     .write()
                     .await
                     .retain(|_, v| *v != task_id);
+                self.unregister_mailboxes_for_task(task_id).await;
                 self.retry_counts.write().await.remove(&task_id);
                 self.scheduler.write().await.complete_task(task_id);
             }
@@ -220,6 +266,7 @@ impl Runtime {
                             .write()
                             .await
                             .retain(|_, v| *v != task_id);
+                        self.unregister_mailboxes_for_task(task_id).await;
                         self.scheduler.write().await.fail_task(task_id);
                     } else {
                         info!(
@@ -228,7 +275,18 @@ impl Runtime {
                         );
                         retry_counts.insert(task_id, attempt);
                         let mut tasks = self.tasks.write().await;
+
+                        // Store validation errors in retry_feedback so the
+                        // original task description remains immutable.
                         if let Some(task) = tasks.get_mut(&task_id) {
+                            if let SystemError::Task(TaskError::ValidationFailed { reasons, .. }) = &err {
+                                if !reasons.is_empty() {
+                                    task.retry_feedback.push(format!(
+                                        "Your previous attempt failed validation:\n- {}\nFix the code and try again.",
+                                        reasons.join("\n- ")
+                                    ));
+                                }
+                            }
                             if let Err(e) = TaskStateMachine::transition(task, TaskState::Retry) {
                                 error!("failed to transition task {} to Retry: {}", task_id, e);
                                 return;
@@ -244,6 +302,7 @@ impl Runtime {
                             .write()
                             .await
                             .retain(|_, v| *v != task_id);
+                        self.unregister_mailboxes_for_task(task_id).await;
                         {
                             let mut scheduler = self.scheduler.write().await;
                             scheduler.retry_task(task_id);
@@ -264,6 +323,7 @@ impl Runtime {
                         .write()
                         .await
                         .retain(|_, v| *v != task_id);
+                    self.unregister_mailboxes_for_task(task_id).await;
                     self.retry_counts.write().await.remove(&task_id);
                     self.scheduler.write().await.fail_task(task_id);
                 }
@@ -273,15 +333,23 @@ impl Runtime {
     }
 
     async fn dispatch_pending(&self) {
-        let task = {
-            let mut scheduler = self.scheduler.write().await;
-            scheduler.schedule_next()
-        };
+        loop {
+            let task = {
+                let mut scheduler = self.scheduler.write().await;
+                scheduler.schedule_next()
+            };
 
-        let Some(task) = task else {
-            return;
-        };
+            let Some(task) = task else {
+                return;
+            };
 
+            self.spawn_agent(task).await;
+        }
+    }
+
+    /// Spawn a single agent for the given task. Extracted as a separate method
+    /// so `dispatch_pending` can loop for parallel scheduling.
+    async fn spawn_agent(&self, task: Task) {
         let task_id = task.id;
         let agent_id = kxai_shared::id::AgentId::new();
         let behavior = match self.behavior_factory.create_behavior(&task, agent_id).await {
@@ -325,6 +393,12 @@ impl Runtime {
             }
         }
         self.running_agents.write().await.insert(agent_id, task_id);
+
+        let mailbox_sender = agent.mailbox.sender();
+        self.agent_mailboxes
+            .write()
+            .await
+            .insert(agent_id, mailbox_sender);
 
         let _ = self
             .event_bus

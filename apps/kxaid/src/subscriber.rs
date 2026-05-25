@@ -31,10 +31,7 @@ impl SubscriberRegistry {
         }
     }
 
-    pub async fn register(
-        &self,
-        filter: SubscribeFilter,
-    ) -> (u64, mpsc::Receiver<EventRecord>) {
+    pub async fn register(&self, filter: SubscribeFilter) -> (u64, mpsc::Receiver<EventRecord>) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel(SUBSCRIBER_CHANNEL_CAPACITY);
         let sub = Subscriber {

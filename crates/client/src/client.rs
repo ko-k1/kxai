@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::protocol::{
-    DaemonStatusResult, EventFrame, RequestEnvelope, SubscribeFilter,
-    SubscribeParams, TaskCreatedResult, TaskSummary, UnsubscribeParams,
+    DaemonStatusResult, EventFrame, RequestEnvelope, SubscribeFilter, SubscribeParams,
+    TaskCreatedResult, TaskSummary, UnsubscribeParams,
 };
 use tokio::net::TcpStream;
 
@@ -30,12 +30,10 @@ impl EventStream {
     pub async fn recv(&mut self) -> Result<Option<EventFrame>, ClientError> {
         let frame = transport::recv_frame(&mut self.stream).await?;
         match frame {
-            Some(val) => {
-                match serde_json::from_value::<EventFrame>(val) {
-                    Ok(ev) => Ok(Some(ev)),
-                    Err(_) => Err(ClientError::UnexpectedResponse),
-                }
-            }
+            Some(val) => match serde_json::from_value::<EventFrame>(val) {
+                Ok(ev) => Ok(Some(ev)),
+                Err(_) => Err(ClientError::UnexpectedResponse),
+            },
             None => Ok(None),
         }
     }
@@ -55,10 +53,11 @@ impl EventStream {
 impl DaemonClient {
     /// Connect to the daemon by discovering its port file from `start_dir`.
     pub async fn connect(start_dir: &Path) -> Result<Self, ClientError> {
-        let info = discovery::find_daemon(start_dir)
-            .ok_or_else(|| ClientError::DaemonNotFound(
-                "no .kxai/daemon.json found in current or parent directories".into()
-            ))?;
+        let info = discovery::find_daemon(start_dir).ok_or_else(|| {
+            ClientError::DaemonNotFound(
+                "no .kxai/daemon.json found in current or parent directories".into(),
+            )
+        })?;
         Self::connect_to("127.0.0.1", info.port).await
     }
 
@@ -84,7 +83,11 @@ impl DaemonClient {
         self.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
-    async fn call(&mut self, method: &str, params: serde_json::Value) -> Result<serde_json::Value, ClientError> {
+    async fn call(
+        &mut self,
+        method: &str,
+        params: serde_json::Value,
+    ) -> Result<serde_json::Value, ClientError> {
         let id = self.next_id();
         let req = RequestEnvelope {
             id,
@@ -186,7 +189,8 @@ impl DaemonClient {
             match frame {
                 Some(val) => {
                     if let Ok(resp) = serde_json::from_value::<serde_json::Value>(val.clone()) {
-                        if let Some(sub_id) = resp.get("result")
+                        if let Some(sub_id) = resp
+                            .get("result")
                             .and_then(|r| r.get("subscription_id"))
                             .and_then(|v| v.as_u64())
                         {

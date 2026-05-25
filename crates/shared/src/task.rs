@@ -4,6 +4,21 @@ use serde::{Deserialize, Serialize};
 use crate::id::TaskId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ToolPermissions {
+    pub write: bool,
+    pub read: bool,
+}
+
+impl Default for ToolPermissions {
+    fn default() -> Self {
+        Self {
+            write: true,
+            read: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TaskKind {
     Implement,
     Refactor,
@@ -40,22 +55,22 @@ impl TaskState {
     }
 
     pub fn can_transition_to(&self, next: TaskState) -> bool {
-        match (self, next) {
-            (TaskState::Pending, TaskState::Queued) => true,
-            (TaskState::Queued, TaskState::Running) => true,
-            (TaskState::Running, TaskState::Passed) => true,
-            (TaskState::Running, TaskState::Failed) => true,
-            (TaskState::Running, TaskState::Retry) => true,
-            (TaskState::Running, TaskState::Suspended) => true,
-            (TaskState::Suspended, TaskState::Running) => true,
-            (TaskState::Retry, TaskState::Queued) => true,
-            (TaskState::Retry, TaskState::Running) => true,
-            (TaskState::Passed, TaskState::Merged) => true,
-            (TaskState::Retry, TaskState::RetryExhausted) => true,
-            (TaskState::Failed, TaskState::Cancelled) => true,
-            (TaskState::RetryExhausted, TaskState::Cancelled) => true,
-            _ => false,
-        }
+        matches!(
+            (self, next),
+            (TaskState::Pending, TaskState::Queued)
+                | (TaskState::Queued, TaskState::Running)
+                | (TaskState::Running, TaskState::Passed)
+                | (TaskState::Running, TaskState::Failed)
+                | (TaskState::Running, TaskState::Retry)
+                | (TaskState::Running, TaskState::Suspended)
+                | (TaskState::Suspended, TaskState::Running)
+                | (TaskState::Retry, TaskState::Queued)
+                | (TaskState::Retry, TaskState::Running)
+                | (TaskState::Passed, TaskState::Merged)
+                | (TaskState::Retry, TaskState::RetryExhausted)
+                | (TaskState::Failed, TaskState::Cancelled)
+                | (TaskState::RetryExhausted, TaskState::Cancelled)
+        )
     }
 }
 
@@ -112,6 +127,11 @@ pub struct Task {
     pub budget: TaskBudget,
     pub created_at: DateTime<Utc>,
     pub deadline: Option<DateTime<Utc>>,
+    pub agent_profile: Option<String>,
+    #[serde(default)]
+    pub tool_permissions: ToolPermissions,
+    #[serde(default, skip_serializing)]
+    pub retry_feedback: Vec<String>,
 }
 
 impl Task {

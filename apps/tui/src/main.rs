@@ -1,4 +1,5 @@
 mod app;
+mod chat_ui;
 mod event;
 mod ui;
 
@@ -9,9 +10,9 @@ use anyhow::Context;
 use crossterm::{
     event::{DisableMouseCapture, EnableMouseCapture},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use ratatui::{backend::CrosstermBackend, Terminal};
+use ratatui::{Terminal, backend::CrosstermBackend};
 use tracing_subscriber::EnvFilter;
 
 use crate::app::App;
@@ -61,6 +62,7 @@ fn run(
 ) -> anyhow::Result<()> {
     loop {
         app.poll_events();
+        app.advance_thinking();
         app.auto_refresh();
 
         terminal.draw(|f| ui::draw(f, app))?;

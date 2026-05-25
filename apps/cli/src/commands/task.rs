@@ -9,9 +9,10 @@ use kxai_shared::protocol::SubscribeFilter;
 use kxai_shared::task::{ContextRef, Task, TaskBudget, TaskKind, TaskState};
 use tracing::{error, info};
 
-
-use crate::commands::init::{initialize_runtime, CliConfig};
+use crate::commands::init::{CliConfig, initialize_runtime};
 use crate::output::format;
+use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
+use std::io::Write;
 
 #[derive(Args)]
 pub struct TaskCommand {
@@ -21,7 +22,7 @@ pub struct TaskCommand {
 
 #[derive(clap::Subcommand)]
 pub enum TaskAction {
-    Create(TaskCreateArgs),
+    Create(Box<TaskCreateArgs>),
     List,
     Status { task_id: String },
     Cancel { task_id: String },
@@ -79,7 +80,7 @@ pub struct TaskCreateArgs {
 
 pub async fn handle_task(command: TaskCommand) -> anyhow::Result<()> {
     match command.action {
-        TaskAction::Create(args) => handle_task_create(args).await,
+        TaskAction::Create(args) => handle_task_create(*args).await,
         TaskAction::List => handle_task_list().await,
         TaskAction::Status { task_id } => handle_task_status(task_id).await,
         TaskAction::Cancel { task_id } => handle_task_cancel(task_id).await,
@@ -120,27 +121,36 @@ async fn handle_task_create(args: TaskCreateArgs) -> anyhow::Result<()> {
     }
 }
 
-async fn handle_task_create_daemon(
-    args: TaskCreateArgs,
-    kind: TaskKind,
-) -> anyhow::Result<()> {
+async fn handle_task_create_daemon(args: TaskCreateArgs, kind: TaskKind) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
 
     let mut client = DaemonClient::connect(&cwd)
         .await
         .map_err(|e| anyhow::anyhow!("failed to connect to daemon: {e}"))?;
 
-    let targets: Vec<&str> = args.targets.iter().map(|t| t.to_str().unwrap_or("")).collect();
+    let targets: Vec<&str> = args
+        .targets
+        .iter()
+        .map(|t| t.to_str().unwrap_or(""))
+        .collect();
 
     let result = client
-        .submit_task(&args.description, &targets, &args.kind, args.llm_provider.as_deref())
+        .submit_task(
+            &args.description,
+            &targets,
+            &args.kind,
+            args.llm_provider.as_deref(),
+        )
         .await?;
 
     let task_id = result.task_id;
     println!("Task {task_id} submitted to daemon: {}", args.description);
 
     // Open dedicated event stream
-    let mut events = match client.subscribe_events(SubscribeFilter::task_str(&task_id)).await {
+    let mut events = match client
+        .subscribe_events(SubscribeFilter::task_str(&task_id))
+        .await
+    {
         Ok(s) => s,
         Err(e) => {
             println!("Task submitted but cannot stream events: {e}");
@@ -149,34 +159,75 @@ async fn handle_task_create_daemon(
     };
 
     let mut final_status = String::from("unknown");
+    let mut think_anim: Option<tokio::task::JoinHandle<()>> = None;
     loop {
         match events.recv().await {
             Ok(Some(frame)) => {
+                // Stop spinner on terminal events
+                if matches!(
+                    &frame.event.event,
+                    Event::TaskFailed(_, _) | Event::TaskCompleted(_, _)
+                ) {
+                    if let Some(h) = think_anim.take() {
+                        h.abort();
+                        print!("\r\x1b[K");
+                    }
+                }
+
                 let display = match &frame.event.event {
                     Event::TaskStarted(id) => Some(format!("  task {id}: started")),
-                    Event::TaskFailed(_, _) if matches_display(&frame) => {
-                        final_status = format!("failed");
-                        Some(format!("  task failed"))
+                    Event::TaskFailed(_, _) => {
+                        final_status = "failed".to_string();
+                        Some("  task failed".to_string())
                     }
-                    Event::TaskCompleted(_, _) if matches_display(&frame) => {
+                    Event::TaskCompleted(_, _) => {
                         final_status = String::from("completed");
-                        Some(format!("  task completed"))
+                        Some("  task completed".to_string())
                     }
                     Event::AIThinkStarted {
                         agent_id, model, ..
-                    } => Some(format!("  agent {agent_id}: thinking with {model}")),
-                    Event::AIThinkCompleted {
-                        agent_id, latency_ms, ..
                     } => {
-                        Some(format!("  agent {agent_id}: thought completed in {latency_ms}ms"))
+                        let mut anim = ThinkingAnimation::new(ThinkingPattern::Spinner);
+                        let agent_id = *agent_id;
+                        let model = model.clone();
+                        think_anim = Some(tokio::spawn(async move {
+                            let mut interval = tokio::time::interval(std::time::Duration::from_millis(62));
+                            interval.tick().await;
+                            loop {
+                                interval.tick().await;
+                                print!("\r{} agent {agent_id}: thinking with {model}   ", anim.next());
+                                let _ = std::io::stdout().flush();
+                            }
+                        }));
+                        None
+                    }
+                    Event::AIThinkCompleted {
+                        agent_id,
+                        latency_ms,
+                        ..
+                    } => {
+                        if let Some(h) = think_anim.take() {
+                            h.abort();
+                            print!("\r\x1b[K");
+                        }
+                        Some(format!(
+                            "  agent {agent_id}: thought completed in {latency_ms}ms"
+                        ))
+                    }
+                    Event::AIThinkToken { token, .. } => {
+                        if let Some(h) = think_anim.take() {
+                            h.abort();
+                            print!("\r\x1b[K");
+                        }
+                        print!("{token}");
+                        let _ = std::io::stdout().flush();
+                        None
                     }
                     Event::SnapshotCreated(_) => Some("  snapshot created".into()),
                     Event::AgentSpawned(id) => Some(format!("  agent {id}: spawned")),
                     Event::AgentReady(id) => Some(format!("  agent {id}: ready")),
                     Event::AgentCompleted(id) => Some(format!("  agent {id}: completed")),
-                    Event::AgentFailed(id, err) => {
-                        Some(format!("  agent {id}: failed - {err}"))
-                    }
+                    Event::AgentFailed(id, err) => Some(format!("  agent {id}: failed - {err}")),
                     Event::TaskBlocked(id, reason) => {
                         Some(format!("  task {id}: blocked - {reason:?}"))
                     }
@@ -201,10 +252,18 @@ async fn handle_task_create_daemon(
                 }
             }
             Ok(None) => {
+                if let Some(h) = think_anim.take() {
+                    h.abort();
+                    print!("\r\x1b[K");
+                }
                 println!("event stream closed");
                 break;
             }
             Err(e) => {
+                if let Some(h) = think_anim.take() {
+                    h.abort();
+                    print!("\r\x1b[K");
+                }
                 println!("event stream error: {e}");
                 break;
             }
@@ -224,13 +283,6 @@ async fn handle_task_create_daemon(
     );
 
     Ok(())
-}
-
-fn matches_display(frame: &kxai_shared::protocol::EventFrame) -> bool {
-    matches!(
-        &frame.event.event,
-        Event::TaskFailed(_, _) | Event::TaskCompleted(_, _)
-    )
 }
 
 async fn handle_task_create_self_contained(
@@ -274,31 +326,37 @@ async fn handle_task_create_self_contained(
         },
         created_at: chrono::Utc::now(),
         deadline: None,
+        agent_profile: None,
+        tool_permissions: kxai_shared::task::ToolPermissions::default(),
+        retry_feedback: Vec::new(),
     };
 
     let task_id = task.id;
     info!("submitting task: {} ({})", task_id, args.description);
     println!("Task {task_id} created: {}", args.description);
 
-    ctx.cmd_tx
-        .send(RuntimeCommand::SubmitTask(task))
-        .await?;
+    ctx.cmd_tx.send(RuntimeCommand::SubmitTask(task)).await?;
 
     let mut event_rx = ctx.event_bus.subscribe(kxai_shared::id::AgentId::new());
     let mut final_status = String::from("unknown");
 
     let completion_waiter = async {
+        let mut think_anim: Option<tokio::task::JoinHandle<()>> = None;
         loop {
             match event_rx.recv().await {
-                Ok(Event::TaskFailed(event_task_id, err))
-                    if event_task_id == task_id =>
-                {
+                Ok(Event::TaskFailed(event_task_id, err)) if event_task_id == task_id => {
+                    if let Some(h) = think_anim.take() {
+                        h.abort();
+                        print!("\r\x1b[K");
+                    }
                     final_status = format!("failed: {err}");
                     break;
                 }
-                Ok(Event::TaskCompleted(event_task_id, _))
-                    if event_task_id == task_id =>
-                {
+                Ok(Event::TaskCompleted(event_task_id, _)) if event_task_id == task_id => {
+                    if let Some(h) = think_anim.take() {
+                        h.abort();
+                        print!("\r\x1b[K");
+                    }
                     final_status = String::from("completed");
                     break;
                 }
@@ -307,11 +365,42 @@ async fn handle_task_create_self_contained(
                         Event::TaskStarted(id) => Some(format!("  task {id}: started")),
                         Event::AIThinkStarted {
                             agent_id, model, ..
-                        } => Some(format!("  agent {agent_id}: thinking with {model}")),
-                        Event::AIThinkCompleted {
-                            agent_id, latency_ms, ..
                         } => {
-                            Some(format!("  agent {agent_id}: thought completed in {latency_ms}ms"))
+                            let mut anim = ThinkingAnimation::new(ThinkingPattern::Spinner);
+                            let agent_id = *agent_id;
+                            let model = model.clone();
+                            think_anim = Some(tokio::spawn(async move {
+                                let mut interval = tokio::time::interval(std::time::Duration::from_millis(62));
+                                interval.tick().await;
+                                loop {
+                                    interval.tick().await;
+                                    print!("\r{} agent {agent_id}: thinking with {model}   ", anim.next());
+                                    let _ = std::io::stdout().flush();
+                                }
+                            }));
+                            None
+                        }
+                        Event::AIThinkCompleted {
+                            agent_id,
+                            latency_ms,
+                            ..
+                        } => {
+                            if let Some(h) = think_anim.take() {
+                                h.abort();
+                                print!("\r\x1b[K");
+                            }
+                            Some(format!(
+                                "  agent {agent_id}: thought completed in {latency_ms}ms"
+                            ))
+                        }
+                        Event::AIThinkToken { token, .. } => {
+                            if let Some(h) = think_anim.take() {
+                                h.abort();
+                                print!("\r\x1b[K");
+                            }
+                            print!("{token}");
+                            let _ = std::io::stdout().flush();
+                            None
                         }
                         Event::SnapshotCreated(_) => Some("  snapshot created".into()),
                         Event::AgentSpawned(id) => Some(format!("  agent {id}: spawned")),
@@ -336,6 +425,10 @@ async fn handle_task_create_self_contained(
                     }
                 }
                 Err(_) => {
+                    if let Some(h) = think_anim.take() {
+                        h.abort();
+                        print!("\r\x1b[K");
+                    }
                     final_status = String::from("event channel closed");
                     break;
                 }
@@ -410,7 +503,9 @@ async fn handle_task_list() -> anyhow::Result<()> {
             }
         }
     } else {
-        println!("Task listing requires a running daemon. Start one with `kxaid` or use `kxai task create` in self-contained mode.");
+        println!(
+            "Task listing requires a running daemon. Start one with `kxaid` or use `kxai task create` in self-contained mode."
+        );
     }
     Ok(())
 }
@@ -512,5 +607,7 @@ async fn handle_task_retry(task_id: String) -> anyhow::Result<()> {
 }
 
 fn parse_task_id(s: &str) -> Result<kxai_shared::id::TaskId, String> {
-    s.trim().parse().map_err(|e| format!("invalid task id: {e}"))
+    s.trim()
+        .parse()
+        .map_err(|e| format!("invalid task id: {e}"))
 }

@@ -5,7 +5,7 @@ use kxai_shared::protocol::DaemonInfo;
 use crate::error::ClientError;
 
 const PORT_FILE: &str = ".kxai/daemon.json";
-const CONFIG_FILE: &str = "kxai.toml";
+const CONFIG_FILE: &str = ".kxai/kxai.toml";
 
 /// Walk up from `start_dir` looking for `kxai.toml`.
 /// Returns the directory containing the file, or None.
@@ -25,14 +25,11 @@ pub fn find_daemon(start_dir: &Path) -> Option<DaemonInfo> {
     let mut current = Some(start_dir.to_path_buf());
     while let Some(dir) = current {
         let path = dir.join(PORT_FILE);
-        if path.exists() {
-            match std::fs::read_to_string(&path) {
-                Ok(contents) => match serde_json::from_str::<DaemonInfo>(&contents) {
-                    Ok(info) => return Some(info),
-                    Err(_) => {}
-                },
-                Err(_) => {}
-            }
+        if path.exists()
+            && let Ok(contents) = std::fs::read_to_string(&path)
+            && let Ok(info) = serde_json::from_str::<DaemonInfo>(&contents)
+        {
+            return Some(info);
         }
         current = dir.parent().map(|p| p.to_path_buf());
     }

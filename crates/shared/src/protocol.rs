@@ -110,9 +110,9 @@ fn extract_task_id_from_event(event: &Event) -> Option<TaskId> {
         | Event::TaskCompleted(id, _)
         | Event::TaskFailed(id, _)
         | Event::TaskBlocked(id, _) => Some(*id),
-        Event::AIThinkStarted { task_id, .. } | Event::AIThinkCompleted { task_id, .. } => {
-            Some(*task_id)
-        }
+        Event::AIThinkStarted { task_id, .. }
+        | Event::AIThinkCompleted { task_id, .. }
+        | Event::AIThinkToken { task_id, .. } => Some(*task_id),
         _ => None,
     }
 }
@@ -172,6 +172,8 @@ pub struct DaemonStatusResult {
     pub queued_tasks: usize,
     pub total_events: usize,
     pub uptime_secs: u64,
+    #[serde(default)]
+    pub subscriber_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

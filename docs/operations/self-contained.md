@@ -27,7 +27,7 @@ The GUI (`kxai-gui`) is the only crate with native platform dependencies (Metal 
 
 | Dependency | Status |
 |------------|--------|
-| External databases | None — runtime state is in-memory (`HashMap`-backed stores) or optionally on-filesystem (`FilesystemRepository` with content-addressed blob store at `{repo}/.kxai-store/`) |
+ | External databases | None — runtime state is in-memory (`HashMap`-backed stores) or optionally on-filesystem (`FilesystemRepository` with content-addressed blob store at `{repo}/.kxai/store/`) |
 | External message queues | None — event bus uses in-process `tokio::sync::broadcast` channels |
 | External processes | None — the daemon (`kxaid`) is built from this workspace, not installed externally |
 | `cargo` on PATH | Optional — `CommandValidationPipeline` probes for `cargo` at construction. When absent, `TypeCheck`, `Lint`, and `Tests` checks are skipped with a passing result |
@@ -35,14 +35,14 @@ The GUI (`kxai-gui`) is the only crate with native platform dependencies (Metal 
 
 ### Config
 
-- **File**: `kxai.toml` at project root (optional). If absent, all settings use defaults.
+- **File**: `.kxai/kxai.toml` at project root (optional). If absent, all settings use defaults.
 - **Environment variables**: None required at build or runtime. API keys for LLM providers can be set via `KXAI_LLM_API_KEY` or provider-specific vars, but are never checked if using `MockBrain`.
 - **CLI flags**: All configurable via command-line flags. No config file needed.
 
 ### State
 
 - **Port file**: `.kxai/daemon.json` — written by daemon at startup, cleaned up on shutdown. Discovered by walking up from CWD.
-- **Blob store**: `.kxai-store/` — content-addressed blobs (blake3), trees (canonical JSON), and snapshot commit log. Only written when using `FilesystemRepository`.
+- **Blob store**: `.kxai/store/` — content-addressed blobs (blake3), trees (canonical JSON), and snapshot commit log. Only written when using `FilesystemRepository`.
 - **No system-level state**: No `~/.kxai/`, no registry keys, no config in system directories. Everything is project-local.
 
 ## Platform Isolation

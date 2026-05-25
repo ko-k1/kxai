@@ -11,6 +11,8 @@ reading_order: 0
 
 ## A
 
+**A2A (Agent-to-Agent)** — Direct MCP communication between peer nodes at the same rank level. Sibling agents can call each other's MCP tools directly without going through a parent.
+
 **Action** — A concrete operation produced by an agent (modify file, create file, delete file, send message). The basic unit of agent output.
 
 **Actor** — A computational entity with private state, a mailbox for message receipt, and asynchronous message-driven execution. The agent model is built on actors.
@@ -21,7 +23,7 @@ reading_order: 0
 
 **Agent Explosion** — A failure mode where the coordinator spawns too many agents simultaneously, overwhelming system resources.
 
-**Agent Hierarchy** — The 3-tier structure: Root Coordinator → Domain Lead → Worker.
+**Agent Hierarchy** — *(Design / not yet implemented)* Planned 3-tier structure: Root Coordinator → Domain Lead → Worker. Current architecture uses a single daemon with `MockWorkerAgent` for task execution.
 
 **Agent Runtime** — The core runtime component that manages agent lifecycle (spawn, execute, suspend, destroy).
 
@@ -29,7 +31,7 @@ reading_order: 0
 
 ## B
 
-**Brain** — The trait that abstracts LLM invocation. `async fn think(&self, input: Context) -> Response;`. Implementations include OpenAI, Anthropic, mock, and local models.
+**Brain** — *(Legacy term)* The original trait that abstracted LLM invocation. Superseded by **SamplingBackend** which maps to the MCP `sampling/createMessage` protocol. Implementations remain the same: OpenAI, Anthropic, mock, and local models.
 
 **Budget** — Resource limits assigned per task: token budget, time budget, retry budget.
 
@@ -37,13 +39,21 @@ reading_order: 0
 
 **Capability** — A permission granted to an agent, defined as a resource pattern + allowed actions.
 
+**CapabilityGrant** — A signed token issued by a parent node to its child at spawn time, listing the child's permitted tools and constraints. Presented with every MCP tool call for permission verification.
+
 **Capability Security** — The security model where agents have explicit, scoped permissions enforced at every operation.
 
 **Change Proposal** — A packaged set of file changes produced by a worker, submitted for validation and merge.
 
-**CLI** — Command-line interface for interacting with the system (`kxai task create`, `kxai status`, etc.).
+**ChatConfig** — *(See ConversationalAgent)* Configuration for the conversational agent: `allow_destructive`, `max_turns`, `system_prompt`, `max_tool_retries`.
 
-**Code Graph** — The semantic index's graph of code relationships: dependency graph, call graph, ownership graph, trait implementation graph.
+**ChatEvent** — A typed event emitted by the conversational agent during a conversation turn. Variants: `Token`, `ToolCallMade`, `ToolSuccess`, `ToolError`, `ConfirmRequest`, `Done`. Each UI layer renders these according to its visibility settings.
+
+**Chat Session** — An interactive conversation between a user and the ConversationalAgent. State includes conversation history and undo backups.
+
+**CLI** — Command-line interface for interacting with the system (`kxai task create`, `kxai chat`, `kxai status`, etc.).
+
+**Code Graph** — *(Design / not yet implemented)* The semantic index's graph of code relationships. `kxai-semantic` crate has parser stubs only.
 
 **Commit** — The act of merging a validated change proposal into the main codebase.
 
@@ -57,7 +67,13 @@ reading_order: 0
 
 **Context Pollution** — Degradation of AI response quality caused by irrelevant or outdated information in the context.
 
-**Coordinator** — The root agent that manages task decomposition, agent spawning, resource allocation, and conflict resolution.
+**ConfirmRequest** — A ChatEvent variant emitted when the conversational agent wants to perform a destructive operation (`write_file`, `run_command`) and `allow_destructive` is false. The UI pauses and prompts the user to accept or deny.
+
+**ConversationalAgent** — An interactive AI agent that runs a REPL loop with tool-use capability. Users drive kxai through natural language: ask questions, search code, read/write files, run commands, or spawn coding child agents. Emits a `ChatEvent` stream that UI layers render. Uses `SamplingBackend` for LLM inference and a `Tool` registry for tool execution.
+
+**Conversation Turn** — A single user message and the resulting assistant response in a chat session. May involve multiple tool call/result round-trips within one turn.
+
+**Coordinator** — *(Design / not yet implemented)* Planned root agent for task decomposition and agent spawning. Currently task execution is handled by `MockWorkflowDriver`.
 
 **CRDT (Conflict-Free Replicated Data Type)** — A data structure that allows concurrent edits that mathematically guarantee convergence without coordination.
 
@@ -71,13 +87,15 @@ reading_order: 0
 
 **Deterministic Core** — The components of the system that are fully deterministic and testable: scheduler, event bus, validation pipeline, repository, semantic index.
 
-**Domain** — A logical boundary grouping related code (e.g., "auth", "api", "frontend"). Each domain is owned by a domain lead agent.
+**Domain** — *(Design / not yet implemented)* A logical boundary grouping related code (e.g., "auth", "api", "frontend"). Not enforced in current architecture.
 
-**Domain Lead** — A long-lived agent that owns domain context and manages workers within its domain.
+**Domain Lead** — *(Design / not yet implemented)* A long-lived agent that owns domain context. Not implemented.
 
-**Domain Memory** — The memory layer containing domain-specific knowledge (conventions, API contracts, schemas).
+**Domain Memory** — *(Design / not yet implemented)* The memory layer containing domain-specific knowledge. Not implemented — `MemoryStore` trait exists but has no implementation.
 
 ## E
+
+**Escalation** — The process of delegating a tool call from a child node to its parent when the child lacks the required capability. The parent executes the operation on behalf of the child and returns the result.
 
 **Ephemeral Context** — The current LLM context window. Discarded after each inference call.
 
@@ -97,7 +115,7 @@ reading_order: 0
 
 ## G
 
-**Global Memory** — The top-level memory layer containing repository-wide knowledge (coding rules, architecture, structure).
+**Global Memory** — *(Design / not yet implemented)* The top-level memory layer. Not implemented.
 
 ## H
 
@@ -105,7 +123,7 @@ reading_order: 0
 
 ## I
 
-**Impact Analysis** — Deterministic analysis of what breaks if a given file/symbol changes. Uses the semantic index.
+**Impact Analysis** — *(Design / not yet implemented)* Deterministic analysis of what breaks if a given file/symbol changes. Requires semantic index.
 
 **Isolation** — The principle that workers operate on isolated snapshots and cannot interfere with each other.
 
@@ -115,15 +133,19 @@ reading_order: 0
 
 ## L
 
-**LLM (Large Language Model)** — The inference engine used by agents for semantic reasoning. Treated as a pluggable component behind the Brain trait.
+**LLM (Large Language Model)** — The inference engine used by agents for semantic reasoning. Treated as a pluggable component behind the SamplingBackend trait.
 
 **Lock** — A mechanism to prevent conflicting concurrent modifications. See Semantic Lock.
+
+**Log Store** — The central append-only log service. Every node writes a log entry for each operation. Agents read the Log Store before think() to assemble cluster-state context. Exposes MCP tools: log/append, log/query, log/replay.
 
 ## M
 
 **Mailbox** — An agent's message queue. Incoming messages are buffered and processed asynchronously.
 
-**Memory Hierarchy** — The 4-layer memory structure: Global → Domain → Task → Ephemeral.
+**MCP (Model Context Protocol)** — *(Design / not yet implemented in this form)* A protocol layer for AI tools. Current kxai uses a simpler TCP IPC protocol (length-prefixed JSON) for daemon-client communication and a `SamplingBackend` trait for LLM abstraction. MCP integration is planned for the distributed phase.
+
+**Memory Hierarchy** — *(Design / not yet implemented)* Planned 4-layer memory structure. Only `MemoryStore` trait interface exists.
 
 **Memory Pollution** — See Context Pollution.
 
@@ -131,7 +153,7 @@ reading_order: 0
 
 **Message** — A typed communication unit between agents (TaskRequest, TaskResult, CapabilityRequest, etc.).
 
-**Model Router** — The component that selects which LLM to use for a given task based on type, complexity, and cost.
+**Model Router** — *(Design / not yet implemented)* A planned component for LLM selection. Currently provider choice is a flat CLI/config flag (`--llm-provider`).
 
 **Model Tier** — A category of LLM capability/cost: Fast, Balanced, Powerful, Specialized.
 
@@ -140,6 +162,10 @@ reading_order: 0
 ## N
 
 **Negotiation Protocol** — A future mechanism for resolving disagreements between agents (voting, arbitration, compromise).
+
+**Node** — *(Design / not yet implemented)* A process in the planned distributed kxai cluster. Current architecture is single-process (`kxaid`).
+
+**NodeId** — *(Design / not yet implemented)* A planned identifier for distributed nodes. Not used in current single-process architecture.
 
 ## O
 
@@ -169,9 +195,13 @@ reading_order: 0
 
 **Retry** — Task state: a previous attempt failed and the task is being re-executed.
 
-**Root Coordinator** — The top-level coordinator agent that manages the entire system.
+**Root Coordinator** — *(Design / not yet implemented)* A planned top-level coordinator. Not implemented — the daemon's `Runtime` handles task lifecycle directly.
 
 ## S
+
+**Sampling** — MCP protocol method (sampling/createMessage) for requesting LLM inference from an LLM-enabled node. The SamplingBackend trait serves these requests. Enables dynamic model routing across the cluster.
+
+**SamplingBackend** — The trait that abstracts LLM invocation, mapping to the MCP `sampling/createMessage` protocol method. `async fn think(&self, input: Conversation) -> Response;` plus `think_stream` for streaming. Implementations: AnthropicBackend, GeminiBackend, OpencodeBackend, OpenAiCompatibleBackend, MockBackend. Supersedes the legacy **Brain** trait.
 
 **Sandbox** — The isolation mechanism for worker execution (tempdir, worktree, container, microVM).
 
@@ -179,7 +209,7 @@ reading_order: 0
 
 **Semantic Conflict** — A conflict where a change breaks a meaning-level contract (trait, interface, schema) even if no file lines overlap.
 
-**Semantic Index** — The deterministic code understanding layer: AST parsing, symbol resolution, code graphs, impact analysis.
+**Semantic Index** — *(Design / not yet implemented)* The deterministic code understanding layer. `kxai-semantic` crate has parser struct definitions (tree-sitter stubs) but no working analysis pipeline.
 
 **Semantic Lock** — A lock on a meaning-level resource (trait, interface, schema) rather than a file.
 
@@ -188,6 +218,8 @@ reading_order: 0
 **Snapshot** — An isolated, immutable view of the repository at a point in time, given to a worker for exclusive access.
 
 **Spawn** — The act of creating a new agent instance for a task.
+
+**Streamable HTTP** — An MCP transport that uses a single HTTP request with SSE streaming response. Used for peer A2A connections between sibling nodes. Enables bidirectional communication without maintaining two separate connections.
 
 **Structural Memory** — Knowledge of the codebase's physical and logical structure: module graph, symbol table, dependencies.
 
@@ -204,6 +236,14 @@ reading_order: 0
 **Task Memory** — Task-specific context assembled fresh for each task. Discarded on completion.
 
 **Token Budget** — A limit on the number of LLM tokens a task can consume. Prevents token runaway.
+
+**Tool** — An executable capability registered with the ConversationalAgent. Defined by a `ToolDef` (name, description, JSON Schema for args) and an async `call` method. Tools include `search_files`, `grep_code`, `read_file`, `write_file`, `run_command`, `ask_llm`, and `run_coding_task`.
+
+**ToolCall** — A structured request from the LLM to invoke a tool. Contains `id` (correlation), `name`, and `args` matching the tool's JSON Schema. The `ConversationalAgent` routes `ToolCall`s to the matching `Tool` and returns the `ToolResult` back to the LLM.
+
+**ToolDef** — The definition of a tool exposed to the LLM. Contains `name`, `description`, and `input_schema` (JSON Schema object). Each `SamplingBackend` renders `ToolDef[]` into its native tool format.
+
+**ToolResult** — The output of a tool execution. Either `Text(String)` for success or `Error(String)` for failure. Injected back into the conversation so the LLM can continue reasoning.
 
 **Trace** — A record of a single operation's execution, including timing, tokens, and errors.
 

@@ -1,7 +1,7 @@
+use crate::output::format;
 use clap::Args;
 use kxai_client::client::DaemonClient;
 use kxai_shared::id::AgentId;
-use crate::output::format;
 
 #[derive(Args)]
 pub struct AgentCommand {

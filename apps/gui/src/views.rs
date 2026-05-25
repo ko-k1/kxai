@@ -1,14 +1,15 @@
 use gpui::*;
-use kxai_shared::protocol::TaskSummary;
 use kxai_shared::id::TaskId;
+use kxai_shared::protocol::TaskSummary;
 
-use crate::app::{App, Nav};
+use crate::app::{App, FormField, Nav};
 use crate::theme;
 
-pub fn render_task_list(
-    tasks: &[TaskSummary],
-    app_view: &WeakEntity<App>,
-) -> impl IntoElement {
+fn is_printable(key: &str) -> bool {
+    key.len() == 1 && !key.is_empty()
+}
+
+pub fn render_task_list(tasks: &[TaskSummary], app_view: &WeakEntity<App>) -> impl IntoElement {
     div()
         .flex()
         .flex_col()
@@ -26,10 +27,7 @@ pub fn render_task_list(
         )
 }
 
-fn render_header(
-    title: &'static str,
-    app_view: &WeakEntity<App>,
-) -> impl IntoElement {
+fn render_header(title: &'static str, app_view: &WeakEntity<App>) -> impl IntoElement {
     let app = app_view.clone();
     div()
         .flex()
@@ -196,28 +194,42 @@ pub fn render_state_badge(state: &str) -> impl IntoElement {
         _ => theme::TEXT_SECONDARY,
     };
 
-    div()
-        .w(px(80.))
-        .child(
+    div().w(px(80.)).child(
+        div().px(px(6.)).py(px(2.)).bg(color).rounded(px(4.)).child(
             div()
-                .px(px(6.))
-                .py(px(2.))
-                .bg(color)
-                .rounded(px(4.))
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(theme::TEXT_PRIMARY)
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(state.to_string()),
-                ),
-        )
+                .text_size(px(11.))
+                .text_color(theme::TEXT_PRIMARY)
+                .font_weight(FontWeight::MEDIUM)
+                .child(state.to_string()),
+        ),
+    )
+}
+
+fn event_color(event: &str) -> gpui::Rgba {
+    if event.starts_with('✅') || event.starts_with('✔') {
+        theme::ACCENT_GREEN
+    } else if event.starts_with('❌') || event.starts_with('✘') {
+        theme::ACCENT_RED
+    } else if event.starts_with('🧠') {
+        theme::ACCENT_ORANGE
+    } else if event.starts_with('▶') || event.starts_with('📋') || event.starts_with('🤖') || event.starts_with('🔨') {
+        theme::ACCENT_BLUE
+    } else if event.starts_with('⚠') || event.starts_with('📝') || event.starts_with('⏳') {
+        theme::ACCENT_ORANGE
+    } else {
+        theme::TEXT_SECONDARY
+    }
+}
+
+fn event_bg(_event: &str) -> gpui::Rgba {
+    theme::BG_SURFACE
 }
 
 pub fn render_task_detail(
     task: Option<TaskSummary>,
     events: &[String],
     task_id: TaskId,
+    thinking: bool,
     app_view: &WeakEntity<App>,
 ) -> impl IntoElement {
     let app_back = app_view.clone();
@@ -251,10 +263,11 @@ pub fn render_task_detail(
                 .id("back-btn")
                 .on_click(
                     move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
-                        app_back.update(cx, |app, cx| {
-                            app.navigate_to(Nav::TaskList, cx);
-                        })
-                        .ok();
+                        app_back
+                            .update(cx, |app, cx| {
+                                app.navigate_to(Nav::TaskList, cx);
+                            })
+                            .ok();
                     },
                 ),
         );
@@ -386,33 +399,54 @@ pub fn render_task_detail(
                         .px(px(16.))
                         .py(px(8.))
                         .gap(px(4.))
-                        .children(events.iter().map(|event| {
-                            div()
-                                .px(px(8.))
-                                .py(px(4.))
-                                .bg(theme::BG_SURFACE)
-                                .rounded(px(4.))
-                                .child(
+                        .children({
+                            let mut event_children: Vec<gpui::AnyElement> = Vec::new();
+                            if thinking {
+                                event_children.push(
                                     div()
-                                        .text_size(px(12.))
-                                        .text_color(theme::TEXT_SECONDARY)
-                                        .child(event.clone()),
-                                )
-                        }))
+                                        .px(px(8.))
+                                        .py(px(4.))
+                                        .bg(theme::ACCENT_ORANGE)
+                                        .rounded(px(4.))
+                                        .child(
+                                            div()
+                                                .text_size(px(12.))
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(theme::TEXT_PRIMARY)
+                                                .child("🧠 Agent thinking..."),
+                                        )
+                                        .into_any_element(),
+                                );
+                            }
+                            for event in events.iter() {
+                                let color = event_color(event);
+                                let bg = event_bg(event);
+                                event_children.push(
+                                    div()
+                                        .px(px(8.))
+                                        .py(px(4.))
+                                        .bg(bg)
+                                        .rounded(px(4.))
+                                        .child(
+                                            div()
+                                                .text_size(px(12.))
+                                                .text_color(color)
+                                                .child(event.clone()),
+                                        )
+                                        .into_any_element(),
+                                );
+                            }
+                            event_children
+                        })
                         .id("event-list-scroll")
                         .overflow_y_scroll(),
                 )
         }
-        None => div()
-            .flex_1()
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .text_color(theme::TEXT_SECONDARY)
-                    .child("Task not found"),
-            ),
+        None => div().flex_1().flex().items_center().justify_center().child(
+            div()
+                .text_color(theme::TEXT_SECONDARY)
+                .child("Task not found"),
+        ),
     };
 
     div()
@@ -423,10 +457,72 @@ pub fn render_task_detail(
         .child(body)
 }
 
-pub fn render_submit_form(app_view: &WeakEntity<App>) -> impl IntoElement {
+pub fn render_submit_form(
+    description: &str,
+    targets: &str,
+    focus_field: FormField,
+    submitting: bool,
+    submit_message: Option<(bool, SharedString)>,
+    app_view: &WeakEntity<App>,
+) -> impl IntoElement {
     let app_back = app_view.clone();
     let app_cancel = app_view.clone();
     let app_submit = app_view.clone();
+
+    let desc = SharedString::from(description.to_string());
+    let targets = SharedString::from(targets.to_string());
+
+    let desc_focused = focus_field == FormField::Description;
+    let targets_focused = focus_field == FormField::Targets;
+
+    let desc_border_color = if desc_focused {
+        theme::ACCENT_BLUE
+    } else {
+        theme::BORDER
+    };
+    let targets_border_color = if targets_focused {
+        theme::ACCENT_BLUE
+    } else {
+        theme::BORDER
+    };
+
+    let desc_content = if desc.is_empty() && !desc_focused {
+        SharedString::from("Describe what you want to accomplish...")
+    } else {
+        desc.clone()
+    };
+
+    let targets_content = if targets.is_empty() && !targets_focused {
+        SharedString::from("file1.rs\nfile2.rs\n...")
+    } else {
+        targets.clone()
+    };
+
+    let desc_text_color = if desc.is_empty() && !desc_focused {
+        theme::TEXT_MUTED
+    } else {
+        theme::TEXT_PRIMARY
+    };
+
+    let targets_text_color = if targets.is_empty() && !targets_focused {
+        theme::TEXT_MUTED
+    } else {
+        theme::TEXT_PRIMARY
+    };
+
+    let submit_disabled = submitting || desc.is_empty();
+    let submit_bg = if submit_disabled {
+        theme::BG_SURFACE
+    } else {
+        theme::ACCENT_BLUE
+    };
+    let submit_text_color = if submit_disabled {
+        theme::TEXT_MUTED
+    } else {
+        theme::TEXT_PRIMARY
+    };
+
+    let app_key = app_view.clone();
 
     div()
         .flex()
@@ -461,6 +557,7 @@ pub fn render_submit_form(app_view: &WeakEntity<App>) -> impl IntoElement {
                         .on_click(
                             move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
                                 app_back.update(cx, |app, cx| {
+                                    app.reset_form(cx);
                                     app.navigate_to(Nav::TaskList, cx);
                                 })
                                 .ok();
@@ -491,7 +588,7 @@ pub fn render_submit_form(app_view: &WeakEntity<App>) -> impl IntoElement {
                         .gap(px(4.))
                         .child(
                             div()
-                                .text_color(theme::TEXT_SECONDARY)
+                                .text_color(if desc_focused { theme::ACCENT_BLUE } else { theme::TEXT_SECONDARY })
                                 .text_size(px(12.))
                                 .child("Description"),
                         )
@@ -502,12 +599,12 @@ pub fn render_submit_form(app_view: &WeakEntity<App>) -> impl IntoElement {
                                 .bg(theme::BG_SURFACE)
                                 .rounded(px(6.))
                                 .border_1()
-                                .border_color(theme::BORDER)
+                                .border_color(desc_border_color)
                                 .child(
                                     div()
-                                        .text_color(theme::TEXT_MUTED)
+                                        .text_color(desc_text_color)
                                         .text_size(px(14.))
-                                        .child("Describe what you want to accomplish..."),
+                                        .child(desc_content),
                                 ),
                         ),
                 )
@@ -518,7 +615,7 @@ pub fn render_submit_form(app_view: &WeakEntity<App>) -> impl IntoElement {
                         .gap(px(4.))
                         .child(
                             div()
-                                .text_color(theme::TEXT_SECONDARY)
+                                .text_color(if targets_focused { theme::ACCENT_BLUE } else { theme::TEXT_SECONDARY })
                                 .text_size(px(12.))
                                 .child("Targets (one per line)"),
                         )
@@ -529,81 +626,178 @@ pub fn render_submit_form(app_view: &WeakEntity<App>) -> impl IntoElement {
                                 .bg(theme::BG_SURFACE)
                                 .rounded(px(6.))
                                 .border_1()
-                                .border_color(theme::BORDER)
+                                .border_color(targets_border_color)
                                 .child(
                                     div()
-                                        .text_color(theme::TEXT_MUTED)
+                                        .text_color(targets_text_color)
                                         .text_size(px(14.))
-                                        .child("file1.rs\nfile2.rs\n..."),
+                                        .child(targets_content),
                                 ),
                         ),
                 )
                 .child(
                     div()
                         .flex()
-                        .flex_row()
-                        .gap(px(12.))
+                        .flex_col()
+                        .gap(px(8.))
                         .child(
                             div()
-                                .px(px(16.))
-                                .py(px(8.))
-                                .bg(theme::BG_SURFACE)
-                                .rounded(px(6.))
-                                .cursor_pointer()
-                                .hover(|style| StyleRefinement {
-                                    background: Some(theme::BG_HOVER.into()),
-                                    ..style
-                                })
+                                .flex()
+                                .flex_row()
+                                .gap(px(12.))
                                 .child(
                                     div()
-                                        .text_color(theme::TEXT_PRIMARY)
-                                        .text_size(px(14.))
-                                        .child("Cancel"),
-                                )
-                                .id("submit-cancel-btn")
-                                .on_click(
-                                    move |_event: &ClickEvent,
-                                          _window: &mut Window,
-                                          cx: &mut gpui::App| {
-                                        app_cancel.update(cx, |app, cx| {
-                                            app.navigate_to(Nav::TaskList, cx);
+                                        .px(px(16.))
+                                        .py(px(8.))
+                                        .bg(theme::BG_SURFACE)
+                                        .rounded(px(6.))
+                                        .cursor_pointer()
+                                        .hover(|style| StyleRefinement {
+                                            background: Some(theme::BG_HOVER.into()),
+                                            ..style
                                         })
-                                        .ok();
-                                    },
+                                        .child(
+                                            div()
+                                                .text_color(theme::TEXT_PRIMARY)
+                                                .text_size(px(14.))
+                                                .child("Cancel"),
+                                        )
+                                        .id("submit-cancel-btn")
+                                        .on_click(
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  cx: &mut gpui::App| {
+                                                app_cancel.update(cx, |app, cx| {
+                                                    app.reset_form(cx);
+                                                    app.navigate_to(Nav::TaskList, cx);
+                                                })
+                                                .ok();
+                                            },
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .px(px(16.))
+                                        .py(px(8.))
+                                        .bg(submit_bg)
+                                        .rounded(px(6.))
+                                        .cursor_pointer()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .hover(|style| StyleRefinement {
+                                            background: Some(theme::BG_HOVER.into()),
+                                            ..style
+                                        })
+                                        .child(
+                                            div()
+                                                .text_color(submit_text_color)
+                                                .text_size(px(14.))
+                                                .child(if submitting {
+                                                    SharedString::from("Submitting...")
+                                                } else {
+                                                    SharedString::from("Submit Task")
+                                                }),
+                                        )
+                                        .id("submit-task-btn")
+                                        .on_click(
+                                            move |_event: &ClickEvent,
+                                                  _window: &mut Window,
+                                                  cx: &mut gpui::App| {
+                                                app_submit.update(cx, |app, cx| {
+                                                    app.do_submit(cx);
+                                                })
+                                                .ok();
+                                            },
+                                        ),
                                 ),
                         )
-                        .child(
+                        .children(submit_message.map(|(is_err, msg)| {
+                            let color = if is_err { theme::ACCENT_RED } else { theme::ACCENT_GREEN };
                             div()
-                                .px(px(16.))
-                                .py(px(8.))
-                                .bg(theme::ACCENT_BLUE)
-                                .rounded(px(6.))
-                                .cursor_pointer()
-                                .font_weight(FontWeight::MEDIUM)
-                                .hover(|style| StyleRefinement {
-                                    background: Some(theme::BG_HOVER.into()),
-                                    ..style
-                                })
+                                .px(px(12.))
+                                .py(px(6.))
+                                .bg(color)
+                                .rounded(px(4.))
                                 .child(
                                     div()
                                         .text_color(theme::TEXT_PRIMARY)
-                                        .text_size(px(14.))
-                                        .child("Submit Task"),
+                                        .text_size(px(12.))
+                                        .child(msg.clone()),
                                 )
-                                .id("submit-task-btn")
-                                .on_click(
-                                    move |_event: &ClickEvent,
-                                          _window: &mut Window,
-                                          cx: &mut gpui::App| {
-                                        app_submit.update(cx, |app, cx| {
-                                            app.submit_task("task".into(), vec![], cx);
-                                        })
-                                        .ok();
-                                    },
-                                ),
-                        ),
+                        })),
                 ),
         )
+        .id("submit-form-root")
+        .capture_key_down(move |event: &KeyDownEvent, _window: &mut Window, cx: &mut gpui::App| {
+            app_key.update(cx, |app, cx| {
+                match event.keystroke.key.as_str() {
+                    "backspace" => {
+                        match app.focus_field {
+                            FormField::Description => {
+                                let mut s = app.description.to_string();
+                                s.pop();
+                                app.description = s.into();
+                            }
+                            FormField::Targets => {
+                                let mut s = app.targets.to_string();
+                                s.pop();
+                                app.targets = s.into();
+                            }
+                        }
+                        cx.notify();
+                    }
+                    "tab" => {
+                        app.cycle_focus(cx);
+                    }
+                    "enter" => {
+                        app.do_submit(cx);
+                    }
+                    "escape" => {
+                        app.reset_form(cx);
+                        app.navigate_to(Nav::TaskList, cx);
+                    }
+                    other => {
+                        if !event.keystroke.modifiers.control
+                            && !event.keystroke.modifiers.platform
+                            && !event.keystroke.modifiers.alt
+                        {
+                            if let Some(ref kc) = event.keystroke.key_char {
+                                if kc.len() == 1 {
+                                    let c = kc.chars().next().unwrap();
+                                    match app.focus_field {
+                                        FormField::Description => {
+                                            let mut s = app.description.to_string();
+                                            s.push(c);
+                                            app.description = s.into();
+                                        }
+                                        FormField::Targets => {
+                                            let mut s = app.targets.to_string();
+                                            s.push(c);
+                                            app.targets = s.into();
+                                        }
+                                    }
+                                    cx.notify();
+                                }
+                            } else if is_printable(other) {
+                                let c = other.chars().next().unwrap();
+                                match app.focus_field {
+                                    FormField::Description => {
+                                        let mut s = app.description.to_string();
+                                        s.push(c);
+                                        app.description = s.into();
+                                    }
+                                    FormField::Targets => {
+                                        let mut s = app.targets.to_string();
+                                        s.push(c);
+                                        app.targets = s.into();
+                                    }
+                                }
+                                cx.notify();
+                            }
+                        }
+                    }
+                }
+            }).ok();
+        })
 }
 
 pub fn render_disconnected() -> impl IntoElement {

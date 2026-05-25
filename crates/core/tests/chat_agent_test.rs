@@ -1,0 +1,237 @@
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ChatResponse, ConversationalAgent};
+use kxai_core::tool::{ChatMessage, Tool, ToolCall, ToolDef, ToolResult};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+struct TestBackend {
+    tool_name: &'static str,
+}
+
+impl TestBackend {
+    fn new() -> Self {
+        Self { tool_name: "echo" }
+    }
+    fn with_tool(tool_name: &'static str) -> Self {
+        Self { tool_name }
+    }
+}
+
+#[async_trait]
+impl ChatBackend for TestBackend {
+    async fn chat(
+        &self,
+        messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, String> {
+        let last = messages.last().map(|m| m.content.as_str()).unwrap_or("");
+        if last.contains("tool") {
+            Ok(ChatResponse {
+                content: "The result was: ".into(),
+                tool_calls: vec![ToolCall {
+                    id: "call_1".into(),
+                    name: self.tool_name.into(),
+                    args: json!({"text": "hello world"}),
+                }],
+            })
+        } else {
+            Ok(ChatResponse {
+                content: format!("response to: {last}"),
+                tool_calls: Vec::new(),
+            })
+        }
+    }
+}
+
+struct EchoTool;
+
+#[async_trait]
+impl Tool for EchoTool {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "echo".into(),
+            description: "echoes text back".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string" }
+                },
+                "required": ["text"]
+            }),
+            is_destructive: false,
+        }
+    }
+
+    async fn call(&self, args: Value) -> ToolResult {
+        let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
+        ToolResult::Text(format!("echo: {text}"))
+    }
+}
+
+struct DestructiveTool;
+
+#[async_trait]
+impl Tool for DestructiveTool {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "destroy".into(),
+            description: "a destructive tool".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string" }
+                },
+                "required": ["target"]
+            }),
+            is_destructive: true,
+        }
+    }
+
+    async fn call(&self, args: Value) -> ToolResult {
+        let target = args.get("target").and_then(|v| v.as_str()).unwrap_or("");
+        ToolResult::Text(format!("destroyed {target}"))
+    }
+}
+
+#[tokio::test]
+async fn test_text_only_response() {
+    let backend = Arc::new(TestBackend::new());
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(EchoTool)];
+    let config = ChatConfig::default();
+    let mut agent = ConversationalAgent::new(backend, tools, config);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    agent.process_turn("hello".into(), tx).await.unwrap();
+
+    let mut tokens = Vec::new();
+    let mut done = false;
+    while let Some(event) = rx.recv().await {
+        match event {
+            ChatEvent::Token(t) => tokens.push(t),
+            ChatEvent::Done => {
+                done = true;
+            }
+            _ => {}
+        }
+    }
+    let text: String = tokens.into_iter().collect();
+    assert!(text.contains("response to: hello"));
+    assert!(done);
+}
+
+#[tokio::test]
+async fn test_tool_call_loop() {
+    let backend = Arc::new(TestBackend::new());
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(EchoTool)];
+    let config = ChatConfig {
+        allow_destructive: true,
+        max_turns: 10,
+        ..ChatConfig::default()
+    };
+    let mut agent = ConversationalAgent::new(backend, tools.clone(), config);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    agent.process_turn("use a tool".into(), tx).await.unwrap();
+
+    let mut events = Vec::new();
+    while let Some(event) = rx.recv().await {
+        events.push(event);
+    }
+
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::ToolCallMade { name, .. } if name == "echo"))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::ToolSuccess { .. }))
+    );
+    assert!(events.iter().any(|e| matches!(e, ChatEvent::Done)));
+}
+
+#[tokio::test]
+async fn test_destructive_tool_blocked() {
+    let backend = Arc::new(TestBackend::with_tool("destroy"));
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(DestructiveTool)];
+    let config = ChatConfig {
+        allow_destructive: false,
+        ..ChatConfig::default()
+    };
+    let mut agent = ConversationalAgent::new(backend, tools, config);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    agent.process_turn("use the tool".into(), tx).await.unwrap();
+
+    let mut events = Vec::new();
+    while let Some(event) = rx.recv().await {
+        events.push(event);
+    }
+
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::ConfirmRequest { .. }))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::ToolError { .. }))
+    );
+}
+
+#[tokio::test]
+async fn test_destructive_tool_allowed() {
+    let backend = Arc::new(TestBackend::with_tool("destroy"));
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(DestructiveTool)];
+    let config = ChatConfig {
+        allow_destructive: true,
+        ..ChatConfig::default()
+    };
+    let mut agent = ConversationalAgent::new(backend, tools, config);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    agent.process_turn("use the tool".into(), tx).await.unwrap();
+
+    let mut events = Vec::new();
+    while let Some(event) = rx.recv().await {
+        events.push(event);
+    }
+
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::ToolError { .. }))
+    );
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::ToolSuccess { .. }))
+    );
+}
+
+#[tokio::test]
+async fn test_unknown_tool_error() {
+    let backend = Arc::new(TestBackend::new());
+    let tools: Vec<Arc<dyn Tool>> = vec![]; // no tools registered
+    let config = ChatConfig::default();
+    let mut agent = ConversationalAgent::new(backend, tools, config);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    agent.process_turn("use the tool".into(), tx).await.unwrap();
+
+    let mut events = Vec::new();
+    while let Some(event) = rx.recv().await {
+        events.push(event);
+    }
+
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, ChatEvent::ToolError { name, .. } if name == "echo"))
+    );
+}

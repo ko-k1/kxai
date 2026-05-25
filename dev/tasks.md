@@ -30,9 +30,9 @@ last_updated: 2026-05-16
 - **Status**: ✅ done | **Priority**: medium | **Area**: daemon
 - **Depends on**: T-001
 - **Desc**: `SubscribeFilter` (kind + value) is parsed from the
-  subscribe request and stored, but `fan_out()` ignores it and
-  forwards all events to all subscribers. Implement filter evaluation
-  so subscribers receive only matching events.
+  subscribe request and stored. `spawn_fan_out()` evaluates
+  `filter.matches(&record)` before forwarding — subscribers receive
+  only events matching their filter.
 - **Acceptance**: A subscriber with `SubscribeFilter { kind: "task", value: task_id }`
   receives only events related to that specific task.
 
@@ -45,16 +45,16 @@ last_updated: 2026-05-16
   wayland/xkbcommon).
 - **Acceptance**: `cargo build -p kxai-gui` succeeds and launches a window.
 
-### T-005: CLI command stubs
+### T-005: CLI command stubs → real implementations
 - **Status**: ✅ done | **Priority**: medium | **Area**: cli
 - **Depends on**: —
-- **Desc**: Several CLI commands exist as stubs in `apps/cli/src/commands/`:
-  - `trace.rs` — no-op
-  - `agent.rs` — no-op
-  - `config.rs` — no-op
-  - `status.rs` — partial (daemon status via auto-detect)
-  - `start.rs` — daemon-style loop (works)
-  Needs real implementations or explicit error messages.
+- **Desc**: All CLI commands in `apps/cli/src/commands/` now have real implementations:
+  - `trace.rs` — subscribes to daemon events for a task, prints until terminal event. `log` adds timestamps. `metrics` calls `daemon_status()`.
+  - `agent.rs` — `list` calls daemon `list_agents()`. `kill` calls `kill_agent()`. `inspect` remains a stub (no RPC exists yet).
+  - `config.rs` — `show` reads and displays `.kxai/kxai.toml`. `validate` checks TOML parse validity.
+  - `status.rs` — connects to daemon, displays running/queued tasks, total events, uptime in table.
+  - `start.rs` — daemon-style loop (works).
+  - `chat.rs` — interactive readline session with inline tool call display.
 
 ### T-006: Dead code cleanup
 - **Status**: ✅ done | **Priority**: low | **Area**: all
@@ -64,43 +64,42 @@ last_updated: 2026-05-16
   `cmd_tx` param prefixed with `_`.
 
 ### T-007: Real LLM integration for daemon
-- **Status**: pending | **Priority**: medium | **Area**: daemon
+- **Status**: ✅ done | **Priority**: medium | **Area**: daemon
 - **Depends on**: —
-- **Desc**: Daemon currently uses `MockBrain` by default. Daemon config
-  and CLI flags support provider selection (`--llm-provider`,
-  `--llm-api-key`, `--llm-model`, `--llm-base-url`) and the `create_brain`
-  function in `main.rs` wires OpenAI-compatible providers, but the
-  worker agent (`MockWorkerAgent`) is a stub that completes instantly.
-  Replace with real agent behavior.
-- **Acceptance**: `kxaid --llm-provider openai --llm-api-key $KEY` runs
-  real AI inferences on submitted tasks.
+- **Desc**: Added `PROVIDER_PRESETS` (12 providers) with per-provider
+  defaults, `resolve_api_key()` helper for env var fallback,
+  native `AnthropicBackend`/`GeminiBackend` branches (renamed from Brain),
+  and provider presets lookup in the catch-all path. Daemon now supports
+  all 12 providers.
+- **Acceptance**: `kxaid --llm-provider anthropic --llm-api-key $KEY`
+  and all other 11 providers work with correct defaults and env vars.
 
 ### T-008: HTTP-TCP parity for daemon features
-- **Status**: pending | **Priority**: medium | **Area**: daemon
+- **Status**: ✅ done | **Priority**: medium | **Area**: daemon
 - **Depends on**: T-002
-- **Desc**: The HTTP handlers implement features (like `cancel_task` with real
-  `RuntimeCommand::CancelTask`, and `retry_task` with task lookup + re-submit)
-  that the TCP handlers lack. HTTP also has SSE, CORS, structured error responses.
-  TCP handlers should get the same level of implementation.
+- **Desc**: TCP handlers now implement `cancel_task` (sends `RuntimeCommand::CancelTask`)
+  and `retry_task` (looks up original task, clones with fresh ID + Pending state,
+  submits via `RuntimeCommand::SubmitTask`). Both return structured JSON responses.
+  HTTP retains SSE, CORS, and the SPA dashboard as additional features.
 - **Acceptance**: Both TCP and HTTP paths produce identical behavior for
   `cancel_task`, `retry_task`, and `list_tasks`.
 
 ### T-009: Scheduler — track running + completed tasks
-- **Status**: pending | **Priority**: low | **Area**: core
+- **Status**: ✅ done | **Priority**: low | **Area**: core
 - **Depends on**: —
-- **Desc**: `Scheduler::queued_tasks()` only returns queued (pending/runnable)
-  tasks. There's no method to get running or completed tasks. The `tasks` map
-  in `Runtime` fills this gap but isn't directly queryable via RPC.
-  Either extend scheduler or expose the tasks map through the protocol.
+- **Desc**: `DaemonState.tasks` (an `Arc<RwLock<HashMap<TaskId, Task>>>`) exposes all
+  tasks across all states to both TCP handler `list_tasks` / `get_task` and HTTP
+  `GET /api/tasks`. This bypasses the scheduler's queue-only view. Scheduler
+  still tracks `running_tasks` / `completed_tasks` internally for DAG resolution.
 - **Acceptance**: A `list_tasks` RPC returns all tasks across all states,
   not just queued ones.
 
-### T-010: Doc sync — aspirational docs vs actual codebase
-- **Status**: partial | **Priority**: low | **Area**: docs
-- **Desc**: `docs/project-structure.md` updated to match current layout.
-  `docs/architecture.md`, `docs/interaction-model.md`, `docs/configuration.md`,
-  and `docs/roadmap.md` still describe a planned system (NATS, PostgreSQL, multi-process)
-  that differs from actual daemon+TCP+client architecture.
+### T-010: Doc sync — project-structure + conversational-agent
+- **Status**: ✅ done | **Priority**: low | **Area**: docs
+- **Depends on**: —
+- **Desc**: `docs/project-structure.md` updated to match current layout (fs_repo/ module dir,
+  workspace deps cleanup, semantic crate). `docs/agents/conversational-agent.md` added
+  with implementation-ready detail.
 
 ### T-011: ContentStore — content-addressed blob layer
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
@@ -148,11 +147,97 @@ last_updated: 2026-05-16
 - **Status**: ✅ done | **Priority**: high | **Area**: all
 - **Desc**: Removed `KXAI_LIB_SEARCH_PATH` build gate (`crates/shared/build.rs`),
   removed `kxai-semantic` from workspace members, config file moved to
-  `kxai.toml` at project root (daemon + CLI), `CommandValidationPipeline`
+  `.kxai/kxai.toml` at project root (daemon + CLI), `CommandValidationPipeline`
   gracefully degrades when `cargo` is not on `$PATH`.
 - **Acceptance**: `cargo build --workspace --exclude kxai-gui` succeeds without
   any env vars. `cargo test --workspace --exclude kxai-gui` passes.
-  Daemon reads `kxai.toml` from project root. CLI merges `kxai.toml` with CLI args.
+  Daemon reads `.kxai/kxai.toml` from project root. CLI merges `.kxai/kxai.toml` with CLI args.
+
+### T-018: Docs — conversational agent architecture
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Depends on**: —
+- **Desc**: Created `docs/agents/conversational-agent.md` (full architecture: Tool trait,
+  ChatEvent stream, ChatConfig, ConversationalAgent loop, 7 built-in tools, 
+  visibility levels, undo system). Created `docs/adr/0004-conversational-agent.md` (decisions).
+  Updated glossary, INDEX, architecture.md, roadmap.md with new terms and entries.
+- **Acceptance**: All docs are consistent. INDEX.md has entries for both new docs.
+  Glossary defines Tool, ToolCall, ToolDef, ToolResult, ChatEvent, ChatConfig,
+  Chat Session, ConfirmationRequest, ConversationalAgent, Conversation Turn.
+
+### T-019: Core types — Tool trait + ChatEvent + ChatConfig
+- **Status**: ✅ done | **Priority**: high | **Area**: core
+- **Depends on**: T-018
+- **Desc**: Implemented `Tool` trait (`ToolDef`, `ToolCall`, `ToolResult`) in
+  `crates/core/src/tool.rs`. Implemented `ChatConfig`, `ChatEvent`, `ChatResponse`,
+  `ConversationalAgent` (full tool loop with destructive confirmation) in
+  `crates/core/src/chat.rs`. `ChatBackend` trait with `tools: &[ToolDef]` param.
+- **Acceptance**: ConversationalAgent handles multi-turn tool loops with
+  confirmation gating for destructive tools.
+
+### T-020: Backend tool support — tools on Conversation
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
+- **Depends on**: T-019
+- **Desc**: Added `tools: Vec<ToolDef>` field to `Conversation`. Added
+  `tool_calls: Vec<ToolCall>` field to `Response`. Provider backends
+  render tools in native format and parse tool calls from responses.
+- **Acceptance**: All 5 backends (mock, anthropic, gemini, openai-compat, opencode)
+  compile and populate tool_calls correctly.
+
+### T-021: Non-destructive tools
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
+- **Depends on**: T-020
+- **Desc**: Implemented `search_files` (glob), `grep_code` (regex), `read_file` (tokio::fs).
+  `builtin_tools()` factory in `chat_tools/mod.rs`.
+- **Acceptance**: Each tool callable with expected args.
+
+### T-022: CLI chat command
+- **Status**: ✅ done | **Priority**: high | **Area**: cli
+- **Depends on**: T-021
+- **Desc**: `apps/cli/src/commands/chat.rs` — stdin readline, ChatEvent stream renderer,
+  inline tool call display, confirm prompt. Registered in mod.rs and main.rs with full arg parsing.
+- **Acceptance**: `cargo run -p kxai-cli -- chat --provider mock` starts interactive session.
+
+### T-023: Destructive tools + undo
+- **Status**: partial | **Priority**: high | **Area**: infrastructure
+- **Depends on**: T-022
+- **Desc**: `write_file` (with is_destructive flag, create_parents support), `run_command` (with timeout).
+  `run_coding_task` deferred (requires child WorkerAgent spawning). Undo system not yet built.
+- **Acceptance**: write_file writes content. run_command executes with timeout. Both marked is_destructive.
+
+### T-024: Full provider tool calling
+- **Status**: ✅ done | **Priority**: medium | **Area**: infrastructure
+- **Depends on**: T-021
+- **Desc**: Native `tool_use` for Anthropic, `functionCall` for Gemini, `tool_calls` for
+  OpenAI-compat backends. `is_destructive` field on `ToolDef` for tool-level metadata.
+- **Acceptance**: Each backend correctly renders tool defs and parses tool calls from API responses.
+
+### T-025: TUI chat mode
+- **Status**: ✅ done | **Priority**: medium | **Area**: tui
+- **Depends on**: T-022
+- **Desc**: New `Mode::Chat` in `apps/tui/src/app.rs`. Conversation pane, input pane,
+  collapsible tool log sidebar. Event routing for ChatEvent stream.
+- **Acceptance**: Full TUI chat experience with expandable tool calls.
+
+### T-026: Doc sync — remaining aspirational docs (architecture, config, interaction, roadmap)
+- **Status**: ✅ done | **Priority**: low | **Area**: docs
+- **Depends on**: T-010
+- **Desc**: Four docs still describe a planned system different from the current codebase:
+  - **`docs/architecture/architecture.md`** — Rewrite from 3-layer hierarchy (Root→Lead→Worker) to
+    actual daemon+TCP+HTTP+client architecture. Drop agent types that don't exist (Planner, Backend,
+    Frontend, Reviewer, Tester). Describe EventBus, Runtime, Scheduler, Repository as they are.
+  - **`docs/architecture/configuration.md`** — Replace deeply nested toml with current flat
+    `.kxai/kxai.toml` (`[system]`, `[llm]`, `[server]`). Remove `KXAI_LIB_SEARCH_PATH` reference
+    (build gate was removed). Update validation examples to match current `DaemonConfig` struct.
+  - **`docs/agents/interaction-model.md`** — Add TUI (`kxai-tui`), TCP IPC, actual CLI command set.
+    Remove Discord/Slack bot fantasy. Replace "System Runtime" diagram with actual
+    daemon↔client topology. Update REST API paths to match actual `/api/` routes.
+  - **`docs/vision/roadmap.md`** — Update checkbox statuses to match reality (Phase 1 mostly done,
+    Phase 2 partially). Mark completed conversational agent items.
+  - **`docs/INDEX.md`** — Update architecture.yaml and interaction-model.yaml entries.
+  - **`docs/glossary.md`** — Update or note entries that reference aspirational concepts
+    (Agent Hierarchy, Root Coordinator, etc.).
+- **Acceptance**: A new developer reading these docs understands the actual current system:
+  single daemon process, TCP IPC, HTTP dashboard, CLI/TUI/GUI clients, no PostgreSQL/NATS/queues.
 
 ## Backlog
 

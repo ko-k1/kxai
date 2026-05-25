@@ -342,7 +342,7 @@ mod tests {
     use kxai_shared::event::{ChangeType, FileChange};
     use kxai_shared::id::TaskId;
     use kxai_shared::task::{
-        ContextKind, ContextRef, Scope, Task, TaskBudget, TaskKind, TaskState,
+        ContextKind, ContextRef, Scope, Task, TaskBudget, TaskKind, TaskState, ToolPermissions,
     };
 
     use super::CommandValidationPipeline;
@@ -364,6 +364,9 @@ mod tests {
             budget: TaskBudget::default(),
             created_at: Utc::now(),
             deadline: None,
+            agent_profile: None,
+            tool_permissions: ToolPermissions::default(),
+            retry_feedback: Vec::new(),
         }
     }
 

@@ -1,8 +1,8 @@
 ---
 title: Interaction Model
-tags: [cli, discord, slack, api, ui, interface]
-related: [../core/workflow.md, ../architecture/configuration.md]
-glossary: [CLI, API, Discord Bot, Slack Bot, Web Dashboard, Event-Driven Control]
+tags: [cli, tui, api, daemon, protocol]
+related: [../architecture/architecture.md, ../core/workflow.md, ../agents/conversational-agent.md]
+glossary: [Daemon, DaemonClient, TCP IPC, SSE, Event Frame]
 priority: required
 reading_order: 8
 ---
@@ -11,230 +11,205 @@ reading_order: 8
 
 ## Design Principle
 
-The system is **not an IDE** — it is a **distributed engineering runtime** that can be controlled from multiple interfaces. The primary interaction model is command/event-based, not GUI-based.
+kxai is a **single daemon process** (`kxaid`) that serves multiple consumer clients over TCP and optional HTTP. Clients are stateless — they discover the daemon via a port file (`.kxai/daemon.json`), open a persistent TCP connection, and exchange length-prefixed JSON frames.
 
 ```
-User
- ├── CLI          (direct command)
- ├── Discord Bot  (chat command)
- ├── Slack Bot    (chat command)
- ├── Web Dashboard (visual monitoring)
- └── API           (programmatic control)
-      │
-      ▼
-  ┌──────────┐
-  │ System   │
-  │ Runtime  │
-  └──────────┘
-      │
-      ▼
-  Agent Workers
+                    ┌──────────────┐
+                    │   kxaid      │  ← TCP listener (:42137) + optional HTTP server (:42138)
+                    │  (daemon)    │
+                    └──────┬───────┘
+                           │ TCP (length-prefixed JSON)
+              ┌────────────┼──────────────┐
+              ▼            ▼              ▼
+        ┌──────────┐ ┌──────────┐ ┌──────────────┐
+        │ kxai     │ │ kxai-tui │ │ kxai-gui     │
+        │ (CLI)    │ │ (TUI)    │ │ (GUI, gpui)  │
+        └──────────┘ └──────────┘ └──────────────┘
+
+        HTTP clients → kxaid :42138 → REST API + SSE event stream + SPA dashboard
 ```
 
-## CLI
+## TCP IPC Protocol
 
-Primary interface during development. Designed for scriptability and composability.
+The daemon listens on `127.0.0.1:42137` (configurable). Frames are length-prefixed JSON:
+
+1. Read 4 bytes (u32 LE message length)
+2. Read N bytes of UTF-8 JSON
+3. Deserialize as `RequestEnvelope` or `ResponseEnvelope`
+
+### Request Format
+
+```json
+{
+    "id": 1,
+    "method": "submit_task",
+    "params": { "description": "...", "targets": ["..."], "kind": "implement" }
+}
+```
+
+### Response Format
+
+```json
+{
+    "id": 1,
+    "result": { "task_id": "task_abc123" },
+    "error": null
+}
+```
+
+Error responses include an `error` string field instead of `result`.
+
+### Supported Methods
+
+| Method | Params | Returns |
+|--------|--------|---------|
+| `submit_task` | `description`, `targets`, `kind` | `task_id` |
+| `list_tasks` | — | `Vec<TaskSummary>` |
+| `get_task` | `task_id` | `Task` |
+| `cancel_task` | `task_id` | `cancelled` |
+| `retry_task` | `task_id` | `retried`, `new_task_id` |
+| `list_agents` | — | `Vec<AgentId>` |
+| `kill_agent` | `agent_id` | `killed` |
+| `daemon_status` | — | scheduler + event bus stats |
+| `subscribe` | `filter` | event stream (see below) |
+| `unsubscribe` | `subscription_id` | — |
+
+### Event Streaming
+
+After `subscribe`, the daemon pushes `EventFrame` messages to the client:
+
+```json
+{
+    "subscription_id": 1,
+    "event": { "event": { ... }, "agent_id": null, "timestamp": "..." }
+}
+```
+
+Filters: `{ "kind": "all" }` (everything), `{ "kind": "task", "value": "task_abc" }` (specific task), `{ "kind": "agent", "value": "agent_xyz" }` (specific agent).
+
+## CLI (`kxai`)
+
+Primary interface for scripted and interactive use.
 
 ### Commands
 
 ```
 Task Management:
-  kxai task create      Create a new task
-  kxai task list        List all tasks (with status, priority)
-  kxai task status      Show task details and trace
-  kxai task cancel      Cancel a running task
-  kxai task retry       Retry a failed task
+  kxai task create <description> -t <targets> [--kind] [--connect]
+  kxai task list
+  kxai task status <task-id>
+  kxai task cancel <task-id>
+  kxai task retry <task-id>
 
 Agent Management:
-  kxai agent list       List active agents
-  kxai agent inspect    Show agent details + trace
-  kxai agent kill       Terminate a specific agent
+  kxai agent list
+  kxai agent inspect <agent-id>
+  kxai agent kill <agent-id>
 
-System Control:
-  kxai status           System overview (agents, queue, tokens, cost)
-  kxai pause            Pause task processing
-  kxai resume           Resume task processing
+Interactive:
+  kxai chat [--provider <name>] [--allow-destructive]
 
-Observability:
-  kxai trace            Show trace tree for a task or agent
-  kxai log              View event log (filtered)
-  kxai metrics          Show system metrics
+Daemon Control:
+  kxai start [--port] [--workers] [--repo-path] [--llm-*]
 
-Configuration:
-  kxai config show      Show current config
-  kxai config set       Set config value
-  kxai config validate  Validate config file
+System:
+  kxai status
+  kxai trace <task-id>
+  kxai log <task-id>
+  kxai config show
+  kxai config validate
+  kxai metrics
 ```
 
-### Example Session
+### Task Creation
+
+Tasks can run in two modes:
+
+- **Self-contained** (default): The CLI initializes its own in-process runtime, executes the task, and exits. No daemon needed.
+- **Daemon mode** (`--connect`): The CLI submits the task to a running `kxaid` and streams events back.
 
 ```
-$ kxai task create --kind implement --scope "src/auth/" --description "Add OAuth support"
-✓ Task created: task_abc123
-  Dependencies resolved: 3
-   · task_abc122 (Schema: User migration)
-   · task_abc121 (Trait: AuthService definition)
-   · task_abc120 (Tests: auth service)
+# Self-contained (no daemon needed)
+kxai task create "fix typo in handler" -t src/main.rs
 
-$ kxai task status task_abc123
-Task:     task_abc123 · Add OAuth support
-Status:   Running (Worker #42, Backend Lead)
-┌──────────────────────┬──────────┬────────┐
-│ Phase                │ Status   │ Time   │
-├──────────────────────┼──────────┼────────┤
-│ Context Assembly     │ ✓        │ 0.1s   │
-│ Snapshot Created     │ ✓        │ 0.05s  │
-│ AI Think             │ ●        │ 1.2s   │
-│ Validation           │ pending  │        │
-│ Commit               │ pending  │        │
-└──────────────────────┴──────────┴────────┘
-Tokens: 340 used of 4000 budgeted
-Model: claude-haiku (escalation: claude-sonnet)
-
-$ kxai trace task_abc123
-task_abc123: Add OAuth support
-  ├── [10:20:01] WorkerSpawned      backend-worker-42
-  ├── [10:20:01] ContextAssembled  2 files, 3400 tokens
-  ├── [10:20:01] SnapshotCreated   /tmp/kxai/snap_abc
-  ├── [10:20:02] AIThinkStarted    claude-haiku
-  ├── [10:20:03] AIThinkCompleted  340/860 tokens, 1.2s
-  ├── [10:20:03] ValidationStarted
-  │    ├── AST     ✓
-  │    ├── TypeCheck ✓
-  │    ├── Lint    ✓
-  │    └── Security ✓
-  ├── [10:20:03] CommitProposed    1 file, +42/-5
-  └── [10:20:03] CommitAccepted    merged to main
+# Daemon mode (requires kxaid running)
+kxai task create "add auth" -t src/auth.rs --connect
 ```
 
-## Discord / Slack Bot
+### Chat
 
-Planned future chat interface for quick operations. Designed for non-blocking, async control once the integration is implemented.
-
-### Command Pattern
+Interactive conversational agent with tool-use capability:
 
 ```
-/task <kind> <scope> <description>
-  Create a new task
-  Example: /task implement src/auth "Add OAuth support"
-
-/status
-  Show system overview
-
-/review <branch-or-task>
-  Request review
-
-/spawn <agent-type> <task>
-  Explicitly spawn an agent for a task
-
-/cancel <task-id>
-  Cancel a running task
-
-/trace <task-id>
-  Show task trace
-
-/metrics
-  Show system metrics
+kxai chat
+kxai chat --provider anthropic --allow-destructive
 ```
 
-### Bot Example
+Runs a REPL loop. See [`conversational-agent.md`](conversational-agent.md).
 
-```
-User: /task implement src/auth "Add OAuth login flow"
+## TUI (`kxai-tui`)
 
-Bot: ✓ Task created: task_abc123
-  ├── Kind: Implement
-  ├── Scope: src/auth/
-  ├── Priority: Normal
-  └── Status: Scheduled (dependencies: 2)
-
-  I'll notify you when it completes.
-
-User: /status
-
-Bot: System Status
-  ├── Active agents: 2
-  ├── Queue depth: 1
-  ├── Tokens today: 12,450
-  ├── Cost today: $0.31
-  └── Tasks today: 5/6 passed
-
-  Recent:
-  ✓ task_abc122: Schema migration (1.2s)
-  ● task_abc123: OAuth flow (running, 0.8s)
-  ◌ task_abc124: Frontend form (queued)
-```
-
-## Web Dashboard
-
-Visual interface for monitoring and management.
+Terminal dashboard built with Ratatui. Connects to a running daemon via auto-discovered port.
 
 ### Views
 
-1. **Overview** — Active agents, queue, token usage, cost, recent events
-2. **Agent Tree** — Hierarchical visualization of running agents
-3. **Task Board** — Kanban-style view of task states
-4. **Trace View** — Span-by-span timeline of task execution
-5. **Metrics** — Graphs of system metrics over time
-6. **Settings** — Configuration management
+- **Task List** — Table with ID, description, kind, state, created timestamp
+- **Task Detail** — Info pane + scrollable 100-event log
+- **Chat Mode** — Conversation pane + input pane + collapsible tool call sidebar
 
-### API
+### Keyboard Shortcuts
 
-Programmatic interface for integration with other tools.
+| Key | Action |
+|-----|--------|
+| j/k | Navigate task list |
+| Enter | Open task detail |
+| Esc | Back to task list |
+| r | Retry selected task |
+| c | Cancel selected task |
+| t | Toggle to chat mode |
+| q | Quit |
 
-```http
-POST /api/v1/tasks
-Content-Type: application/json
+Auto-refreshes every 5 seconds. Disconnect splash on connection loss.
 
-{
-    "kind": "implement",
-    "scope": "src/auth",
-    "description": "Add OAuth support",
-    "priority": 100
-}
+## GUI (`kxai-gui`)
 
-Response: {
-    "task_id": "task_abc123",
-    "status": "created",
-    "created_at": "2026-05-11T10:20:00Z"
-}
-```
+Desktop application built with Zed's gpui framework. Structurally complete but **blocked on build** — requires macOS (Xcode + Metal) or Linux (X11/Wayland with GPU drivers).
 
-```http
-GET /api/v1/tasks/task_abc123
-Response: {
-    "task_id": "task_abc123",
-    "status": "running",
-    "agent_id": "backend-worker-42",
-    "phases": [...],
-    "tokens_used": 340,
-    "created_at": "2026-05-11T10:20:00Z"
-}
-```
+### Views (Implemented)
 
-```http
-GET /api/v1/metrics
-Response: {
-    "active_agents": 2,
-    "queue_depth": 1,
-    "tokens_today": 12450,
-    "cost_today": 0.31,
-    "tasks_today": {"total": 6, "passed": 5, "failed": 1}
-}
-```
+- App model with `DaemonState` (Disconnected / Connecting / Connected)
+- Task list, task detail, submit form, connection splash
+- GitHub-dark theme
+
+## HTTP API (REST + SSE)
+
+When `kxaid` is started with `--http-port` (or `http_port` in config, default 42138), an Axum HTTP server is available:
+
+| Method | Route | Description |
+|--------|-------|-------------|
+| GET | `/` | SPA dashboard (single HTML page) |
+| GET | `/api/tasks` | List all tasks |
+| POST | `/api/tasks` | Submit a task (JSON body: `description`, `kind`, `targets`) |
+| POST | `/api/tasks/{id}/cancel` | Cancel a task |
+| POST | `/api/tasks/{id}/retry` | Retry a task |
+| GET | `/api/status` | Daemon status (running/queued tasks, event count, uptime) |
+| GET | `/api/events` | SSE event stream |
+
+### SPA Dashboard
+
+The SPA at `/` provides a dark-themed browser dashboard with task list, task detail, and submit form. It uses the REST API for queries and SSE for real-time event push.
 
 ## Event-Driven Control
 
-Advanced users can interact via the event bus directly:
+Advanced users and scripts can subscribe to the daemon's event bus via TCP IPC (`subscribe` method) or HTTP SSE (`/api/events`). Events include task lifecycle events (Created, Running, Passed, Failed, Cancelled), agent events, and system events.
 
-```
-Publish: TaskCreated
-  → System reacts
-Subscribe: TaskCompleted, TaskFailed
-  → User receives notifications
-```
+---
 
-This enables:
-- CI/CD integration (e.g., automatically fix build failures)
-- IDE plugins (e.g., submit tasks from editor)
-- Custom automation scripts
+## Related Documents
+
+| Document | Relationship |
+|----------|-------------|
+| [Architecture](../architecture/architecture.md) | System topology |
+| [Conversational Agent](conversational-agent.md) | CLI/TUI chat mode implementation |
+| [Configuration](../architecture/configuration.md) | Config file and CLI flags |
+| [Glossary](glossary.md) | Protocol and client terminology |

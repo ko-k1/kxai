@@ -46,7 +46,7 @@ struct MockBrain {
     default: MockResponse,
 }
 
-impl Brain for MockBrain {
+impl SamplingBackend for MockBackend {
     async fn think(&self, input: Context) -> Response {
         // Match input pattern to predefined response
         for (pattern, response) in &self.responses {

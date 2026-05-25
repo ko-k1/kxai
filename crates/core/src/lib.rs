@@ -1,9 +1,11 @@
 pub mod agent;
+pub mod chat;
 pub mod event;
 pub mod memory;
 pub mod message;
 pub mod runtime;
 pub mod scheduler;
 pub mod task;
+pub mod tool;
 pub mod validation;
 pub mod workflow;

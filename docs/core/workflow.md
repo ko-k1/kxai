@@ -30,7 +30,7 @@ Select agent type by task kind, assign capabilities by task scope, inject contex
 Isolated workspace created for the worker. Isolation methods (by strength): temp dir with file copies, git worktree, container sandbox. Worker operates on this snapshot exclusively — no other agent touches it.
 
 ### 5. AI Think (Conditional)
-AI invoked only for **semantic reasoning** (code gen, RCA, refactoring, review). Deterministic tasks (cargo check, format, known fix patterns) skip AI. Called through the `Brain` trait (see `crates/core/src/brain.rs`). Enables mock LLM for testing, model routing, offline fallback, A/B comparison.
+AI invoked only for **semantic reasoning** (code gen, RCA, refactoring, review). Deterministic tasks (cargo check, format, known fix patterns) skip AI. Called through the `SamplingBackend` trait (see `crates/infrastructure/src/llm/mod.rs`). Enables mock LLM for testing, model routing, offline fallback, A/B comparison.
 
 ### 6. Validation Pipeline
 Every change passes all deterministic checks before merge:

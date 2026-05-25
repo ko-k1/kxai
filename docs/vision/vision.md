@@ -59,7 +59,7 @@ This means the system runs autonomously the vast majority of the time. AI is cal
 
 - **System-first, AI-assisted** — The runtime is a deterministic state machine. AI operates on top of it.
 - **Deterministic core** — The core workflow engine, scheduler, and validation pipeline must be fully deterministic and testable.
-- **AI as pluggable engine** — The LLM backend is a replaceable component behind a `Brain` trait. Mock first, integrate later.
+- **AI as pluggable engine** — The LLM backend is a replaceable component behind a `SamplingBackend` trait (MCP sampling protocol). Mock first, integrate later.
 - **Cost awareness** — Every AI invocation has a cost (tokens, latency, compute). The system should use cheap models first and escalate to expensive models only when needed.
 - **Observability by default** — All AI actions are recorded in an append-only reasoning log. Every decision is traceable, replayable, and auditable.
 

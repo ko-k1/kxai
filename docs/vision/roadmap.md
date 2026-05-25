@@ -28,57 +28,56 @@ Phase 5: Distributed         ████████░░░░   (scaling)
 ### Components
 
 #### 1.1 Core Types
-- [ ] `Task` struct with state machine
-- [ ] `Event` enum with core event types
-- [ ] `AgentId`, `TaskId`, `SnapshotId` identifiers
-- [ ] `Message` enum for agent communication
+- [x] `Task` struct with state machine
+- [x] `Event` enum with core event types
+- [x] `AgentId`, `TaskId`, `SnapshotId` identifiers
+- [x] `Message` enum for agent communication
 
 #### 1.2 Task System
-- [ ] Task creation and state transitions
-- [ ] Dependency graph with DAG validation
-- [ ] Priority queue
-- [ ] Task budget enforcement (timeout, retries)
+- [x] Task creation and state transitions
+- [ ] Dependency graph with DAG validation (struct field exists, no validation)
+- [x] Priority queue
+- [x] Task budget fields (tokens, time, retries — enforced at config level)
 
 #### 1.3 Event Bus
-- [ ] In-process publish/subscribe (Tokio broadcast channels)
-- [ ] Event sourcing with append-only log
-- [ ] Subscription manager
-- [ ] Causality tracking (parent event IDs)
+- [x] In-process publish/subscribe (Tokio broadcast channels)
+- [x] Event sourcing with append-only log
+- [x] Subscription manager (SubscriberRegistry)
+- [x] Causality tracking (parent event IDs in EventRecord)
 
 #### 1.4 Agent Runtime
-- [ ] Agent trait and base implementation
-- [ ] Agent lifecycle management (spawn, ready, complete, fail)
-- [ ] Mailbox system
-- [ ] Capability enforcement
+- [x] Agent trait and base implementation
+- [x] Agent lifecycle management (spawn, fail, complete via MockWorkerAgent)
+- [x] Mailbox system (command channel via mpsc)
+- [x] Capability enforcement (CapabilityEnforcer wrapping Repository)
 
 #### 1.5 Scheduler
-- [ ] Topological task ordering
-- [ ] Worker allocation
-- [ ] Concurrency limiting
-- [ ] Basic load balancing (round-robin)
+- [ ] Topological task ordering (no DAG validation)
+- [x] Worker allocation (concurrent slot management)
+- [x] Concurrency limiting (worker count parameter)
+- [ ] Basic load balancing (round-robin not implemented)
 
 #### 1.6 Repository Abstraction
-- [ ] `Repository` trait with read/write/snapshot/commit/rollback
-- [ ] In-memory mock repository (for testing)
-- [ ] Temp-directory snapshot isolation
+- [x] `Repository` trait with read/write/snapshot/commit/rollback
+- [x] In-memory mock repository (for testing)
+- [x] Temp-directory snapshot isolation (FilesystemRepository with ContentStore + SnapshotStore)
 
 #### 1.7 LLM Adapter
-- [ ] `Brain` trait (think method)
-- [ ] Mock brain (returns predefined responses)
-- [ ] Configuration-based model selection
+- [x] `SamplingBackend` trait
+- [x] Mock backend (returns predefined responses, ~8ms)
+- [x] Configuration-based model selection (provider presets with per-provider defaults)
 
 ### Validation
 
-- [ ] Worker spawn → snapshot → mock AI think → validate → merge flow works end-to-end
-- [ ] Task dependency DAG resolves correctly
-- [ ] Events are logged and replayable
+- [x] Worker spawn → snapshot → mock AI think → validate → merge flow works end-to-end
+- [ ] Task dependency DAG resolves correctly (dependencies field exists, not validated by scheduler)
+- [x] Events are logged and replayable
 
 ### Deliverable
 
 ```
-cargo run -- --task "implement auth login"
+cargo run -p kxai -- task create "implement auth login" -t src/auth.rs
   → Task created
-  → Dependencies resolved
   → Worker spawned (mock LLM)
   → Snapshot created
   → Mock AI response applied
@@ -93,40 +92,57 @@ cargo run -- --task "implement auth login"
 ### Components
 
 #### 2.1 Real LLM Integration
-- [ ] OpenAI-compatible API adapter
-- [ ] Context assembly from memory hierarchy
-- [ ] Response parsing and action extraction
-- [ ] Token budget tracking
-- [ ] Retry with backoff
+- [x] OpenAI-compatible API adapter (OpenAiCompatibleBackend)
+- [x] Anthropic adapter (AnthropicBackend, native `tool_use`)
+- [x] Gemini adapter (GeminiBackend, native `functionCall`)
+- [x] 12 provider presets with per-provider defaults
+- [ ] Context assembly from memory hierarchy (not implemented — mock context only)
+- [x] Response parsing and action extraction (for tool calls)
+- [ ] Token budget tracking (budget field exists, not enforced)
+- [ ] Retry with backoff (retry field exists, simple retry only)
 
 #### 2.2 Validation Pipeline
-- [ ] AST validation (tree-sitter)
-- [ ] Type check integration (`cargo check`, `tsc`)
-- [ ] Lint integration (`clippy`, `eslint`)
-- [ ] Security policy checks
-- [ ] Test execution
+- [ ] AST validation (tree-sitter not integrated)
+- [x] Type check integration (`cargo check` via CommandValidationPipeline)
+- [x] Lint integration (`cargo clippy`)
+- [x] Security policy checks (capability enforcement layer)
+- [ ] Test execution (not wired)
 
 #### 2.3 Worker Isolation
-- [ ] Git worktree-based isolation
-- [ ] Concurrent worker support
-- [ ] Cleanup and resource reclamation
+- [ ] Git worktree-based isolation (not implemented)
+- [x] Concurrent worker support (scheduler slot management)
+- [ ] Cleanup and resource reclamation (temp dir cleanup exists for snapshots)
 
 #### 2.4 Observability
-- [ ] Structured event logging
-- [ ] Token usage tracking
-- [ ] Execution timeline
-- [ ] Agent tree visualization
+- [x] Structured event logging (tracing-subscriber, env-filter)
+- [ ] Token usage tracking (not implemented)
+- [ ] Execution timeline (events carry timestamps, no timeline UI)
+- [ ] Agent tree visualization (not implemented)
 
 #### 2.5 Memory Persistence
-- [ ] SQLite-backed memory storage
-- [ ] Global and domain memory layers
-- [ ] Basic semantic caching
+- [ ] SQLite-backed memory storage (not implemented)
+- [ ] Global and domain memory layers (trait defined, no impl)
+- [ ] Basic semantic caching (not implemented)
+
+#### 2.6 Conversational Agent
+- [x] Architecture documented (`docs/agents/conversational-agent.md`)
+- [x] ADR accepted (`docs/adr/0004-conversational-agent.md`)
+- [x] Core types: `Tool` trait, `ChatConfig`, `ChatEvent`, `ConversationalAgent`
+- [x] Backend tool support: `tools` field on `Conversation`, native `tool_calls` in `Response`
+- [x] Non-destructive tools: `search_files`, `grep_code`, `read_file`
+- [x] CLI chat command (`kxai chat`)
+- [x] Destructive tools: `write_file`, `run_command`
+- [x] Provider-native tool calling (Anthropic `tool_use`, Gemini `functionCall`, OpenAI `tool_calls`)
+- [ ] `run_coding_task` tool (spawns child WorkerAgent)
+- [x] TUI chat mode (conversation pane + collapsible tool log)
+- [ ] Undo system (backup files, `/undo` command)
+- [ ] GUI chat mode (gpui — blocked on build)
 
 ### Validation
 
-- [ ] Real LLM generates code that passes validation
-- [ ] Token budgets are enforced
-- [ ] Multiple workers run concurrently without conflict
+- [ ] Real LLM generates code that passes validation (MockWorkflowDriver used in practice)
+- [ ] Token budgets are enforced (not implemented)
+- [ ] Multiple workers run concurrently without conflict (single-worker default)
 - [ ] Failure recovery works (timeout → retry → escalate)
 
 ## Phase 3: Semantic Indexing

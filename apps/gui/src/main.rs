@@ -2,7 +2,7 @@ mod app;
 mod theme;
 mod views;
 
-use gpui::{AppContext, Application, px, Size, WindowBounds, WindowOptions, TitlebarOptions};
+use gpui::{AppContext, Application, Size, TitlebarOptions, WindowBounds, WindowOptions, px};
 use tracing_subscriber::EnvFilter;
 
 use crate::app::App;

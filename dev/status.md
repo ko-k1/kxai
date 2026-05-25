@@ -1,6 +1,6 @@
 ---
 title: Project Status
-last_updated: 2026-05-16
+last_updated: 2026-05-17
 build_command: cargo build --workspace --exclude kxai-gui
 test_command: cargo test --workspace --exclude kxai-gui
 ---
@@ -18,7 +18,8 @@ test_command: cargo test --workspace --exclude kxai-gui
 | `kxai-core` | lib | ✅ | ✅ pass |
 | `kxai-client` | lib | ✅ | ✅ pass |
 | `kxai-agents` | lib | ✅ | — |
-| `kxai-infrastructure` | lib | ✅ | — |
+| `kxai-semantic` | lib | ✅ | — |
+| `kxai-infrastructure` | lib | ✅ | ✅ 23 pass |
 | `kxai-cli` | bin | ✅ | ✅ pass |
 | `kxai-tui` | bin | ✅ | ✅ pass |
 | `kxaid` | bin | ✅ | ✅ pass |
@@ -28,7 +29,7 @@ test_command: cargo test --workspace --exclude kxai-gui
 
 | App | Status | Usage | Notes |
 |-----|--------|-------|-------|
-| **kxaid** (daemon) | ✅ working | `kxaid --port 42137 --http-port 8080` | TCP IPC + HTTP dashboard. Both cancel/retry work via HTTP; TCP handlers are stubs |
+| **kxaid** (daemon) | ✅ working | `kxaid --port 42137 --http-port 8080` | TCP IPC + HTTP dashboard. Cancel/retry work on both paths. SSE event streaming |
 | **kxai** (CLI) | ✅ working | `kxai task create -d "fix" -t src/main.rs` | Self-contained or `--connect` for daemon mode. Other commands are stubs |
 | **kxai-tui** | ✅ working | `kxai-tui` | Terminal dashboard with j/k nav, cancel/retry, event log. Connects to daemon via auto-detect |
 | **kxai-gui** | ⚠️ needs GPU deps | — | Needs macOS/Linux with GPU drivers for gpui |
@@ -69,13 +70,13 @@ test_command: cargo test --workspace --exclude kxai-gui
 
 ## Known Gaps
 
-1. **No real LLM integration** — MockBrain completes instantly (~8ms)
-2. **CLI has 4 stub commands** — `trace`, `config`, `agent`, partial `status`
-3. **Scheduler only tracks queued tasks** — no API for running/completed
-4. **GUI needs GPU deps** — compiles on macOS/Linux with Metal/X11 but not Windows
-5. **Docs partially synced** — `project-structure.md` updated; `architecture.md` still aspirational
-6. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
-7. **Unbounded channel risk** — `SubscriberRegistry::register()` switched to bounded (cap 1024)
+1. **No real LLM integration in task workflow** — `MockWorkflowDriver` completes instantly (~8ms). Real LLM backends exist but not wired into batch task execution
+2. **GUI needs GPU deps** — compiles on macOS/Linux with Metal/X11 but not Windows
+3. **Docs partially synced** — core docs (architecture, configuration, interaction-model, roadmap, INDEX, glossary) synced. Still aspirational: `agent-model.md`, `security-model.md`, `event-system.md`, `observability.md`, `coding-restriction.md`, `future-directions.md`
+4. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
+5. **Chat agent missing `run_coding_task` tool** — requires child `WorkerAgent` spawning, not yet implemented
+6. **No undo system** — `/undo` command in chat not yet built
+7. **Inspecting agents via CLI** — `kxai agent inspect` has no RPC on the daemon yet
 
 ## Common Commands
 

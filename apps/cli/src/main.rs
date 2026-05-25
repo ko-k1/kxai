@@ -18,6 +18,9 @@ enum Command {
     /// Manage agents (list, inspect, kill)
     Agent(commands::agent::AgentCommand),
 
+    /// Interactive chat with conversational agent
+    Chat(commands::chat::ChatCommand),
+
     /// Run runtime in daemon mode
     Start(commands::start::StartCommand),
 
@@ -51,6 +54,7 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         Command::Task(cmd) => commands::task::handle_task(cmd).await,
         Command::Agent(cmd) => commands::agent::handle_agent(cmd).await,
+        Command::Chat(cmd) => commands::chat::handle_chat(cmd).await,
         Command::Start(cmd) => commands::start::handle_start(cmd).await,
         Command::Status => commands::status::handle_status().await,
         Command::Trace(cmd) => commands::trace::handle_trace(cmd).await,

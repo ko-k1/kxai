@@ -1,6 +1,6 @@
 ---
 title: Project Progress
-last_updated: 2026-05-15
+last_updated: 2026-05-17
 ---
 
 # Project Progress
@@ -13,7 +13,7 @@ Daemon (kxaid)                         ████████████░�
 CLI (kxai)                             ██████████░░░░░░░░░░  50%
 TUI (kxai-tui)                         ██████████████░░░░░░  70%
 GUI (kxai-gui)                         ████░░░░░░░░░░░░░░░░  20%  (blocked)
-Docs                                   ██████░░░░░░░░░░░░░░  30%
+Docs                                   ███████░░░░░░░░░░░░░░  35%
 
 Total                                  ██████████░░░░░░░░░░  50%
 ```
@@ -28,7 +28,8 @@ Total                                  ██████████░░░�
 | `kxai-core` — EventBus, Runtime, Scheduler | ✅ done | Task lifecycle, command dispatch, event sourcing |
 | `kxai-client` — DaemonClient, EventStream | ✅ done | transport, discovery, all RPC methods |
 | `kxai-agents` — WorkerAgent | ⬜ stub | `MockWorkerAgent` completes instantly |
-| `kxai-infrastructure` — LLM adapters, repo | ✅ done | OpenAI-compatible, Anthropic, Gemini, Mock |
+| `kxai-semantic` — tree-sitter stubs | ⬜ stub | Parser structs defined, no real integration |
+| `kxai-infrastructure` — LLM adapters, repo | ✅ done | OpenAI-compatible, Anthropic, Gemini, Mock. `fs_repo/` split into module dir. 23 tests |
 
 ### Daemon — kxaid (60%)
 
@@ -82,17 +83,18 @@ Total                                  ██████████░░░�
 | Views (list, detail, submit, splash) | ✅ done | Structurally complete |
 | Build | ❌ blocked | Needs macOS/Linux with GPU drivers |
 
-### Documentation (30%)
+### Documentation (35%)
 
 | Component | Status | Notes |
 |-----------|--------|-------|
 | Vision | ✅ done | Accurate, high-level philosophy |
-| Architecture | ⬜ aspirational | Describes planned agent hierarchy, not current daemon |
-| Interaction Model | ⬜ aspirational | Missing TUI/GUI, wrong API routes |
-| Project Structure | ⬜ aspirational | Missing client crate, apps outdated |
-| Configuration | ⬜ aspirational | Describes kxai.toml, not actual .kxai/config.toml |
-| Roadmap | ⬜ aspirational | Describes future phases, not current progress |
+| Architecture | ✅ updated | Rewritten to daemon+TCP+client topology (T-026) |
+| Interaction Model | ✅ updated | Rewritten with TUI, TCP IPC, real CLI commands (T-026) |
+| Project Structure | ✅ updated | `fs_repo/` module dir, workspace deps cleanup, semantic crate added |
+| Configuration | ✅ updated | Replaced deeply nested toml with current flat config (T-026) |
+| Roadmap | ✅ updated | Checkboxes synced with reality (T-026) |
 | dev/ files | ✅ done | Tasks, status, progress, index |
+| Glossary | ✅ updated | Aspirational entries marked design (T-026) |
 
 ## Phase Completion (Original Roadmap)
 
@@ -100,8 +102,8 @@ The original `docs/roadmap.md` defines 5 phases. Here's our actual vs planned pr
 
 | Phase | Planned | Actual | Notes |
 |-------|---------|--------|-------|
-| 1 — Runtime Skeleton | Task system, event bus, agent lifecycle, scheduler, repository, LLM adapter | ✅ Core types, EventBus, Runtime, Scheduler all exist. In-memory mock repo + MockBrain working | Docs describe tree-sitter etc. that don't exist yet |
-| 2 — Single-Agent | Real LLM, validation pipeline, worker isolation, observability, memory persistence | ⬜ Mock LLM only, no real validation pipeline, no memory persistence | CLI + daemon produce end-to-end flow but with mock AI |
+| 1 — Runtime Skeleton | Task system, event bus, agent lifecycle, scheduler, repository, LLM adapter | ✅ Core types, EventBus, Runtime, Scheduler all exist. MockRepo + MockWorkflowDriver working | DAG validation and load balancing not implemented |
+| 2 — Single-Agent | Real LLM, validation pipeline, worker isolation, observability, memory persistence | ✅ LLM backends (12 providers) implemented. Conversational agent with tools. CLI/TUI chat | `MockWorkflowDriver` still wired for task execution. Memory, isolation, observability incomplete |
 | 3 — Semantic Indexing | tree-sitter, symbol resolution, code graphs, impact analysis, semantic locking | ❌ Not started | Full phase ahead |
 | 4 — Multi-Agent | Hierarchical agents, agent-to-agent comms, semantic consistency, planning/review agents | ❌ Not started | Full phase ahead |
 | 5 — Distributed | NATS, PostgreSQL, distributed workers, tracing, cost-aware scheduling | ❌ Not started | Full phase ahead |
@@ -109,9 +111,9 @@ The original `docs/roadmap.md` defines 5 phases. Here's our actual vs planned pr
 ## Milestone Burndown
 
 ```
-Tasks completed:  35  (daemon 9, cli 9, core 7, client 5, tui 3, gui 2)
-Tasks remaining:  12  (active) + 4 (backlog) = 16
-Total tracked:    51
+Tasks completed:  37  (daemon 9, cli 9, core 7, client 5, tui 3, gui 2, docs 2)
+Tasks remaining:  10  (active) + 5 (backlog) = 15
+Total tracked:    52
 ```
 
 ## Legend

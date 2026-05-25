@@ -6,11 +6,11 @@ use kxai_client::transport;
 use kxai_core::runtime::RuntimeCommand;
 use kxai_core::scheduler::Scheduler;
 use kxai_shared::id::{AgentId, TaskId};
-use kxai_shared::task::Task;
-use kxai_shared::task::TaskState;
 use kxai_shared::protocol::{
     DaemonStatusResult, EventFrame, RequestEnvelope, ResponseEnvelope, SubscribeFilter, TaskSummary,
 };
+use kxai_shared::task::Task;
+use kxai_shared::task::TaskState;
 use tokio::io::BufReader;
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, RwLock, mpsc};
@@ -59,7 +59,10 @@ pub async fn handle_connection(stream: TcpStream, state: &DaemonState) {
     }
 }
 
-async fn send_response(writer: &Arc<Mutex<tokio::io::WriteHalf<TcpStream>>>, resp: &ResponseEnvelope) {
+async fn send_response(
+    writer: &Arc<Mutex<tokio::io::WriteHalf<TcpStream>>>,
+    resp: &ResponseEnvelope,
+) {
     let mut w = writer.lock().await;
     if let Err(e) = transport::send_frame_raw(&mut *w, resp).await {
         error!("failed to send response: {e}");
@@ -73,23 +76,23 @@ async fn dispatch(
 ) -> ResponseEnvelope {
     match req.method.as_str() {
         "submit_task" => handle_submit_task(req, &state.cmd_tx).await,
-        "list_tasks" => handle_list_tasks(req, &state.scheduler).await,
-        "get_task" => handle_get_task(req).await,
+        "list_tasks" => handle_list_tasks(req, &state.tasks).await,
+        "get_task" => handle_get_task(req, &state.tasks).await,
         "cancel_task" => handle_cancel_task(req, &state.cmd_tx).await,
         "retry_task" => handle_retry_task(req, &state.cmd_tx, &state.tasks).await,
         "list_agents" => handle_list_agents(req, &state.running_agents).await,
-        "kill_agent" => handle_kill_agent(req).await,
-        "daemon_status" => handle_daemon_status(
-            req,
-            &state.scheduler,
-            &state.event_bus,
-            &state.subs,
-            state.start_time,
-        )
-        .await,
-        "subscribe" => {
-            handle_subscribe(req, &state.subs, &state.event_bus, writer).await
+        "kill_agent" => handle_kill_agent(req, &state.cmd_tx, &state.running_agents).await,
+        "daemon_status" => {
+            handle_daemon_status(
+                req,
+                &state.scheduler,
+                &state.event_bus,
+                &state.subs,
+                state.start_time,
+            )
+            .await
         }
+        "subscribe" => handle_subscribe(req, &state.subs, &state.event_bus, writer).await,
         "unsubscribe" => handle_unsubscribe(req, &state.subs).await,
         _ => ResponseEnvelope::err(req.id, format!("unknown method: {}", req.method)),
     }
@@ -106,7 +109,11 @@ async fn handle_submit_task(
     let kind_str = req.params["kind"].as_str().unwrap_or("implement");
     let targets: Vec<String> = req.params["targets"]
         .as_array()
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
 
     if targets.is_empty() {
@@ -140,6 +147,9 @@ async fn handle_submit_task(
         budget: kxai_shared::task::TaskBudget::default(),
         created_at: chrono::Utc::now(),
         deadline: None,
+        agent_profile: None,
+        tool_permissions: kxai_shared::task::ToolPermissions::default(),
+        retry_feedback: Vec::new(),
     };
 
     let task_id = task.id;
@@ -149,30 +159,61 @@ async fn handle_submit_task(
         return ResponseEnvelope::err(req.id, format!("failed to submit task: {e}"));
     }
 
-    ResponseEnvelope::ok(req.id, serde_json::json!({ "task_id": task_id.to_string() }))
+    ResponseEnvelope::ok(
+        req.id,
+        serde_json::json!({ "task_id": task_id.to_string() }),
+    )
 }
 
 async fn handle_list_tasks(
     req: &RequestEnvelope,
-    scheduler: &Arc<RwLock<Scheduler>>,
+    tasks: &Arc<RwLock<HashMap<TaskId, Task>>>,
 ) -> ResponseEnvelope {
-    let queued = scheduler.read().await.queued_tasks();
-    let tasks: Vec<TaskSummary> = queued
-        .into_iter()
+    let tasks_lock = tasks.read().await;
+    let summaries: Vec<TaskSummary> = tasks_lock
+        .values()
         .map(|t| TaskSummary {
             id: t.id.to_string(),
-            description: t.description,
+            description: t.description.clone(),
             kind: format!("{:?}", t.kind),
             state: format!("{:?}", t.state),
             created_at: t.created_at.to_rfc3339(),
         })
         .collect();
-    ResponseEnvelope::ok(req.id, serde_json::to_value(tasks).unwrap_or_default())
+    drop(tasks_lock);
+    ResponseEnvelope::ok(req.id, serde_json::to_value(summaries).unwrap_or_default())
 }
 
-async fn handle_get_task(req: &RequestEnvelope) -> ResponseEnvelope {
-    let task_id_str = req.params["task_id"].as_str().unwrap_or("");
-    ResponseEnvelope::ok(req.id, serde_json::json!({ "task_id": task_id_str }))
+async fn handle_get_task(
+    req: &RequestEnvelope,
+    tasks: &Arc<RwLock<HashMap<TaskId, Task>>>,
+) -> ResponseEnvelope {
+    let task_id_str = match req.params["task_id"].as_str() {
+        Some(s) if !s.is_empty() => s,
+        _ => return ResponseEnvelope::err(req.id, "missing task_id"),
+    };
+    let task_id: TaskId = match task_id_str.parse() {
+        Ok(id) => id,
+        Err(_) => return ResponseEnvelope::err(req.id, "invalid task_id"),
+    };
+    let tasks_lock = tasks.read().await;
+    match tasks_lock.get(&task_id) {
+        Some(task) => {
+            let summary = TaskSummary {
+                id: task.id.to_string(),
+                description: task.description.clone(),
+                kind: format!("{:?}", task.kind),
+                state: format!("{:?}", task.state),
+                created_at: task.created_at.to_rfc3339(),
+            };
+            drop(tasks_lock);
+            ResponseEnvelope::ok(req.id, serde_json::to_value(summary).unwrap_or_default())
+        }
+        None => {
+            drop(tasks_lock);
+            ResponseEnvelope::err(req.id, format!("task {task_id} not found"))
+        }
+    }
 }
 
 async fn handle_cancel_task(
@@ -191,7 +232,10 @@ async fn handle_cancel_task(
     if let Err(e) = cmd_tx.send(RuntimeCommand::CancelTask(task_id)).await {
         return ResponseEnvelope::err(req.id, format!("failed to cancel: {e}"));
     }
-    ResponseEnvelope::ok(req.id, serde_json::json!({ "cancelled": task_id.to_string() }))
+    ResponseEnvelope::ok(
+        req.id,
+        serde_json::json!({ "cancelled": task_id.to_string() }),
+    )
 }
 
 async fn handle_retry_task(
@@ -229,6 +273,9 @@ async fn handle_retry_task(
         budget: orig.budget,
         created_at: chrono::Utc::now(),
         deadline: None,
+        agent_profile: orig.agent_profile.clone(),
+        tool_permissions: orig.tool_permissions,
+        retry_feedback: Vec::new(),
     };
     let new_id = new_task.id;
 
@@ -238,10 +285,13 @@ async fn handle_retry_task(
         return ResponseEnvelope::err(req.id, format!("failed to retry: {e}"));
     }
 
-    ResponseEnvelope::ok(req.id, serde_json::json!({
-        "retried": task_id.to_string(),
-        "new_task_id": new_id.to_string(),
-    }))
+    ResponseEnvelope::ok(
+        req.id,
+        serde_json::json!({
+            "retried": task_id.to_string(),
+            "new_task_id": new_id.to_string(),
+        }),
+    )
 }
 
 async fn handle_list_agents(
@@ -254,28 +304,59 @@ async fn handle_list_agents(
     ResponseEnvelope::ok(req.id, serde_json::to_value(ids).unwrap_or_default())
 }
 
-async fn handle_kill_agent(req: &RequestEnvelope) -> ResponseEnvelope {
-    let agent_id_str = req.params["agent_id"].as_str().unwrap_or("");
-    ResponseEnvelope::ok(req.id, serde_json::json!({ "killed": agent_id_str }))
+async fn handle_kill_agent(
+    req: &RequestEnvelope,
+    cmd_tx: &mpsc::Sender<RuntimeCommand>,
+    running_agents: &Arc<RwLock<HashMap<AgentId, TaskId>>>,
+) -> ResponseEnvelope {
+    let agent_id_str = match req.params["agent_id"].as_str() {
+        Some(s) if !s.is_empty() => s,
+        _ => return ResponseEnvelope::err(req.id, "missing agent_id"),
+    };
+    let agent_id: AgentId = match agent_id_str.parse() {
+        Ok(id) => id,
+        Err(_) => return ResponseEnvelope::err(req.id, "invalid agent_id"),
+    };
+    let task_id = {
+        let agents = running_agents.read().await;
+        agents.get(&agent_id).copied()
+    };
+    let task_id = match task_id {
+        Some(id) => id,
+        None => return ResponseEnvelope::err(req.id, format!("agent {agent_id} not found")),
+    };
+    info!("daemon killing agent {agent_id} (task {task_id})");
+    if let Err(e) = cmd_tx.send(RuntimeCommand::CancelTask(task_id)).await {
+        return ResponseEnvelope::err(req.id, format!("failed to kill agent: {e}"));
+    }
+    ResponseEnvelope::ok(
+        req.id,
+        serde_json::json!({
+            "killed": agent_id.to_string(),
+            "task_id": task_id.to_string(),
+        }),
+    )
 }
 
 async fn handle_daemon_status(
     req: &RequestEnvelope,
     scheduler: &Arc<RwLock<Scheduler>>,
     event_bus: &Arc<kxai_core::event::EventBus>,
-    _subs: &Arc<SubscriberRegistry>,
+    subs: &Arc<SubscriberRegistry>,
     start_time: Instant,
 ) -> ResponseEnvelope {
     let running = scheduler.read().await.running_count();
     let queued = scheduler.read().await.queued_count();
     let total_events = event_bus.event_count().await;
     let uptime = start_time.elapsed().as_secs();
+    let subscriber_count = subs.subscriber_count().await;
 
     let status = DaemonStatusResult {
         running_tasks: running,
         queued_tasks: queued,
         total_events,
         uptime_secs: uptime,
+        subscriber_count,
     };
     ResponseEnvelope::ok(req.id, serde_json::to_value(status).unwrap_or_default())
 }

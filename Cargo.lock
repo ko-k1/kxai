@@ -3311,21 +3311,23 @@ dependencies = [
 
 [[package]]
 name = "kxai-agents"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "anyhow",
  "async-trait",
  "kxai-core",
  "kxai-infrastructure",
  "kxai-shared",
+ "regex",
  "serde",
+ "serde_json",
  "tokio",
  "tracing",
 ]
 
 [[package]]
 name = "kxai-cli"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3346,7 +3348,7 @@ dependencies = [
 
 [[package]]
 name = "kxai-client"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "kxai-shared",
  "serde",
@@ -3358,22 +3360,21 @@ dependencies = [
 
 [[package]]
 name = "kxai-core"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "async-trait",
  "chrono",
- "futures",
  "kxai-shared",
  "serde",
+ "serde_json",
  "thiserror 2.0.18",
  "tokio",
  "tracing",
- "uuid",
 ]
 
 [[package]]
 name = "kxai-gui"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "gpui",
  "kxai-client",
@@ -3385,28 +3386,38 @@ dependencies = [
 
 [[package]]
 name = "kxai-infrastructure"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "anyhow",
  "async-trait",
  "blake3",
  "chrono",
+ "futures",
  "globset",
  "httpdate",
  "kxai-core",
  "kxai-shared",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
+ "toml 0.8.23",
  "tracing",
 ]
 
 [[package]]
+name = "kxai-semantic"
+version = "0.0.10"
+dependencies = [
+ "kxai-shared",
+]
+
+[[package]]
 name = "kxai-shared"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "chrono",
  "serde",
@@ -3417,22 +3428,26 @@ dependencies = [
 
 [[package]]
 name = "kxai-tui"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "anyhow",
- "chrono",
  "crossterm 0.28.1",
  "kxai-client",
+ "kxai-core",
+ "kxai-infrastructure",
  "kxai-shared",
  "ratatui",
+ "serde",
+ "serde_json",
  "tokio",
+ "toml 0.8.23",
  "tracing",
  "tracing-subscriber",
 ]
 
 [[package]]
 name = "kxaid"
-version = "0.0.9"
+version = "0.0.10"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5153,6 +5168,7 @@ dependencies = [
  "base64",
  "bytes",
  "futures-core",
+ "futures-util",
  "http",
  "http-body",
  "http-body-util",
@@ -5172,12 +5188,14 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
+ "tokio-util",
  "tower",
  "tower-http",
  "tower-service",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-streams",
  "web-sys",
  "webpki-roots",
 ]

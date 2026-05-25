@@ -1,15 +1,24 @@
 use async_trait::async_trait;
 
-use super::{Brain, Context, Response};
+use super::{Conversation, Response, SamplingBackend};
 
-pub struct MockBrain;
+pub struct MockBackend;
 
 #[async_trait]
-impl Brain for MockBrain {
-    async fn think(&self, input: Context) -> Result<Response, kxai_shared::error::LLMError> {
+impl SamplingBackend for MockBackend {
+    async fn think(
+        &self,
+        conversation: Conversation,
+    ) -> Result<Response, kxai_shared::error::LLMError> {
+        let last_content = conversation
+            .messages
+            .last()
+            .map(|m| m.content.as_str())
+            .unwrap_or("");
         Ok(Response {
-            content: format!("[mock response to: {}]", input.prompt),
+            content: format!("[mock response to: {}]", last_content),
             token_usage: 10,
+            tool_calls: Vec::new(),
         })
     }
 }
