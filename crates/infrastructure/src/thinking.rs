@@ -1,13 +1,17 @@
-const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
+const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-const BOUNCE_FRAMES: &[&str] = &[
-    "⢎⡰", "⢎⡡", "⢎⢑", "⢎⠱", "⢎⢱", "⢎⡱", "⢎⣑", "⢎⢍", "⠎⢡", "⢊⢁",
-];
+const BOUNCE_FRAMES: &[&str] = &["⢎⡰", "⢎⡡", "⢎⢑", "⢎⠱", "⢎⢱", "⢎⡱", "⢎⣑", "⢎⢍", "⠎⢡", "⢊⢁"];
+
+const TONE_CYCLE_FRAMES: &[&str] = &["⠉", "⠛", "⠿", "⠶", "⠤", "⠤", "⠶", "⠿", "⠛", "⠉"];
+
+const THINKING_SPINNER_FRAMES: &[&str] = &["⠸⠉", "⠘⠙", "⠈⠹", "⠀⠽", "⠠⠼", "⠰⠴", "⠸⠤", "⠸⠅"];
 
 #[derive(Clone, Copy)]
 pub enum ThinkingPattern {
     Spinner,
     Bounce,
+    ToneCycle,
+    ThinkingSpinner,
 }
 
 pub struct ThinkingAnimation {
@@ -20,6 +24,8 @@ impl ThinkingAnimation {
         let frames = match pattern {
             ThinkingPattern::Spinner => SPINNER_FRAMES,
             ThinkingPattern::Bounce => BOUNCE_FRAMES,
+            ThinkingPattern::ToneCycle => TONE_CYCLE_FRAMES,
+            ThinkingPattern::ThinkingSpinner => THINKING_SPINNER_FRAMES,
         };
         Self { frames, current: 0 }
     }

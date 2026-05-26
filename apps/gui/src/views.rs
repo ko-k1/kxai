@@ -230,6 +230,7 @@ pub fn render_task_detail(
     events: &[String],
     task_id: TaskId,
     thinking: bool,
+    show_terminal: bool,
     app_view: &WeakEntity<App>,
 ) -> impl IntoElement {
     let app_back = app_view.clone();
@@ -391,7 +392,7 @@ pub fn render_task_detail(
                                 .child(format!("Created: {created}")),
                         ),
                 )
-                .child(
+                .child(if show_terminal {
                     div()
                         .flex_1()
                         .flex()
@@ -439,8 +440,22 @@ pub fn render_task_detail(
                             event_children
                         })
                         .id("event-list-scroll")
-                        .overflow_y_scroll(),
-                )
+                        .overflow_y_scroll()
+                        .into_any_element()
+                } else {
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .text_color(theme::TEXT_SECONDARY)
+                                .text_size(px(13.))
+                                .child("Run with --verbose (-v) to show event log"),
+                        )
+                        .into_any_element()
+                })
         }
         None => div().flex_1().flex().items_center().justify_center().child(
             div()

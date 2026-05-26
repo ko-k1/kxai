@@ -40,6 +40,7 @@ pub struct App {
     daemon: DaemonState,
     pub tasks: Vec<TaskSummary>,
     pub events: Vec<String>,
+    pub show_terminal: bool,
     pub description: SharedString,
     pub targets: SharedString,
     pub focus_field: FormField,
@@ -50,12 +51,13 @@ pub struct App {
 }
 
 impl App {
-    pub fn new() -> Self {
+    pub fn new(show_terminal: bool) -> Self {
         Self {
             nav: Nav::TaskList,
             daemon: DaemonState::Disconnected,
             tasks: Vec::new(),
             events: Vec::new(),
+            show_terminal,
             description: SharedString::default(),
             targets: SharedString::default(),
             focus_field: FormField::Description,
@@ -238,8 +240,12 @@ impl App {
     }
 
     pub fn poll_events(&mut self) {
+        let hidden = !self.show_terminal;
         if let DaemonState::Connected { event_rx, .. } = &mut self.daemon {
             while let Ok(frame) = event_rx.try_recv() {
+                if hidden {
+                    continue;
+                }
                 match &frame.event.event {
                     Event::AIThinkStarted { .. } => {
                         self.thinking_buffer = Some(String::new());
@@ -402,6 +408,7 @@ impl Render for App {
                         &events,
                         task_id,
                         self.is_thinking(),
+                        self.show_terminal,
                         &weak_app,
                     )
                     .into_any_element()

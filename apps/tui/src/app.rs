@@ -203,6 +203,9 @@ impl App {
                 self.events[idx] = display;
             }
         }
+        if let Some(ref mut chat) = self.chat_ui {
+            chat.advance_thinking();
+        }
     }
 
     pub fn poll_events(&mut self) {

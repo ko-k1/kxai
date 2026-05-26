@@ -1,13 +1,50 @@
+#![windows_subsystem = "windows"]
+
 mod app;
 mod theme;
 mod views;
 
+use clap::Parser;
 use gpui::{AppContext, Application, Size, TitlebarOptions, WindowBounds, WindowOptions, px};
 use tracing_subscriber::EnvFilter;
 
 use crate::app::App;
 
+#[derive(Parser)]
+#[command(name = "kxai-gui", about = "Kxai GUI client")]
+struct Args {
+    /// Show the event log / terminal output panel
+    #[arg(short, long)]
+    verbose: bool,
+}
+
+#[cfg(windows)]
+fn setup_console(verbose: bool) {
+    if verbose {
+        unsafe extern "system" {
+            fn AttachConsole(dwProcessId: u32) -> i32;
+            fn AllocConsole() -> i32;
+            fn SetConsoleTitleW(title: *const u16) -> i32;
+        }
+        unsafe {
+            // Try parent console first (launched from cmd/pwsh/terminal)
+            if AttachConsole(0xFFFFFFFF) == 0 {
+                // No parent console — create a new one (launched by double-click)
+                AllocConsole();
+                let title: Vec<u16> = "kxai-gui [verbose]\0".encode_utf16().collect();
+                SetConsoleTitleW(title.as_ptr());
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn setup_console(_verbose: bool) {}
+
 fn main() {
+    let args = Args::parse();
+    setup_console(args.verbose);
+
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
@@ -15,10 +52,11 @@ fn main() {
         )
         .init();
 
+    let verbose = args.verbose;
     let rt = tokio::runtime::Runtime::new().expect("failed to create tokio runtime");
     let _guard = rt.enter();
 
-    Application::new().run(|cx: &mut gpui::App| {
+    Application::new().run(move |cx: &mut gpui::App| {
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::centered(
@@ -37,7 +75,7 @@ fn main() {
             },
             |_window, cx| {
                 cx.new(|cx| {
-                    let mut app = App::new();
+                    let mut app = App::new(verbose);
                     app.connect(cx);
                     app
                 })

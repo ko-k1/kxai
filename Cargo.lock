@@ -3376,6 +3376,7 @@ dependencies = [
 name = "kxai-gui"
 version = "0.0.10"
 dependencies = [
+ "clap",
  "gpui",
  "kxai-client",
  "kxai-shared",

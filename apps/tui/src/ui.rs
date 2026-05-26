@@ -189,7 +189,7 @@ fn draw_task_detail(f: &mut Frame, area: Rect, app: &mut App) {
     let mut event_lines: Vec<Line> = Vec::new();
 
     if app.is_thinking() {
-        let spinner = app.thinking_animation.as_ref().map_or("⠋", |a| a.current());
+        let spinner = app.thinking_animation.as_ref().map_or("⠿", |a| a.current());
         event_lines.push(Line::from(Span::styled(
             format!("{spinner} Agent thinking..."),
             Style::default().fg(WARN).add_modifier(Modifier::BOLD),
@@ -205,9 +205,8 @@ fn draw_task_detail(f: &mut Frame, area: Rect, app: &mut App) {
             SUCCESS
         } else if e.starts_with('❌') || e.starts_with('✘') {
             ERROR
-        } else if e.starts_with('⠋') || e.starts_with('⠙') || e.starts_with('⠹')
-            || e.starts_with('⠸') || e.starts_with('⠼') || e.starts_with('⠴')
-            || e.starts_with('⠦') || e.starts_with('⠧')
+        } else if e.starts_with('⠋') || e.starts_with('⠙') || e.starts_with('⠹') || e.starts_with('⠸') || e.starts_with('⠼')
+            || e.starts_with('⠴') || e.starts_with('⠦') || e.starts_with('⠧') || e.starts_with('⠇') || e.starts_with('⠏')
         {
             WARN
         } else if e.starts_with('▶') || e.starts_with('📋') || e.starts_with('🤖') {
@@ -372,19 +371,42 @@ fn draw_chat(f: &mut Frame, area: Rect, app: &mut App) {
         .border_style(Style::default().fg(input_border))
         .title(" Input ")
         .title_style(Style::default().fg(if chat.agent_busy { MUTED } else { ACCENT }));
-    let input_line = if chat.agent_busy && chat.input.is_empty() {
-        let text = "Thinking...";
+    let input_line = if chat.agent_busy {
+        let spinner = chat.thinking_anim
+            .as_ref()
+            .map(|a| a.current())
+            .unwrap_or("⠸⠉");
         let phase = app.thinking_wave_phase;
-        let chars: Vec<Span> = text.chars().enumerate().map(|(i, c)| {
-            let angle = phase + i as f64 * 0.5;
+        let spinner_spans: Vec<Span> = spinner.chars().enumerate().map(|(i, c)| {
+            let angle = phase + i as f64 * 0.2;
             let shaped = angle + 0.35 * (2.0 * angle).sin();
             let w = (shaped.sin() + 1.0) * 0.5;
             let r = (90.0 + (245.0 - 90.0) * w) as u8;
             let g = (95.0 + (248.0 - 95.0) * w) as u8;
             let b = (105.0 + (250.0 - 105.0) * w) as u8;
             Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
-        }).collect();
-        Line::from(chars)
+        }).collect::<Vec<_>>();
+        if chat.input.is_empty() {
+            let text = "Thinking...";
+            let text_spans: Vec<Span> = text.chars().enumerate().map(|(i, c)| {
+                let angle = phase + (spinner.len() + 1 + i) as f64 * 0.2;
+                let shaped = angle + 0.35 * (2.0 * angle).sin();
+                let w = (shaped.sin() + 1.0) * 0.5;
+                let r = (90.0 + (245.0 - 90.0) * w) as u8;
+                let g = (95.0 + (248.0 - 95.0) * w) as u8;
+                let b = (105.0 + (250.0 - 105.0) * w) as u8;
+                Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+            }).collect::<Vec<_>>();
+            let mut spans = spinner_spans;
+            spans.push(Span::raw(" "));
+            spans.extend(text_spans);
+            Line::from(spans)
+        } else {
+            let mut spans = spinner_spans;
+            spans.push(Span::raw(" "));
+            spans.push(Span::raw(&chat.input));
+            Line::from(spans)
+        }
     } else {
         Line::from(Span::raw(&chat.input))
     };

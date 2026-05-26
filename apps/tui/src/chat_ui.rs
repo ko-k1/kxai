@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ConversationalAgent};
 use kxai_core::tool::{ChatMessage, Tool};
+use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
 use tokio::sync::mpsc;
 
 pub struct ChatEntry {
@@ -24,6 +25,7 @@ pub struct ChatUi {
     pub scroll: usize,
     pub agent_busy: bool,
     pub should_exit: bool,
+    pub thinking_anim: Option<ThinkingAnimation>,
 
     messages: Vec<ChatMessage>,
     backend: Arc<dyn ChatBackend>,
@@ -57,6 +59,7 @@ impl ChatUi {
             scroll: 0,
             agent_busy: false,
             should_exit: false,
+            thinking_anim: None,
             messages: Vec::new(),
             backend,
             tools,
@@ -150,6 +153,7 @@ impl ChatUi {
                 }
                 ChatEvent::Done => {
                     self.agent_busy = false;
+                    self.thinking_anim = None;
                     self.pending_input = None;
                     if let Ok(updated) = self.result_rx.try_recv() {
                         self.messages = updated;
@@ -176,6 +180,7 @@ impl ChatUi {
         self.event_rx = rx;
         self.result_rx = done_rx;
         self.agent_busy = true;
+        self.thinking_anim = Some(ThinkingAnimation::new(ThinkingPattern::ThinkingSpinner));
 
         tokio::spawn(async move {
             let mut agent = ConversationalAgent::new(backend, tools, config);
@@ -183,6 +188,12 @@ impl ChatUi {
             let _ = agent.process_turn(input, tx).await;
             let _ = done_tx.send(agent.conversation.messages);
         });
+    }
+
+    pub fn advance_thinking(&mut self) {
+        if let Some(ref mut anim) = self.thinking_anim {
+            anim.next();
+        }
     }
 
     pub fn scroll_up(&mut self) {
