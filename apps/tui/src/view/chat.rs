@@ -171,10 +171,9 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             .title(" Chat ")
             .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
         f.render_widget(Paragraph::new(Text::from("")).block(msg_block), chunks[0]);
+        render_input(f, chat, app.thinking_wave_phase, chunks[1]);
         if show_slash {
             render_slash_pane(f, chat, app.thinking_wave_phase, chunks[1]);
-        } else {
-            render_input(f, chat, app.thinking_wave_phase, chunks[1]);
         }
         return;
     }
@@ -229,16 +228,13 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         chunks[0],
     );
 
+    render_input(f, chat, app.thinking_wave_phase, chunks[1]);
     if show_slash {
         render_slash_pane(f, chat, app.thinking_wave_phase, chunks[1]);
-    } else {
-        render_input(f, chat, app.thinking_wave_phase, chunks[1]);
     }
 }
 
 fn render_slash_pane(f: &mut Frame, chat: &ChatModel, _thinking_wave_phase: f64, input_area: Rect) {
-    f.render_widget(Clear, input_area);
-
     let cmd_lines = vec![
         Line::from(vec![
             Span::styled("/help", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
