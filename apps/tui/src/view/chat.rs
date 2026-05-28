@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, BorderType, Borders, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, Paragraph},
 };
 
 use crate::app::App;
@@ -127,9 +127,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
 
     f.render_widget(
-        Paragraph::new(Text::from(visible_lines))
-            .block(msg_block)
-            .wrap(Wrap { trim: false }),
+        Paragraph::new(Text::from(visible_lines)).block(msg_block),
         chunks[0],
     );
 
