@@ -10,6 +10,7 @@ pub struct ChatEntry {
     pub text: String,
 }
 
+#[derive(PartialEq)]
 pub enum ChatEntryKind {
     UserMessage,
     AssistantToken,
@@ -23,6 +24,7 @@ pub struct ChatUi {
     pub input: String,
     pub entries: Vec<ChatEntry>,
     pub scroll: usize,
+    pub auto_scroll: bool,
     pub agent_busy: bool,
     pub should_exit: bool,
     pub thinking_anim: Option<ThinkingAnimation>,
@@ -31,6 +33,9 @@ pub struct ChatUi {
     backend: Arc<dyn ChatBackend>,
     tools: Vec<Arc<dyn Tool>>,
     config: ChatConfig,
+    input_history: Vec<String>,
+    history_index: Option<usize>,
+    history_saved_input: String,
 
     event_rx: mpsc::UnboundedReceiver<ChatEvent>,
     result_rx: tokio::sync::oneshot::Receiver<Vec<ChatMessage>>,
@@ -57,6 +62,7 @@ impl ChatUi {
             input: String::new(),
             entries,
             scroll: 0,
+            auto_scroll: true,
             agent_busy: false,
             should_exit: false,
             thinking_anim: None,
@@ -64,6 +70,9 @@ impl ChatUi {
             backend,
             tools,
             config,
+            input_history: Vec::new(),
+            history_index: None,
+            history_saved_input: String::new(),
             event_rx: rx,
             result_rx: done_rx,
             pending_input: None,
@@ -102,7 +111,11 @@ impl ChatUi {
             kind: ChatEntryKind::UserMessage,
             text: input.clone(),
         });
+        self.scroll_to_end();
         self.input.clear();
+        self.input_history.push(input.clone());
+        self.history_index = None;
+        self.history_saved_input.clear();
 
         self.pending_input = Some(input);
     }
@@ -125,6 +138,7 @@ impl ChatUi {
                         kind: ChatEntryKind::AssistantToken,
                         text,
                     });
+                    self.scroll_to_end();
                 }
                 ChatEvent::ToolCallMade { name, args, .. } => {
                     let args_str = serde_json::to_string_pretty(&args).unwrap_or_default();
@@ -197,19 +211,55 @@ impl ChatUi {
     }
 
     pub fn scroll_up(&mut self) {
-        if self.scroll > 0 {
-            self.scroll -= 1;
-        }
+        self.auto_scroll = false;
+        self.scroll = self.scroll.saturating_sub(1);
     }
 
     pub fn scroll_down(&mut self) {
-        let max = self.entries.len().saturating_sub(1);
-        if self.scroll < max {
-            self.scroll += 1;
+        self.scroll = self.scroll.saturating_add(1);
+    }
+
+    pub fn scroll_to_end(&mut self) {
+        self.auto_scroll = true;
+    }
+
+    pub fn history_up(&mut self) {
+        if self.input_history.is_empty() {
+            self.scroll_up();
+            return;
+        }
+        match self.history_index {
+            None => {
+                self.history_saved_input = self.input.clone();
+                let idx = self.input_history.len() - 1;
+                self.input = self.input_history[idx].clone();
+                self.history_index = Some(idx);
+            }
+            Some(i) if i > 0 => {
+                let idx = i - 1;
+                self.input = self.input_history[idx].clone();
+                self.history_index = Some(idx);
+            }
+            _ => {}
         }
     }
 
-    fn scroll_to_end(&mut self) {
-        self.scroll = self.entries.len().saturating_sub(1);
+    pub fn history_down(&mut self) {
+        if self.input_history.is_empty() {
+            self.scroll_down();
+            return;
+        }
+        match self.history_index {
+            Some(i) if i < self.input_history.len() - 1 => {
+                let idx = i + 1;
+                self.input = self.input_history[idx].clone();
+                self.history_index = Some(idx);
+            }
+            Some(_) => {
+                self.input = std::mem::take(&mut self.history_saved_input);
+                self.history_index = None;
+            }
+            None => {}
+        }
     }
 }

@@ -7,7 +7,8 @@ use ratatui::{
 };
 
 use crate::app::{App, FocusField, Mode};
-use crate::chat_ui::ChatEntryKind;
+use crate::chat_ui::{ChatEntryKind, ChatUi};
+use crate::markdown;
 
 const ACCENT: Color = Color::Rgb(88, 166, 255);
 const SUCCESS: Color = Color::Rgb(63, 185, 80);
@@ -318,35 +319,80 @@ fn draw_chat(f: &mut Frame, area: Rect, app: &mut App) {
         .constraints([Constraint::Min(1), Constraint::Length(3)])
         .split(area);
 
-    let lines: Vec<Line> = chat
-        .entries
+    let mut lines: Vec<Line> = Vec::new();
+    let mut line_offsets: Vec<usize> = Vec::new();
+
+    for (_entry_idx, entry) in chat.entries.iter().enumerate() {
+        line_offsets.push(lines.len());
+        let (prefix, color) = match entry.kind {
+            ChatEntryKind::UserMessage => ("You", ACCENT),
+            ChatEntryKind::AssistantToken => ("AI", SUCCESS),
+            ChatEntryKind::ToolCall => ("Tool", WARN),
+            ChatEntryKind::ToolSuccess => ("  OK", SUCCESS),
+            ChatEntryKind::ToolError => ("  ERR", ERROR),
+            ChatEntryKind::System => ("", MUTED),
+        };
+
+        if entry.kind == ChatEntryKind::AssistantToken {
+            lines.push(Line::from(Span::styled(
+                format!("[{prefix}] "),
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            )));
+            let avail = chunks[0].width.saturating_sub(2) as usize;
+            markdown::render_markdown_into(&mut lines, &entry.text, Some(avail));
+        } else if prefix.is_empty() {
+            lines.push(Line::from(Span::styled(&entry.text, Style::default().fg(color))));
+        } else {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    format!("[{prefix}] "),
+                    Style::default().fg(color).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(&entry.text, Style::default().fg(TEXT)),
+            ]));
+        }
+    }
+
+    if line_offsets.is_empty() {
+        let msg_block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(BORDER))
+            .title(" Chat ")
+            .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+        f.render_widget(Paragraph::new(Text::from("")).block(msg_block), chunks[0]);
+        render_chat_input(f, chat, app.thinking_wave_phase, chunks[1]);
+        return;
+    }
+
+    let widget_lines = (chunks[0].height.saturating_sub(2)) as usize;
+    let max_scroll = lines.len().saturating_sub(widget_lines).max(0);
+    if chat.auto_scroll {
+        chat.scroll = max_scroll;
+    } else {
+        chat.scroll = chat.scroll.min(max_scroll);
+    }
+    if chat.scroll >= max_scroll {
+        chat.auto_scroll = true;
+    }
+    let scroll_pos = chat.scroll;
+    let entry_idx = line_offsets
         .iter()
+        .rposition(|&o| o <= scroll_pos)
+        .unwrap_or(0);
+    let scroll_line = line_offsets[entry_idx];
+    let scroll_line_end = line_offsets
+        .get(entry_idx + 1)
+        .copied()
+        .unwrap_or(lines.len());
+    let styled_lines: Vec<Line> = lines
+        .into_iter()
         .enumerate()
-        .map(|(i, entry)| {
-            let (prefix, color) = match entry.kind {
-                ChatEntryKind::UserMessage => ("You", ACCENT),
-                ChatEntryKind::AssistantToken => ("AI", SUCCESS),
-                ChatEntryKind::ToolCall => ("Tool", WARN),
-                ChatEntryKind::ToolSuccess => ("  OK", SUCCESS),
-                ChatEntryKind::ToolError => ("  ERR", ERROR),
-                ChatEntryKind::System => ("", MUTED),
-            };
-            let style = if i == chat.scroll {
-                Style::default().bg(SELECTED)
+        .map(|(i, line)| {
+            if i >= scroll_line && i < scroll_line_end {
+                line.style(Style::default().bg(SELECTED))
             } else {
-                Style::default()
-            };
-            if prefix.is_empty() {
-                Line::from(Span::styled(&entry.text, Style::default().fg(color))).style(style)
-            } else {
-                Line::from(vec![
-                    Span::styled(
-                        format!("[{prefix}] "),
-                        Style::default().fg(color).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(&entry.text, Style::default().fg(TEXT)),
-                ])
-                .style(style)
+                line
             }
         })
         .collect();
@@ -358,12 +404,16 @@ fn draw_chat(f: &mut Frame, area: Rect, app: &mut App) {
         .title(" Chat ")
         .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
 
-    let msg_para = Paragraph::new(Text::from(lines))
+    let msg_para = Paragraph::new(Text::from(styled_lines))
         .block(msg_block)
-        .scroll((chat.scroll as u16, 0))
+        .scroll((scroll_pos as u16, 0))
         .wrap(Wrap { trim: false });
     f.render_widget(msg_para, chunks[0]);
 
+    render_chat_input(f, chat, app.thinking_wave_phase, chunks[1]);
+}
+
+fn render_chat_input(f: &mut Frame, chat: &ChatUi, thinking_wave_phase: f64, area: Rect) {
     let input_border = if chat.agent_busy { MUTED } else { ACCENT };
     let input_block = Block::default()
         .borders(Borders::ALL)
@@ -376,7 +426,7 @@ fn draw_chat(f: &mut Frame, area: Rect, app: &mut App) {
             .as_ref()
             .map(|a| a.current())
             .unwrap_or("⠸⠉");
-        let phase = app.thinking_wave_phase;
+        let phase = thinking_wave_phase;
         let spinner_spans: Vec<Span> = spinner.chars().enumerate().map(|(i, c)| {
             let angle = phase + i as f64 * 0.2;
             let shaped = angle + 0.35 * (2.0 * angle).sin();
@@ -412,7 +462,7 @@ fn draw_chat(f: &mut Frame, area: Rect, app: &mut App) {
     };
     f.render_widget(
         Paragraph::new(Text::from(input_line)).block(input_block),
-        chunks[1],
+        area,
     );
 }
 

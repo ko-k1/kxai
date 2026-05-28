@@ -1,6 +1,7 @@
 mod app;
 mod chat_ui;
 mod event;
+mod markdown;
 mod ui;
 
 use std::io;
@@ -16,7 +17,7 @@ use ratatui::{Terminal, backend::CrosstermBackend};
 use tracing_subscriber::EnvFilter;
 
 use crate::app::App;
-use crate::event::handle_key;
+use crate::event::{handle_key, handle_mouse};
 
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -74,6 +75,9 @@ fn run(
                     if quit {
                         return Ok(());
                     }
+                }
+                crossterm::event::Event::Mouse(m) => {
+                    handle_mouse(m.kind, app);
                 }
                 crossterm::event::Event::Resize(_, _) => {
                     terminal.clear()?;

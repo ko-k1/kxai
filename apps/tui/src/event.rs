@@ -1,4 +1,4 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEventKind};
 
 use crate::app::{App, FocusField, Mode};
 
@@ -143,22 +143,69 @@ fn handle_chat_key(key: KeyEvent, app: &mut App) -> bool {
         }
         KeyCode::Enter => {
             chat.send();
-            false
+            chat.should_exit
         }
         KeyCode::Backspace => {
             chat.input.pop();
             false
         }
         KeyCode::Up => {
-            chat.scroll_up();
+            chat.history_up();
             false
         }
         KeyCode::Down => {
+            chat.history_down();
+            false
+        }
+        KeyCode::PageUp => {
+            chat.scroll_up();
+            false
+        }
+        KeyCode::PageDown => {
             chat.scroll_down();
             false
         }
         KeyCode::Char(c) => {
             chat.input.push(c);
+            false
+        }
+        _ => false,
+    }
+}
+
+pub fn handle_mouse(kind: MouseEventKind, app: &mut App) -> bool {
+    match app.mode {
+        Mode::Chat => handle_chat_mouse(kind, app),
+        _ => handle_task_mouse(kind, app),
+    }
+}
+
+fn handle_chat_mouse(kind: MouseEventKind, app: &mut App) -> bool {
+    let chat = match app.chat_ui.as_mut() {
+        Some(c) => c,
+        None => return false,
+    };
+    match kind {
+        MouseEventKind::ScrollUp => {
+            chat.scroll_up();
+            false
+        }
+        MouseEventKind::ScrollDown => {
+            chat.scroll_down();
+            false
+        }
+        _ => false,
+    }
+}
+
+fn handle_task_mouse(kind: MouseEventKind, app: &mut App) -> bool {
+    match kind {
+        MouseEventKind::ScrollUp => {
+            app.select_prev();
+            false
+        }
+        MouseEventKind::ScrollDown => {
+            app.select_next();
             false
         }
         _ => false,
