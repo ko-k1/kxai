@@ -13,6 +13,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     };
 
     let is_slash = chat.input.starts_with('/');
+    let suppress_scroll = chat.suppress_scroll_key;
+    if suppress_scroll {
+        chat.suppress_scroll_key = false;
+    }
 
     match key.code {
         KeyCode::Esc => {
@@ -46,6 +50,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.slash_selection_up(chat.slash_cmd_count());
             false
         }
+        KeyCode::Up if suppress_scroll => false,
         KeyCode::Up => {
             let prev = chat.cursor;
             chat.cursor_up();
@@ -62,6 +67,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.slash_selection_down(chat.slash_cmd_count());
             false
         }
+        KeyCode::Down if suppress_scroll => false,
         KeyCode::Down => {
             let prev = chat.cursor;
             chat.cursor_down();
@@ -84,18 +90,16 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
         KeyCode::Tab if is_slash => {
             let trimmed = chat.input.trim();
-            if !chat.agent_busy {
-                let matching: Vec<&&str> = SLASH_COMMANDS.iter().filter(|c| c.starts_with(trimmed)).collect();
-                let display: Vec<&&str> = if matching.is_empty() && trimmed.len() > 1 {
-                    SLASH_COMMANDS.iter().collect()
-                } else {
-                    matching
-                };
-                let count = display.len();
-                if count > 0 {
-                    let sel = chat.slash_selection.min(count.saturating_sub(1));
-                    chat.complete_to_selected(display[sel]);
-                }
+            let matching: Vec<&&str> = SLASH_COMMANDS.iter().filter(|c| c.starts_with(trimmed)).collect();
+            let display: Vec<&&str> = if matching.is_empty() && trimmed.len() > 1 {
+                SLASH_COMMANDS.iter().collect()
+            } else {
+                matching
+            };
+            let count = display.len();
+            if count > 0 {
+                let sel = chat.slash_selection.min(count.saturating_sub(1));
+                chat.complete_to_selected(display[sel]);
             }
             false
         }
@@ -115,8 +119,14 @@ pub fn on_mouse(app: &mut App, kind: crossterm::event::MouseEventKind) {
         None => return,
     };
     match kind {
-        MouseEventKind::ScrollUp => chat.scroll_up(),
-        MouseEventKind::ScrollDown => chat.scroll_down(),
+        MouseEventKind::ScrollUp => {
+            chat.suppress_scroll_key = true;
+            chat.scroll_up();
+        }
+        MouseEventKind::ScrollDown => {
+            chat.suppress_scroll_key = true;
+            chat.scroll_down();
+        }
         _ => {}
     }
 }

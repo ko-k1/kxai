@@ -35,6 +35,7 @@ pub struct ChatModel {
     pub should_exit: bool,
     pub thinking_anim: Option<ThinkingAnimation>,
     pub slash_selection: usize,
+    pub suppress_scroll_key: bool,
 
     pub messages: Vec<ChatMessage>,
     backend: Arc<dyn ChatBackend>,
@@ -79,6 +80,7 @@ impl ChatModel {
             should_exit: false,
             thinking_anim: None,
             slash_selection: 0,
+            suppress_scroll_key: false,
             messages: Vec::new(),
             backend,
             tools,
