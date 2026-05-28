@@ -171,9 +171,10 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             .title(" Chat ")
             .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
         f.render_widget(Paragraph::new(Text::from("")).block(msg_block), chunks[0]);
-        render_input(f, chat, app.thinking_wave_phase, chunks[1]);
         if show_slash {
-            render_slash_popup(f, chat, chunks[1]);
+            render_slash_pane(f, chat, app.thinking_wave_phase, chunks[1]);
+        } else {
+            render_input(f, chat, app.thinking_wave_phase, chunks[1]);
         }
         return;
     }
@@ -228,14 +229,17 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         chunks[0],
     );
 
-    render_input(f, chat, app.thinking_wave_phase, chunks[1]);
     if show_slash {
-        render_slash_popup(f, chat, chunks[1]);
+        render_slash_pane(f, chat, app.thinking_wave_phase, chunks[1]);
+    } else {
+        render_input(f, chat, app.thinking_wave_phase, chunks[1]);
     }
 }
 
-fn render_slash_popup(f: &mut Frame, _chat: &ChatModel, input_area: Rect) {
-    let lines = vec![
+fn render_slash_pane(f: &mut Frame, chat: &ChatModel, _thinking_wave_phase: f64, input_area: Rect) {
+    f.render_widget(Clear, input_area);
+
+    let cmd_lines = vec![
         Line::from(vec![
             Span::styled("/help", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
             Span::styled("  Show this help", Style::default().fg(TEXT)),
@@ -250,13 +254,32 @@ fn render_slash_popup(f: &mut Frame, _chat: &ChatModel, input_area: Rect) {
         ]),
     ];
 
-    let max_content_w = lines.iter().map(|l| l.width()).max().unwrap_or(0);
-    let popup_w = (max_content_w + 4).min(input_area.width.saturating_sub(2) as usize) as u16;
-    let popup_h = (lines.len() + 2) as u16;
+    let cmd_max_w = cmd_lines.iter().map(|l| l.width()).max().unwrap_or(0);
+    let input_raw_w = chat.input.lines().map(|l| l.chars().count()).max().unwrap_or(0);
+    let inner_w = cmd_max_w.max(input_raw_w).min(input_area.width.saturating_sub(2) as usize).max(1);
+
+    let input_lines = if chat.input.is_empty() {
+        vec![Line::from(Span::raw(""))]
+    } else {
+        wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), inner_w)
+    };
+
+    let sep = Line::from(Span::raw("─".repeat(inner_w)));
+
+    let mut content = Vec::new();
+    content.extend(cmd_lines);
+    content.push(sep);
+    content.extend(input_lines.clone());
+
+    let actual_max = content.iter().map(|l| l.width()).max().unwrap_or(0);
+    let popup_w = (actual_max + 4).min(input_area.width as usize) as u16;
+    let popup_h = (content.len() + 2) as u16;
+
+    let popup_y = (input_area.y + input_area.height).saturating_sub(popup_h);
 
     let popup_area = Rect {
-        x: input_area.x + 1,
-        y: input_area.y.saturating_sub(popup_h - 1),
+        x: input_area.x,
+        y: popup_y,
         width: popup_w.max(4),
         height: popup_h,
     };
@@ -265,8 +288,31 @@ fn render_slash_popup(f: &mut Frame, _chat: &ChatModel, input_area: Rect) {
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(ACCENT));
+
     f.render_widget(Clear, popup_area);
-    f.render_widget(Paragraph::new(Text::from(lines)).block(block), popup_area);
+    f.render_widget(Paragraph::new(Text::from(content)).block(block), popup_area);
+
+    let input_start_line = 3 + 1;
+    let visible_cursor = chat.input[..chat.cursor]
+        .chars()
+        .filter(|&c| c != '\n')
+        .count();
+    let mut cursor_visual_line = input_lines.len().saturating_sub(1);
+    let mut cursor_visual_col = input_lines.last().map(|l| l.width()).unwrap_or(0);
+    let mut char_count = 0;
+    for (i, line) in input_lines.iter().enumerate() {
+        let line_chars: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
+        if char_count + line_chars > visible_cursor {
+            cursor_visual_line = i;
+            cursor_visual_col = visible_cursor - char_count;
+            break;
+        }
+        char_count += line_chars;
+    }
+
+    let cursor_row = popup_area.y + 1 + input_start_line as u16 + cursor_visual_line as u16;
+    let cursor_col = popup_area.x + 1 + cursor_visual_col as u16;
+    f.set_cursor_position((cursor_col, cursor_row));
 }
 
 fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area: Rect) {
