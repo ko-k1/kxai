@@ -1,8 +1,10 @@
 mod app;
-mod chat_ui;
+mod daemon;
 mod event;
 mod markdown;
-mod ui;
+mod model;
+mod update;
+mod view;
 
 use std::io;
 use std::time::Duration;
@@ -62,11 +64,9 @@ fn run(
     tick_rate: Duration,
 ) -> anyhow::Result<()> {
     loop {
-        app.poll_events();
-        app.advance_thinking();
-        app.auto_refresh();
+        update::tick(app);
 
-        terminal.draw(|f| ui::draw(f, app))?;
+        terminal.draw(|f| view::draw(f, app))?;
 
         if crossterm::event::poll(tick_rate)? {
             match crossterm::event::read()? {

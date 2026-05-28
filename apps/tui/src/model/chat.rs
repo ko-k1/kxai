@@ -20,7 +20,7 @@ pub enum ChatEntryKind {
     System,
 }
 
-pub struct ChatUi {
+pub struct ChatModel {
     pub input: String,
     pub entries: Vec<ChatEntry>,
     pub scroll: usize,
@@ -29,34 +29,32 @@ pub struct ChatUi {
     pub should_exit: bool,
     pub thinking_anim: Option<ThinkingAnimation>,
 
-    messages: Vec<ChatMessage>,
+    pub messages: Vec<ChatMessage>,
     backend: Arc<dyn ChatBackend>,
     tools: Vec<Arc<dyn Tool>>,
     config: ChatConfig,
     input_history: Vec<String>,
-    history_index: Option<usize>,
-    history_saved_input: String,
+    pub history_index: Option<usize>,
+    pub history_saved_input: String,
 
     event_rx: mpsc::UnboundedReceiver<ChatEvent>,
     result_rx: tokio::sync::oneshot::Receiver<Vec<ChatMessage>>,
     pending_input: Option<String>,
 }
 
-impl ChatUi {
-    pub fn with_config(
+impl ChatModel {
+    pub fn new(
         backend: Arc<dyn ChatBackend>,
         tools: Vec<Arc<dyn Tool>>,
         config: ChatConfig,
     ) -> Self {
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (_tx, rx) = mpsc::unbounded_channel();
         let (_done_tx, done_rx) = tokio::sync::oneshot::channel::<Vec<ChatMessage>>();
 
         let entries = vec![ChatEntry {
             kind: ChatEntryKind::System,
             text: "kxai chat — type a message and press Enter".into(),
         }];
-
-        let _ = tx; // keep alive
 
         Self {
             input: String::new(),

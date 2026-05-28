@@ -1,0 +1,167 @@
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use kxai_client::{ClientError, DaemonClient, EventStream};
+use kxai_shared::event::Event;
+use kxai_shared::id::TaskId;
+use kxai_shared::protocol::{EventFrame, SubscribeFilter, TaskSummary};
+use tokio::sync::Mutex;
+
+use crate::model::tasks::TaskListModel;
+
+pub struct DaemonHandle {
+    client: Option<Arc<Mutex<DaemonClient>>>,
+    event_rx: tokio::sync::mpsc::UnboundedReceiver<EventFrame>,
+    last_refresh: Instant,
+}
+
+impl DaemonHandle {
+    pub async fn connect() -> Result<(Self, Vec<TaskSummary>), ClientError> {
+        let client = DaemonClient::connect(Path::new(".")).await?;
+        let port = client.port();
+        let client = Arc::new(Mutex::new(client));
+
+        let sub = Self::subscribe(port).await?;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+
+        tokio::spawn(async move {
+            Self::forward_events(sub, tx).await;
+        });
+
+        let tasks = client
+            .lock()
+            .await
+            .list_tasks()
+            .await
+            .ok()
+            .unwrap_or_default();
+
+        Ok((
+            Self {
+                client: Some(client),
+                event_rx: rx,
+                last_refresh: Instant::now(),
+            },
+            tasks,
+        ))
+    }
+
+    pub fn disconnected() -> Self {
+        let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        Self {
+            client: None,
+            event_rx: rx,
+            last_refresh: Instant::now(),
+        }
+    }
+
+    pub fn poll_events(&mut self, tasks: &mut TaskListModel) {
+        while let Ok(frame) = self.event_rx.try_recv() {
+            match &frame.event.event {
+                Event::AIThinkStarted { .. } => {
+                    tasks.start_thinking();
+                }
+                Event::AIThinkToken { token, .. } => {
+                    tasks.add_think_token(token);
+                }
+                Event::AIThinkCompleted { .. } => {
+                    let reasoning = frame.event.reasoning.as_deref().unwrap_or("").to_string();
+                    tasks.finish_thinking(reasoning);
+                }
+                _ => {
+                    let s = frame.event.event.format_readable_with_reasoning(
+                        frame.event.reasoning.as_deref(),
+                    );
+                    tasks.push_event(&s);
+                }
+            }
+        }
+    }
+
+    pub fn auto_refresh(&mut self) {
+        if self.last_refresh.elapsed().as_secs() >= 5 {
+            self.last_refresh = Instant::now();
+            if let Some(ref client) = self.client {
+                let client = client.clone();
+                tokio::spawn(async move {
+                    let mut c = client.lock().await;
+                    let _ = c.list_tasks().await;
+                    let _ = c.daemon_status().await;
+                });
+            }
+        }
+    }
+
+    pub fn refresh(&mut self) {
+        self.last_refresh = Instant::now();
+        if let Some(ref client) = self.client.clone() {
+            let client = client.clone();
+            tokio::spawn(async move {
+                let mut c = client.lock().await;
+                let _ = c.list_tasks().await;
+            });
+        }
+    }
+
+    pub fn cancel_task(&self, id: &TaskId) {
+        if let Some(ref client) = self.client.clone() {
+            let client = client.clone();
+            let id = *id;
+            tokio::spawn(async move {
+                let mut c = client.lock().await;
+                let _ = c.cancel_task(&id).await;
+            });
+        }
+    }
+
+    pub fn retry_task(&self, id: &TaskId) {
+        if let Some(ref client) = self.client.clone() {
+            let client = client.clone();
+            let id = *id;
+            tokio::spawn(async move {
+                let mut c = client.lock().await;
+                let _ = c.retry_task(&id).await;
+            });
+        }
+    }
+
+    pub fn submit_task(&self, description: &str, targets: &str) {
+        if let Some(ref client) = self.client.clone() {
+            let desc = description.to_string();
+            let targets_str = targets.to_string();
+            let client = client.clone();
+            tokio::spawn(async move {
+                let targets_list: Vec<&str> = targets_str
+                    .lines()
+                    .map(|l| l.trim())
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                let mut c = client.lock().await;
+                let _ = c.submit_task(&desc, &targets_list, "auto", None).await;
+            });
+        }
+    }
+
+    async fn subscribe(port: u16) -> Result<EventStream, ClientError> {
+        let c = DaemonClient::connect_to("127.0.0.1", port).await?;
+        c.subscribe_events(SubscribeFilter::all()).await
+    }
+
+    async fn forward_events(
+        mut sub: EventStream,
+        tx: tokio::sync::mpsc::UnboundedSender<EventFrame>,
+    ) {
+        loop {
+            match sub.recv().await {
+                Ok(Some(frame)) => {
+                    if tx.send(frame).is_err() {
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => break,
+            }
+        }
+    }
+}
