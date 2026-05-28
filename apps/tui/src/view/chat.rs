@@ -265,7 +265,17 @@ fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area:
         wrap_line(&Line::from(Span::raw(chat.input.clone())), input_inner)
     };
     f.render_widget(
-        Paragraph::new(Text::from(input_lines)).block(input_block),
+        Paragraph::new(Text::from(input_lines.clone())).block(input_block),
         area,
     );
+
+    if !(chat.agent_busy && chat.input.is_empty()) {
+        let last_line_width = input_lines
+            .last()
+            .map(|l| l.width())
+            .unwrap_or(0);
+        let cursor_col = (area.x + 1 + last_line_width as u16).min(area.x + area.width.saturating_sub(2));
+        let cursor_row = area.y + 1 + input_lines.len().saturating_sub(1) as u16;
+        f.set_cursor_position((cursor_col, cursor_row));
+    }
 }
