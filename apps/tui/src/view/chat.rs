@@ -61,9 +61,17 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         None => return,
     };
 
+    let input_inner = (area.width.saturating_sub(2) as usize).max(1);
+    let input_wrapped = if chat.input.is_empty() {
+        1
+    } else {
+        wrap_line(&Line::from(Span::raw(chat.input.clone())), input_inner).len()
+    };
+    let input_height = (input_wrapped + 2).min(area.height.saturating_sub(3) as usize).max(3);
+
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(3)])
+        .constraints([Constraint::Min(1), Constraint::Length(input_height as u16)])
         .split(area);
 
     let avail = chunks[0].width.saturating_sub(2) as usize;
@@ -189,7 +197,8 @@ fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area:
         .border_style(Style::default().fg(input_border))
         .title(" Input ")
         .title_style(Style::default().fg(if chat.agent_busy { MUTED } else { ACCENT }));
-    let input_line = if chat.agent_busy {
+    let input_inner = (area.width.saturating_sub(2) as usize).max(1);
+    let input_lines: Vec<Line> = if chat.agent_busy {
         let spinner = chat.thinking_anim
             .as_ref()
             .map(|a| a.current())
@@ -218,18 +227,18 @@ fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area:
             let mut spans = spinner_spans;
             spans.push(Span::raw(" "));
             spans.extend(text_spans);
-            Line::from(spans)
+            vec![Line::from(spans)]
         } else {
             let mut spans = spinner_spans;
             spans.push(Span::raw(" "));
-            spans.push(Span::raw(&chat.input));
-            Line::from(spans)
+            spans.push(Span::raw(chat.input.clone()));
+            wrap_line(&Line::from(spans), input_inner)
         }
     } else {
-        Line::from(Span::raw(&chat.input))
+        wrap_line(&Line::from(Span::raw(chat.input.clone())), input_inner)
     };
     f.render_widget(
-        Paragraph::new(Text::from(input_line)).block(input_block),
+        Paragraph::new(Text::from(input_lines)).block(input_block),
         area,
     );
 }
