@@ -17,8 +17,14 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         KeyCode::Enter => {
-            chat.send();
-            chat.should_exit
+            use crossterm::event::KeyModifiers;
+            if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL) {
+                chat.input.push('\n');
+                false
+            } else {
+                chat.send();
+                chat.should_exit
+            }
         }
         KeyCode::Backspace => {
             chat.input.pop();

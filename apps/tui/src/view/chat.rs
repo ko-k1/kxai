@@ -12,21 +12,42 @@ use crate::markdown;
 use crate::view::theme::*;
 
 fn wrap_line(line: &Line<'static>, max_width: usize) -> Vec<Line<'static>> {
-    if max_width == 0 || line.width() <= max_width {
-        return vec![line.clone()];
-    }
-
     let chars: Vec<(char, Style)> = line
         .spans
         .iter()
         .flat_map(|s| s.content.chars().map(|c| (c, s.style)))
         .collect();
 
+    if chars.len() <= max_width && !chars.iter().any(|(c, _)| *c == '\n') {
+        return vec![line.clone()];
+    }
+
     let mut out = Vec::new();
     let mut start = 0;
     while start < chars.len() {
-        let end = (start + max_width).min(chars.len());
-        let break_at = if end >= chars.len() {
+        let raw_end = (start + max_width).min(chars.len());
+
+        let mut nl_at = None;
+        let end = if raw_end - start <= max_width {
+            // Check for \n before raw_end
+            let mut found = None;
+            for i in start..raw_end {
+                if chars[i].0 == '\n' {
+                    found = Some(i);
+                    break;
+                }
+            }
+            if let Some(nl) = found {
+                nl_at = Some(nl);
+                nl
+            } else {
+                raw_end
+            }
+        } else {
+            raw_end
+        };
+
+        let break_at = if nl_at.is_some() || end >= chars.len() {
             end
         } else {
             let mut pos = end;
@@ -48,9 +69,15 @@ fn wrap_line(line: &Line<'static>, max_width: usize) -> Vec<Line<'static>> {
         ));
 
         start = break_at;
-        while start < chars.len() && chars[start].0.is_whitespace() {
+        if start < chars.len() && chars[start].0 == '\n' {
             start += 1;
         }
+        while start < chars.len() && chars[start].0.is_whitespace() && chars[start].0 != '\n' {
+            start += 1;
+        }
+    }
+    if chars.last().map(|(c, _)| *c) == Some('\n') {
+        out.push(Line::from(Vec::<Span<'static>>::new()));
     }
     out
 }
