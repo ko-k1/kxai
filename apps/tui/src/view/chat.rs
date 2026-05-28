@@ -11,6 +11,50 @@ use crate::model::chat::{ChatEntryKind, ChatModel};
 use crate::markdown;
 use crate::view::theme::*;
 
+fn wrap_line(line: &Line<'static>, max_width: usize) -> Vec<Line<'static>> {
+    if max_width == 0 || line.width() <= max_width {
+        return vec![line.clone()];
+    }
+
+    let chars: Vec<(char, Style)> = line
+        .spans
+        .iter()
+        .flat_map(|s| s.content.chars().map(|c| (c, s.style)))
+        .collect();
+
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < chars.len() {
+        let end = (start + max_width).min(chars.len());
+        let break_at = if end >= chars.len() {
+            end
+        } else {
+            let mut pos = end;
+            while pos > start && !chars[pos - 1].0.is_whitespace() {
+                pos -= 1;
+            }
+            if pos > start { pos } else { end }
+        };
+
+        let mut spans: Vec<(String, Style)> = Vec::new();
+        for &(ch, style) in &chars[start..break_at] {
+            match spans.last_mut() {
+                Some((t, s)) if *s == style => t.push(ch),
+                _ => spans.push((ch.to_string(), style)),
+            }
+        }
+        out.push(Line::from(
+            spans.into_iter().map(|(t, s)| Span::styled(t, s)).collect::<Vec<_>>(),
+        ));
+
+        start = break_at;
+        while start < chars.len() && chars[start].0.is_whitespace() {
+            start += 1;
+        }
+    }
+    out
+}
+
 pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let chat = match app.chat_model.as_mut() {
         Some(c) => c,
@@ -22,6 +66,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         .constraints([Constraint::Min(1), Constraint::Length(3)])
         .split(area);
 
+    let avail = chunks[0].width.saturating_sub(2) as usize;
     let mut lines: Vec<Line> = Vec::new();
     let mut line_offsets: Vec<usize> = Vec::new();
 
@@ -44,7 +89,6 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                     format!("[{prefix}] "),
                     Style::default().fg(color).add_modifier(Modifier::BOLD),
                 )));
-                let avail = chunks[0].width.saturating_sub(2) as usize;
                 markdown::render_markdown_into(&mut entry_lines, &entry.text, Some(avail));
             } else if prefix.is_empty() {
                 entry_lines.push(Line::from(Span::styled(
@@ -61,7 +105,10 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                 ]));
             }
 
-            entry.cached_lines = entry_lines;
+            entry.cached_lines = entry_lines
+                .into_iter()
+                .flat_map(|l| wrap_line(&l, avail))
+                .collect();
             entry.rendered = entry.text.clone();
             entry.cached_width = chunks[0].width;
         }
