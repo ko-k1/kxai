@@ -19,7 +19,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         KeyCode::Enter => {
             use crossterm::event::KeyModifiers;
             if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL) {
-                chat.input.push('\n');
+                chat.insert_at_cursor('\n');
                 false
             } else {
                 chat.send();
@@ -27,15 +27,39 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             }
         }
         KeyCode::Backspace => {
-            chat.input.pop();
+            chat.delete_before_cursor();
+            false
+        }
+        KeyCode::Left => {
+            chat.cursor_left();
+            false
+        }
+        KeyCode::Right => {
+            chat.cursor_right();
             false
         }
         KeyCode::Up => {
-            chat.history_up();
+            let prev = chat.cursor;
+            chat.cursor_up();
+            if chat.cursor == prev {
+                if chat.cursor == 0 {
+                    chat.history_up();
+                } else {
+                    chat.cursor = 0;
+                }
+            }
             false
         }
         KeyCode::Down => {
-            chat.history_down();
+            let prev = chat.cursor;
+            chat.cursor_down();
+            if chat.cursor == prev {
+                if chat.cursor == chat.input.len() {
+                    chat.history_down();
+                } else {
+                    chat.cursor = chat.input.len();
+                }
+            }
             false
         }
         KeyCode::PageUp => {
@@ -47,7 +71,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         KeyCode::Char(c) => {
-            chat.input.push(c);
+            chat.insert_at_cursor(c);
             false
         }
         _ => false,

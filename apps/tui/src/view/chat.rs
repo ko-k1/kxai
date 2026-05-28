@@ -12,6 +12,14 @@ use crate::markdown;
 use crate::view::theme::*;
 
 fn wrap_line(line: &Line<'static>, max_width: usize) -> Vec<Line<'static>> {
+    wrap_line_skip(line, max_width, true)
+}
+
+fn wrap_line_raw(line: &Line<'static>, max_width: usize) -> Vec<Line<'static>> {
+    wrap_line_skip(line, max_width, false)
+}
+
+fn wrap_line_skip(line: &Line<'static>, max_width: usize, skip_leading_ws: bool) -> Vec<Line<'static>> {
     let chars: Vec<(char, Style)> = line
         .spans
         .iter()
@@ -72,8 +80,10 @@ fn wrap_line(line: &Line<'static>, max_width: usize) -> Vec<Line<'static>> {
         if start < chars.len() && chars[start].0 == '\n' {
             start += 1;
         }
-        while start < chars.len() && chars[start].0.is_whitespace() && chars[start].0 != '\n' {
-            start += 1;
+        if skip_leading_ws {
+            while start < chars.len() && chars[start].0.is_whitespace() && chars[start].0 != '\n' {
+                start += 1;
+            }
         }
     }
     if chars.last().map(|(c, _)| *c) == Some('\n') {
@@ -89,10 +99,11 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     };
 
     let input_inner = (area.width.saturating_sub(2) as usize).max(1);
+    chat.last_input_width = input_inner;
     let input_wrapped = if chat.input.is_empty() {
         1
     } else {
-        wrap_line(&Line::from(Span::raw(chat.input.clone())), input_inner).len()
+        wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), input_inner).len()
     };
     let input_height = (input_wrapped + 2).min(area.height.saturating_sub(3) as usize).max(3);
 
@@ -259,10 +270,10 @@ fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area:
             let mut spans = spinner_spans;
             spans.push(Span::raw(" "));
             spans.push(Span::raw(chat.input.clone()));
-            wrap_line(&Line::from(spans), input_inner)
+            wrap_line_raw(&Line::from(spans), input_inner)
         }
     } else {
-        wrap_line(&Line::from(Span::raw(chat.input.clone())), input_inner)
+        wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), input_inner)
     };
     f.render_widget(
         Paragraph::new(Text::from(input_lines.clone())).block(input_block),
@@ -270,12 +281,25 @@ fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area:
     );
 
     if !(chat.agent_busy && chat.input.is_empty()) {
-        let last_line_width = input_lines
-            .last()
-            .map(|l| l.width())
-            .unwrap_or(0);
-        let cursor_col = (area.x + 1 + last_line_width as u16).min(area.x + area.width.saturating_sub(2));
-        let cursor_row = area.y + 1 + input_lines.len().saturating_sub(1) as u16;
+        let visible_cursor = chat.input[..chat.cursor]
+            .chars()
+            .filter(|&c| c != '\n')
+            .count();
+        let mut cursor_visual_line = input_lines.len().saturating_sub(1);
+        let mut cursor_visual_col = input_lines.last().map(|l| l.width()).unwrap_or(0);
+        let mut char_count = 0;
+        for (i, line) in input_lines.iter().enumerate() {
+            let line_chars: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
+            if char_count + line_chars > visible_cursor {
+                cursor_visual_line = i;
+                cursor_visual_col = visible_cursor - char_count;
+                break;
+            }
+            char_count += line_chars;
+        }
+        let cursor_col = (area.x + 1 + cursor_visual_col as u16)
+            .min(area.x + area.width.saturating_sub(2));
+        let cursor_row = area.y + 1 + cursor_visual_line as u16;
         f.set_cursor_position((cursor_col, cursor_row));
     }
 }

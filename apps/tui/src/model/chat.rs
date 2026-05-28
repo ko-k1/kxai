@@ -26,6 +26,8 @@ pub enum ChatEntryKind {
 
 pub struct ChatModel {
     pub input: String,
+    pub cursor: usize,
+    pub last_input_width: usize,
     pub entries: Vec<ChatEntry>,
     pub scroll: usize,
     pub auto_scroll: bool,
@@ -65,6 +67,8 @@ impl ChatModel {
 
         Self {
             input: String::new(),
+            cursor: 0,
+            last_input_width: 80,
             entries,
             scroll: 0,
             auto_scroll: true,
@@ -100,12 +104,14 @@ impl ChatModel {
                     cached_width: 0,
                 });
                 self.input.clear();
+                self.cursor = 0;
                 return;
             }
             "/clear" => {
                 self.entries.clear();
                 self.messages.clear();
                 self.input.clear();
+                self.cursor = 0;
                 return;
             }
             "/exit" | "/quit" => {
@@ -124,6 +130,7 @@ impl ChatModel {
         });
         self.scroll_to_end();
         self.input.clear();
+        self.cursor = 0;
         self.input_history.push(input.clone());
         self.history_index = None;
         self.history_saved_input.clear();
@@ -238,6 +245,120 @@ impl ChatModel {
         }
     }
 
+    pub fn insert_at_cursor(&mut self, c: char) {
+        if self.cursor >= self.input.len() {
+            self.input.push(c);
+        } else {
+            self.input.insert(self.cursor, c);
+        }
+        self.cursor += c.len_utf8();
+    }
+
+    pub fn delete_before_cursor(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        let prev = self.input[..self.cursor]
+            .char_indices()
+            .last()
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        self.input.remove(prev);
+        self.cursor = prev;
+    }
+
+    pub fn cursor_left(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        let prev = self.input[..self.cursor]
+            .char_indices()
+            .last()
+            .map(|(i, _)| i)
+            .unwrap_or(0);
+        self.cursor = prev;
+    }
+
+    pub fn cursor_right(&mut self) {
+        if self.cursor >= self.input.len() {
+            return;
+        }
+        let c = self.input[self.cursor..].chars().next().unwrap();
+        self.cursor += c.len_utf8();
+    }
+
+    fn visual_line_starts(&self) -> Vec<usize> {
+        let width = self.last_input_width;
+        if width == 0 || self.input.is_empty() {
+            return vec![0];
+        }
+        let byte_offsets: Vec<(usize, char)> = self.input.char_indices().collect();
+        let mut starts = vec![0usize];
+        let mut i: usize = 0;
+        while i < byte_offsets.len() {
+            let end_idx = (i + width).min(byte_offsets.len());
+            let mut nl_at = None;
+            for j in i..end_idx {
+                if byte_offsets[j].1 == '\n' {
+                    nl_at = Some(j);
+                    break;
+                }
+            }
+            let break_idx = if let Some(nl) = nl_at {
+                nl
+            } else if end_idx >= byte_offsets.len() {
+                end_idx
+            } else {
+                let mut pos = end_idx;
+                while pos > i && !byte_offsets[pos - 1].1.is_whitespace() {
+                    pos -= 1;
+                }
+                if pos > i { pos } else { end_idx }
+            };
+            i = break_idx;
+            if i < byte_offsets.len() && byte_offsets[i].1 == '\n' {
+                i += 1;
+            }
+            if i < byte_offsets.len() {
+                starts.push(byte_offsets[i].0);
+            }
+        }
+        starts
+    }
+
+    pub fn cursor_up(&mut self) {
+        if self.last_input_width == 0 || self.input.is_empty() {
+            return;
+        }
+        let starts = self.visual_line_starts();
+        let cur_idx = starts.iter().rposition(|&s| s <= self.cursor).unwrap_or(0);
+        if cur_idx == 0 {
+            return;
+        }
+        let col = self.cursor - starts[cur_idx];
+        let prev_start = starts[cur_idx - 1];
+        let prev_end = starts.get(cur_idx).copied().unwrap_or(self.input.len());
+        let prev_len = prev_end - prev_start;
+        self.cursor = prev_start + col.min(prev_len);
+    }
+
+    pub fn cursor_down(&mut self) {
+        if self.last_input_width == 0 || self.input.is_empty() {
+            return;
+        }
+        let starts = self.visual_line_starts();
+        let cur_idx = starts.iter().rposition(|&s| s <= self.cursor).unwrap_or(0);
+        let last_idx = starts.len() - 1;
+        if cur_idx == last_idx {
+            return;
+        }
+        let col = self.cursor - starts[cur_idx];
+        let next_start = starts[cur_idx + 1];
+        let next_end = starts.get(cur_idx + 2).copied().unwrap_or(self.input.len());
+        let next_len = next_end - next_start;
+        self.cursor = next_start + col.min(next_len);
+    }
+
     pub fn scroll_up(&mut self) {
         self.auto_scroll = false;
         self.scroll = self.scroll.saturating_sub(1);
@@ -270,6 +391,7 @@ impl ChatModel {
             }
             _ => {}
         }
+        self.cursor = self.input.len();
     }
 
     pub fn history_down(&mut self) {
@@ -289,5 +411,6 @@ impl ChatModel {
             }
             None => {}
         }
+        self.cursor = self.input.len();
     }
 }
