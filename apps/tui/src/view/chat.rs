@@ -3,7 +3,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::{Block, BorderType, Borders, Clear, Paragraph},
 };
 
 use crate::app::App;
@@ -106,6 +106,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), input_inner).len()
     };
     let input_height = (input_wrapped + 2).min(area.height.saturating_sub(3) as usize).max(3);
+    let show_slash = !chat.agent_busy && chat.input.starts_with('/');
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -171,6 +172,9 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
         f.render_widget(Paragraph::new(Text::from("")).block(msg_block), chunks[0]);
         render_input(f, chat, app.thinking_wave_phase, chunks[1]);
+        if show_slash {
+            render_slash_popup(f, chat, chunks[1]);
+        }
         return;
     }
 
@@ -225,6 +229,44 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     );
 
     render_input(f, chat, app.thinking_wave_phase, chunks[1]);
+    if show_slash {
+        render_slash_popup(f, chat, chunks[1]);
+    }
+}
+
+fn render_slash_popup(f: &mut Frame, _chat: &ChatModel, input_area: Rect) {
+    let lines = vec![
+        Line::from(vec![
+            Span::styled("/help", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+            Span::styled("  Show this help", Style::default().fg(TEXT)),
+        ]),
+        Line::from(vec![
+            Span::styled("/clear", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+            Span::styled("  Clear full chat log", Style::default().fg(TEXT)),
+        ]),
+        Line::from(vec![
+            Span::styled("/exit", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+            Span::styled("  Exit the application", Style::default().fg(TEXT)),
+        ]),
+    ];
+
+    let max_content_w = lines.iter().map(|l| l.width()).max().unwrap_or(0);
+    let popup_w = (max_content_w + 4).min(input_area.width.saturating_sub(2) as usize) as u16;
+    let popup_h = (lines.len() + 2) as u16;
+
+    let popup_area = Rect {
+        x: input_area.x + 1,
+        y: input_area.y.saturating_sub(popup_h - 1),
+        width: popup_w.max(4),
+        height: popup_h,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(ACCENT));
+    f.render_widget(Clear, popup_area);
+    f.render_widget(Paragraph::new(Text::from(lines)).block(block), popup_area);
 }
 
 fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area: Rect) {
