@@ -3,11 +3,15 @@ use std::sync::Arc;
 use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ConversationalAgent};
 use kxai_core::tool::{ChatMessage, Tool};
 use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
+use ratatui::text::Line;
 use tokio::sync::mpsc;
 
 pub struct ChatEntry {
     pub kind: ChatEntryKind,
     pub text: String,
+    pub rendered: String,
+    pub cached_lines: Vec<Line<'static>>,
+    pub cached_width: u16,
 }
 
 #[derive(PartialEq)]
@@ -54,6 +58,9 @@ impl ChatModel {
         let entries = vec![ChatEntry {
             kind: ChatEntryKind::System,
             text: "kxai chat — type a message and press Enter".into(),
+            rendered: String::new(),
+            cached_lines: Vec::new(),
+            cached_width: 0,
         }];
 
         Self {
@@ -88,6 +95,9 @@ impl ChatModel {
                 self.entries.push(ChatEntry {
                     kind: ChatEntryKind::System,
                     text: "/exit  Quit\n/help  Show this\n/clear  Clear conversation".into(),
+                    rendered: String::new(),
+                    cached_lines: Vec::new(),
+                    cached_width: 0,
                 });
                 self.input.clear();
                 return;
@@ -108,6 +118,9 @@ impl ChatModel {
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::UserMessage,
             text: input.clone(),
+            rendered: String::new(),
+            cached_lines: Vec::new(),
+            cached_width: 0,
         });
         self.scroll_to_end();
         self.input.clear();
@@ -130,11 +143,16 @@ impl ChatModel {
                         && matches!(last.kind, ChatEntryKind::AssistantToken)
                     {
                         last.text.push_str(&text);
+                        last.rendered.clear();
+                        last.cached_lines.clear();
                         continue;
                     }
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::AssistantToken,
                         text,
+                        rendered: String::new(),
+                        cached_lines: Vec::new(),
+                        cached_width: 0,
                     });
                     self.scroll_to_end();
                 }
@@ -143,24 +161,36 @@ impl ChatModel {
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::ToolCall,
                         text: format!("[{name}] {args_str}"),
+                        rendered: String::new(),
+                        cached_lines: Vec::new(),
+                        cached_width: 0,
                     });
                 }
                 ChatEvent::ToolSuccess { summary, .. } => {
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::ToolSuccess,
                         text: summary,
+                        rendered: String::new(),
+                        cached_lines: Vec::new(),
+                        cached_width: 0,
                     });
                 }
                 ChatEvent::ToolError { name, error, .. } => {
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::ToolError,
                         text: format!("{name}: {error}"),
+                        rendered: String::new(),
+                        cached_lines: Vec::new(),
+                        cached_width: 0,
                     });
                 }
                 ChatEvent::ConfirmRequest { details, .. } => {
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::System,
                         text: format!("[confirmation needed] {details}"),
+                        rendered: String::new(),
+                        cached_lines: Vec::new(),
+                        cached_width: 0,
                     });
                 }
                 ChatEvent::Done => {

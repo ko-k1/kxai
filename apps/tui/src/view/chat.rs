@@ -25,35 +25,48 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let mut lines: Vec<Line> = Vec::new();
     let mut line_offsets: Vec<usize> = Vec::new();
 
-    for (_entry_idx, entry) in chat.entries.iter().enumerate() {
+    for entry in chat.entries.iter_mut() {
         line_offsets.push(lines.len());
-        let (prefix, color) = match entry.kind {
-            ChatEntryKind::UserMessage => ("You", ACCENT),
-            ChatEntryKind::AssistantToken => ("AI", SUCCESS),
-            ChatEntryKind::ToolCall => ("Tool", WARN),
-            ChatEntryKind::ToolSuccess => ("  OK", SUCCESS),
-            ChatEntryKind::ToolError => ("  ERR", ERROR),
-            ChatEntryKind::System => ("", MUTED),
-        };
 
-        if entry.kind == ChatEntryKind::AssistantToken {
-            lines.push(Line::from(Span::styled(
-                format!("[{prefix}] "),
-                Style::default().fg(color).add_modifier(Modifier::BOLD),
-            )));
-            let avail = chunks[0].width.saturating_sub(2) as usize;
-            markdown::render_markdown_into(&mut lines, &entry.text, Some(avail));
-        } else if prefix.is_empty() {
-            lines.push(Line::from(Span::styled(&entry.text, Style::default().fg(color))));
-        } else {
-            lines.push(Line::from(vec![
-                Span::styled(
+        if entry.text != entry.rendered || entry.cached_width != chunks[0].width {
+            let mut entry_lines: Vec<Line> = Vec::new();
+            let (prefix, color) = match entry.kind {
+                ChatEntryKind::UserMessage => ("You", ACCENT),
+                ChatEntryKind::AssistantToken => ("AI", SUCCESS),
+                ChatEntryKind::ToolCall => ("Tool", WARN),
+                ChatEntryKind::ToolSuccess => ("  OK", SUCCESS),
+                ChatEntryKind::ToolError => ("  ERR", ERROR),
+                ChatEntryKind::System => ("", MUTED),
+            };
+
+            if entry.kind == ChatEntryKind::AssistantToken {
+                entry_lines.push(Line::from(Span::styled(
                     format!("[{prefix}] "),
                     Style::default().fg(color).add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(&entry.text, Style::default().fg(TEXT)),
-            ]));
+                )));
+                let avail = chunks[0].width.saturating_sub(2) as usize;
+                markdown::render_markdown_into(&mut entry_lines, &entry.text, Some(avail));
+            } else if prefix.is_empty() {
+                entry_lines.push(Line::from(Span::styled(
+                    entry.text.clone(),
+                    Style::default().fg(color),
+                )));
+            } else {
+                entry_lines.push(Line::from(vec![
+                    Span::styled(
+                        format!("[{prefix}] "),
+                        Style::default().fg(color).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(entry.text.clone(), Style::default().fg(TEXT)),
+                ]));
+            }
+
+            entry.cached_lines = entry_lines;
+            entry.rendered = entry.text.clone();
+            entry.cached_width = chunks[0].width;
         }
+
+        lines.extend(entry.cached_lines.iter().cloned());
     }
 
     if line_offsets.is_empty() {
@@ -100,6 +113,12 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         })
         .collect();
 
+    let visible_lines: Vec<Line> = styled_lines
+        .into_iter()
+        .skip(scroll_pos)
+        .take(widget_lines)
+        .collect();
+
     let msg_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -108,9 +127,8 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
 
     f.render_widget(
-        Paragraph::new(Text::from(styled_lines))
+        Paragraph::new(Text::from(visible_lines))
             .block(msg_block)
-            .scroll((scroll_pos as u16, 0))
             .wrap(Wrap { trim: false }),
         chunks[0],
     );
