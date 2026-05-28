@@ -34,6 +34,7 @@ pub struct ChatModel {
     pub agent_busy: bool,
     pub should_exit: bool,
     pub thinking_anim: Option<ThinkingAnimation>,
+    pub slash_selection: usize,
 
     pub messages: Vec<ChatMessage>,
     backend: Arc<dyn ChatBackend>,
@@ -47,6 +48,8 @@ pub struct ChatModel {
     result_rx: tokio::sync::oneshot::Receiver<Vec<ChatMessage>>,
     pending_input: Option<String>,
 }
+
+pub const SLASH_COMMANDS: &[&str] = &["/help", "/clear", "/exit"];
 
 impl ChatModel {
     pub fn new(
@@ -75,6 +78,7 @@ impl ChatModel {
             agent_busy: false,
             should_exit: false,
             thinking_anim: None,
+            slash_selection: 0,
             messages: Vec::new(),
             backend,
             tools,
@@ -243,6 +247,42 @@ impl ChatModel {
         if let Some(ref mut anim) = self.thinking_anim {
             anim.next();
         }
+    }
+
+    pub fn slash_cmd_count(&self) -> usize {
+        let trimmed = self.input.trim();
+        let matching = SLASH_COMMANDS.iter().filter(|c| c.starts_with(trimmed)).count();
+        if matching == 0 && trimmed.len() > 1 {
+            SLASH_COMMANDS.len()
+        } else {
+            matching.max(1)
+        }
+    }
+
+    pub fn reset_slash_selection(&mut self) {
+        self.slash_selection = 0;
+    }
+
+    pub fn slash_selection_up(&mut self, count: usize) {
+        if count == 0 { return; }
+        self.slash_selection = if self.slash_selection == 0 {
+            count - 1
+        } else {
+            self.slash_selection - 1
+        };
+    }
+
+    pub fn slash_selection_down(&mut self, count: usize) {
+        if count == 0 { return; }
+        self.slash_selection = (self.slash_selection + 1) % count;
+    }
+
+    pub fn complete_to_selected(&mut self, cmd: &str) {
+        if cmd.is_empty() || !self.input.starts_with('/') || self.agent_busy {
+            return;
+        }
+        self.input = cmd.to_string();
+        self.cursor = self.input.len();
     }
 
     pub fn insert_at_cursor(&mut self, c: char) {

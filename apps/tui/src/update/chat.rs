@@ -1,4 +1,5 @@
 use crate::app::App;
+use crate::model::chat::SLASH_COMMANDS;
 use crate::model::Mode;
 
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
@@ -10,6 +11,8 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             return false;
         }
     };
+
+    let is_slash = chat.input.starts_with('/');
 
     match key.code {
         KeyCode::Esc => {
@@ -28,6 +31,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
         KeyCode::Backspace => {
             chat.delete_before_cursor();
+            if is_slash { chat.reset_slash_selection(); }
             false
         }
         KeyCode::Left => {
@@ -36,6 +40,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
         KeyCode::Right => {
             chat.cursor_right();
+            false
+        }
+        KeyCode::Up if is_slash => {
+            chat.slash_selection_up(chat.slash_cmd_count());
             false
         }
         KeyCode::Up => {
@@ -48,6 +56,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                     chat.cursor = 0;
                 }
             }
+            false
+        }
+        KeyCode::Down if is_slash => {
+            chat.slash_selection_down(chat.slash_cmd_count());
             false
         }
         KeyCode::Down => {
@@ -70,8 +82,26 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.scroll_down();
             false
         }
+        KeyCode::Tab if is_slash => {
+            let trimmed = chat.input.trim();
+            if !chat.agent_busy {
+                let matching: Vec<&&str> = SLASH_COMMANDS.iter().filter(|c| c.starts_with(trimmed)).collect();
+                let display: Vec<&&str> = if matching.is_empty() && trimmed.len() > 1 {
+                    SLASH_COMMANDS.iter().collect()
+                } else {
+                    matching
+                };
+                let count = display.len();
+                if count > 0 {
+                    let sel = chat.slash_selection.min(count.saturating_sub(1));
+                    chat.complete_to_selected(display[sel]);
+                }
+            }
+            false
+        }
         KeyCode::Char(c) => {
             chat.insert_at_cursor(c);
+            if is_slash { chat.reset_slash_selection(); }
             false
         }
         _ => false,

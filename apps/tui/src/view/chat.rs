@@ -106,7 +106,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), input_inner).len()
     };
     let input_height = (input_wrapped + 2).min(area.height.saturating_sub(3) as usize).max(3);
-    let show_slash = !chat.agent_busy && chat.input.starts_with('/');
+    let show_slash = chat.input.starts_with('/');
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -234,27 +234,67 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     }
 }
 
-fn render_slash_pane(f: &mut Frame, chat: &ChatModel, _thinking_wave_phase: f64, input_area: Rect) {
-    let cmd_lines = vec![
-        Line::from(vec![
-            Span::styled("/help", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
-            Span::styled("  Show this help", Style::default().fg(TEXT)),
-        ]),
-        Line::from(vec![
-            Span::styled("/clear", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
-            Span::styled("  Clear full chat log", Style::default().fg(TEXT)),
-        ]),
-        Line::from(vec![
-            Span::styled("/exit", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
-            Span::styled("  Exit the application", Style::default().fg(TEXT)),
-        ]),
-    ];
+fn render_slash_pane(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, input_area: Rect) {
+    let cmd_pairs = [("/help", "Show this help"), ("/clear", "Clear full chat log"), ("/exit", "Exit the application")];
+    let trimmed = chat.input.trim();
+    let matching: Vec<&(&str, &str)> = cmd_pairs.iter().filter(|(cmd, _)| cmd.starts_with(trimmed)).collect();
+    let no_match = trimmed.len() > 1 && matching.is_empty();
+    let display: Vec<&(&str, &str)> = if no_match { cmd_pairs.iter().collect() } else { matching };
+    let sel = chat.slash_selection.min(display.len().saturating_sub(1));
+    let cmd_lines: Vec<Line> = display.iter().enumerate().map(|(i, (cmd, desc))| {
+        let cmd_style = Style::default().fg(ACCENT).add_modifier(Modifier::BOLD);
+        let desc_style = Style::default().fg(MUTED);
+        let mut line = Line::from(vec![
+            Span::styled(*cmd, cmd_style),
+            Span::styled(format!("  {desc}"), desc_style),
+        ]);
+        if i == sel {
+            line = line.style(Style::default().bg(SELECTED));
+        }
+        line
+    }).collect();
 
     let cmd_max_w = cmd_lines.iter().map(|l| l.width()).max().unwrap_or(0);
     let input_raw_w = chat.input.lines().map(|l| l.chars().count()).max().unwrap_or(0);
     let inner_w = cmd_max_w.max(input_raw_w).min(input_area.width.saturating_sub(2) as usize).max(1);
 
-    let input_lines = if chat.input.is_empty() {
+    let input_lines = if chat.agent_busy {
+        let spinner = chat.thinking_anim
+            .as_ref()
+            .map(|a| a.current())
+            .unwrap_or("⠸⠉");
+        let phase = thinking_wave_phase;
+        let spinner_spans: Vec<Span> = spinner.chars().enumerate().map(|(i, c)| {
+            let angle = phase + i as f64 * 0.2;
+            let shaped = angle + 0.35 * (2.0 * angle).sin();
+            let w = (shaped.sin() + 1.0) * 0.5;
+            let r = (90.0 + (245.0 - 90.0) * w) as u8;
+            let g = (95.0 + (248.0 - 95.0) * w) as u8;
+            let b = (105.0 + (250.0 - 105.0) * w) as u8;
+            Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+        }).collect::<Vec<_>>();
+        if chat.input.is_empty() {
+            let text = "Thinking...";
+            let text_spans: Vec<Span> = text.chars().enumerate().map(|(i, c)| {
+                let angle = phase + (spinner.len() + 1 + i) as f64 * 0.2;
+                let shaped = angle + 0.35 * (2.0 * angle).sin();
+                let w = (shaped.sin() + 1.0) * 0.5;
+                let r = (90.0 + (245.0 - 90.0) * w) as u8;
+                let g = (95.0 + (248.0 - 95.0) * w) as u8;
+                let b = (105.0 + (250.0 - 105.0) * w) as u8;
+                Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+            }).collect::<Vec<_>>();
+            let mut spans = spinner_spans;
+            spans.push(Span::raw(" "));
+            spans.extend(text_spans);
+            vec![Line::from(spans)]
+        } else {
+            let mut spans = spinner_spans;
+            spans.push(Span::raw(" "));
+            spans.push(Span::raw(chat.input.clone()));
+            wrap_line_raw(&Line::from(spans), inner_w)
+        }
+    } else if chat.input.is_empty() {
         vec![Line::from(Span::raw(""))]
     } else {
         wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), inner_w)
@@ -262,8 +302,16 @@ fn render_slash_pane(f: &mut Frame, chat: &ChatModel, _thinking_wave_phase: f64,
 
     let sep = Line::from(Span::raw("─".repeat(inner_w)));
 
+    let input_start_line = cmd_lines.len() + if no_match { 1 } else { 0 } + 1;
+
     let mut content = Vec::new();
     content.extend(cmd_lines);
+    if no_match {
+        content.push(Line::from(Span::styled(
+            "  Command not found",
+            Style::default().fg(ERROR),
+        )));
+    }
     content.push(sep);
     content.extend(input_lines.clone());
 
@@ -288,27 +336,38 @@ fn render_slash_pane(f: &mut Frame, chat: &ChatModel, _thinking_wave_phase: f64,
     f.render_widget(Clear, popup_area);
     f.render_widget(Paragraph::new(Text::from(content)).block(block), popup_area);
 
-    let input_start_line = 3 + 1;
-    let visible_cursor = chat.input[..chat.cursor]
-        .chars()
-        .filter(|&c| c != '\n')
-        .count();
-    let mut cursor_visual_line = input_lines.len().saturating_sub(1);
-    let mut cursor_visual_col = input_lines.last().map(|l| l.width()).unwrap_or(0);
-    let mut char_count = 0;
-    for (i, line) in input_lines.iter().enumerate() {
-        let line_chars: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
-        if char_count + line_chars > visible_cursor {
-            cursor_visual_line = i;
-            cursor_visual_col = visible_cursor - char_count;
-            break;
+    if !(chat.agent_busy && chat.input.is_empty()) {
+        let prefix_chars = if chat.agent_busy {
+            chat.thinking_anim
+                .as_ref()
+                .map(|a| a.current().chars().count())
+                .unwrap_or(0)
+                + 1
+        } else {
+            0
+        };
+        let visible_cursor = prefix_chars
+            + chat.input[..chat.cursor]
+                .chars()
+                .filter(|&c| c != '\n')
+                .count();
+        let mut cursor_visual_line = input_lines.len().saturating_sub(1);
+        let mut cursor_visual_col = input_lines.last().map(|l| l.width()).unwrap_or(0);
+        let mut char_count = 0;
+        for (i, line) in input_lines.iter().enumerate() {
+            let line_chars: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
+            if char_count + line_chars > visible_cursor {
+                cursor_visual_line = i;
+                cursor_visual_col = visible_cursor - char_count;
+                break;
+            }
+            char_count += line_chars;
         }
-        char_count += line_chars;
+        let cursor_row = popup_area.y + 1 + input_start_line as u16 + cursor_visual_line as u16;
+        let cursor_col = (popup_area.x + 1 + cursor_visual_col as u16)
+            .min(popup_area.x + popup_area.width.saturating_sub(2));
+        f.set_cursor_position((cursor_col, cursor_row));
     }
-
-    let cursor_row = popup_area.y + 1 + input_start_line as u16 + cursor_visual_line as u16;
-    let cursor_col = popup_area.x + 1 + cursor_visual_col as u16;
-    f.set_cursor_position((cursor_col, cursor_row));
 }
 
 fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area: Rect) {
