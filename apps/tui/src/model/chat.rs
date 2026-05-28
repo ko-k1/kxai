@@ -391,7 +391,7 @@ impl ChatModel {
             }
             _ => {}
         }
-        self.cursor = self.input.len();
+        self.cursor = 0;
     }
 
     pub fn history_down(&mut self) {
