@@ -281,10 +281,20 @@ fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area:
     );
 
     if !(chat.agent_busy && chat.input.is_empty()) {
+        let prefix_chars = if chat.agent_busy {
+            chat.thinking_anim
+                .as_ref()
+                .map(|a| a.current().chars().count())
+                .unwrap_or(0)
+                + 1
+        } else {
+            0
+        };
         let visible_cursor = chat.input[..chat.cursor]
             .chars()
             .filter(|&c| c != '\n')
-            .count();
+            .count()
+            + prefix_chars;
         let mut cursor_visual_line = input_lines.len().saturating_sub(1);
         let mut cursor_visual_col = input_lines.last().map(|l| l.width()).unwrap_or(0);
         let mut char_count = 0;
