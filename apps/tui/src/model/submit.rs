@@ -45,4 +45,11 @@ impl SubmitForm {
             FocusField::Targets => self.targets.push(c),
         }
     }
+
+    pub fn push_str(&mut self, s: &str) {
+        match self.focus_field {
+            FocusField::Description => self.description.push_str(s),
+            FocusField::Targets => self.targets.push_str(s),
+        }
+    }
 }

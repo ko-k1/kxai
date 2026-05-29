@@ -26,8 +26,8 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
         .constraints([Constraint::Length(1), Constraint::Length(1)])
         .split(area);
 
-    draw_status_line(f, chunks[0], app);
-    draw_info_line(f, chunks[1], app);
+    draw_info_line(f, chunks[0], app);
+    draw_status_line(f, chunks[1], app);
 }
 
 fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {

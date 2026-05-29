@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Instant;
 
 use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ConversationalAgent};
 use kxai_core::tool::{ChatMessage, Tool};
@@ -46,6 +47,8 @@ pub struct ChatModel {
     pub history_index: Option<usize>,
     pub history_saved_input: String,
 
+    pub last_key_time: Option<Instant>,
+
     event_rx: mpsc::UnboundedReceiver<ChatEvent>,
     result_rx: tokio::sync::oneshot::Receiver<Vec<ChatMessage>>,
     pending_input: Option<String>,
@@ -90,6 +93,7 @@ impl ChatModel {
             input_history: Vec::new(),
             history_index: None,
             history_saved_input: String::new(),
+            last_key_time: None,
             event_rx: rx,
             result_rx: done_rx,
             pending_input: None,
@@ -290,6 +294,18 @@ impl ChatModel {
             self.input.insert(self.cursor, c);
         }
         self.cursor += c.len_utf8();
+    }
+
+    pub fn insert_str_at_cursor(&mut self, s: &str) {
+        if self.cursor >= self.input.len() {
+            self.input.push_str(s);
+        } else {
+            self.input.insert_str(self.cursor, s);
+        }
+        self.cursor += s.len();
+        if self.input.starts_with('/') {
+            self.reset_slash_selection();
+        }
     }
 
     pub fn delete_before_cursor(&mut self) {

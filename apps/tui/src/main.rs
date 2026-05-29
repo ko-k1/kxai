@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use crossterm::{
-    event::{DisableMouseCapture, EnableMouseCapture},
+    event::{DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
@@ -19,7 +19,7 @@ use ratatui::{Terminal, backend::CrosstermBackend};
 use tracing_subscriber::EnvFilter;
 
 use crate::app::App;
-use crate::event::{handle_key, handle_mouse};
+use crate::event::{handle_key, handle_mouse, handle_paste};
 
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -39,7 +39,7 @@ fn main() -> anyhow::Result<()> {
 
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture, EnableBracketedPaste)?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
     terminal.clear()?;
@@ -51,7 +51,8 @@ fn main() -> anyhow::Result<()> {
     execute!(
         terminal.backend_mut(),
         LeaveAlternateScreen,
-        DisableMouseCapture
+        DisableMouseCapture,
+        DisableBracketedPaste
     )?;
     terminal.show_cursor()?;
 
@@ -76,9 +77,12 @@ fn run(
                         return Ok(());
                     }
                 }
-            crossterm::event::Event::Mouse(m) => {
-                handle_mouse(m, app);
-            }
+                crossterm::event::Event::Mouse(m) => {
+                    handle_mouse(m, app);
+                }
+                crossterm::event::Event::Paste(text) => {
+                    handle_paste(&text, app);
+                }
                 crossterm::event::Event::Resize(_, _) => {
                     terminal.clear()?;
                 }

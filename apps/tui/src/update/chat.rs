@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use crate::app::App;
 use crate::model::chat::SLASH_COMMANDS;
 use crate::model::Mode;
@@ -13,6 +15,15 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     };
 
     let is_slash = chat.input.starts_with('/');
+
+    // Detect paste: if Enter arrives within 50ms of the previous key event,
+    // it's part of a paste — insert newline instead of sending.
+    let now = Instant::now();
+    let rapid_arrival = match chat.last_key_time {
+        Some(t) => now.saturating_duration_since(t) < Duration::from_millis(50),
+        None => false,
+    };
+    chat.last_key_time = Some(now);
 
     match key.code {
         KeyCode::F(1) => {
@@ -31,6 +42,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             use crossterm::event::KeyModifiers;
             if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL) {
                 chat.insert_at_cursor('\n');
+                false
+            } else if rapid_arrival {
+                chat.insert_at_cursor('\n');
+                if is_slash { chat.reset_slash_selection(); }
                 false
             } else {
                 chat.send();
