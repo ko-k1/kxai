@@ -1,4 +1,4 @@
-use crossterm::event::{KeyEvent, KeyEventKind, MouseEventKind};
+use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
 
 use crate::app::App;
 use crate::model::Mode;
@@ -17,9 +17,9 @@ pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
 }
 
 /// Handle a mouse event.
-pub fn handle_mouse(kind: MouseEventKind, app: &mut App) {
+pub fn handle_mouse(ev: MouseEvent, app: &mut App) {
     match app.mode {
-        Mode::Chat => update::chat::on_mouse(app, kind),
-        _ => update::tasks::on_mouse(app, kind),
+        Mode::Chat => update::chat::on_mouse(app, &ev),
+        _ => update::tasks::on_mouse(app, &ev),
     }
 }

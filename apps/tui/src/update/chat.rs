@@ -19,6 +19,14 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     }
 
     match key.code {
+        KeyCode::F(1) => {
+            chat.show_help = !chat.show_help;
+            false
+        }
+        KeyCode::Esc if chat.show_help => {
+            chat.show_help = false;
+            false
+        }
         KeyCode::Esc => {
             app.mode = Mode::TaskList;
             false
@@ -112,13 +120,17 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     }
 }
 
-pub fn on_mouse(app: &mut App, kind: crossterm::event::MouseEventKind) {
+pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
     use crossterm::event::MouseEventKind;
     let chat = match app.chat_model.as_mut() {
         Some(c) => c,
         None => return,
     };
-    match kind {
+    if matches!(ev.kind, MouseEventKind::Down(_)) && chat.show_help && chat.help_area.contains(ratatui::layout::Position::new(ev.column.into(), ev.row.into())) {
+        chat.show_help = false;
+        return;
+    }
+    match ev.kind {
         MouseEventKind::ScrollUp => {
             chat.suppress_scroll_key = true;
             chat.scroll_up();

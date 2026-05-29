@@ -76,9 +76,9 @@ fn run(
                         return Ok(());
                     }
                 }
-                crossterm::event::Event::Mouse(m) => {
-                    handle_mouse(m.kind, app);
-                }
+            crossterm::event::Event::Mouse(m) => {
+                handle_mouse(m, app);
+            }
                 crossterm::event::Event::Resize(_, _) => {
                     terminal.clear()?;
                 }

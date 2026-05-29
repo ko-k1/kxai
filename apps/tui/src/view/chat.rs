@@ -232,6 +232,59 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     if show_slash {
         render_slash_pane(f, chat, app.thinking_wave_phase, chunks[1]);
     }
+
+    if chat.show_help {
+        render_help_overlay(f, chat, area);
+    }
+}
+
+fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
+    use ratatui::widgets::Wrap;
+
+    fn hdr(s: &str) -> Line<'static> {
+        Line::from(Span::styled(s.to_string(), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)))
+    }
+    fn k(k: &str, d: &str) -> Line<'static> {
+        Line::from(vec![
+            Span::styled(format!("  {k:<14}"), Style::default().fg(ACCENT)),
+            Span::styled(d.to_string(), Style::default().fg(TEXT)),
+        ])
+    }
+    fn mutd(s: &str) -> Line<'static> {
+        Line::from(Span::styled(s.to_string(), Style::default().fg(MUTED)))
+    }
+
+    let content = vec![
+        Line::from(""),
+        hdr(" Keyboard Shortcuts"),
+        k("F1", "Toggle this help"),
+        k("Esc", "Close help / Back to task list"),
+        k("Enter", "Send message"),
+        k("Shift+Enter", "New line"),
+        k("Tab", "Complete slash command"),
+        k("↑ / ↓", "Navigate history / slash list"),
+        k("PgUp / PgDn", "Scroll chat messages"),
+        Line::from(""),
+        hdr(" Slash Commands"),
+        k("/help", "Show this help"),
+        k("/clear", "Clear conversation"),
+        k("/exit", "Back to task list"),
+        Line::from(""),
+        mutd(" Click anywhere or press Esc to close"),
+    ];
+
+    let popup_area = super::centered_rect(area, 52, 52);
+    chat.help_area = popup_area;
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(ACCENT))
+        .title(" Help ")
+        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+
+    f.render_widget(Clear, popup_area);
+    f.render_widget(Paragraph::new(Text::from(content)).block(block).wrap(Wrap { trim: false }), popup_area);
 }
 
 fn render_slash_pane(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, input_area: Rect) {

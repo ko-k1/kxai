@@ -62,9 +62,9 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     }
 }
 
-pub fn on_mouse(app: &mut App, kind: crossterm::event::MouseEventKind) {
+pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
     use crossterm::event::MouseEventKind;
-    match kind {
+    match ev.kind {
         MouseEventKind::ScrollUp => app.tasks.select_prev(),
         MouseEventKind::ScrollDown => app.tasks.select_next(),
         _ => {}

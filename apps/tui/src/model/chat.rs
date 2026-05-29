@@ -3,7 +3,7 @@ use std::sync::Arc;
 use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ConversationalAgent};
 use kxai_core::tool::{ChatMessage, Tool};
 use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
-use ratatui::text::Line;
+use ratatui::{layout::Rect, text::Line};
 use tokio::sync::mpsc;
 
 pub struct ChatEntry {
@@ -36,6 +36,8 @@ pub struct ChatModel {
     pub thinking_anim: Option<ThinkingAnimation>,
     pub slash_selection: usize,
     pub suppress_scroll_key: bool,
+    pub show_help: bool,
+    pub help_area: Rect,
 
     pub messages: Vec<ChatMessage>,
     backend: Arc<dyn ChatBackend>,
@@ -81,6 +83,8 @@ impl ChatModel {
             thinking_anim: None,
             slash_selection: 0,
             suppress_scroll_key: false,
+            show_help: false,
+            help_area: Rect::default(),
             messages: Vec::new(),
             backend,
             tools,
@@ -102,13 +106,7 @@ impl ChatModel {
 
         match input.as_str() {
             "/help" => {
-                self.entries.push(ChatEntry {
-                    kind: ChatEntryKind::System,
-                    text: "/exit  Quit\n/help  Show this\n/clear  Clear conversation".into(),
-                    rendered: String::new(),
-                    cached_lines: Vec::new(),
-                    cached_width: 0,
-                });
+                self.show_help = true;
                 self.input.clear();
                 self.cursor = 0;
                 return;
