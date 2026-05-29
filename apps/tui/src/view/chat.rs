@@ -343,13 +343,22 @@ fn render_slash_pane(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, 
     let display: Vec<&(&str, &str)> = if no_match { cmd_pairs.iter().collect() } else { matching };
     let sel = chat.slash_selection.min(display.len().saturating_sub(1));
     let cmd_lines: Vec<Line> = display.iter().enumerate().map(|(i, (cmd, desc))| {
-        let cmd_style = Style::default().fg(ACCENT).add_modifier(Modifier::BOLD);
-        let desc_style = Style::default().fg(MUTED);
+        let is_sel = i == sel;
+        let cmd_style = if is_sel {
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD).add_modifier(Modifier::REVERSED)
+        } else {
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+        };
+        let desc_style = if is_sel {
+            Style::default().fg(MUTED_LIGHT).add_modifier(Modifier::ITALIC)
+        } else {
+            Style::default().fg(MUTED)
+        };
         let mut line = Line::from(vec![
             Span::styled(*cmd, cmd_style),
             Span::styled(format!("  {desc}"), desc_style),
         ]);
-        if i == sel {
+        if is_sel {
             line = line.style(Style::default().bg(SELECTED));
         }
         line
