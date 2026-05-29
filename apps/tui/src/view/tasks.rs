@@ -54,7 +54,7 @@ pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
     .block(
         Block::default()
             .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
+            .border_type(BorderType::Plain)
             .border_style(Style::default().fg(BORDER))
             .title(" Tasks ")
             .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
@@ -106,7 +106,7 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
 
         let info_block = Block::default()
             .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
+            .border_type(BorderType::Plain)
             .border_style(Style::default().fg(BORDER))
             .title(" Task Detail ")
             .title_style(Style::default().fg(ACCENT));
@@ -121,7 +121,7 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
             no_task.block(
                 Block::default()
                     .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
+                    .border_type(BorderType::Plain)
                     .border_style(Style::default().fg(BORDER)),
             ),
             chunks[0],
@@ -165,7 +165,7 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
 
     let events_block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(BorderType::Plain)
         .border_style(Style::default().fg(BORDER))
         .title(" Events ")
         .title_style(Style::default().fg(ACCENT));

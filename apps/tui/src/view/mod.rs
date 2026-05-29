@@ -59,7 +59,7 @@ fn draw_disconnected(f: &mut Frame, area: Rect) {
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(BorderType::Plain)
         .border_style(Style::default().fg(WARN))
         .title(" Disconnected ")
         .title_style(Style::default().fg(WARN).add_modifier(Modifier::BOLD));

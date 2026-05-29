@@ -1,6 +1,6 @@
 use ratatui::style::Color;
 
-pub const ACCENT: Color = Color::Rgb(88, 166, 255);
+pub const ACCENT: Color = Color::Rgb(95, 62, 251);
 pub const SUCCESS: Color = Color::Rgb(63, 185, 80);
 pub const WARN: Color = Color::Rgb(210, 153, 34);
 pub const ERROR: Color = Color::Rgb(248, 81, 73);

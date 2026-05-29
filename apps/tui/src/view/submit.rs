@@ -25,7 +25,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let desc_border = if desc_focus { ACCENT } else { BORDER };
     let desc_block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(BorderType::Plain)
         .border_style(Style::default().fg(desc_border))
         .title(" Description ")
         .title_style(Style::default().fg(if desc_focus { ACCENT } else { MUTED }));
@@ -46,7 +46,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let targets_border = if targets_focus { ACCENT } else { BORDER };
     let targets_block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(BorderType::Plain)
         .border_style(Style::default().fg(targets_border))
         .title(" Targets (one per line) ")
         .title_style(Style::default().fg(if targets_focus { ACCENT } else { MUTED }));
@@ -73,7 +73,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     ]);
     let actions_block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(BorderType::Plain)
         .border_style(Style::default().fg(BORDER))
         .title(" Actions ")
         .title_style(Style::default().fg(MUTED));

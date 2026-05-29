@@ -33,11 +33,13 @@ pub struct ChatModel {
     pub scroll: usize,
     pub auto_scroll: bool,
     pub agent_busy: bool,
-    pub should_exit: bool,
+
     pub thinking_anim: Option<ThinkingAnimation>,
     pub slash_selection: usize,
     pub show_help: bool,
     pub help_area: Rect,
+    pub scrollbar_area: Rect,
+    pub max_scroll: usize,
 
     pub messages: Vec<ChatMessage>,
     backend: Arc<dyn ChatBackend>,
@@ -54,7 +56,7 @@ pub struct ChatModel {
     pending_input: Option<String>,
 }
 
-pub const SLASH_COMMANDS: &[&str] = &["/help", "/clear", "/exit"];
+pub const SLASH_COMMANDS: &[&str] = &["/help", "/clear", "/exit", "/retry", "/compact", "/cost", "/model"];
 
 impl ChatModel {
     pub fn new(
@@ -81,11 +83,13 @@ impl ChatModel {
             scroll: 0,
             auto_scroll: true,
             agent_busy: false,
-            should_exit: false,
+
             thinking_anim: None,
             slash_selection: 0,
             show_help: false,
             help_area: Rect::default(),
+            scrollbar_area: Rect::default(),
+            max_scroll: 0,
             messages: Vec::new(),
             backend,
             tools,
@@ -100,31 +104,9 @@ impl ChatModel {
         }
     }
 
-    pub fn send(&mut self) {
-        let input = self.input.trim().to_string();
+    pub fn send(&mut self, input: String) {
         if input.is_empty() || self.agent_busy {
             return;
-        }
-
-        match input.as_str() {
-            "/help" => {
-                self.show_help = true;
-                self.input.clear();
-                self.cursor = 0;
-                return;
-            }
-            "/clear" => {
-                self.entries.clear();
-                self.messages.clear();
-                self.input.clear();
-                self.cursor = 0;
-                return;
-            }
-            "/exit" | "/quit" => {
-                self.should_exit = true;
-                return;
-            }
-            _ => {}
         }
 
         self.entries.push(ChatEntry {
@@ -142,6 +124,42 @@ impl ChatModel {
         self.history_saved_input.clear();
 
         self.pending_input = Some(input);
+    }
+
+    pub fn retry_last_input(&mut self) {
+        if self.agent_busy {
+            return;
+        }
+        let last = match self.input_history.last() {
+            Some(s) => s.clone(),
+            None => return,
+        };
+        self.send(last);
+    }
+
+    pub fn compact(&mut self) {
+        let keep = 5;
+        let mut kept = 0;
+        self.entries.retain(|e| {
+            if kept >= keep && matches!(e.kind, ChatEntryKind::UserMessage | ChatEntryKind::AssistantToken) {
+                return false;
+            }
+            if matches!(e.kind, ChatEntryKind::UserMessage | ChatEntryKind::AssistantToken) {
+                kept += 1;
+            }
+            true
+        });
+        if self.messages.len() > keep {
+            let split = self.messages.len().saturating_sub(keep);
+            self.messages = self.messages.split_off(split);
+        }
+        self.entries.push(ChatEntry {
+            kind: ChatEntryKind::System,
+            text: format!("Conversation compacted — showing last {keep} exchanges"),
+            rendered: String::new(),
+            cached_lines: Vec::new(),
+            cached_width: 0,
+        });
     }
 
     pub fn poll_events(&mut self) {

@@ -1,8 +1,92 @@
 use std::time::{Duration, Instant};
 
 use crate::app::App;
-use crate::model::chat::SLASH_COMMANDS;
+use crate::model::chat::{ChatEntry, ChatEntryKind, SLASH_COMMANDS};
 use crate::model::Mode;
+
+fn handle_slash_command(app: &mut App, input: &str) -> bool {
+    // Extract App fields needed by specific commands before borrowing chat
+    let token_usage = app.token_usage;
+    let max_tokens = app.max_tokens;
+    let current_dir = app.current_dir.clone();
+
+    let chat = app.chat_model.as_mut().unwrap();
+    match input {
+        "/help" => {
+            chat.show_help = true;
+            chat.input.clear();
+            chat.cursor = 0;
+            false
+        }
+        "/clear" => {
+            chat.entries.clear();
+            chat.messages.clear();
+            chat.input.clear();
+            chat.cursor = 0;
+            false
+        }
+        "/exit" | "/quit" => {
+            app.mode = Mode::TaskList;
+            false
+        }
+        "/retry" => {
+            chat.retry_last_input();
+            false
+        }
+        "/compact" => {
+            chat.compact();
+            chat.input.clear();
+            chat.cursor = 0;
+            false
+        }
+        "/cost" => {
+            let pct = if max_tokens > 0 {
+                token_usage as f64 / max_tokens as f64 * 100.0
+            } else {
+                0.0
+            };
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::System,
+                text: format!(
+                    "Token usage: {token_usage} / {max_tokens} ({pct:.1}%)"
+                ),
+                rendered: String::new(),
+                cached_lines: Vec::new(),
+                cached_width: 0,
+            });
+            chat.scroll_to_end();
+            chat.input.clear();
+            chat.cursor = 0;
+            false
+        }
+        "/model" => {
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::System,
+                text: format!("Project: {current_dir}"),
+                rendered: String::new(),
+                cached_lines: Vec::new(),
+                cached_width: 0,
+            });
+            chat.scroll_to_end();
+            chat.input.clear();
+            chat.cursor = 0;
+            false
+        }
+        _ => {
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::System,
+                text: format!("Unknown command: {input}. Try /help."),
+                rendered: String::new(),
+                cached_lines: Vec::new(),
+                cached_width: 0,
+            });
+            chat.scroll_to_end();
+            chat.input.clear();
+            chat.cursor = 0;
+            false
+        }
+    }
+}
 
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::KeyCode;
@@ -48,8 +132,29 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                 if is_slash { chat.reset_slash_selection(); }
                 false
             } else {
-                chat.send();
-                chat.should_exit
+                // Extract input and clear chat, then drop borrow
+                let (input_text, is_slash_cmd) = {
+                    let input = chat.input.trim().to_string();
+                    if input.is_empty() || chat.agent_busy {
+                        return false;
+                    }
+                    let is_slash = input.starts_with('/');
+                    chat.input.clear();
+                    chat.cursor = 0;
+                    if is_slash {
+                        chat.reset_slash_selection();
+                    }
+                    (input, is_slash)
+                };
+                // chat borrow is dropped — can re-borrow app
+                if is_slash_cmd {
+                    handle_slash_command(app, &input_text)
+                } else if let Some(c) = app.chat_model.as_mut() {
+                    c.send(input_text);
+                    false
+                } else {
+                    false
+                }
             }
         }
         KeyCode::Backspace => {
@@ -143,8 +248,19 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         Some(c) => c,
         None => return,
     };
-    if matches!(ev.kind, MouseEventKind::Down(_)) && chat.show_help && chat.help_area.contains(ratatui::layout::Position::new(ev.column.into(), ev.row.into())) {
+    let pos = ratatui::layout::Position::new(ev.column.into(), ev.row.into());
+    if matches!(ev.kind, MouseEventKind::Down(_)) && chat.show_help && chat.help_area.contains(pos) {
         chat.show_help = false;
+        return;
+    }
+    if matches!(ev.kind, MouseEventKind::Down(_) | MouseEventKind::Drag(_))
+        && chat.scrollbar_area.contains(pos) && chat.max_scroll > 0
+    {
+        let row = ev.row.saturating_sub(chat.scrollbar_area.y) as usize;
+        let track_h = chat.scrollbar_area.height as usize;
+        let new_scroll = row * chat.max_scroll / track_h;
+        chat.scroll = new_scroll.min(chat.max_scroll);
+        chat.auto_scroll = chat.scroll >= chat.max_scroll;
         return;
     }
     match ev.kind {

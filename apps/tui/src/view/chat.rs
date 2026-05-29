@@ -113,7 +113,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         .constraints([Constraint::Min(1), Constraint::Length(input_height as u16)])
         .split(area);
 
-    let avail = chunks[0].width.saturating_sub(2) as usize;
+    let avail = (chunks[0].width.saturating_sub(3) as usize).max(1);
     let mut lines: Vec<Line> = Vec::new();
     let mut line_offsets: Vec<usize> = Vec::new();
 
@@ -166,7 +166,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     if line_offsets.is_empty() {
         let msg_block = Block::default()
             .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
+            .border_type(BorderType::Plain)
             .border_style(Style::default().fg(BORDER))
             .title(" Chat ")
             .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
@@ -218,15 +218,51 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
 
     let msg_block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(BorderType::Plain)
         .border_style(Style::default().fg(BORDER))
         .title(" Chat ")
         .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
 
+    chat.max_scroll = max_scroll;
+    f.render_widget(&msg_block, chunks[0]);
+
+    let inner = msg_block.inner(chunks[0]);
+    let has_scrollbar = max_scroll > 0;
+    let inner_chunks = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Min(1),
+            Constraint::Length(if has_scrollbar { 1 } else { 0 }),
+        ])
+        .split(inner);
+
+    let content_area = inner_chunks[0];
+    let scrollbar_area = inner_chunks[if has_scrollbar { 1 } else { 0 }];
+
+    chat.scrollbar_area = scrollbar_area;
+
     f.render_widget(
-        Paragraph::new(Text::from(visible_lines)).block(msg_block),
-        chunks[0],
+        Paragraph::new(Text::from(visible_lines)),
+        content_area,
     );
+
+    if has_scrollbar {
+        let track_h = scrollbar_area.height as usize;
+        let total_lines = widget_lines + max_scroll;
+        let thumb_h = 1.max(widget_lines * track_h / total_lines).min(track_h);
+        let thumb_pos = (scroll_pos * track_h / max_scroll).min(track_h.saturating_sub(thumb_h));
+
+        let mut scroll_lines: Vec<Line> = Vec::with_capacity(track_h);
+        for i in 0..track_h {
+            let ch = if i >= thumb_pos && i < thumb_pos + thumb_h {
+                Span::styled("█", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
+            } else {
+                Span::styled("█", Style::default().fg(BORDER))
+            };
+            scroll_lines.push(Line::from(ch));
+        }
+        f.render_widget(Paragraph::new(Text::from(scroll_lines)), scrollbar_area);
+    }
 
     render_input(f, chat, app.thinking_wave_phase, chunks[1]);
     if show_slash {
@@ -259,16 +295,20 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         hdr(" Keyboard Shortcuts"),
         k("F1", "Toggle this help"),
         k("Esc", "Close help / Back to task list"),
-        k("Enter", "Send message"),
+        k("Enter", "Send message or command"),
         k("Shift+Enter", "New line"),
-        k("Tab", "Complete slash command"),
-        k("↑ / ↓", "Navigate history / slash list"),
-        k("PgUp / PgDn", "Scroll chat messages"),
+        k("Tab", "Complete / command"),
+        k("↑ / ↓", "Navigate history / command list"),
+        k("PgUp / PgDn", "Scroll chat"),
         Line::from(""),
         hdr(" Slash Commands"),
         k("/help", "Show this help"),
         k("/clear", "Clear conversation"),
         k("/exit", "Back to task list"),
+        k("/retry", "Re-send last message"),
+        k("/compact", "Compact conversation (keep 5)"),
+        k("/cost", "Show token usage"),
+        k("/model", "Show project info"),
         Line::from(""),
         mutd(" Click anywhere or press Esc to close"),
     ];
@@ -278,7 +318,7 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(BorderType::Plain)
         .border_style(Style::default().fg(ACCENT))
         .title(" Help ")
         .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
@@ -288,7 +328,15 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
 }
 
 fn render_slash_pane(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, input_area: Rect) {
-    let cmd_pairs = [("/help", "Show this help"), ("/clear", "Clear full chat log"), ("/exit", "Exit the application")];
+    let cmd_pairs = [
+        ("/help", "Show this help"),
+        ("/clear", "Clear full chat log"),
+        ("/exit", "Back to task list"),
+        ("/retry", "Re-send last message"),
+        ("/compact", "Compact conversation (keep 5)"),
+        ("/cost", "Show token usage"),
+        ("/model", "Show project info"),
+    ];
     let trimmed = chat.input.trim();
     let matching: Vec<&(&str, &str)> = cmd_pairs.iter().filter(|(cmd, _)| cmd.starts_with(trimmed)).collect();
     let no_match = trimmed.len() > 1 && matching.is_empty();
@@ -383,7 +431,7 @@ fn render_slash_pane(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, 
 
     let block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(BorderType::Plain)
         .border_style(Style::default().fg(ACCENT));
 
     f.render_widget(Clear, popup_area);
@@ -427,7 +475,7 @@ fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area:
     let input_border = if chat.agent_busy { MUTED } else { ACCENT };
     let input_block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
+        .border_type(BorderType::Plain)
         .border_style(Style::default().fg(input_border))
         .title(" Input ")
         .title_style(Style::default().fg(if chat.agent_busy { MUTED } else { ACCENT }));
