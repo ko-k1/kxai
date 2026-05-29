@@ -56,7 +56,7 @@ impl DaemonHandle {
         }
     }
 
-    pub fn poll_events(&mut self, tasks: &mut TaskListModel) {
+    pub fn poll_events(&mut self, tasks: &mut TaskListModel, token_usage: &mut u64) {
         while let Ok(frame) = self.event_rx.try_recv() {
             match &frame.event.event {
                 Event::AIThinkStarted { .. } => {
@@ -65,7 +65,8 @@ impl DaemonHandle {
                 Event::AIThinkToken { token, .. } => {
                     tasks.add_think_token(token);
                 }
-                Event::AIThinkCompleted { .. } => {
+                Event::AIThinkCompleted { token_usage: usage, .. } => {
+                    *token_usage = token_usage.saturating_add(*usage);
                     let reasoning = frame.event.reasoning.as_deref().unwrap_or("").to_string();
                     tasks.finish_thinking(reasoning);
                 }

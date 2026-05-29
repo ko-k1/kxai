@@ -35,7 +35,6 @@ pub struct ChatModel {
     pub should_exit: bool,
     pub thinking_anim: Option<ThinkingAnimation>,
     pub slash_selection: usize,
-    pub suppress_scroll_key: bool,
     pub show_help: bool,
     pub help_area: Rect,
 
@@ -82,7 +81,6 @@ impl ChatModel {
             should_exit: false,
             thinking_anim: None,
             slash_selection: 0,
-            suppress_scroll_key: false,
             show_help: false,
             help_area: Rect::default(),
             messages: Vec::new(),
@@ -414,7 +412,6 @@ impl ChatModel {
 
     pub fn history_up(&mut self) {
         if self.input_history.is_empty() {
-            self.scroll_up();
             return;
         }
         match self.history_index {
@@ -436,7 +433,6 @@ impl ChatModel {
 
     pub fn history_down(&mut self) {
         if self.input_history.is_empty() {
-            self.scroll_down();
             return;
         }
         match self.history_index {

@@ -13,10 +13,6 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     };
 
     let is_slash = chat.input.starts_with('/');
-    let suppress_scroll = chat.suppress_scroll_key;
-    if suppress_scroll {
-        chat.suppress_scroll_key = false;
-    }
 
     match key.code {
         KeyCode::F(1) => {
@@ -58,15 +54,18 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.slash_selection_up(chat.slash_cmd_count());
             false
         }
-        KeyCode::Up if suppress_scroll => false,
         KeyCode::Up => {
-            let prev = chat.cursor;
-            chat.cursor_up();
-            if chat.cursor == prev {
-                if chat.cursor == 0 {
-                    chat.history_up();
-                } else {
-                    chat.cursor = 0;
+            if chat.input.is_empty() {
+                chat.scroll_up();
+            } else {
+                let prev = chat.cursor;
+                chat.cursor_up();
+                if chat.cursor == prev {
+                    if chat.cursor == 0 {
+                        chat.history_up();
+                    } else {
+                        chat.cursor = 0;
+                    }
                 }
             }
             false
@@ -75,15 +74,18 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.slash_selection_down(chat.slash_cmd_count());
             false
         }
-        KeyCode::Down if suppress_scroll => false,
         KeyCode::Down => {
-            let prev = chat.cursor;
-            chat.cursor_down();
-            if chat.cursor == prev {
-                if chat.cursor == chat.input.len() {
-                    chat.history_down();
-                } else {
-                    chat.cursor = chat.input.len();
+            if chat.input.is_empty() {
+                chat.scroll_down();
+            } else {
+                let prev = chat.cursor;
+                chat.cursor_down();
+                if chat.cursor == prev {
+                    if chat.cursor == chat.input.len() {
+                        chat.history_down();
+                    } else {
+                        chat.cursor = chat.input.len();
+                    }
                 }
             }
             false
@@ -132,11 +134,9 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
     }
     match ev.kind {
         MouseEventKind::ScrollUp => {
-            chat.suppress_scroll_key = true;
             chat.scroll_up();
         }
         MouseEventKind::ScrollDown => {
-            chat.suppress_scroll_key = true;
             chat.scroll_down();
         }
         _ => {}

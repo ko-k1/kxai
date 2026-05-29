@@ -5,7 +5,7 @@ pub mod submit;
 use crate::app::App;
 
 pub fn tick(app: &mut App) {
-    app.daemon.poll_events(&mut app.tasks);
+    app.daemon.poll_events(&mut app.tasks, &mut app.token_usage);
 
     if let Some(ref mut chat) = app.chat_model {
         chat.poll_events();

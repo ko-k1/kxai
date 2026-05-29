@@ -19,11 +19,20 @@ pub struct App {
     pub chat_model: Option<ChatModel>,
 
     pub daemon: DaemonHandle,
+
+    pub current_dir: String,
+    pub token_usage: u64,
+    pub max_tokens: u64,
 }
 
 impl App {
     pub async fn new() -> Result<Self, kxai_client::ClientError> {
         let (daemon, tasks) = DaemonHandle::connect().await?;
+
+        let current_dir = std::env::current_dir()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
 
         Ok(Self {
             mode: Mode::TaskList,
@@ -34,10 +43,18 @@ impl App {
             submit: SubmitForm::new(),
             chat_model: None,
             daemon,
+            current_dir,
+            token_usage: 0,
+            max_tokens: 200_000,
         })
     }
 
     pub fn new_disconnected() -> Self {
+        let current_dir = std::env::current_dir()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+
         Self {
             mode: Mode::TaskList,
             connected: false,
@@ -47,6 +64,9 @@ impl App {
             submit: SubmitForm::new(),
             chat_model: None,
             daemon: DaemonHandle::disconnected(),
+            current_dir,
+            token_usage: 0,
+            max_tokens: 200_000,
         }
     }
 

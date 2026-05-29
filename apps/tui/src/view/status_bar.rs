@@ -1,6 +1,6 @@
 use ratatui::{
     Frame,
-    layout::Rect,
+    layout::{Constraint, Direction, Layout, Rect},
     style::Style,
     text::{Line, Span},
     widgets::{Block, Paragraph},
@@ -10,7 +10,27 @@ use crate::app::App;
 use crate::model::Mode;
 use crate::view::theme::*;
 
+fn format_tokens(n: u64) -> String {
+    if n >= 1_000_000 {
+        format!("{:.1}M", n as f64 / 1_000_000.0)
+    } else if n >= 1_000 {
+        format!("{:.1}k", n as f64 / 1_000.0)
+    } else {
+        n.to_string()
+    }
+}
+
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Length(1)])
+        .split(area);
+
+    draw_status_line(f, chunks[0], app);
+    draw_info_line(f, chunks[1], app);
+}
+
+fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
     let connected_color = if app.connected { SUCCESS } else { ERROR };
     let task_count = app.tasks.tasks.len();
     let running = app
@@ -52,4 +72,39 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
 
     let block = Block::default().style(Style::default().bg(SURFACE).fg(TEXT));
     f.render_widget(Paragraph::new(status).block(block), area);
+}
+
+fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
+    let tokens = format_tokens(app.token_usage);
+    let max_tokens = format_tokens(app.max_tokens);
+
+    let dir = &app.current_dir;
+    let token_text = format!("{tokens} / {max_tokens} tokens");
+
+    let left_width = dir.chars().count() as u16;
+    let right_width = token_text.chars().count() as u16;
+
+    let left = Span::styled(dir.clone(), Style::default().fg(MUTED));
+    let right = Span::styled(token_text, Style::default().fg(MUTED));
+    let padding = area.width.saturating_sub(left_width + right_width + 2);
+
+    let line = if padding > 0 {
+        Line::from(vec![
+            left,
+            Span::raw(" ".repeat(padding as usize)),
+            right,
+        ])
+    } else {
+        Line::from(vec![
+            Span::styled(
+                dir.chars().take(area.width.saturating_sub(right_width + 3) as usize).collect::<String>(),
+                Style::default().fg(MUTED),
+            ),
+            Span::raw(" "),
+            right,
+        ])
+    };
+
+    let block = Block::default().style(Style::default().bg(SURFACE).fg(TEXT));
+    f.render_widget(Paragraph::new(line).block(block), area);
 }
