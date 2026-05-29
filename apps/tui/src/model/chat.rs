@@ -415,11 +415,11 @@ impl ChatModel {
 
     pub fn scroll_up(&mut self) {
         self.auto_scroll = false;
-        self.scroll = self.scroll.saturating_sub(1);
+        self.scroll = self.scroll.saturating_sub(2);
     }
 
     pub fn scroll_down(&mut self) {
-        self.scroll = self.scroll.saturating_add(1);
+        self.scroll = self.scroll.saturating_add(2);
     }
 
     pub fn scroll_to_end(&mut self) {
