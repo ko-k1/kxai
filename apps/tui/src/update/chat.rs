@@ -118,6 +118,18 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.show_help = false;
             false
         }
+        KeyCode::Esc if is_slash && chat.input.len() > 1 => {
+            chat.input.truncate(1);
+            chat.cursor = chat.cursor.min(1);
+            chat.reset_slash_selection();
+            false
+        }
+        KeyCode::Esc if is_slash => {
+            chat.input.clear();
+            chat.cursor = 0;
+            chat.reset_slash_selection();
+            false
+        }
         KeyCode::Esc => {
             app.mode = Mode::TaskList;
             false
