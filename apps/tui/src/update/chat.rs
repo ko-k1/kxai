@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use crate::app::App;
-use crate::model::chat::{ChatEntry, ChatEntryKind, SLASH_COMMANDS};
+use crate::model::chat::{AgentType, ChatEntry, ChatEntryKind, SLASH_COMMANDS};
 use crate::model::Mode;
 
 fn handle_slash_command(app: &mut App, input: &str) -> bool {
@@ -72,6 +72,13 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.cursor = 0;
             false
         }
+        "/agent" => {
+            chat.show_agent_picker = true;
+            chat.agent_picker_selection = 0;
+            chat.input.clear();
+            chat.cursor = 0;
+            false
+        }
         _ => {
             chat.entries.push(ChatEntry {
                 kind: ChatEntryKind::System,
@@ -109,7 +116,30 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     };
     chat.last_key_time = Some(now);
 
+    let agents = AgentType::list();
+
     match key.code {
+        KeyCode::Esc if chat.show_agent_picker => {
+            chat.show_agent_picker = false;
+            false
+        }
+        KeyCode::Enter if chat.show_agent_picker => {
+            if let Some(&agent) = agents.get(chat.agent_picker_selection) {
+                chat.current_agent = agent;
+            }
+            chat.show_agent_picker = false;
+            false
+        }
+        KeyCode::Up if chat.show_agent_picker => {
+            let len = agents.len();
+            chat.agent_picker_selection = (chat.agent_picker_selection + len - 1) % len;
+            false
+        }
+        KeyCode::Down if chat.show_agent_picker => {
+            let len = agents.len();
+            chat.agent_picker_selection = (chat.agent_picker_selection + 1) % len;
+            false
+        }
         KeyCode::F(1) => {
             chat.show_help = !chat.show_help;
             false
@@ -231,8 +261,8 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         KeyCode::Tab if is_slash => {
-            let trimmed = chat.input.trim();
-            let matching: Vec<&&str> = SLASH_COMMANDS.iter().filter(|c| c.starts_with(trimmed)).collect();
+            let trimmed = chat.input.trim().to_string();
+            let matching: Vec<&&str> = SLASH_COMMANDS.iter().filter(|c| c.starts_with(&trimmed)).collect();
             let display: Vec<&&str> = if matching.is_empty() && trimmed.len() > 1 {
                 SLASH_COMMANDS.iter().collect()
             } else {

@@ -272,6 +272,10 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     if chat.show_help {
         render_help_overlay(f, chat, area);
     }
+
+    if chat.show_agent_picker {
+        render_agent_picker(f, chat, area);
+    }
 }
 
 fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
@@ -303,6 +307,7 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         Line::from(""),
         hdr(" Slash Commands"),
         k("/help", "Show this help"),
+        k("/agent", "Select agent (build/plan/ask/refactor)"),
         k("/clear", "Clear conversation"),
         k("/exit", "Back to task list"),
         k("/retry", "Re-send last message"),
@@ -327,9 +332,65 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
     f.render_widget(Paragraph::new(Text::from(content)).block(block).wrap(Wrap { trim: false }), popup_area);
 }
 
+fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
+    use ratatui::widgets::Wrap;
+    use crate::model::chat::AgentType;
+
+    fn agent_line(agent: &AgentType, selected: bool) -> Line<'static> {
+        let name_style = if selected {
+            Style::default().fg(agent.color()).add_modifier(Modifier::BOLD).add_modifier(Modifier::REVERSED)
+        } else {
+            Style::default().fg(agent.color()).add_modifier(Modifier::BOLD)
+        };
+        let desc_style = Style::default().fg(MUTED);
+        Line::from(vec![
+            Span::styled(format!("  {:>8}", agent.name()), name_style),
+            Span::styled("  ", Style::default()),
+            Span::styled(agent.description(), desc_style),
+        ])
+    }
+
+    let mut content = vec![
+        Line::from(""),
+        Line::from(Span::styled("  Select Agent", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
+        Line::from(""),
+    ];
+    for (i, agent) in AgentType::list().iter().enumerate() {
+        content.push(agent_line(agent, i == chat.agent_picker_selection));
+    }
+    content.push(Line::from(""));
+    content.push(Line::from(Span::styled(
+        "  ↑/↓ select · Enter confirm · Esc cancel",
+        Style::default().fg(MUTED),
+    )));
+
+    let max_content_w = content.iter().map(|l| l.width()).max().unwrap_or(40);
+    let popup_w = (max_content_w as u16 + 4).min(area.width.saturating_sub(2));
+    let content_h = content.len() as u16 + 2;
+    let popup_h = content_h.min(area.height.saturating_sub(2));
+    let popup_area = Rect {
+        x: area.x + (area.width.saturating_sub(popup_w)) / 2,
+        y: area.y + (area.height.saturating_sub(popup_h)) / 2,
+        width: popup_w,
+        height: popup_h,
+    };
+    chat.agent_picker_area = popup_area;
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(ACCENT))
+        .title(" Agent ")
+        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+
+    f.render_widget(Clear, popup_area);
+    f.render_widget(Paragraph::new(Text::from(content)).block(block).wrap(Wrap { trim: false }), popup_area);
+}
+
 fn render_slash_pane(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, input_area: Rect) {
     let cmd_pairs = [
         ("/help", "Show this help"),
+        ("/agent", "Select agent (build/plan/ask/refactor)"),
         ("/clear", "Clear full chat log"),
         ("/exit", "Back to task list"),
         ("/retry", "Re-send last message"),
@@ -481,13 +542,15 @@ fn render_slash_pane(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, 
 }
 
 fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area: Rect) {
-    let input_border = if chat.agent_busy { MUTED } else { ACCENT };
+    let agent_color = chat.current_agent.color();
+    let input_border = if chat.agent_busy { MUTED } else { agent_color };
+    let title_text = chat.current_agent.name();
     let input_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(input_border))
-        .title(" Input ")
-        .title_style(Style::default().fg(if chat.agent_busy { MUTED } else { ACCENT }));
+        .title(format!(" {title_text} "))
+        .title_style(Style::default().fg(if chat.agent_busy { MUTED } else { agent_color }));
     let input_inner = (area.width.saturating_sub(2) as usize).max(1);
     let input_lines: Vec<Line> = if chat.agent_busy {
         let spinner = chat.thinking_anim

@@ -4,8 +4,49 @@ use std::time::Instant;
 use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ConversationalAgent};
 use kxai_core::tool::{ChatMessage, Tool};
 use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
-use ratatui::{layout::Rect, text::Line};
+use ratatui::{layout::Rect, style::Color, text::Line};
 use tokio::sync::mpsc;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum AgentType {
+    Build,
+    Plan,
+    Ask,
+    Refactor,
+}
+
+impl AgentType {
+    pub fn name(&self) -> &'static str {
+        match self {
+            AgentType::Build => "Build",
+            AgentType::Plan => "Plan",
+            AgentType::Ask => "Ask",
+            AgentType::Refactor => "Refactor",
+        }
+    }
+
+    pub fn color(&self) -> Color {
+        match self {
+            AgentType::Build => Color::Rgb(63, 185, 80),
+            AgentType::Plan => Color::Rgb(95, 62, 251),
+            AgentType::Ask => Color::Rgb(210, 153, 34),
+            AgentType::Refactor => Color::Rgb(248, 81, 73),
+        }
+    }
+
+    pub fn description(&self) -> &'static str {
+        match self {
+            AgentType::Build => "Build and implement features",
+            AgentType::Plan => "Plan architecture and design",
+            AgentType::Ask => "Ask questions (read-only, shell tool only)",
+            AgentType::Refactor => "Debug, refactor, and fix security issues",
+        }
+    }
+
+    pub fn list() -> &'static [AgentType] {
+        &[AgentType::Build, AgentType::Plan, AgentType::Ask, AgentType::Refactor]
+    }
+}
 
 pub struct ChatEntry {
     pub kind: ChatEntryKind,
@@ -38,6 +79,10 @@ pub struct ChatModel {
     pub slash_selection: usize,
     pub show_help: bool,
     pub help_area: Rect,
+    pub show_agent_picker: bool,
+    pub current_agent: AgentType,
+    pub agent_picker_selection: usize,
+    pub agent_picker_area: Rect,
     pub scrollbar_area: Rect,
     pub max_scroll: usize,
 
@@ -56,7 +101,7 @@ pub struct ChatModel {
     pending_input: Option<String>,
 }
 
-pub const SLASH_COMMANDS: &[&str] = &["/help", "/clear", "/exit", "/retry", "/compact", "/cost", "/model"];
+pub const SLASH_COMMANDS: &[&str] = &["/help", "/agent", "/clear", "/exit", "/retry", "/compact", "/cost", "/model"];
 
 impl ChatModel {
     pub fn new(
@@ -88,6 +133,10 @@ impl ChatModel {
             slash_selection: 0,
             show_help: false,
             help_area: Rect::default(),
+            show_agent_picker: false,
+            current_agent: AgentType::Ask,
+            agent_picker_selection: 0,
+            agent_picker_area: Rect::default(),
             scrollbar_area: Rect::default(),
             max_scroll: 0,
             messages: Vec::new(),
