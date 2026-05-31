@@ -336,15 +336,22 @@ fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
     use ratatui::widgets::Wrap;
     use crate::model::chat::AgentType;
 
-    fn agent_line(agent: &AgentType, selected: bool) -> Line<'static> {
+    fn agent_line(agent: &AgentType, selected: bool, is_current: bool) -> Line<'static> {
         let name_style = if selected {
             Style::default().fg(agent.color()).add_modifier(Modifier::BOLD).add_modifier(Modifier::REVERSED)
         } else {
             Style::default().fg(agent.color()).add_modifier(Modifier::BOLD)
         };
         let desc_style = Style::default().fg(MUTED);
+        let indicator = if is_current {
+            Span::styled("■", Style::default().fg(agent.color()).add_modifier(Modifier::BOLD))
+        } else {
+            Span::raw(" ")
+        };
         Line::from(vec![
-            Span::styled(format!("  {:>8}", agent.name()), name_style),
+            indicator,
+            Span::raw(" "),
+            Span::styled(format!("{:>8}", agent.name()), name_style),
             Span::styled("  ", Style::default()),
             Span::styled(agent.description(), desc_style),
         ])
@@ -356,7 +363,7 @@ fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         Line::from(""),
     ];
     for (i, agent) in AgentType::list().iter().enumerate() {
-        content.push(agent_line(agent, i == chat.agent_picker_selection));
+        content.push(agent_line(agent, i == chat.agent_picker_selection, *agent == chat.current_agent));
     }
     content.push(Line::from(""));
     content.push(Line::from(Span::styled(
