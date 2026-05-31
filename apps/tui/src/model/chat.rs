@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use chrono::Local;
 use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ConversationalAgent};
 use kxai_core::tool::{ChatMessage, Tool};
 use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
@@ -116,6 +117,7 @@ pub enum ChatEntryKind {
     ToolError,
     System,
     ResponseFooter,
+    Separator,
 }
 
 pub struct ChatModel {
@@ -156,6 +158,7 @@ pub struct ChatModel {
     pub thinking_started_at: Option<Instant>,
     pub interrupt_arm_at: Option<Instant>,
     task_handle: Option<JoinHandle<()>>,
+    pub last_separator_date: Option<String>,
 }
 
 pub const SLASH_COMMANDS: &[&str] = &["/help", "/agent", "/clear", "/exit", "/retry", "/compact", "/cost", "/model"];
@@ -211,6 +214,7 @@ impl ChatModel {
             thinking_started_at: None,
             interrupt_arm_at: None,
             task_handle: None,
+            last_separator_date: None,
         }
     }
 
@@ -218,6 +222,23 @@ impl ChatModel {
         if input.is_empty() || self.agent_busy {
             return;
         }
+
+        let now = Local::now();
+        let today = now.format("%m/%d/%Y").to_string();
+        let time = now.format("%H:%M").to_string();
+        let sep_text = if self.last_separator_date.as_deref() != Some(&today) {
+            self.last_separator_date = Some(today.clone());
+            today
+        } else {
+            time
+        };
+        self.entries.push(ChatEntry {
+            kind: ChatEntryKind::Separator,
+            text: sep_text,
+            rendered: String::new(),
+            cached_lines: Vec::new(),
+            cached_width: 0,
+        });
 
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::UserMessage,
@@ -334,6 +355,7 @@ impl ChatModel {
         self.thinking_started_at = None;
         self.interrupt_arm_at = None;
         self.task_handle = None;
+        self.last_separator_date = None;
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::System,
             text: format!("Switched to {} agent ({})", self.current_agent.name(), self.model_name),

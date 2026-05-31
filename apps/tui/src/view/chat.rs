@@ -130,6 +130,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                 ChatEntryKind::ToolError => ("  ERR", ERROR),
                 ChatEntryKind::System => ("", MUTED),
                 ChatEntryKind::ResponseFooter => ("", MUTED),
+                ChatEntryKind::Separator => ("", MUTED),
             };
 
             if entry.kind == ChatEntryKind::AssistantToken {
@@ -138,6 +139,13 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                     Style::default().fg(color).add_modifier(Modifier::BOLD),
                 )));
                 markdown::render_markdown_into(&mut entry_lines, &entry.text, Some(avail));
+            } else if entry.kind == ChatEntryKind::Separator {
+                let dashes = avail.saturating_sub(entry.text.len() + 1);
+                entry_lines.push(Line::from(vec![
+                    Span::styled("─".repeat(dashes), Style::default().fg(MUTED)),
+                    Span::raw(" "),
+                    Span::styled(entry.text.clone(), Style::default().fg(MUTED)),
+                ]));
             } else if entry.kind == ChatEntryKind::ResponseFooter {
                 let parts: Vec<&str> = entry.text.split('|').collect();
                 let agent_name = parts.first().copied().unwrap_or("");

@@ -23,6 +23,7 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.messages.clear();
             chat.input.clear();
             chat.cursor = 0;
+            chat.last_separator_date = None;
             false
         }
         "/exit" | "/quit" => {

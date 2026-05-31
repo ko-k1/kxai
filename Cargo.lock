@@ -3468,6 +3468,7 @@ name = "kxai-tui"
 version = "0.0.10"
 dependencies = [
  "anyhow",
+ "chrono",
  "crossterm 0.28.1",
  "dotenvy",
  "kxai-client",
