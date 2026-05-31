@@ -140,12 +140,19 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                 )));
                 markdown::render_markdown_into(&mut entry_lines, &entry.text, Some(avail));
             } else if entry.kind == ChatEntryKind::Separator {
-                let dashes = avail.saturating_sub(entry.text.len() + 1);
-                entry_lines.push(Line::from(vec![
-                    Span::styled("─".repeat(dashes), Style::default().fg(MUTED)),
-                    Span::raw(" "),
-                    Span::styled(entry.text.clone(), Style::default().fg(MUTED)),
-                ]));
+                if entry.text.is_empty() {
+                    entry_lines.push(Line::from(Span::styled(
+                        "─".repeat(avail),
+                        Style::default().fg(MUTED),
+                    )));
+                } else {
+                    let dashes = avail.saturating_sub(entry.text.len() + 1);
+                    entry_lines.push(Line::from(vec![
+                        Span::styled("─".repeat(dashes), Style::default().fg(MUTED)),
+                        Span::raw(" "),
+                        Span::styled(entry.text.clone(), Style::default().fg(MUTED)),
+                    ]));
+                }
             } else if entry.kind == ChatEntryKind::ResponseFooter {
                 let parts: Vec<&str> = entry.text.split('|').collect();
                 let agent_name = parts.first().copied().unwrap_or("");

@@ -159,6 +159,7 @@ pub struct ChatModel {
     pub interrupt_arm_at: Option<Instant>,
     task_handle: Option<JoinHandle<()>>,
     pub last_separator_date: Option<String>,
+    pub last_separator_text: Option<String>,
 }
 
 pub const SLASH_COMMANDS: &[&str] = &["/help", "/agent", "/clear", "/exit", "/retry", "/compact", "/cost", "/model"];
@@ -215,6 +216,7 @@ impl ChatModel {
             interrupt_arm_at: None,
             task_handle: None,
             last_separator_date: None,
+            last_separator_text: None,
         }
     }
 
@@ -232,9 +234,11 @@ impl ChatModel {
         } else {
             time
         };
+        let sep_is_new = self.last_separator_text.as_deref() != Some(&sep_text);
+        self.last_separator_text = Some(sep_text.clone());
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::Separator,
-            text: sep_text,
+            text: if sep_is_new { sep_text } else { String::new() },
             rendered: String::new(),
             cached_lines: Vec::new(),
             cached_width: 0,
@@ -355,7 +359,6 @@ impl ChatModel {
         self.thinking_started_at = None;
         self.interrupt_arm_at = None;
         self.task_handle = None;
-        self.last_separator_date = None;
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::System,
             text: format!("Switched to {} agent ({})", self.current_agent.name(), self.model_name),
