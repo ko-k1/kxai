@@ -1,11 +1,12 @@
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ConversationalAgent};
 use kxai_core::tool::{ChatMessage, Tool};
 use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
 use ratatui::{layout::Rect, style::Color, text::Line};
 use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum AgentType {
@@ -114,6 +115,7 @@ pub enum ChatEntryKind {
     ToolSuccess,
     ToolError,
     System,
+    ResponseFooter,
 }
 
 pub struct ChatModel {
@@ -150,6 +152,10 @@ pub struct ChatModel {
     event_rx: mpsc::UnboundedReceiver<ChatEvent>,
     result_rx: tokio::sync::oneshot::Receiver<Vec<ChatMessage>>,
     pending_input: Option<String>,
+
+    pub thinking_started_at: Option<Instant>,
+    pub interrupt_arm_at: Option<Instant>,
+    task_handle: Option<JoinHandle<()>>,
 }
 
 pub const SLASH_COMMANDS: &[&str] = &["/help", "/agent", "/clear", "/exit", "/retry", "/compact", "/cost", "/model"];
@@ -202,6 +208,9 @@ impl ChatModel {
             event_rx: rx,
             result_rx: done_rx,
             pending_input: None,
+            thinking_started_at: None,
+            interrupt_arm_at: None,
+            task_handle: None,
         }
     }
 
@@ -238,6 +247,78 @@ impl ChatModel {
         self.send(last);
     }
 
+    pub fn arm_interrupt(&mut self) {
+        if self.agent_busy {
+            self.interrupt_arm_at = Some(Instant::now());
+        }
+    }
+
+    pub fn is_interrupt_armed(&self) -> bool {
+        self.interrupt_arm_at
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+    }
+
+    pub fn interrupt(&mut self) {
+        if !self.agent_busy {
+            return;
+        }
+        if let Some(handle) = self.task_handle.take() {
+            handle.abort();
+        }
+        let elapsed = self
+            .thinking_started_at
+            .map(|t| Self::format_elapsed(t.elapsed()))
+            .unwrap_or_else(|| "0s".to_string());
+        let model = if self.model_name.is_empty() {
+            "unknown"
+        } else {
+            &self.model_name
+        };
+        self.agent_busy = false;
+        self.thinking_anim = None;
+        self.thinking_started_at = None;
+        self.interrupt_arm_at = None;
+        self.pending_input = None;
+        self.entries.push(ChatEntry {
+            kind: ChatEntryKind::ResponseFooter,
+            text: format!(
+                "{}|{}|{}|interrupted",
+                self.current_agent.name(),
+                model,
+                elapsed,
+            ),
+            rendered: String::new(),
+            cached_lines: Vec::new(),
+            cached_width: 0,
+        });
+        self.scroll_to_end();
+    }
+
+    pub fn elapsed_while_thinking(&self) -> Option<Duration> {
+        self.thinking_started_at.map(|t| t.elapsed())
+    }
+
+    pub fn format_elapsed(d: Duration) -> String {
+        let total_secs = d.as_secs();
+        let hours = total_secs / 3600;
+        let minutes = (total_secs % 3600) / 60;
+        let seconds = total_secs % 60;
+        if hours > 0 {
+            format!("{hours}h {minutes:02}m {seconds:02}s")
+        } else if minutes > 0 {
+            format!("{minutes}m {seconds:02}s")
+        } else {
+            format!("{seconds}s")
+        }
+    }
+
+    pub fn format_elapsed_short(d: Duration) -> String {
+        let total_secs = d.as_secs();
+        let minutes = total_secs / 60;
+        let seconds = total_secs % 60;
+        format!("{minutes:02}:{seconds:02}")
+    }
+
     pub fn switch_agent(
         &mut self,
         backend: Arc<dyn ChatBackend>,
@@ -250,6 +331,9 @@ impl ChatModel {
         self.config = config;
         self.model_name = model_name;
         self.messages.clear();
+        self.thinking_started_at = None;
+        self.interrupt_arm_at = None;
+        self.task_handle = None;
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::System,
             text: format!("Switched to {} agent ({})", self.current_agent.name(), self.model_name),
@@ -347,12 +431,70 @@ impl ChatModel {
                     });
                 }
                 ChatEvent::Done => {
+                    let elapsed = self
+                        .thinking_started_at
+                        .map(|t| Self::format_elapsed(t.elapsed()))
+                        .unwrap_or_else(|| "0s".to_string());
+                    let model = if self.model_name.is_empty() {
+                        "unknown".to_string()
+                    } else {
+                        self.model_name.clone()
+                    };
                     self.agent_busy = false;
                     self.thinking_anim = None;
+                    self.thinking_started_at = None;
+                    self.interrupt_arm_at = None;
+                    self.task_handle = None;
                     self.pending_input = None;
                     if let Ok(updated) = self.result_rx.try_recv() {
                         self.messages = updated;
                     }
+                    self.entries.push(ChatEntry {
+                        kind: ChatEntryKind::ResponseFooter,
+                        text: format!(
+                            "{}|{}|{}",
+                            self.current_agent.name(),
+                            model,
+                            elapsed,
+                        ),
+                        rendered: String::new(),
+                        cached_lines: Vec::new(),
+                        cached_width: 0,
+                    });
+                    self.scroll_to_end();
+                }
+                ChatEvent::Error(ref e) => {
+                    let elapsed = self
+                        .thinking_started_at
+                        .map(|t| Self::format_elapsed(t.elapsed()))
+                        .unwrap_or_else(|| "0s".to_string());
+                    let model = if self.model_name.is_empty() {
+                        "unknown".to_string()
+                    } else {
+                        self.model_name.clone()
+                    };
+                    self.agent_busy = false;
+                    self.thinking_anim = None;
+                    self.thinking_started_at = None;
+                    self.interrupt_arm_at = None;
+                    self.task_handle = None;
+                    self.pending_input = None;
+                    if let Ok(updated) = self.result_rx.try_recv() {
+                        self.messages = updated;
+                    }
+                    self.entries.push(ChatEntry {
+                        kind: ChatEntryKind::ResponseFooter,
+                        text: format!(
+                            "{}|{}|{}|error: {}",
+                            self.current_agent.name(),
+                            model,
+                            elapsed,
+                            e,
+                        ),
+                        rendered: String::new(),
+                        cached_lines: Vec::new(),
+                        cached_width: 0,
+                    });
                     self.scroll_to_end();
                 }
             }
@@ -375,14 +517,19 @@ impl ChatModel {
         self.event_rx = rx;
         self.result_rx = done_rx;
         self.agent_busy = true;
+        self.thinking_started_at = Some(Instant::now());
+        self.interrupt_arm_at = None;
         self.thinking_anim = Some(ThinkingAnimation::new(ThinkingPattern::ThinkingSpinner));
 
-        tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             let mut agent = ConversationalAgent::new(backend, tools, config);
             agent.conversation.messages = messages;
-            let _ = agent.process_turn(input, tx).await;
+            if let Err(e) = agent.process_turn(input, tx.clone()).await {
+                let _ = tx.send(ChatEvent::Error(e));
+            }
             let _ = done_tx.send(agent.conversation.messages);
         });
+        self.task_handle = Some(handle);
     }
 
     pub fn advance_thinking(&mut self) {

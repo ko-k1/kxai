@@ -7,7 +7,7 @@ use ratatui::{
 };
 
 use crate::app::App;
-use crate::model::chat::{ChatEntryKind, ChatModel};
+use crate::model::chat::{AgentType, ChatEntryKind, ChatModel};
 use crate::markdown;
 use crate::view::theme::*;
 
@@ -129,6 +129,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                 ChatEntryKind::ToolSuccess => ("  OK", SUCCESS),
                 ChatEntryKind::ToolError => ("  ERR", ERROR),
                 ChatEntryKind::System => ("", MUTED),
+                ChatEntryKind::ResponseFooter => ("", MUTED),
             };
 
             if entry.kind == ChatEntryKind::AssistantToken {
@@ -137,6 +138,37 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                     Style::default().fg(color).add_modifier(Modifier::BOLD),
                 )));
                 markdown::render_markdown_into(&mut entry_lines, &entry.text, Some(avail));
+            } else if entry.kind == ChatEntryKind::ResponseFooter {
+                let parts: Vec<&str> = entry.text.split('|').collect();
+                let agent_name = parts.first().copied().unwrap_or("");
+                let rest: &[&str] = parts.get(1..).unwrap_or(&[]);
+                let agent_color = AgentType::list()
+                    .iter()
+                    .find(|a| a.name() == agent_name)
+                    .map(|a| a.color())
+                    .unwrap_or(MUTED);
+                let mut spans = vec![
+                    Span::styled(
+                        agent_name.to_string(),
+                        Style::default().fg(agent_color).add_modifier(Modifier::BOLD),
+                    ),
+                ];
+                for part in rest {
+                    spans.push(Span::raw(" · "));
+                    let is_error = part.starts_with("error") || *part == "interrupted";
+                    if is_error {
+                        spans.push(Span::styled(
+                            part.to_string(),
+                            Style::default().fg(ERROR),
+                        ));
+                    } else {
+                        spans.push(Span::styled(
+                            part.to_string(),
+                            Style::default().fg(MUTED),
+                        ));
+                    }
+                }
+                entry_lines.push(Line::from(spans));
             } else if prefix.is_empty() {
                 entry_lines.push(Line::from(Span::styled(
                     entry.text.clone(),
@@ -178,7 +210,8 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         return;
     }
 
-    let widget_lines = (chunks[0].height.saturating_sub(2)) as usize;
+    let status_h: u16 = if chat.agent_busy { 1 } else { 0 };
+    let widget_lines = (chunks[0].height.saturating_sub(2).saturating_sub(status_h)) as usize;
     let max_scroll = lines.len().saturating_sub(widget_lines).max(0);
     if chat.auto_scroll {
         chat.scroll = max_scroll;
@@ -236,15 +269,52 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         ])
         .split(inner);
 
-    let content_area = inner_chunks[0];
+    let raw_content_area = inner_chunks[0];
     let scrollbar_area = inner_chunks[if has_scrollbar { 1 } else { 0 }];
 
     chat.scrollbar_area = scrollbar_area;
+
+    let (content_area, status_area) = if chat.agent_busy {
+        let parts = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(1), Constraint::Length(1)])
+            .split(raw_content_area);
+        (parts[0], Some(parts[1]))
+    } else {
+        (raw_content_area, None)
+    };
 
     f.render_widget(
         Paragraph::new(Text::from(visible_lines)),
         content_area,
     );
+
+    if let Some(status_rect) = status_area {
+        let elapsed = chat
+            .elapsed_while_thinking()
+            .map(ChatModel::format_elapsed_short)
+            .unwrap_or_else(|| "00:00".to_string());
+        let left_text = if chat.is_interrupt_armed() {
+            let remaining = chat
+                .interrupt_arm_at
+                .map(|t| {
+                    let rem = 2.0 - t.elapsed().as_secs_f64();
+                    if rem > 0.0 { rem } else { 0.0 }
+                })
+                .unwrap_or(0.0);
+            format!("■ Esc {remaining:.1}s")
+        } else {
+            "■ Esc Esc to stop".to_string()
+        };
+        let right_text = elapsed;
+        let pad = status_rect.width.saturating_sub(left_text.len() as u16 + right_text.len() as u16 + 1);
+        let status_line = Line::from(vec![
+            Span::styled(left_text, Style::default().fg(WARN)),
+            Span::raw(" ".repeat(pad as usize)),
+            Span::styled(right_text, Style::default().fg(MUTED)),
+        ]);
+        f.render_widget(Paragraph::new(Text::from(vec![status_line])), status_rect);
+    }
 
     if has_scrollbar {
         let track_h = scrollbar_area.height as usize;

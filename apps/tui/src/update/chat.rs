@@ -159,6 +159,14 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.show_help = false;
             false
         }
+        KeyCode::Esc if chat.agent_busy && chat.is_interrupt_armed() => {
+            chat.interrupt();
+            false
+        }
+        KeyCode::Esc if chat.agent_busy => {
+            chat.arm_interrupt();
+            false
+        }
         KeyCode::Esc if is_slash && chat.input.len() > 1 => {
             chat.input.truncate(1);
             chat.cursor = chat.cursor.min(1);

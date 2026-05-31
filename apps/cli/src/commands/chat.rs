@@ -178,6 +178,9 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
                     tokio::io::stdout().flush().await?;
                 }
                 ChatEvent::Done => {}
+                ChatEvent::Error(e) => {
+                    eprintln!("\n\x1b[31mError: {e}\x1b[0m");
+                }
             }
         }
         println!();

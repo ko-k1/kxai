@@ -51,6 +51,7 @@ pub enum ChatEvent {
         details: String,
     },
     Done,
+    Error(String),
 }
 
 #[derive(Debug, Clone)]
