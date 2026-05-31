@@ -29,6 +29,19 @@ pub fn builtin_tools(root_dir: &str) -> Vec<Arc<dyn Tool>> {
     ]
 }
 
+pub fn per_agent_tools(root_dir: &str, allow_write: bool, _allow_command: bool) -> Vec<Arc<dyn Tool>> {
+    let mut tools: Vec<Arc<dyn Tool>> = vec![
+        Arc::new(SearchFiles::new(root_dir)),
+        Arc::new(GrepCode::new(root_dir)),
+        Arc::new(ReadFile::new(root_dir)),
+        Arc::new(RunCommand::new()),
+    ];
+    if allow_write {
+        tools.push(Arc::new(WriteFile::new(root_dir)));
+    }
+    tools
+}
+
 pub fn tools_with_coding(
     root_dir: &str,
     cmd_tx: mpsc::Sender<RuntimeCommand>,

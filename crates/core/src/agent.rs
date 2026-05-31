@@ -16,6 +16,7 @@ use crate::message::Mailbox;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentProfile {
     pub name: String,
+    pub description: String,
     pub provider: String,
     pub model: String,
     #[serde(skip_serializing, default = "String::new")]

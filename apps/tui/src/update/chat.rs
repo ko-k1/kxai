@@ -97,6 +97,24 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
 
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::KeyCode;
+
+    // Handle agent picker Enter before borrowing chat
+    if key.code == KeyCode::Enter {
+        let selection = app.chat_model.as_ref().and_then(|c| {
+            if c.show_agent_picker { Some(c.agent_picker_selection) } else { None }
+        });
+        if let Some(idx) = selection {
+            let agents = AgentType::list();
+            if let Some(&agent) = agents.get(idx) {
+                app.switch_active_agent(agent);
+            }
+            if let Some(chat) = app.chat_model.as_mut() {
+                chat.show_agent_picker = false;
+            }
+            return false;
+        }
+    }
+
     let chat = match app.chat_model.as_mut() {
         Some(c) => c,
         None => {
@@ -120,13 +138,6 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
 
     match key.code {
         KeyCode::Esc if chat.show_agent_picker => {
-            chat.show_agent_picker = false;
-            false
-        }
-        KeyCode::Enter if chat.show_agent_picker => {
-            if let Some(&agent) = agents.get(chat.agent_picker_selection) {
-                chat.current_agent = agent;
-            }
             chat.show_agent_picker = false;
             false
         }

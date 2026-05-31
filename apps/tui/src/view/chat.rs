@@ -552,11 +552,16 @@ fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area:
     let agent_color = chat.current_agent.color();
     let input_border = if chat.agent_busy { MUTED } else { agent_color };
     let title_text = chat.current_agent.name();
+    let title_label = if chat.model_name.is_empty() {
+        title_text.to_string()
+    } else {
+        format!("{title_text} ({})", chat.model_name)
+    };
     let input_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(input_border))
-        .title(format!(" {title_text} "))
+        .title(format!(" {title_label} "))
         .title_style(Style::default().fg(if chat.agent_busy { MUTED } else { agent_color }));
     let input_inner = (area.width.saturating_sub(2) as usize).max(1);
     let input_lines: Vec<Line> = if chat.agent_busy {

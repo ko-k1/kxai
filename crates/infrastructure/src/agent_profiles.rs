@@ -9,9 +9,11 @@ use serde::Deserialize;
 struct RawAgentEntry {
     provider: Option<String>,
     model: Option<String>,
+    #[serde(rename = "api-key")]
     api_key: Option<String>,
     base_url: Option<String>,
     temperature: Option<f64>,
+    description: Option<String>,
     prompt: Option<RawPrompt>,
     tools: Option<RawToolPermissions>,
 }
@@ -39,6 +41,7 @@ struct RawAgentConfig {
 struct RawDefaultSection {
     provider: Option<String>,
     model: Option<String>,
+    #[serde(rename = "api-key")]
     api_key: Option<String>,
     base_url: Option<String>,
     temperature: Option<f64>,
@@ -138,6 +141,10 @@ pub fn load_agent_profiles(project_root: &Path) -> HashMap<String, AgentProfile>
             .or(default_base_url)
             .map(|s| s.to_string());
         let temperature = entry.temperature.unwrap_or(default_temperature);
+        let description = entry
+            .description
+            .clone()
+            .unwrap_or_else(|| format!("{name} agent"));
         let prompt = resolve_prompt(entry.prompt.as_ref(), &prompts_dir, name);
         let tool_permissions = ToolPermissions {
             write: entry
@@ -156,6 +163,7 @@ pub fn load_agent_profiles(project_root: &Path) -> HashMap<String, AgentProfile>
             name.clone(),
             AgentProfile {
                 name: name.clone(),
+                description,
                 provider,
                 model,
                 api_key,
@@ -230,56 +238,50 @@ pub fn generate_config_template(project_root: &std::path::Path) {
 # Each profile defines an LLM backend, system prompt, and tool permissions.
 # Profiles inherit missing fields from [default].
 # If absent, the single-backend from kxai.toml is used (backward compatible).
+#
+# Supported providers: mock, openai, anthropic, gemini, deepseek, groq,
+#   lm-studio, ollama, openrouter, opencode, opencode-zen, z-ai, 302-ai
+#
+# API keys via environment variables ($env:VAR_NAME):
+#   $env:ANTHROPIC_API_KEY   $env:OPENAI_API_KEY   $env:GEMINI_API_KEY
+#   $env:DEEPSEEK_API_KEY    $env:GROQ_API_KEY     $env:LMSTUDIO_API_KEY
+#   $env:OPENCODEZEN_API_KEY
 
 [default]
 provider = "anthropic"
+api-key = "$env:ANTHROPIC_API_KEY"
 model = "claude-sonnet-4-20250514"
 temperature = 0.7
 
 [agent.build]
-api-key = "$env:ANTHROPIC_API_KEY"
-description = "Primary coding agent for development work"
-prompt = { file = "prompts/agents/build.md" }
+# Inherits api-key from [default]; override model independently
+model = "claude-sonnet-4-20250514"
+description = "Build and implement features"
+prompt = { inline = "You are a coding agent that implements features, fixes bugs, and writes tests. You have full read and write access to the codebase. Always explain your plan before making changes." }
 tools = { write = true, read = true }
 
 [agent.planner]
-api-key = "$env:OPENAI_API_KEY"
 provider = "openai"
 model = "gpt-5-5-turbo"
-description = "Expert planning specialist"
-prompt = { file = "prompts/agents/planner.md" }
+api-key = "$env:OPENAI_API_KEY"
+description = "Plan architecture and design"
+prompt = { inline = "You are an expert software architect and planning specialist. You analyze codebases, design solutions, and create implementation plans. You do not write code — you produce clear, actionable plans." }
 tools = { write = false, read = true }
 
 [agent.architect]
-api-key = "$env:LMSTUDIO_API_KEY"
 provider = "lm-studio"
 model = "qwen-3-6-35b"
-description = "Software architecture specialist"
-prompt = { file = "prompts/agents/architect.md" }
+api-key = "$env:LMSTUDIO_API_KEY"
+description = "Ask questions (read-only)"
+prompt = { inline = "You are a software architecture specialist. You analyze system structure, identify architectural issues, and propose designs. You have read-only access to the codebase." }
 tools = { write = false, read = true }
 
 [agent.code-reviewer]
-api-key = "$env:OPENCODEZEN_API_KEY"
 provider = "opencode-zen"
 model = "big-pickle"
-description = "Code review specialist"
-prompt = { file = "prompts/agents/code-reviewer.md" }
-tools = { write = false, read = true }
-
-[agent.security-reviewer]
-api-key = "$env:GEMINI_API_KEY"
-provider = "gemini"
-model = "gemma-4-5-pro"
-description = "Security vulnerability detection"
-prompt = { file = "prompts/agents/security-reviewer.md" }
-tools = { write = false, read = true }
-
-[agent.debugger]
-api-key = "$env:ZAI_API_KEY"
-provider = "z-ai"
-model = "glm-model-4-5"
-description = "Debugging specialist"
-prompt = { file = "prompts/agents/debugger.md" }
+api-key = "$env:OPENCODEZEN_API_KEY"
+description = "Debug, refactor, and fix security issues"
+prompt = { inline = "You are a code review specialist. You review code for correctness, style, performance, and security. You provide detailed, actionable feedback. You can read code and write review comments." }
 tools = { write = false, read = true }
 "#;
         match std::fs::write(&agents_path, agents_contents) {

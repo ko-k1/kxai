@@ -25,6 +25,12 @@ use crate::app::App;
 use crate::event::{handle_key, handle_mouse, handle_paste};
 
 fn main() -> anyhow::Result<()> {
+    dotenvy::dotenv().ok();
+    let kxai_env = std::path::Path::new(".kxai/.env");
+    if kxai_env.exists() {
+        dotenvy::from_path(kxai_env).ok();
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()

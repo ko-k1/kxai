@@ -1720,6 +1720,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "dotenvy"
+version = "0.15.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
+
+[[package]]
 name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3362,6 +3368,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "clap",
+ "dotenvy",
  "kxai-agents",
  "kxai-client",
  "kxai-core",
@@ -3462,6 +3469,7 @@ version = "0.0.10"
 dependencies = [
  "anyhow",
  "crossterm 0.28.1",
+ "dotenvy",
  "kxai-client",
  "kxai-core",
  "kxai-infrastructure",
@@ -3486,6 +3494,7 @@ dependencies = [
  "axum",
  "chrono",
  "clap",
+ "dotenvy",
  "futures",
  "kxai-agents",
  "kxai-client",
