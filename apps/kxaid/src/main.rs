@@ -103,7 +103,10 @@ async fn main() -> anyhow::Result<()> {
         .ok_or_else(|| {
             anyhow::anyhow!("no LLM provider specified. Use --llm-provider or set llm_provider in .kxai/kxai.toml")
         })?;
-    let llm_api_key = cli.llm_api_key.or(file_config.llm_api_key);
+    let llm_api_key = cli
+        .llm_api_key
+        .or(file_config.llm_api_key)
+        .or_else(|| kxai_infrastructure::llm::provider::resolve_api_key(&llm_provider, None));
     let llm_model = cli.llm_model.or(file_config.llm_model);
     let llm_base_url = cli.llm_base_url.or(file_config.llm_base_url);
     let llm_temperature = file_config.llm_temperature.unwrap_or(cli.llm_temperature);
@@ -121,7 +124,7 @@ async fn main() -> anyhow::Result<()> {
     {
         let (b, m) = provider::create_backend(
             &llm_provider,
-            llm_api_key,
+            llm_api_key.clone(),
             llm_model.as_deref(),
             llm_base_url.as_deref(),
             llm_temperature,
@@ -217,6 +220,12 @@ async fn main() -> anyhow::Result<()> {
         event_bus: event_bus.clone(),
         subs: subs.clone(),
         start_time,
+        project_root: project_root.clone(),
+        llm_provider,
+        llm_api_key,
+        llm_model,
+        llm_base_url,
+        llm_temperature,
     });
 
     // Optional HTTP server

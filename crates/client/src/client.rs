@@ -1,10 +1,11 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::protocol::{
-    DaemonStatusResult, EventFrame, RequestEnvelope, SubscribeFilter, SubscribeParams,
-    TaskCreatedResult, TaskSummary, UnsubscribeParams,
+    AgentProfileEntry, DaemonStatusResult, EventFrame, RequestEnvelope, SubscribeFilter,
+    SubscribeParams, TaskCreatedResult, TaskSummary, UnsubscribeParams,
 };
 use tokio::net::TcpStream;
 
@@ -164,6 +165,15 @@ impl DaemonClient {
 
     pub async fn daemon_status(&mut self) -> Result<DaemonStatusResult, ClientError> {
         let val = self.call("daemon_status", serde_json::Value::Null).await?;
+        serde_json::from_value(val).map_err(Into::into)
+    }
+
+    pub async fn get_agent_profiles(
+        &mut self,
+    ) -> Result<HashMap<String, AgentProfileEntry>, ClientError> {
+        let val = self
+            .call("get_agent_profiles", serde_json::Value::Null)
+            .await?;
         serde_json::from_value(val).map_err(Into::into)
     }
 

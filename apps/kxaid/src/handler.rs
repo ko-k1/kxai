@@ -1,13 +1,16 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use kxai_client::transport;
 use kxai_core::runtime::RuntimeCommand;
 use kxai_core::scheduler::Scheduler;
+use kxai_infrastructure::agent_profiles::load_agent_profiles;
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::protocol::{
-    DaemonStatusResult, EventFrame, RequestEnvelope, ResponseEnvelope, SubscribeFilter, TaskSummary,
+    AgentProfileEntry, DaemonStatusResult, EventFrame, RequestEnvelope, ResponseEnvelope,
+    SubscribeFilter, TaskSummary,
 };
 use kxai_shared::task::Task;
 use kxai_shared::task::TaskState;
@@ -26,6 +29,12 @@ pub struct DaemonState {
     pub event_bus: Arc<kxai_core::event::EventBus>,
     pub subs: Arc<SubscriberRegistry>,
     pub start_time: Instant,
+    pub project_root: PathBuf,
+    pub llm_provider: String,
+    pub llm_api_key: Option<String>,
+    pub llm_model: Option<String>,
+    pub llm_base_url: Option<String>,
+    pub llm_temperature: f64,
 }
 
 pub async fn handle_connection(stream: TcpStream, state: &DaemonState) {
@@ -82,18 +91,10 @@ async fn dispatch(
         "retry_task" => handle_retry_task(req, &state.cmd_tx, &state.tasks).await,
         "list_agents" => handle_list_agents(req, &state.running_agents).await,
         "kill_agent" => handle_kill_agent(req, &state.cmd_tx, &state.running_agents).await,
-        "daemon_status" => {
-            handle_daemon_status(
-                req,
-                &state.scheduler,
-                &state.event_bus,
-                &state.subs,
-                state.start_time,
-            )
-            .await
-        }
+        "daemon_status" => handle_daemon_status(req, state).await,
         "subscribe" => handle_subscribe(req, &state.subs, &state.event_bus, writer).await,
         "unsubscribe" => handle_unsubscribe(req, &state.subs).await,
+        "get_agent_profiles" => handle_get_agent_profiles(req, &state.project_root).await,
         _ => ResponseEnvelope::err(req.id, format!("unknown method: {}", req.method)),
     }
 }
@@ -344,16 +345,13 @@ async fn handle_kill_agent(
 
 async fn handle_daemon_status(
     req: &RequestEnvelope,
-    scheduler: &Arc<RwLock<Scheduler>>,
-    event_bus: &Arc<kxai_core::event::EventBus>,
-    subs: &Arc<SubscriberRegistry>,
-    start_time: Instant,
+    state: &DaemonState,
 ) -> ResponseEnvelope {
-    let running = scheduler.read().await.running_count();
-    let queued = scheduler.read().await.queued_count();
-    let total_events = event_bus.event_count().await;
-    let uptime = start_time.elapsed().as_secs();
-    let subscriber_count = subs.subscriber_count().await;
+    let running = state.scheduler.read().await.running_count();
+    let queued = state.scheduler.read().await.queued_count();
+    let total_events = state.event_bus.event_count().await;
+    let uptime = state.start_time.elapsed().as_secs();
+    let subscriber_count = state.subs.subscriber_count().await;
 
     let status = DaemonStatusResult {
         running_tasks: running,
@@ -361,6 +359,12 @@ async fn handle_daemon_status(
         total_events,
         uptime_secs: uptime,
         subscriber_count,
+        project_root: Some(state.project_root.to_string_lossy().to_string()),
+        llm_provider: Some(state.llm_provider.clone()),
+        llm_api_key: state.llm_api_key.clone(),
+        llm_model: state.llm_model.clone(),
+        llm_base_url: state.llm_base_url.clone(),
+        llm_temperature: Some(state.llm_temperature),
     };
     ResponseEnvelope::ok(req.id, serde_json::to_value(status).unwrap_or_default())
 }
@@ -401,4 +405,31 @@ async fn handle_unsubscribe(
     let sub_id = req.params["subscription_id"].as_u64().unwrap_or(0);
     subs.unregister(sub_id).await;
     ResponseEnvelope::ok(req.id, serde_json::json!({ "unsubscribed": sub_id }))
+}
+
+async fn handle_get_agent_profiles(
+    req: &RequestEnvelope,
+    project_root: &PathBuf,
+) -> ResponseEnvelope {
+    let profiles = load_agent_profiles(project_root);
+    let entries: std::collections::HashMap<String, AgentProfileEntry> = profiles
+        .into_iter()
+        .map(|(name, ap)| {
+            (
+                name,
+                AgentProfileEntry {
+                    name: ap.name,
+                    description: ap.description,
+                    provider: ap.provider,
+                    model: ap.model,
+                    api_key: ap.api_key,
+                    base_url: ap.base_url,
+                    temperature: ap.temperature,
+                    prompt: ap.prompt,
+                    tool_permissions: ap.tool_permissions,
+                },
+            )
+        })
+        .collect();
+    ResponseEnvelope::ok(req.id, serde_json::to_value(entries).unwrap_or_default())
 }

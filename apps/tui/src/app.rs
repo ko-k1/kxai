@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use kxai_core::chat::{ChatBackend, ChatConfig};
@@ -88,10 +89,11 @@ impl App {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
-            let project_root = kxai_client::discovery::find_project_root(Path::new(&root));
+            let project_root = kxai_client::discovery::find_project_root(Path::new(&root))
+                .or_else(|| self.daemon.get_project_root().map(PathBuf::from));
             if let Some((backend, model_name, system_prompt)) = project_root
                 .as_ref()
-                .and_then(|pr| load_agent_backend(agent_type, pr))
+                .and_then(|pr| load_agent_backend(agent_type, pr, &self.daemon))
             {
                 let tools = load_agent_tools(agent_type, &root);
                 let config = ChatConfig {
@@ -129,10 +131,11 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let project_root = kxai_client::discovery::find_project_root(Path::new(&root));
+        let project_root = kxai_client::discovery::find_project_root(Path::new(&root))
+            .or_else(|| self.daemon.get_project_root().map(PathBuf::from));
         if let Some((backend, model_name, system_prompt)) = project_root
             .as_ref()
-            .and_then(|pr| load_agent_backend(agent_type, pr))
+            .and_then(|pr| load_agent_backend(agent_type, pr, &self.daemon))
         {
             let tools = load_agent_tools(agent_type, &root);
             let config = ChatConfig {
@@ -199,44 +202,95 @@ impl App {
 
 }
 
-fn load_agent_backend(agent_type: AgentType, project_root: &Path) -> Option<(Arc<dyn ChatBackend>, String, String)> {
-    let profiles = kxai_infrastructure::agent_profiles::load_agent_profiles(project_root);
+fn load_agent_backend(
+    agent_type: AgentType,
+    project_root: &Path,
+    daemon: &DaemonHandle,
+) -> Option<(Arc<dyn ChatBackend>, String, String)> {
     let profile_name = agent_type.profile_name();
+    let daemon_profiles = daemon.get_agent_profiles();
 
-    if let Some(profile) = profiles.get(profile_name) {
+    // Helper: try to create a backend from a provider config, skip "mock"
+    let try_backend = |provider: &str, api_key: Option<&str>, model: Option<&str>,
+                       base_url: Option<&str>, temperature: f64|
+     -> Option<(Arc<dyn ChatBackend>, String, String)> {
+        if provider == "mock" {
+            return None;
+        }
         let result = kxai_infrastructure::llm::provider::create_backend(
+            provider, api_key.map(|s| s.to_string()), model, base_url, temperature,
+        );
+        match result {
+            Ok((backend, model)) => Some((
+                Arc::new(kxai_infrastructure::chat::SamplingChatBackend(backend)),
+                model,
+                agent_type.system_prompt().to_string(),
+            )),
+            Err(_) => None,
+        }
+    };
+
+    // 1. Try filesystem agent profiles (only when daemon has no cached profiles —
+    //    otherwise skip: the daemon already resolved env vars server-side)
+    let profiles = if daemon_profiles.is_empty() {
+        kxai_infrastructure::agent_profiles::load_agent_profiles(project_root)
+    } else {
+        HashMap::new()
+    };
+    if let Some(profile) = profiles.get(profile_name) {
+        if let Some(result) = try_backend(
             &profile.provider,
-            Some(profile.api_key.clone()),
+            Some(&profile.api_key),
             Some(&profile.model),
             profile.base_url.as_deref(),
             profile.temperature,
-        );
-        match result {
-            Ok((backend, model)) => {
-                return Some((Arc::new(kxai_infrastructure::chat::SamplingChatBackend(backend)), model, agent_type.system_prompt().to_string()));
-            }
-            Err(e) => {
-                tracing::warn!("failed to create backend for agent '{profile_name}': {e}");
-            }
+        ) {
+            return Some(result);
         }
     }
 
-    // Fall back to kxai.toml config
+    // 2. Try daemon cached profiles (loaded from daemon's project_root agents.toml)
+    if let Some(profile) = daemon_profiles.get(profile_name) {
+        if let Some(result) = try_backend(
+            &profile.provider,
+            Some(&profile.api_key),
+            Some(&profile.model),
+            profile.base_url.as_deref(),
+            profile.temperature,
+        ) {
+            return Some(result);
+        }
+    }
+
+    // 3. Fall back to kxai.toml config
     if let Some(cfg) = load_chat_config(project_root) {
         if let Some(provider) = cfg.llm_provider.as_deref() {
-            let result = kxai_infrastructure::llm::provider::create_backend(
+            if let Some(result) = try_backend(
                 provider,
-                cfg.llm_api_key,
+                cfg.llm_api_key.as_deref(),
                 cfg.llm_model.as_deref(),
                 cfg.llm_base_url.as_deref(),
                 cfg.llm_temperature.unwrap_or(0.7),
-            );
-            if let Ok((backend, model)) = result {
-                return Some((Arc::new(kxai_infrastructure::chat::SamplingChatBackend(backend)), model, agent_type.system_prompt().to_string()));
+            ) {
+                return Some(result);
             }
         }
     }
 
+    // 4. Fall back to daemon's own provider config (CLI arg or file_config)
+    if let Some(provider) = daemon.get_llm_provider() {
+        if let Some(result) = try_backend(
+            provider,
+            daemon.get_llm_api_key(),
+            daemon.get_llm_model(),
+            daemon.get_llm_base_url(),
+            daemon.get_llm_temperature().unwrap_or(0.7),
+        ) {
+            return Some(result);
+        }
+    }
+
+    tracing::info!("all 4 fallback attempts failed — no LLM backend available for '{profile_name}'");
     None
 }
 

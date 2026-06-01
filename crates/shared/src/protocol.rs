@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::event::{Event, EventRecord};
 use crate::id::{AgentId, TaskId};
+use crate::task::ToolPermissions;
 
 // ── Transport framing ──────────────────────────────────────
 
@@ -174,6 +175,18 @@ pub struct DaemonStatusResult {
     pub uptime_secs: u64,
     #[serde(default)]
     pub subscriber_count: usize,
+    #[serde(default)]
+    pub project_root: Option<String>,
+    #[serde(default)]
+    pub llm_provider: Option<String>,
+    #[serde(default)]
+    pub llm_api_key: Option<String>,
+    #[serde(default)]
+    pub llm_model: Option<String>,
+    #[serde(default)]
+    pub llm_base_url: Option<String>,
+    #[serde(default)]
+    pub llm_temperature: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -186,4 +199,17 @@ pub struct SubscribeParams {
 pub enum UnsubscribeParams {
     Id { subscription_id: u64 },
     Value(u64),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AgentProfileEntry {
+    pub name: String,
+    pub description: String,
+    pub provider: String,
+    pub model: String,
+    pub api_key: String,
+    pub base_url: Option<String>,
+    pub temperature: f64,
+    pub prompt: String,
+    pub tool_permissions: ToolPermissions,
 }

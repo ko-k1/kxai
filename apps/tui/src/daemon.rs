@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
@@ -6,7 +7,7 @@ use kxai_client::{ClientError, DaemonClient, EventStream};
 use kxai_client::discovery;
 use kxai_shared::event::Event;
 use kxai_shared::id::TaskId;
-use kxai_shared::protocol::{DaemonInfo, EventFrame, SubscribeFilter, TaskSummary};
+use kxai_shared::protocol::{AgentProfileEntry, DaemonInfo, EventFrame, SubscribeFilter, TaskSummary};
 use tokio::sync::Mutex;
 
 use crate::model::tasks::TaskListModel;
@@ -15,6 +16,13 @@ pub struct DaemonHandle {
     client: Option<Arc<Mutex<DaemonClient>>>,
     event_rx: tokio::sync::mpsc::UnboundedReceiver<EventFrame>,
     last_refresh: Instant,
+    project_root: Option<String>,
+    agent_profiles: HashMap<String, AgentProfileEntry>,
+    llm_provider: Option<String>,
+    llm_api_key: Option<String>,
+    llm_model: Option<String>,
+    llm_base_url: Option<String>,
+    llm_temperature: Option<f64>,
 }
 
 impl DaemonHandle {
@@ -38,11 +46,39 @@ impl DaemonHandle {
             .ok()
             .unwrap_or_default();
 
+        let status = client
+            .lock()
+            .await
+            .daemon_status()
+            .await
+            .ok();
+
+        let project_root = status.as_ref().and_then(|s| s.project_root.clone());
+        let llm_provider = status.as_ref().and_then(|s| s.llm_provider.clone());
+        let llm_api_key = status.as_ref().and_then(|s| s.llm_api_key.clone());
+        let llm_model = status.as_ref().and_then(|s| s.llm_model.clone());
+        let llm_base_url = status.as_ref().and_then(|s| s.llm_base_url.clone());
+        let llm_temperature = status.as_ref().and_then(|s| s.llm_temperature);
+
+        let agent_profiles = client
+            .lock()
+            .await
+            .get_agent_profiles()
+            .await
+            .unwrap_or_default();
+
         Ok((
             Self {
                 client: Some(client),
                 event_rx: rx,
                 last_refresh: Instant::now(),
+                project_root,
+                agent_profiles,
+                llm_provider,
+                llm_api_key,
+                llm_model,
+                llm_base_url,
+                llm_temperature,
             },
             tasks,
         ))
@@ -77,11 +113,39 @@ impl DaemonHandle {
             .ok()
             .unwrap_or_default();
 
+        let status = client
+            .lock()
+            .await
+            .daemon_status()
+            .await
+            .ok();
+
+        let project_root = status.as_ref().and_then(|s| s.project_root.clone());
+        let llm_provider = status.as_ref().and_then(|s| s.llm_provider.clone());
+        let llm_api_key = status.as_ref().and_then(|s| s.llm_api_key.clone());
+        let llm_model = status.as_ref().and_then(|s| s.llm_model.clone());
+        let llm_base_url = status.as_ref().and_then(|s| s.llm_base_url.clone());
+        let llm_temperature = status.as_ref().and_then(|s| s.llm_temperature);
+
+        let agent_profiles = client
+            .lock()
+            .await
+            .get_agent_profiles()
+            .await
+            .unwrap_or_default();
+
         Ok((
             Self {
                 client: Some(client),
                 event_rx: rx,
                 last_refresh: Instant::now(),
+                project_root,
+                agent_profiles,
+                llm_provider,
+                llm_api_key,
+                llm_model,
+                llm_base_url,
+                llm_temperature,
             },
             tasks,
         ))
@@ -93,7 +157,42 @@ impl DaemonHandle {
             client: None,
             event_rx: rx,
             last_refresh: Instant::now(),
+            project_root: None,
+            agent_profiles: HashMap::new(),
+            llm_provider: None,
+            llm_api_key: None,
+            llm_model: None,
+            llm_base_url: None,
+            llm_temperature: None,
         }
+    }
+
+    pub fn get_project_root(&self) -> Option<&str> {
+        self.project_root.as_deref()
+    }
+
+    pub fn get_agent_profiles(&self) -> &HashMap<String, AgentProfileEntry> {
+        &self.agent_profiles
+    }
+
+    pub fn get_llm_provider(&self) -> Option<&str> {
+        self.llm_provider.as_deref()
+    }
+
+    pub fn get_llm_api_key(&self) -> Option<&str> {
+        self.llm_api_key.as_deref()
+    }
+
+    pub fn get_llm_model(&self) -> Option<&str> {
+        self.llm_model.as_deref()
+    }
+
+    pub fn get_llm_base_url(&self) -> Option<&str> {
+        self.llm_base_url.as_deref()
+    }
+
+    pub fn get_llm_temperature(&self) -> Option<f64> {
+        self.llm_temperature
     }
 
     pub fn poll_events(&mut self, tasks: &mut TaskListModel, token_usage: &mut u64) {
