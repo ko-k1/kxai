@@ -9,6 +9,11 @@ reading_order: 5
 
 # Semantic Indexing
 
+> **⚠️ Aspirational design document.** The AST parser, symbol table, code graphs, and
+> impact analysis engine described here are **not yet implemented**. The `kxai-semantic`
+> crate contains stub parser structs only. See [`dev/gaps.md`](../../dev/gaps.md) for
+> accurate status.
+
 ## Design Principle
 
 The system must understand code **without invoking AI**. The semantic layer is entirely deterministic — it parses, resolves, and indexes code structure so the rest of the system can answer questions like "what breaks if this changes?" without asking an LLM.

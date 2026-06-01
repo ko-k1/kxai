@@ -9,6 +9,11 @@ reading_order: 5
 
 # Memory Model
 
+> **⚠️ Aspirational design document.** The 4-layer memory hierarchy, context assembly
+> algorithm, cache strategy, and all memory types (Structural, Episodic, Semantic, Working)
+> described here are **not yet implemented**. Only the `MemoryStore` trait interface exists
+> (no implementations). See [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
+
 ## Design Principle
 
 The number one cause of failure in AI systems is **memory pollution** — models drowning in irrelevant context or forgetting critical information. kxai solves this with a strict multi-layer memory hierarchy.

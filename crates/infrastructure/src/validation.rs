@@ -342,7 +342,7 @@ mod tests {
     use kxai_shared::event::{ChangeType, FileChange};
     use kxai_shared::id::TaskId;
     use kxai_shared::task::{
-        ContextKind, ContextRef, Scope, Task, TaskBudget, TaskKind, TaskState, ToolPermissions,
+        ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
     };
 
     use super::CommandValidationPipeline;
@@ -351,7 +351,7 @@ mod tests {
         Task {
             id: TaskId::new(),
             description: "test".into(),
-            kind: TaskKind::Implement,
+            kind: "implement".into(),
             state: TaskState::Queued,
             priority: 0,
             dependencies: vec![],

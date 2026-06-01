@@ -7,7 +7,7 @@ use kxai_core::tool::{Tool, ToolDef, ToolResult};
 use kxai_shared::event::Event;
 use kxai_shared::id::TaskId;
 use kxai_shared::task::{
-    ContextKind, ContextRef, Scope, Task, TaskBudget, TaskKind, TaskState, ToolPermissions,
+    ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
 };
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -85,20 +85,13 @@ impl Tool for RunCodingTask {
                     .collect()
             })
             .unwrap_or_default();
-        let kind_str = args["kind"].as_str().unwrap_or("implement");
-        let kind = match kind_str.to_lowercase().as_str() {
-            "fix" => TaskKind::Fix,
-            "refactor" => TaskKind::Refactor,
-            "review" => TaskKind::Review,
-            "test" => TaskKind::Test,
-            _ => TaskKind::Implement,
-        };
+    let kind = args["kind"].as_str().unwrap_or("implement").to_lowercase();
 
-        let profile_override = args["agent"].as_str().map(|s| s.to_string());
-        let agent_profile = Some(
-            profile_override
-                .unwrap_or_else(|| kind_to_agent_profile(kind_str).to_string()),
-        );
+    let profile_override = args["agent"].as_str().map(|s| s.to_string());
+    let agent_profile = Some(
+        profile_override
+            .unwrap_or_else(|| kind_to_agent_profile(&kind).to_string()),
+    );
 
         let mut rx = self.event_bus.subscribe(kxai_shared::id::AgentId::new());
 

@@ -408,6 +408,20 @@ impl Runtime {
             .event_bus
             .publish(Event::AgentSpawned(agent_id), Some(agent_id), None, None)
             .await;
+        let _ = self
+            .event_bus
+            .publish(
+                Event::AgentNodeSpawned {
+                    id: agent_id,
+                    parent_id: None,
+                    label: task.kind.clone(),
+                    task_id,
+                },
+                Some(agent_id),
+                None,
+                None,
+            )
+            .await;
 
         let event_bus = self.event_bus.clone();
         let workflow_driver = self.workflow_driver.clone();
@@ -449,6 +463,22 @@ impl Runtime {
                             },
                             Some(output.agent_id),
                             Some(output.reasoning.clone()),
+                            None,
+                        )
+                        .await;
+                    let summary = if output.reasoning.len() > 200 {
+                        format!("{}...", &output.reasoning[..200])
+                    } else {
+                        output.reasoning.clone()
+                    };
+                    let _ = event_bus
+                        .publish(
+                            Event::AgentNodeOutput {
+                                id: output.agent_id,
+                                summary,
+                            },
+                            Some(output.agent_id),
+                            None,
                             None,
                         )
                         .await;

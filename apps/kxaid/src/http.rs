@@ -49,7 +49,7 @@ async fn list_tasks(State(state): State<Arc<DaemonState>>) -> Json<Vec<TaskSumma
         .map(|t| TaskSummary {
             id: t.id.to_string(),
             description: t.description.clone(),
-            kind: format!("{:?}", t.kind),
+            kind: t.kind.clone(),
             state: format!("{:?}", t.state),
             created_at: t.created_at.to_rfc3339(),
         })
@@ -83,13 +83,7 @@ async fn submit_task(
         ));
     }
 
-    let kind = match kind_str.to_lowercase().as_str() {
-        "fix" => kxai_shared::task::TaskKind::Fix,
-        "refactor" => kxai_shared::task::TaskKind::Refactor,
-        "review" => kxai_shared::task::TaskKind::Review,
-        "test" => kxai_shared::task::TaskKind::Test,
-        _ => kxai_shared::task::TaskKind::Implement,
-    };
+    let kind = kind_str.to_lowercase();
 
     let task = kxai_shared::task::Task {
         id: kxai_shared::id::TaskId::new(),

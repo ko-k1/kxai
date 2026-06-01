@@ -9,6 +9,11 @@ reading_order: 5
 
 # MCP Architecture
 
+> **⚠️ Aspirational design document.** The distributed cluster model with Node hierarchy,
+> signed capability grants, A2A peer connections, Log Store, and log-driven context assembly
+> are **not yet implemented**. Current kxai uses a simpler single-process TCP IPC protocol.
+> See [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
+
 ## Design Principle
 
 MCP is the **protocol layer for the distributed AI cluster**, not a single-agent feature. Every process in the cluster is a **Node** that exposes itself as an MCP server and connects to other nodes as an MCP client.

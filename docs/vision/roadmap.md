@@ -1,8 +1,8 @@
 ---
 title: Roadmap
-tags: [roadmap, planning, phases, milestones]
-related: [../vision/vision.md, ../architecture/architecture.md, ../quality/testing-strategy.md]
-glossary: [Roadmap, Phase, Implementation Plan, Anti-pattern]
+tags: [roadmap, planning, phases, milestones, orchestration]
+related: [../vision/vision.md, ../architecture/architecture.md, ../operations/node-graph.md]
+glossary: [Roadmap, Phase, Chat-First, Node Graph, Orchestration]
 priority: required
 reading_order: 1
 ---
@@ -11,278 +11,132 @@ reading_order: 1
 
 ## Overview
 
-The project follows a **docs-first, runtime-first, AI-last** approach. Each phase builds on the previous one, and each phase produces a working (testable) system.
+The project follows a **docs-first, runtime-first, AI-last** approach. Each phase builds on the previous one.
 
 ```
-Phase 1: Runtime Skeleton    ████████░░░░   (docs + core infrastructure)
-Phase 2: Single Agent        ████████░░░░   (end-to-end with mock LLM)
-Phase 3: Semantic Indexing   ████████░░░░   (code understanding)
-Phase 4: Multi-Agent         ████████░░░░   (coordination)
-Phase 5: Distributed         ████████░░░░   (scaling)
+Phase 0: Foundation      ████████████░░   (task system, event bus, agent lifecycle, LLM backends)
+Phase 1: Chat-First      ██░░░░░░░░░░░░   (chat as default UX, open task types, AI decomposition)
+Phase 2: Node Graph      ██░░░░░░░░░░░░   (TUI graph view, agent events, live visualization)
+Phase 3: General Tools   ░░░░░░░░░░░░░░   (web search, data analysis, research, creative tools)
+Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive spawning, negotiation, persistent memory)
 ```
 
-## Phase 1: Runtime Skeleton
+## Phase 0: Foundation (Complete)
 
-**Goal:** Working single-process runtime with task system, event bus, and agent lifecycle. LLM responses are mocked.
+**Goal:** Working single-process runtime with task system, event bus, agent lifecycle, and LLM integration.
 
-### Components
+### What Exists
 
-#### 1.1 Core Types
-- [x] `Task` struct with state machine
-- [x] `Event` enum with core event types
-- [x] `AgentId`, `TaskId`, `SnapshotId` identifiers
-- [x] `Message` enum for agent communication
+- Core types: `Task`, `Event`, `AgentId`, `TaskId`, `SnapshotId`, `Message`
+- Event bus with in-process publish/subscribe (Tokio broadcast channels)
+- Event sourcing with append-only log
+- Agent lifecycle (spawn, execute, complete, fail) via `MockWorkerAgent`
+- Scheduler with priority queue, concurrency limiting, DAG dependency tracking
+- Repository abstraction (read/write/snapshot/commit/rollback)
+- ContentStore + TreeStore + SnapshotStore (content-addressed blob storage)
+- LLM backends: Anthropic, Gemini, OpenAI-compatible, Mock (12 provider presets)
+- Conversational agent with tool-use (search, grep, read, write, run commands)
+- CLI (`kxai`), TUI (`kxai-tui`), daemon (`kxaid`), GUI stub (`kxai-gui`)
+- HTTP REST API + SSE event stream + SPA dashboard
+- TCP IPC protocol (length-prefixed JSON frames)
+- Capability security model (CapabilityEnforcer wrapping Repository)
 
-#### 1.2 Task System
-- [x] Task creation and state transitions
-- [ ] Dependency graph with DAG validation (struct field exists, no validation)
-- [x] Priority queue
-- [x] Task budget fields (tokens, time, retries — enforced at config level)
+## Phase 1: Chat-First UX (Current)
 
-#### 1.3 Event Bus
-- [x] In-process publish/subscribe (Tokio broadcast channels)
-- [x] Event sourcing with append-only log
-- [x] Subscription manager (SubscriberRegistry)
-- [x] Causality tracking (parent event IDs in EventRecord)
+**Goal:** Make natural chat the primary interface. Task types are open-ended. AI decomposes intent.
 
-#### 1.4 Agent Runtime
-- [x] Agent trait and base implementation
-- [x] Agent lifecycle management (spawn, fail, complete via MockWorkerAgent)
-- [x] Mailbox system (command channel via mpsc)
-- [x] Capability enforcement (CapabilityEnforcer wrapping Repository)
+### 1.1 Open Task Types
+- [x] `TaskKind` enum replaced with `String` — any kind of task, defined at runtime
+- [ ] Remove code-specific assumptions from agent prompts and tools
+- [ ] Add general-purpose tools: `web_search`, `web_fetch`, `data_analyze`
 
-#### 1.5 Scheduler
-- [ ] Topological task ordering (no DAG validation)
-- [x] Worker allocation (concurrent slot management)
-- [x] Concurrency limiting (worker count parameter)
-- [ ] Basic load balancing (round-robin not implemented)
+### 1.2 Chat as Default Entry Point
+- [x] `kxai` without arguments opens chat session
+- [ ] Task creation remains available via CLI for power users
 
-#### 1.6 Repository Abstraction
-- [x] `Repository` trait with read/write/snapshot/commit/rollback
-- [x] In-memory mock repository (for testing)
-- [x] Temp-directory snapshot isolation (FilesystemRepository with ContentStore + SnapshotStore)
+### 1.3 AI-Driven Task Decomposition
+- [ ] Wire `run_coding_task` → `run_agent_task` (generic sub-agent spawning)
+- [ ] AI chat agent creates sub-tasks internally from user intent
+- [ ] Sub-agent results stream back to conversation
 
-#### 1.7 LLM Adapter
-- [x] `SamplingBackend` trait
-- [x] Mock backend (returns predefined responses, ~8ms)
-- [x] Configuration-based model selection (provider presets with per-provider defaults)
+### 1.4 Generalize Agent Behavior
+- [ ] Remove code-specific system prompts (Cargo.toml, binary crate, etc.)
+- [ ] Make tool selection data-driven rather than hardcoded
+- [ ] Support non-code outputs (reports, analysis, research notes)
 
-### Validation
+## Phase 2: Node Graph Visualization
 
-- [x] Worker spawn → snapshot → mock AI think → validate → merge flow works end-to-end
-- [ ] Task dependency DAG resolves correctly (dependencies field exists, not validated by scheduler)
-- [x] Events are logged and replayable
+**Goal:** Live orchestration visualization showing every agent as an inspectable node.
 
-### Deliverable
+### 2.1 Agent Node Data Model
+- [ ] Add `AgentNode` types (id, label, state, parent/children, thinking steps, tool calls, output)
+- [ ] Publish agent node events from daemon: `AgentSpawned`, `AgentThinking`, `AgentToolCall`, `AgentOutput`
+- [ ] SSE stream includes node graph data
 
-```
-cargo run -p kxai -- task create "implement auth login" -t src/auth.rs
-  → Task created
-  → Worker spawned (mock LLM)
-  → Snapshot created
-  → Mock AI response applied
-  → Validation (cargo check)
-  → Commit proposal
-```
+### 2.2 TUI Graph View
+- [ ] New `Mode::Graph` in `kxai-tui` — render agents as boxes in a canvas layout
+- [ ] Arrow key navigation between nodes
+- [ ] Expandable detail panels: thinking context, tool call history, output
+- [ ] Color coding: green (done), yellow (running), red (failed), gray (waiting)
+- [ ] Live update via SSE event stream
 
-## Phase 2: Single-Agent Execution
+### 2.3 Web Dashboard Graph
+- [ ] Enhance SPA with canvas/SVG node graph
+- [ ] Click nodes to expand details panel
+- [ ] Same event-driven live updates
 
-**Goal:** End-to-end execution with real AI integration for a single agent. Production-grade validation pipeline.
+## Phase 3: General-Purpose Tool Ecosystem
 
-### Components
+**Goal:** Make kxai useful for non-developers with a rich tool ecosystem.
 
-#### 2.1 Real LLM Integration
-- [x] OpenAI-compatible API adapter (OpenAiCompatibleBackend)
-- [x] Anthropic adapter (AnthropicBackend, native `tool_use`)
-- [x] Gemini adapter (GeminiBackend, native `functionCall`)
-- [x] 12 provider presets with per-provider defaults
-- [ ] Context assembly from memory hierarchy (not implemented — mock context only)
-- [x] Response parsing and action extraction (for tool calls)
-- [ ] Token budget tracking (budget field exists, not enforced)
-- [ ] Retry with backoff (retry field exists, simple retry only)
+### 3.1 Research & OSINT Tools
+- [ ] `web_search` — Search web, return results
+- [ ] `web_fetch` — Fetch URL, extract and summarize content
+- [ ] `data_analyze` — Process CSV/JSON data, produce charts
 
-#### 2.2 Validation Pipeline
-- [ ] AST validation (tree-sitter not integrated)
-- [x] Type check integration (`cargo check` via CommandValidationPipeline)
-- [x] Lint integration (`cargo clippy`)
-- [x] Security policy checks (capability enforcement layer)
-- [ ] Test execution (not wired)
+### 3.2 Creative & Writing Tools
+- [ ] `generate_document` — Produce structured markdown/text documents
+- [ ] `create_image` — Generate or describe images
+- [ ] `transform_content` — Rewrite, translate, summarize
 
-#### 2.3 Worker Isolation
-- [ ] Git worktree-based isolation (not implemented)
-- [x] Concurrent worker support (scheduler slot management)
-- [ ] Cleanup and resource reclamation (temp dir cleanup exists for snapshots)
+### 3.3 Integration Tools
+- [ ] `read_email` / `send_email` (optional, with auth)
+- [ ] `read_calendar` / `schedule_event` (optional)
+- [ ] Plugin system for custom tools (future)
 
-#### 2.4 Observability
-- [x] Structured event logging (tracing-subscriber, env-filter)
-- [ ] Token usage tracking (not implemented)
-- [ ] Execution timeline (events carry timestamps, no timeline UI)
-- [ ] Agent tree visualization (not implemented)
+## Phase 4: Advanced Orchestration
 
-#### 2.5 Memory Persistence
-- [ ] SQLite-backed memory storage (not implemented)
-- [ ] Global and domain memory layers (trait defined, no impl)
-- [ ] Basic semantic caching (not implemented)
+**Goal:** Recursive agent spawning, negotiation, persistent memory for complex multi-agent workflows.
 
-#### 2.6 Conversational Agent
-- [x] Architecture documented (`docs/agents/conversational-agent.md`)
-- [x] ADR accepted (`docs/adr/0004-conversational-agent.md`)
-- [x] Core types: `Tool` trait, `ChatConfig`, `ChatEvent`, `ConversationalAgent`
-- [x] Backend tool support: `tools` field on `Conversation`, native `tool_calls` in `Response`
-- [x] Non-destructive tools: `search_files`, `grep_code`, `read_file`
-- [x] CLI chat command (`kxai chat`)
-- [x] Destructive tools: `write_file`, `run_command`
-- [x] Provider-native tool calling (Anthropic `tool_use`, Gemini `functionCall`, OpenAI `tool_calls`)
-- [ ] `run_coding_task` tool (spawns child WorkerAgent)
-- [x] TUI chat mode (conversation pane + collapsible tool log)
-- [ ] Undo system (backup files, `/undo` command)
-- [ ] GUI chat mode (gpui — blocked on build)
+### 4.1 Recursive Agent Spawning
+- [ ] Agents can create sub-agents within their capability domain
+- [ ] Bounded recursion depth (configurable)
+- [ ] Parent responsible for sub-agent output
+- [ ] Sub-agent lifecycle tied to parent
 
-### Validation
+### 4.2 Agent Negotiation
+- [ ] Agents can present proposals and evidence
+- [ ] Voting and arbitration mechanisms
+- [ ] Resolution strategies (priority, evidence, escalation)
 
-- [ ] Real LLM generates code that passes validation (MockWorkflowDriver used in practice)
-- [ ] Token budgets are enforced (not implemented)
-- [ ] Multiple workers run concurrently without conflict (single-worker default)
-- [ ] Failure recovery works (timeout → retry → escalate)
+### 4.3 Persistent Memory
+- [ ] SQLite-backed memory storage
+- [ ] Cross-session agent memory
+- [ ] Semantic caching of agent outputs
 
-## Phase 3: Semantic Indexing
-
-**Goal:** Code understanding without AI. The system can analyze code structure, detect relationships, and determine change impact deterministically.
-
-### Components
-
-#### 3.1 Parser Integration (tree-sitter)
-- [ ] AST parsing for target languages (Rust first)
-- [ ] Incremental parsing (update on file change)
-- [ ] Multi-language support
-
-#### 3.2 Symbol Resolution
-- [ ] Symbol table per module
-- [ ] Cross-module reference resolution
-- [ ] Type resolution (where possible)
-
-#### 3.3 Code Graph
-- [ ] Dependency graph (import/module relationships)
-- [ ] Call graph (function call relationships)
-- [ ] Ownership graph (which domain owns what)
-- [ ] Trait implementation graph
-
-#### 3.4 Impact Analysis
-- [ ] "What breaks if this changes?" analysis
-- [ ] Affected module detection
-- [ ] Test file mapping (which tests cover what)
-
-#### 3.5 Semantic Locking
-- [ ] Resource ownership tracking
-- [ ] Semantic conflict detection (trait changes, interface breaks)
-- [ ] Lock acquisition and release protocol
-
-### Validation
-
-- [ ] Symbol resolution matches compiler output
-- [ ] Impact analysis correctly predicts build failures
-- [ ] Semantic locking prevents cross-domain violations
-- [ ] Context pruning reduces token usage by 50%+
-
-## Phase 4: Multi-Agent Coordination
-
-**Goal:** Multiple agents working in parallel with coordinator orchestration.
-
-### Components
-
-#### 4.1 Hierarchical Agents
-- [ ] Root coordinator with global planning
-- [ ] Domain leads with ownership
-- [ ] Worker agents with ephemeral lifecycle
-
-#### 4.2 Agent-to-Agent Communication
-- [ ] Peer-to-peer messaging within domains
-- [ ] Cross-domain communication through leads
-- [ ] Message routing and delivery guarantees
-
-#### 4.3 Semantic Consistency
-- [ ] Transaction-like task execution (begin, read, modify, validate, commit)
-- [ ] MVCC-style snapshot isolation
-- [ ] Deadlock detection and resolution
-- [ ] Automatic conflict resolution where possible
-
-#### 4.4 Planning Agent
-- [ ] Task decomposition into sub-tasks
-- [ ] Dependency DAG generation from natural language specs
-- [ ] Resource estimation (files affected, token cost, time)
-
-#### 4.5 Review Agent
-- [ ] Automated code review on commits
-- [ ] Semantic review suggestions
-- [ ] Integration with validation pipeline
-
-### Validation
-
-- [ ] Two workers can modify different files concurrently
-- [ ] Workers detect conflicts on shared resource changes
-- [ ] Coordinator correctly merges multiple proposals
-- [ ] Token cost scales sub-linearly with task count
-
-## Phase 5: Distributed System
-
-**Goal:** Multi-process, multi-machine deployment with NATS event bus and PostgreSQL storage.
-
-### Components
-
-#### 5.1 NATS Event Bus
-- [ ] Replace in-process channels with NATS JetStream
-- [ ] Distributed event sourcing
-- [ ] Consumer groups for worker pools
-- [ ] Exactly-once delivery semantics
-
-#### 5.2 PostgreSQL Storage
-- [ ] Replace SQLite with PostgreSQL
-- [ ] Connection pooling
-- [ ] Migration management
-- [ ] Query optimization for graph queries
-
-#### 5.3 Distributed Worker Pool
-- [ ] Multiple worker processes on multiple machines
-- [ ] Shared task queue
-- [ ] Worker health checking and auto-recovery
-- [ ] Load-aware scheduling
-
-#### 5.4 Distributed Tracing
-- [ ] End-to-end trace visualization
-- [ ] Performance bottleneck detection
-- [ ] Token cost attribution per task/agent
-
-#### 5.5 Cost-Aware Scheduling
-- [ ] Model routing (cheap first, escalation)
-- [ ] Token budget tracking across workers
-- [ ] Cost limits per task/session
-- [ ] Failure probability estimation
-
-### Validation
-
-- [ ] Workers on different machines coordinate correctly
-- [ ] Event sourcing works across process boundaries
-- [ ] System handles partial failure (worker crash recovery)
-- [ ] Horizontal scaling improves throughput linearly
-- [ ] Token costs are predictable and controllable
-
-## Future Directions
-
-Beyond Phase 5, potential areas:
-
-- **Self-improving scheduler** — Learn which agent configurations have highest success rate for specific task types
-- **CRDT-based collaboration** — Fully decentralized eventual consistency for maximum parallelism
-- **AI creates sub-AI** — Recursive agent spawning for complex task hierarchies
-- **Discord/slack bot integration** — Natural language system control
-- **IDE plugin** — VS Code, JetBrains integration
-- **Custom agent SDK** — Third-party agent development
+### 4.4 Multi-User Support
+- [ ] Shared workspaces
+- [ ] Agent output sharing
+- [ ] Collaborative orchestration
 
 ## Anti-Patterns to Avoid
 
-- Adding real LLM integration before the runtime is stable
+- Adding real LLM integration before the runtime is stable (already complete)
 - Building distributed features before the single-process version works
-- Letting AI drive the workflow (AI is cognition, not infrastructure)
+- Letting AI drive the runtime (AI is cognition, not infrastructure)
 - Shared mutable state between agents
-- Giving agents unrestricted file access
+- Giving agents unrestricted access
 - Making the system synchronous (blocking on AI responses)
 - Premature optimization (start simple, measure, then optimize)
+- Rigid task categories that limit what the system can do (TaskKind replaced with String)
+- Forcing users through CLI commands when chat is more natural

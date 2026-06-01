@@ -116,7 +116,8 @@ impl EventBus {
                     | Event::TaskBlocked(id, _) => *id,
                     Event::AIThinkStarted { task_id, .. }
                     | Event::AIThinkCompleted { task_id, .. }
-                    | Event::AIThinkToken { task_id, .. } => *task_id,
+                    | Event::AIThinkToken { task_id, .. }
+                    | Event::AgentNodeSpawned { task_id, .. } => *task_id,
                     _ => return false,
                 };
                 event_task == task_id
@@ -138,6 +139,10 @@ impl EventBus {
                         | Event::AgentReady(id)
                         | Event::AgentCompleted(id)
                         | Event::AgentFailed(id, _)
+                        | Event::AgentNodeSpawned { id, .. }
+                        | Event::AgentNodeThinking { id, .. }
+                        | Event::AgentNodeToolCall { id, .. }
+                        | Event::AgentNodeOutput { id, .. }
                     if *id == agent_id
                 )
             })
@@ -164,9 +169,13 @@ impl EventBus {
                 _ => false,
             },
             EventPattern::AgentRelated(id) => match event {
-                Event::AgentSpawned(a) | Event::AgentReady(a) | Event::AgentCompleted(a) => {
-                    *a == *id
-                }
+                Event::AgentSpawned(a)
+                | Event::AgentReady(a)
+                | Event::AgentCompleted(a)
+                | Event::AgentNodeSpawned { id: a, .. }
+                | Event::AgentNodeThinking { id: a, .. }
+                | Event::AgentNodeToolCall { id: a, .. }
+                | Event::AgentNodeOutput { id: a, .. } => *a == *id,
                 Event::AgentFailed(a, _) => *a == *id,
                 _ => false,
             },

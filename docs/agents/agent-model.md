@@ -9,6 +9,11 @@ reading_order: 3
 
 # Agent Model
 
+> **⚠️ Aspirational design document.** The full agent hierarchy (Coordinator, Domain Lead),
+> lifecycle FSM with 8 states, and suspension mechanism described here are **not yet implemented**.
+> Current reality: a single `MockWorkerAgent` executes tasks with mock LLM (~8ms).
+> See [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
+
 ## Core Definition
 
 An agent is a **stateful, event-driven actor** with scoped capabilities and an isolated execution context. The LLM is one component of an agent, not the agent itself.

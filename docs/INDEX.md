@@ -5,6 +5,11 @@ description: AI-friendly manifest of all documentation. Machine-parseable metada
 
 # Documentation Index
 
+> **⚠️ Many documents describe aspirational features not yet implemented.**
+> See [`dev/gaps.md`](../dev/gaps.md) for an accurate status of every component.
+> Cross-reference with the "Notable Absences" section in `architecture/architecture.md`
+> and `glossary.md` entries marked "(Design / not yet implemented)".
+
 This index provides structured metadata for every document in the kxai system. Each entry includes the document's purpose, key concepts defined, cross-references to related documents, and practical usage guidance.
 
 ## Directory Structure
@@ -419,6 +424,23 @@ concepts:
   - Integration points (scheduler, repository, consistency, memory)
 depends_on: [architecture/architecture.md]
 referenced_by: [operations/knowledge-compression.md, agents/memory-model.md, core/consistency-model.md]
+contains_decisions: false
+```
+
+### operations/node-graph.md
+```yaml
+title: Node Graph
+task_type: concept
+priority: required
+reading_order: 4
+concepts:
+  - Live agent orchestration visualization
+  - AgentNode data model
+  - Node graph event types
+  - TUI graph view
+  - Web dashboard graph
+depends_on: [vision/vision.md, agents/agent-model.md]
+referenced_by: [vision/vision.md, vision/roadmap.md]
 contains_decisions: false
 ```
 

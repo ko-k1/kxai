@@ -1,10 +1,10 @@
-# kxai — AI Distributed Engineering Cluster
+# kxai — AI Orchestration Cluster
 
 **AI is cognition, not infrastructure.**
 
-kxai is a distributed runtime for AI-assisted software development. It treats AI as a reasoning engine — not the system itself — by building a deterministic, event-driven orchestration layer around LLM-powered agents.
+kxai is an AI orchestration platform — a distributed runtime where you **talk to AI naturally** through chat, and AI decomposes your intent into orchestrated agent tasks behind the scenes. All agent activity is visualized as a live node graph you can inspect, pause, and steer.
 
-The system is designed around a core principle: **deterministic parts belong to the system, non-deterministic parts go to AI.** Automation, scheduling, validation, dependency resolution, and state management are handled by the runtime. AI is invoked only for semantic reasoning, planning, architecture decisions, and ambiguity resolution — like an exception handler for cognition.
+The system is built on a core principle: **deterministic parts belong to the system, non-deterministic parts go to AI.** Automation, scheduling, state management, and event routing are handled by the runtime. AI drives semantic reasoning, planning, research, code generation, analysis, and creative work — any knowledge task, not just software development.
 
 ## Architecture Overview
 
@@ -26,9 +26,11 @@ The system is designed around a core principle: **deterministic parts belong to 
 
 ## Design Pillars
 
+- **Chat-first, task-internal** — You talk to AI naturally. Tasks are internal: AI decomposes intent into agent work.
 - **System-first, AI-assisted** — The runtime is a deterministic state machine. AI runs on top.
 - **Event-driven actor model** — Agents are stateful actors communicating via message passing over an event bus.
-- **Semantic consistency** — The system reasons about meaning-level conflicts (trait changes, schema updates), not just file-line conflicts.
+- **Live orchestration visualization** — Every agent is a node in a live graph. Click to see thinking, tool calls, and output.
+- **Any knowledge work** — Not just code. Research, OSINT, writing, analysis, design — any task AI can help with.
 - **Capability security** — Every agent has scoped permissions. No agent can touch what it doesn't own.
 - **Failure-premise design** — Timeouts, retries, rollbacks, and validation gates are built in from day one.
 
@@ -74,6 +76,7 @@ All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, n
 | [Configuration](docs/architecture/configuration.md) | Config file, env vars, CLI flags, validation |
 | [Error Handling](docs/quality/error-handling.md) | Error type hierarchy, propagation, recovery strategies |
 | [Glossary](docs/glossary.md) | Complete terminology reference |
+| [Node Graph](docs/operations/node-graph.md) | Live agent orchestration visualization |
 | [Model Router](docs/operations/model-router.md) | Cost-aware model selection and escalation |
 | [Scheduler](docs/core/scheduler.md) | Task graph processing, resource allocation |
 | [Security Model](docs/core/security-model.md) | Capability security, isolation, prompt injection prevention |
@@ -104,11 +107,25 @@ cargo build --workspace --exclude kxai-gui
 # Run the daemon with HTTP dashboard
 cargo run -p kxaid -- --http-port 8080
 
-# Submit a task via CLI (self-contained mode)
+# Start a chat session (default entry point)
+cargo run -p kxai
+
+# Or explicitly:
+cargo run -p kxai -- chat
+
+# Submit a task via CLI (power users / scripting)
 cargo run -p kxai -- task create -d "test task" -t src/main.rs
 
-# Open terminal dashboard
+# Open terminal dashboard with node graph
 cargo run -p kxai-tui
 ```
 
 All state is kept at the project root: `.kxai/kxai.toml` (config), `.kxai/daemon.json` (port file), `.kxai/store/` (content-addressed blob data).
+
+## Quick Start: Your First Chat
+
+```bash
+cargo run -p kxai
+# → opens interactive chat. Try "research the Rust async ecosystem"
+# → AI decomposes your intent into tasks, spawns agents, shows progress
+```

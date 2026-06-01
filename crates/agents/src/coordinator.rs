@@ -52,7 +52,7 @@ impl CoordinatorAgent {
                     self.task.description,
                     path.display()
                 ),
-                kind: self.task.kind,
+                kind: self.task.kind.clone(),
                 state: kxai_shared::task::TaskState::Pending,
                 priority: self.task.priority,
                 dependencies: vec![],

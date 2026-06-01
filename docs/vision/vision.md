@@ -1,8 +1,8 @@
 ---
 title: Vision
-tags: [philosophy, core, design-principle]
-related: [../architecture/architecture.md, ../core/workflow.md, ../vision/roadmap.md]
-glossary: [AI as cognition, system-first, deterministic core, exception-handler pattern]
+tags: [philosophy, core, design-principle, orchestration]
+related: [../architecture/architecture.md, ../core/workflow.md, ../vision/roadmap.md, ../operations/node-graph.md]
+glossary: [AI as cognition, chat-first, system-first, deterministic core, node graph, orchestration]
 priority: required
 reading_order: 1
 ---
@@ -13,64 +13,85 @@ reading_order: 1
 
 **AI is cognition, not infrastructure.**
 
-kxai is built on a single design principle: **AI should never be the system itself — it should be the reasoning engine that the system invokes when deterministic logic is insufficient.**
+kxai is built on a single design principle: **AI should never be the system itself — it should be the reasoning engine that the system invokes for semantic work.**
 
-Most AI coding tools operate as "LLM wrapper + git apply." This treats AI as the entire application, leading to high cost, high latency, non-deterministic behavior, context bloat, and state management failures at scale.
+Most AI "tools" are thin wrappers that treat the LLM as the entire application. kxai takes the opposite approach: a deterministic runtime orchestrates agents, while AI provides the semantic reasoning layer on top.
 
-kxai takes the opposite approach.
+## Scope: Any Knowledge Work
+
+kxai is **not** limited to software development. The same orchestration layer that spawns a code-writing agent can spawn an OSINT researcher, a literature analyst, a creative writer, or a data scientist. Task types are open-ended — the AI determines what kind of work is needed from context.
+
+| User Type | Example Work |
+|-----------|-------------|
+| Developer | Code generation, refactoring, debugging, review |
+| Researcher | OSINT, literature search, data analysis |
+| Creator | Document generation, content creation |
+| Analyst | Data processing, report generation |
+| General | Research, planning, problem-solving |
+
+## Interaction Model: Chat-First
+
+The primary interface is natural conversation. You talk to AI the way you'd talk to a capable teammate:
+
+1. **Chat** — Express your intent naturally ("research the auth landscape and write a comparison")
+2. **AI decomposes** — The AI breaks your request into subtasks behind the scenes
+3. **Orchestration** — Agents spawn for each subtask, visible in the node graph
+4. **Live visualization** — Watch agents think, use tools, and produce results as a node graph
+5. **Inspect** — Click any node to see agent thinking context, tool calls, output
+
+The old `task create` CLI still exists for power users and scripting — but chat is the default.
 
 ## System Responsibility (Deterministic)
 
 The runtime handles everything that can be automated:
 
-- Orchestration and workflow execution
-- Task scheduling and dependency resolution
+- Agent orchestration and lifecycle management
 - Event routing and message passing
-- Source control abstraction (snapshot, commit, rollback)
-- Validation pipeline (AST check, typecheck, lint, security policy)
-- Caching and indexing
+- Node graph state tracking
+- Session persistence and memory
+- Tool execution and sandboxing
 - Retry and failure recovery
-- Lock and consistency management
 - Token and resource budgeting
 
 ## AI Responsibility (Non-Deterministic)
 
-AI is invoked only for semantic reasoning:
+AI handles everything that requires semantic understanding:
 
-- Architecture design and tradeoff analysis
-- Code generation and refactoring reasoning
-- Semantic review and ambiguity resolution
-- Planning and intent understanding
-- Naming and abstraction decisions
-- Root cause analysis on failure
+- Intent interpretation and task decomposition
+- Research, analysis, and synthesis
+- Code, text, and content generation
+- Planning and architecture decisions
+- Creative problem-solving
+- Root cause analysis
 
-## The Exception-Handler Pattern
-
-AI invocation should follow the same pattern as exception handling in programming languages:
+## The Orchestration Pattern
 
 ```
-normal flow → system pipeline (deterministic)
-on ambiguity/failure → invoke AI (semantic reasoning)
+user chat → AI interprets intent
+    → AI creates sub-tasks (internal)
+    → System spawns agents for each sub-task
+    → Agents execute with tool-use
+    → Node graph updates live
+    → Results stream back to chat
 ```
-
-This means the system runs autonomously the vast majority of the time. AI is called only when the deterministic pipeline hits an edge case, a semantic conflict, an unresolved dependency, or a decision that requires understanding intent.
 
 ## Design Philosophy
 
-- **System-first, AI-assisted** — The runtime is a deterministic state machine. AI operates on top of it.
-- **Deterministic core** — The core workflow engine, scheduler, and validation pipeline must be fully deterministic and testable.
-- **AI as pluggable engine** — The LLM backend is a replaceable component behind a `SamplingBackend` trait (MCP sampling protocol). Mock first, integrate later.
-- **Cost awareness** — Every AI invocation has a cost (tokens, latency, compute). The system should use cheap models first and escalate to expensive models only when needed.
-- **Observability by default** — All AI actions are recorded in an append-only reasoning log. Every decision is traceable, replayable, and auditable.
+- **Chat-first** — Natural conversation is the primary UX. Tasks are generated internally by AI.
+- **System-first, AI-assisted** — The runtime is a deterministic state machine. AI operates on top.
+- **Open task types** — No fixed categories. AI determines the kind of work from context.
+- **Live orchestration** — Every agent is a node in a live graph. Click to inspect thinking and output.
+- **Any knowledge work** — Not just code. Research, writing, analysis, design — any task.
+- **AI as pluggable engine** — The LLM backend is a replaceable component behind a `SamplingBackend` trait.
+- **Observability by default** — All AI actions are recorded in an append-only reasoning log. Every decision is traceable.
 
 ## Non-Goals
 
-- Fully autonomous AGI-level development
-- Replacing human architects and decision-makers
-- Fully shared mutable memory between agents
+- Fully autonomous AGI
+- Replacing human judgment
+- Shared mutable memory between agents
 - Unrestricted agent permissions
-- Real-time synchronous AI invocation (AI should never block the pipeline)
-- Replacing existing developer tools (kxai orchestrates them)
+- Blocking the runtime on AI responses
 
 ---
 
@@ -79,8 +100,6 @@ This means the system runs autonomously the vast majority of the time. AI is cal
 | Document | Relationship |
 |----------|-------------|
 | [Architecture](../architecture/architecture.md) | Implements this vision as a concrete system structure |
-| [Workflow](../core/workflow.md) | Realizes the "AI as exception handler" pattern |
+| [Node Graph](../operations/node-graph.md) | Live agent orchestration visualization |
 | [Roadmap](../vision/roadmap.md) | Phased plan to build toward this vision |
 | [Glossary](glossary.md) | Terminology used throughout this document |
-| [ADR-0001](adr/0001-event-driven-runtime.md) | Architecture decision: event-driven over RPC |
-| [ADR-0002](adr/0002-actor-model.md) | Architecture decision: actor model for agents |

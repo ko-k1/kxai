@@ -6,7 +6,7 @@ use kxai_client::client::DaemonClient;
 use kxai_core::runtime::RuntimeCommand;
 use kxai_shared::event::Event;
 use kxai_shared::protocol::SubscribeFilter;
-use kxai_shared::task::{ContextRef, Task, TaskBudget, TaskKind, TaskState};
+use kxai_shared::task::{ContextRef, Task, TaskBudget, TaskState};
 use tracing::{error, info};
 
 use crate::commands::init::{CliConfig, initialize_runtime};
@@ -106,13 +106,7 @@ async fn handle_task_create(args: TaskCreateArgs) -> anyhow::Result<()> {
         anyhow::bail!("at least one --targets path is required");
     }
 
-    let kind = match args.kind.to_lowercase().as_str() {
-        "fix" => TaskKind::Fix,
-        "refactor" => TaskKind::Refactor,
-        "review" => TaskKind::Review,
-        "test" => TaskKind::Test,
-        _ => TaskKind::Implement,
-    };
+    let kind = args.kind.to_lowercase();
 
     if args.connect {
         handle_task_create_daemon(args, kind).await
@@ -121,7 +115,7 @@ async fn handle_task_create(args: TaskCreateArgs) -> anyhow::Result<()> {
     }
 }
 
-async fn handle_task_create_daemon(args: TaskCreateArgs, kind: TaskKind) -> anyhow::Result<()> {
+async fn handle_task_create_daemon(args: TaskCreateArgs, kind: String) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
 
     let mut client = DaemonClient::connect(&cwd)
@@ -280,7 +274,7 @@ async fn handle_task_create_daemon(args: TaskCreateArgs, kind: TaskKind) -> anyh
         &[
             vec!["Task ID".into(), task_id],
             vec!["Description".into(), args.description],
-            vec!["Kind".into(), format!("{kind:?}")],
+            vec!["Kind".into(), kind.clone()],
             vec!["Status".into(), final_status],
         ],
     );
@@ -290,7 +284,7 @@ async fn handle_task_create_daemon(args: TaskCreateArgs, kind: TaskKind) -> anyh
 
 async fn handle_task_create_self_contained(
     args: TaskCreateArgs,
-    kind: TaskKind,
+    kind: String,
 ) -> anyhow::Result<()> {
     let config = CliConfig {
         llm_provider: args.llm_provider,
@@ -309,7 +303,7 @@ async fn handle_task_create_self_contained(
     let task = Task {
         id: kxai_shared::id::TaskId::new(),
         description: args.description.clone(),
-        kind,
+        kind: kind.clone(),
         state: TaskState::Pending,
         priority: 100,
         dependencies: vec![],
@@ -458,7 +452,7 @@ async fn handle_task_create_self_contained(
         &[
             vec!["Task ID".into(), task_id.to_string()],
             vec!["Description".into(), args.description],
-            vec!["Kind".into(), format!("{kind:?}")],
+            vec!["Kind".into(), kind],
             vec!["Status".into(), final_status],
         ],
     );

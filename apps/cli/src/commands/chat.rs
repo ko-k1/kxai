@@ -12,7 +12,7 @@ use super::init::{self, CliConfig};
 #[derive(Parser)]
 pub struct ChatCommand {
     /// LLM provider (openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, etc.)
-    #[arg(long)]
+    #[arg(long, default_value = "mock")]
     pub provider: String,
 
     /// Model name (default varies by provider)

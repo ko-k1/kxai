@@ -9,6 +9,12 @@ reading_order: 6
 
 # Observability
 
+> **⚠️ Aspirational design document.** The agent tree visualization, reasoning log viewer,
+> per-agent metrics aggregation, and distributed tracing described here are **not yet
+> implemented**. Current observability is limited to `tracing` INFO/ERROR spans, an SPA
+> dashboard with task list, and token_usage/latency_ms on `AIThinkCompleted` events.
+> See [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
+
 ## Design Principle
 
 AI systems are harder to debug than traditional software. They are non-deterministic, reasoning is a black box, reproducibility is low, and failure modes are varied. **Observability is not optional — it is a first-class architectural requirement.**

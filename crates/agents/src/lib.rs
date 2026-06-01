@@ -371,6 +371,18 @@ impl AgentBehavior for MockWorkerAgent {
                 .await
                 .map_err(|e| AgentError::SpawnFailed(format!("backend think error: {e}")))?;
 
+            let _ = bus
+                .publish(
+                    Event::AgentNodeThinking {
+                        id: self.agent_id,
+                        step: response.content.clone(),
+                    },
+                    Some(self.agent_id),
+                    None,
+                    None,
+                )
+                .await;
+
             accumulated_token += response.token_usage;
             let has_tool_calls = !response.tool_calls.is_empty();
 
@@ -387,8 +399,26 @@ impl AgentBehavior for MockWorkerAgent {
 
             // Execute each tool call in sequence
             for tool_call in &response.tool_calls {
+                let tool_call_name = tool_call.name.clone();
                 let tool_id = tool_call.id.clone();
                 let tool_result = execute_tool(tool_call, self.repo.as_ref(), &writable_paths).await;
+                let result_text = match &tool_result {
+                    Ok(t) => t.clone(),
+                    Err(e) => format!("error: {e}"),
+                };
+                let _ = bus
+                    .publish(
+                        Event::AgentNodeToolCall {
+                            id: self.agent_id,
+                            tool: tool_call_name,
+                            args: serde_json::to_string(&tool_call.args).unwrap_or_default(),
+                            result: result_text.clone(),
+                        },
+                        Some(self.agent_id),
+                        None,
+                        None,
+                    )
+                    .await;
                 match &tool_result {
                     Ok(_text) => {
                         info!(agent = %self.agent_id, tool = tool_call.name, "tool succeeded");
@@ -407,10 +437,6 @@ impl AgentBehavior for MockWorkerAgent {
                         warn!(agent = %self.agent_id, tool = tool_call.name, error = %e, "tool failed");
                     }
                 }
-                let result_text = match tool_result {
-                    Ok(ref t) => t.clone(),
-                    Err(ref e) => format!("error: {e}"),
-                };
                 let result_msg = Message::tool(tool_id, result_text);
                 conversation.messages.push(result_msg);
             }

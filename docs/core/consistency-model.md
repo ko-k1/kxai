@@ -9,6 +9,12 @@ reading_order: 5
 
 # Consistency Model
 
+> **⚠️ Aspirational design document.** Semantic locking, MVCC-style snapshots, 5-level
+> conflict detection, and configurable consistency levels (Strong/Eventual/Causal) described
+> here are **not yet implemented**. Current system uses basic file-level snapshot isolation
+> without rebase or semantic conflict detection.
+> See [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
+
 ## Core Principle
 
 The system prioritizes **semantic consistency over file consistency**.

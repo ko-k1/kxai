@@ -113,7 +113,8 @@ fn extract_task_id_from_event(event: &Event) -> Option<TaskId> {
         | Event::TaskBlocked(id, _) => Some(*id),
         Event::AIThinkStarted { task_id, .. }
         | Event::AIThinkCompleted { task_id, .. }
-        | Event::AIThinkToken { task_id, .. } => Some(*task_id),
+        | Event::AIThinkToken { task_id, .. }
+        | Event::AgentNodeSpawned { task_id, .. } => Some(*task_id),
         _ => None,
     }
 }
@@ -123,7 +124,11 @@ fn extract_agent_id_from_event(event: &Event) -> Option<AgentId> {
         Event::AgentSpawned(id)
         | Event::AgentReady(id)
         | Event::AgentCompleted(id)
-        | Event::AgentFailed(id, _) => Some(*id),
+        | Event::AgentFailed(id, _)
+        | Event::AgentNodeSpawned { id, .. }
+        | Event::AgentNodeThinking { id, .. }
+        | Event::AgentNodeToolCall { id, .. }
+        | Event::AgentNodeOutput { id, .. } => Some(*id),
         _ => None,
     }
 }

@@ -19,20 +19,6 @@ impl Default for ToolPermissions {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum TaskKind {
-    Implement,
-    Refactor,
-    Fix,
-    Review,
-    Test,
-    Benchmark,
-    Plan,
-    Investigate,
-    Optimize,
-    Document,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TaskState {
     Pending,
     Queued,
@@ -118,7 +104,7 @@ pub enum Scope {
 pub struct Task {
     pub id: TaskId,
     pub description: String,
-    pub kind: TaskKind,
+    pub kind: String,
     pub state: TaskState,
     pub priority: u8,
     pub dependencies: Vec<TaskId>,

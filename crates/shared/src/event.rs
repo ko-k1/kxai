@@ -17,6 +17,27 @@ pub enum Event {
     AgentCompleted(AgentId),
     AgentFailed(AgentId, crate::error::AgentError),
 
+    AgentNodeSpawned {
+        id: AgentId,
+        parent_id: Option<AgentId>,
+        label: String,
+        task_id: TaskId,
+    },
+    AgentNodeThinking {
+        id: AgentId,
+        step: String,
+    },
+    AgentNodeToolCall {
+        id: AgentId,
+        tool: String,
+        args: String,
+        result: String,
+    },
+    AgentNodeOutput {
+        id: AgentId,
+        summary: String,
+    },
+
     AIThinkStarted {
         agent_id: AgentId,
         task_id: TaskId,
@@ -78,6 +99,19 @@ impl Event {
             Event::AgentReady(id) => format!("🤖 Agent ready: {id}"),
             Event::AgentCompleted(id) => format!("🤖 Agent completed: {id}"),
             Event::AgentFailed(id, err) => format!("🤖 Agent failed: {id} — {err}"),
+            Event::AgentNodeSpawned { id, parent_id, label, task_id } => {
+                let parent = parent_id.map_or("root".to_string(), |p| p.to_string());
+                format!("🔷 Graph node spawned: {id} (\"{label}\") parent={parent} task={task_id}")
+            }
+            Event::AgentNodeThinking { id, step } => {
+                format!("💭 Agent {id} thinking: {step}")
+            }
+            Event::AgentNodeToolCall { id, tool, args: _, result: _ } => {
+                format!("🔧 Agent {id} tool: {tool}")
+            }
+            Event::AgentNodeOutput { id, summary } => {
+                format!("📄 Agent {id} output: {summary}")
+            }
             Event::AIThinkStarted { agent_id, task_id, model } => {
                 format!("🧠 Agent {agent_id} thinking on {task_id} (model: {model})")
             }

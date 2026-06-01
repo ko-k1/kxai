@@ -4,10 +4,10 @@ mod commands;
 mod output;
 
 #[derive(Parser)]
-#[command(name = "kxai", version, about = "Kxai AI agent orchestration CLI")]
+#[command(name = "kxai", version, about = "Kxai AI orchestration CLI — chat is the default")]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(clap::Subcommand)]
@@ -18,7 +18,7 @@ enum Command {
     /// Manage agents (list, inspect, kill)
     Agent(commands::agent::AgentCommand),
 
-    /// Interactive chat with conversational agent
+    /// Interactive chat with conversational agent (default)
     Chat(commands::chat::ChatCommand),
 
     /// Run runtime in daemon mode
@@ -58,14 +58,19 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Command::Task(cmd) => commands::task::handle_task(cmd).await,
-        Command::Agent(cmd) => commands::agent::handle_agent(cmd).await,
-        Command::Chat(cmd) => commands::chat::handle_chat(cmd).await,
-        Command::Start(cmd) => commands::start::handle_start(cmd).await,
-        Command::Status => commands::status::handle_status().await,
-        Command::Trace(cmd) => commands::trace::handle_trace(cmd).await,
-        Command::Log(cmd) => commands::trace::handle_log(cmd).await,
-        Command::Metrics => commands::trace::handle_metrics().await,
-        Command::Config(cmd) => commands::config::handle_config(cmd).await,
+        Some(Command::Task(cmd)) => commands::task::handle_task(cmd).await,
+        Some(Command::Agent(cmd)) => commands::agent::handle_agent(cmd).await,
+        Some(Command::Chat(cmd)) => commands::chat::handle_chat(cmd).await,
+        Some(Command::Start(cmd)) => commands::start::handle_start(cmd).await,
+        Some(Command::Status) => commands::status::handle_status().await,
+        Some(Command::Trace(cmd)) => commands::trace::handle_trace(cmd).await,
+        Some(Command::Log(cmd)) => commands::trace::handle_log(cmd).await,
+        Some(Command::Metrics) => commands::trace::handle_metrics().await,
+        Some(Command::Config(cmd)) => commands::config::handle_config(cmd).await,
+        // Default: open chat
+        None => {
+            let cmd = commands::chat::ChatCommand::parse_from(&["kxai", "--provider", "mock"]);
+            commands::chat::handle_chat(cmd).await
+        }
     }
 }

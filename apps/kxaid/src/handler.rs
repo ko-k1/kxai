@@ -12,8 +12,7 @@ use kxai_shared::protocol::{
     AgentProfileEntry, DaemonStatusResult, EventFrame, RequestEnvelope, ResponseEnvelope,
     SubscribeFilter, TaskSummary,
 };
-use kxai_shared::task::Task;
-use kxai_shared::task::TaskState;
+use kxai_shared::task::{Task, TaskState};
 use tokio::io::BufReader;
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, RwLock, mpsc};
@@ -121,13 +120,7 @@ async fn handle_submit_task(
         return ResponseEnvelope::err(req.id, "at least one target required");
     }
 
-    let kind = match kind_str.to_lowercase().as_str() {
-        "fix" => kxai_shared::task::TaskKind::Fix,
-        "refactor" => kxai_shared::task::TaskKind::Refactor,
-        "review" => kxai_shared::task::TaskKind::Review,
-        "test" => kxai_shared::task::TaskKind::Test,
-        _ => kxai_shared::task::TaskKind::Implement,
-    };
+    let kind = kind_str.to_lowercase();
 
     let agent_profile = req.params["llm_provider"]
         .as_str()
@@ -180,7 +173,7 @@ async fn handle_list_tasks(
         .map(|t| TaskSummary {
             id: t.id.to_string(),
             description: t.description.clone(),
-            kind: format!("{:?}", t.kind),
+            kind: t.kind.clone(),
             state: format!("{:?}", t.state),
             created_at: t.created_at.to_rfc3339(),
         })
