@@ -1,7 +1,7 @@
 use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
 
 use crate::app::App;
-use crate::model::Mode;
+use crate::model::{ManualConnectField, Mode};
 use crate::update;
 
 /// Handle a key event. Returns `true` if the app should quit.
@@ -9,10 +9,104 @@ pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
     if key.kind == KeyEventKind::Release {
         return false;
     }
+
+    if !app.connected && app.mode == Mode::ManualConnect {
+        return handle_manual_connect_key(key, app);
+    }
+
+    if !app.connected {
+        return handle_disconnected_key(key, app);
+    }
+
     match app.mode {
         Mode::Submit => update::submit::on_key(app, &key),
         Mode::Chat => update::chat::on_key(app, &key),
         _ => update::tasks::on_key(app, &key),
+    }
+}
+
+fn handle_disconnected_key(key: KeyEvent, app: &mut App) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    match key.code {
+        KeyCode::Char('q') | KeyCode::Char('Q') => {
+            if key.modifiers == KeyModifiers::NONE {
+                return true;
+            }
+            false
+        }
+        KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => true,
+        KeyCode::Char('r') | KeyCode::Char('R') => {
+            app.retry_connect_default();
+            false
+        }
+        KeyCode::Char('m') | KeyCode::Char('M') => {
+            app.mode = Mode::ManualConnect;
+            false
+        }
+        _ => false,
+    }
+}
+
+fn handle_manual_connect_key(key: KeyEvent, app: &mut App) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+    match key.code {
+        KeyCode::Char('q') | KeyCode::Char('Q') => {
+            if key.modifiers == KeyModifiers::NONE {
+                return true;
+            }
+            false
+        }
+        KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => true,
+        KeyCode::Tab => {
+            app.manual_focus = match app.manual_focus {
+                ManualConnectField::Port => ManualConnectField::FilePath,
+                ManualConnectField::FilePath => ManualConnectField::Port,
+            };
+            false
+        }
+        KeyCode::Enter => {
+            let port: u16 = app.manual_port.trim().parse().unwrap_or(0);
+            if port > 0 {
+                app.retry_connect_with_port(port);
+            }
+            false
+        }
+        KeyCode::Char('p') => {
+            let path = app.manual_path.trim().to_string();
+            if !path.is_empty() {
+                app.retry_connect_with_path(&path);
+            }
+            false
+        }
+        KeyCode::Esc => {
+            app.mode = Mode::TaskList;
+            false
+        }
+        KeyCode::Backspace => {
+            match app.manual_focus {
+                ManualConnectField::Port => {
+                    app.manual_port.pop();
+                }
+                ManualConnectField::FilePath => {
+                    app.manual_path.pop();
+                }
+            }
+            false
+        }
+        KeyCode::Char(c) => {
+            match app.manual_focus {
+                ManualConnectField::Port => {
+                    if c.is_ascii_digit() {
+                        app.manual_port.push(c);
+                    }
+                }
+                ManualConnectField::FilePath => {
+                    app.manual_path.push(c);
+                }
+            }
+            false
+        }
+        _ => false,
     }
 }
 

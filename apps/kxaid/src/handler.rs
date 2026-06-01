@@ -128,6 +128,10 @@ async fn handle_submit_task(
         _ => kxai_shared::task::TaskKind::Implement,
     };
 
+    let agent_profile = req.params["llm_provider"]
+        .as_str()
+        .map(|s| s.to_string());
+
     let task = kxai_shared::task::Task {
         id: TaskId::new(),
         description: desc,
@@ -147,7 +151,7 @@ async fn handle_submit_task(
         budget: kxai_shared::task::TaskBudget::default(),
         created_at: chrono::Utc::now(),
         deadline: None,
-        agent_profile: None,
+        agent_profile,
         tool_permissions: kxai_shared::task::ToolPermissions::default(),
         retry_feedback: Vec::new(),
     };

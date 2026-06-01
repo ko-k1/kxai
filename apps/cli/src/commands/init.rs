@@ -101,8 +101,11 @@ pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeCont
     let backend: Arc<dyn kxai_infrastructure::llm::SamplingBackend>;
     let model_name: String;
     {
+        let provider_name = config.llm_provider.as_deref().ok_or_else(|| {
+            anyhow::anyhow!("no LLM provider specified. Use --llm-provider or set llm_provider in .kxai/kxai.toml")
+        })?;
         let (b, m) = provider::create_backend(
-            config.llm_provider.as_deref().unwrap_or("mock"),
+            provider_name,
             config.llm_api_key.clone(),
             config.llm_model.as_deref(),
             config.llm_base_url.as_deref(),
@@ -113,7 +116,7 @@ pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeCont
     }
     info!(
         "using LLM provider '{}' with model '{}'",
-        config.llm_provider.as_deref().unwrap_or("mock"),
+        config.llm_provider.as_deref().unwrap_or("unknown"),
         model_name
     );
 

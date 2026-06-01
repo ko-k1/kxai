@@ -11,8 +11,8 @@ use super::init::{self, CliConfig};
 
 #[derive(Parser)]
 pub struct ChatCommand {
-    /// LLM provider (mock, openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, etc.)
-    #[arg(long, default_value = "mock")]
+    /// LLM provider (openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, etc.)
+    #[arg(long)]
     pub provider: String,
 
     /// Model name (default varies by provider)
@@ -47,7 +47,7 @@ pub struct ChatCommand {
     #[arg(long)]
     pub workers: Option<usize>,
 
-    /// Repository path for coding tasks (default: in-memory mock)
+    /// Repository path for coding tasks
     #[arg(long)]
     pub repo_path: Option<std::path::PathBuf>,
 }

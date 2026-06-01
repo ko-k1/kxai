@@ -3,9 +3,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use kxai_client::{ClientError, DaemonClient, EventStream};
+use kxai_client::discovery;
 use kxai_shared::event::Event;
 use kxai_shared::id::TaskId;
-use kxai_shared::protocol::{EventFrame, SubscribeFilter, TaskSummary};
+use kxai_shared::protocol::{DaemonInfo, EventFrame, SubscribeFilter, TaskSummary};
 use tokio::sync::Mutex;
 
 use crate::model::tasks::TaskListModel;
@@ -19,6 +20,45 @@ pub struct DaemonHandle {
 impl DaemonHandle {
     pub async fn connect() -> Result<(Self, Vec<TaskSummary>), ClientError> {
         let client = DaemonClient::connect(Path::new(".")).await?;
+        let port = client.port();
+        let client = Arc::new(Mutex::new(client));
+
+        let sub = Self::subscribe(port).await?;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+
+        tokio::spawn(async move {
+            Self::forward_events(sub, tx).await;
+        });
+
+        let tasks = client
+            .lock()
+            .await
+            .list_tasks()
+            .await
+            .ok()
+            .unwrap_or_default();
+
+        Ok((
+            Self {
+                client: Some(client),
+                event_rx: rx,
+                last_refresh: Instant::now(),
+            },
+            tasks,
+        ))
+    }
+
+    pub async fn connect_to(port: u16) -> Result<(Self, Vec<TaskSummary>), ClientError> {
+        Self::connect_with_info(DaemonInfo { port, pid: 0, version: "unknown".into() }).await
+    }
+
+    pub async fn connect_path(path: &str) -> Result<(Self, Vec<TaskSummary>), ClientError> {
+        let info = discovery::read_port_file(Path::new(path))?;
+        Self::connect_with_info(info).await
+    }
+
+    async fn connect_with_info(info: DaemonInfo) -> Result<(Self, Vec<TaskSummary>), ClientError> {
+        let client = DaemonClient::connect_to("127.0.0.1", info.port).await?;
         let port = client.port();
         let client = Arc::new(Mutex::new(client));
 
@@ -139,7 +179,7 @@ impl DaemonHandle {
                     .filter(|l| !l.is_empty())
                     .collect();
                 let mut c = client.lock().await;
-                let _ = c.submit_task(&desc, &targets_list, "auto", None).await;
+                let _ = c.submit_task(&desc, &targets_list, "auto", None, None, None, None).await;
             });
         }
     }

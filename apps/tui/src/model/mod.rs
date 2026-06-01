@@ -10,10 +10,17 @@ pub enum Mode {
     TaskDetail(TaskId),
     Submit,
     Chat,
+    ManualConnect,
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum FocusField {
     Description,
     Targets,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum ManualConnectField {
+    Port,
+    FilePath,
 }

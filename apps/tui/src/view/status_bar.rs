@@ -47,6 +47,7 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
         Mode::TaskDetail(_) => "[Esc] back  [c] cancel  [t] retry  [q] quit",
         Mode::Submit => "[Tab] switch  [Enter] submit  [Esc] back",
         Mode::Chat => "[Enter] send  [Esc] back  [/] commands",
+        Mode::ManualConnect => "[Tab] switch  [Enter] port  [p] path  [Esc] back",
     };
 
     let status = Line::from(vec![

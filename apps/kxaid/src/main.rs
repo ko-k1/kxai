@@ -48,7 +48,7 @@ struct Cli {
 
     #[arg(
         long,
-        help = "LLM provider (mock, openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, openrouter, z-ai, 302-ai, opencode, opencode-proxy, opencode-zen)"
+        help = "LLM provider (openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, openrouter, z-ai, 302-ai, opencode, opencode-proxy, opencode-zen)"
     )]
     llm_provider: Option<String>,
 
@@ -100,7 +100,9 @@ async fn main() -> anyhow::Result<()> {
     let llm_provider = cli
         .llm_provider
         .or(file_config.llm_provider)
-        .unwrap_or_else(|| "mock".into());
+        .ok_or_else(|| {
+            anyhow::anyhow!("no LLM provider specified. Use --llm-provider or set llm_provider in .kxai/kxai.toml")
+        })?;
     let llm_api_key = cli.llm_api_key.or(file_config.llm_api_key);
     let llm_model = cli.llm_model.or(file_config.llm_model);
     let llm_base_url = cli.llm_base_url.or(file_config.llm_base_url);

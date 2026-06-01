@@ -2,7 +2,7 @@ use gpui::*;
 use kxai_shared::id::TaskId;
 use kxai_shared::protocol::TaskSummary;
 
-use crate::app::{App, FormField, Nav};
+use crate::app::{App, FormField, ManualField, Nav};
 use crate::theme;
 
 fn is_printable(key: &str) -> bool {
@@ -815,7 +815,10 @@ pub fn render_submit_form(
         })
 }
 
-pub fn render_disconnected() -> impl IntoElement {
+pub fn render_disconnected(app_view: &WeakEntity<App>) -> impl IntoElement {
+    let app_retry = app_view.clone();
+    let app_manual = app_view.clone();
+
     div()
         .flex()
         .flex_col()
@@ -838,9 +841,288 @@ pub fn render_disconnected() -> impl IntoElement {
         )
         .child(
             div()
-                .text_size(px(14.))
-                .text_color(theme::TEXT_SECONDARY)
-                .child("Then relaunch this application."),
+                .flex()
+                .flex_row()
+                .gap(px(12.))
+                .child(
+                    div()
+                        .px(px(16.))
+                        .py(px(8.))
+                        .bg(theme::ACCENT_BLUE)
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|style| StyleRefinement {
+                            background: Some(theme::BG_HOVER.into()),
+                            ..style
+                        })
+                        .child(
+                            div()
+                                .text_color(theme::TEXT_PRIMARY)
+                                .text_size(px(14.))
+                                .child("Retry (default)"),
+                        )
+                        .id("retry-btn")
+                        .on_click(
+                            move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
+                                app_retry
+                                    .update(cx, |app, cx| {
+                                        app.retry_connect(cx);
+                                    })
+                                    .ok();
+                            },
+                        ),
+                )
+                .child(
+                    div()
+                        .px(px(16.))
+                        .py(px(8.))
+                        .bg(theme::BG_SURFACE)
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .hover(|style| StyleRefinement {
+                            background: Some(theme::BG_HOVER.into()),
+                            ..style
+                        })
+                        .child(
+                            div()
+                                .text_color(theme::TEXT_PRIMARY)
+                                .text_size(px(14.))
+                                .child("Manual Connect"),
+                        )
+                        .id("manual-btn")
+                        .on_click(
+                            move |_event: &ClickEvent,
+                                  _window: &mut Window,
+                                  cx: &mut gpui::App| {
+                                app_manual
+                                    .update(cx, |app, cx| {
+                                        app.showing_manual_dialog = true;
+                                        cx.notify();
+                                    })
+                                    .ok();
+                            },
+                        ),
+                ),
+        )
+}
+
+pub fn render_manual_dialog(app_view: &WeakEntity<App>) -> impl IntoElement {
+    let app_connect = app_view.clone();
+    let app_back = app_view.clone();
+    let app_key = app_view.clone();
+
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .size_full()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(16.))
+                .px(px(32.))
+                .py(px(24.))
+                .bg(theme::BG_SURFACE)
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme::BORDER)
+                .child(
+                    div()
+                        .text_size(px(18.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme::TEXT_PRIMARY)
+                        .child("Manual Connect"),
+                )
+                .child(
+                    div()
+                        .text_color(theme::TEXT_SECONDARY)
+                        .text_size(px(12.))
+                        .child("Enter a port number or path to daemon.json:"),
+                )
+                .child(
+                    div()
+                        .px(px(12.))
+                        .py(px(8.))
+                        .bg(theme::BG_BASE)
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(theme::BORDER)
+                        .child(
+                            div()
+                                .text_color(theme::TEXT_PRIMARY)
+                                .text_size(px(14.))
+                                .child("Port:"),
+                        ),
+                )
+                .child(
+                    div()
+                        .px(px(12.))
+                        .py(px(8.))
+                        .bg(theme::BG_BASE)
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(theme::BORDER)
+                        .child(
+                            div()
+                                .text_color(theme::TEXT_PRIMARY)
+                                .text_size(px(14.))
+                                .child("Path:"),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .px(px(16.))
+                                .py(px(8.))
+                                .bg(theme::BG_SURFACE)
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .hover(|style| StyleRefinement {
+                                    background: Some(theme::BG_HOVER.into()),
+                                    ..style
+                                })
+                                .child(
+                                    div()
+                                        .text_color(theme::TEXT_PRIMARY)
+                                        .text_size(px(14.))
+                                        .child("Back"),
+                                )
+                                .id("manual-back-btn")
+                                .on_click(
+                                    move |_event: &ClickEvent,
+                                          _window: &mut Window,
+                                          cx: &mut gpui::App| {
+                                        app_back
+                                            .update(cx, |app, cx| {
+                                                app.showing_manual_dialog = false;
+                                                cx.notify();
+                                            })
+                                            .ok();
+                                    },
+                                ),
+                        )
+                        .child(
+                            div()
+                                .px(px(16.))
+                                .py(px(8.))
+                                .bg(theme::ACCENT_BLUE)
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .hover(|style| StyleRefinement {
+                                    background: Some(theme::BG_HOVER.into()),
+                                    ..style
+                                })
+                                .child(
+                                    div()
+                                        .text_color(theme::TEXT_PRIMARY)
+                                        .text_size(px(14.))
+                                        .child("Connect"),
+                                )
+                                .id("manual-connect-btn")
+                                .on_click(
+                                    move |_event: &ClickEvent,
+                                          _window: &mut Window,
+                                          cx: &mut gpui::App| {
+                                        app_connect
+                                            .update(cx, |app, cx| {
+                                                let port_str = app.manual_port.trim().to_string();
+                                                let path_str = app.manual_path.trim().to_string();
+                                                if !port_str.is_empty() {
+                                                    if let Ok(port) = port_str.parse::<u16>() {
+                                                        app.connect_with_port(port, cx);
+                                                        return;
+                                                    }
+                                                }
+                                                if !path_str.is_empty() {
+                                                    app.connect_with_path(&path_str, cx);
+                                                }
+                                            })
+                                            .ok();
+                                    },
+                                ),
+                        ),
+                )
+                .id("manual-dialog-root")
+                .capture_key_down(
+                    move |event: &KeyDownEvent, _window: &mut Window, cx: &mut gpui::App| {
+                        app_key
+                            .update(cx, |app, cx| {
+                                match event.keystroke.key.as_str() {
+                                    "escape" => {
+                                        app.showing_manual_dialog = false;
+                                        cx.notify();
+                                    }
+                                    "tab" => {
+                                        app.manual_focus = match app.manual_focus {
+                                            ManualField::Port => ManualField::FilePath,
+                                            ManualField::FilePath => ManualField::Port,
+                                        };
+                                        cx.notify();
+                                    }
+                                    "backspace" => {
+                                        match app.manual_focus {
+                                            ManualField::Port => {
+                                                let mut s = app.manual_port.to_string();
+                                                s.pop();
+                                                app.manual_port = s.into();
+                                            }
+                                            ManualField::FilePath => {
+                                                let mut s = app.manual_path.to_string();
+                                                s.pop();
+                                                app.manual_path = s.into();
+                                            }
+                                        }
+                                        cx.notify();
+                                    }
+                                    "enter" => {
+                                        let port_str = app.manual_port.trim().to_string();
+                                        let path_str = app.manual_path.trim().to_string();
+                                        if !port_str.is_empty() {
+                                            if let Ok(port) = port_str.parse::<u16>() {
+                                                app.connect_with_port(port, cx);
+                                                return;
+                                            }
+                                        }
+                                        if !path_str.is_empty() {
+                                            app.connect_with_path(&path_str, cx);
+                                        }
+                                    }
+                                    _other => {
+                                        if !event.keystroke.modifiers.control
+                                            && !event.keystroke.modifiers.platform
+                                            && !event.keystroke.modifiers.alt
+                                        {
+                                            if let Some(kc) = &event.keystroke.key_char {
+                                                if kc.len() == 1 {
+                                                    let c = kc.chars().next().unwrap();
+                                                    match app.manual_focus {
+                                                        ManualField::Port => {
+                                                            let mut s = app.manual_port.to_string();
+                                                            s.push(c);
+                                                            app.manual_port = s.into();
+                                                        }
+                                                        ManualField::FilePath => {
+                                                            let mut s = app.manual_path.to_string();
+                                                            s.push(c);
+                                                            app.manual_path = s.into();
+                                                        }
+                                                    }
+                                                    cx.notify();
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            })
+                            .ok();
+                    },
+                ),
         )
 }
 

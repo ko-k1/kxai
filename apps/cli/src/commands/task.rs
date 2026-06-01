@@ -140,6 +140,9 @@ async fn handle_task_create_daemon(args: TaskCreateArgs, kind: TaskKind) -> anyh
             &targets,
             &args.kind,
             args.llm_provider.as_deref(),
+            args.llm_model.as_deref(),
+            args.llm_base_url.as_deref(),
+            args.llm_temperature,
         )
         .await?;
 

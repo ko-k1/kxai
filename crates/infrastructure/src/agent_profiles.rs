@@ -98,8 +98,7 @@ pub fn load_agent_profiles(project_root: &Path) -> HashMap<String, AgentProfile>
     let default_provider = raw
         .default
         .as_ref()
-        .and_then(|d| d.provider.as_deref())
-        .unwrap_or("mock");
+        .and_then(|d| d.provider.as_deref());
     let default_model = raw
         .default
         .as_ref()
@@ -124,7 +123,8 @@ pub fn load_agent_profiles(project_root: &Path) -> HashMap<String, AgentProfile>
         let provider = entry
             .provider
             .as_deref()
-            .unwrap_or(default_provider)
+            .or(default_provider)
+            .unwrap_or("")
             .to_string();
         let model = entry
             .model
@@ -190,9 +190,9 @@ pub fn generate_config_template(project_root: &std::path::Path) {
 
     let template_path = kxai_dir.join("kxai.toml");
     if !template_path.exists() {
-        let contents = r#"# LLM provider: mock, openai, anthropic, gemini, deepseek, groq,
+        let contents = r#"# LLM provider: openai, anthropic, gemini, deepseek, groq,
 #   lm-studio, ollama, openrouter, z-ai, 302-ai, opencode, opencode-proxy, opencode-zen
-# llm_provider = "mock"
+# llm_provider = "anthropic"
 
 # API key — can also be set via {PROVIDER}_API_KEY or KXAI_LLM_API_KEY.
 # Note: newer LM Studio versions require an API token (set in LM Studio settings).
@@ -216,7 +216,7 @@ pub fn generate_config_template(project_root: &std::path::Path) {
 # HTTP dashboard port (default 42138)
 # http_port = 42138
 
-# Repository path (default: in-memory mock)
+# Repository path (default: current directory)
 # repo_path = "."
 
 # Sandbox limits
@@ -239,7 +239,7 @@ pub fn generate_config_template(project_root: &std::path::Path) {
 # Profiles inherit missing fields from [default].
 # If absent, the single-backend from kxai.toml is used (backward compatible).
 #
-# Supported providers: mock, openai, anthropic, gemini, deepseek, groq,
+# Supported providers: openai, anthropic, gemini, deepseek, groq,
 #   lm-studio, ollama, openrouter, opencode, opencode-zen, z-ai, 302-ai
 #
 # API keys via environment variables ($env:VAR_NAME):

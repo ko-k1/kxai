@@ -14,6 +14,12 @@ use crate::theme;
 use crate::views;
 
 #[derive(Clone, Copy, PartialEq)]
+pub enum ManualField {
+    Port,
+    FilePath,
+}
+
+#[derive(Clone, Copy, PartialEq)]
 pub enum FormField {
     Description,
     Targets,
@@ -48,6 +54,10 @@ pub struct App {
     pub submit_message: Option<(bool, SharedString)>,
     pub thinking_buffer: Option<String>,
     pub think_event_index: Option<usize>,
+    pub showing_manual_dialog: bool,
+    pub manual_port: SharedString,
+    pub manual_path: SharedString,
+    pub manual_focus: ManualField,
 }
 
 impl App {
@@ -65,6 +75,10 @@ impl App {
             submit_message: None,
             thinking_buffer: None,
             think_event_index: None,
+            showing_manual_dialog: false,
+            manual_port: SharedString::default(),
+            manual_path: SharedString::default(),
+            manual_focus: ManualField::Port,
         }
     }
 
@@ -81,60 +95,159 @@ impl App {
         cx.notify();
 
         cx.spawn(
-            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| match DaemonClient::connect(
-                Path::new("."),
-            )
-            .await
-            {
-                Ok(client) => {
-                    let port = client.port();
-                    let client = Arc::new(Mutex::new(client));
-
-                    match Self::subscribe(port).await {
-                        Ok(sub) => {
-                            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-                            let client_clone = client.clone();
-
-                            tokio::spawn(async move {
-                                Self::forward_events(sub, tx).await;
-                            });
-
-                            let tasks = {
-                                let mut c = client_clone.lock().await;
-                                c.list_tasks().await.ok().unwrap_or_default()
-                            };
-
-                            this.update(cx, |this, cx| {
-                                this.daemon = DaemonState::Connected {
-                                    client: client_clone,
-                                    event_rx: rx,
-                                };
-                                this.tasks = tasks;
-                                cx.notify();
-                            })
-                            .ok();
-                        }
-                        Err(e) => {
-                            error!("subscribe failed: {e}");
-                            this.update(cx, |this, cx| {
-                                this.daemon = DaemonState::Disconnected;
-                                cx.notify();
-                            })
-                            .ok();
-                        }
-                    }
-                }
-                Err(e) => {
-                    error!("connect failed: {e}");
-                    this.update(cx, |this, cx| {
-                        this.daemon = DaemonState::Disconnected;
-                        cx.notify();
-                    })
-                    .ok();
-                }
+            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                Self::connect_and_update(this, cx, Path::new(".")).await;
             },
         )
         .detach();
+    }
+
+    pub fn retry_connect(&mut self, cx: &mut Context<Self>) {
+        self.daemon = DaemonState::Connecting;
+        cx.notify();
+
+        cx.spawn(
+            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                Self::connect_and_update(this, cx, Path::new(".")).await;
+            },
+        )
+        .detach();
+    }
+
+    pub fn connect_with_port(&mut self, port: u16, cx: &mut Context<Self>) {
+        self.daemon = DaemonState::Connecting;
+        cx.notify();
+
+        cx.spawn(
+            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                Self::connect_to_and_update(this, cx, port).await;
+            },
+        )
+        .detach();
+    }
+
+    pub fn connect_with_path(&mut self, path: &str, cx: &mut Context<Self>) {
+        self.daemon = DaemonState::Connecting;
+        cx.notify();
+
+        let path = path.to_string();
+        cx.spawn(
+            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                Self::connect_path_and_update(this, cx, &path).await;
+            },
+        )
+        .detach();
+    }
+
+    async fn connect_and_update(
+        this: WeakEntity<Self>,
+        cx: &mut AsyncApp,
+        start_dir: &Path,
+    ) {
+        let client = match DaemonClient::connect(start_dir).await {
+            Ok(c) => c,
+            Err(e) => {
+                error!("connect failed: {e}");
+                let _ = this.update(cx, |this, cx| {
+                    this.daemon = DaemonState::Disconnected;
+                    cx.notify();
+                });
+                return;
+            }
+        };
+        Self::finalize_connect(this, cx, client).await;
+    }
+
+    async fn connect_to_and_update(
+        this: WeakEntity<Self>,
+        cx: &mut AsyncApp,
+        port: u16,
+    ) {
+        let client = match DaemonClient::connect_to("127.0.0.1", port).await {
+            Ok(c) => c,
+            Err(e) => {
+                error!("connect failed: {e}");
+                let _ = this.update(cx, |this, cx| {
+                    this.daemon = DaemonState::Disconnected;
+                    cx.notify();
+                });
+                return;
+            }
+        };
+        Self::finalize_connect(this, cx, client).await;
+    }
+
+    async fn connect_path_and_update(
+        this: WeakEntity<Self>,
+        cx: &mut AsyncApp,
+        path: &str,
+    ) {
+        let info = match kxai_client::discovery::read_port_file(Path::new(path)) {
+            Ok(i) => i,
+            Err(e) => {
+                error!("read port file failed: {e}");
+                let _ = this.update(cx, |this, cx| {
+                    this.daemon = DaemonState::Disconnected;
+                    cx.notify();
+                });
+                return;
+            }
+        };
+        let client = match DaemonClient::connect_to("127.0.0.1", info.port).await {
+            Ok(c) => c,
+            Err(e) => {
+                error!("connect failed: {e}");
+                let _ = this.update(cx, |this, cx| {
+                    this.daemon = DaemonState::Disconnected;
+                    cx.notify();
+                });
+                return;
+            }
+        };
+        Self::finalize_connect(this, cx, client).await;
+    }
+
+    async fn finalize_connect(
+        this: WeakEntity<Self>,
+        cx: &mut AsyncApp,
+        client: DaemonClient,
+    ) {
+        let port = client.port();
+        let client = Arc::new(Mutex::new(client));
+
+        let sub = match Self::subscribe(port).await {
+            Ok(s) => s,
+            Err(e) => {
+                error!("subscribe failed: {e}");
+                let _ = this.update(cx, |this, cx| {
+                    this.daemon = DaemonState::Disconnected;
+                    cx.notify();
+                });
+                return;
+            }
+        };
+
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let client_clone = client.clone();
+
+        tokio::spawn(async move {
+            Self::forward_events(sub, tx).await;
+        });
+
+        let tasks = {
+            let mut c = client_clone.lock().await;
+            c.list_tasks().await.ok().unwrap_or_default()
+        };
+
+        let _ = this.update(cx, |this, cx| {
+            this.daemon = DaemonState::Connected {
+                client: client_clone,
+                event_rx: rx,
+            };
+            this.tasks = tasks;
+            this.showing_manual_dialog = false;
+            cx.notify();
+        });
     }
 
     pub fn reset_form(&mut self, cx: &mut Context<Self>) {
@@ -202,13 +315,13 @@ impl App {
 
     async fn do_submit_inner(description: &str, targets: &[&str]) -> Result<(), String> {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        let daemon_info = kxai_client::discovery::find_daemon(&cwd)
-            .ok_or_else(|| "daemon not found".to_string())?;
-        let mut client = DaemonClient::connect_to("127.0.0.1", daemon_info.port)
+        let info = kxai_client::discovery::find_daemon(&cwd)
+            .unwrap_or_else(kxai_client::discovery::default_daemon_info);
+        let mut client = DaemonClient::connect_to("127.0.0.1", info.port)
             .await
             .map_err(|e| e.to_string())?;
         client
-            .submit_task(description, targets, "auto", None)
+            .submit_task(description, targets, "auto", None, None, None, None)
             .await
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -395,8 +508,10 @@ impl Render for App {
 
         let content: AnyElement = if connecting && !connected {
             views::render_connecting().into_any_element()
-        } else if !connected {
-            views::render_disconnected().into_any_element()
+        } else if !connected && !self.showing_manual_dialog {
+            views::render_disconnected(&weak_app).into_any_element()
+        } else if !connected && self.showing_manual_dialog {
+            views::render_manual_dialog(&weak_app).into_any_element()
         } else {
             match self.nav.clone() {
                 Nav::TaskList => views::render_task_list(&self.tasks, &weak_app).into_any_element(),

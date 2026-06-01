@@ -6,7 +6,7 @@ use kxai_shared::id::TaskId;
 
 use crate::daemon::DaemonHandle;
 use crate::model::{
-    chat::{AgentType, ChatModel}, submit::SubmitForm, tasks::TaskListModel, Mode,
+    chat::{AgentType, ChatModel}, submit::SubmitForm, tasks::TaskListModel, ManualConnectField, Mode,
 };
 
 pub struct App {
@@ -24,6 +24,10 @@ pub struct App {
     pub current_dir: String,
     pub token_usage: u64,
     pub max_tokens: u64,
+
+    pub manual_port: String,
+    pub manual_path: String,
+    pub manual_focus: ManualConnectField,
 }
 
 impl App {
@@ -47,6 +51,9 @@ impl App {
             current_dir,
             token_usage: 0,
             max_tokens: 200_000,
+            manual_port: String::new(),
+            manual_path: String::new(),
+            manual_focus: ManualConnectField::Port,
         })
     }
 
@@ -68,6 +75,9 @@ impl App {
             current_dir,
             token_usage: 0,
             max_tokens: 200_000,
+            manual_port: String::new(),
+            manual_path: String::new(),
+            manual_focus: ManualConnectField::Port,
         }
     }
 
@@ -79,24 +89,28 @@ impl App {
                 .to_string_lossy()
                 .to_string();
             let project_root = kxai_client::discovery::find_project_root(Path::new(&root));
-            let (backend, model_name, system_prompt) = project_root
+            if let Some((backend, model_name, system_prompt)) = project_root
                 .as_ref()
-                .map(|pr| load_agent_backend(agent_type, pr))
-                .unwrap_or_else(|| load_fallback_backend());
-            let tools = load_agent_tools(agent_type, &root);
-            let config = ChatConfig {
-                allow_destructive: agent_type.allows_write(),
-                system_prompt,
-                ..Default::default()
-            };
-            let mut chat = ChatModel::new(backend, tools, config);
-            chat.current_agent = agent_type;
-            chat.model_name = model_name;
-            self.chat_model = Some(chat);
+                .and_then(|pr| load_agent_backend(agent_type, pr))
+            {
+                let tools = load_agent_tools(agent_type, &root);
+                let config = ChatConfig {
+                    allow_destructive: agent_type.allows_write(),
+                    system_prompt,
+                    ..Default::default()
+                };
+                let mut chat = ChatModel::new(backend, tools, config);
+                chat.current_agent = agent_type;
+                chat.model_name = model_name;
+                self.chat_model = Some(chat);
+                self.mode = Mode::Chat;
+            } else {
+                self.status_message = "No LLM provider configured. Set --llm-provider or configure .kxai/kxai.toml".into();
+            }
         } else if let Some(chat) = self.chat_model.as_mut() {
             chat.current_agent = agent_type;
+            self.mode = Mode::Chat;
         }
-        self.mode = Mode::Chat;
     }
 
     pub fn switch_active_agent(&mut self, agent_type: AgentType) {
@@ -116,31 +130,76 @@ impl App {
             .to_string_lossy()
             .to_string();
         let project_root = kxai_client::discovery::find_project_root(Path::new(&root));
-        let (backend, model_name, system_prompt) = project_root
+        if let Some((backend, model_name, system_prompt)) = project_root
             .as_ref()
-            .map(|pr| load_agent_backend(agent_type, pr))
-            .unwrap_or_else(|| load_fallback_backend());
-        let tools = load_agent_tools(agent_type, &root);
-        let config = ChatConfig {
-            allow_destructive: agent_type.allows_write(),
-            system_prompt,
-            ..Default::default()
+            .and_then(|pr| load_agent_backend(agent_type, pr))
+        {
+            let tools = load_agent_tools(agent_type, &root);
+            let config = ChatConfig {
+                allow_destructive: agent_type.allows_write(),
+                system_prompt,
+                ..Default::default()
+            };
+            chat.switch_agent(backend, tools, config, model_name);
+            chat.current_agent = agent_type;
+        } else {
+            self.status_message = "No LLM provider configured for this agent".into();
+        }
+    }
+
+    pub fn retry_connect_default(&mut self) {
+        let (daemon, tasks) = match tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(DaemonHandle::connect())
+        }) {
+            Ok(result) => result,
+            Err(_) => return,
         };
-        chat.switch_agent(backend, tools, config, model_name);
-        chat.current_agent = agent_type;
+        self.daemon = daemon;
+        self.tasks = TaskListModel { tasks, ..TaskListModel::new() };
+        self.connected = true;
+        self.status_message = "Connected".into();
+        self.mode = Mode::TaskList;
+    }
+
+    pub fn retry_connect_with_port(&mut self, port: u16) {
+        let (daemon, tasks) = match tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(DaemonHandle::connect_to(port))
+        }) {
+            Ok(result) => result,
+            Err(_) => return,
+        };
+        self.daemon = daemon;
+        self.tasks = TaskListModel { tasks, ..TaskListModel::new() };
+        self.connected = true;
+        self.status_message = "Connected".into();
+        self.mode = Mode::TaskList;
+    }
+
+    pub fn retry_connect_with_path(&mut self, path: &str) {
+        let (daemon, tasks) = match tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(DaemonHandle::connect_path(path))
+        }) {
+            Ok(result) => result,
+            Err(_) => return,
+        };
+        self.daemon = daemon;
+        self.tasks = TaskListModel { tasks, ..TaskListModel::new() };
+        self.connected = true;
+        self.status_message = "Connected".into();
+        self.mode = Mode::TaskList;
     }
 
     pub fn current_task_id(&self) -> Option<TaskId> {
         match &self.mode {
             Mode::TaskDetail(id) => Some(*id),
             Mode::TaskList => self.tasks.selected_task().and_then(|t| t.id.parse().ok()),
-            Mode::Submit | Mode::Chat => None,
+            Mode::Submit | Mode::Chat | Mode::ManualConnect => None,
         }
     }
 
 }
 
-fn load_agent_backend(agent_type: AgentType, project_root: &Path) -> (Arc<dyn ChatBackend>, String, String) {
+fn load_agent_backend(agent_type: AgentType, project_root: &Path) -> Option<(Arc<dyn ChatBackend>, String, String)> {
     let profiles = kxai_infrastructure::agent_profiles::load_agent_profiles(project_root);
     let profile_name = agent_type.profile_name();
 
@@ -154,35 +213,31 @@ fn load_agent_backend(agent_type: AgentType, project_root: &Path) -> (Arc<dyn Ch
         );
         match result {
             Ok((backend, model)) => {
-                return (Arc::new(kxai_infrastructure::chat::SamplingChatBackend(backend)), model, agent_type.system_prompt().to_string());
+                return Some((Arc::new(kxai_infrastructure::chat::SamplingChatBackend(backend)), model, agent_type.system_prompt().to_string()));
             }
             Err(e) => {
-                tracing::warn!("failed to create backend for agent '{profile_name}': {e}, using fallback");
+                tracing::warn!("failed to create backend for agent '{profile_name}': {e}");
             }
         }
     }
 
     // Fall back to kxai.toml config
     if let Some(cfg) = load_chat_config(project_root) {
-        let result = kxai_infrastructure::llm::provider::create_backend(
-            cfg.llm_provider.as_deref().unwrap_or("mock"),
-            cfg.llm_api_key,
-            cfg.llm_model.as_deref(),
-            cfg.llm_base_url.as_deref(),
-            cfg.llm_temperature.unwrap_or(0.7),
-        );
-        if let Ok((backend, model)) = result {
-            return (Arc::new(kxai_infrastructure::chat::SamplingChatBackend(backend)), model, agent_type.system_prompt().to_string());
+        if let Some(provider) = cfg.llm_provider.as_deref() {
+            let result = kxai_infrastructure::llm::provider::create_backend(
+                provider,
+                cfg.llm_api_key,
+                cfg.llm_model.as_deref(),
+                cfg.llm_base_url.as_deref(),
+                cfg.llm_temperature.unwrap_or(0.7),
+            );
+            if let Ok((backend, model)) = result {
+                return Some((Arc::new(kxai_infrastructure::chat::SamplingChatBackend(backend)), model, agent_type.system_prompt().to_string()));
+            }
         }
     }
 
-    load_fallback_backend()
-}
-
-fn load_fallback_backend() -> (Arc<dyn ChatBackend>, String, String) {
-    let backend: Box<dyn kxai_infrastructure::llm::SamplingBackend> =
-        Box::new(kxai_infrastructure::llm::MockBackend);
-    (Arc::new(kxai_infrastructure::chat::SamplingChatBackend(backend)), "mock".into(), String::new())
+    None
 }
 
 fn load_chat_config(project_root: &Path) -> Option<ChatCfg> {
