@@ -42,9 +42,10 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
 
     let mode_hint = match app.mode {
         Mode::TaskList => {
-            "[j/k] nav  [Enter] detail  [n] new  [c] cancel  [r] refresh  [i] chat  [q] quit"
+            "[j/k] nav  [Enter] detail  [n] new  [g] graph  [c] cancel  [r] refresh  [i] chat  [q] quit"
         }
-        Mode::TaskDetail(_) => "[Esc] back  [c] cancel  [t] retry  [q] quit",
+        Mode::TaskDetail(_) => "[Esc] back  [g] graph  [c] cancel  [t] retry  [q] quit",
+        Mode::Graph(_) => "[j/k] nav  [Enter] expand  [Esc] back",
         Mode::Submit => "[Tab] switch  [Enter] submit  [Esc] back",
         Mode::Chat => "[Enter] send  [Esc] back  [/] commands",
         Mode::ManualConnect => "[Tab] switch  [Enter] port  [p] path  [Esc] back",

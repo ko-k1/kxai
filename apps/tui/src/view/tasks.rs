@@ -1,13 +1,14 @@
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span, Text},
     widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table},
 };
 
 use crate::app::App;
 use crate::model::Mode;
+use crate::model::graph::{GraphNode, GraphNodeState};
 use crate::view::theme::*;
 
 pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
@@ -174,4 +175,154 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
         Paragraph::new(Text::from(event_lines)).block(events_block),
         chunks[1],
     );
+}
+
+fn node_color(state: &GraphNodeState) -> Color {
+    match state {
+        GraphNodeState::Thinking | GraphNodeState::ToolCalling => ACCENT,
+        GraphNodeState::Completed => SUCCESS,
+    }
+}
+
+fn node_icon(state: &GraphNodeState) -> &'static str {
+    match state {
+        GraphNodeState::Thinking => "🧠",
+        GraphNodeState::ToolCalling => "🔧",
+        GraphNodeState::Completed => "✅",
+    }
+}
+
+pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(1), Constraint::Length(3)])
+        .margin(1)
+        .split(area);
+
+    let graph = &app.tasks.graph;
+
+    let mut lines: Vec<Line> = Vec::new();
+
+    if graph.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "No agent nodes yet. Submit a task to see the graph.",
+            Style::default().fg(MUTED),
+        )));
+    } else {
+        for node in &graph.nodes {
+            render_node(&graph, node, 0, &mut lines);
+        }
+    }
+
+    let nodes_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(BORDER))
+        .title(" Agent Graph ")
+        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+
+    f.render_widget(Paragraph::new(Text::from(lines)).block(nodes_block), chunks[0]);
+
+    let mut help = String::from("↑↓ select  ⏎ expand/collapse  Esc back");
+    if let Some(selected) = graph.selected_node() {
+        if graph.is_expanded(&selected.id) {
+            let tc_count = selected.tool_calls.len();
+            let ts_count = selected.thinking_steps.len();
+            let mut detail = format!("Selected: {} ({}", selected.label, selected.id);
+            if ts_count > 0 {
+                detail.push_str(&format!(", {} thinking steps", ts_count));
+            }
+            if tc_count > 0 {
+                detail.push_str(&format!(", {} tool calls", tc_count));
+            }
+            if let Some(ref out) = selected.output {
+                detail.push_str(&format!(", output: {} chars", out.len()));
+            }
+            detail.push(')');
+            help = detail;
+        }
+    }
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(help, Style::default().fg(MUTED)))),
+        chunks[1],
+    );
+}
+
+fn render_node(graph: &crate::model::graph::GraphData, node: &GraphNode, depth: usize, lines: &mut Vec<Line>) {
+    let indent = "  ".repeat(depth);
+    let selected = graph.selected == graph.nodes.iter().position(|n| n.id == node.id).unwrap_or(usize::MAX);
+    let icon = node_icon(&node.state);
+    let color = node_color(&node.state);
+
+    let mut spans = vec![
+        Span::styled(indent, Style::default()),
+        Span::raw(format!("{} ", icon)),
+    ];
+
+    if selected {
+        spans.push(Span::styled(
+            format!("▸ {} [{}]", node.label, node.id),
+            Style::default().fg(color).add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+        ));
+    } else {
+        spans.push(Span::styled(
+            format!("  {} [{}]", node.label, node.id),
+            Style::default().fg(color),
+        ));
+    }
+    lines.push(Line::from(spans));
+
+    if graph.is_expanded(&node.id) {
+        let child_indent = "  ".repeat(depth + 1);
+        if !node.thinking_steps.is_empty() {
+            lines.push(Line::from(vec![
+                Span::styled(format!("{}Thinking steps:", child_indent), Style::default().fg(MUTED).add_modifier(Modifier::BOLD)),
+            ]));
+            for step in node.thinking_steps.iter().rev().take(5) {
+                let truncated = if step.len() > 100 {
+                    format!("{}...", &step[..100])
+                } else {
+                    step.clone()
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(format!("{}  {}", child_indent, truncated), Style::default().fg(TEXT)),
+                ]));
+            }
+            if node.thinking_steps.len() > 5 {
+                lines.push(Line::from(vec![
+                    Span::styled(format!("{}  ... {} more steps", child_indent, node.thinking_steps.len() - 5), Style::default().fg(MUTED)),
+                ]));
+            }
+        }
+
+        if !node.tool_calls.is_empty() {
+            lines.push(Line::from(vec![
+                Span::styled(format!("{}Tool calls:", child_indent), Style::default().fg(MUTED).add_modifier(Modifier::BOLD)),
+            ]));
+            for tc in &node.tool_calls {
+                let truncated = if tc.result.len() > 80 {
+                    format!("{}...", &tc.result[..80])
+                } else {
+                    tc.result.clone()
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(format!("{}  🔧 {} → {}", child_indent, tc.tool, truncated), Style::default().fg(TEXT)),
+                ]));
+            }
+        }
+
+        if let Some(ref output) = node.output {
+            lines.push(Line::from(vec![
+                Span::styled(format!("{}Output:", child_indent), Style::default().fg(MUTED).add_modifier(Modifier::BOLD)),
+            ]));
+            let truncated = if output.len() > 200 {
+                format!("{}...", &output[..200])
+            } else {
+                output.clone()
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("{}  {}", child_indent, truncated), Style::default().fg(SUCCESS)),
+            ]));
+        }
+    }
 }

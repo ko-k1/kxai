@@ -21,6 +21,7 @@ pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
     match app.mode {
         Mode::Submit => update::submit::on_key(app, &key),
         Mode::Chat => update::chat::on_key(app, &key),
+        Mode::Graph(_) => update::tasks::on_key(app, &key),
         _ => update::tasks::on_key(app, &key),
     }
 }

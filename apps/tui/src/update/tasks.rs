@@ -3,6 +3,20 @@ use crate::model::Mode;
 
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
+    use Mode::*;
+
+    let is_task_or_detail = matches!(app.mode, TaskList | TaskDetail(_) | Graph(_));
+    if is_task_or_detail {
+        match key.code {
+            KeyCode::Char('g') | KeyCode::Char('G') => {
+                let task_id = app.current_task_id();
+                app.mode = Mode::Graph(task_id);
+                return false;
+            }
+            _ => {}
+        }
+    }
+
     match key.code {
         KeyCode::Char('q') | KeyCode::Char('Q') => {
             if key.modifiers == KeyModifiers::NONE {
@@ -13,16 +27,53 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => true,
 
         KeyCode::Char('j') | KeyCode::Down => {
-            app.tasks.select_next();
+            if matches!(app.mode, Graph(_)) {
+                app.tasks.graph.select_next();
+            } else {
+                app.tasks.select_next();
+            }
             false
         }
         KeyCode::Char('k') | KeyCode::Up => {
-            app.tasks.select_prev();
+            if matches!(app.mode, Graph(_)) {
+                app.tasks.graph.select_prev();
+            } else {
+                app.tasks.select_prev();
+            }
+            false
+        }
+        KeyCode::Enter => {
+            match app.mode {
+                Graph(_) => {
+                    app.tasks.graph.toggle_expand();
+                }
+                TaskList => {
+                    if let Some(task) = app.tasks.selected_task()
+                        && let Ok(id) = task.id.parse()
+                    {
+                        app.mode = Mode::TaskDetail(id);
+                    }
+                }
+                _ => {}
+            }
+            false
+        }
+        KeyCode::Esc => {
+            match app.mode {
+                Graph(_) | TaskDetail(_) => {
+                    app.mode = Mode::TaskList;
+                }
+                _ => {
+                    app.mode = Mode::TaskList;
+                }
+            }
             false
         }
         KeyCode::Char('n') => {
-            app.submit.reset();
-            app.mode = Mode::Submit;
+            if !matches!(app.mode, Graph(_)) {
+                app.submit.reset();
+                app.mode = Mode::Submit;
+            }
             false
         }
         KeyCode::Char('i') => {
@@ -31,19 +82,6 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
         KeyCode::Char('r') => {
             app.daemon.refresh();
-            false
-        }
-        KeyCode::Enter => {
-            if app.mode == Mode::TaskList
-                && let Some(task) = app.tasks.selected_task()
-                && let Ok(id) = task.id.parse()
-            {
-                app.mode = Mode::TaskDetail(id);
-            }
-            false
-        }
-        KeyCode::Esc => {
-            app.mode = Mode::TaskList;
             false
         }
         KeyCode::Char('c') | KeyCode::Delete => {

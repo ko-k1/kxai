@@ -209,6 +209,28 @@ impl DaemonHandle {
                     let reasoning = frame.event.reasoning.as_deref().unwrap_or("").to_string();
                     tasks.finish_thinking(reasoning);
                 }
+                Event::AgentNodeSpawned { id, parent_id, label, task_id } => {
+                    tasks.graph.add_node(*id, *parent_id, label, &task_id.to_string());
+                    let parent = parent_id.map_or("root".to_string(), |p| p.to_string());
+                    tasks.push_event(&format!("🔷 Agent spawned: {label} ({id}) parent={parent}"));
+                }
+                Event::AgentNodeThinking { id, step } => {
+                    tasks.graph.add_thinking_step(*id, step);
+                    let truncated = if step.len() > 120 {
+                        format!("{}...", &step[..120])
+                    } else {
+                        step.clone()
+                    };
+                    tasks.push_event(&format!("💭 Agent {id}: {truncated}"));
+                }
+                Event::AgentNodeToolCall { id, tool, args: _, result } => {
+                    tasks.graph.add_tool_call(*id, tool, "", result);
+                    tasks.push_event(&format!("🔧 Agent {id}: {tool}"));
+                }
+                Event::AgentNodeOutput { id, summary } => {
+                    tasks.graph.set_output(*id, summary);
+                    tasks.push_event(&format!("📄 Agent {id} output: {summary}"));
+                }
                 _ => {
                     let s = frame.event.event.format_readable_with_reasoning(
                         frame.event.reasoning.as_deref(),

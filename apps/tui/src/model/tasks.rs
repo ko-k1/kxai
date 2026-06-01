@@ -2,6 +2,8 @@ use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
 use kxai_shared::id::TaskId;
 use kxai_shared::protocol::TaskSummary;
 
+use super::graph::GraphData;
+
 pub struct TaskListModel {
     pub tasks: Vec<TaskSummary>,
     pub events: Vec<String>,
@@ -11,6 +13,7 @@ pub struct TaskListModel {
     pub thinking_animation: Option<ThinkingAnimation>,
     pub thinking_display: Option<String>,
     pub think_tick: u64,
+    pub graph: GraphData,
 }
 
 impl TaskListModel {
@@ -24,6 +27,7 @@ impl TaskListModel {
             thinking_animation: None,
             thinking_display: None,
             think_tick: 0,
+            graph: GraphData::new(),
         }
     }
 

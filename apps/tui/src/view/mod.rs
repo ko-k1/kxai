@@ -41,6 +41,7 @@ fn draw_body(f: &mut Frame, area: Rect, app: &mut App) {
     match &app.mode {
         Mode::TaskList => self::tasks::draw_task_list(f, area, app),
         Mode::TaskDetail(_) => self::tasks::draw_task_detail(f, area, app),
+        Mode::Graph(_) => self::tasks::draw_graph(f, area, app),
         Mode::Submit => self::submit::draw(f, area, app),
         Mode::Chat => self::chat::draw(f, area, app),
         Mode::ManualConnect => draw_manual_connect(f, area, app),

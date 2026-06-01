@@ -1,6 +1,7 @@
 pub mod chat;
 pub mod tasks;
 pub mod submit;
+pub mod graph;
 
 use kxai_shared::id::TaskId;
 
@@ -8,6 +9,7 @@ use kxai_shared::id::TaskId;
 pub enum Mode {
     TaskList,
     TaskDetail(TaskId),
+    Graph(Option<TaskId>),
     Submit,
     Chat,
     ManualConnect,

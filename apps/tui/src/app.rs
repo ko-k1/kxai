@@ -195,6 +195,7 @@ impl App {
     pub fn current_task_id(&self) -> Option<TaskId> {
         match &self.mode {
             Mode::TaskDetail(id) => Some(*id),
+            Mode::Graph(task_id) => *task_id,
             Mode::TaskList => self.tasks.selected_task().and_then(|t| t.id.parse().ok()),
             Mode::Submit | Mode::Chat | Mode::ManualConnect => None,
         }
