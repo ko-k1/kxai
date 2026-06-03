@@ -316,7 +316,11 @@ impl AgentBehavior for MockWorkerAgent {
                     }
                 }
                 Err(e) => {
-                    tracing::warn!(task = %self.task.id, path = %path.display(), "failed to read file: {e}");
+                    tracing::warn!(
+                        task = %self.task.id,
+                        path = %path.display(),
+                        "failed to read target file, skipping: {e} (target may be a directory or missing)"
+                    );
                 }
             }
         }

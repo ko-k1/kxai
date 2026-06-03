@@ -382,7 +382,7 @@ async fn handle_subscribe(
             };
             let mut w = fwd_writer.lock().await;
             if let Err(e) = transport::send_frame_raw(&mut *w, &frame).await {
-                error!("event forwarder write error: {e}");
+                warn!("event forwarder write error: {e}");
                 break;
             }
         }

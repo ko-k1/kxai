@@ -112,17 +112,29 @@ pub const PROVIDER_PRESETS: &[(&str, ProviderDefaults)] = &[
     ),
 ];
 
+pub fn provider_env_var_names(provider: &str) -> Vec<String> {
+    let upper = provider.to_uppercase();
+    let underscore = upper.replace('-', "_");
+    let mut names = vec![format!("{underscore}_API_KEY")];
+    if underscore != upper {
+        names.push(format!("{}_API_KEY", &upper));
+    }
+    names
+}
+
 pub fn resolve_api_key(provider: &str, cli_key: Option<String>) -> Option<String> {
     let result = cli_key
         .filter(|k| !k.is_empty())
         .or_else(|| {
-            let var_name = format!("{}_API_KEY", provider.to_uppercase().replace('-', "_"));
-            std::env::var(&var_name).ok().filter(|k| !k.is_empty())
-        })
-        .or_else(|| {
-            std::env::var("KXAI_LLM_API_KEY")
-                .ok()
-                .filter(|k| !k.is_empty())
+            let var_names = provider_env_var_names(provider);
+            for name in &var_names {
+                if let Ok(val) = std::env::var(name) {
+                    if !val.is_empty() {
+                        return Some(val);
+                    }
+                }
+            }
+            None
         });
     if result.is_some() {
         return result;

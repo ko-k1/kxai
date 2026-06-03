@@ -70,10 +70,8 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         KeyCode::Char('n') => {
-            if !matches!(app.mode, Graph(_)) {
-                app.submit.reset();
-                app.mode = Mode::Submit;
-            }
+            app.submit.reset();
+            app.mode = Mode::Submit;
             false
         }
         KeyCode::Char('i') => {

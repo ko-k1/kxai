@@ -17,6 +17,8 @@ use tokio::sync::Mutex as AsyncMutex;
 pub struct AppBehaviorFactory {
     default_backend: Arc<dyn SamplingBackend>,
     default_model: String,
+    default_provider: String,
+    default_api_key: Option<String>,
     repo: Arc<dyn Repository>,
     profiles: HashMap<String, AgentProfile>,
     backend_cache: AsyncMutex<HashMap<String, (Arc<dyn SamplingBackend>, String)>>,
@@ -29,10 +31,14 @@ impl AppBehaviorFactory {
         default_backend: Arc<dyn SamplingBackend>,
         repo: Arc<dyn Repository>,
         default_model: String,
+        default_provider: String,
+        default_api_key: Option<String>,
     ) -> Self {
         Self {
             default_backend,
             default_model,
+            default_provider,
+            default_api_key,
             repo,
             profiles: HashMap::new(),
             backend_cache: AsyncMutex::new(HashMap::new()),
@@ -45,11 +51,15 @@ impl AppBehaviorFactory {
         default_backend: Arc<dyn SamplingBackend>,
         repo: Arc<dyn Repository>,
         default_model: String,
+        default_provider: String,
+        default_api_key: Option<String>,
         profiles: HashMap<String, AgentProfile>,
     ) -> Self {
         Self {
             default_backend,
             default_model,
+            default_provider,
+            default_api_key,
             repo,
             profiles,
             backend_cache: AsyncMutex::new(HashMap::new()),
@@ -99,22 +109,62 @@ impl AppBehaviorFactory {
             }
         }
 
-        let (backend, model) = provider::create_backend(
+        // Resolve API key with provider-aware fallback chain:
+        //   1. profile's explicit api_key
+        //   2. profile-specific env var (e.g. OPENCODE_ZEN_API_KEY or OPENCODEZEN_API_KEY)
+        //   3. KXAI_LLM_API_KEY — only if the profile's provider
+        //      matches the daemon's main provider (avoids sending an
+        //      Anthropic key to the opencode-zen endpoint, etc.)
+        let resolved_key = if !profile.api_key.is_empty() {
+            profile.api_key.clone()
+        } else {
+            let var_names = kxai_infrastructure::llm::provider::provider_env_var_names(&profile.provider);
+            let mut key = None;
+            for name in &var_names {
+                if let Ok(val) = std::env::var(name) {
+                    if !val.is_empty() {
+                        key = Some(val);
+                        break;
+                    }
+                }
+            }
+            key.or_else(|| {
+                if profile.provider == self.default_provider {
+                    self.default_api_key.clone()
+                        .filter(|k| !k.is_empty())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default()
+        };
+        let api_key = if resolved_key.is_empty() {
+            None
+        } else {
+            Some(resolved_key)
+        };
+
+        match provider::create_backend(
             &profile.provider,
-            Some(profile.api_key.clone()),
+            api_key,
             Some(&profile.model),
             profile.base_url.as_deref(),
             profile.temperature,
-        )
-        .map_err(|e| -> BehaviorCreationError {
-            format!("failed to create backend for profile '{profile_name}': {e}")
-                .into()
-        })?;
-
-        let backend: Arc<dyn SamplingBackend> = Arc::from(backend);
-        let mut cache = self.backend_cache.lock().await;
-        cache.insert(profile_name.to_string(), (backend.clone(), model.clone()));
-        Ok((backend, model))
+        ) {
+            Ok((backend, model)) => {
+                let backend: Arc<dyn SamplingBackend> = Arc::from(backend);
+                let mut cache = self.backend_cache.lock().await;
+                cache.insert(profile_name.to_string(), (backend.clone(), model.clone()));
+                Ok((backend, model))
+            }
+            Err(e) => {
+                tracing::debug!(
+                    "profile '{profile_name}' backend creation failed: {e}, \
+                     falling back to daemon's default backend"
+                );
+                Ok((self.default_backend.clone(), self.default_model.clone()))
+            }
+        }
     }
 }
 
@@ -153,7 +203,7 @@ impl BehaviorFactory for AppBehaviorFactory {
             .and_then(|name| self.profiles.get(name))
             .map(|p| p.prompt.clone());
 
-        let capabilities: Vec<Capability> = task
+        let mut capabilities: Vec<Capability> = task
             .context_refs
             .iter()
             .filter(|ctx| matches!(ctx.kind, ContextKind::File))
@@ -168,13 +218,24 @@ impl BehaviorFactory for AppBehaviorFactory {
                 if actions.is_empty() {
                     None
                 } else {
-                    Some(Capability {
-                        resource: ResourcePattern(ctx.id.clone()),
-                        actions,
-                    })
+                    let resource = if ctx.id == "." {
+                        ResourcePattern("**".into())
+                    } else {
+                        ResourcePattern(ctx.id.clone())
+                    };
+                    Some(Capability { resource, actions })
                 }
             })
             .collect();
+
+        // Always allow reading any project file for context-gathering
+        // (e.g. Cargo.toml for crate structure). Write stays restricted.
+        if tool_perms.read {
+            capabilities.push(Capability {
+                resource: ResourcePattern("**".into()),
+                actions: vec![Action::Read],
+            });
+        }
 
         let agent_repo: Arc<dyn Repository> = if capabilities.is_empty() && !tool_perms.read {
             self.repo.clone()

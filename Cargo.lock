@@ -3432,6 +3432,7 @@ dependencies = [
  "futures",
  "globset",
  "httpdate",
+ "kxai-client",
  "kxai-core",
  "kxai-shared",
  "regex",

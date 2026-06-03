@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Instant;
 
 use kxai_client::{ClientError, DaemonClient, EventStream};
@@ -15,6 +15,7 @@ use crate::model::tasks::TaskListModel;
 pub struct DaemonHandle {
     client: Option<Arc<Mutex<DaemonClient>>>,
     event_rx: tokio::sync::mpsc::UnboundedReceiver<EventFrame>,
+    pending_tasks: Arc<StdMutex<Option<Vec<TaskSummary>>>>,
     last_refresh: Instant,
     project_root: Option<String>,
     agent_profiles: HashMap<String, AgentProfileEntry>,
@@ -71,6 +72,7 @@ impl DaemonHandle {
             Self {
                 client: Some(client),
                 event_rx: rx,
+                pending_tasks: Arc::new(StdMutex::new(None)),
                 last_refresh: Instant::now(),
                 project_root,
                 agent_profiles,
@@ -138,6 +140,7 @@ impl DaemonHandle {
             Self {
                 client: Some(client),
                 event_rx: rx,
+                pending_tasks: Arc::new(StdMutex::new(None)),
                 last_refresh: Instant::now(),
                 project_root,
                 agent_profiles,
@@ -156,6 +159,7 @@ impl DaemonHandle {
         Self {
             client: None,
             event_rx: rx,
+            pending_tasks: Arc::new(StdMutex::new(None)),
             last_refresh: Instant::now(),
             project_root: None,
             agent_profiles: HashMap::new(),
@@ -195,9 +199,17 @@ impl DaemonHandle {
         self.llm_temperature
     }
 
+    pub fn daemon_client(&self) -> Option<Arc<tokio::sync::Mutex<DaemonClient>>> {
+        self.client.clone()
+    }
+
     pub fn poll_events(&mut self, tasks: &mut TaskListModel, token_usage: &mut u64) {
         while let Ok(frame) = self.event_rx.try_recv() {
             match &frame.event.event {
+                Event::TaskCreated(_) | Event::TaskStarted(_)
+                | Event::TaskCompleted(_, _) | Event::TaskFailed(_, _) => {
+                    self.auto_refresh_now();
+                }
                 Event::AIThinkStarted { .. } => {
                     tasks.start_thinking();
                 }
@@ -211,25 +223,15 @@ impl DaemonHandle {
                 }
                 Event::AgentNodeSpawned { id, parent_id, label, task_id } => {
                     tasks.graph.add_node(*id, *parent_id, label, &task_id.to_string());
-                    let parent = parent_id.map_or("root".to_string(), |p| p.to_string());
-                    tasks.push_event(&format!("🔷 Agent spawned: {label} ({id}) parent={parent}"));
                 }
                 Event::AgentNodeThinking { id, step } => {
                     tasks.graph.add_thinking_step(*id, step);
-                    let truncated = if step.len() > 120 {
-                        format!("{}...", &step[..120])
-                    } else {
-                        step.clone()
-                    };
-                    tasks.push_event(&format!("💭 Agent {id}: {truncated}"));
                 }
                 Event::AgentNodeToolCall { id, tool, args: _, result } => {
                     tasks.graph.add_tool_call(*id, tool, "", result);
-                    tasks.push_event(&format!("🔧 Agent {id}: {tool}"));
                 }
                 Event::AgentNodeOutput { id, summary } => {
                     tasks.graph.set_output(*id, summary);
-                    tasks.push_event(&format!("📄 Agent {id} output: {summary}"));
                 }
                 _ => {
                     let s = frame.event.event.format_readable_with_reasoning(
@@ -239,31 +241,39 @@ impl DaemonHandle {
                 }
             }
         }
-    }
 
-    pub fn auto_refresh(&mut self) {
-        if self.last_refresh.elapsed().as_secs() >= 5 {
-            self.last_refresh = Instant::now();
-            if let Some(ref client) = self.client {
-                let client = client.clone();
-                tokio::spawn(async move {
-                    let mut c = client.lock().await;
-                    let _ = c.list_tasks().await;
-                    let _ = c.daemon_status().await;
-                });
+        if let Ok(mut pending) = self.pending_tasks.try_lock() {
+            if let Some(new_tasks) = pending.take() {
+                tasks.tasks = new_tasks;
             }
         }
     }
 
-    pub fn refresh(&mut self) {
+    pub fn auto_refresh(&mut self) {
+        if self.last_refresh.elapsed().as_secs() >= 5 {
+            self.auto_refresh_now();
+        }
+    }
+
+    fn auto_refresh_now(&mut self) {
         self.last_refresh = Instant::now();
-        if let Some(ref client) = self.client.clone() {
+        if let Some(ref client) = self.client {
             let client = client.clone();
+            let pending = self.pending_tasks.clone();
             tokio::spawn(async move {
                 let mut c = client.lock().await;
-                let _ = c.list_tasks().await;
+                if let Ok(list) = c.list_tasks().await {
+                    if let Ok(mut p) = pending.lock() {
+                        *p = Some(list);
+                    }
+                }
+                let _ = c.daemon_status().await;
             });
         }
+    }
+
+    pub fn refresh(&mut self) {
+        self.auto_refresh_now();
     }
 
     pub fn cancel_task(&self, id: &TaskId) {

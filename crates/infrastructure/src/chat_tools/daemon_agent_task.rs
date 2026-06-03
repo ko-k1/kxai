@@ -1,0 +1,196 @@
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use kxai_client::DaemonClient;
+use kxai_core::tool::{Tool, ToolDef, ToolResult};
+use kxai_shared::event::Event;
+use kxai_shared::id::TaskId;
+use serde_json::Value;
+use tokio::sync::Mutex;
+use tracing::info;
+
+struct TaskStats {
+    step_count: u64,
+    tool_calls: Vec<String>,
+    total_tokens: u64,
+    total_latency_ms: u64,
+    final_output: Option<String>,
+}
+
+impl TaskStats {
+    fn new() -> Self {
+        Self {
+            step_count: 0,
+            tool_calls: Vec::new(),
+            total_tokens: 0,
+            total_latency_ms: 0,
+            final_output: None,
+        }
+    }
+    fn format(&self) -> String {
+        let mut parts = vec![format!("**Stats:** {} steps, {} tool calls", self.step_count, self.tool_calls.len())];
+        if self.total_tokens > 0 {
+            parts.push(format!("{} tokens", self.total_tokens));
+        }
+        if self.total_latency_ms > 0 {
+            parts.push(format!("{:.1}s", self.total_latency_ms as f64 / 1000.0));
+        }
+        if !self.tool_calls.is_empty() {
+            let tools: Vec<&str> = self.tool_calls.iter().map(|s| s.as_str()).collect();
+            parts.push(format!("tools: [{}]", tools.join(", ")));
+        }
+        let line = parts.join(" · ");
+        match &self.final_output {
+            Some(s) => format!("{line}\n\n**Result:** {s}"),
+            None => line,
+        }
+    }
+}
+
+pub struct DaemonRunAgentTask {
+    client: Arc<Mutex<DaemonClient>>,
+}
+
+impl DaemonRunAgentTask {
+    pub fn new(client: Arc<Mutex<DaemonClient>>) -> Self {
+        Self { client }
+    }
+}
+
+#[async_trait]
+impl Tool for DaemonRunAgentTask {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "run_agent_task".into(),
+            description: "Execute any task by spawning a child agent via the daemon. \
+                         The agent will analyze context, perform the work, \
+                         and produce results. Use this when the user asks to \
+                         implement a feature, fix a bug, research a topic, \
+                         write a document, analyze data, or do any work \
+                         that requires thinking and tool use."
+                .into(),
+            input_schema: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "description": {
+                        "type": "string",
+                        "description": "Description of the task to perform"
+                    },
+                    "targets": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Target file paths or resource identifiers (optional)"
+                    },
+                    "kind": {
+                        "type": "string",
+                        "description": "Type of task: implement, fix, refactor, review, test, research, osint, write, document, analyze, data, report, plan, or any other string"
+                    },
+                    "agent": {
+                        "type": "string",
+                        "description": "Agent profile to use (overrides kind-based auto-detection)"
+                    }
+                },
+                "required": ["description"]
+            }),
+            is_destructive: false,
+        }
+    }
+
+    async fn call(&self, args: Value) -> ToolResult {
+        let description = args["description"]
+            .as_str()
+            .unwrap_or("untitled task")
+            .to_string();
+        let targets: Vec<String> = args["targets"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let kind = args["kind"].as_str().unwrap_or("implement").to_lowercase();
+        let _profile_override = args["agent"].as_str().map(|s| s.to_string());
+
+        let mut event_stream = {
+            let client = self.client.lock().await;
+            match client.subscribe_events(kxai_shared::protocol::SubscribeFilter::all()).await {
+                Ok(s) => s,
+                Err(e) => return ToolResult::Error(format!("failed to subscribe to events: {e}")),
+            }
+        };
+
+        let targets_refs: Vec<&str> = targets.iter().map(|s| s.as_str()).collect();
+        let task_result = {
+            let mut client = self.client.lock().await;
+            client
+                .submit_task(&description, &targets_refs, &kind, None, None, None, None)
+                .await
+        };
+
+        let task_id_str = match task_result {
+            Ok(r) => r.task_id,
+            Err(e) => return ToolResult::Error(format!("failed to submit task via daemon: {e}")),
+        };
+
+        let task_id = match task_id_str.parse::<TaskId>() {
+            Ok(id) => id,
+            Err(_) => {
+                return ToolResult::Error(format!(
+                    "daemon returned invalid task id: {task_id_str}"
+                ))
+            }
+        };
+
+        info!("run_agent_task (daemon): submitted task {task_id}");
+
+        let mut stats = TaskStats::new();
+
+        loop {
+            match event_stream.recv().await {
+                Ok(Some(frame)) => match &frame.event.event {
+                    Event::AgentNodeThinking { .. } => {
+                        stats.step_count += 1;
+                    }
+                    Event::AgentNodeToolCall { tool, .. } => {
+                        if !stats.tool_calls.contains(tool) {
+                            stats.tool_calls.push(tool.clone());
+                        }
+                    }
+                    Event::AgentNodeOutput { summary, .. } => {
+                        stats.final_output = Some(summary.clone());
+                    }
+                    Event::AIThinkCompleted { task_id: tid, token_usage, latency_ms, .. } if *tid == task_id => {
+                        stats.total_tokens += token_usage;
+                        stats.total_latency_ms += latency_ms;
+                    }
+                    Event::TaskCompleted(id, _) if *id == task_id => {
+                        let _ = event_stream.close().await;
+                        return ToolResult::Text(format!(
+                            "Task {task_id} completed successfully.\n{}",
+                            stats.format()
+                        ));
+                    }
+                    Event::TaskFailed(id, err) if *id == task_id => {
+                        let _ = event_stream.close().await;
+                        return ToolResult::Error(format!(
+                            "Task {task_id} failed: {err}\n{}",
+                            stats.format()
+                        ));
+                    }
+                    _ => {}
+                },
+                Ok(None) => {
+                    return ToolResult::Error(
+                        "daemon event stream closed while waiting for task".into(),
+                    );
+                }
+                Err(e) => {
+                    return ToolResult::Error(format!(
+                        "daemon event stream error: {e}"
+                    ));
+                }
+            }
+        }
+    }
+}

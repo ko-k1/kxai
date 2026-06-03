@@ -2,8 +2,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use kxai_client::DaemonClient;
 use kxai_core::chat::{ChatBackend, ChatConfig};
 use kxai_shared::id::TaskId;
+use tokio::sync::Mutex;
 
 use crate::daemon::DaemonHandle;
 use crate::model::{
@@ -95,7 +97,8 @@ impl App {
                 .as_ref()
                 .and_then(|pr| load_agent_backend(agent_type, pr, &self.daemon))
             {
-                let tools = load_agent_tools(agent_type, &root);
+                let daemon_client = self.daemon.daemon_client();
+                let tools = load_agent_tools(agent_type, &root, daemon_client);
                 let config = ChatConfig {
                     allow_destructive: agent_type.allows_write(),
                     system_prompt,
@@ -137,7 +140,7 @@ impl App {
             .as_ref()
             .and_then(|pr| load_agent_backend(agent_type, pr, &self.daemon))
         {
-            let tools = load_agent_tools(agent_type, &root);
+            let tools = load_agent_tools(agent_type, &root, self.daemon.daemon_client());
             let config = ChatConfig {
                 allow_destructive: agent_type.allows_write(),
                 system_prompt,
@@ -218,8 +221,12 @@ fn load_agent_backend(
         if provider == "mock" {
             return None;
         }
+        let resolved_key = api_key
+            .map(|s| s.to_string())
+            .or_else(|| kxai_infrastructure::llm::provider::resolve_api_key(provider, None))
+            .or_else(|| std::env::var("KXAI_LLM_API_KEY").ok().filter(|k| !k.is_empty()));
         let result = kxai_infrastructure::llm::provider::create_backend(
-            provider, api_key.map(|s| s.to_string()), model, base_url, temperature,
+            provider, resolved_key, model, base_url, temperature,
         );
         match result {
             Ok((backend, model)) => Some((
@@ -300,12 +307,24 @@ fn load_chat_config(project_root: &Path) -> Option<ChatCfg> {
     toml::from_str(&contents).ok()
 }
 
-fn load_agent_tools(agent_type: AgentType, root_dir: &str) -> Vec<Arc<dyn kxai_core::tool::Tool>> {
-    kxai_infrastructure::chat_tools::per_agent_tools(
-        root_dir,
-        agent_type.allows_write(),
-        agent_type.allows_command(),
-    )
+fn load_agent_tools(
+    agent_type: AgentType,
+    root_dir: &str,
+    daemon_client: Option<Arc<Mutex<DaemonClient>>>,
+) -> Vec<Arc<dyn kxai_core::tool::Tool>> {
+    if let Some(client) = daemon_client {
+        kxai_infrastructure::chat_tools::tools_with_daemon_agent(
+            root_dir,
+            agent_type.allows_write(),
+            client,
+        )
+    } else {
+        kxai_infrastructure::chat_tools::per_agent_tools(
+            root_dir,
+            agent_type.allows_write(),
+            agent_type.allows_command(),
+        )
+    }
 }
 
 #[derive(serde::Deserialize)]

@@ -18,48 +18,51 @@ fn kind_to_agent_profile(kind_str: &str) -> &str {
         "implement" | "fix" | "refactor" | "test" => "build",
         "plan" => "planner",
         "review" => "code-reviewer",
+        "research" | "osint" => "researcher",
+        "write" | "document" => "writer",
+        "analyze" | "data" | "report" => "analyst",
         _ => "build",
     }
 }
 
-pub struct RunCodingTask {
+pub struct RunAgentTask {
     cmd_tx: mpsc::Sender<RuntimeCommand>,
     event_bus: Arc<EventBus>,
 }
 
-impl RunCodingTask {
+impl RunAgentTask {
     pub fn new(cmd_tx: mpsc::Sender<RuntimeCommand>, event_bus: Arc<EventBus>) -> Self {
         Self { cmd_tx, event_bus }
     }
 }
 
 #[async_trait]
-impl Tool for RunCodingTask {
+impl Tool for RunAgentTask {
     fn def(&self) -> ToolDef {
         ToolDef {
-            name: "run_coding_task".into(),
-            description: "Execute a coding task by spawning a child worker agent. \
-                         The worker will analyze the codebase, make changes, \
-                         validate them, and commit. Use this when the user asks \
-                         to implement a feature, fix a bug, refactor code, or \
-                         make any code change."
+            name: "run_agent_task".into(),
+            description: "Execute any task by spawning a child agent. \
+                         The agent will analyze context, perform the work, \
+                         and produce results. Use this when the user asks to \
+                         implement a feature, fix a bug, research a topic, \
+                         write a document, analyze data, or do any work \
+                         that requires thinking and tool use."
                 .into(),
             input_schema: serde_json::json!({
                 "type": "object",
                 "properties": {
                     "description": {
                         "type": "string",
-                        "description": "Description of the coding task to perform"
+                        "description": "Description of the task to perform"
                     },
                     "targets": {
                         "type": "array",
                         "items": { "type": "string" },
-                        "description": "Repository-relative target file paths"
+                        "description": "Target file paths or resource identifiers (optional)"
                     },
                     "kind": {
                         "type": "string",
-                        "enum": ["implement", "fix", "refactor", "review", "test"],
-                        "description": "Kind of task"
+                        "description": "Type of task: implement, fix, refactor, review, test, research, osint, write, document, analyze, data, report, plan, or any other string"
                     },
                     "agent": {
                         "type": "string",
@@ -75,7 +78,7 @@ impl Tool for RunCodingTask {
     async fn call(&self, args: Value) -> ToolResult {
         let description = args["description"]
             .as_str()
-            .unwrap_or("untitled coding task")
+            .unwrap_or("untitled task")
             .to_string();
         let targets: Vec<String> = args["targets"]
             .as_array()
@@ -85,13 +88,13 @@ impl Tool for RunCodingTask {
                     .collect()
             })
             .unwrap_or_default();
-    let kind = args["kind"].as_str().unwrap_or("implement").to_lowercase();
+        let kind = args["kind"].as_str().unwrap_or("implement").to_lowercase();
 
-    let profile_override = args["agent"].as_str().map(|s| s.to_string());
-    let agent_profile = Some(
-        profile_override
-            .unwrap_or_else(|| kind_to_agent_profile(&kind).to_string()),
-    );
+        let profile_override = args["agent"].as_str().map(|s| s.to_string());
+        let agent_profile = Some(
+            profile_override
+                .unwrap_or_else(|| kind_to_agent_profile(&kind).to_string()),
+        );
 
         let mut rx = self.event_bus.subscribe(kxai_shared::id::AgentId::new());
 
@@ -120,7 +123,7 @@ impl Tool for RunCodingTask {
             retry_feedback: Vec::new(),
         };
 
-        info!("run_coding_task: submitting task {task_id}");
+        info!("run_agent_task: submitting task {task_id}");
 
         if let Err(e) = self.cmd_tx.send(RuntimeCommand::SubmitTask(task)).await {
             return ToolResult::Error(format!("failed to submit task: {e}"));

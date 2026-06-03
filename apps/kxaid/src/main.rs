@@ -106,7 +106,8 @@ async fn main() -> anyhow::Result<()> {
     let llm_api_key = cli
         .llm_api_key
         .or(file_config.llm_api_key)
-        .or_else(|| kxai_infrastructure::llm::provider::resolve_api_key(&llm_provider, None));
+        .or_else(|| kxai_infrastructure::llm::provider::resolve_api_key(&llm_provider, None))
+        .or_else(|| std::env::var("KXAI_LLM_API_KEY").ok().filter(|k| !k.is_empty()));
     let llm_model = cli.llm_model.or(file_config.llm_model);
     let llm_base_url = cli.llm_base_url.or(file_config.llm_base_url);
     let llm_temperature = file_config.llm_temperature.unwrap_or(cli.llm_temperature);
@@ -167,6 +168,8 @@ async fn main() -> anyhow::Result<()> {
         backend.clone(),
         repo.clone(),
         model_name,
+        llm_provider.clone(),
+        llm_api_key.clone(),
         agent_profiles,
     );
 
@@ -294,15 +297,19 @@ fn create_behavior_factory(
     backend: Arc<dyn SamplingBackend>,
     repo: Arc<dyn Repository>,
     model_name: String,
+    default_provider: String,
+    default_api_key: Option<String>,
     agent_profiles: std::collections::HashMap<String, kxai_core::agent::AgentProfile>,
 ) -> Arc<AppBehaviorFactory> {
     if agent_profiles.is_empty() {
-        Arc::new(AppBehaviorFactory::new(backend, repo, model_name))
+        Arc::new(AppBehaviorFactory::new(backend, repo, model_name, default_provider, default_api_key))
     } else {
         Arc::new(AppBehaviorFactory::with_profiles(
             backend,
             repo,
             model_name,
+            default_provider,
+            default_api_key,
             agent_profiles,
         ))
     }

@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 kxai-shared = { path = "../shared" }
 kxai-core = { path = "../core" }
+kxai-client = { path = "../client" }
 tokio.workspace = true
 async-trait.workspace = true
 serde.workspace = true
