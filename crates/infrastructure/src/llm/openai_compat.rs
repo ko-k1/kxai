@@ -88,6 +88,8 @@ struct Message {
     content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    tool_calls: Vec<OpenAiToolCallRequest>,
 }
 
 #[derive(Deserialize)]
@@ -123,6 +125,19 @@ struct OpenAiFunctionCall {
     arguments: String,
 }
 
+#[derive(Serialize)]
+struct OpenAiToolCallRequest {
+    id: String,
+    r#type: String,
+    function: OpenAiFunctionCallRequest,
+}
+
+#[derive(Serialize)]
+struct OpenAiFunctionCallRequest {
+    name: String,
+    arguments: String,
+}
+
 #[derive(Deserialize)]
 struct Usage {
     #[serde(default)]
@@ -144,6 +159,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                 role: "system".into(),
                 content: system.clone(),
                 tool_call_id: None,
+                tool_calls: Vec::new(),
             });
         }
         for msg in &conversation.messages {
@@ -152,10 +168,27 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                 MessageRole::Assistant => "assistant",
                 MessageRole::Tool => "tool",
             };
+            let tool_calls = if msg.role == MessageRole::Assistant && !msg.tool_calls.is_empty() {
+                msg.tool_calls
+                    .iter()
+                    .map(|tc| OpenAiToolCallRequest {
+                        id: tc.id.clone(),
+                        r#type: "function".into(),
+                        function: OpenAiFunctionCallRequest {
+                            name: tc.name.clone(),
+                            arguments: serde_json::to_string(&tc.args)
+                                .unwrap_or_else(|_| "{}".into()),
+                        },
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
             messages.push(Message {
                 role: role.to_string(),
                 content: msg.content.clone(),
                 tool_call_id: msg.tool_call_id.clone(),
+                tool_calls,
             });
         }
 
@@ -308,6 +341,24 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                 if let Some(ref id) = msg.tool_call_id {
                     entry["tool_call_id"] = serde_json::json!(id);
                 }
+            }
+            if msg.role == MessageRole::Assistant && !msg.tool_calls.is_empty() {
+                let tool_calls: Vec<serde_json::Value> = msg
+                    .tool_calls
+                    .iter()
+                    .map(|tc| {
+                        serde_json::json!({
+                            "id": tc.id,
+                            "type": "function",
+                            "function": {
+                                "name": tc.name,
+                                "arguments": serde_json::to_string(&tc.args)
+                                    .unwrap_or_else(|_| "{}".into()),
+                            }
+                        })
+                    })
+                    .collect();
+                entry["tool_calls"] = serde_json::json!(tool_calls);
             }
             messages.push(entry);
         }

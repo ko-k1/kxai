@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -192,6 +193,53 @@ fn node_icon(state: &GraphNodeState) -> &'static str {
     }
 }
 
+fn node_state_line(state: &GraphNodeState, steps: usize, calls: usize) -> String {
+    match state {
+        GraphNodeState::Thinking => format!("Thinking  · {} steps", steps),
+        GraphNodeState::ToolCalling => format!("ToolCall  · {} calls", calls),
+        GraphNodeState::Completed => "Completed".into(),
+    }
+}
+
+fn node_window_height(node: &GraphNode, expanded: bool) -> u16 {
+    let mut h = 2u16; // block borders
+    h += 2; // ID + state lines
+    if expanded {
+        if !node.thinking_steps.is_empty() {
+            h += 2; // header + at least 1 step
+            let steps = node.thinking_steps.len().min(5) as u16;
+            h += steps;
+            if node.thinking_steps.len() > 5 { h += 1; }
+        }
+        if !node.tool_calls.is_empty() {
+            h += 1; // header
+            h += node.tool_calls.len().min(5) as u16;
+        }
+        if node.output.is_some() {
+            h += 2; // header + output line
+        }
+    }
+    h
+}
+
+const BOX_W: u16 = 44;
+
+fn collect_visible<'a>(
+    children: &HashMap<Option<String>, Vec<&'a GraphNode>>,
+    parent_id: &Option<String>,
+    result: &mut Vec<&'a GraphNode>,
+    expanded_nodes: &[String],
+) {
+    if let Some(nodes) = children.get(parent_id) {
+        for node in nodes {
+            result.push(node);
+            if expanded_nodes.iter().any(|e| e == &node.id) {
+                collect_visible(children, &Some(node.id.clone()), result, expanded_nodes);
+            }
+        }
+    }
+}
+
 pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -201,28 +249,213 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
 
     let graph = &app.tasks.graph;
 
-    let mut lines: Vec<Line> = Vec::new();
-
     if graph.is_empty() {
-        lines.push(Line::from(Span::styled(
-            "No agent nodes yet. Submit a task to see the graph.",
-            Style::default().fg(MUTED),
-        )));
-    } else {
-        for node in &graph.nodes {
-            render_node(&graph, node, 0, &mut lines);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_style(Style::default().fg(BORDER))
+            .title(" Agent Graph ")
+            .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                "No agent nodes yet. Submit a task to see the graph.",
+                Style::default().fg(MUTED),
+            )))
+            .block(block),
+            chunks[0],
+        );
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                "↑↓ select  ⏎ expand/collapse  Esc back",
+                Style::default().fg(MUTED),
+            ))),
+            chunks[1],
+        );
+        return;
+    }
+
+    // Build children map
+    let mut children: HashMap<Option<String>, Vec<&GraphNode>> = HashMap::new();
+    for node in &graph.nodes {
+        children.entry(node.parent_id.clone()).or_default().push(node);
+    }
+
+    // Collect visible nodes in DFS order (only recursing into expanded parents)
+    let mut visible: Vec<&GraphNode> = Vec::new();
+    collect_visible(&children, &None, &mut visible, &graph.expanded_nodes);
+
+    // Compute height per node
+    let heights: Vec<u16> = visible
+        .iter()
+        .map(|n| node_window_height(n, graph.is_expanded(&n.id)))
+        .collect();
+
+    // Find depth per node for indentation
+    let mut depths: HashMap<&str, usize> = HashMap::new();
+    for node in &visible {
+        let d = node
+            .parent_id
+            .as_ref()
+            .and_then(|p| depths.get(p.as_str()).copied())
+            .unwrap_or(0)
+            + if node.parent_id.is_some() { 1 } else { 0 };
+        depths.insert(&node.id, d);
+    }
+
+    // Create vertical slices for each node window
+    let constraints: Vec<Constraint> = heights
+        .iter()
+        .map(|&h| Constraint::Length(h))
+        .collect();
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints(constraints)
+        .split(chunks[0]);
+
+    // Determine is_last_child for each visible node (last among VISIBLE siblings)
+    let mut is_last_child: HashMap<&str, bool> = HashMap::new();
+    for node in &visible {
+        if let Some(ref pid) = node.parent_id {
+            let last_visible = visible.iter().rev()
+                .find(|n| n.parent_id.as_ref() == Some(pid));
+            is_last_child.insert(&node.id, last_visible.map(|n| n.id == node.id).unwrap_or(true));
         }
     }
 
-    let nodes_block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(BORDER))
-        .title(" Agent Graph ")
-        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+    // Render each node as its own fixed-width window
+    let branch_w = 4u16;
+    for (i, node) in visible.iter().enumerate() {
+        let depth = depths.get(node.id.as_str()).copied().unwrap_or(0);
+        let indent = (depth * 2) as u16;
+        let sel = graph.selected_node().map(|n| n.id == node.id).unwrap_or(false);
 
-    f.render_widget(Paragraph::new(Text::from(lines)).block(nodes_block), chunks[0]);
+        let color = node_color(&node.state);
+        let icon = node_icon(&node.state);
+        let title = format!(" {} {} ", icon, node.label);
 
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Plain)
+            .border_style(if sel {
+                Style::default().fg(color).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(BORDER)
+            })
+            .title(title)
+            .title_style(Style::default().fg(color).add_modifier(Modifier::BOLD));
+
+        // Split row into: [indent] [branch] [block]
+        // root nodes (depth=0) skip the branch area
+        let is_branch = depth > 0;
+        let block_offset = indent + if is_branch { branch_w } else { 0 };
+        let remaining_w = rows[i].width.saturating_sub(block_offset);
+        let actual_w = BOX_W.min(remaining_w);
+        let row_chunks = Layout::default()
+            .direction(Direction::Horizontal)
+            .constraints([
+                Constraint::Length(block_offset),
+                Constraint::Length(actual_w),
+            ])
+            .split(rows[i]);
+        let node_area = row_chunks[1];
+
+        // Draw tree branch connector in the left margin area
+        if is_branch {
+            let h = node_window_height(node, graph.is_expanded(&node.id));
+            let is_last = is_last_child.get(node.id.as_str()).copied().unwrap_or(true);
+            let branch_char = if is_last { "└── " } else { "├── " };
+            let mut branch_lines: Vec<Line> = Vec::new();
+            branch_lines.push(Line::from(Span::styled(branch_char, Style::default().fg(MUTED))));
+            for _ in 1..h {
+                branch_lines.push(Line::from(Span::raw("")));
+            }
+            let branch_area = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([Constraint::Length(indent), Constraint::Length(branch_w)])
+                .split(rows[i])[1];
+            f.render_widget(Paragraph::new(Text::from(branch_lines)), branch_area);
+        }
+
+        // Build content
+        let mut content: Vec<Line> = Vec::new();
+
+        let short_id = if node.id.len() > 36 {
+            format!("..{}", &node.id[node.id.len() - 34..])
+        } else {
+            node.id.clone()
+        };
+        content.push(Line::from(Span::styled(
+            format!("  ID: {}", short_id),
+            Style::default().fg(TEXT),
+        )));
+
+        let state_text = node_state_line(&node.state, node.thinking_steps.len(), node.tool_calls.len());
+        content.push(Line::from(Span::styled(
+            format!("  {}", state_text),
+            Style::default().fg(color),
+        )));
+
+        if graph.is_expanded(&node.id) {
+            if !node.thinking_steps.is_empty() {
+                content.push(Line::from(Span::styled(
+                    "  Thinking:",
+                    Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+                )));
+                for step in node.thinking_steps.iter().rev().take(5) {
+                    let t = if step.len() > 80 {
+                        format!("{}...", &step[..80])
+                    } else {
+                        step.clone()
+                    };
+                    content.push(Line::from(Span::styled(
+                        format!("    {}", t),
+                        Style::default().fg(TEXT),
+                    )));
+                }
+                if node.thinking_steps.len() > 5 {
+                    content.push(Line::from(Span::styled(
+                        format!("    ...{} more steps", node.thinking_steps.len() - 5),
+                        Style::default().fg(MUTED),
+                    )));
+                }
+            }
+            if !node.tool_calls.is_empty() {
+                content.push(Line::from(Span::styled(
+                    "  Tools:",
+                    Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+                )));
+                for tc in &node.tool_calls {
+                    let r = if tc.result.len() > 60 {
+                        format!("{}...", &tc.result[..60])
+                    } else {
+                        tc.result.clone()
+                    };
+                    content.push(Line::from(Span::styled(
+                        format!("    {} → {}", tc.tool, r),
+                        Style::default().fg(TEXT),
+                    )));
+                }
+            }
+            if let Some(ref output) = node.output {
+                let o = if output.len() > 150 {
+                    format!("{}...", &output[..150])
+                } else {
+                    output.clone()
+                };
+                content.push(Line::from(Span::styled(
+                    "  Output:",
+                    Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+                )));
+                content.push(Line::from(Span::styled(
+                    format!("    {}", o),
+                    Style::default().fg(SUCCESS),
+                )));
+            }
+        }
+
+        f.render_widget(Paragraph::new(Text::from(content)).block(block), node_area);
+    }
+
+    // Help bar
     let mut help = String::from("↑↓ select  ⏎ expand/collapse  Esc back");
     if let Some(selected) = graph.selected_node() {
         if graph.is_expanded(&selected.id) {
@@ -246,83 +479,4 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
         Paragraph::new(Line::from(Span::styled(help, Style::default().fg(MUTED)))),
         chunks[1],
     );
-}
-
-fn render_node(graph: &crate::model::graph::GraphData, node: &GraphNode, depth: usize, lines: &mut Vec<Line>) {
-    let indent = "  ".repeat(depth);
-    let selected = graph.selected == graph.nodes.iter().position(|n| n.id == node.id).unwrap_or(usize::MAX);
-    let icon = node_icon(&node.state);
-    let color = node_color(&node.state);
-
-    let mut spans = vec![
-        Span::styled(indent, Style::default()),
-        Span::raw(format!("{} ", icon)),
-    ];
-
-    if selected {
-        spans.push(Span::styled(
-            format!("▸ {} [{}]", node.label, node.id),
-            Style::default().fg(color).add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-        ));
-    } else {
-        spans.push(Span::styled(
-            format!("  {} [{}]", node.label, node.id),
-            Style::default().fg(color),
-        ));
-    }
-    lines.push(Line::from(spans));
-
-    if graph.is_expanded(&node.id) {
-        let child_indent = "  ".repeat(depth + 1);
-        if !node.thinking_steps.is_empty() {
-            lines.push(Line::from(vec![
-                Span::styled(format!("{}Thinking steps:", child_indent), Style::default().fg(MUTED).add_modifier(Modifier::BOLD)),
-            ]));
-            for step in node.thinking_steps.iter().rev().take(5) {
-                let truncated = if step.len() > 100 {
-                    format!("{}...", &step[..100])
-                } else {
-                    step.clone()
-                };
-                lines.push(Line::from(vec![
-                    Span::styled(format!("{}  {}", child_indent, truncated), Style::default().fg(TEXT)),
-                ]));
-            }
-            if node.thinking_steps.len() > 5 {
-                lines.push(Line::from(vec![
-                    Span::styled(format!("{}  ... {} more steps", child_indent, node.thinking_steps.len() - 5), Style::default().fg(MUTED)),
-                ]));
-            }
-        }
-
-        if !node.tool_calls.is_empty() {
-            lines.push(Line::from(vec![
-                Span::styled(format!("{}Tool calls:", child_indent), Style::default().fg(MUTED).add_modifier(Modifier::BOLD)),
-            ]));
-            for tc in &node.tool_calls {
-                let truncated = if tc.result.len() > 80 {
-                    format!("{}...", &tc.result[..80])
-                } else {
-                    tc.result.clone()
-                };
-                lines.push(Line::from(vec![
-                    Span::styled(format!("{}  🔧 {} → {}", child_indent, tc.tool, truncated), Style::default().fg(TEXT)),
-                ]));
-            }
-        }
-
-        if let Some(ref output) = node.output {
-            lines.push(Line::from(vec![
-                Span::styled(format!("{}Output:", child_indent), Style::default().fg(MUTED).add_modifier(Modifier::BOLD)),
-            ]));
-            let truncated = if output.len() > 200 {
-                format!("{}...", &output[..200])
-            } else {
-                output.clone()
-            };
-            lines.push(Line::from(vec![
-                Span::styled(format!("{}  {}", child_indent, truncated), Style::default().fg(SUCCESS)),
-            ]));
-        }
-    }
 }

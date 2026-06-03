@@ -51,7 +51,7 @@ impl GraphData {
             return;
         }
         self.nodes.push(GraphNode {
-            id: id_str,
+            id: id_str.clone(),
             label: label.to_string(),
             parent_id: parent_id.map(|p| p.to_string()),
             task_id: task_id.to_string(),
@@ -60,6 +60,7 @@ impl GraphData {
             tool_calls: Vec::new(),
             output: None,
         });
+        self.expanded_nodes.push(id_str);
     }
 
     pub fn add_thinking_step(&mut self, id: AgentId, step: &str) {

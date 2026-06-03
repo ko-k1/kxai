@@ -413,7 +413,7 @@ impl Runtime {
             .publish(
                 Event::AgentNodeSpawned {
                     id: agent_id,
-                    parent_id: None,
+                    parent_id: task.owner,
                     label: task.kind.clone(),
                     task_id,
                 },

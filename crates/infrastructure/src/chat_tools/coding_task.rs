@@ -13,15 +13,15 @@ use serde_json::Value;
 use tokio::sync::mpsc;
 use tracing::info;
 
-fn kind_to_agent_profile(kind_str: &str) -> &str {
+fn kind_to_agent_profile(kind_str: &str) -> String {
     match kind_str.to_lowercase().as_str() {
-        "implement" | "fix" | "refactor" | "test" => "build",
-        "plan" => "planner",
-        "review" => "code-reviewer",
-        "research" | "osint" => "researcher",
-        "write" | "document" => "writer",
-        "analyze" | "data" | "report" => "analyst",
-        _ => "build",
+        "implement" | "fix" | "refactor" | "test" => "build".into(),
+        "plan" => "planner".into(),
+        "review" => "code-reviewer".into(),
+        "research" | "osint" => "researcher".into(),
+        "write" | "document" => "writer".into(),
+        "analyze" | "data" | "report" => "analyst".into(),
+        _ => kind_str.to_string(),
     }
 }
 
@@ -93,7 +93,7 @@ impl Tool for RunAgentTask {
         let profile_override = args["agent"].as_str().map(|s| s.to_string());
         let agent_profile = Some(
             profile_override
-                .unwrap_or_else(|| kind_to_agent_profile(&kind).to_string()),
+                .unwrap_or_else(|| kind_to_agent_profile(&kind)),
         );
 
         let mut rx = self.event_bus.subscribe(kxai_shared::id::AgentId::new());
