@@ -91,10 +91,9 @@ pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeCont
     let event_bus = Arc::new(EventBus::new());
 
     // Discover project root for agent profiles
-    let cwd = std::env::current_dir()?;
-    let project_root = kxai_client::discovery::find_project_root(&cwd)
-        .unwrap_or_else(|| cwd.clone());
-    kxai_infrastructure::agent_profiles::generate_config_template(&project_root);
+    let project_root = std::env::current_dir()?;
+    kxai_infrastructure::agent_profiles::generate_config_template(&project_root)
+        .map_err(|e| anyhow::anyhow!("Failed to create .kxai config directory: {e}"))?;
     let agent_profiles = kxai_infrastructure::agent_profiles::load_agent_profiles(&project_root);
     let scheduler = Arc::new(RwLock::new(Scheduler::new(config.workers.unwrap_or(5))));
 

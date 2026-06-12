@@ -181,12 +181,18 @@ pub fn load_agent_profiles(project_root: &Path) -> HashMap<String, AgentProfile>
 /// Generate commented-out template files in .kxai/ (kxai.toml + agents.toml + prompts dir).
 /// Each file is independently checked and only written if missing.
 /// Safe to call on every startup.
-pub fn generate_config_template(project_root: &std::path::Path) {
+pub fn generate_config_template(project_root: &std::path::Path) -> std::io::Result<()> {
     let kxai_dir = project_root.join(".kxai");
-    if let Err(e) = std::fs::create_dir_all(&kxai_dir) {
-        tracing::error!("failed to create .kxai directory: {e}");
-        return;
-    }
+    std::fs::create_dir_all(&kxai_dir).map_err(|e| {
+        std::io::Error::new(
+            e.kind(),
+            format!(
+                "failed to create .kxai directory at {}: {}",
+                kxai_dir.display(),
+                e
+            ),
+        )
+    })?;
 
     let template_path = kxai_dir.join("kxai.toml");
     if !template_path.exists() {
@@ -295,8 +301,8 @@ tools = { write = false, read = true }
 
     let prompts_dir = kxai_dir.join("prompts").join("agents");
     if !prompts_dir.exists() {
-        if let Err(e) = std::fs::create_dir_all(&prompts_dir) {
-            tracing::error!("failed to create prompts directory: {e}");
-        }
+        std::fs::create_dir_all(&prompts_dir)?;
     }
+
+    Ok(())
 }

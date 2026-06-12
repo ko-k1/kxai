@@ -71,10 +71,6 @@ struct Cli {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
-    let kxai_env = std::path::Path::new(".kxai/.env");
-    if kxai_env.exists() {
-        dotenvy::from_path(kxai_env).ok();
-    }
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -86,11 +82,25 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
     // Discover project root by walking up from current dir
-    let cwd = std::env::current_dir()?;
-    let project_root = discovery::find_project_root(&cwd).unwrap_or_else(|| {
-        info!("no .kxai/kxai.toml found, using current directory as project root");
-        cwd.clone()
-    });
+    // Always use the current working directory for the .kxai config directory.
+    // Walking up via find_project_root can land on an ancestor project,
+    // which silently prevents .kxai from being created where the user ran kxaid.
+    let project_root = std::env::current_dir()?;
+
+    // ── Generate config template (once) ──
+    // Do this early so .kxai/ templates exist even if startup fails.
+    if let Err(e) =
+        kxai_infrastructure::agent_profiles::generate_config_template(&project_root)
+    {
+        error!("Failed to create .kxai config directory: {e}");
+        return Err(e.into());
+    }
+
+    // Load .kxai/.env if it exists (after generate_config_template ensures .kxai/ exists)
+    let kxai_env = project_root.join(".kxai/.env");
+    if kxai_env.exists() {
+        dotenvy::from_path(kxai_env).ok();
+    }
 
     // Load config file, CLI overrides
     let file_config = DaemonConfig::load(&project_root);
@@ -200,10 +210,6 @@ async fn main() -> anyhow::Result<()> {
         "port file written to {}/.kxai/daemon.json",
         project_root.display()
     );
-
-    // ── Generate config template (once) ──
-
-    kxai_infrastructure::agent_profiles::generate_config_template(&project_root);
 
     // ── Start TCP listener ──
 
