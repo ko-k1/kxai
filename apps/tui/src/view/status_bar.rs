@@ -77,8 +77,11 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
-    let tokens = format_tokens(app.token_usage);
-    let max_tokens = format_tokens(app.max_tokens);
+    let (tokens, max_tokens) = if let Some(chat) = &app.chat_model {
+        (format_tokens(chat.token_usage), format_tokens(chat.max_tokens))
+    } else {
+        (format_tokens(app.token_usage), format_tokens(app.max_tokens))
+    };
 
     let dir = &app.current_dir;
     let token_text = format!("{tokens} / {max_tokens} tokens");

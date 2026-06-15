@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use globset::GlobSet;
 use kxai_core::tool::{Tool, ToolDef, ToolResult};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -6,12 +7,21 @@ use std::path::Path;
 
 pub struct GrepCode {
     root_dir: String,
+    ignore_set: Option<GlobSet>,
 }
 
 impl GrepCode {
     pub fn new(root_dir: impl Into<String>) -> Self {
         Self {
             root_dir: root_dir.into(),
+            ignore_set: None,
+        }
+    }
+
+    pub fn with_ignore(root_dir: impl Into<String>, ignore_set: Option<GlobSet>) -> Self {
+        Self {
+            root_dir: root_dir.into(),
+            ignore_set,
         }
     }
 }
@@ -54,7 +64,7 @@ impl Tool for GrepCode {
         let root = Path::new(&self.root_dir);
         let mut results = Vec::new();
 
-        match grep_dir(root, &re, path_filter, max_results, &mut results, 0) {
+        match grep_dir(root, root, &re, path_filter, max_results, &mut results, 0, &self.ignore_set) {
             Ok(_) => {
                 if results.is_empty() {
                     ToolResult::Text("No matches found.".into())
@@ -69,11 +79,13 @@ impl Tool for GrepCode {
 
 fn grep_dir(
     dir: &Path,
+    root: &Path,
     re: &Regex,
     path_filter: Option<&str>,
     max: usize,
     results: &mut Vec<String>,
     depth: usize,
+    ignore_set: &Option<globset::GlobSet>,
 ) -> Result<(), String> {
     if results.len() >= max || depth > 50 {
         return Ok(());
@@ -87,10 +99,13 @@ fn grep_dir(
         let path = entry.path();
         if path.is_dir() {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if !name.starts_with('.') && name != "target" && name != "node_modules" {
-                grep_dir(&path, re, path_filter, max, results, depth + 1)?;
+            if !name.starts_with('.') && name != "target" && name != "node_modules"
+                && !is_ignored(&path, root, ignore_set)
+            {
+                grep_dir(&path, root, re, path_filter, max, results, depth + 1, ignore_set)?;
             }
-        } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        } else if !is_ignored(&path, root, ignore_set) {
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
             if let Some(filter) = path_filter {
                 let filter_ext = filter.trim_start_matches("*.");
                 if ext != filter_ext {
@@ -116,6 +131,16 @@ fn grep_dir(
         }
     }
     Ok(())
+}
+
+fn is_ignored(path: &Path, root: &Path, ignore_set: &Option<globset::GlobSet>) -> bool {
+    match ignore_set {
+        Some(set) => {
+            let rel = path.strip_prefix(root).unwrap_or(path);
+            set.is_match(rel)
+        }
+        None => false,
+    }
 }
 
 fn is_binary_ext(ext: &str) -> bool {

@@ -5,10 +5,20 @@ use tokio::sync::mpsc;
 
 use crate::tool::{ChatMessage, Tool, ToolCall, ToolDef};
 
+#[derive(Debug)]
+pub enum ConfirmationAction {
+    AllowOnce,
+    AllowSession,
+    AllowDir,
+    AskAgent(String),
+    Deny,
+}
+
 #[derive(Debug, Clone)]
 pub struct ChatConfig {
     pub allow_destructive: bool,
     pub max_turns: u32,
+    pub max_tokens: u64,
     pub system_prompt: String,
 }
 
@@ -17,6 +27,7 @@ impl Default for ChatConfig {
         Self {
             allow_destructive: false,
             max_turns: 50,
+            max_tokens: 200_000,
             system_prompt: "\
 You are kxai, a helpful AI assistant integrated with a codebase. \
 You can search files, read and write code, run commands, and spawn coding tasks. \
@@ -28,7 +39,7 @@ When you use a tool, wait for its result before responding to the user."
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub enum ChatEvent {
     Token(String),
     ToolCallMade {
@@ -49,7 +60,9 @@ pub enum ChatEvent {
         id: String,
         name: String,
         details: String,
+        response: tokio::sync::oneshot::Sender<ConfirmationAction>,
     },
+    TokenUsage(u64),
     Done,
     Error(String),
 }
@@ -58,6 +71,7 @@ pub enum ChatEvent {
 pub struct ChatResponse {
     pub content: String,
     pub tool_calls: Vec<ToolCall>,
+    pub token_usage: u64,
 }
 
 #[async_trait]
@@ -89,6 +103,7 @@ pub struct ConversationalAgent {
     tools: Vec<Arc<dyn Tool>>,
     pub config: ChatConfig,
     pub conversation: Conversation,
+    pub token_usage: u64,
 }
 
 impl ConversationalAgent {
@@ -103,11 +118,13 @@ impl ConversationalAgent {
             tools,
             config,
             conversation: Conversation::new(system_prompt),
+            token_usage: 0,
         }
     }
 
     pub fn clear_conversation(&mut self) {
         self.conversation.messages.clear();
+        self.token_usage = 0;
     }
 
     pub async fn process_turn(
@@ -140,6 +157,9 @@ impl ConversationalAgent {
                 )
                 .await?;
 
+            self.token_usage = self.token_usage.saturating_add(response.token_usage);
+            let _ = events.send(ChatEvent::TokenUsage(self.token_usage));
+
             for word in response.content.split_inclusive(' ') {
                 let _ = events.send(ChatEvent::Token(word.to_string()));
             }
@@ -168,7 +188,7 @@ impl ConversationalAgent {
                 });
 
                 let tool = match self.tools.iter().find(|t| t.def().name == tc.name) {
-                    Some(t) => t,
+                    Some(t) => t.clone(),
                     None => {
                         let err = format!("unknown tool: {}", tc.name);
                         let _ = events.send(ChatEvent::ToolError {
@@ -184,19 +204,36 @@ impl ConversationalAgent {
                 let def = tool.def();
                 if def.is_destructive && !self.config.allow_destructive {
                     let details = format!("{} with args: {}", tc.name, tc.args);
+                    let (tx, rx) = tokio::sync::oneshot::channel::<ConfirmationAction>();
                     let _ = events.send(ChatEvent::ConfirmRequest {
                         id: tc.id.clone(),
                         name: tc.name.clone(),
                         details,
+                        response: tx,
                     });
-                    let err = "destructive tool blocked by allow_destructive=false".to_string();
-                    let _ = events.send(ChatEvent::ToolError {
-                        id: tc.id.clone(),
-                        name: tc.name.clone(),
-                        error: err.clone(),
-                    });
-                    tool_parts.push(format!("[tool {} blocked: requires confirmation]", tc.name));
-                    continue;
+
+                    match rx.await {
+                        Ok(ConfirmationAction::AllowOnce) => {}
+                        Ok(ConfirmationAction::AllowSession) => {
+                            self.config.allow_destructive = true;
+                        }
+                        Ok(ConfirmationAction::AllowDir) => {}
+                        Ok(ConfirmationAction::AskAgent(msg)) => {
+                            self.conversation.messages.push(ChatMessage::user(&msg));
+                            tool_parts.push(format!("[tool {}: user asked agent to explain]", tc.name));
+                            continue;
+                        }
+                        Ok(ConfirmationAction::Deny) | Err(_) => {
+                            let err = "destructive tool blocked by user".to_string();
+                            let _ = events.send(ChatEvent::ToolError {
+                                id: tc.id.clone(),
+                                name: tc.name.clone(),
+                                error: err.clone(),
+                            });
+                            tool_parts.push(format!("[tool {} blocked by user]", tc.name));
+                            continue;
+                        }
+                    }
                 }
 
                 match tool.call(tc.args.clone()).await {

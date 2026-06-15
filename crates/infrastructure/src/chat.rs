@@ -35,7 +35,7 @@ impl ChatBackend for SamplingChatBackend {
         let conversation = LlmConversation {
             system_prompt: system_prompt.map(|s| s.to_string()),
             messages: llm_messages,
-            max_tokens: 4096,
+            max_tokens: 200_000,
             tools: tool_defs.to_vec(),
         };
 
@@ -48,6 +48,7 @@ impl ChatBackend for SamplingChatBackend {
         Ok(ChatResponse {
             content: response.content,
             tool_calls: response.tool_calls,
+            token_usage: response.token_usage,
         })
     }
 }

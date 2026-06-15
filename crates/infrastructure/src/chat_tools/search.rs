@@ -6,12 +6,21 @@ use std::path::Path;
 
 pub struct SearchFiles {
     root_dir: String,
+    ignore_set: Option<GlobSet>,
 }
 
 impl SearchFiles {
     pub fn new(root_dir: impl Into<String>) -> Self {
         Self {
             root_dir: root_dir.into(),
+            ignore_set: None,
+        }
+    }
+
+    pub fn with_ignore(root_dir: impl Into<String>, ignore_set: Option<GlobSet>) -> Self {
+        Self {
+            root_dir: root_dir.into(),
+            ignore_set,
         }
     }
 
@@ -60,7 +69,7 @@ impl Tool for SearchFiles {
         let root = Path::new(&self.root_dir);
         let mut results = Vec::new();
 
-        match walk_dir(root, &globset, max_results, &mut results) {
+        match walk_dir(root, root, &globset, max_results, &mut results, &self.ignore_set) {
             Ok(_) => {
                 if results.is_empty() {
                     ToolResult::Text("No matching files found.".into())
@@ -75,9 +84,11 @@ impl Tool for SearchFiles {
 
 fn walk_dir(
     dir: &Path,
+    root: &Path,
     globset: &GlobSet,
     max: usize,
     results: &mut Vec<String>,
+    ignore_set: &Option<GlobSet>,
 ) -> Result<(), String> {
     if results.len() >= max {
         return Ok(());
@@ -90,10 +101,25 @@ fn walk_dir(
         let entry = entry.map_err(|e| format!("entry error: {e}"))?;
         let path = entry.path();
         if path.is_dir() {
-            walk_dir(&path, globset, max, results)?;
-        } else if globset.is_match(&path) {
-            results.push(path.to_string_lossy().to_string());
+            if !is_ignored(&path, root, ignore_set) {
+                walk_dir(&path, root, globset, max, results, ignore_set)?;
+            }
+        } else if !is_ignored(&path, root, ignore_set) {
+            let rel = path.strip_prefix(root).unwrap_or(&path);
+            if globset.is_match(rel) {
+                results.push(path.to_string_lossy().to_string());
+            }
         }
     }
     Ok(())
+}
+
+fn is_ignored(path: &Path, root: &Path, ignore_set: &Option<GlobSet>) -> bool {
+    match ignore_set {
+        Some(set) => {
+            let rel = path.strip_prefix(root).unwrap_or(path);
+            set.is_match(rel)
+        }
+        None => false,
+    }
 }

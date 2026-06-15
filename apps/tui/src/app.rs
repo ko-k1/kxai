@@ -98,9 +98,12 @@ impl App {
                 .and_then(|pr| load_agent_backend(agent_type, pr, &self.daemon))
             {
                 let daemon_client = self.daemon.daemon_client();
-                let tools = load_agent_tools(agent_type, &root, daemon_client);
+                let ignore_set = project_root.as_ref()
+                    .and_then(|pr| kxai_infrastructure::chat_tools::load_agentignore(&pr.join(".koteli")));
+                let tools = load_agent_tools(agent_type, &root, daemon_client, ignore_set);
+                let allow_destructive = resolve_allow_destructive(agent_type.allows_write(), project_root.as_ref());
                 let config = ChatConfig {
-                    allow_destructive: agent_type.allows_write(),
+                    allow_destructive,
                     system_prompt,
                     ..Default::default()
                 };
@@ -140,9 +143,12 @@ impl App {
             .as_ref()
             .and_then(|pr| load_agent_backend(agent_type, pr, &self.daemon))
         {
-            let tools = load_agent_tools(agent_type, &root, self.daemon.daemon_client());
+            let ignore_set = project_root.as_ref()
+                .and_then(|pr| kxai_infrastructure::chat_tools::load_agentignore(&pr.join(".koteli")));
+            let tools = load_agent_tools(agent_type, &root, self.daemon.daemon_client(), ignore_set);
+            let allow_destructive = resolve_allow_destructive(agent_type.allows_write(), project_root.as_ref());
             let config = ChatConfig {
-                allow_destructive: agent_type.allows_write(),
+                allow_destructive,
                 system_prompt,
                 ..Default::default()
             };
@@ -311,27 +317,69 @@ fn load_agent_tools(
     agent_type: AgentType,
     root_dir: &str,
     daemon_client: Option<Arc<Mutex<DaemonClient>>>,
+    ignore_set: Option<globset::GlobSet>,
 ) -> Vec<Arc<dyn kxai_core::tool::Tool>> {
     if let Some(client) = daemon_client {
         kxai_infrastructure::chat_tools::tools_with_daemon_agent(
             root_dir,
             agent_type.allows_write(),
             client,
+            ignore_set,
         )
     } else {
         kxai_infrastructure::chat_tools::per_agent_tools(
             root_dir,
             agent_type.allows_write(),
             agent_type.allows_command(),
+            ignore_set,
         )
     }
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct ChatCfg {
     llm_provider: Option<String>,
     llm_api_key: Option<String>,
     llm_model: Option<String>,
     llm_base_url: Option<String>,
     llm_temperature: Option<f64>,
+    allow_destructive: Option<bool>,
+}
+
+fn read_project_cfg(project_root: &Path) -> Option<ProjectCfg> {
+    let path = project_root.join("koteli/koteli.toml");
+    let contents = std::fs::read_to_string(path).ok()?;
+    toml::from_str(&contents).ok()
+}
+
+fn resolve_allow_destructive(agent_default: bool, project_root: Option<&PathBuf>) -> bool {
+    let kxai_val = project_root
+        .and_then(|pr| load_chat_config(pr))
+        .and_then(|c| c.allow_destructive);
+    let project_val = project_root.and_then(|pr| read_project_cfg(pr)).and_then(|c| c.allow_destructive);
+    project_val.or(kxai_val).unwrap_or(agent_default)
+}
+
+pub(crate) fn persist_allow_destructive(koteli_path: &Path) {
+    if let Err(e) = std::fs::create_dir_all(koteli_path) {
+        tracing::error!("failed to create koteli dir: {e}");
+        return;
+    }
+    let toml_path = koteli_path.join("koteli.toml");
+    let mut cfg = if toml_path.exists() {
+        std::fs::read_to_string(&toml_path)
+            .ok()
+            .and_then(|s| toml::from_str::<ProjectCfg>(&s).ok())
+            .unwrap_or_default()
+    } else {
+        ProjectCfg::default()
+    };
+    cfg.allow_destructive = Some(true);
+    let contents = toml::to_string_pretty(&cfg).unwrap_or_default();
+    let _ = std::fs::write(&toml_path, contents);
+}
+
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+struct ProjectCfg {
+    allow_destructive: Option<bool>,
 }

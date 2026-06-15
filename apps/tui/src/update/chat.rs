@@ -1,13 +1,12 @@
 use std::time::{Duration, Instant};
 
+use kxai_core::chat::ConfirmationAction;
+
 use crate::app::App;
 use crate::model::chat::{AgentType, ChatEntry, ChatEntryKind, SLASH_COMMANDS};
 use crate::model::Mode;
 
 fn handle_slash_command(app: &mut App, input: &str) -> bool {
-    // Extract App fields needed by specific commands before borrowing chat
-    let token_usage = app.token_usage;
-    let max_tokens = app.max_tokens;
     let current_dir = app.current_dir.clone();
 
     let chat = app.chat_model.as_mut().unwrap();
@@ -42,15 +41,17 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
             false
         }
         "/cost" => {
-            let pct = if max_tokens > 0 {
-                token_usage as f64 / max_tokens as f64 * 100.0
+            let usage = chat.token_usage;
+            let limit = chat.max_tokens;
+            let pct = if limit > 0 {
+                usage as f64 / limit as f64 * 100.0
             } else {
                 0.0
             };
             chat.entries.push(ChatEntry {
                 kind: ChatEntryKind::System,
                 text: format!(
-                    "Token usage: {token_usage} / {max_tokens} ({pct:.1}%)"
+                    "Token usage: {usage} / {limit} ({pct:.1}%)"
                 ),
                 rendered: String::new(),
                 cached_lines: Vec::new(),
@@ -77,6 +78,47 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
         "/agent" => {
             chat.show_agent_picker = true;
             chat.agent_picker_selection = 0;
+            chat.input.clear();
+            chat.cursor = 0;
+            false
+        }
+        "/init" => {
+            let koteli_dir = std::path::Path::new(&current_dir).join(".koteli");
+            let result = (|| -> std::io::Result<()> {
+                std::fs::create_dir_all(&koteli_dir)?;
+                let toml_path = koteli_dir.join("koteli.toml");
+                if !toml_path.exists() {
+                    std::fs::write(&toml_path, r#"# Project init config — overrides .kxai/ defaults
+allow_destructive = true
+"#)?;
+                }
+                let ignore_path = koteli_dir.join(".agentignore");
+                if !ignore_path.exists() {
+                    std::fs::write(&ignore_path, r#"# Agent ignore patterns (glob syntax, one per line)
+# .git/
+# target/
+# node_modules/
+"#)?;
+                }
+                Ok(())
+            })();
+            match result {
+                Ok(_) => chat.entries.push(ChatEntry {
+                    kind: ChatEntryKind::System,
+                    text: format!("Created .koteli/ project config at {}", koteli_dir.display()),
+                    rendered: String::new(),
+                    cached_lines: Vec::new(),
+                    cached_width: 0,
+                }),
+                Err(e) => chat.entries.push(ChatEntry {
+                    kind: ChatEntryKind::System,
+                    text: format!("Failed to create koteli config: {e}"),
+                    rendered: String::new(),
+                    cached_lines: Vec::new(),
+                    cached_width: 0,
+                }),
+            }
+            chat.scroll_to_end();
             chat.input.clear();
             chat.cursor = 0;
             false
@@ -125,6 +167,11 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
     };
 
+    // Confirmation dialog takes priority over all other key handling
+    if chat.pending_confirmation.is_some() {
+        return handle_confirmation_key(chat, key);
+    }
+
     let is_slash = chat.input.starts_with('/');
 
     // Detect paste: if Enter arrives within 50ms of the previous key event,
@@ -161,14 +208,6 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.show_help = false;
             false
         }
-        KeyCode::Esc if chat.agent_busy && chat.is_interrupt_armed() => {
-            chat.interrupt();
-            false
-        }
-        KeyCode::Esc if chat.agent_busy => {
-            chat.arm_interrupt();
-            false
-        }
         KeyCode::Esc if is_slash && chat.input.len() > 1 => {
             chat.input.truncate(1);
             chat.cursor = chat.cursor.min(1);
@@ -179,6 +218,14 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.input.clear();
             chat.cursor = 0;
             chat.reset_slash_selection();
+            false
+        }
+        KeyCode::Esc if chat.agent_busy && chat.is_interrupt_armed() => {
+            chat.interrupt();
+            false
+        }
+        KeyCode::Esc if chat.agent_busy => {
+            chat.arm_interrupt();
             false
         }
         KeyCode::Esc => {
@@ -198,7 +245,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                 // Extract input and clear chat, then drop borrow
                 let (input_text, is_slash_cmd) = {
                     let input = chat.input.trim().to_string();
-                    if input.is_empty() || chat.agent_busy {
+                    if input.is_empty() || (chat.agent_busy && !is_slash) {
                         return false;
                     }
                     let is_slash = input.starts_with('/');
@@ -302,6 +349,73 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         _ => false,
+    }
+}
+
+fn handle_confirmation_key(chat: &mut crate::model::chat::ChatModel, key: &crossterm::event::KeyEvent) -> bool {
+    use crossterm::event::KeyCode;
+
+    let in_ask_mode = chat.pending_confirmation.as_ref().is_some_and(|pc| pc.ask_mode);
+
+    if in_ask_mode {
+        let pc = chat.pending_confirmation.as_mut().unwrap();
+        match key.code {
+            KeyCode::Esc => {
+                pc.ask_mode = false;
+                false
+            }
+            KeyCode::Enter => {
+                let pc = chat.pending_confirmation.take().unwrap();
+                let _ = pc.response_tx.send(ConfirmationAction::AskAgent(pc.ask_text));
+                false
+            }
+            KeyCode::Char(c) => {
+                pc.ask_text.push(c);
+                false
+            }
+            KeyCode::Backspace => {
+                pc.ask_text.pop();
+                false
+            }
+            _ => false,
+        }
+    } else {
+        match key.code {
+            KeyCode::Esc => {
+                let pc = chat.pending_confirmation.take().unwrap();
+                let _ = pc.response_tx.send(ConfirmationAction::Deny);
+                false
+            }
+            KeyCode::Enter => {
+                let mut pc = chat.pending_confirmation.take().unwrap();
+                match pc.selection {
+                    0 => { let _ = pc.response_tx.send(ConfirmationAction::AllowOnce); }
+                    1 => { let _ = pc.response_tx.send(ConfirmationAction::AllowSession); }
+                     2 => {
+                        crate::app::persist_allow_destructive(&pc.koteli_path);
+                        let _ = pc.response_tx.send(ConfirmationAction::AllowDir);
+                    }
+                    3 => {
+                        pc.ask_mode = true;
+                        chat.pending_confirmation = Some(pc);
+                        return false;
+                    }
+                    _ => { let _ = pc.response_tx.send(ConfirmationAction::Deny); }
+                }
+                false
+            }
+            KeyCode::Tab | KeyCode::Right => {
+                let pc = chat.pending_confirmation.as_mut().unwrap();
+                pc.selection = (pc.selection + 1) % 5;
+                false
+            }
+            KeyCode::BackTab | KeyCode::Left => {
+                let pc = chat.pending_confirmation.as_mut().unwrap();
+                pc.selection = (pc.selection + 4) % 5;
+                false
+            }
+            _ => false,
+        }
     }
 }
 

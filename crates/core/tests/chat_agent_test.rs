@@ -36,11 +36,13 @@ impl ChatBackend for TestBackend {
                     name: self.tool_name.into(),
                     args: json!({"text": "hello world"}),
                 }],
+                token_usage: 0,
             })
         } else {
             Ok(ChatResponse {
                 content: format!("response to: {last}"),
                 tool_calls: Vec::new(),
+                token_usage: 0,
             })
         }
     }
@@ -160,23 +162,28 @@ async fn test_destructive_tool_blocked() {
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(DestructiveTool)];
     let config = ChatConfig {
         allow_destructive: false,
+        max_turns: 10,
         ..ChatConfig::default()
     };
     let mut agent = ConversationalAgent::new(backend, tools, config);
     let (tx, mut rx) = mpsc::unbounded_channel();
 
-    agent.process_turn("use the tool".into(), tx).await.unwrap();
+    let handle = tokio::spawn(async move {
+        agent.process_turn("use the tool".into(), tx).await.unwrap();
+    });
 
     let mut events = Vec::new();
     while let Some(event) = rx.recv().await {
-        events.push(event);
+        match event {
+            ChatEvent::ConfirmRequest { response, .. } => {
+                let _ = response.send(kxai_core::chat::ConfirmationAction::Deny);
+            }
+            e => events.push(e),
+        }
     }
 
-    assert!(
-        events
-            .iter()
-            .any(|e| matches!(e, ChatEvent::ConfirmRequest { .. }))
-    );
+    handle.await.unwrap();
+
     assert!(
         events
             .iter()

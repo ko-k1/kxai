@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Local;
-use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ConversationalAgent};
+use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ConfirmationAction, ConversationalAgent};
 use kxai_core::tool::{ChatMessage, Tool};
 use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
 use ratatui::{layout::Rect, style::Color, text::Line};
@@ -160,9 +160,25 @@ pub struct ChatModel {
     task_handle: Option<JoinHandle<()>>,
     pub last_separator_date: Option<String>,
     pub last_separator_text: Option<String>,
+
+    pub pending_confirmation: Option<PendingConfirmation>,
+
+    pub token_usage: u64,
+    pub max_tokens: u64,
+    last_seen_token_usage: u64,
 }
 
-pub const SLASH_COMMANDS: &[&str] = &["/help", "/agent", "/clear", "/exit", "/retry", "/compact", "/cost", "/model"];
+pub struct PendingConfirmation {
+    pub details: String,
+    pub name: String,
+    pub response_tx: tokio::sync::oneshot::Sender<ConfirmationAction>,
+    pub selection: usize,
+    pub ask_text: String,
+    pub ask_mode: bool,
+    pub koteli_path: std::path::PathBuf,
+}
+
+pub const SLASH_COMMANDS: &[&str] = &["/help", "/agent", "/clear", "/exit", "/retry", "/compact", "/cost", "/model", "/init"];
 
 impl ChatModel {
     pub fn new(
@@ -204,6 +220,7 @@ impl ChatModel {
             model_name: String::new(),
             backend,
             tools,
+            max_tokens: config.max_tokens,
             config,
             input_history: Vec::new(),
             history_index: None,
@@ -217,6 +234,9 @@ impl ChatModel {
             task_handle: None,
             last_separator_date: None,
             last_separator_text: None,
+            pending_confirmation: None,
+            token_usage: 0,
+            last_seen_token_usage: 0,
         }
     }
 
@@ -304,6 +324,7 @@ impl ChatModel {
         self.thinking_started_at = None;
         self.interrupt_arm_at = None;
         self.pending_input = None;
+        self.pending_confirmation = None;
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::ResponseFooter,
             text: format!(
@@ -359,6 +380,9 @@ impl ChatModel {
         self.thinking_started_at = None;
         self.interrupt_arm_at = None;
         self.task_handle = None;
+        self.token_usage = 0;
+        self.max_tokens = self.config.max_tokens;
+        self.last_seen_token_usage = 0;
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::System,
             text: format!("Switched to {} agent ({})", self.current_agent.name(), self.model_name),
@@ -446,13 +470,21 @@ impl ChatModel {
                         cached_width: 0,
                     });
                 }
-                ChatEvent::ConfirmRequest { details, .. } => {
-                    self.entries.push(ChatEntry {
-                        kind: ChatEntryKind::System,
-                        text: format!("[confirmation needed] {details}"),
-                        rendered: String::new(),
-                        cached_lines: Vec::new(),
-                        cached_width: 0,
+                ChatEvent::TokenUsage(usage) => {
+                    let delta = usage.saturating_sub(self.last_seen_token_usage);
+                    self.token_usage = self.token_usage.saturating_add(delta);
+                    self.last_seen_token_usage = usage;
+                }
+                ChatEvent::ConfirmRequest { name, details, response, .. } => {
+                    let cwd = std::env::current_dir().unwrap_or_default();
+                    self.pending_confirmation = Some(PendingConfirmation {
+                        details,
+                        name,
+                        response_tx: response,
+                        selection: 0,
+                        ask_text: String::new(),
+                        ask_mode: false,
+                        koteli_path: cwd.join(".koteli"),
                     });
                 }
                 ChatEvent::Done => {
@@ -471,6 +503,7 @@ impl ChatModel {
                     self.interrupt_arm_at = None;
                     self.task_handle = None;
                     self.pending_input = None;
+                    self.pending_confirmation = None;
                     if let Ok(updated) = self.result_rx.try_recv() {
                         self.messages = updated;
                     }
@@ -504,6 +537,7 @@ impl ChatModel {
                     self.interrupt_arm_at = None;
                     self.task_handle = None;
                     self.pending_input = None;
+                    self.pending_confirmation = None;
                     if let Ok(updated) = self.result_rx.try_recv() {
                         self.messages = updated;
                     }
@@ -545,6 +579,7 @@ impl ChatModel {
         self.thinking_started_at = Some(Instant::now());
         self.interrupt_arm_at = None;
         self.thinking_anim = Some(ThinkingAnimation::new(ThinkingPattern::ThinkingSpinner));
+        self.last_seen_token_usage = 0;
 
         let handle = tokio::spawn(async move {
             let mut agent = ConversationalAgent::new(backend, tools, config);

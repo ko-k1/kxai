@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use clap::Parser;
@@ -89,10 +90,13 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
     };
     let runtime_ctx = init::initialize_runtime(rt_config).await?;
 
+    let koteli_dir = Path::new(&root_canonical).join(".koteli");
+    let ignore_set = kxai_infrastructure::chat_tools::load_agentignore(&koteli_dir);
     let tools: Vec<Arc<dyn Tool>> = chat_tools::tools_with_coding(
         &root_canonical,
         runtime_ctx.cmd_tx.clone(),
         runtime_ctx.event_bus.clone(),
+        ignore_set,
     );
 
     let config = ChatConfig {
@@ -150,40 +154,61 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
 
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
-        if let Err(e) = agent.process_turn(input, tx).await {
-            eprintln!("Error: {e}");
-            continue;
-        }
+        let process = agent.process_turn(input, tx);
+        tokio::pin!(process);
 
-        while let Some(event) = rx.recv().await {
-            match event {
-                ChatEvent::Token(text) => {
-                    print!("{text}");
-                    tokio::io::stdout().flush().await?;
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut process => {
+                    if let Err(e) = result {
+                        eprintln!("Error: {e}");
+                    }
+                    break;
                 }
-                ChatEvent::ToolCallMade { name, args, .. } => {
-                    println!("\n\x1b[33m[tool: {name}]\x1b[0m");
-                    if let Ok(args_str) = serde_json::to_string_pretty(&args) {
-                        if args_str.len() > 200 {
-                            println!("{}...", &args_str[..200]);
-                        } else {
-                            println!("{args_str}");
+                event = rx.recv() => {
+                    let Some(event) = event else { break };
+                    match event {
+                        ChatEvent::Token(text) => {
+                            print!("{text}");
+                            tokio::io::stdout().flush().await?;
+                        }
+                        ChatEvent::ToolCallMade { name, args, .. } => {
+                            println!("\n\x1b[33m[tool: {name}]\x1b[0m");
+                            if let Ok(args_str) = serde_json::to_string_pretty(&args) {
+                                if args_str.len() > 200 {
+                                    println!("{}...", &args_str[..200]);
+                                } else {
+                                    println!("{args_str}");
+                                }
+                            }
+                        }
+                        ChatEvent::ToolSuccess { summary, .. } => {
+                            println!("\x1b[32m✓ {summary}\x1b[0m");
+                        }
+                        ChatEvent::ToolError { error, .. } => {
+                            println!("\x1b[31m✗ {error}\x1b[0m");
+                        }
+                        ChatEvent::ConfirmRequest { details, response, .. } => {
+                            print!("\x1b[33m{details} [Y/n] \x1b[0m");
+                            tokio::io::stdout().flush().await?;
+                            let mut answer = String::new();
+                            tokio::io::BufReader::new(tokio::io::stdin())
+                                .read_line(&mut answer)
+                                .await
+                                .ok();
+                            let action = match answer.trim().to_lowercase().as_str() {
+                                "y" | "yes" => kxai_core::chat::ConfirmationAction::AllowOnce,
+                                _ => kxai_core::chat::ConfirmationAction::Deny,
+                            };
+                            let _ = response.send(action);
+                        }
+                        ChatEvent::TokenUsage(_) => {}
+                        ChatEvent::Done => {}
+                        ChatEvent::Error(e) => {
+                            eprintln!("\n\x1b[31mError: {e}\x1b[0m");
                         }
                     }
-                }
-                ChatEvent::ToolSuccess { summary, .. } => {
-                    println!("\x1b[32m✓ {summary}\x1b[0m");
-                }
-                ChatEvent::ToolError { error, .. } => {
-                    println!("\x1b[31m✗ {error}\x1b[0m");
-                }
-                ChatEvent::ConfirmRequest { details, .. } => {
-                    print!("\x1b[33m{details} [Y/n] \x1b[0m");
-                    tokio::io::stdout().flush().await?;
-                }
-                ChatEvent::Done => {}
-                ChatEvent::Error(e) => {
-                    eprintln!("\n\x1b[31mError: {e}\x1b[0m");
                 }
             }
         }

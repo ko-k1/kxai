@@ -361,6 +361,103 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     if chat.show_agent_picker {
         render_agent_picker(f, chat, area);
     }
+
+    if chat.pending_confirmation.is_some() {
+        render_confirmation_dialog(f, chat, area);
+    }
+}
+
+fn render_confirmation_dialog(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
+    use ratatui::widgets::{Paragraph, Wrap};
+
+    let pc = chat.pending_confirmation.as_ref().unwrap();
+
+    let buttons = [" Allow once ", " Per-session ", " Allow on this dir ", " Ask agent ", " Deny "];
+
+    let detail_lines: Vec<Line> = if pc.ask_mode {
+        let text = if pc.ask_text.is_empty() {
+            "Message for agent:".to_string()
+        } else {
+            pc.ask_text.clone()
+        };
+        vec![
+            Line::from(Span::styled(
+                format!("Tool: {}", pc.name),
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            )),
+            Line::from(Span::styled(&pc.details, Style::default().fg(TEXT))),
+            Line::from(""),
+            Line::from(Span::styled("Ask agent:", Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
+            Line::from(Span::styled(text, Style::default().fg(TEXT))),
+            Line::from(""),
+            Line::from(Span::styled("Enter to send · Esc back", Style::default().fg(MUTED))),
+        ]
+    } else {
+        let mut lines = vec![
+            Line::from(Span::styled(
+                "Allow Destructive Tool?",
+                Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+            )),
+            Line::from(""),
+            Line::from(Span::styled(
+                format!("Tool: {}", pc.name),
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            )),
+            Line::from(Span::styled(&pc.details, Style::default().fg(TEXT))),
+            Line::from(""),
+        ];
+
+        let mut button_line = Vec::new();
+        for (i, label) in buttons.iter().enumerate() {
+            let is_sel = i == pc.selection;
+            let style = if is_sel {
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(ACCENT)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default()
+                    .fg(ACCENT)
+                    .bg(Color::Reset)
+            };
+            button_line.push(Span::styled(label.to_string(), style));
+            button_line.push(Span::raw(" "));
+        }
+        lines.push(Line::from(button_line));
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "↑↓/Tab select · Enter confirm · Esc deny",
+            Style::default().fg(MUTED),
+        )));
+        lines
+    };
+
+    let max_w = detail_lines.iter().map(|l| l.width()).max().unwrap_or(40);
+    let popup_w = ((max_w + 4) as u16).min(area.width.saturating_sub(4));
+    let content_h = detail_lines.len() as u16 + 2;
+    let popup_h = content_h.min(area.height.saturating_sub(2));
+
+    let popup_area = Rect {
+        x: area.x + (area.width.saturating_sub(popup_w)) / 2,
+        y: area.y + (area.height.saturating_sub(popup_h)) / 2,
+        width: popup_w,
+        height: popup_h,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(WARN))
+        .title(" Confirmation ")
+        .title_style(Style::default().fg(WARN).add_modifier(Modifier::BOLD));
+
+    f.render_widget(Clear, popup_area);
+    f.render_widget(
+        Paragraph::new(Text::from(detail_lines))
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        popup_area,
+    );
 }
 
 fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
@@ -489,6 +586,7 @@ fn render_slash_pane(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, 
         ("/compact", "Compact conversation (keep 5)"),
         ("/cost", "Show token usage"),
         ("/model", "Show project info"),
+        ("/init", "Create ./koteli/ project config"),
     ];
     let trimmed = chat.input.trim();
     let matching: Vec<&(&str, &str)> = cmd_pairs.iter().filter(|(cmd, _)| cmd.starts_with(trimmed)).collect();
