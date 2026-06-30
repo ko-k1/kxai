@@ -321,7 +321,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                 .unwrap_or(0.0);
             format!("■ Esc {remaining:.1}s")
         } else {
-            "■ Esc Esc to stop".to_string()
+            "■ Esc to interrupt".to_string()
         };
         let right_text = elapsed;
         let pad = status_rect
