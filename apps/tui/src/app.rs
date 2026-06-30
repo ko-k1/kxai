@@ -122,7 +122,7 @@ impl App {
             chat.entries.push(crate::model::chat::ChatEntry {
                 kind: crate::model::chat::ChatEntryKind::System,
                 text: "Agent is busy. Interrupt or wait before switching agents.".into(),
-                rendered: String::new(),
+                render_key: None,
                 cached_lines: Vec::new(),
                 cached_width: 0,
             });
@@ -171,7 +171,7 @@ impl App {
                 chat.entries.push(crate::model::chat::ChatEntry {
                     kind: crate::model::chat::ChatEntryKind::System,
                     text: "Agent is busy. Interrupt or wait before switching sessions.".into(),
-                    rendered: String::new(),
+                    render_key: None,
                     cached_lines: Vec::new(),
                     cached_width: 0,
                 });
@@ -241,7 +241,7 @@ impl App {
         chat.entries.push(crate::model::chat::ChatEntry {
             kind: crate::model::chat::ChatEntryKind::System,
             text: format!("Loaded session: {}", session_display_title(&info)),
-            rendered: String::new(),
+            render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
         });
@@ -350,7 +350,7 @@ impl App {
                 chat.entries.push(crate::model::chat::ChatEntry {
                     kind: crate::model::chat::ChatEntryKind::System,
                     text: "Agent is busy. Interrupt or wait before compacting.".into(),
-                    rendered: String::new(),
+                    render_key: None,
                     cached_lines: Vec::new(),
                     cached_width: 0,
                 });

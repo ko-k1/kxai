@@ -71,7 +71,7 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.entries.push(ChatEntry {
                 kind: ChatEntryKind::System,
                 text: format!("Token usage: {usage} / {limit} ({pct:.1}%)"),
-                rendered: String::new(),
+                render_key: None,
                 cached_lines: Vec::new(),
                 cached_width: 0,
             });
@@ -84,7 +84,7 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.entries.push(ChatEntry {
                 kind: ChatEntryKind::System,
                 text: format!("Project: {current_dir}"),
-                rendered: String::new(),
+                render_key: None,
                 cached_lines: Vec::new(),
                 cached_width: 0,
             });
@@ -135,14 +135,14 @@ allow_destructive = true
                         "Created .koteli/ project config at {}",
                         koteli_dir.display()
                     ),
-                    rendered: String::new(),
+                    render_key: None,
                     cached_lines: Vec::new(),
                     cached_width: 0,
                 }),
                 Err(e) => chat.entries.push(ChatEntry {
                     kind: ChatEntryKind::System,
                     text: format!("Failed to create koteli config: {e}"),
-                    rendered: String::new(),
+                    render_key: None,
                     cached_lines: Vec::new(),
                     cached_width: 0,
                 }),
@@ -156,7 +156,7 @@ allow_destructive = true
             chat.entries.push(ChatEntry {
                 kind: ChatEntryKind::System,
                 text: format!("Unknown command: {input}. Try /help."),
-                rendered: String::new(),
+                render_key: None,
                 cached_lines: Vec::new(),
                 cached_width: 0,
             });

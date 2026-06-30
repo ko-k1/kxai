@@ -118,7 +118,7 @@ Always explain the problem and your approach before making changes."
 pub struct ChatEntry {
     pub kind: ChatEntryKind,
     pub text: String,
-    pub rendered: String,
+    pub render_key: Option<u64>,
     pub cached_lines: Vec<Line<'static>>,
     pub cached_width: u16,
 }
@@ -221,7 +221,7 @@ impl ChatModel {
         let entries = vec![ChatEntry {
             kind: ChatEntryKind::System,
             text: "kxai chat — type a message and press Enter".into(),
-            rendered: String::new(),
+            render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
         }];
@@ -311,7 +311,7 @@ impl ChatModel {
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::System,
             text: "Conversation cleared".into(),
-            rendered: String::new(),
+            render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
         });
@@ -346,7 +346,7 @@ impl ChatModel {
             self.entries.push(ChatEntry {
                 kind: ChatEntryKind::System,
                 text: "kxai chat — type a message and press Enter".into(),
-                rendered: String::new(),
+                render_key: None,
                 cached_lines: Vec::new(),
                 cached_width: 0,
             });
@@ -358,7 +358,7 @@ impl ChatModel {
                 ChatRole::User => self.entries.push(ChatEntry {
                     kind: ChatEntryKind::UserMessage,
                     text: message.content.clone(),
-                    rendered: String::new(),
+                    render_key: None,
                     cached_lines: Vec::new(),
                     cached_width: 0,
                 }),
@@ -367,7 +367,7 @@ impl ChatModel {
                         self.entries.push(ChatEntry {
                             kind: ChatEntryKind::AssistantToken,
                             text: message.content.clone(),
-                            rendered: String::new(),
+                            render_key: None,
                             cached_lines: Vec::new(),
                             cached_width: 0,
                         });
@@ -377,7 +377,7 @@ impl ChatModel {
                         self.entries.push(ChatEntry {
                             kind: ChatEntryKind::ToolCall,
                             text: format!("[{}] {args}", call.name),
-                            rendered: String::new(),
+                            render_key: None,
                             cached_lines: Vec::new(),
                             cached_width: 0,
                         });
@@ -386,7 +386,7 @@ impl ChatModel {
                 ChatRole::Tool => self.entries.push(ChatEntry {
                     kind: ChatEntryKind::ToolSuccess,
                     text: message.content.clone(),
-                    rendered: String::new(),
+                    render_key: None,
                     cached_lines: Vec::new(),
                     cached_width: 0,
                 }),
@@ -414,7 +414,7 @@ impl ChatModel {
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::Separator,
             text: if sep_is_new { sep_text } else { String::new() },
-            rendered: String::new(),
+            render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
         });
@@ -422,7 +422,7 @@ impl ChatModel {
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::UserMessage,
             text: input.clone(),
-            rendered: String::new(),
+            render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
         });
@@ -490,7 +490,7 @@ impl ChatModel {
                 model,
                 elapsed,
             ),
-            rendered: String::new(),
+            render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
         });
@@ -543,7 +543,7 @@ impl ChatModel {
                 self.current_agent.name(),
                 self.model_name
             ),
-            rendered: String::new(),
+            render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
         });
@@ -583,7 +583,7 @@ impl ChatModel {
             self.entries.push(ChatEntry {
                 kind: ChatEntryKind::System,
                 text: format!("Nothing to compact — fewer than {keep} messages"),
-                rendered: String::new(),
+                render_key: None,
                 cached_lines: Vec::new(),
                 cached_width: 0,
             });
@@ -605,7 +605,7 @@ impl ChatModel {
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::System,
             text: format!("Conversation compacted — showing last {keep} messages"),
-            rendered: String::new(),
+            render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
         });
@@ -643,7 +643,7 @@ impl ChatModel {
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::ResponseFooter,
             text: footer,
-            rendered: String::new(),
+            render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
         });
@@ -663,14 +663,14 @@ impl ChatModel {
                         && matches!(last.kind, ChatEntryKind::AssistantToken)
                     {
                         last.text.push_str(&text);
-                        last.rendered.clear();
+                        last.render_key = None;
                         last.cached_lines.clear();
                         continue;
                     }
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::AssistantToken,
                         text,
-                        rendered: String::new(),
+                        render_key: None,
                         cached_lines: Vec::new(),
                         cached_width: 0,
                     });
@@ -681,7 +681,7 @@ impl ChatModel {
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::ToolCall,
                         text: format!("[{name}] {args_str}"),
-                        rendered: String::new(),
+                        render_key: None,
                         cached_lines: Vec::new(),
                         cached_width: 0,
                     });
@@ -690,7 +690,7 @@ impl ChatModel {
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::ToolSuccess,
                         text: summary,
-                        rendered: String::new(),
+                        render_key: None,
                         cached_lines: Vec::new(),
                         cached_width: 0,
                     });
@@ -699,7 +699,7 @@ impl ChatModel {
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::ToolError,
                         text: format!("{name}: {error}"),
-                        rendered: String::new(),
+                        render_key: None,
                         cached_lines: Vec::new(),
                         cached_width: 0,
                     });

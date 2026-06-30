@@ -7,11 +7,22 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Paragraph},
 };
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+
 use crate::app::App;
 use crate::markdown;
 use crate::model::chat::{AgentType, ChatEntryKind, ChatModel};
 use crate::session::{SessionInfo, SessionStore};
 use crate::view::theme::*;
+
+fn render_cache_key(text: &str, width: u16, mode: markdown::MarkdownRenderMode) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    width.hash(&mut hasher);
+    mode.hash(&mut hasher);
+    hasher.finish()
+}
 
 fn wrap_line(line: &Line<'static>, max_width: usize) -> Vec<Line<'static>> {
     wrap_line_skip(line, max_width, true)
@@ -128,10 +139,26 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let mut lines: Vec<Line> = Vec::new();
     let mut line_offsets: Vec<usize> = Vec::new();
 
-    for entry in chat.entries.iter_mut() {
+    let agent_busy = chat.agent_busy;
+    let last_assistant_idx = chat
+        .entries
+        .iter()
+        .rposition(|entry| entry.kind == ChatEntryKind::AssistantToken);
+
+    for (entry_idx, entry) in chat.entries.iter_mut().enumerate() {
         line_offsets.push(lines.len());
 
-        if entry.text != entry.rendered || entry.cached_width != chunks[0].width {
+        let markdown_mode = if entry.kind == ChatEntryKind::AssistantToken
+            && agent_busy
+            && Some(entry_idx) == last_assistant_idx
+        {
+            markdown::MarkdownRenderMode::Streaming
+        } else {
+            markdown::MarkdownRenderMode::Final
+        };
+        let render_key = render_cache_key(&entry.text, chunks[0].width, markdown_mode);
+
+        if entry.render_key != Some(render_key) || entry.cached_width != chunks[0].width {
             let mut entry_lines: Vec<Line> = Vec::new();
             let (prefix, color) = match entry.kind {
                 ChatEntryKind::UserMessage => ("You", ACCENT),
@@ -149,7 +176,13 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                     format!("[{prefix}] "),
                     Style::default().fg(color).add_modifier(Modifier::BOLD),
                 )));
-                markdown::render_markdown_into(&mut entry_lines, &entry.text, Some(avail));
+                entry_lines.extend(markdown::render_markdown(
+                    &entry.text,
+                    markdown::MarkdownRenderOptions {
+                        max_width: Some(avail),
+                        mode: markdown_mode,
+                    },
+                ));
             } else if entry.kind == ChatEntryKind::Separator {
                 if entry.text.is_empty() {
                     entry_lines.push(Line::from(Span::styled(
@@ -204,11 +237,15 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                 ]));
             }
 
-            entry.cached_lines = entry_lines
-                .into_iter()
-                .flat_map(|l| wrap_line(&l, avail))
-                .collect();
-            entry.rendered = entry.text.clone();
+            entry.cached_lines = if entry.kind == ChatEntryKind::AssistantToken {
+                entry_lines
+            } else {
+                entry_lines
+                    .into_iter()
+                    .flat_map(|l| wrap_line(&l, avail))
+                    .collect()
+            };
+            entry.render_key = Some(render_key);
             entry.cached_width = chunks[0].width;
         }
 

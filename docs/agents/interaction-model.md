@@ -147,6 +147,8 @@ kxai chat --provider anthropic --allow-destructive
 
 Runs a REPL loop. See [`conversational-agent.md`](conversational-agent.md).
 
+The TUI chat view renders assistant responses with terminal-native rich markdown, including headings, lists, code blocks, links, blockquotes, and tables.
+
 ## TUI (`kxai-tui`)
 
 Terminal dashboard built with Ratatui. Connects to a running daemon via auto-discovered port.

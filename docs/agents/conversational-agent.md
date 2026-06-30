@@ -65,6 +65,8 @@ pub trait Tool: Send + Sync {
 
 The conversational agent emits a stream of `ChatEvent` values. Each UI layer (CLI, TUI, GUI) renders these differently.
 
+Markdown presentation is a UI concern: the TUI may render assistant text as rich markdown, but providers and tools exchange plain protocol events only.
+
 ```rust
 // crates/core/src/chat.rs
 
