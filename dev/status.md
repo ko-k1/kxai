@@ -1,6 +1,6 @@
 ---
 title: Project Status
-last_updated: 2026-05-17
+last_updated: 2026-06-29
 build_command: cargo build --workspace --exclude kxai-gui
 test_command: cargo test --workspace --exclude kxai-gui
 ---
@@ -17,7 +17,7 @@ test_command: cargo test --workspace --exclude kxai-gui
 | `kxai-shared` | lib | ✅ | ✅ pass |
 | `kxai-core` | lib | ✅ | ✅ pass |
 | `kxai-client` | lib | ✅ | ✅ pass |
-| `kxai-agents` | lib | ✅ | — |
+| `kxai-agents` | lib | ✅ | ✅ 5 pass |
 | `kxai-semantic` | lib | ✅ | — |
 | `kxai-infrastructure` | lib | ✅ | ✅ 23 pass |
 | `kxai-cli` | bin | ✅ | ✅ pass |
@@ -70,13 +70,12 @@ test_command: cargo test --workspace --exclude kxai-gui
 
 ## Known Gaps
 
-1. **No real LLM integration in task workflow** — `MockWorkflowDriver` completes instantly (~8ms). Real LLM backends exist but not wired into batch task execution
-2. **GUI needs GPU deps** — compiles on macOS/Linux with Metal/X11 but not Windows
-3. **Docs partially synced** — core docs (architecture, configuration, interaction-model, roadmap, INDEX, glossary) synced. Still aspirational: `agent-model.md`, `security-model.md`, `event-system.md`, `observability.md`, `coding-restriction.md`, `future-directions.md`
-4. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
-5. **Chat agent missing `run_coding_task` tool** — requires child `WorkerAgent` spawning, not yet implemented
-6. **No undo system** — `/undo` command in chat not yet built
-7. **Inspecting agents via CLI** — `kxai agent inspect` has no RPC on the daemon yet
+1. **GUI needs GPU deps** — compiles on macOS/Linux with Metal/X11 but not Windows
+2. **Docs partially synced** — core docs (architecture, configuration, interaction-model, roadmap, INDEX, glossary) synced. Still aspirational: `security-model.md`, `event-system.md`, `observability.md`, `coding-restriction.md`, `future-directions.md`
+3. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
+4. **Chat agent missing `run_coding_task` tool** — requires child `WorkerAgent` spawning, not yet implemented
+5. **No undo system** — `/undo` command in chat not yet built
+6. **Inspecting agents via CLI** — `kxai agent inspect` has no RPC on the daemon yet
 
 ## Common Commands
 

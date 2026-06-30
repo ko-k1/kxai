@@ -1,7 +1,7 @@
 ---
 title: Implementation Gaps
 subtitle: What the docs describe vs. what actually exists
-last_updated: 2026-06-01
+last_updated: 2026-06-30
 ---
 
 # Implementation Gaps
@@ -24,7 +24,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 |-----------|--------|---------|
 | Root Coordinator agent | ⚪ Design | No coordinator agent exists. Task dispatch is direct via `Runtime::spawn_agent`. |
 | Domain Lead agent | ⚪ Design | Only one agent role (`AgentRole::Worker`) exists. No domain ownership model. |
-| Worker agent | 🟡 Partial | `MockWorkerAgent` exists and executes a tool-calling loop, but uses `MockBackend` (~8ms completion). Real LLM backends (OpenAI, Anthropic, Gemini) exist as provider traits but are NOT wired into the task execution path. |
+| Worker agent | 🟢 Done | `WorkerAgent` executes single-file tasks through the configured `SamplingBackend`, uses shared tool-loop control, and reports scoped repository changes. `MockWorkerAgent` is only a compatibility alias. |
 | Reviewer / Planner / Tester agents | ⚪ Design | Not implemented in any form. |
 | Agent lifecycle FSM (8 states) | ⚪ Design | Real state is `TaskState` (9 states: Pending→Cancelled). No `AgentState` FSM exists. Agent lifecycle is: spawn → execute → complete/fail → destroy. |
 | Suspension mechanism | ⚪ Design | No agent suspension exists. Cancellation sends shutdown message; no resume/pause. |
@@ -88,7 +88,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 |-----------|--------|---------|
 | Task creation + scheduling | 🟢 Done | Full lifecycle: create → queue → dispatch → spawn → execute → complete/fail. |
 | Repository snapshot | 🟢 Done | `FilesystemRepository::snapshot()` works. |
-| LLM-based AI Think | 🔴 Stub | `MockBackend` used in task execution. Real provider traits exist but aren't wired. |
+| LLM-based AI Think | 🟢 Done | Task execution uses the configured `SamplingBackend`; `MockBackend` remains the offline default provider. |
 | Validation pipeline (6 stages) | 🔴 Stub | `ValidationPipeline` struct defined in `kxai-infrastructure` but most checks are no-ops. |
 | Commit proposal + merge | 🟡 Partial | `WorkflowDriver` completes tasks. `CommitProposal`/`CommitAccepted` events fire. No real merge conflict resolution. |
 | Rollback | 🟢 Done | `RollbackInitiated` event exists. Rollback path works via snapshot restore. |
@@ -155,12 +155,12 @@ implemented. This document lists every feature that is **not yet built**, groupe
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| Tool permissions (read/write) | 🟢 Done | `ToolPermissions` on Task, enforced in `execute_tool`. |
+| Tool permissions (read/write) | 🟢 Done | `ToolPermissions` on Task, enforced by factory capability wrapping and worker repository tools. |
 | Sandbox isolation (temp dir) | 🟢 Done | Worker executes in project directory with file-scope enforcement. |
 | Sandbox (git worktree) | ⚪ Design | Not implemented. |
 | Sandbox (container) | ⚪ Design | Not implemented. |
 | Sandbox (Firecracker microVM) | ⚪ Design | Not implemented. |
-| Capability-based agent permissions | ⚪ Design | Not implemented. |
+| Capability-based agent permissions | 🟢 Done | `CapabilityEnforcer` wraps worker repositories according to task file scopes. |
 | Signed capability grants | ⚪ Design | Not implemented. |
 | Audit trail (security events) | ⚪ Design | Not implemented beyond EventBus log. |
 
@@ -187,7 +187,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | SSE event stream | 🟢 Done | Bridges EventBus broadcast. |
 | SubscriberRegistry | 🟡 Partial | Registered but not wired to EventBus. |
 | Event filtering | 🟡 Partial | Filter parsed but ignored. |
-| Real LLM agent execution | 🔴 Stub | `MockBackend` completes in ~8ms. |
+| Real LLM agent execution | 🟢 Done | Uses the configured `SamplingBackend`; `MockBackend` completes instantly when the mock provider is selected. |
 | Config loading | 🟢 Done | `.kxai/config.toml` + CLI overrides. |
 | Port file discovery | 🟢 Done | `.kxai/daemon.json` write/read/remove. |
 | Rate limiting | ❌ Not started | No request throttling on TCP or HTTP. |
@@ -206,6 +206,14 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | Chat agent `run_agent_task` tool | ❌ Not started | Sub-agent spawning not wired into chat agent. |
 | `/undo` command | ❌ Not started | Not built. |
 | `kxai agent inspect` | ❌ Not started | No RPC on daemon. |
+
+## Compaction
+
+| Component | Status | Reality |
+|-----------|--------|---------|
+| `/compact` deterministic chat compaction | 🟢 Done | TUI slash command calls `App::compact_chat_session()`, keeps the last 5 messages, inserts `ChatModel::default_compaction_summary(5)`, archives removed messages to `.kxai/session/{uuid}/compactions/{ts}-raw.jsonl`, and resets session token usage to 0. No LLM call is made. |
+| LLM-backed session compaction wiring | 🟡 Partial | `PipelineOrchestrator::run_session_compaction(..., compact_backend, ...)` and `llm_extract` exist, but the slash command does not call them and there is no user-facing deep/LLM compaction mode. |
+| Smart pipeline / CCR retrieval surface | 🟡 Partial | `apps/tui/src/compaction/` has transform and CCR helper code, including in-memory/file/no-op CCR stores. There is no SQLite CCR backend, no `read_compacted_log` tool, and no `/compact deep` command. |
 
 ## TUI (kxai-tui)
 

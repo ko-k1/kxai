@@ -69,8 +69,7 @@ fn highlight_code_into<'a>(lines: &mut Vec<Line<'a>>, code: &str, lang: Option<&
             }
             Err(_) => {
                 lines.push(
-                    Line::from(Span::raw(line.to_string()))
-                        .style(Style::default().bg(CODE_BG)),
+                    Line::from(Span::raw(line.to_string())).style(Style::default().bg(CODE_BG)),
                 );
             }
         }
@@ -159,11 +158,21 @@ fn strip_emojis(s: &str) -> String {
 
 fn make_style(strong: u32, emphasis: u32, heading: u32, in_quote: bool, in_link: bool) -> Style {
     let mut s = Style::default().fg(TEXT);
-    if strong > 0 { s = s.add_modifier(Modifier::BOLD); }
-    if emphasis > 0 { s = s.add_modifier(Modifier::ITALIC); }
-    if heading > 0 { s = s.fg(HEADING).add_modifier(Modifier::BOLD); }
-    if in_quote { s = s.fg(QUOTE); }
-    if in_link { s = s.fg(LINK_COLOR).add_modifier(Modifier::UNDERLINED); }
+    if strong > 0 {
+        s = s.add_modifier(Modifier::BOLD);
+    }
+    if emphasis > 0 {
+        s = s.add_modifier(Modifier::ITALIC);
+    }
+    if heading > 0 {
+        s = s.fg(HEADING).add_modifier(Modifier::BOLD);
+    }
+    if in_quote {
+        s = s.fg(QUOTE);
+    }
+    if in_link {
+        s = s.fg(LINK_COLOR).add_modifier(Modifier::UNDERLINED);
+    }
     s
 }
 
@@ -180,7 +189,9 @@ fn make_border<'a>(left: &str, mid: &str, right: &str, widths: &[usize], style: 
     let mut s = String::from(left);
     for (i, w) in widths.iter().enumerate() {
         s.push_str(&"─".repeat(*w + 2));
-        if i < widths.len() - 1 { s.push_str(mid); }
+        if i < widths.len() - 1 {
+            s.push_str(mid);
+        }
     }
     s.push_str(right);
     Line::from(Span::styled(s, style))
@@ -198,9 +209,16 @@ fn split_cell_lines<'a>(cell: &[Span<'a>]) -> Vec<Vec<Span<'a>>> {
     lines
 }
 
-fn render_table_box<'a>(lines: &mut Vec<Line<'a>>, rows: &[Vec<Vec<Span<'a>>>], is_head: &[bool], max_width: Option<usize>) {
+fn render_table_box<'a>(
+    lines: &mut Vec<Line<'a>>,
+    rows: &[Vec<Vec<Span<'a>>>],
+    is_head: &[bool],
+    max_width: Option<usize>,
+) {
     let num_cols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
-    if num_cols == 0 { return; }
+    if num_cols == 0 {
+        return;
+    }
 
     let mut row_line_counts: Vec<usize> = Vec::new();
     let mut col_widths = vec![0usize; num_cols];
@@ -208,10 +226,14 @@ fn render_table_box<'a>(lines: &mut Vec<Line<'a>>, rows: &[Vec<Vec<Span<'a>>>], 
         let mut max_lines = 0usize;
         for (i, cell) in row.iter().enumerate() {
             let cell_lines = split_cell_lines(cell);
-            if cell_lines.len() > max_lines { max_lines = cell_lines.len(); }
+            if cell_lines.len() > max_lines {
+                max_lines = cell_lines.len();
+            }
             for cl in &cell_lines {
                 let w: usize = cl.iter().map(|s| s.content.chars().count()).sum();
-                if w > col_widths[i] { col_widths[i] = w; }
+                if w > col_widths[i] {
+                    col_widths[i] = w;
+                }
             }
         }
         row_line_counts.push(max_lines.max(1));
@@ -248,10 +270,8 @@ fn render_table_box<'a>(lines: &mut Vec<Line<'a>>, rows: &[Vec<Vec<Span<'a>>>], 
 
     for (row_idx, row) in rows.iter().enumerate() {
         let is_h = is_head.get(row_idx).copied().unwrap_or(false);
-        let cell_lines_list: Vec<Vec<Vec<Span<'_>>>> = row
-            .iter()
-            .map(|c| split_cell_lines(c))
-            .collect();
+        let cell_lines_list: Vec<Vec<Vec<Span<'_>>>> =
+            row.iter().map(|c| split_cell_lines(c)).collect();
         let nlines = row_line_counts[row_idx];
 
         for line_idx in 0..nlines {
@@ -373,7 +393,10 @@ pub fn render_markdown_into<'a>(lines: &mut Vec<Line<'a>>, text: &str, max_width
                 }
                 Tag::Item => {
                     if in_table_cell {
-                        cell_spans.push(Span::styled("- ", make_style(strong, emphasis, heading, in_quote, in_link)));
+                        cell_spans.push(Span::styled(
+                            "- ",
+                            make_style(strong, emphasis, heading, in_quote, in_link),
+                        ));
                     } else {
                         push_line(lines, &mut spans, in_quote);
                         spans.push(Span::styled("• ", Style::default().fg(LIST_MARKER)));
@@ -465,13 +488,23 @@ pub fn render_markdown_into<'a>(lines: &mut Vec<Line<'a>>, text: &str, max_width
                 if in_code {
                     code_buf.push_str(&text);
                 } else if in_table_cell {
-                    cell_spans.push(Span::styled(text.to_string(), make_style(strong, emphasis, heading, in_quote, in_link)));
+                    cell_spans.push(Span::styled(
+                        text.to_string(),
+                        make_style(strong, emphasis, heading, in_quote, in_link),
+                    ));
                 } else {
-                    spans.push(Span::styled(text.to_string(), make_style(strong, emphasis, heading, in_quote, in_link)));
+                    spans.push(Span::styled(
+                        text.to_string(),
+                        make_style(strong, emphasis, heading, in_quote, in_link),
+                    ));
                 }
             }
             Event::Code(text) => {
-                let target = if in_table_cell { &mut cell_spans } else { &mut spans };
+                let target = if in_table_cell {
+                    &mut cell_spans
+                } else {
+                    &mut spans
+                };
                 target.push(Span::styled(
                     text.to_string(),
                     Style::default()
@@ -481,14 +514,23 @@ pub fn render_markdown_into<'a>(lines: &mut Vec<Line<'a>>, text: &str, max_width
             }
             Event::SoftBreak => {
                 if in_table_cell {
-                    cell_spans.push(Span::styled("\n", make_style(strong, emphasis, heading, in_quote, in_link)));
+                    cell_spans.push(Span::styled(
+                        "\n",
+                        make_style(strong, emphasis, heading, in_quote, in_link),
+                    ));
                 } else {
-                    spans.push(Span::styled(" ", make_style(strong, emphasis, heading, in_quote, in_link)));
+                    spans.push(Span::styled(
+                        " ",
+                        make_style(strong, emphasis, heading, in_quote, in_link),
+                    ));
                 }
             }
             Event::HardBreak => {
                 if in_table_cell {
-                    cell_spans.push(Span::styled("\n", make_style(strong, emphasis, heading, in_quote, in_link)));
+                    cell_spans.push(Span::styled(
+                        "\n",
+                        make_style(strong, emphasis, heading, in_quote, in_link),
+                    ));
                 } else {
                     push_line(lines, &mut spans, in_quote);
                 }
@@ -500,8 +542,15 @@ pub fn render_markdown_into<'a>(lines: &mut Vec<Line<'a>>, text: &str, max_width
                     push_line(lines, &mut spans, in_quote);
                     let cleaned = strip_html_tags(&html);
                     if !cleaned.is_empty() {
-                        let target = if in_table_cell { &mut cell_spans } else { &mut spans };
-                        target.push(Span::styled(cleaned, make_style(strong, emphasis, heading, in_quote, in_link)));
+                        let target = if in_table_cell {
+                            &mut cell_spans
+                        } else {
+                            &mut spans
+                        };
+                        target.push(Span::styled(
+                            cleaned,
+                            make_style(strong, emphasis, heading, in_quote, in_link),
+                        ));
                         push_line(lines, &mut spans, in_quote);
                     }
                 }
@@ -509,12 +558,23 @@ pub fn render_markdown_into<'a>(lines: &mut Vec<Line<'a>>, text: &str, max_width
             Event::InlineHtml(html) => {
                 let cleaned = strip_html_tags(&html);
                 if !cleaned.is_empty() {
-                    let target = if in_table_cell { &mut cell_spans } else { &mut spans };
-                    target.push(Span::styled(cleaned, make_style(strong, emphasis, heading, in_quote, in_link)));
+                    let target = if in_table_cell {
+                        &mut cell_spans
+                    } else {
+                        &mut spans
+                    };
+                    target.push(Span::styled(
+                        cleaned,
+                        make_style(strong, emphasis, heading, in_quote, in_link),
+                    ));
                 }
             }
             Event::TaskListMarker(checked) => {
-                let target = if in_table_cell { &mut cell_spans } else { &mut spans };
+                let target = if in_table_cell {
+                    &mut cell_spans
+                } else {
+                    &mut spans
+                };
                 target.push(Span::styled(
                     if checked { "[x]" } else { "[ ]" },
                     Style::default().fg(LIST_MARKER),
@@ -522,7 +582,10 @@ pub fn render_markdown_into<'a>(lines: &mut Vec<Line<'a>>, text: &str, max_width
             }
             Event::Rule => {
                 if in_table_cell {
-                    cell_spans.push(Span::styled("---", make_style(strong, emphasis, heading, in_quote, in_link)));
+                    cell_spans.push(Span::styled(
+                        "---",
+                        make_style(strong, emphasis, heading, in_quote, in_link),
+                    ));
                 }
             }
             _ => {}

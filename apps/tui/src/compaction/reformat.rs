@@ -5,24 +5,19 @@ use regex::Regex;
 static THINKING_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"</?(?:antThinking|thinking|reasoning|scratchpad|inner_monologue)[^>]*>").unwrap()
 });
-static ANSI_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])").unwrap()
-});
+static ANSI_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])").unwrap());
 static TIMESTAMP_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?").unwrap()
 });
-static PID_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\bpid[=: ]\d+|\[PID:\d+\]|\(\d+\)").unwrap()
-});
-static ELAPSED_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b\d+\.\d+ms\b|\b\d+ms\b").unwrap()
-});
-static URL_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"https?://[^\s'\"<>]{100,}"#).unwrap()
-});
-static BASE64_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"data:[^;]+;base64,[A-Za-z0-9+/=]{50,}").unwrap()
-});
+static PID_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bpid[=: ]\d+|\[PID:\d+\]|\(\d+\)").unwrap());
+static ELAPSED_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b\d+\.\d+ms\b|\b\d+ms\b").unwrap());
+static URL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"https?://[^\s'\"<>]{100,}"#).unwrap());
+static BASE64_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"data:[^;]+;base64,[A-Za-z0-9+/=]{50,}").unwrap());
 
 pub fn strip_thinking_blocks(content: &str) -> String {
     THINKING_RE.replace_all(content, "").to_string()
@@ -72,7 +67,8 @@ pub fn minimize_table_whitespace(content: &str) -> String {
             result.push('\n');
             continue;
         }
-        let trimmed = line.split('|')
+        let trimmed = line
+            .split('|')
             .map(|s| s.trim())
             .collect::<Vec<_>>()
             .join("|");
@@ -249,16 +245,30 @@ pub fn toon_convert(content: &str) -> String {
     }
 
     let mut result = String::new();
-    result.push_str(&format!("|{}|\n", keys.iter().map(|k| alias_key(k)).collect::<Vec<_>>().join("|")));
-    result.push_str(&format!("|{}|\n", keys.iter().map(|_| "---").collect::<Vec<_>>().join("|")));
+    result.push_str(&format!(
+        "|{}|\n",
+        keys.iter()
+            .map(|k| alias_key(k))
+            .collect::<Vec<_>>()
+            .join("|")
+    ));
+    result.push_str(&format!(
+        "|{}|\n",
+        keys.iter().map(|_| "---").collect::<Vec<_>>().join("|")
+    ));
 
     for obj in all_objects.iter().take(50) {
-        let row: Vec<String> = keys.iter().map(|k| {
-            obj.get(*k).map(|v| match v {
-                serde_json::Value::String(s) => s.chars().take(40).collect(),
-                other => other.to_string(),
-            }).unwrap_or_default()
-        }).collect();
+        let row: Vec<String> = keys
+            .iter()
+            .map(|k| {
+                obj.get(*k)
+                    .map(|v| match v {
+                        serde_json::Value::String(s) => s.chars().take(40).collect(),
+                        other => other.to_string(),
+                    })
+                    .unwrap_or_default()
+            })
+            .collect();
         result.push_str(&format!("|{}|\n", row.join("|")));
     }
 

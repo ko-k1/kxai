@@ -78,9 +78,15 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
 
 fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
     let (tokens, max_tokens) = if let Some(chat) = &app.chat_model {
-        (format_tokens(chat.token_usage), format_tokens(chat.max_tokens))
+        (
+            format_tokens(chat.token_usage),
+            format_tokens(chat.max_tokens),
+        )
     } else {
-        (format_tokens(app.token_usage), format_tokens(app.max_tokens))
+        (
+            format_tokens(app.token_usage),
+            format_tokens(app.max_tokens),
+        )
     };
 
     let dir = &app.current_dir;
@@ -94,15 +100,13 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
     let padding = area.width.saturating_sub(left_width + right_width + 2);
 
     let line = if padding > 0 {
-        Line::from(vec![
-            left,
-            Span::raw(" ".repeat(padding as usize)),
-            right,
-        ])
+        Line::from(vec![left, Span::raw(" ".repeat(padding as usize)), right])
     } else {
         Line::from(vec![
             Span::styled(
-                dir.chars().take(area.width.saturating_sub(right_width + 3) as usize).collect::<String>(),
+                dir.chars()
+                    .take(area.width.saturating_sub(right_width + 3) as usize)
+                    .collect::<String>(),
                 Style::default().fg(MUTED),
             ),
             Span::raw(" "),

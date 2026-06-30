@@ -27,7 +27,7 @@ impl ChatBackend for SamplingChatBackend {
                     role,
                     content: m.content.clone(),
                     tool_call_id: m.tool_call_id.clone(),
-                    tool_calls: Vec::new(),
+                    tool_calls: m.tool_calls.clone(),
                 }
             })
             .collect();
@@ -35,7 +35,7 @@ impl ChatBackend for SamplingChatBackend {
         let conversation = LlmConversation {
             system_prompt: system_prompt.map(|s| s.to_string()),
             messages: llm_messages,
-            max_tokens: 200_000,
+            max_tokens: 0,
             tools: tool_defs.to_vec(),
         };
 

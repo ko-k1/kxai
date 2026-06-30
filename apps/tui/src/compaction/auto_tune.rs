@@ -15,7 +15,9 @@ pub struct AutoTune {
 
 impl AutoTune {
     pub fn new() -> Self {
-        Self { inner: Mutex::new(HashMap::new()) }
+        Self {
+            inner: Mutex::new(HashMap::new()),
+        }
     }
 
     pub fn record(&self, family: &str, before: u32, after: u32) {
@@ -25,12 +27,15 @@ impl AutoTune {
             0.0
         };
         let mut inner = self.inner.lock().unwrap();
-        inner.entry(family.to_string()).or_default().push(MetricEntry {
-            family: family.to_string(),
-            before_tokens: before,
-            after_tokens: after,
-            saved_pct,
-        });
+        inner
+            .entry(family.to_string())
+            .or_default()
+            .push(MetricEntry {
+                family: family.to_string(),
+                before_tokens: before,
+                after_tokens: after,
+                saved_pct,
+            });
 
         // Keep only last 100 entries per family
         if let Some(entries) = inner.get_mut(family) {
@@ -51,7 +56,8 @@ impl AutoTune {
             return true; // not enough data yet
         }
 
-        let avg_savings: f32 = entries.iter().map(|e| e.saved_pct).sum::<f32>() / entries.len() as f32;
+        let avg_savings: f32 =
+            entries.iter().map(|e| e.saved_pct).sum::<f32>() / entries.len() as f32;
         avg_savings >= min_savings_pct
     }
 
@@ -61,7 +67,8 @@ impl AutoTune {
         if entries.is_empty() {
             return None;
         }
-        let avg_savings: f32 = entries.iter().map(|e| e.saved_pct).sum::<f32>() / entries.len() as f32;
+        let avg_savings: f32 =
+            entries.iter().map(|e| e.saved_pct).sum::<f32>() / entries.len() as f32;
         let total_before: u32 = entries.iter().map(|e| e.before_tokens).sum();
         let total_after: u32 = entries.iter().map(|e| e.after_tokens).sum();
 

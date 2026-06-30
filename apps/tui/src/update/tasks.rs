@@ -2,8 +2,8 @@ use crate::app::App;
 use crate::model::Mode;
 
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
-    use crossterm::event::{KeyCode, KeyModifiers};
     use Mode::*;
+    use crossterm::event::{KeyCode, KeyModifiers};
 
     let is_task_or_detail = matches!(app.mode, TaskList | TaskDetail(_) | Graph(_));
     if is_task_or_detail {

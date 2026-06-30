@@ -6,8 +6,8 @@ use kxai_core::agent::{AgentBehavior, AgentProfile, BehaviorCreationError, Behav
 use kxai_core::event::EventBus;
 use kxai_core::runtime::RuntimeCommand;
 use kxai_infrastructure::capability::CapabilityEnforcer;
-use kxai_infrastructure::llm::provider;
 use kxai_infrastructure::llm::SamplingBackend;
+use kxai_infrastructure::llm::provider;
 use kxai_infrastructure::repository::Repository;
 use kxai_shared::capability::{Action, Capability, ResourcePattern};
 use kxai_shared::id::AgentId;
@@ -118,7 +118,8 @@ impl AppBehaviorFactory {
         let resolved_key = if !profile.api_key.is_empty() {
             profile.api_key.clone()
         } else {
-            let var_names = kxai_infrastructure::llm::provider::provider_env_var_names(&profile.provider);
+            let var_names =
+                kxai_infrastructure::llm::provider::provider_env_var_names(&profile.provider);
             let mut key = None;
             for name in &var_names {
                 if let Ok(val) = std::env::var(name) {
@@ -130,8 +131,7 @@ impl AppBehaviorFactory {
             }
             key.or_else(|| {
                 if profile.provider == self.default_provider {
-                    self.default_api_key.clone()
-                        .filter(|k| !k.is_empty())
+                    self.default_api_key.clone().filter(|k| !k.is_empty())
                 } else {
                     None
                 }
@@ -249,7 +249,7 @@ impl BehaviorFactory for AppBehaviorFactory {
             ))
         };
 
-        let agent = crate::MockWorkerAgent::new_with_prompt(
+        let agent = crate::WorkerAgent::new_with_prompt(
             task.clone(),
             agent_id,
             backend.clone(),

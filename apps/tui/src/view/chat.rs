@@ -1,3 +1,4 @@
+use chrono::{DateTime, Local, Utc};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -7,8 +8,9 @@ use ratatui::{
 };
 
 use crate::app::App;
-use crate::model::chat::{AgentType, ChatEntryKind, ChatModel};
 use crate::markdown;
+use crate::model::chat::{AgentType, ChatEntryKind, ChatModel};
+use crate::session::{SessionInfo, SessionStore};
 use crate::view::theme::*;
 
 fn wrap_line(line: &Line<'static>, max_width: usize) -> Vec<Line<'static>> {
@@ -19,7 +21,11 @@ fn wrap_line_raw(line: &Line<'static>, max_width: usize) -> Vec<Line<'static>> {
     wrap_line_skip(line, max_width, false)
 }
 
-fn wrap_line_skip(line: &Line<'static>, max_width: usize, skip_leading_ws: bool) -> Vec<Line<'static>> {
+fn wrap_line_skip(
+    line: &Line<'static>,
+    max_width: usize,
+    skip_leading_ws: bool,
+) -> Vec<Line<'static>> {
     let chars: Vec<(char, Style)> = line
         .spans
         .iter()
@@ -73,7 +79,10 @@ fn wrap_line_skip(line: &Line<'static>, max_width: usize, skip_leading_ws: bool)
             }
         }
         out.push(Line::from(
-            spans.into_iter().map(|(t, s)| Span::styled(t, s)).collect::<Vec<_>>(),
+            spans
+                .into_iter()
+                .map(|(t, s)| Span::styled(t, s))
+                .collect::<Vec<_>>(),
         ));
 
         start = break_at;
@@ -105,7 +114,9 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     } else {
         wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), input_inner).len()
     };
-    let input_height = (input_wrapped + 2).min(area.height.saturating_sub(3) as usize).max(3);
+    let input_height = (input_wrapped + 2)
+        .min(area.height.saturating_sub(3) as usize)
+        .max(3);
     let show_slash = chat.input.starts_with('/');
 
     let chunks = Layout::default()
@@ -162,25 +173,19 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                     .find(|a| a.name() == agent_name)
                     .map(|a| a.color())
                     .unwrap_or(MUTED);
-                let mut spans = vec![
-                    Span::styled(
-                        agent_name.to_string(),
-                        Style::default().fg(agent_color).add_modifier(Modifier::BOLD),
-                    ),
-                ];
+                let mut spans = vec![Span::styled(
+                    agent_name.to_string(),
+                    Style::default()
+                        .fg(agent_color)
+                        .add_modifier(Modifier::BOLD),
+                )];
                 for part in rest {
                     spans.push(Span::raw(" · "));
                     let is_error = part.starts_with("error") || *part == "interrupted";
                     if is_error {
-                        spans.push(Span::styled(
-                            part.to_string(),
-                            Style::default().fg(ERROR),
-                        ));
+                        spans.push(Span::styled(part.to_string(), Style::default().fg(ERROR)));
                     } else {
-                        spans.push(Span::styled(
-                            part.to_string(),
-                            Style::default().fg(MUTED),
-                        ));
+                        spans.push(Span::styled(part.to_string(), Style::default().fg(MUTED)));
                     }
                 }
                 entry_lines.push(Line::from(spans));
@@ -299,10 +304,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         (raw_content_area, None)
     };
 
-    f.render_widget(
-        Paragraph::new(Text::from(visible_lines)),
-        content_area,
-    );
+    f.render_widget(Paragraph::new(Text::from(visible_lines)), content_area);
 
     if let Some(status_rect) = status_area {
         let elapsed = chat
@@ -322,7 +324,9 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             "■ Esc Esc to stop".to_string()
         };
         let right_text = elapsed;
-        let pad = status_rect.width.saturating_sub(left_text.len() as u16 + right_text.len() as u16 + 1);
+        let pad = status_rect
+            .width
+            .saturating_sub(left_text.len() as u16 + right_text.len() as u16 + 1);
         let status_line = Line::from(vec![
             Span::styled(left_text, Style::default().fg(WARN)),
             Span::raw(" ".repeat(pad as usize)),
@@ -340,7 +344,10 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         let mut scroll_lines: Vec<Line> = Vec::with_capacity(track_h);
         for i in 0..track_h {
             let ch = if i >= thumb_pos && i < thumb_pos + thumb_h {
-                Span::styled("█", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))
+                Span::styled(
+                    "█",
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                )
             } else {
                 Span::styled("█", Style::default().fg(BORDER))
             };
@@ -362,6 +369,10 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         render_agent_picker(f, chat, area);
     }
 
+    if chat.show_session_picker {
+        render_session_picker(f, chat, &app.session_store, area);
+    }
+
     if chat.pending_confirmation.is_some() {
         render_confirmation_dialog(f, chat, area);
     }
@@ -372,7 +383,13 @@ fn render_confirmation_dialog(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
 
     let pc = chat.pending_confirmation.as_ref().unwrap();
 
-    let buttons = [" Allow once ", " Per-session ", " Allow on this dir ", " Ask agent ", " Deny "];
+    let buttons = [
+        " Allow once ",
+        " Per-session ",
+        " Allow on this dir ",
+        " Ask agent ",
+        " Deny ",
+    ];
 
     let detail_lines: Vec<Line> = if pc.ask_mode {
         let text = if pc.ask_text.is_empty() {
@@ -387,10 +404,16 @@ fn render_confirmation_dialog(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
             )),
             Line::from(Span::styled(&pc.details, Style::default().fg(TEXT))),
             Line::from(""),
-            Line::from(Span::styled("Ask agent:", Style::default().fg(WARN).add_modifier(Modifier::BOLD))),
+            Line::from(Span::styled(
+                "Ask agent:",
+                Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+            )),
             Line::from(Span::styled(text, Style::default().fg(TEXT))),
             Line::from(""),
-            Line::from(Span::styled("Enter to send · Esc back", Style::default().fg(MUTED))),
+            Line::from(Span::styled(
+                "Enter to send · Esc back",
+                Style::default().fg(MUTED),
+            )),
         ]
     } else {
         let mut lines = vec![
@@ -416,9 +439,7 @@ fn render_confirmation_dialog(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
                     .bg(ACCENT)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default()
-                    .fg(ACCENT)
-                    .bg(Color::Reset)
+                Style::default().fg(ACCENT).bg(Color::Reset)
             };
             button_line.push(Span::styled(label.to_string(), style));
             button_line.push(Span::raw(" "));
@@ -464,7 +485,10 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
     use ratatui::widgets::Wrap;
 
     fn hdr(s: &str) -> Line<'static> {
-        Line::from(Span::styled(s.to_string(), Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)))
+        Line::from(Span::styled(
+            s.to_string(),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ))
     }
     fn k(k: &str, d: &str) -> Line<'static> {
         Line::from(vec![
@@ -496,6 +520,7 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         k("/compact", "Compact conversation (keep 5)"),
         k("/cost", "Show token usage"),
         k("/model", "Show project info"),
+        k("/session", "Open session picker"),
         Line::from(""),
         mutd(" Click anywhere or press Esc to close"),
     ];
@@ -511,22 +536,37 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
 
     f.render_widget(Clear, popup_area);
-    f.render_widget(Paragraph::new(Text::from(content)).block(block).wrap(Wrap { trim: false }), popup_area);
+    f.render_widget(
+        Paragraph::new(Text::from(content))
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        popup_area,
+    );
 }
 
 fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
-    use ratatui::widgets::Wrap;
     use crate::model::chat::AgentType;
+    use ratatui::widgets::Wrap;
 
     fn agent_line(agent: &AgentType, selected: bool, is_current: bool) -> Line<'static> {
         let name_style = if selected {
-            Style::default().fg(agent.color()).add_modifier(Modifier::BOLD).add_modifier(Modifier::REVERSED)
+            Style::default()
+                .fg(agent.color())
+                .add_modifier(Modifier::BOLD)
+                .add_modifier(Modifier::REVERSED)
         } else {
-            Style::default().fg(agent.color()).add_modifier(Modifier::BOLD)
+            Style::default()
+                .fg(agent.color())
+                .add_modifier(Modifier::BOLD)
         };
         let desc_style = Style::default().fg(MUTED);
         let indicator = if is_current {
-            Span::styled("■", Style::default().fg(agent.color()).add_modifier(Modifier::BOLD))
+            Span::styled(
+                "■",
+                Style::default()
+                    .fg(agent.color())
+                    .add_modifier(Modifier::BOLD),
+            )
         } else {
             Span::raw(" ")
         };
@@ -541,11 +581,18 @@ fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
 
     let mut content = vec![
         Line::from(""),
-        Line::from(Span::styled("  Select Agent", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD))),
+        Line::from(Span::styled(
+            "  Select Agent",
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        )),
         Line::from(""),
     ];
     for (i, agent) in AgentType::list().iter().enumerate() {
-        content.push(agent_line(agent, i == chat.agent_picker_selection, *agent == chat.current_agent));
+        content.push(agent_line(
+            agent,
+            i == chat.agent_picker_selection,
+            *agent == chat.current_agent,
+        ));
     }
     content.push(Line::from(""));
     content.push(Line::from(Span::styled(
@@ -573,7 +620,183 @@ fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
 
     f.render_widget(Clear, popup_area);
-    f.render_widget(Paragraph::new(Text::from(content)).block(block).wrap(Wrap { trim: false }), popup_area);
+    f.render_widget(
+        Paragraph::new(Text::from(content))
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        popup_area,
+    );
+}
+
+fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionStore, area: Rect) {
+    use ratatui::widgets::Wrap;
+
+    let mut sessions: Vec<&SessionInfo> = store.sessions.iter().collect();
+    sessions.sort_by_key(|info| info.updated_at);
+    sessions.reverse();
+
+    let popup_area = super::centered_rect(area, 70, 62);
+    chat.session_picker_area = popup_area;
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(ACCENT))
+        .title(" Sessions ")
+        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+
+    let mut content = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            "  Select Session",
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(
+            "  Enter to load · Esc to close",
+            Style::default().fg(MUTED),
+        )),
+        Line::from(""),
+    ];
+
+    if sessions.is_empty() {
+        content.push(Line::from(Span::styled(
+            "  No saved sessions",
+            Style::default().fg(MUTED),
+        )));
+    } else {
+        let selected = chat
+            .session_picker_selection
+            .min(sessions.len().saturating_sub(1));
+        chat.session_picker_selection = selected;
+
+        let list_height = popup_area.height.saturating_sub(11).max(1) as usize;
+        let half = list_height / 2;
+        let mut start = selected.saturating_sub(half);
+        if start + list_height > sessions.len() {
+            start = sessions.len().saturating_sub(list_height);
+        }
+        let end = (start + list_height).min(sessions.len());
+
+        for (idx, info) in sessions[start..end].iter().enumerate() {
+            let actual_idx = start + idx;
+            content.push(session_line(
+                info,
+                actual_idx == selected,
+                Some(info.id) == store.current_id,
+                popup_area.width.saturating_sub(6) as usize,
+            ));
+        }
+
+        if sessions.len() > list_height {
+            content.push(Line::from(Span::styled(
+                format!("  {} of {}", selected + 1, sessions.len()),
+                Style::default().fg(MUTED),
+            )));
+        }
+
+        let selected_info = sessions[selected];
+        content.push(Line::from(""));
+        content.push(Line::from(vec![
+            Span::styled("  ID: ", Style::default().fg(MUTED)),
+            Span::styled(selected_info.id.to_string(), Style::default().fg(TEXT)),
+        ]));
+        content.push(Line::from(vec![
+            Span::styled("  Model: ", Style::default().fg(MUTED)),
+            Span::styled(selected_info.model.clone(), Style::default().fg(TEXT)),
+        ]));
+        content.push(Line::from(vec![
+            Span::styled("  Tokens: ", Style::default().fg(MUTED)),
+            Span::styled(
+                selected_info.token_usage.to_string(),
+                Style::default().fg(TEXT),
+            ),
+            Span::styled("  Updated: ", Style::default().fg(MUTED)),
+            Span::styled(
+                format_ts(selected_info.updated_at),
+                Style::default().fg(TEXT),
+            ),
+        ]));
+    }
+
+    f.render_widget(Clear, popup_area);
+    f.render_widget(
+        Paragraph::new(Text::from(content))
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        popup_area,
+    );
+}
+
+fn session_line(
+    info: &SessionInfo,
+    selected: bool,
+    is_current: bool,
+    max_width: usize,
+) -> Line<'static> {
+    let marker = if is_current { "*" } else { " " };
+    let title = truncate_chars(&session_title(info), max_width.saturating_sub(36).max(12));
+    let updated = format_ts(info.updated_at);
+    let style = if selected {
+        Style::default().bg(SELECTED)
+    } else {
+        Style::default()
+    };
+    let title_style = if selected {
+        Style::default()
+            .fg(ACCENT)
+            .add_modifier(Modifier::BOLD)
+            .add_modifier(Modifier::REVERSED)
+    } else {
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+    };
+
+    Line::from(vec![
+        Span::styled(format!("  {marker} "), Style::default().fg(MUTED)),
+        Span::styled(
+            format!("{:<8}", short_session_id(info.id)),
+            Style::default().fg(MUTED),
+        ),
+        Span::raw("  "),
+        Span::styled(format!("{title:<24}"), title_style),
+        Span::raw("  "),
+        Span::styled(
+            format!("{:>3} msg", info.message_count),
+            Style::default().fg(TEXT),
+        ),
+        Span::raw("  "),
+        Span::styled(info.agent.clone(), Style::default().fg(MUTED)),
+        Span::raw("  "),
+        Span::styled(updated, Style::default().fg(MUTED)),
+    ])
+    .style(style)
+}
+
+fn session_title(info: &SessionInfo) -> String {
+    let title = info.title.trim();
+    if title.is_empty() {
+        "Untitled".to_string()
+    } else {
+        title.to_string()
+    }
+}
+
+fn short_session_id(id: uuid::Uuid) -> String {
+    id.to_string().chars().take(8).collect()
+}
+
+fn format_ts(ts: DateTime<Utc>) -> String {
+    ts.with_timezone(&Local)
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
+}
+
+fn truncate_chars(value: &str, max_chars: usize) -> String {
+    let mut out = value.chars().take(max_chars).collect::<String>();
+    if value.chars().count() > max_chars && max_chars > 1 {
+        out.pop();
+        out.push('…');
+    }
+    out
 }
 
 fn render_slash_pane(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, input_area: Rect) {
@@ -586,65 +809,99 @@ fn render_slash_pane(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, 
         ("/compact", "Compact conversation (keep 5)"),
         ("/cost", "Show token usage"),
         ("/model", "Show project info"),
+        ("/session", "Open session picker"),
         ("/init", "Create ./koteli/ project config"),
     ];
     let trimmed = chat.input.trim();
-    let matching: Vec<&(&str, &str)> = cmd_pairs.iter().filter(|(cmd, _)| cmd.starts_with(trimmed)).collect();
+    let matching: Vec<&(&str, &str)> = cmd_pairs
+        .iter()
+        .filter(|(cmd, _)| cmd.starts_with(trimmed))
+        .collect();
     let no_match = trimmed.len() > 1 && matching.is_empty();
-    let display: Vec<&(&str, &str)> = if no_match { cmd_pairs.iter().collect() } else { matching };
+    let display: Vec<&(&str, &str)> = if no_match {
+        cmd_pairs.iter().collect()
+    } else {
+        matching
+    };
     let sel = chat.slash_selection.min(display.len().saturating_sub(1));
-    let cmd_lines: Vec<Line> = display.iter().enumerate().map(|(i, (cmd, desc))| {
-        let is_sel = i == sel;
-        let cmd_style = if is_sel {
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD).add_modifier(Modifier::REVERSED)
-        } else {
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
-        };
-        let desc_style = if is_sel {
-            Style::default().fg(MUTED_LIGHT).add_modifier(Modifier::ITALIC)
-        } else {
-            Style::default().fg(MUTED)
-        };
-        let mut line = Line::from(vec![
-            Span::styled(*cmd, cmd_style),
-            Span::styled(format!("  {desc}"), desc_style),
-        ]);
-        if is_sel {
-            line = line.style(Style::default().bg(SELECTED));
-        }
-        line
-    }).collect();
+    let cmd_lines: Vec<Line> = display
+        .iter()
+        .enumerate()
+        .map(|(i, (cmd, desc))| {
+            let is_sel = i == sel;
+            let cmd_style = if is_sel {
+                Style::default()
+                    .fg(ACCENT)
+                    .add_modifier(Modifier::BOLD)
+                    .add_modifier(Modifier::REVERSED)
+            } else {
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+            };
+            let desc_style = if is_sel {
+                Style::default()
+                    .fg(MUTED_LIGHT)
+                    .add_modifier(Modifier::ITALIC)
+            } else {
+                Style::default().fg(MUTED)
+            };
+            let mut line = Line::from(vec![
+                Span::styled(*cmd, cmd_style),
+                Span::styled(format!("  {desc}"), desc_style),
+            ]);
+            if is_sel {
+                line = line.style(Style::default().bg(SELECTED));
+            }
+            line
+        })
+        .collect();
 
     let cmd_max_w = cmd_lines.iter().map(|l| l.width()).max().unwrap_or(0);
-    let input_raw_w = chat.input.lines().map(|l| l.chars().count()).max().unwrap_or(0);
-    let inner_w = cmd_max_w.max(input_raw_w).min(input_area.width.saturating_sub(2) as usize).max(1);
+    let input_raw_w = chat
+        .input
+        .lines()
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(0);
+    let inner_w = cmd_max_w
+        .max(input_raw_w)
+        .min(input_area.width.saturating_sub(2) as usize)
+        .max(1);
 
     let input_lines = if chat.agent_busy {
-        let spinner = chat.thinking_anim
+        let spinner = chat
+            .thinking_anim
             .as_ref()
             .map(|a| a.current())
             .unwrap_or("⠸⠉");
         let phase = thinking_wave_phase;
-        let spinner_spans: Vec<Span> = spinner.chars().enumerate().map(|(i, c)| {
-            let angle = phase + i as f64 * 0.2;
-            let shaped = angle + 0.35 * (2.0 * angle).sin();
-            let w = (shaped.sin() + 1.0) * 0.5;
-            let r = (90.0 + (245.0 - 90.0) * w) as u8;
-            let g = (95.0 + (248.0 - 95.0) * w) as u8;
-            let b = (105.0 + (250.0 - 105.0) * w) as u8;
-            Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
-        }).collect::<Vec<_>>();
-        if chat.input.is_empty() {
-            let text = "Thinking...";
-            let text_spans: Vec<Span> = text.chars().enumerate().map(|(i, c)| {
-                let angle = phase + (spinner.len() + 1 + i) as f64 * 0.2;
+        let spinner_spans: Vec<Span> = spinner
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let angle = phase + i as f64 * 0.2;
                 let shaped = angle + 0.35 * (2.0 * angle).sin();
                 let w = (shaped.sin() + 1.0) * 0.5;
                 let r = (90.0 + (245.0 - 90.0) * w) as u8;
                 let g = (95.0 + (248.0 - 95.0) * w) as u8;
                 let b = (105.0 + (250.0 - 105.0) * w) as u8;
                 Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
-            }).collect::<Vec<_>>();
+            })
+            .collect::<Vec<_>>();
+        if chat.input.is_empty() {
+            let text = "Thinking...";
+            let text_spans: Vec<Span> = text
+                .chars()
+                .enumerate()
+                .map(|(i, c)| {
+                    let angle = phase + (spinner.len() + 1 + i) as f64 * 0.2;
+                    let shaped = angle + 0.35 * (2.0 * angle).sin();
+                    let w = (shaped.sin() + 1.0) * 0.5;
+                    let r = (90.0 + (245.0 - 90.0) * w) as u8;
+                    let g = (95.0 + (248.0 - 95.0) * w) as u8;
+                    let b = (105.0 + (250.0 - 105.0) * w) as u8;
+                    Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+                })
+                .collect::<Vec<_>>();
             let mut spans = spinner_spans;
             spans.push(Span::raw(" "));
             spans.extend(text_spans);
@@ -748,31 +1005,40 @@ fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area:
         .title_style(Style::default().fg(if chat.agent_busy { MUTED } else { agent_color }));
     let input_inner = (area.width.saturating_sub(2) as usize).max(1);
     let input_lines: Vec<Line> = if chat.agent_busy {
-        let spinner = chat.thinking_anim
+        let spinner = chat
+            .thinking_anim
             .as_ref()
             .map(|a| a.current())
             .unwrap_or("⠸⠉");
         let phase = thinking_wave_phase;
-        let spinner_spans: Vec<Span> = spinner.chars().enumerate().map(|(i, c)| {
-            let angle = phase + i as f64 * 0.2;
-            let shaped = angle + 0.35 * (2.0 * angle).sin();
-            let w = (shaped.sin() + 1.0) * 0.5;
-            let r = (90.0 + (245.0 - 90.0) * w) as u8;
-            let g = (95.0 + (248.0 - 95.0) * w) as u8;
-            let b = (105.0 + (250.0 - 105.0) * w) as u8;
-            Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
-        }).collect::<Vec<_>>();
-        if chat.input.is_empty() {
-            let text = "Thinking...";
-            let text_spans: Vec<Span> = text.chars().enumerate().map(|(i, c)| {
-                let angle = phase + (spinner.len() + 1 + i) as f64 * 0.2;
+        let spinner_spans: Vec<Span> = spinner
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let angle = phase + i as f64 * 0.2;
                 let shaped = angle + 0.35 * (2.0 * angle).sin();
                 let w = (shaped.sin() + 1.0) * 0.5;
                 let r = (90.0 + (245.0 - 90.0) * w) as u8;
                 let g = (95.0 + (248.0 - 95.0) * w) as u8;
                 let b = (105.0 + (250.0 - 105.0) * w) as u8;
                 Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
-            }).collect::<Vec<_>>();
+            })
+            .collect::<Vec<_>>();
+        if chat.input.is_empty() {
+            let text = "Thinking...";
+            let text_spans: Vec<Span> = text
+                .chars()
+                .enumerate()
+                .map(|(i, c)| {
+                    let angle = phase + (spinner.len() + 1 + i) as f64 * 0.2;
+                    let shaped = angle + 0.35 * (2.0 * angle).sin();
+                    let w = (shaped.sin() + 1.0) * 0.5;
+                    let r = (90.0 + (245.0 - 90.0) * w) as u8;
+                    let g = (95.0 + (248.0 - 95.0) * w) as u8;
+                    let b = (105.0 + (250.0 - 105.0) * w) as u8;
+                    Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+                })
+                .collect::<Vec<_>>();
             let mut spans = spinner_spans;
             spans.push(Span::raw(" "));
             spans.extend(text_spans);
@@ -818,8 +1084,8 @@ fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area:
             }
             char_count += line_chars;
         }
-        let cursor_col = (area.x + 1 + cursor_visual_col as u16)
-            .min(area.x + area.width.saturating_sub(2));
+        let cursor_col =
+            (area.x + 1 + cursor_visual_col as u16).min(area.x + area.width.saturating_sub(2));
         let cursor_row = area.y + 1 + cursor_visual_line as u16;
         f.set_cursor_position((cursor_col, cursor_row));
     }

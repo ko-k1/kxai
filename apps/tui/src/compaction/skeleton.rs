@@ -73,7 +73,10 @@ pub fn extract_skeleton(content: &str, _language: Language) -> String {
         result.push('\n');
     }
     if lines.len() > signatures.len() {
-        result.push_str(&format!("// ... {} lines omitted\n", lines.len() - signatures.len()));
+        result.push_str(&format!(
+            "// ... {} lines omitted\n",
+            lines.len() - signatures.len()
+        ));
     }
     result
 }

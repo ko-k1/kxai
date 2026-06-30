@@ -1,29 +1,55 @@
 use std::time::{Duration, Instant};
 
 use kxai_core::chat::ConfirmationAction;
+use uuid::Uuid;
 
 use crate::app::App;
-use crate::model::chat::{AgentType, ChatEntry, ChatEntryKind, SLASH_COMMANDS};
 use crate::model::Mode;
+use crate::model::chat::{AgentType, ChatEntry, ChatEntryKind, SLASH_COMMANDS};
 
 fn handle_slash_command(app: &mut App, input: &str) -> bool {
     let current_dir = app.current_dir.clone();
+
+    if input == "/clear" {
+        app.clear_chat_session();
+        return false;
+    }
+
+    if input == "/compact" {
+        app.compact_chat_session();
+        if let Some(chat) = app.chat_model.as_mut() {
+            chat.input.clear();
+            chat.cursor = 0;
+        }
+        return false;
+    }
+
+    if matches!(input, "/session" | "/sessions" | "/session list") {
+        app.sync_chat_session();
+        let current_id = app.session_store.current_id;
+        let selection = session_picker_ids(app)
+            .iter()
+            .position(|id| Some(*id) == current_id)
+            .unwrap_or(0);
+        if let Some(chat) = app.chat_model.as_mut() {
+            chat.show_session_picker = true;
+            chat.session_picker_selection = selection;
+            chat.show_help = false;
+            chat.show_agent_picker = false;
+            chat.input.clear();
+            chat.cursor = 0;
+        }
+        return false;
+    }
 
     let chat = app.chat_model.as_mut().unwrap();
     match input {
         "/help" => {
             chat.show_help = true;
+            chat.show_session_picker = false;
+            chat.show_agent_picker = false;
             chat.input.clear();
             chat.cursor = 0;
-            false
-        }
-        "/clear" => {
-            chat.entries.clear();
-            chat.messages.clear();
-            chat.input.clear();
-            chat.cursor = 0;
-            chat.last_separator_date = None;
-            chat.last_separator_text = None;
             false
         }
         "/exit" | "/quit" => {
@@ -32,12 +58,6 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
         }
         "/retry" => {
             chat.retry_last_input();
-            false
-        }
-        "/compact" => {
-            chat.compact();
-            chat.input.clear();
-            chat.cursor = 0;
             false
         }
         "/cost" => {
@@ -50,9 +70,7 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
             };
             chat.entries.push(ChatEntry {
                 kind: ChatEntryKind::System,
-                text: format!(
-                    "Token usage: {usage} / {limit} ({pct:.1}%)"
-                ),
+                text: format!("Token usage: {usage} / {limit} ({pct:.1}%)"),
                 rendered: String::new(),
                 cached_lines: Vec::new(),
                 cached_width: 0,
@@ -77,6 +95,8 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
         }
         "/agent" => {
             chat.show_agent_picker = true;
+            chat.show_session_picker = false;
+            chat.show_help = false;
             chat.agent_picker_selection = 0;
             chat.input.clear();
             chat.cursor = 0;
@@ -88,24 +108,33 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
                 std::fs::create_dir_all(&koteli_dir)?;
                 let toml_path = koteli_dir.join("koteli.toml");
                 if !toml_path.exists() {
-                    std::fs::write(&toml_path, r#"# Project init config — overrides .kxai/ defaults
+                    std::fs::write(
+                        &toml_path,
+                        r#"# Project init config — overrides .kxai/ defaults
 allow_destructive = true
-"#)?;
+"#,
+                    )?;
                 }
                 let ignore_path = koteli_dir.join(".agentignore");
                 if !ignore_path.exists() {
-                    std::fs::write(&ignore_path, r#"# Agent ignore patterns (glob syntax, one per line)
+                    std::fs::write(
+                        &ignore_path,
+                        r#"# Agent ignore patterns (glob syntax, one per line)
 # .git/
 # target/
 # node_modules/
-"#)?;
+"#,
+                    )?;
                 }
                 Ok(())
             })();
             match result {
                 Ok(_) => chat.entries.push(ChatEntry {
                     kind: ChatEntryKind::System,
-                    text: format!("Created .koteli/ project config at {}", koteli_dir.display()),
+                    text: format!(
+                        "Created .koteli/ project config at {}",
+                        koteli_dir.display()
+                    ),
                     rendered: String::new(),
                     cached_lines: Vec::new(),
                     cached_width: 0,
@@ -139,13 +168,41 @@ allow_destructive = true
     }
 }
 
+fn session_picker_ids(app: &App) -> Vec<Uuid> {
+    let mut sessions: Vec<_> = app.session_store.sessions.iter().collect();
+    sessions.sort_by_key(|info| info.updated_at);
+    sessions.reverse();
+    sessions.into_iter().map(|info| info.id).collect()
+}
+
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::KeyCode;
 
     // Handle agent picker Enter before borrowing chat
     if key.code == KeyCode::Enter {
+        let session_selection = app.chat_model.as_ref().and_then(|chat| {
+            if chat.show_session_picker {
+                Some(chat.session_picker_selection)
+            } else {
+                None
+            }
+        });
+        if let Some(selection) = session_selection {
+            let session_ids = session_picker_ids(app);
+            if let Some(session_id) = session_ids.get(selection) {
+                app.switch_chat_session(*session_id);
+            } else if let Some(chat) = app.chat_model.as_mut() {
+                chat.show_session_picker = false;
+            }
+            return false;
+        }
+
         let selection = app.chat_model.as_ref().and_then(|c| {
-            if c.show_agent_picker { Some(c.agent_picker_selection) } else { None }
+            if c.show_agent_picker {
+                Some(c.agent_picker_selection)
+            } else {
+                None
+            }
         });
         if let Some(idx) = selection {
             let agents = AgentType::list();
@@ -159,6 +216,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
     }
 
+    let session_count = app.session_store.sessions.len();
     let chat = match app.chat_model.as_mut() {
         Some(c) => c,
         None => {
@@ -170,6 +228,44 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     // Confirmation dialog takes priority over all other key handling
     if chat.pending_confirmation.is_some() {
         return handle_confirmation_key(chat, key);
+    }
+
+    if chat.show_session_picker {
+        match key.code {
+            KeyCode::Esc => {
+                chat.show_session_picker = false;
+                return false;
+            }
+            KeyCode::Up => {
+                if session_count > 0 {
+                    chat.session_picker_selection = if chat.session_picker_selection == 0 {
+                        session_count - 1
+                    } else {
+                        chat.session_picker_selection - 1
+                    };
+                }
+                return false;
+            }
+            KeyCode::Down => {
+                if session_count > 0 {
+                    chat.session_picker_selection =
+                        (chat.session_picker_selection + 1) % session_count;
+                }
+                return false;
+            }
+            KeyCode::PageUp => {
+                chat.session_picker_selection = chat.session_picker_selection.saturating_sub(5);
+                return false;
+            }
+            KeyCode::PageDown => {
+                if session_count > 0 {
+                    chat.session_picker_selection =
+                        (chat.session_picker_selection + 5).min(session_count - 1);
+                }
+                return false;
+            }
+            _ => {}
+        }
     }
 
     let is_slash = chat.input.starts_with('/');
@@ -202,6 +298,8 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
         KeyCode::F(1) => {
             chat.show_help = !chat.show_help;
+            chat.show_session_picker = false;
+            chat.show_agent_picker = false;
             false
         }
         KeyCode::Esc if chat.show_help => {
@@ -234,12 +332,17 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
         KeyCode::Enter => {
             use crossterm::event::KeyModifiers;
-            if key.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL) {
+            if key
+                .modifiers
+                .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL)
+            {
                 chat.insert_at_cursor('\n');
                 false
             } else if rapid_arrival {
                 chat.insert_at_cursor('\n');
-                if is_slash { chat.reset_slash_selection(); }
+                if is_slash {
+                    chat.reset_slash_selection();
+                }
                 false
             } else {
                 // Extract input and clear chat, then drop borrow
@@ -269,7 +372,9 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
         KeyCode::Backspace => {
             chat.delete_before_cursor();
-            if is_slash { chat.reset_slash_selection(); }
+            if is_slash {
+                chat.reset_slash_selection();
+            }
             false
         }
         KeyCode::Left => {
@@ -330,7 +435,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
         KeyCode::Tab if is_slash => {
             let trimmed = chat.input.trim().to_string();
-            let matching: Vec<&&str> = SLASH_COMMANDS.iter().filter(|c| c.starts_with(&trimmed)).collect();
+            let matching: Vec<&&str> = SLASH_COMMANDS
+                .iter()
+                .filter(|c| c.starts_with(&trimmed))
+                .collect();
             let display: Vec<&&str> = if matching.is_empty() && trimmed.len() > 1 {
                 SLASH_COMMANDS.iter().collect()
             } else {
@@ -345,17 +453,25 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
         KeyCode::Char(c) => {
             chat.insert_at_cursor(c);
-            if is_slash { chat.reset_slash_selection(); }
+            if is_slash {
+                chat.reset_slash_selection();
+            }
             false
         }
         _ => false,
     }
 }
 
-fn handle_confirmation_key(chat: &mut crate::model::chat::ChatModel, key: &crossterm::event::KeyEvent) -> bool {
+fn handle_confirmation_key(
+    chat: &mut crate::model::chat::ChatModel,
+    key: &crossterm::event::KeyEvent,
+) -> bool {
     use crossterm::event::KeyCode;
 
-    let in_ask_mode = chat.pending_confirmation.as_ref().is_some_and(|pc| pc.ask_mode);
+    let in_ask_mode = chat
+        .pending_confirmation
+        .as_ref()
+        .is_some_and(|pc| pc.ask_mode);
 
     if in_ask_mode {
         let pc = chat.pending_confirmation.as_mut().unwrap();
@@ -366,7 +482,9 @@ fn handle_confirmation_key(chat: &mut crate::model::chat::ChatModel, key: &cross
             }
             KeyCode::Enter => {
                 let pc = chat.pending_confirmation.take().unwrap();
-                let _ = pc.response_tx.send(ConfirmationAction::AskAgent(pc.ask_text));
+                let _ = pc
+                    .response_tx
+                    .send(ConfirmationAction::AskAgent(pc.ask_text));
                 false
             }
             KeyCode::Char(c) => {
@@ -389,9 +507,13 @@ fn handle_confirmation_key(chat: &mut crate::model::chat::ChatModel, key: &cross
             KeyCode::Enter => {
                 let mut pc = chat.pending_confirmation.take().unwrap();
                 match pc.selection {
-                    0 => { let _ = pc.response_tx.send(ConfirmationAction::AllowOnce); }
-                    1 => { let _ = pc.response_tx.send(ConfirmationAction::AllowSession); }
-                     2 => {
+                    0 => {
+                        let _ = pc.response_tx.send(ConfirmationAction::AllowOnce);
+                    }
+                    1 => {
+                        let _ = pc.response_tx.send(ConfirmationAction::AllowSession);
+                    }
+                    2 => {
                         crate::app::persist_allow_destructive(&pc.koteli_path);
                         let _ = pc.response_tx.send(ConfirmationAction::AllowDir);
                     }
@@ -400,7 +522,9 @@ fn handle_confirmation_key(chat: &mut crate::model::chat::ChatModel, key: &cross
                         chat.pending_confirmation = Some(pc);
                         return false;
                     }
-                    _ => { let _ = pc.response_tx.send(ConfirmationAction::Deny); }
+                    _ => {
+                        let _ = pc.response_tx.send(ConfirmationAction::Deny);
+                    }
                 }
                 false
             }
@@ -426,12 +550,14 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         None => return,
     };
     let pos = ratatui::layout::Position::new(ev.column.into(), ev.row.into());
-    if matches!(ev.kind, MouseEventKind::Down(_)) && chat.show_help && chat.help_area.contains(pos) {
+    if matches!(ev.kind, MouseEventKind::Down(_)) && chat.show_help && chat.help_area.contains(pos)
+    {
         chat.show_help = false;
         return;
     }
     if matches!(ev.kind, MouseEventKind::Down(_) | MouseEventKind::Drag(_))
-        && chat.scrollbar_area.contains(pos) && chat.max_scroll > 0
+        && chat.scrollbar_area.contains(pos)
+        && chat.max_scroll > 0
     {
         let row = ev.row.saturating_sub(chat.scrollbar_area.y) as usize;
         let track_h = chat.scrollbar_area.height as usize;

@@ -3,7 +3,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio::sync::mpsc;
 
+use crate::tool::ToolResult;
 use crate::tool::{ChatMessage, Tool, ToolCall, ToolDef};
+use crate::tool_loop::{ToolDecision, ToolLoopConfig, ToolLoopObserver, run_tool_loop};
 
 #[derive(Debug)]
 pub enum ConfirmationAction {
@@ -34,7 +36,6 @@ You can search files, read and write code, run commands, and spawn coding tasks.
 Always explain what you are doing. \
 When you use a tool, wait for its result before responding to the user."
                 .into(),
-
         }
     }
 }
@@ -135,139 +136,117 @@ impl ConversationalAgent {
         self.conversation
             .messages
             .push(ChatMessage::user(&user_input));
+        self.process_existing_turn(events).await
+    }
 
-        let tool_defs: Vec<ToolDef> = self.tools.iter().map(|t| t.def()).collect();
-        let mut turn_count = 0u32;
-
-        loop {
-            if turn_count >= self.config.max_turns {
-                let msg = "Reached maximum turn limit.";
-                self.conversation.messages.push(ChatMessage::assistant(msg));
-                let _ = events.send(ChatEvent::Token(msg.into()));
-                break;
-            }
-            turn_count += 1;
-
-            let response = self
-                .backend
-                .chat(
-                    &self.conversation.messages,
-                    self.conversation.system_prompt.as_deref(),
-                    &tool_defs,
-                )
-                .await?;
-
-            self.token_usage = self.token_usage.saturating_add(response.token_usage);
-            let _ = events.send(ChatEvent::TokenUsage(self.token_usage));
-
-            for word in response.content.split_inclusive(' ') {
-                let _ = events.send(ChatEvent::Token(word.to_string()));
-            }
-
-            if response.tool_calls.is_empty() {
-                self.conversation
-                    .messages
-                    .push(ChatMessage::assistant(&response.content));
-                let _ = events.send(ChatEvent::Done);
-                return Ok(());
-            }
-
-            let tool_msg = if response.content.is_empty() {
-                String::new()
-            } else {
-                format!("{}\n\n", response.content)
-            };
-
-            let mut tool_parts: Vec<String> = Vec::new();
-
-            for tc in &response.tool_calls {
-                let _ = events.send(ChatEvent::ToolCallMade {
-                    id: tc.id.clone(),
-                    name: tc.name.clone(),
-                    args: tc.args.clone(),
-                });
-
-                let tool = match self.tools.iter().find(|t| t.def().name == tc.name) {
-                    Some(t) => t.clone(),
-                    None => {
-                        let err = format!("unknown tool: {}", tc.name);
-                        let _ = events.send(ChatEvent::ToolError {
-                            id: tc.id.clone(),
-                            name: tc.name.clone(),
-                            error: err.clone(),
-                        });
-                        tool_parts.push(format!("[tool {} error: {err}]", tc.name));
-                        continue;
-                    }
-                };
-
-                let def = tool.def();
-                if def.is_destructive && !self.config.allow_destructive {
-                    let details = format!("{} with args: {}", tc.name, tc.args);
-                    let (tx, rx) = tokio::sync::oneshot::channel::<ConfirmationAction>();
-                    let _ = events.send(ChatEvent::ConfirmRequest {
-                        id: tc.id.clone(),
-                        name: tc.name.clone(),
-                        details,
-                        response: tx,
-                    });
-
-                    match rx.await {
-                        Ok(ConfirmationAction::AllowOnce) => {}
-                        Ok(ConfirmationAction::AllowSession) => {
-                            self.config.allow_destructive = true;
-                        }
-                        Ok(ConfirmationAction::AllowDir) => {}
-                        Ok(ConfirmationAction::AskAgent(msg)) => {
-                            self.conversation.messages.push(ChatMessage::user(&msg));
-                            tool_parts.push(format!("[tool {}: user asked agent to explain]", tc.name));
-                            continue;
-                        }
-                        Ok(ConfirmationAction::Deny) | Err(_) => {
-                            let err = "destructive tool blocked by user".to_string();
-                            let _ = events.send(ChatEvent::ToolError {
-                                id: tc.id.clone(),
-                                name: tc.name.clone(),
-                                error: err.clone(),
-                            });
-                            tool_parts.push(format!("[tool {} blocked by user]", tc.name));
-                            continue;
-                        }
-                    }
-                }
-
-                match tool.call(tc.args.clone()).await {
-                    crate::tool::ToolResult::Text(text) => {
-                        let summary = if text.len() > 80 {
-                            format!("{}... ({} chars)", &text[..80], text.len())
-                        } else {
-                            text.clone()
-                        };
-                        let _ = events.send(ChatEvent::ToolSuccess {
-                            id: tc.id.clone(),
-                            summary,
-                        });
-                        tool_parts.push(text);
-                    }
-                    crate::tool::ToolResult::Error(e) => {
-                        let _ = events.send(ChatEvent::ToolError {
-                            id: tc.id.clone(),
-                            name: tc.name.clone(),
-                            error: e.clone(),
-                        });
-                        tool_parts.push(format!("[tool {} error: {e}]", tc.name));
-                    }
-                }
-            }
-
-            let tool_results = tool_parts.join("\n\n---\n\n");
-            let combined = format!("{tool_msg}Tool results:\n\n{tool_results}");
-            self.conversation
-                .messages
-                .push(ChatMessage::assistant(&combined));
-        }
-
+    pub async fn process_existing_turn(
+        &mut self,
+        events: mpsc::UnboundedSender<ChatEvent>,
+    ) -> Result<(), String> {
+        let mut observer = ChatLoopObserver {
+            events: events.clone(),
+            allow_destructive: self.config.allow_destructive,
+            starting_token_usage: self.token_usage,
+        };
+        let outcome = run_tool_loop(
+            self.backend.as_ref(),
+            &self.tools,
+            &mut self.conversation,
+            ToolLoopConfig::new(self.config.max_turns),
+            &mut observer,
+        )
+        .await?;
+        self.config.allow_destructive = observer.allow_destructive;
+        self.token_usage = self.token_usage.saturating_add(outcome.token_usage);
         let _ = events.send(ChatEvent::Done);
         Ok(())
+    }
+}
+
+struct ChatLoopObserver {
+    events: mpsc::UnboundedSender<ChatEvent>,
+    allow_destructive: bool,
+    starting_token_usage: u64,
+}
+
+#[async_trait]
+impl ToolLoopObserver for ChatLoopObserver {
+    async fn on_token(&mut self, token: &str) {
+        let _ = self.events.send(ChatEvent::Token(token.to_string()));
+    }
+
+    async fn on_token_usage(&mut self, total: u64) {
+        let _ = self
+            .events
+            .send(ChatEvent::TokenUsage(self.starting_token_usage + total));
+    }
+
+    async fn on_tool_call(&mut self, call: &ToolCall) {
+        let _ = self.events.send(ChatEvent::ToolCallMade {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            args: call.args.clone(),
+        });
+    }
+
+    async fn before_tool_call(&mut self, call: &ToolCall, def: &ToolDef) -> ToolDecision {
+        if !def.is_destructive || self.allow_destructive {
+            return ToolDecision::Execute;
+        }
+
+        let details = format!("{} with args: {}", call.name, call.args);
+        let (tx, rx) = tokio::sync::oneshot::channel::<ConfirmationAction>();
+        let _ = self.events.send(ChatEvent::ConfirmRequest {
+            id: call.id.clone(),
+            name: call.name.clone(),
+            details,
+            response: tx,
+        });
+
+        match rx.await {
+            Ok(ConfirmationAction::AllowOnce) => ToolDecision::Execute,
+            Ok(ConfirmationAction::AllowSession) => {
+                self.allow_destructive = true;
+                ToolDecision::Execute
+            }
+            Ok(ConfirmationAction::AllowDir) => ToolDecision::Execute,
+            Ok(ConfirmationAction::AskAgent(message)) => ToolDecision::AddUserMessage {
+                message,
+                result: ToolResult::Text(format!(
+                    "[tool {}: user asked agent to explain]",
+                    call.name
+                )),
+            },
+            Ok(ConfirmationAction::Deny) | Err(_) => {
+                ToolDecision::Skip(ToolResult::Error("destructive tool blocked by user".into()))
+            }
+        }
+    }
+
+    async fn on_tool_result(&mut self, call: &ToolCall, result: &ToolResult) {
+        match result {
+            ToolResult::Text(text) => {
+                let summary = if text.len() > 80 {
+                    format!("{}... ({} chars)", &text[..80], text.len())
+                } else {
+                    text.clone()
+                };
+                let _ = self.events.send(ChatEvent::ToolSuccess {
+                    id: call.id.clone(),
+                    summary,
+                });
+            }
+            ToolResult::Error(error) => {
+                let _ = self.events.send(ChatEvent::ToolError {
+                    id: call.id.clone(),
+                    name: call.name.clone(),
+                    error: error.clone(),
+                });
+            }
+        }
+    }
+
+    async fn on_max_turns(&mut self, message: &str) {
+        let _ = self.events.send(ChatEvent::Token(message.into()));
     }
 }

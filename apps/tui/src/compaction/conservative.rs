@@ -1,7 +1,14 @@
 pub fn estimate_tokens(text: &str) -> usize {
-    let symbol_chars: usize = text.chars().filter(|c| !c.is_alphanumeric() && !c.is_whitespace()).count();
+    let symbol_chars: usize = text
+        .chars()
+        .filter(|c| !c.is_alphanumeric() && !c.is_whitespace())
+        .count();
     let total_chars = text.len();
-    let ratio = if total_chars > 0 { symbol_chars as f64 / total_chars as f64 } else { 0.0 };
+    let ratio = if total_chars > 0 {
+        symbol_chars as f64 / total_chars as f64
+    } else {
+        0.0
+    };
     if ratio > 0.15 {
         (total_chars as f64 * 0.4) as usize
     } else {

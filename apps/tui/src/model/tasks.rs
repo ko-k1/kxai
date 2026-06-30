@@ -59,7 +59,10 @@ impl TaskListModel {
         if let Some(ref mut anim) = self.thinking_animation {
             self.think_tick += 1;
             let spinner = anim.next();
-            let text = self.thinking_display.as_deref().unwrap_or("Agent thinking...");
+            let text = self
+                .thinking_display
+                .as_deref()
+                .unwrap_or("Agent thinking...");
             let display = format!("{spinner} {text}");
             if let Some(idx) = self.think_event_index
                 && idx < self.events.len()
@@ -132,6 +135,10 @@ fn truncate(s: &str, max: usize) -> String {
     if s.len() <= max {
         s.to_string()
     } else {
-        format!("{}...\n   [truncated, {} more chars]", &s[..max], s.len() - max)
+        format!(
+            "{}...\n   [truncated, {} more chars]",
+            &s[..max],
+            s.len() - max
+        )
     }
 }

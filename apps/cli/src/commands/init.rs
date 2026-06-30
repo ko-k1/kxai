@@ -101,23 +101,24 @@ pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeCont
     let model_name: String;
     let default_provider: String;
     {
-    let provider_name = config.llm_provider.as_deref().ok_or_else(|| {
+        let provider_name = config.llm_provider.as_deref().ok_or_else(|| {
         anyhow::anyhow!("no LLM provider specified. Use --llm-provider or set llm_provider in .kxai/kxai.toml")
     })?;
-    let api_key = config
-        .llm_api_key
-        .or_else(|| provider::resolve_api_key(provider_name, None))
-        .or_else(|| std::env::var("KXAI_LLM_API_KEY").ok().filter(|k| !k.is_empty()));
-    let (b, m) = provider::create_backend(
-        provider_name,
-        api_key,
-        config.llm_model.as_deref(),
-        config.llm_base_url.as_deref(),
-        config.llm_temperature.unwrap_or(0.7),
-    )?;
-    backend = Arc::from(b);
-    model_name = m;
-    default_provider = provider_name.to_string();
+        let api_key = provider::resolve_api_key(provider_name, config.llm_api_key).or_else(|| {
+            std::env::var("KXAI_LLM_API_KEY")
+                .ok()
+                .filter(|k| !k.is_empty())
+        });
+        let (b, m) = provider::create_backend(
+            provider_name,
+            api_key,
+            config.llm_model.as_deref(),
+            config.llm_base_url.as_deref(),
+            config.llm_temperature.unwrap_or(0.7),
+        )?;
+        backend = Arc::from(b);
+        model_name = m;
+        default_provider = provider_name.to_string();
     }
     info!(
         "using LLM provider '{}' with model '{}'",
@@ -149,7 +150,13 @@ pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeCont
         Arc::new(MockWorkflowDriver::new(repo.clone(), validation.clone()));
 
     let behavior_factory = if agent_profiles.is_empty() {
-        Arc::new(AppBehaviorFactory::new(backend.clone(), repo.clone(), model_name, default_provider.clone(), None))
+        Arc::new(AppBehaviorFactory::new(
+            backend.clone(),
+            repo.clone(),
+            model_name,
+            default_provider.clone(),
+            None,
+        ))
     } else {
         info!("loaded {} agent profiles", agent_profiles.len());
         Arc::new(AppBehaviorFactory::with_profiles(

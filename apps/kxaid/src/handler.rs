@@ -122,9 +122,7 @@ async fn handle_submit_task(
 
     let kind = kind_str.to_lowercase();
 
-    let agent_profile = req.params["llm_provider"]
-        .as_str()
-        .map(|s| s.to_string());
+    let agent_profile = req.params["llm_provider"].as_str().map(|s| s.to_string());
 
     let task = kxai_shared::task::Task {
         id: TaskId::new(),
@@ -336,10 +334,7 @@ async fn handle_kill_agent(
     )
 }
 
-async fn handle_daemon_status(
-    req: &RequestEnvelope,
-    state: &DaemonState,
-) -> ResponseEnvelope {
+async fn handle_daemon_status(req: &RequestEnvelope, state: &DaemonState) -> ResponseEnvelope {
     let running = state.scheduler.read().await.running_count();
     let queued = state.scheduler.read().await.queued_count();
     let total_events = state.event_bus.event_count().await;

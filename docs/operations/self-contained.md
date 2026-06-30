@@ -19,7 +19,7 @@ kxai is designed as a **zero-external-dependency** application. It does not requ
 | Native library linking | None — the entire workspace compiles to pure Rust. No `links =` keys, no `#[link(...)]`, no `cc`/`cmake`/`pkg-config` |
 | C compiler toolchain | Not needed — no `cc` crate, no C FFI |
 | OpenSSL | Not linked — TLS uses `rustls` (pure Rust) |
-| External LLM APIs | Optional — `MockBrain` is the default brain used when no provider is specified |
+| External LLM APIs | Optional — `MockBackend` is the default LLM backend used when no provider is specified |
 
 The GUI (`kxai-gui`) is the only crate with native platform dependencies (Metal on macOS, X11/Wayland on Linux, Win32 on Windows via gpui). It is excluded from the default build with `--exclude kxai-gui`.
 
@@ -31,12 +31,12 @@ The GUI (`kxai-gui`) is the only crate with native platform dependencies (Metal 
 | External message queues | None — event bus uses in-process `tokio::sync::broadcast` channels |
 | External processes | None — the daemon (`kxaid`) is built from this workspace, not installed externally |
 | `cargo` on PATH | Optional — `CommandValidationPipeline` probes for `cargo` at construction. When absent, `TypeCheck`, `Lint`, and `Tests` checks are skipped with a passing result |
-| LLM providers | Optional — `MockBrain` completes instantly with no network calls. Real providers (OpenAI, Anthropic, Gemini, etc.) are pluggable via `--llm-provider` |
+| LLM providers | Optional — `MockBackend` completes instantly with no network calls. Real providers (OpenAI, Anthropic, Gemini, etc.) are pluggable via `--llm-provider` |
 
 ### Config
 
 - **File**: `.kxai/kxai.toml` at project root (optional). If absent, all settings use defaults.
-- **Environment variables**: None required at build or runtime. API keys for LLM providers can be set via `KXAI_LLM_API_KEY` or provider-specific vars, but are never checked if using `MockBrain`.
+- **Environment variables**: None required at build or runtime. API keys for LLM providers can be set via `KXAI_LLM_API_KEY` or provider-specific vars, but are never checked if using `MockBackend`.
 - **CLI flags**: All configurable via command-line flags. No config file needed.
 
 ### State

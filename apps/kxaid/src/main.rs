@@ -89,9 +89,7 @@ async fn main() -> anyhow::Result<()> {
 
     // ── Generate config template (once) ──
     // Do this early so .kxai/ templates exist even if startup fails.
-    if let Err(e) =
-        kxai_infrastructure::agent_profiles::generate_config_template(&project_root)
-    {
+    if let Err(e) = kxai_infrastructure::agent_profiles::generate_config_template(&project_root) {
         error!("Failed to create .kxai config directory: {e}");
         return Err(e.into());
     }
@@ -113,11 +111,14 @@ async fn main() -> anyhow::Result<()> {
         .ok_or_else(|| {
             anyhow::anyhow!("no LLM provider specified. Use --llm-provider or set llm_provider in .kxai/kxai.toml")
         })?;
-    let llm_api_key = cli
-        .llm_api_key
-        .or(file_config.llm_api_key)
-        .or_else(|| kxai_infrastructure::llm::provider::resolve_api_key(&llm_provider, None))
-        .or_else(|| std::env::var("KXAI_LLM_API_KEY").ok().filter(|k| !k.is_empty()));
+    let configured_api_key = cli.llm_api_key.or(file_config.llm_api_key);
+    let llm_api_key =
+        kxai_infrastructure::llm::provider::resolve_api_key(&llm_provider, configured_api_key)
+            .or_else(|| {
+                std::env::var("KXAI_LLM_API_KEY")
+                    .ok()
+                    .filter(|k| !k.is_empty())
+            });
     let llm_model = cli.llm_model.or(file_config.llm_model);
     let llm_base_url = cli.llm_base_url.or(file_config.llm_base_url);
     let llm_temperature = file_config.llm_temperature.unwrap_or(cli.llm_temperature);
@@ -308,7 +309,13 @@ fn create_behavior_factory(
     agent_profiles: std::collections::HashMap<String, kxai_core::agent::AgentProfile>,
 ) -> Arc<AppBehaviorFactory> {
     if agent_profiles.is_empty() {
-        Arc::new(AppBehaviorFactory::new(backend, repo, model_name, default_provider, default_api_key))
+        Arc::new(AppBehaviorFactory::new(
+            backend,
+            repo,
+            model_name,
+            default_provider,
+            default_api_key,
+        ))
     } else {
         Arc::new(AppBehaviorFactory::with_profiles(
             backend,

@@ -1,0 +1,137 @@
+use std::path::PathBuf;
+
+use async_trait::async_trait;
+use kxai_core::chat::ChatResponse;
+use kxai_core::event::EventBus;
+use kxai_core::tool::{ToolCall, ToolDef, ToolResult};
+use kxai_core::tool_loop::{ToolDecision, ToolLoopObserver, tool_result_message};
+use kxai_shared::event::Event;
+use kxai_shared::id::{AgentId, TaskId};
+use kxai_shared::message::Message as MailboxMessage;
+use tokio::sync::mpsc;
+use tracing::{info, warn};
+
+use super::changes::ChangeTracker;
+
+pub struct WorkerLoopObserver {
+    agent_id: AgentId,
+    task_id: TaskId,
+    bus: EventBus,
+    change_tracker: ChangeTracker,
+    mailbox_rx: Option<mpsc::Receiver<MailboxMessage>>,
+}
+
+impl WorkerLoopObserver {
+    pub fn new(
+        agent_id: AgentId,
+        task_id: TaskId,
+        bus: EventBus,
+        change_tracker: ChangeTracker,
+        mailbox_rx: Option<mpsc::Receiver<MailboxMessage>>,
+    ) -> Self {
+        Self {
+            agent_id,
+            task_id,
+            bus,
+            change_tracker,
+            mailbox_rx,
+        }
+    }
+
+    pub fn into_change_tracker(self) -> ChangeTracker {
+        self.change_tracker
+    }
+}
+
+#[async_trait]
+impl ToolLoopObserver for WorkerLoopObserver {
+    async fn before_model_turn(&mut self, turn: u32) -> Result<(), String> {
+        if let Some(rx) = self.mailbox_rx.as_mut() {
+            while let Ok(message) = rx.try_recv() {
+                if matches!(message, MailboxMessage::Shutdown) {
+                    info!(
+                        agent = %self.agent_id,
+                        task = %self.task_id,
+                        "shutdown received, aborting tool loop"
+                    );
+                    return Err("agent cancelled via shutdown message".into());
+                }
+            }
+        }
+        info!(
+            agent = %self.agent_id,
+            task = %self.task_id,
+            turn,
+            "agent think turn"
+        );
+        Ok(())
+    }
+
+    async fn on_model_response(&mut self, response: &ChatResponse) {
+        let _ = self
+            .bus
+            .publish(
+                Event::AgentNodeThinking {
+                    id: self.agent_id,
+                    step: response.content.clone(),
+                },
+                Some(self.agent_id),
+                None,
+                None,
+            )
+            .await;
+    }
+
+    async fn on_tool_result(&mut self, call: &ToolCall, result: &ToolResult) {
+        let result_text = tool_result_message(result);
+        let _ = self
+            .bus
+            .publish(
+                Event::AgentNodeToolCall {
+                    id: self.agent_id,
+                    tool: call.name.clone(),
+                    args: serde_json::to_string(&call.args).unwrap_or_default(),
+                    result: result_text,
+                },
+                Some(self.agent_id),
+                None,
+                None,
+            )
+            .await;
+
+        match result {
+            ToolResult::Text(_) => {
+                info!(agent = %self.agent_id, tool = call.name, "tool succeeded");
+                if call.name == "write_file" {
+                    if let (Some(path), Some(content)) = (
+                        call.args.get("path").and_then(|value| value.as_str()),
+                        call.args.get("content").and_then(|value| value.as_str()),
+                    ) {
+                        self.change_tracker
+                            .record_write(PathBuf::from(path), content.as_bytes().to_vec())
+                            .await;
+                    }
+                }
+            }
+            ToolResult::Error(error) => {
+                warn!(
+                    agent = %self.agent_id,
+                    tool = call.name,
+                    error = %error,
+                    "tool failed"
+                );
+            }
+        }
+    }
+
+    async fn before_tool_call(&mut self, call: &ToolCall, _def: &ToolDef) -> ToolDecision {
+        if call.name == "write_file"
+            && let Some(path) = call.args.get("path").and_then(|value| value.as_str())
+        {
+            self.change_tracker
+                .observe_write_target(PathBuf::from(path))
+                .await;
+        }
+        ToolDecision::Execute
+    }
+}

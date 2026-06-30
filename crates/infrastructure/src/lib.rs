@@ -5,6 +5,7 @@ pub mod chat_tools;
 pub mod fs_repo;
 pub mod llm;
 pub mod repository;
+pub mod repository_tools;
 pub mod sandbox;
 pub mod thinking;
 pub mod validation;

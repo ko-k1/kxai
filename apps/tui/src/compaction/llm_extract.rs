@@ -52,30 +52,33 @@ pub async fn extract_session_summary(
     max_output_tokens: u64,
 ) -> Result<String, String> {
     let conversation_text = format_conversation(messages);
-    
+
     let user_prompt = format!(
         "Summarize the following conversation. Preserve user goals, key decisions, active todos, file paths, function names, tool commands, and important error messages. Output the summary in the Markdown format specified.\n\n{}",
         conversation_text
     );
-    
+
     let _ = max_output_tokens;
-    
-    let response = backend.chat(
-        &[kxai_core::tool::ChatMessage {
-            role: kxai_core::tool::ChatRole::User,
-            content: user_prompt,
-            tool_call_id: None,
-        }],
-        Some(COMPACT_SYSTEM_PROMPT),
-        &[],
-    ).await?;
-    
+
+    let response = backend
+        .chat(
+            &[kxai_core::tool::ChatMessage {
+                role: kxai_core::tool::ChatRole::User,
+                content: user_prompt,
+                tool_call_id: None,
+                tool_calls: Vec::new(),
+            }],
+            Some(COMPACT_SYSTEM_PROMPT),
+            &[],
+        )
+        .await?;
+
     let output = response.content;
-    
+
     if output.is_empty() {
         return Err("LLM returned empty response".to_string());
     }
-    
+
     Ok(output)
 }
 

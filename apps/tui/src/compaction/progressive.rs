@@ -4,36 +4,92 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const FILLER_WORDS: &[&str] = &[
-    "actually", "basically", "essentially", "literally", "practically",
-    "virtually", "quite", "rather", "somewhat", "fairly", "pretty",
-    "just", "simply", "merely", "truly", "indeed", "certainly",
-    "obviously", "clearly", "definitely", "absolutely", "surely",
-    "undoubtedly", "indubitably", "presumably", "arguably",
-    "importantly", "significantly", "notably", "interestingly",
-    "frankly", "honestly", "seriously", "admittedly",
-    "moreover", "furthermore", "additionally", "in addition",
-    "nevertheless", "nonetheless", "notwithstanding",
-    "therefore", "thus", "hence", "consequently", "accordingly",
-    "meanwhile", "subsequently", "ultimately", "eventually",
+    "actually",
+    "basically",
+    "essentially",
+    "literally",
+    "practically",
+    "virtually",
+    "quite",
+    "rather",
+    "somewhat",
+    "fairly",
+    "pretty",
+    "just",
+    "simply",
+    "merely",
+    "truly",
+    "indeed",
+    "certainly",
+    "obviously",
+    "clearly",
+    "definitely",
+    "absolutely",
+    "surely",
+    "undoubtedly",
+    "indubitably",
+    "presumably",
+    "arguably",
+    "importantly",
+    "significantly",
+    "notably",
+    "interestingly",
+    "frankly",
+    "honestly",
+    "seriously",
+    "admittedly",
+    "moreover",
+    "furthermore",
+    "additionally",
+    "in addition",
+    "nevertheless",
+    "nonetheless",
+    "notwithstanding",
+    "therefore",
+    "thus",
+    "hence",
+    "consequently",
+    "accordingly",
+    "meanwhile",
+    "subsequently",
+    "ultimately",
+    "eventually",
 ];
 
 const SYNONYM_MAP: &[(&str, &str)] = &[
-    ("utilize", "use"), ("utilises", "uses"), ("utilised", "used"),
-    ("utilization", "use"), (" utilise ", " use "),
-    ("implement", "do"), ("implementation", "impl"),
-    ("demonstrate", "show"), ("demonstrates", "shows"),
-    ("sufficient", "enough"), ("insufficient", "not enough"),
-    ("numerous", "many"), ("multiple", "many"),
-    ("facilitate", "help"), ("facilitates", "helps"),
-    ("endeavor", "try"), ("endeavours", "tries"),
-    ("commence", "start"), ("commences", "starts"),
-    ("terminate", "end"), ("terminates", "ends"),
-    ("approximately", "~"), ("approximately", "~"),
-    ("subsequent", "next"), ("preceding", "prior"),
-    ("currently", "now"), ("presently", "now"),
-    ("additional", "extra"), ("additional", "more"),
-    ("frequently", "often"), ("typically", "usually"),
-    ("regarding", "about"), ("concerning", "about"),
+    ("utilize", "use"),
+    ("utilises", "uses"),
+    ("utilised", "used"),
+    ("utilization", "use"),
+    (" utilise ", " use "),
+    ("implement", "do"),
+    ("implementation", "impl"),
+    ("demonstrate", "show"),
+    ("demonstrates", "shows"),
+    ("sufficient", "enough"),
+    ("insufficient", "not enough"),
+    ("numerous", "many"),
+    ("multiple", "many"),
+    ("facilitate", "help"),
+    ("facilitates", "helps"),
+    ("endeavor", "try"),
+    ("endeavours", "tries"),
+    ("commence", "start"),
+    ("commences", "starts"),
+    ("terminate", "end"),
+    ("terminates", "ends"),
+    ("approximately", "~"),
+    ("approximately", "~"),
+    ("subsequent", "next"),
+    ("preceding", "prior"),
+    ("currently", "now"),
+    ("presently", "now"),
+    ("additional", "extra"),
+    ("additional", "more"),
+    ("frequently", "often"),
+    ("typically", "usually"),
+    ("regarding", "about"),
+    ("concerning", "about"),
 ];
 
 const PHRASE_MAP: &[(&str, &str)] = &[
@@ -67,15 +123,20 @@ struct OffloadEntry {
 
 impl OffloadStore {
     pub fn new() -> Self {
-        Self { inner: Mutex::new(HashMap::new()) }
+        Self {
+            inner: Mutex::new(HashMap::new()),
+        }
     }
 
     pub fn store(&self, id: &str, content: &str) {
         let mut inner = self.inner.lock().unwrap();
-        inner.insert(id.to_string(), OffloadEntry {
-            content: content.to_string(),
-            created: Instant::now(),
-        });
+        inner.insert(
+            id.to_string(),
+            OffloadEntry {
+                content: content.to_string(),
+                created: Instant::now(),
+            },
+        );
         // Clean old entries
         inner.retain(|_, e| e.created.elapsed() < Duration::from_secs(3600));
     }
@@ -86,7 +147,11 @@ impl OffloadStore {
     }
 }
 
-pub fn progressive_disclosure(content: &str, tool: &str, store: &OffloadStore) -> (String, Option<String>) {
+pub fn progressive_disclosure(
+    content: &str,
+    tool: &str,
+    store: &OffloadStore,
+) -> (String, Option<String>) {
     let lines = content.lines().count();
     let bytes = content.len();
 
@@ -148,10 +213,19 @@ fn summarize_read(content: &str, lines: usize) -> String {
 
 fn summarize_grep(content: &str, lines: usize) -> String {
     let lines_v: Vec<&str> = content.lines().collect();
-    format!("{} matches\n{}", lines, lines_v.iter().take(20).map(|l| {
-        let truncated: String = l.chars().take(100).collect();
-        truncated
-    }).collect::<Vec<_>>().join("\n"))
+    format!(
+        "{} matches\n{}",
+        lines,
+        lines_v
+            .iter()
+            .take(20)
+            .map(|l| {
+                let truncated: String = l.chars().take(100).collect();
+                truncated
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    )
 }
 
 fn summarize_glob(content: &str, lines: usize) -> String {
@@ -225,7 +299,9 @@ fn apply_ultra(content: &str) -> String {
         result = result.replace(from, to);
     }
 
-    if let Ok(re) = regex::Regex::new(r"(?i)\b(?:let's|let me|I think|I believe|I would|it seems|as you can|please note|note that)\b.*?[.!\n]") {
+    if let Ok(re) = regex::Regex::new(
+        r"(?i)\b(?:let's|let me|I think|I believe|I would|it seems|as you can|please note|note that)\b.*?[.!\n]",
+    ) {
         result = re.replace_all(&result, "").to_string();
     }
 

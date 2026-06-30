@@ -1,7 +1,7 @@
 pub mod chat;
-pub mod tasks;
-pub mod submit;
 pub mod status_bar;
+pub mod submit;
+pub mod tasks;
 pub mod theme;
 
 use ratatui::{

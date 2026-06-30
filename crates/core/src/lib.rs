@@ -7,5 +7,6 @@ pub mod runtime;
 pub mod scheduler;
 pub mod task;
 pub mod tool;
+pub mod tool_loop;
 pub mod validation;
 pub mod workflow;

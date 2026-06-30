@@ -19,7 +19,7 @@ Documents are organized into category directories by concern:
 | Directory | Contents |
 |-----------|----------|
 | `vision/` | Philosophy, roadmap, future directions |
-| `architecture/` | System structure, crate layout, configuration |
+| `architecture/` | System structure, crate layout, configuration, chat compaction |
 | `core/` | Runtime components: tasks, scheduler, events, repository, security, consistency, workflow |
 | `mcp/` | Protocol layer: tools, resources, sampling, MCP server architecture |
 | `agents/` | Agent model, memory hierarchy, interaction surfaces |
@@ -279,6 +279,23 @@ referenced_by: [architecture/project-structure.md]
 contains_decisions: false
 ```
 
+### architecture/smart-compaction.md
+```yaml
+title: Smart Compaction Architecture
+task_type: architecture
+priority: recommended
+reading_order: 7
+concepts:
+  - Current deterministic /compact slash-command behavior
+  - Chat compaction archive path and token reset policy
+  - LLM session compaction helper code
+  - Smart compaction pipeline status
+  - CCR helper stores and planned retrieval surface
+depends_on: [agents/conversational-agent.md, operations/knowledge-compression.md]
+referenced_by: [README.md, operations/knowledge-compression.md]
+contains_decisions: false
+```
+
 ### quality/error-handling.md
 ```yaml
 title: Error Handling
@@ -452,6 +469,7 @@ priority: recommended
 reading_order: 7
 concepts:
   - Compression pipeline (5 stages: scope, prune, reduce, summarize, score)
+  - Task and agent context assembly, not chat slash-command compaction
   - Dependency pruning rules
   - Graph reduction to minimal relevant subgraph
   - Summarization vs full content decision
@@ -459,7 +477,7 @@ concepts:
   - Compression ratios per memory layer
   - Context assembly flow
 depends_on: [agents/memory-model.md, operations/semantic-indexing.md]
-referenced_by: [core/workflow.md, operations/model-router.md]
+referenced_by: [core/workflow.md, operations/model-router.md, architecture/smart-compaction.md]
 contains_decisions: false
 ```
 
@@ -498,6 +516,23 @@ concepts:
   - CLI REPL, TUI chat mode, GUI chat (planned)
 depends_on: [agents/agent-model.md, architecture/architecture.md]
 referenced_by: [core/workflow.md, adr/0004-conversational-agent.md]
+contains_decisions: false
+```
+
+### agents/worker-agent.md
+```yaml
+title: Worker Agent
+task_type: concept
+priority: required
+reading_order: 4
+concepts:
+  - WorkerAgent task execution pipeline
+  - Shared tool loop
+  - Repository-backed worker tools
+  - Task writable-scope enforcement
+  - Worker runtime event reporting
+depends_on: [agents/conversational-agent.md, core/workflow.md, core/security-model.md]
+referenced_by: [dev/tasks.md]
 contains_decisions: false
 ```
 
@@ -700,6 +735,7 @@ vision/vision.md
   → operations/semantic-indexing.md
   → core/scheduler.md
   → operations/knowledge-compression.md
+  → architecture/smart-compaction.md
 ```
 
 ### Implementation (Phase 1-2)
@@ -711,6 +747,7 @@ architecture/architecture.md
   → mcp/architecture.md
   → agents/agent-model.md
   → agents/conversational-agent.md
+  → agents/worker-agent.md
   → core/repository-model.md
   → core/security-model.md
   → quality/coding-restriction.md

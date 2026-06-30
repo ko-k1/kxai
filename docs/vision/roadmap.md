@@ -30,7 +30,7 @@ Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive
 - Core types: `Task`, `Event`, `AgentId`, `TaskId`, `SnapshotId`, `Message`
 - Event bus with in-process publish/subscribe (Tokio broadcast channels)
 - Event sourcing with append-only log
-- Agent lifecycle (spawn, execute, complete, fail) via `MockWorkerAgent`
+- Agent lifecycle (spawn, execute, complete, fail) via `WorkerAgent`
 - Scheduler with priority queue, concurrency limiting, DAG dependency tracking
 - Repository abstraction (read/write/snapshot/commit/rollback)
 - ContentStore + TreeStore + SnapshotStore (content-addressed blob storage)

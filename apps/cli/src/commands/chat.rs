@@ -61,9 +61,13 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
         .to_string_lossy()
         .to_string();
 
-    let api_key = cmd.api_key.clone()
-        .or_else(|| kxai_infrastructure::llm::provider::resolve_api_key(&cmd.provider, None))
-        .or_else(|| std::env::var("KXAI_LLM_API_KEY").ok().filter(|k| !k.is_empty()));
+    let api_key =
+        kxai_infrastructure::llm::provider::resolve_api_key(&cmd.provider, cmd.api_key.clone())
+            .or_else(|| {
+                std::env::var("KXAI_LLM_API_KEY")
+                    .ok()
+                    .filter(|k| !k.is_empty())
+            });
 
     let backend: Arc<dyn kxai_core::chat::ChatBackend> = {
         let (llm_backend, _) = provider::create_backend(

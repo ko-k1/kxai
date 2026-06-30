@@ -84,6 +84,7 @@ All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, n
 | [Observability](docs/operations/observability.md) | Tracing, metrics, reasoning log |
 | [Semantic Indexing](docs/operations/semantic-indexing.md) | Code understanding (tree-sitter, symbol graph) |
 | [Knowledge Compression](docs/operations/knowledge-compression.md) | Context reduction for AI invocations |
+| [Smart Compaction](docs/architecture/smart-compaction.md) | Chat `/compact` behavior and planned smart-compaction pipeline |
 | [Testing Strategy](docs/quality/testing-strategy.md) | Mock-first, multi-level testing |
 | [Interaction Model](docs/agents/interaction-model.md) | CLI, Discord bot, web dashboard, API |
 | [Project Structure](docs/architecture/project-structure.md) | Crate layout and dependency rules |

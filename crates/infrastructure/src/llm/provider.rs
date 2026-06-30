@@ -115,16 +115,52 @@ pub const PROVIDER_PRESETS: &[(&str, ProviderDefaults)] = &[
 pub fn provider_env_var_names(provider: &str) -> Vec<String> {
     let upper = provider.to_uppercase();
     let underscore = upper.replace('-', "_");
-    let mut names = vec![format!("{underscore}_API_KEY")];
+    let compact = underscore.replace('_', "");
+    let mut names = Vec::new();
+    push_unique(&mut names, format!("{underscore}_API_KEY"));
     if underscore != upper {
-        names.push(format!("{}_API_KEY", &upper));
+        push_unique(&mut names, format!("{upper}_API_KEY"));
+    }
+    if compact != underscore {
+        push_unique(&mut names, format!("{compact}_API_KEY"));
     }
     names
 }
 
+fn push_unique(names: &mut Vec<String>, name: String) {
+    if !names.iter().any(|existing| existing == &name) {
+        names.push(name);
+    }
+}
+
+pub fn resolve_api_key_reference(key: &str) -> Option<String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return None;
+    }
+
+    if let Some(var_name) = key.strip_prefix("$env:") {
+        let var_name = var_name.trim();
+        if var_name.is_empty() {
+            return None;
+        }
+        return std::env::var(var_name)
+            .ok()
+            .filter(|value| !value.is_empty())
+            .or_else(|| {
+                tracing::warn!(
+                    "API key references environment variable '{var_name}', but it is not set"
+                );
+                None
+            });
+    }
+
+    Some(key.to_string())
+}
+
 pub fn resolve_api_key(provider: &str, cli_key: Option<String>) -> Option<String> {
     let result = cli_key
-        .filter(|k| !k.is_empty())
+        .and_then(|key| resolve_api_key_reference(&key))
         .or_else(|| {
             let var_names = provider_env_var_names(provider);
             for name in &var_names {
@@ -220,8 +256,8 @@ pub fn create_backend(
     let needs_key = preset.map(|p| p.needs_key).unwrap_or(true);
     let resolved_key = if needs_key {
         resolve_api_key(provider, api_key).ok_or_else(|| {
-            let var_name = format!("{}_API_KEY", provider.to_uppercase().replace('-', "_"));
-            anyhow::anyhow!("API key required for '{provider}'. Provide --llm-api-key, set {var_name}, or set KXAI_LLM_API_KEY")
+            let var_names = provider_env_var_names(provider).join(", ");
+            anyhow::anyhow!("API key required for '{provider}'. Provide --llm-api-key, set one of [{var_names}], or set KXAI_LLM_API_KEY")
         })?
     } else {
         resolve_api_key(provider, api_key).unwrap_or_default()
@@ -237,4 +273,32 @@ pub fn create_backend(
         })?),
         resolved_model,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_env_var_names_include_compact_alias() {
+        let names = provider_env_var_names("opencode-zen");
+
+        assert!(names.iter().any(|name| name == "OPENCODE_ZEN_API_KEY"));
+        assert!(names.iter().any(|name| name == "OPENCODEZEN_API_KEY"));
+    }
+
+    #[test]
+    fn resolve_api_key_resolves_env_reference() {
+        let var_name = "KXAI_TEST_RESOLVE_API_KEY_REFERENCE";
+        unsafe {
+            std::env::set_var(var_name, "resolved-test-key");
+        }
+
+        let key = resolve_api_key("openai", Some(format!("$env:{var_name}")));
+
+        unsafe {
+            std::env::remove_var(var_name);
+        }
+        assert_eq!(key.as_deref(), Some("resolved-test-key"));
+    }
 }

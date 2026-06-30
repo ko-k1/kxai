@@ -7,6 +7,18 @@ last_updated: 2026-05-16
 
 ## Active
 
+### T-027: WorkerAgent refactor — shared tool loop and repository tools
+- **Status**: ✅ done | **Priority**: high | **Area**: agents
+- **Depends on**: T-019, T-020, T-021, T-024
+- **Desc**: Replaced the mixed-responsibility `MockWorkerAgent` module with a
+  maintainable `WorkerAgent` pipeline. Extracted common tool-loop behavior into
+  `kxai-core`, added repository-backed tools for worker execution, kept task
+  write-scope enforcement, and updated docs to match the implementation.
+- **Acceptance**: Worker behavior has tests for text responses, tool calls,
+  write-scope denial, unknown tools, and output change tracking. Chat and
+  worker execution both use the shared loop. `cargo test --workspace --exclude kxai-gui`
+  passes.
+
 ### T-001: Wire SubscriberRegistry to EventBus
 - **Status**: ✅ done | **Priority**: high | **Area**: daemon
 - **Depends on**: —

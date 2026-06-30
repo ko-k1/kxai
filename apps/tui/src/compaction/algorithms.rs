@@ -10,7 +10,11 @@ pub struct LtscResult {
 
 pub fn compress_ltsc(input: &str) -> LtscResult {
     if input.len() > 50_000 {
-        return LtscResult { compressed: false, output: input.to_string(), dictionary_size: 0 };
+        return LtscResult {
+            compressed: false,
+            output: input.to_string(),
+            dictionary_size: 0,
+        };
     }
 
     let input_str = input.to_string();
@@ -55,7 +59,11 @@ pub fn compress_ltsc(input: &str) -> LtscResult {
     dictionary.truncate(max_entries);
 
     if dictionary.is_empty() {
-        return LtscResult { compressed: false, output: input.to_string(), dictionary_size: 0 };
+        return LtscResult {
+            compressed: false,
+            output: input.to_string(),
+            dictionary_size: 0,
+        };
     }
 
     // Build dictionary header and apply substitutions
@@ -79,12 +87,20 @@ pub fn compress_ltsc(input: &str) -> LtscResult {
 
     let after_before_ratio = output.len() as f64 / input.len() as f64;
     if after_before_ratio >= 0.95 {
-        return LtscResult { compressed: false, output: input.to_string(), dictionary_size: 0 };
+        return LtscResult {
+            compressed: false,
+            output: input.to_string(),
+            dictionary_size: 0,
+        };
     }
 
     // Final output with marker
     let final_output = result + output.trim_end();
-    LtscResult { compressed: true, output: final_output, dictionary_size: dictionary.len() }
+    LtscResult {
+        compressed: true,
+        output: final_output,
+        dictionary_size: dictionary.len(),
+    }
 }
 
 pub fn decompress_ltsc(compressed: &str) -> String {
@@ -117,7 +133,11 @@ pub struct LzwResult {
 
 pub fn compress_lzw(input: &str) -> LzwResult {
     if input.len() > 50_000 {
-        return LzwResult { compressed: false, output: input.to_string(), dictionary_size: 0 };
+        return LzwResult {
+            compressed: false,
+            output: input.to_string(),
+            dictionary_size: 0,
+        };
     }
 
     let min_len = 8usize;
@@ -152,7 +172,11 @@ pub fn compress_lzw(input: &str) -> LzwResult {
     }
 
     if total_samples > 0 && (repeats as f64 / total_samples as f64) < 0.03 {
-        return LzwResult { compressed: false, output: input.to_string(), dictionary_size: 0 };
+        return LzwResult {
+            compressed: false,
+            output: input.to_string(),
+            dictionary_size: 0,
+        };
     }
 
     // Find frequent substrings
@@ -169,12 +193,17 @@ pub fn compress_lzw(input: &str) -> LzwResult {
         }
     }
 
-    let mut entries: Vec<(String, u32)> = freq.into_iter().filter(|(_, count)| *count >= 2).collect();
+    let mut entries: Vec<(String, u32)> =
+        freq.into_iter().filter(|(_, count)| *count >= 2).collect();
     entries.sort_by(|a, b| b.1.cmp(&a.1));
     entries.truncate(max_entries);
 
     if entries.is_empty() {
-        return LzwResult { compressed: false, output: input.to_string(), dictionary_size: 0 };
+        return LzwResult {
+            compressed: false,
+            output: input.to_string(),
+            dictionary_size: 0,
+        };
     }
 
     // Build dictionary and apply
@@ -191,10 +220,18 @@ pub fn compress_lzw(input: &str) -> LzwResult {
 
     let after_before_ratio = result.len() as f64 / input.len() as f64;
     if after_before_ratio >= 0.95 {
-        return LzwResult { compressed: false, output: input.to_string(), dictionary_size: 0 };
+        return LzwResult {
+            compressed: false,
+            output: input.to_string(),
+            dictionary_size: 0,
+        };
     }
 
-    LzwResult { compressed: true, output: result, dictionary_size: entries.len() }
+    LzwResult {
+        compressed: true,
+        output: result,
+        dictionary_size: entries.len(),
+    }
 }
 
 pub fn decompress_lzw(compressed: &str) -> String {

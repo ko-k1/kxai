@@ -2,8 +2,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Local;
-use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ConfirmationAction, ConversationalAgent};
-use kxai_core::tool::{ChatMessage, Tool};
+use kxai_core::chat::{
+    ChatBackend, ChatConfig, ChatEvent, ConfirmationAction, ConversationalAgent,
+};
+use kxai_core::tool::{ChatMessage, ChatRole, Tool};
 use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
 use ratatui::{layout::Rect, style::Color, text::Line};
 use tokio::sync::mpsc;
@@ -46,7 +48,12 @@ impl AgentType {
     }
 
     pub fn list() -> &'static [AgentType] {
-        &[AgentType::Build, AgentType::Plan, AgentType::Ask, AgentType::Refactor]
+        &[
+            AgentType::Build,
+            AgentType::Plan,
+            AgentType::Ask,
+            AgentType::Refactor,
+        ]
     }
 
     pub fn profile_name(&self) -> &'static str {
@@ -60,31 +67,39 @@ impl AgentType {
 
     pub fn system_prompt(&self) -> &'static str {
         match self {
-            AgentType::Build => "\
+            AgentType::Build => {
+                "\
 You are kxai Build — an AI coding agent integrated with a codebase. \
 You can search files, read and write code, run commands, and spawn coding tasks. \
 Your goal is to implement features and make changes efficiently. \
 Always explain what you are doing before using a tool. \
-Wait for each tool result before proceeding.",
-            AgentType::Plan => "\
+Wait for each tool result before proceeding."
+            }
+            AgentType::Plan => {
+                "\
 You are kxai Plan — an AI architecture and planning specialist. \
 You can search files, grep code, and read files but you CANNOT make changes. \
 Your role is to analyze codebases, design architectures, review plans, \
 and answer questions about system design. \
-Be thorough in your analysis and provide clear reasoning.",
-            AgentType::Ask => "\
+Be thorough in your analysis and provide clear reasoning."
+            }
+            AgentType::Ask => {
+                "\
 You are kxai Ask — a read-only AI research assistant. \
 You can search files, grep code, read files, and run shell commands, \
 but you CANNOT write or modify any files. \
 Answer questions about the codebase, explain code, \
 and help the user understand the project. \
-Cite specific code locations when relevant.",
-            AgentType::Refactor => "\
+Cite specific code locations when relevant."
+            }
+            AgentType::Refactor => {
+                "\
 You are kxai Refactor — an AI code quality and refactoring specialist. \
 You can search files, read and write code, and run commands. \
 Your focus is on improving code quality: refactoring, fixing bugs, \
 addressing security issues, and cleaning up technical debt. \
-Always explain the problem and your approach before making changes.",
+Always explain the problem and your approach before making changes."
+            }
         }
     }
 
@@ -137,6 +152,9 @@ pub struct ChatModel {
     pub current_agent: AgentType,
     pub agent_picker_selection: usize,
     pub agent_picker_area: Rect,
+    pub show_session_picker: bool,
+    pub session_picker_selection: usize,
+    pub session_picker_area: Rect,
     pub scrollbar_area: Rect,
     pub max_scroll: usize,
 
@@ -166,6 +184,9 @@ pub struct ChatModel {
     pub token_usage: u64,
     pub max_tokens: u64,
     last_seen_token_usage: u64,
+    session_synced_len: usize,
+    session_synced_token_usage: u64,
+    pending_response_footer: Option<String>,
 }
 
 pub struct PendingConfirmation {
@@ -178,7 +199,15 @@ pub struct PendingConfirmation {
     pub koteli_path: std::path::PathBuf,
 }
 
-pub const SLASH_COMMANDS: &[&str] = &["/help", "/agent", "/clear", "/exit", "/retry", "/compact", "/cost", "/model", "/init"];
+pub struct ChatCompaction {
+    pub compacted_messages: Vec<ChatMessage>,
+    pub active_messages: Vec<ChatMessage>,
+}
+
+pub const SLASH_COMMANDS: &[&str] = &[
+    "/help", "/agent", "/clear", "/exit", "/retry", "/compact", "/cost", "/model", "/session",
+    "/init",
+];
 
 impl ChatModel {
     pub fn new(
@@ -214,6 +243,9 @@ impl ChatModel {
             current_agent: AgentType::Ask,
             agent_picker_selection: 0,
             agent_picker_area: Rect::default(),
+            show_session_picker: false,
+            session_picker_selection: 0,
+            session_picker_area: Rect::default(),
             scrollbar_area: Rect::default(),
             max_scroll: 0,
             messages: Vec::new(),
@@ -237,7 +269,130 @@ impl ChatModel {
             pending_confirmation: None,
             token_usage: 0,
             last_seen_token_usage: 0,
+            session_synced_len: 0,
+            session_synced_token_usage: 0,
+            pending_response_footer: None,
         }
+    }
+
+    pub fn restore_session(&mut self, messages: Vec<ChatMessage>, token_usage: u64) {
+        self.messages = messages;
+        self.token_usage = token_usage;
+        self.last_seen_token_usage = 0;
+        self.session_synced_len = self.messages.len();
+        self.session_synced_token_usage = token_usage;
+        self.pending_response_footer = None;
+        self.input_history = self
+            .messages
+            .iter()
+            .filter(|m| m.role == ChatRole::User)
+            .map(|m| m.content.clone())
+            .collect();
+        self.history_index = None;
+        self.history_saved_input.clear();
+        self.rebuild_entries_from_messages();
+    }
+
+    pub fn clear_session(&mut self) {
+        self.messages.clear();
+        self.entries.clear();
+        self.input.clear();
+        self.cursor = 0;
+        self.input_history.clear();
+        self.history_index = None;
+        self.history_saved_input.clear();
+        self.last_separator_date = None;
+        self.last_separator_text = None;
+        self.token_usage = 0;
+        self.last_seen_token_usage = 0;
+        self.session_synced_len = 0;
+        self.session_synced_token_usage = 0;
+        self.pending_response_footer = None;
+        self.entries.push(ChatEntry {
+            kind: ChatEntryKind::System,
+            text: "Conversation cleared".into(),
+            rendered: String::new(),
+            cached_lines: Vec::new(),
+            cached_width: 0,
+        });
+        self.scroll_to_end();
+    }
+
+    pub fn pending_session_messages(&self) -> &[ChatMessage] {
+        if self.session_synced_len > self.messages.len() {
+            &[]
+        } else {
+            &self.messages[self.session_synced_len..]
+        }
+    }
+
+    pub fn mark_session_messages_synced(&mut self) {
+        self.session_synced_len = self.messages.len();
+    }
+
+    pub fn session_token_needs_sync(&self) -> bool {
+        self.session_synced_token_usage != self.token_usage
+    }
+
+    pub fn mark_session_token_synced(&mut self) {
+        self.session_synced_token_usage = self.token_usage;
+    }
+
+    fn rebuild_entries_from_messages(&mut self) {
+        self.entries.clear();
+        self.last_separator_date = None;
+        self.last_separator_text = None;
+        if self.messages.is_empty() {
+            self.entries.push(ChatEntry {
+                kind: ChatEntryKind::System,
+                text: "kxai chat — type a message and press Enter".into(),
+                rendered: String::new(),
+                cached_lines: Vec::new(),
+                cached_width: 0,
+            });
+            return;
+        }
+
+        for message in &self.messages {
+            match message.role {
+                ChatRole::User => self.entries.push(ChatEntry {
+                    kind: ChatEntryKind::UserMessage,
+                    text: message.content.clone(),
+                    rendered: String::new(),
+                    cached_lines: Vec::new(),
+                    cached_width: 0,
+                }),
+                ChatRole::Assistant => {
+                    if !message.content.is_empty() {
+                        self.entries.push(ChatEntry {
+                            kind: ChatEntryKind::AssistantToken,
+                            text: message.content.clone(),
+                            rendered: String::new(),
+                            cached_lines: Vec::new(),
+                            cached_width: 0,
+                        });
+                    }
+                    for call in &message.tool_calls {
+                        let args = serde_json::to_string_pretty(&call.args).unwrap_or_default();
+                        self.entries.push(ChatEntry {
+                            kind: ChatEntryKind::ToolCall,
+                            text: format!("[{}] {args}", call.name),
+                            rendered: String::new(),
+                            cached_lines: Vec::new(),
+                            cached_width: 0,
+                        });
+                    }
+                }
+                ChatRole::Tool => self.entries.push(ChatEntry {
+                    kind: ChatEntryKind::ToolSuccess,
+                    text: message.content.clone(),
+                    rendered: String::new(),
+                    cached_lines: Vec::new(),
+                    cached_width: 0,
+                }),
+            }
+        }
+        self.scroll_to_end();
     }
 
     pub fn send(&mut self, input: String) {
@@ -278,6 +433,7 @@ impl ChatModel {
         self.history_index = None;
         self.history_saved_input.clear();
 
+        self.messages.push(ChatMessage::user(input.clone()));
         self.pending_input = Some(input);
     }
 
@@ -324,6 +480,7 @@ impl ChatModel {
         self.thinking_started_at = None;
         self.interrupt_arm_at = None;
         self.pending_input = None;
+        self.pending_response_footer = None;
         self.pending_confirmation = None;
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::ResponseFooter,
@@ -376,51 +533,128 @@ impl ChatModel {
         self.tools = tools;
         self.config = config;
         self.model_name = model_name;
-        self.messages.clear();
         self.thinking_started_at = None;
         self.interrupt_arm_at = None;
         self.task_handle = None;
-        self.token_usage = 0;
-        self.max_tokens = self.config.max_tokens;
-        self.last_seen_token_usage = 0;
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::System,
-            text: format!("Switched to {} agent ({})", self.current_agent.name(), self.model_name),
+            text: format!(
+                "Switched to {} agent ({})",
+                self.current_agent.name(),
+                self.model_name
+            ),
             rendered: String::new(),
             cached_lines: Vec::new(),
             cached_width: 0,
         });
     }
 
-    pub fn compact(&mut self) {
-        let keep = 5;
-        let mut kept = 0;
-        self.entries.retain(|e| {
-            if kept >= keep && matches!(e.kind, ChatEntryKind::UserMessage | ChatEntryKind::AssistantToken) {
-                return false;
+    pub fn default_compaction_summary(&self, keep: usize) -> String {
+        let compact_count = self.messages.len().saturating_sub(keep);
+        let mut lines = vec![format!(
+            "Compacted summary of {compact_count} earlier message(s)."
+        )];
+        for (idx, message) in self.messages.iter().take(compact_count).enumerate() {
+            let role = match message.role {
+                ChatRole::User => "User",
+                ChatRole::Assistant => "Assistant",
+                ChatRole::Tool => "Tool",
+            };
+            let snippet = message
+                .content
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .take(160)
+                .collect::<String>();
+            if !snippet.trim().is_empty() {
+                lines.push(format!("{}. {role}: {snippet}", idx + 1));
             }
-            if matches!(e.kind, ChatEntryKind::UserMessage | ChatEntryKind::AssistantToken) {
-                kept += 1;
-            }
-            true
-        });
-        if self.messages.len() > keep {
-            let split = self.messages.len().saturating_sub(keep);
-            self.messages = self.messages.split_off(split);
         }
+        lines.join("\n")
+    }
+
+    pub fn compact_with_summary(&mut self, summary: String, keep: usize) -> Option<ChatCompaction> {
+        if self.agent_busy {
+            return None;
+        }
+        if self.messages.len() <= keep {
+            self.entries.push(ChatEntry {
+                kind: ChatEntryKind::System,
+                text: format!("Nothing to compact — fewer than {keep} messages"),
+                rendered: String::new(),
+                cached_lines: Vec::new(),
+                cached_width: 0,
+            });
+            self.scroll_to_end();
+            return None;
+        }
+
+        let split = self.messages.len().saturating_sub(keep);
+        let compacted_messages = self.messages[..split].to_vec();
+        let kept_messages = self.messages[split..].to_vec();
+        let summary_message = ChatMessage::assistant(summary);
+
+        self.messages.clear();
+        self.messages.push(summary_message);
+        self.messages.extend(kept_messages);
+        self.token_usage = 0;
+        self.last_seen_token_usage = 0;
+        self.rebuild_entries_from_messages();
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::System,
-            text: format!("Conversation compacted — showing last {keep} exchanges"),
+            text: format!("Conversation compacted — showing last {keep} messages"),
             rendered: String::new(),
             cached_lines: Vec::new(),
             cached_width: 0,
         });
+        self.scroll_to_end();
+
+        Some(ChatCompaction {
+            compacted_messages,
+            active_messages: self.messages.clone(),
+        })
+    }
+
+    fn finish_pending_response(&mut self) {
+        let Some(footer) = self.pending_response_footer.take() else {
+            return;
+        };
+
+        match self.result_rx.try_recv() {
+            Ok(updated) => {
+                self.messages = updated;
+            }
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
+                self.pending_response_footer = Some(footer);
+                return;
+            }
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {}
+        }
+
+        self.agent_busy = false;
+        self.thinking_anim = None;
+        self.thinking_started_at = None;
+        self.interrupt_arm_at = None;
+        self.task_handle = None;
+        self.pending_input = None;
+        self.pending_confirmation = None;
+        self.entries.push(ChatEntry {
+            kind: ChatEntryKind::ResponseFooter,
+            text: footer,
+            rendered: String::new(),
+            cached_lines: Vec::new(),
+            cached_width: 0,
+        });
+        self.scroll_to_end();
     }
 
     pub fn poll_events(&mut self) {
         if self.pending_input.is_some() && !self.agent_busy {
             self.start_processing();
         }
+        self.finish_pending_response();
 
         while let Ok(event) = self.event_rx.try_recv() {
             match event {
@@ -475,7 +709,12 @@ impl ChatModel {
                     self.token_usage = self.token_usage.saturating_add(delta);
                     self.last_seen_token_usage = usage;
                 }
-                ChatEvent::ConfirmRequest { name, details, response, .. } => {
+                ChatEvent::ConfirmRequest {
+                    name,
+                    details,
+                    response,
+                    ..
+                } => {
                     let cwd = std::env::current_dir().unwrap_or_default();
                     self.pending_confirmation = Some(PendingConfirmation {
                         details,
@@ -497,29 +736,13 @@ impl ChatModel {
                     } else {
                         self.model_name.clone()
                     };
-                    self.agent_busy = false;
-                    self.thinking_anim = None;
-                    self.thinking_started_at = None;
-                    self.interrupt_arm_at = None;
-                    self.task_handle = None;
-                    self.pending_input = None;
-                    self.pending_confirmation = None;
-                    if let Ok(updated) = self.result_rx.try_recv() {
-                        self.messages = updated;
-                    }
-                    self.entries.push(ChatEntry {
-                        kind: ChatEntryKind::ResponseFooter,
-                        text: format!(
-                            "{}|{}|{}",
-                            self.current_agent.name(),
-                            model,
-                            elapsed,
-                        ),
-                        rendered: String::new(),
-                        cached_lines: Vec::new(),
-                        cached_width: 0,
-                    });
-                    self.scroll_to_end();
+                    self.pending_response_footer = Some(format!(
+                        "{}|{}|{}",
+                        self.current_agent.name(),
+                        model,
+                        elapsed,
+                    ));
+                    self.finish_pending_response();
                 }
                 ChatEvent::Error(ref e) => {
                     let elapsed = self
@@ -531,37 +754,22 @@ impl ChatModel {
                     } else {
                         self.model_name.clone()
                     };
-                    self.agent_busy = false;
-                    self.thinking_anim = None;
-                    self.thinking_started_at = None;
-                    self.interrupt_arm_at = None;
-                    self.task_handle = None;
-                    self.pending_input = None;
-                    self.pending_confirmation = None;
-                    if let Ok(updated) = self.result_rx.try_recv() {
-                        self.messages = updated;
-                    }
-                    self.entries.push(ChatEntry {
-                        kind: ChatEntryKind::ResponseFooter,
-                        text: format!(
-                            "{}|{}|{}|error: {}",
-                            self.current_agent.name(),
-                            model,
-                            elapsed,
-                            e,
-                        ),
-                        rendered: String::new(),
-                        cached_lines: Vec::new(),
-                        cached_width: 0,
-                    });
-                    self.scroll_to_end();
+                    self.pending_response_footer = Some(format!(
+                        "{}|{}|{}|error: {}",
+                        self.current_agent.name(),
+                        model,
+                        elapsed,
+                        e,
+                    ));
+                    self.finish_pending_response();
                 }
             }
         }
+        self.finish_pending_response();
     }
 
     fn start_processing(&mut self) {
-        let input = match self.pending_input.take() {
+        let _input = match self.pending_input.take() {
             Some(s) => s,
             None => return,
         };
@@ -580,11 +788,12 @@ impl ChatModel {
         self.interrupt_arm_at = None;
         self.thinking_anim = Some(ThinkingAnimation::new(ThinkingPattern::ThinkingSpinner));
         self.last_seen_token_usage = 0;
+        self.pending_response_footer = None;
 
         let handle = tokio::spawn(async move {
             let mut agent = ConversationalAgent::new(backend, tools, config);
             agent.conversation.messages = messages;
-            if let Err(e) = agent.process_turn(input, tx.clone()).await {
+            if let Err(e) = agent.process_existing_turn(tx.clone()).await {
                 let _ = tx.send(ChatEvent::Error(e));
             }
             let _ = done_tx.send(agent.conversation.messages);
@@ -600,7 +809,10 @@ impl ChatModel {
 
     pub fn slash_cmd_count(&self) -> usize {
         let trimmed = self.input.trim();
-        let matching = SLASH_COMMANDS.iter().filter(|c| c.starts_with(trimmed)).count();
+        let matching = SLASH_COMMANDS
+            .iter()
+            .filter(|c| c.starts_with(trimmed))
+            .count();
         if matching == 0 && trimmed.len() > 1 {
             SLASH_COMMANDS.len()
         } else {
@@ -613,7 +825,9 @@ impl ChatModel {
     }
 
     pub fn slash_selection_up(&mut self, count: usize) {
-        if count == 0 { return; }
+        if count == 0 {
+            return;
+        }
         self.slash_selection = if self.slash_selection == 0 {
             count - 1
         } else {
@@ -622,7 +836,9 @@ impl ChatModel {
     }
 
     pub fn slash_selection_down(&mut self, count: usize) {
-        if count == 0 { return; }
+        if count == 0 {
+            return;
+        }
         self.slash_selection = (self.slash_selection + 1) % count;
     }
 
@@ -811,5 +1027,101 @@ impl ChatModel {
             None => {}
         }
         self.cursor = self.input.len();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use kxai_core::chat::ChatResponse;
+    use kxai_core::tool::ToolDef;
+
+    struct NoopBackend;
+
+    #[async_trait]
+    impl ChatBackend for NoopBackend {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, String> {
+            Ok(ChatResponse {
+                content: "ok".into(),
+                tool_calls: Vec::new(),
+                token_usage: 0,
+            })
+        }
+    }
+
+    #[test]
+    fn switch_agent_preserves_history_and_token_state() {
+        let backend = Arc::new(NoopBackend);
+        let config = ChatConfig {
+            max_tokens: 123,
+            system_prompt: "old".into(),
+            ..Default::default()
+        };
+        let mut chat = ChatModel::new(backend.clone(), Vec::new(), config);
+        chat.current_agent = AgentType::Plan;
+        chat.messages.push(ChatMessage::user("keep me"));
+        chat.input_history.push("keep me".into());
+        chat.token_usage = 42;
+        chat.max_tokens = 999;
+        chat.mark_session_messages_synced();
+        chat.mark_session_token_synced();
+
+        chat.current_agent = AgentType::Build;
+        chat.switch_agent(
+            backend,
+            Vec::new(),
+            ChatConfig {
+                max_tokens: 321,
+                system_prompt: "new".into(),
+                ..Default::default()
+            },
+            "test-model".into(),
+        );
+
+        assert_eq!(chat.messages.len(), 1);
+        assert_eq!(chat.messages[0].content, "keep me");
+        assert_eq!(chat.input_history, vec!["keep me"]);
+        assert_eq!(chat.token_usage, 42);
+        assert_eq!(chat.max_tokens, 999);
+        assert!(
+            chat.entries
+                .last()
+                .unwrap()
+                .text
+                .contains("Switched to Build agent")
+        );
+    }
+
+    #[test]
+    fn compaction_replaces_old_messages_and_resets_tokens() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+        chat.messages = vec![
+            ChatMessage::user("u1"),
+            ChatMessage::assistant("a1"),
+            ChatMessage::user("u2"),
+            ChatMessage::assistant("a2"),
+            ChatMessage::user("u3"),
+            ChatMessage::assistant("a3"),
+        ];
+        chat.token_usage = 88;
+
+        let compaction = chat
+            .compact_with_summary("summary".into(), 2)
+            .expect("messages should compact");
+
+        assert_eq!(compaction.compacted_messages.len(), 4);
+        assert_eq!(chat.messages.len(), 3);
+        assert_eq!(chat.messages[0].role, ChatRole::Assistant);
+        assert_eq!(chat.messages[0].content, "summary");
+        assert_eq!(chat.messages[1].content, "u3");
+        assert_eq!(chat.messages[2].content, "a3");
+        assert_eq!(chat.token_usage, 0);
     }
 }

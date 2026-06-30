@@ -99,7 +99,7 @@ impl FileCcrStore {
     pub fn new(base_path: std::path::PathBuf) -> Self {
         Self { base_path }
     }
-    
+
     fn entry_path(&self, hash: &str) -> std::path::PathBuf {
         self.base_path.join(format!("{}.json", hash))
     }
@@ -115,7 +115,8 @@ impl CcrStore for FileCcrStore {
             "hash": hash,
             "payload": payload,
             "stored_at": chrono::Utc::now().to_rfc3339()
-        }).to_string();
+        })
+        .to_string();
         let _ = std::fs::write(&path, json);
     }
 
@@ -128,15 +129,20 @@ impl CcrStore for FileCcrStore {
     }
 
     fn len(&self) -> usize {
-        self.base_path.read_dir()
+        self.base_path
+            .read_dir()
             .map(|entries| entries.filter_map(|e| e.ok()).count())
             .unwrap_or(0)
     }
 }
 
 impl CcrInner {
-    pub fn store_all_originals(&mut self, messages: &[kxai_core::tool::ChatMessage]) -> Vec<String> {
-        messages.iter()
+    pub fn store_all_originals(
+        &mut self,
+        messages: &[kxai_core::tool::ChatMessage],
+    ) -> Vec<String> {
+        messages
+            .iter()
             .map(|m| {
                 let hash = compute_key(m.content.as_bytes());
                 if !self.map.contains_key(&hash) {

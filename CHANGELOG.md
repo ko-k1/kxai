@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased] — 2026-06-29
+
+### Added
+- **WorkerAgent refactor design doc** (`docs/agents/worker-agent.md`): Documents the target split between shared tool-loop control, repository-backed worker tools, worker prompt/context assembly, runtime event reporting, and output/change tracking.
+- **Shared tool loop** (`crates/core/src/tool_loop.rs`): Added reusable turn control for `ChatBackend` + `Tool` execution, including token accounting, assistant tool-call messages, unknown-tool handling, max-turn handling, and observer hooks.
+- **Repository-backed worker tools** (`crates/infrastructure/src/repository_tools.rs`): Added reusable `read_file`, `write_file`, `search_files`, and `grep_code` tools backed by the `Repository` trait and task writable paths.
+- **WorkerAgent tests** (`crates/agents/src/worker/tests.rs`): Added coverage for text responses, tool calls, write-scope denial, unknown tools, and output change tracking.
+
+### Changed
+- **Development tracking** (`dev/tasks.md`, `dev/progress.md`, `dev/status.md`, `docs/INDEX.md`): Added T-027 for the WorkerAgent refactor and recorded the non-GUI workspace test gate.
+- **Worker agent implementation** (`crates/agents/src/worker/`): Replaced the large `MockWorkerAgent` module with `WorkerAgent` split into prompt/context assembly, `SamplingBackend` adapter, event observer, and change tracking modules. A `MockWorkerAgent` alias remains for compatibility.
+- **Conversational agent loop** (`crates/core/src/chat.rs`): Migrated chat processing onto the shared tool loop while preserving chat events and destructive-tool confirmation behavior.
+
 ## [0.0.10] — 2026-05-16
 
 ### Fixed

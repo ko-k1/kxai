@@ -1,13 +1,19 @@
 ---
 title: Knowledge Compression
 tags: [compression, context, tokens, optimization, pruning]
-related: [../agents/memory-model.md, ../operations/semantic-indexing.md, ../core/workflow.md, ../operations/model-router.md]
-glossary: [Knowledge Compression, Compression Pipeline, Dependency Pruning, Graph Reduction, Relevance Scoring, Context Assembly]
+related: [../agents/memory-model.md, ../operations/semantic-indexing.md, ../core/workflow.md, ../operations/model-router.md, ../architecture/smart-compaction.md]
+glossary: [Knowledge Compression, Compression Pipeline, Dependency Pruning, Graph Reduction, Relevance Scoring, Context Assembly, Smart Compaction, Chat Compaction]
 priority: recommended
 reading_order: 7
 ---
 
 # Knowledge Compression
+
+## Scope
+
+This page describes deterministic context reduction for task and agent context assembly before an AI invocation. It is not the chat `/compact` slash command.
+
+For chat/session compaction behavior, including the currently wired deterministic `/compact` command and the planned smart-compaction helpers, see [Smart Compaction Architecture](../architecture/smart-compaction.md).
 
 ## The Problem
 
@@ -18,7 +24,7 @@ The naive approach — dump the entire repository into the AI's context — fail
 2. **Reasoning quality** — LLMs perform worse with noisy context (the "needle in a haystack" problem).
 3. **Latency** — More tokens = slower response, regardless of relevance.
 
-The solution is **knowledge compression**: the system side (deterministic) reduces information to the minimal semantic subset before invoking AI.
+The solution is **knowledge compression**: the system side (deterministic) reduces task, memory, and repository information to the minimal semantic subset before invoking AI.
 
 ```
 Raw Repository (100k+ tokens)
@@ -157,6 +163,8 @@ struct ContextItem {
 7. All pieces assembled into Context struct
 8. Token budget tracked; oversize triggers further pruning
 ```
+
+This flow is about assembling a future LLM prompt for task execution. It does not rewrite persisted chat history and does not archive chat messages.
 
 ## Cache
 

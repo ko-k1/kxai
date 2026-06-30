@@ -1,6 +1,6 @@
 pub mod chat;
-pub mod tasks;
 pub mod submit;
+pub mod tasks;
 
 use crate::app::App;
 
@@ -10,6 +10,7 @@ pub fn tick(app: &mut App) {
     if let Some(ref mut chat) = app.chat_model {
         chat.poll_events();
     }
+    app.sync_chat_session();
 
     app.thinking_wave_phase += 0.7;
     if app.thinking_wave_phase > std::f64::consts::TAU {

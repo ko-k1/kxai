@@ -3,11 +3,13 @@ use std::path::Path;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Instant;
 
-use kxai_client::{ClientError, DaemonClient, EventStream};
 use kxai_client::discovery;
+use kxai_client::{ClientError, DaemonClient, EventStream};
 use kxai_shared::event::Event;
 use kxai_shared::id::TaskId;
-use kxai_shared::protocol::{AgentProfileEntry, DaemonInfo, EventFrame, SubscribeFilter, TaskSummary};
+use kxai_shared::protocol::{
+    AgentProfileEntry, DaemonInfo, EventFrame, SubscribeFilter, TaskSummary,
+};
 use tokio::sync::Mutex;
 
 use crate::model::tasks::TaskListModel;
@@ -47,12 +49,7 @@ impl DaemonHandle {
             .ok()
             .unwrap_or_default();
 
-        let status = client
-            .lock()
-            .await
-            .daemon_status()
-            .await
-            .ok();
+        let status = client.lock().await.daemon_status().await.ok();
 
         let project_root = status.as_ref().and_then(|s| s.project_root.clone());
         let llm_provider = status.as_ref().and_then(|s| s.llm_provider.clone());
@@ -87,7 +84,12 @@ impl DaemonHandle {
     }
 
     pub async fn connect_to(port: u16) -> Result<(Self, Vec<TaskSummary>), ClientError> {
-        Self::connect_with_info(DaemonInfo { port, pid: 0, version: "unknown".into() }).await
+        Self::connect_with_info(DaemonInfo {
+            port,
+            pid: 0,
+            version: "unknown".into(),
+        })
+        .await
     }
 
     pub async fn connect_path(path: &str) -> Result<(Self, Vec<TaskSummary>), ClientError> {
@@ -115,12 +117,7 @@ impl DaemonHandle {
             .ok()
             .unwrap_or_default();
 
-        let status = client
-            .lock()
-            .await
-            .daemon_status()
-            .await
-            .ok();
+        let status = client.lock().await.daemon_status().await.ok();
 
         let project_root = status.as_ref().and_then(|s| s.project_root.clone());
         let llm_provider = status.as_ref().and_then(|s| s.llm_provider.clone());
@@ -206,8 +203,10 @@ impl DaemonHandle {
     pub fn poll_events(&mut self, tasks: &mut TaskListModel, token_usage: &mut u64) {
         while let Ok(frame) = self.event_rx.try_recv() {
             match &frame.event.event {
-                Event::TaskCreated(_) | Event::TaskStarted(_)
-                | Event::TaskCompleted(_, _) | Event::TaskFailed(_, _) => {
+                Event::TaskCreated(_)
+                | Event::TaskStarted(_)
+                | Event::TaskCompleted(_, _)
+                | Event::TaskFailed(_, _) => {
                     self.auto_refresh_now();
                 }
                 Event::AIThinkStarted { .. } => {
@@ -216,27 +215,42 @@ impl DaemonHandle {
                 Event::AIThinkToken { token, .. } => {
                     tasks.add_think_token(token);
                 }
-                Event::AIThinkCompleted { token_usage: usage, .. } => {
+                Event::AIThinkCompleted {
+                    token_usage: usage, ..
+                } => {
                     *token_usage = token_usage.saturating_add(*usage);
                     let reasoning = frame.event.reasoning.as_deref().unwrap_or("").to_string();
                     tasks.finish_thinking(reasoning);
                 }
-                Event::AgentNodeSpawned { id, parent_id, label, task_id } => {
-                    tasks.graph.add_node(*id, *parent_id, label, &task_id.to_string());
+                Event::AgentNodeSpawned {
+                    id,
+                    parent_id,
+                    label,
+                    task_id,
+                } => {
+                    tasks
+                        .graph
+                        .add_node(*id, *parent_id, label, &task_id.to_string());
                 }
                 Event::AgentNodeThinking { id, step } => {
                     tasks.graph.add_thinking_step(*id, step);
                 }
-                Event::AgentNodeToolCall { id, tool, args: _, result } => {
+                Event::AgentNodeToolCall {
+                    id,
+                    tool,
+                    args: _,
+                    result,
+                } => {
                     tasks.graph.add_tool_call(*id, tool, "", result);
                 }
                 Event::AgentNodeOutput { id, summary } => {
                     tasks.graph.set_output(*id, summary);
                 }
                 _ => {
-                    let s = frame.event.event.format_readable_with_reasoning(
-                        frame.event.reasoning.as_deref(),
-                    );
+                    let s = frame
+                        .event
+                        .event
+                        .format_readable_with_reasoning(frame.event.reasoning.as_deref());
                     tasks.push_event(&s);
                 }
             }
@@ -310,7 +324,9 @@ impl DaemonHandle {
                     .filter(|l| !l.is_empty())
                     .collect();
                 let mut c = client.lock().await;
-                let _ = c.submit_task(&desc, &targets_list, "auto", None, None, None, None).await;
+                let _ = c
+                    .submit_task(&desc, &targets_list, "auto", None, None, None, None)
+                    .await;
             });
         }
     }

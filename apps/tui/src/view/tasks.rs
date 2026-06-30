@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -6,6 +5,7 @@ use ratatui::{
     text::{Line, Span, Text},
     widgets::{Block, BorderType, Borders, Cell, Paragraph, Row, Table},
 };
+use std::collections::HashMap;
 
 use crate::app::App;
 use crate::model::Mode;
@@ -133,7 +133,11 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
     let mut event_lines: Vec<Line> = Vec::new();
 
     if app.tasks.is_thinking() {
-        let spinner = app.tasks.thinking_animation.as_ref().map_or("⠿", |a| a.current());
+        let spinner = app
+            .tasks
+            .thinking_animation
+            .as_ref()
+            .map_or("⠿", |a| a.current());
         event_lines.push(Line::from(Span::styled(
             format!("{spinner} Agent thinking..."),
             Style::default().fg(WARN).add_modifier(Modifier::BOLD),
@@ -149,8 +153,16 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
             SUCCESS
         } else if e.starts_with('❌') || e.starts_with('✘') {
             ERROR
-        } else if e.starts_with('⠋') || e.starts_with('⠙') || e.starts_with('⠹') || e.starts_with('⠸') || e.starts_with('⠼')
-            || e.starts_with('⠴') || e.starts_with('⠦') || e.starts_with('⠧') || e.starts_with('⠇') || e.starts_with('⠏')
+        } else if e.starts_with('⠋')
+            || e.starts_with('⠙')
+            || e.starts_with('⠹')
+            || e.starts_with('⠸')
+            || e.starts_with('⠼')
+            || e.starts_with('⠴')
+            || e.starts_with('⠦')
+            || e.starts_with('⠧')
+            || e.starts_with('⠇')
+            || e.starts_with('⠏')
         {
             WARN
         } else if e.starts_with('▶') || e.starts_with('📋') || e.starts_with('🤖') {
@@ -209,7 +221,9 @@ fn node_window_height(node: &GraphNode, expanded: bool) -> u16 {
             h += 2; // header + at least 1 step
             let steps = node.thinking_steps.len().min(5) as u16;
             h += steps;
-            if node.thinking_steps.len() > 5 { h += 1; }
+            if node.thinking_steps.len() > 5 {
+                h += 1;
+            }
         }
         if !node.tool_calls.is_empty() {
             h += 1; // header
@@ -276,7 +290,10 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
     // Build children map
     let mut children: HashMap<Option<String>, Vec<&GraphNode>> = HashMap::new();
     for node in &graph.nodes {
-        children.entry(node.parent_id.clone()).or_default().push(node);
+        children
+            .entry(node.parent_id.clone())
+            .or_default()
+            .push(node);
     }
 
     // Collect visible nodes in DFS order (only recursing into expanded parents)
@@ -302,10 +319,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
     }
 
     // Create vertical slices for each node window
-    let constraints: Vec<Constraint> = heights
-        .iter()
-        .map(|&h| Constraint::Length(h))
-        .collect();
+    let constraints: Vec<Constraint> = heights.iter().map(|&h| Constraint::Length(h)).collect();
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints(constraints)
@@ -315,9 +329,14 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
     let mut is_last_child: HashMap<&str, bool> = HashMap::new();
     for node in &visible {
         if let Some(ref pid) = node.parent_id {
-            let last_visible = visible.iter().rev()
+            let last_visible = visible
+                .iter()
+                .rev()
                 .find(|n| n.parent_id.as_ref() == Some(pid));
-            is_last_child.insert(&node.id, last_visible.map(|n| n.id == node.id).unwrap_or(true));
+            is_last_child.insert(
+                &node.id,
+                last_visible.map(|n| n.id == node.id).unwrap_or(true),
+            );
         }
     }
 
@@ -326,7 +345,10 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
     for (i, node) in visible.iter().enumerate() {
         let depth = depths.get(node.id.as_str()).copied().unwrap_or(0);
         let indent = (depth * 2) as u16;
-        let sel = graph.selected_node().map(|n| n.id == node.id).unwrap_or(false);
+        let sel = graph
+            .selected_node()
+            .map(|n| n.id == node.id)
+            .unwrap_or(false);
 
         let color = node_color(&node.state);
         let icon = node_icon(&node.state);
@@ -364,7 +386,10 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
             let is_last = is_last_child.get(node.id.as_str()).copied().unwrap_or(true);
             let branch_char = if is_last { "└── " } else { "├── " };
             let mut branch_lines: Vec<Line> = Vec::new();
-            branch_lines.push(Line::from(Span::styled(branch_char, Style::default().fg(MUTED))));
+            branch_lines.push(Line::from(Span::styled(
+                branch_char,
+                Style::default().fg(MUTED),
+            )));
             for _ in 1..h {
                 branch_lines.push(Line::from(Span::raw("")));
             }
@@ -388,7 +413,11 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
             Style::default().fg(TEXT),
         )));
 
-        let state_text = node_state_line(&node.state, node.thinking_steps.len(), node.tool_calls.len());
+        let state_text = node_state_line(
+            &node.state,
+            node.thinking_steps.len(),
+            node.tool_calls.len(),
+        );
         content.push(Line::from(Span::styled(
             format!("  {}", state_text),
             Style::default().fg(color),

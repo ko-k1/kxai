@@ -112,7 +112,13 @@ impl PipelineOrchestrator {
         }
     }
 
-    pub fn run(&self, content: &str, tool: &str, command: &str, ctx: &CompressionContext) -> PipelineResult {
+    pub fn run(
+        &self,
+        content: &str,
+        tool: &str,
+        command: &str,
+        ctx: &CompressionContext,
+    ) -> PipelineResult {
         let mut steps = Vec::new();
         let mut cache_keys = Vec::new();
         let mut offload_ids = Vec::new();
@@ -146,7 +152,8 @@ impl PipelineOrchestrator {
             };
         }
 
-        if let Some(suppressed) = safety::suppress_oversized(&output, self.config.max_output_bytes) {
+        if let Some(suppressed) = safety::suppress_oversized(&output, self.config.max_output_bytes)
+        {
             return PipelineResult {
                 output: suppressed,
                 compressed: true,
@@ -160,7 +167,9 @@ impl PipelineOrchestrator {
             let pre_result = precall::pre_call_filter(tool, command);
             if pre_result.blocked {
                 return PipelineResult {
-                    output: pre_result.reason.unwrap_or_else(|| "Blocked by pre-call filter".into()),
+                    output: pre_result
+                        .reason
+                        .unwrap_or_else(|| "Blocked by pre-call filter".into()),
                     compressed: true,
                     steps_applied: vec!["precall_blocked".into()],
                     ..Default::default()
@@ -177,9 +186,14 @@ impl PipelineOrchestrator {
 
         // Skip check for very short clean output
         if safety::should_skip_short(&output) {
-            let (final_output, _) = conservative::conservative_filter_with_original(original, &output);
+            let (final_output, _) =
+                conservative::conservative_filter_with_original(original, &output);
             let after_tokens = conservative::estimate_tokens(&final_output);
-            self.auto_tune.record(offload::detect_family(command).name(), before_tokens as u32, after_tokens as u32);
+            self.auto_tune.record(
+                offload::detect_family(command).name(),
+                before_tokens as u32,
+                after_tokens as u32,
+            );
             return PipelineResult {
                 output: final_output,
                 bytes_saved: original.len().saturating_sub(output.len()),
@@ -292,7 +306,8 @@ impl PipelineOrchestrator {
 
             // Progressive disclosure for large outputs
             if output.len() > 512 || output.lines().count() > 5 {
-                let (disclosed, offload_id) = progressive::progressive_disclosure(&output, tool, &self.offload_store);
+                let (disclosed, offload_id) =
+                    progressive::progressive_disclosure(&output, tool, &self.offload_store);
                 if let Some(id) = offload_id {
                     offload_ids.push(id);
                     steps.push("progressive_disclosure".into());
@@ -328,7 +343,8 @@ impl PipelineOrchestrator {
         let tokens_saved = before_tokens.saturating_sub(after_tokens);
 
         // Record metrics
-        self.auto_tune.record(family.name(), before_tokens as u32, after_tokens as u32);
+        self.auto_tune
+            .record(family.name(), before_tokens as u32, after_tokens as u32);
 
         PipelineResult {
             output: final_output,
@@ -341,11 +357,18 @@ impl PipelineOrchestrator {
         }
     }
 
-    pub fn run_message_compaction(&self, messages: &[impl AsRef<str>], ctx: &CompressionContext) -> Vec<String> {
-        messages.iter().map(|m| {
-            let result = self.run(m.as_ref(), "message", "", ctx);
-            result.output
-        }).collect()
+    pub fn run_message_compaction(
+        &self,
+        messages: &[impl AsRef<str>],
+        ctx: &CompressionContext,
+    ) -> Vec<String> {
+        messages
+            .iter()
+            .map(|m| {
+                let result = self.run(m.as_ref(), "message", "", ctx);
+                result.output
+            })
+            .collect()
     }
 
     pub async fn run_session_compaction(
@@ -354,15 +377,18 @@ impl PipelineOrchestrator {
         compact_backend: Option<&Arc<dyn kxai_core::chat::ChatBackend>>,
         max_output_tokens: u64,
     ) -> CompactionResult {
-        let before_tokens: usize = messages.iter()
+        let before_tokens: usize = messages
+            .iter()
             .map(|m| conservative::estimate_tokens(&m.content))
             .sum();
 
-        let original_text: String = messages.iter()
+        let original_text: String = messages
+            .iter()
             .map(|m| {
                 let role = match m.role {
                     kxai_core::tool::ChatRole::User => "User",
                     kxai_core::tool::ChatRole::Assistant => "Assistant",
+                    kxai_core::tool::ChatRole::Tool => "Tool",
                 };
                 format!("{}: {}", role, m.content)
             })
@@ -371,7 +397,7 @@ impl PipelineOrchestrator {
 
         let original = original_text.clone();
         let mut output = original_text.clone();
-        let mut steps = vec!["safety_redact".into()];
+        let mut steps: Vec<String> = vec!["safety_redact".into()];
 
         output = safety::redact_secrets(&output);
 
@@ -385,7 +411,8 @@ impl PipelineOrchestrator {
             };
         }
 
-        if let Some(suppressed) = safety::suppress_oversized(&output, self.config.max_output_bytes) {
+        if let Some(suppressed) = safety::suppress_oversized(&output, self.config.max_output_bytes)
+        {
             let saved = conservative::estimate_tokens(&suppressed);
             return CompactionResult {
                 output: suppressed,
@@ -428,15 +455,21 @@ impl PipelineOrchestrator {
         let preprocessed_tokens = conservative::estimate_tokens(&preprocessed);
 
         if let Some(backend) = compact_backend {
-            match llm_extract::extract_session_summary(messages, backend, max_output_tokens).await {
+            match llm_extract::extract_session_summary(
+                messages,
+                backend.as_ref(),
+                max_output_tokens,
+            )
+            .await
+            {
                 Ok(summary) => {
                     let summary_tokens = conservative::estimate_tokens(&summary);
-                    
+
                     // Conservative filter - if summary is larger than preprocessed, use preprocessed
                     if summary_tokens < preprocessed_tokens {
                         output = format!("\n## Compacted Conversation Summary\n\n{summary}");
                         steps.push("llm_extract".into());
-                        
+
                         for msg in messages {
                             let hash = ccr::compute_key(msg.content.as_bytes());
                             if !ccr_hashes.contains(&hash) {

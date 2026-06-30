@@ -23,7 +23,7 @@ reading_order: 0
 
 **Agent Explosion** — A failure mode where the coordinator spawns too many agents simultaneously, overwhelming system resources.
 
-**Agent Hierarchy** — *(Design / not yet implemented)* Planned 3-tier structure: Root Coordinator → Domain Lead → Worker. Current architecture uses a single daemon with `MockWorkerAgent` for task execution.
+**Agent Hierarchy** — *(Design / partially implemented)* Planned 3-tier structure: Root Coordinator → Domain Lead → Worker. Current architecture uses a single daemon with `CoordinatorAgent` for multi-file task delegation and `WorkerAgent` for single-file execution.
 
 **Agent Runtime** — The core runtime component that manages agent lifecycle (spawn, execute, suspend, destroy).
 
@@ -43,7 +43,11 @@ reading_order: 0
 
 **Capability Security** — The security model where agents have explicit, scoped permissions enforced at every operation.
 
+**CCR (Compress-Cache-Retrieve)** — *(Helper / planned retrieval surface)* A compaction pattern where original payloads are stored by BLAKE3-derived hash and compacted text can reference them with `<<ccr:HASH>>` markers. Current helper stores are in-memory, file-backed, and no-op; the `/compact` slash command archives removed messages separately and does not expose CCR retrieval.
+
 **Change Proposal** — A packaged set of file changes produced by a worker, submitted for validation and merge.
+
+**Chat Compaction** — The implemented TUI `/compact` operation for chat history. It deterministically keeps the last 5 messages, prepends a local summary of earlier messages, archives removed messages under `.kxai/session/{uuid}/compactions/{ts}-raw.jsonl`, and resets session token usage without calling an LLM.
 
 **ChatConfig** — *(See ConversationalAgent)* Configuration for the conversational agent: `allow_destructive`, `max_turns`, `system_prompt`, `max_tool_retries`.
 
@@ -135,6 +139,8 @@ reading_order: 0
 
 **LLM (Large Language Model)** — The inference engine used by agents for semantic reasoning. Treated as a pluggable component behind the SamplingBackend trait.
 
+**LLM Session Compaction** — *(Helper / not wired to `/compact`)* A compaction helper path where `PipelineOrchestrator::run_session_compaction(..., Some(compact_backend), ...)` can ask a `ChatBackend` to summarize messages via `llm_extract`. Present in code, but not used by the current slash command.
+
 **Lock** — A mechanism to prevent conflicting concurrent modifications. See Semantic Lock.
 
 **Log Store** — The central append-only log service. Every node writes a log entry for each operation. Agents read the Log Store before think() to assemble cluster-state context. Exposes MCP tools: log/append, log/query, log/replay.
@@ -214,6 +220,8 @@ reading_order: 0
 **Semantic Lock** — A lock on a meaning-level resource (trait, interface, schema) rather than a file.
 
 **Semantic Memory** — High-level knowledge about coding style, architecture decisions, and design tradeoffs.
+
+**Smart Compaction** — *(Partial / planned)* The richer compaction pipeline under `apps/tui/src/compaction/` for safety filtering, lossless reformatting, routing, offloading, progressive compression, advanced compression, conservative filtering, and optional CCR markers. It is separate from the currently wired deterministic `/compact` chat command.
 
 **Snapshot** — An isolated, immutable view of the repository at a point in time, given to a worker for exclusive access.
 

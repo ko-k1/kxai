@@ -75,8 +75,10 @@ kxai/
 │   │   │
 │   │   ├── Cargo.toml
 │   │   └── src/
-│   │       ├── lib.rs          # MockWorkerAgent
-│   │       └── factory.rs      # AppBehaviorFactory (shared)
+│   │       ├── lib.rs          # Agent exports
+│   │       ├── coordinator.rs  # CoordinatorAgent for multi-file tasks
+│   │       ├── factory.rs      # AppBehaviorFactory (shared)
+│   │       └── worker/         # WorkerAgent prompt/context/tools/events/output
 │   │
 │   ├── client/                 # === DAEMON CLIENT ===
 │   │   │

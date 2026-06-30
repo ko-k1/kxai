@@ -11,7 +11,8 @@ reading_order: 3
 
 > **⚠️ Aspirational design document.** The full agent hierarchy (Coordinator, Domain Lead),
 > lifecycle FSM with 8 states, and suspension mechanism described here are **not yet implemented**.
-> Current reality: a single `MockWorkerAgent` executes tasks with mock LLM (~8ms).
+> Current reality: `WorkerAgent` executes single-file tasks through the configured
+> `SamplingBackend`, while multi-file tasks are delegated through `CoordinatorAgent`.
 > See [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
 
 ## Core Definition

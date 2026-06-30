@@ -1,5 +1,3 @@
-
-
 use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 
@@ -99,5 +97,8 @@ fn shingle(text: &str, k: usize) -> Vec<u64> {
     if bytes.len() < k {
         return Vec::new();
     }
-    bytes.windows(k).map(|w| simple_hash(std::str::from_utf8(w).unwrap_or(""))).collect()
+    bytes
+        .windows(k)
+        .map(|w| simple_hash(std::str::from_utf8(w).unwrap_or("")))
+        .collect()
 }

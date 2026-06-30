@@ -42,13 +42,24 @@ pub fn detect_family(command: &str) -> CommandFamily {
         "docker" => CommandFamily::Docker,
         "pip" | "pipx" | "pip3" => CommandFamily::Pip,
         "make" | "cmake" => CommandFamily::Make,
-        "pytest" | "jest" | "mocha" | "vitest" | "go" if trimmed.contains("test") => CommandFamily::Test,
+        "pytest" | "jest" | "mocha" | "vitest" | "go" if trimmed.contains("test") => {
+            CommandFamily::Test
+        }
         "grep" | "rg" | "ag" | "ack" => CommandFamily::Grep,
-        "ls" | "find" | "tree" | "cat" | "head" | "tail"
-        | "wc" | "sort" | "uniq" | "du" | "df" => CommandFamily::Fs,
+        "ls" | "find" | "tree" | "cat" | "head" | "tail" | "wc" | "sort" | "uniq" | "du" | "df" => {
+            CommandFamily::Fs
+        }
         _ => {
-            if trimmed.contains("npx ") || trimmed.contains("poetry run ") || trimmed.contains("uv run ") {
-                return detect_family(trimmed.split_once(' ').map(|(_, rest)| rest).unwrap_or(trimmed));
+            if trimmed.contains("npx ")
+                || trimmed.contains("poetry run ")
+                || trimmed.contains("uv run ")
+            {
+                return detect_family(
+                    trimmed
+                        .split_once(' ')
+                        .map(|(_, rest)| rest)
+                        .unwrap_or(trimmed),
+                );
             }
             CommandFamily::Generic
         }
@@ -82,9 +93,15 @@ fn filter_git(content: &str) -> String {
         let mut untracked = Vec::new();
         for line in content.lines() {
             let line = line.trim();
-            if line.is_empty() { continue; }
+            if line.is_empty() {
+                continue;
+            }
             if line.starts_with("??") || line.starts_with("? ") {
-                untracked.push(line.trim_start_matches("??").trim_start_matches("? ").trim());
+                untracked.push(
+                    line.trim_start_matches("??")
+                        .trim_start_matches("? ")
+                        .trim(),
+                );
             } else if line.len() >= 2 && !line.starts_with('#') {
                 changed.push(line);
             }
@@ -109,14 +126,22 @@ fn filter_git(content: &str) -> String {
                 }
             }
         }
-        return if result.is_empty() { content.to_string() } else { result };
+        return if result.is_empty() {
+            content.to_string()
+        } else {
+            result
+        };
     }
 
     if content.contains("diff --git") {
         let mut lines = Vec::new();
         let mut in_hunk = false;
         for line in content.lines() {
-            if line.starts_with("diff --git") || line.starts_with("index ") || line.starts_with("--- ") || line.starts_with("+++ ") {
+            if line.starts_with("diff --git")
+                || line.starts_with("index ")
+                || line.starts_with("--- ")
+                || line.starts_with("+++ ")
+            {
                 lines.push(line);
                 in_hunk = false;
             } else if line.starts_with("@@ ") {
@@ -136,14 +161,19 @@ fn filter_git(content: &str) -> String {
     let first_500 = content.chars().take(500).collect::<String>();
     if first_500.contains("git log") {
         let mut count = 0;
-        let lines: Vec<&str> = content.lines().filter(|l| {
-            if count >= 30 { return false; }
-            if l.starts_with("commit ") || l.starts_with("Author:") || l.starts_with("Date:") {
-                return false;
-            }
-            count += 1;
-            true
-        }).collect();
+        let lines: Vec<&str> = content
+            .lines()
+            .filter(|l| {
+                if count >= 30 {
+                    return false;
+                }
+                if l.starts_with("commit ") || l.starts_with("Author:") || l.starts_with("Date:") {
+                    return false;
+                }
+                count += 1;
+                true
+            })
+            .collect();
         return lines.join("\n");
     }
 
@@ -188,7 +218,11 @@ fn filter_npm(content: &str) -> String {
         }
     }
 
-    if result.is_empty() { content.to_string() } else { result }
+    if result.is_empty() {
+        content.to_string()
+    } else {
+        result
+    }
 }
 
 fn filter_cargo(content: &str) -> String {
@@ -200,14 +234,18 @@ fn filter_cargo(content: &str) -> String {
 
     for line in content.lines() {
         if line.contains("error[") || line.starts_with("error:") {
-            if capturing { flush_capture(&mut errors, &mut warnings, &mut capture_buf, capture_type); }
+            if capturing {
+                flush_capture(&mut errors, &mut warnings, &mut capture_buf, capture_type);
+            }
             capturing = true;
             capture_type = "error";
             capture_buf.clear();
             capture_buf.push_str(line);
             capture_buf.push('\n');
         } else if line.contains("warning[") || line.starts_with("warning:") {
-            if capturing { flush_capture(&mut errors, &mut warnings, &mut capture_buf, capture_type); }
+            if capturing {
+                flush_capture(&mut errors, &mut warnings, &mut capture_buf, capture_type);
+            }
             capturing = true;
             capture_type = "warning";
             capture_buf.clear();
@@ -250,9 +288,15 @@ fn filter_cargo(content: &str) -> String {
     }
     if result.is_empty() {
         // Build succeeded — summarize
-        let lines: Vec<&str> = content.lines().filter(|l| {
-            l.contains("Compiling") || l.contains("Finished") || l.contains("error") || l.contains("warning")
-        }).collect();
+        let lines: Vec<&str> = content
+            .lines()
+            .filter(|l| {
+                l.contains("Compiling")
+                    || l.contains("Finished")
+                    || l.contains("error")
+                    || l.contains("warning")
+            })
+            .collect();
         lines.join("\n")
     } else {
         result
@@ -261,10 +305,14 @@ fn filter_cargo(content: &str) -> String {
 
 fn filter_docker(content: &str) -> String {
     let lines: Vec<&str> = content.lines().collect();
-    if lines.is_empty() { return content.to_string(); }
+    if lines.is_empty() {
+        return content.to_string();
+    }
 
     let first_line = lines[0];
-    if first_line.contains("CONTAINER ID") || first_line.contains("IMAGE") && first_line.contains("STATUS") {
+    if first_line.contains("CONTAINER ID")
+        || first_line.contains("IMAGE") && first_line.contains("STATUS")
+    {
         let header = lines[0];
         let mut result = String::new();
         result.push_str(header);
@@ -288,7 +336,11 @@ fn filter_docker(content: &str) -> String {
             result.push('\n');
         }
     }
-    if result.is_empty() { content.to_string() } else { result }
+    if result.is_empty() {
+        content.to_string()
+    } else {
+        result
+    }
 }
 
 fn filter_pip(content: &str) -> String {
@@ -302,7 +354,9 @@ fn filter_pip(content: &str) -> String {
             last_was_req = true;
         } else {
             if last_was_req && req_count > 0 {
-                result.push_str(&format!("Requirement already satisfied: {req_count} packages\n"));
+                result.push_str(&format!(
+                    "Requirement already satisfied: {req_count} packages\n"
+                ));
                 req_count = 0;
                 last_was_req = false;
             }
@@ -320,10 +374,16 @@ fn filter_pip(content: &str) -> String {
     }
 
     if last_was_req && req_count > 0 {
-        result.push_str(&format!("Requirement already satisfied: {req_count} packages\n"));
+        result.push_str(&format!(
+            "Requirement already satisfied: {req_count} packages\n"
+        ));
     }
 
-    if result.is_empty() { content.to_string() } else { result }
+    if result.is_empty() {
+        content.to_string()
+    } else {
+        result
+    }
 }
 
 fn filter_make(content: &str) -> String {
@@ -346,9 +406,11 @@ fn filter_make(content: &str) -> String {
     }
 
     if !capturing {
-        let summary: Vec<&str> = lines.iter().filter(|l| {
-            !l.trim().starts_with('[') || l.contains("error") || l.contains("warning")
-        }).copied().collect();
+        let summary: Vec<&str> = lines
+            .iter()
+            .filter(|l| !l.trim().starts_with('[') || l.contains("error") || l.contains("warning"))
+            .copied()
+            .collect();
         return summary.join("\n");
     }
 
@@ -378,11 +440,16 @@ fn filter_test(content: &str) -> String {
             capture_buf.push('\n');
         }
 
-        if line.contains("==") && (line.contains("passed") || line.contains("failed") || line.contains("error")) {
+        if line.contains("==")
+            && (line.contains("passed") || line.contains("failed") || line.contains("error"))
+        {
             summary.push_str(line);
             summary.push('\n');
         }
-        if line.starts_with("ok") || line.starts_with("FAIL") || line.starts_with("PASS") && line.contains('\t') {
+        if line.starts_with("ok")
+            || line.starts_with("FAIL")
+            || line.starts_with("PASS") && line.contains('\t')
+        {
             summary.push_str(line);
             summary.push('\n');
         }
@@ -405,12 +472,18 @@ fn filter_test(content: &str) -> String {
     if !summary.is_empty() {
         result.push_str(&summary);
     }
-    if result.is_empty() { content.to_string() } else { result }
+    if result.is_empty() {
+        content.to_string()
+    } else {
+        result
+    }
 }
 
 fn filter_fs(content: &str) -> String {
     let lines: Vec<&str> = content.lines().collect();
-    if lines.len() < 20 { return content.to_string(); }
+    if lines.len() < 20 {
+        return content.to_string();
+    }
 
     let mut dirs = Vec::new();
     let mut files = Vec::new();
@@ -446,12 +519,18 @@ fn filter_fs(content: &str) -> String {
         }
     }
 
-    if result.is_empty() { content.to_string() } else { result }
+    if result.is_empty() {
+        content.to_string()
+    } else {
+        result
+    }
 }
 
 fn filter_grep(content: &str) -> String {
     let lines: Vec<&str> = content.lines().collect();
-    if lines.len() < 50 { return content.to_string(); }
+    if lines.len() < 50 {
+        return content.to_string();
+    }
 
     let mut seen = std::collections::HashSet::new();
     let mut unique: Vec<&str> = Vec::new();
@@ -468,14 +547,20 @@ fn filter_grep(content: &str) -> String {
         result.push('\n');
     }
     if lines.len() > 100 {
-        result.push_str(&format!("... {} unique lines shown (was {})\n", unique.len(), lines.len()));
+        result.push_str(&format!(
+            "... {} unique lines shown (was {})\n",
+            unique.len(),
+            lines.len()
+        ));
     }
     result
 }
 
 fn filter_generic(content: &str) -> String {
     let lines: Vec<&str> = content.lines().collect();
-    if lines.len() <= 80 { return content.to_string(); }
+    if lines.len() <= 80 {
+        return content.to_string();
+    }
 
     let mut result = String::new();
     // head
@@ -492,8 +577,15 @@ fn filter_generic(content: &str) -> String {
     result
 }
 
-fn flush_capture(errors: &mut Vec<String>, warnings: &mut Vec<String>, buf: &mut String, type_: &str) {
-    if buf.is_empty() { return; }
+fn flush_capture(
+    errors: &mut Vec<String>,
+    warnings: &mut Vec<String>,
+    buf: &mut String,
+    type_: &str,
+) {
+    if buf.is_empty() {
+        return;
+    }
     match type_ {
         "error" => errors.push(buf.clone()),
         "warning" => warnings.push(buf.clone()),
@@ -509,8 +601,10 @@ pub fn diff_fold(content: &str) -> String {
     let context_re = Regex::new(r"^[^+-]").unwrap();
 
     for line in content.lines() {
-        if line.starts_with("@@ ") || line.starts_with("diff --git")
-            || line.starts_with("--- ") || line.starts_with("+++ ")
+        if line.starts_with("@@ ")
+            || line.starts_with("diff --git")
+            || line.starts_with("--- ")
+            || line.starts_with("+++ ")
             || line.starts_with("index ")
         {
             if in_context && context_count > 3 {
@@ -578,7 +672,9 @@ pub fn log_fold(content: &str) -> String {
 
 pub fn fold_repeated_lines(content: &str) -> String {
     let lines: Vec<&str> = content.lines().collect();
-    if lines.len() < 5 { return content.to_string(); }
+    if lines.len() < 5 {
+        return content.to_string();
+    }
 
     let mut result = String::new();
     let mut i = 0;

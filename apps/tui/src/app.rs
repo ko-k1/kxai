@@ -4,13 +4,19 @@ use std::sync::Arc;
 
 use kxai_client::DaemonClient;
 use kxai_core::chat::{ChatBackend, ChatConfig};
+use kxai_core::tool::ChatMessage;
 use kxai_shared::id::TaskId;
 use tokio::sync::Mutex;
+use uuid::Uuid;
 
 use crate::daemon::DaemonHandle;
 use crate::model::{
-    chat::{AgentType, ChatModel}, submit::SubmitForm, tasks::TaskListModel, ManualConnectField, Mode,
+    ManualConnectField, Mode,
+    chat::{AgentType, ChatModel},
+    submit::SubmitForm,
+    tasks::TaskListModel,
 };
+use crate::session::SessionStore;
 
 pub struct App {
     pub mode: Mode,
@@ -27,6 +33,7 @@ pub struct App {
     pub current_dir: String,
     pub token_usage: u64,
     pub max_tokens: u64,
+    pub session_store: SessionStore,
 
     pub manual_port: String,
     pub manual_path: String,
@@ -41,19 +48,24 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
+        let project_root = resolve_project_root(Path::new(&current_dir), &daemon);
 
         Ok(Self {
             mode: Mode::TaskList,
             connected: true,
             status_message: "Connected".into(),
             thinking_wave_phase: 0.0,
-            tasks: TaskListModel { tasks, ..TaskListModel::new() },
+            tasks: TaskListModel {
+                tasks,
+                ..TaskListModel::new()
+            },
             submit: SubmitForm::new(),
             chat_model: None,
             daemon,
             current_dir,
             token_usage: 0,
             max_tokens: 200_000,
+            session_store: SessionStore::new(&project_root),
             manual_port: String::new(),
             manual_path: String::new(),
             manual_focus: ManualConnectField::Port,
@@ -65,6 +77,8 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
+        let project_root =
+            resolve_project_root(Path::new(&current_dir), &DaemonHandle::disconnected());
 
         Self {
             mode: Mode::TaskList,
@@ -78,6 +92,7 @@ impl App {
             current_dir,
             token_usage: 0,
             max_tokens: 200_000,
+            session_store: SessionStore::new(&project_root),
             manual_port: String::new(),
             manual_path: String::new(),
             manual_focus: ManualConnectField::Port,
@@ -85,38 +100,9 @@ impl App {
     }
 
     pub fn switch_to_chat(&mut self) {
-        let agent_type = AgentType::Ask;
         if self.chat_model.is_none() {
-            let root = std::env::current_dir()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-            let project_root = kxai_client::discovery::find_project_root(Path::new(&root))
-                .or_else(|| self.daemon.get_project_root().map(PathBuf::from));
-            if let Some((backend, model_name, system_prompt)) = project_root
-                .as_ref()
-                .and_then(|pr| load_agent_backend(agent_type, pr, &self.daemon))
-            {
-                let daemon_client = self.daemon.daemon_client();
-                let ignore_set = project_root.as_ref()
-                    .and_then(|pr| kxai_infrastructure::chat_tools::load_agentignore(&pr.join(".koteli")));
-                let tools = load_agent_tools(agent_type, &root, daemon_client, ignore_set);
-                let allow_destructive = resolve_allow_destructive(agent_type.allows_write(), project_root.as_ref());
-                let config = ChatConfig {
-                    allow_destructive,
-                    system_prompt,
-                    ..Default::default()
-                };
-                let mut chat = ChatModel::new(backend, tools, config);
-                chat.current_agent = agent_type;
-                chat.model_name = model_name;
-                self.chat_model = Some(chat);
-                self.mode = Mode::Chat;
-            } else {
-                self.status_message = "No LLM provider configured. Set --llm-provider or configure .kxai/kxai.toml".into();
-            }
-        } else if let Some(chat) = self.chat_model.as_mut() {
-            chat.current_agent = agent_type;
+            self.open_chat_with_agent(AgentType::Ask);
+        } else {
             self.mode = Mode::Chat;
         }
     }
@@ -125,37 +111,276 @@ impl App {
         let chat = match self.chat_model.as_mut() {
             Some(c) => c,
             None => {
-                self.switch_to_chat();
-                if let Some(c) = self.chat_model.as_mut() {
-                    c.current_agent = agent_type;
-                }
+                self.open_chat_with_agent(agent_type);
                 return;
             }
         };
+
+        if chat.agent_busy {
+            self.status_message =
+                "Agent is busy. Interrupt or wait before switching agents.".into();
+            chat.entries.push(crate::model::chat::ChatEntry {
+                kind: crate::model::chat::ChatEntryKind::System,
+                text: "Agent is busy. Interrupt or wait before switching agents.".into(),
+                rendered: String::new(),
+                cached_lines: Vec::new(),
+                cached_width: 0,
+            });
+            chat.scroll_to_end();
+            return;
+        }
 
         let root = std::env::current_dir()
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let project_root = kxai_client::discovery::find_project_root(Path::new(&root))
-            .or_else(|| self.daemon.get_project_root().map(PathBuf::from));
-        if let Some((backend, model_name, system_prompt)) = project_root
-            .as_ref()
-            .and_then(|pr| load_agent_backend(agent_type, pr, &self.daemon))
+        let project_root = resolve_project_root(Path::new(&root), &self.daemon);
+        if let Some((backend, model_name, system_prompt)) =
+            load_agent_backend(agent_type, &project_root, &self.daemon)
         {
-            let ignore_set = project_root.as_ref()
-                .and_then(|pr| kxai_infrastructure::chat_tools::load_agentignore(&pr.join(".koteli")));
-            let tools = load_agent_tools(agent_type, &root, self.daemon.daemon_client(), ignore_set);
-            let allow_destructive = resolve_allow_destructive(agent_type.allows_write(), project_root.as_ref());
+            let ignore_set =
+                kxai_infrastructure::chat_tools::load_agentignore(&project_root.join(".koteli"));
+            let tools =
+                load_agent_tools(agent_type, &root, self.daemon.daemon_client(), ignore_set);
+            let allow_destructive =
+                resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
             let config = ChatConfig {
                 allow_destructive,
                 system_prompt,
                 ..Default::default()
             };
-            chat.switch_agent(backend, tools, config, model_name);
             chat.current_agent = agent_type;
+            chat.switch_agent(backend, tools, config, model_name);
+            if let Some(session_id) = self.session_store.current_id {
+                self.session_store.update_agent_model(
+                    session_id,
+                    chat.current_agent.name(),
+                    &chat.model_name,
+                );
+            }
         } else {
             self.status_message = "No LLM provider configured for this agent".into();
+        }
+    }
+
+    pub fn switch_chat_session(&mut self, session_id: Uuid) {
+        if self.chat_model.as_ref().is_some_and(|chat| chat.agent_busy) {
+            self.status_message =
+                "Agent is busy. Interrupt or wait before switching sessions.".into();
+            if let Some(chat) = self.chat_model.as_mut() {
+                chat.entries.push(crate::model::chat::ChatEntry {
+                    kind: crate::model::chat::ChatEntryKind::System,
+                    text: "Agent is busy. Interrupt or wait before switching sessions.".into(),
+                    rendered: String::new(),
+                    cached_lines: Vec::new(),
+                    cached_width: 0,
+                });
+                chat.scroll_to_end();
+            }
+            return;
+        }
+
+        self.sync_chat_session();
+
+        let Some(info) = self
+            .session_store
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .cloned()
+        else {
+            return;
+        };
+
+        let agent_type = agent_type_from_name(&info.agent)
+            .or_else(|| self.chat_model.as_ref().map(|chat| chat.current_agent))
+            .unwrap_or(AgentType::Ask);
+        let root = std::env::current_dir()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let project_root = resolve_project_root(Path::new(&root), &self.daemon);
+
+        let Some((backend, model_name, system_prompt)) =
+            load_agent_backend(agent_type, &project_root, &self.daemon)
+        else {
+            self.status_message = "No LLM provider configured for this session's agent".into();
+            return;
+        };
+
+        let ignore_set =
+            kxai_infrastructure::chat_tools::load_agentignore(&project_root.join(".koteli"));
+        let tools = load_agent_tools(agent_type, &root, self.daemon.daemon_client(), ignore_set);
+        let allow_destructive =
+            resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
+        let config = ChatConfig {
+            allow_destructive,
+            system_prompt,
+            ..Default::default()
+        };
+        let messages: Vec<ChatMessage> = self
+            .session_store
+            .load_messages(session_id)
+            .into_iter()
+            .map(|message| message.message)
+            .collect();
+        let token_usage = info.token_usage;
+
+        let chat = self.chat_model.get_or_insert_with(|| {
+            let mut chat = ChatModel::new(backend.clone(), tools.clone(), config.clone());
+            chat.current_agent = agent_type;
+            chat.model_name = model_name.clone();
+            chat
+        });
+        chat.current_agent = agent_type;
+        chat.switch_agent(backend, tools, config, model_name);
+        chat.restore_session(messages, token_usage);
+        chat.show_session_picker = false;
+        chat.session_picker_selection =
+            session_selection_index(&self.session_store.sessions, session_id);
+        chat.entries.push(crate::model::chat::ChatEntry {
+            kind: crate::model::chat::ChatEntryKind::System,
+            text: format!("Loaded session: {}", session_display_title(&info)),
+            rendered: String::new(),
+            cached_lines: Vec::new(),
+            cached_width: 0,
+        });
+        chat.scroll_to_end();
+
+        self.session_store.current_id = Some(session_id);
+        self.session_store.update_agent_model(
+            session_id,
+            chat.current_agent.name(),
+            &chat.model_name,
+        );
+        self.mode = Mode::Chat;
+    }
+
+    fn open_chat_with_agent(&mut self, agent_type: AgentType) {
+        let root = std::env::current_dir()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let project_root = resolve_project_root(Path::new(&root), &self.daemon);
+        if let Some((backend, model_name, system_prompt)) =
+            load_agent_backend(agent_type, &project_root, &self.daemon)
+        {
+            let daemon_client = self.daemon.daemon_client();
+            let ignore_set =
+                kxai_infrastructure::chat_tools::load_agentignore(&project_root.join(".koteli"));
+            let tools = load_agent_tools(agent_type, &root, daemon_client, ignore_set);
+            let allow_destructive =
+                resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
+            let config = ChatConfig {
+                allow_destructive,
+                system_prompt,
+                ..Default::default()
+            };
+            let mut chat = ChatModel::new(backend, tools, config);
+            chat.current_agent = agent_type;
+            chat.model_name = model_name;
+            self.session_store.current_id = None;
+            self.chat_model = Some(chat);
+            self.mode = Mode::Chat;
+        } else {
+            self.status_message =
+                "No LLM provider configured. Set --llm-provider or configure .kxai/kxai.toml"
+                    .into();
+        }
+    }
+
+    pub fn sync_chat_session(&mut self) {
+        let Some(chat) = self.chat_model.as_mut() else {
+            return;
+        };
+        let has_pending_messages = !chat.pending_session_messages().is_empty();
+        let has_token_update = chat.session_token_needs_sync();
+        if self.session_store.current_id.is_none() && !has_pending_messages && !has_token_update {
+            return;
+        }
+
+        let session_id = self
+            .session_store
+            .ensure_current_session(chat.current_agent.name(), &chat.model_name);
+        let agent = chat.current_agent.name().to_string();
+        let model = chat.model_name.clone();
+        let token_usage = chat.token_usage;
+        let pending: Vec<ChatMessage> = chat.pending_session_messages().to_vec();
+        for message in pending {
+            self.session_store.append_chat_message(
+                session_id,
+                message,
+                &agent,
+                &model,
+                token_usage,
+            );
+        }
+        chat.mark_session_messages_synced();
+        if has_token_update {
+            self.session_store
+                .update_token_usage(session_id, chat.token_usage);
+            chat.mark_session_token_synced();
+        }
+    }
+
+    pub fn clear_chat_session(&mut self) {
+        self.sync_chat_session();
+        let Some(session_id) = self.session_store.current_id else {
+            return;
+        };
+        let new_head = self.session_store.raw_message_count(session_id);
+        self.session_store.set_compact_head(session_id, new_head);
+        self.session_store.update_token_usage(session_id, 0);
+        if let Some(chat) = self.chat_model.as_mut() {
+            chat.clear_session();
+            chat.mark_session_messages_synced();
+            chat.mark_session_token_synced();
+        }
+    }
+
+    pub fn compact_chat_session(&mut self) {
+        self.sync_chat_session();
+        let Some(session_id) = self.session_store.current_id else {
+            return;
+        };
+        let raw_message_count = self.session_store.raw_message_count(session_id);
+        let keep = 5;
+        let Some((agent, model, compaction)) = self.chat_model.as_mut().and_then(|chat| {
+            if chat.agent_busy {
+                chat.entries.push(crate::model::chat::ChatEntry {
+                    kind: crate::model::chat::ChatEntryKind::System,
+                    text: "Agent is busy. Interrupt or wait before compacting.".into(),
+                    rendered: String::new(),
+                    cached_lines: Vec::new(),
+                    cached_width: 0,
+                });
+                chat.scroll_to_end();
+                return None;
+            }
+            let summary = chat.default_compaction_summary(keep);
+            chat.compact_with_summary(summary, keep).map(|compaction| {
+                (
+                    chat.current_agent.name().to_string(),
+                    chat.model_name.clone(),
+                    compaction,
+                )
+            })
+        }) else {
+            return;
+        };
+
+        self.session_store
+            .archive_compacted_messages(session_id, &compaction.compacted_messages);
+        self.session_store
+            .set_compact_head(session_id, raw_message_count);
+        for message in compaction.active_messages {
+            self.session_store
+                .append_chat_message(session_id, message, &agent, &model, 0);
+        }
+        self.session_store.update_token_usage(session_id, 0);
+        if let Some(chat) = self.chat_model.as_mut() {
+            chat.mark_session_messages_synced();
+            chat.mark_session_token_synced();
         }
     }
 
@@ -167,7 +392,10 @@ impl App {
             Err(_) => return,
         };
         self.daemon = daemon;
-        self.tasks = TaskListModel { tasks, ..TaskListModel::new() };
+        self.tasks = TaskListModel {
+            tasks,
+            ..TaskListModel::new()
+        };
         self.connected = true;
         self.status_message = "Connected".into();
         self.mode = Mode::TaskList;
@@ -181,7 +409,10 @@ impl App {
             Err(_) => return,
         };
         self.daemon = daemon;
-        self.tasks = TaskListModel { tasks, ..TaskListModel::new() };
+        self.tasks = TaskListModel {
+            tasks,
+            ..TaskListModel::new()
+        };
         self.connected = true;
         self.status_message = "Connected".into();
         self.mode = Mode::TaskList;
@@ -195,7 +426,10 @@ impl App {
             Err(_) => return,
         };
         self.daemon = daemon;
-        self.tasks = TaskListModel { tasks, ..TaskListModel::new() };
+        self.tasks = TaskListModel {
+            tasks,
+            ..TaskListModel::new()
+        };
         self.connected = true;
         self.status_message = "Connected".into();
         self.mode = Mode::TaskList;
@@ -210,6 +444,53 @@ impl App {
         }
     }
 
+    pub fn tui_log_dir(&self) -> Option<PathBuf> {
+        self.daemon
+            .get_project_root()
+            .map(|_| self.session_store.sessions_dir().to_path_buf())
+    }
+}
+
+fn agent_type_from_name(name: &str) -> Option<AgentType> {
+    let normalized = name.trim().to_ascii_lowercase();
+    AgentType::list()
+        .iter()
+        .copied()
+        .find(|agent| agent.name().eq_ignore_ascii_case(&normalized))
+        .or_else(|| match normalized.as_str() {
+            "builder" | "build" => Some(AgentType::Build),
+            "planner" | "plan" => Some(AgentType::Plan),
+            "architect" | "ask" => Some(AgentType::Ask),
+            "code-reviewer" | "reviewer" | "refactor" => Some(AgentType::Refactor),
+            _ => None,
+        })
+}
+
+fn session_selection_index(sessions: &[crate::session::SessionInfo], session_id: Uuid) -> usize {
+    let mut recent: Vec<_> = sessions.iter().enumerate().collect();
+    recent.sort_by_key(|(_, info)| info.updated_at);
+    recent.reverse();
+    recent
+        .iter()
+        .position(|(_, info)| info.id == session_id)
+        .unwrap_or(0)
+}
+
+fn session_display_title(info: &crate::session::SessionInfo) -> String {
+    let title = info.title.trim();
+    if title.is_empty() {
+        info.id.to_string()
+    } else {
+        title.to_string()
+    }
+}
+
+fn resolve_project_root(current_dir: &Path, daemon: &DaemonHandle) -> PathBuf {
+    daemon
+        .get_project_root()
+        .map(PathBuf::from)
+        .or_else(|| kxai_client::discovery::find_project_root(current_dir))
+        .unwrap_or_else(|| current_dir.to_path_buf())
 }
 
 fn load_agent_backend(
@@ -221,8 +502,11 @@ fn load_agent_backend(
     let daemon_profiles = daemon.get_agent_profiles();
 
     // Helper: try to create a backend from a provider config, skip "mock"
-    let try_backend = |provider: &str, api_key: Option<&str>, model: Option<&str>,
-                       base_url: Option<&str>, temperature: f64|
+    let try_backend = |provider: &str,
+                       api_key: Option<&str>,
+                       model: Option<&str>,
+                       base_url: Option<&str>,
+                       temperature: f64|
      -> Option<(Arc<dyn ChatBackend>, String, String)> {
         if provider == "mock" {
             return None;
@@ -230,9 +514,17 @@ fn load_agent_backend(
         let resolved_key = api_key
             .map(|s| s.to_string())
             .or_else(|| kxai_infrastructure::llm::provider::resolve_api_key(provider, None))
-            .or_else(|| std::env::var("KXAI_LLM_API_KEY").ok().filter(|k| !k.is_empty()));
+            .or_else(|| {
+                std::env::var("KXAI_LLM_API_KEY")
+                    .ok()
+                    .filter(|k| !k.is_empty())
+            });
         let result = kxai_infrastructure::llm::provider::create_backend(
-            provider, resolved_key, model, base_url, temperature,
+            provider,
+            resolved_key,
+            model,
+            base_url,
+            temperature,
         );
         match result {
             Ok((backend, model)) => Some((
@@ -304,7 +596,9 @@ fn load_agent_backend(
         }
     }
 
-    tracing::info!("all 4 fallback attempts failed — no LLM backend available for '{profile_name}'");
+    tracing::info!(
+        "all 4 fallback attempts failed — no LLM backend available for '{profile_name}'"
+    );
     None
 }
 
@@ -356,7 +650,9 @@ fn resolve_allow_destructive(agent_default: bool, project_root: Option<&PathBuf>
     let kxai_val = project_root
         .and_then(|pr| load_chat_config(pr))
         .and_then(|c| c.allow_destructive);
-    let project_val = project_root.and_then(|pr| read_project_cfg(pr)).and_then(|c| c.allow_destructive);
+    let project_val = project_root
+        .and_then(|pr| read_project_cfg(pr))
+        .and_then(|c| c.allow_destructive);
     project_val.or(kxai_val).unwrap_or(agent_default)
 }
 

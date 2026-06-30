@@ -45,7 +45,13 @@ impl GraphData {
         }
     }
 
-    pub fn add_node(&mut self, id: AgentId, parent_id: Option<AgentId>, label: &str, task_id: &str) {
+    pub fn add_node(
+        &mut self,
+        id: AgentId,
+        parent_id: Option<AgentId>,
+        label: &str,
+        task_id: &str,
+    ) {
         let id_str = id.to_string();
         if self.nodes.iter().any(|n| n.id == id_str) {
             return;
