@@ -67,6 +67,7 @@ pub enum SessionAction {
 }
 
 pub struct SessionStore {
+    kxai_dir: PathBuf,
     sessions_dir: PathBuf,
     sessions_file: PathBuf,
     pub sessions: Vec<SessionInfo>,
@@ -76,19 +77,29 @@ pub struct SessionStore {
 
 impl SessionStore {
     pub fn new(project_root: &Path) -> Self {
-        let sessions_dir = project_root.join(".kxai").join("session");
+        Self::from_kxai_dir(&project_root.join(".kxai"))
+    }
+
+    pub fn from_kxai_dir(kxai_dir: &Path) -> Self {
+        let kxai_dir = kxai_dir.to_path_buf();
+        let sessions_dir = kxai_dir.join("session");
         let sessions_file = sessions_dir.join("sessions.json");
-        let learnings_file = project_root.join(".kxai").join("learnings.jsonl");
+        let learnings_file = kxai_dir.join("learnings.jsonl");
 
         let sessions = Self::load_index(&sessions_file);
 
         Self {
+            kxai_dir,
             sessions_dir,
             sessions_file,
             sessions,
             current_id: None,
             learnings_file,
         }
+    }
+
+    pub fn kxai_dir(&self) -> &Path {
+        &self.kxai_dir
     }
 
     pub fn sessions_dir(&self) -> &Path {
@@ -532,6 +543,21 @@ mod tests {
         let root = std::env::temp_dir().join(format!("kxai-session-test-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn from_kxai_dir_anchors_sessions_and_learnings_to_that_dir() {
+        let root = test_root();
+        let kxai_dir = root.join("daemon-kxai");
+        let store = SessionStore::from_kxai_dir(&kxai_dir);
+
+        assert_eq!(store.kxai_dir(), kxai_dir.as_path());
+        assert_eq!(store.sessions_dir(), kxai_dir.join("session").as_path());
+        assert_eq!(
+            store.sessions_file,
+            kxai_dir.join("session").join("sessions.json")
+        );
+        assert_eq!(store.learnings_file, kxai_dir.join("learnings.jsonl"));
     }
 
     #[test]

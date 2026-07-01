@@ -23,8 +23,6 @@ const USER_VERTICAL_PADDING: usize = 1;
 const ASSISTANT_PREFIX: &str = "AI ";
 const ASSISTANT_RAIL: &str = "│  ";
 const TOOL_CODE_BG: Color = Color::Rgb(33, 37, 45);
-const TOOL_CODE_BORDER: Color = Color::Rgb(82, 92, 112);
-const TOOL_CODE_LABEL: Color = Color::Rgb(183, 196, 218);
 const TOOL_DIFF_LINE_LIMIT: usize = 160;
 const TOOL_DIFF_ADD_BG: Color = Color::Rgb(25, 62, 38);
 const TOOL_DIFF_REMOVE_BG: Color = Color::Rgb(72, 35, 37);
@@ -380,62 +378,33 @@ fn write_file_before_content(args: &serde_json::Value, path: &str) -> Option<Str
 }
 
 fn render_schemed_code_block(label: &str, text: &str, avail: usize) -> Vec<Line<'static>> {
-    let max_width = avail.max(4);
-    let block_style = Style::default().fg(TEXT).bg(TOOL_CODE_BG);
-    let label_style = Style::default()
-        .fg(TOOL_CODE_LABEL)
-        .bg(TOOL_CODE_BG)
-        .add_modifier(Modifier::BOLD);
-    let raw_lines: Vec<&str> = if text.is_empty() {
-        vec![""]
+    let fence = code_fence_for(text);
+    let source = if label.trim().is_empty() {
+        format!("{fence}\n{text}\n{fence}")
     } else {
-        text.lines().collect()
+        format!("{fence}{}\n{text}\n{fence}", label.trim())
     };
-    let longest = raw_lines
-        .iter()
-        .map(|line| line.chars().count())
-        .max()
-        .unwrap_or(0)
-        .max(label.chars().count() + 2)
-        .max(1);
-    let content_width = longest.min(max_width.saturating_sub(4).max(1));
-    let width = (content_width + 4).min(max_width);
-    let label_text = if label.is_empty() {
-        String::new()
-    } else {
-        format!(" {label} ")
-    };
-    let top_fill = width.saturating_sub(label_text.chars().count() + 2);
-    let border_style = Style::default().fg(TOOL_CODE_BORDER);
-    let mut lines = vec![Line::from(vec![
-        Span::styled("┌", border_style),
-        Span::styled(label_text, label_style),
-        Span::styled(format!("{}┐", "─".repeat(top_fill)), border_style),
-    ])];
+    markdown::render_markdown(
+        &source,
+        markdown::MarkdownRenderOptions {
+            max_width: Some(avail),
+            mode: markdown::MarkdownRenderMode::Final,
+        },
+    )
+}
 
-    for raw in raw_lines {
-        let wrapped = wrap_line_raw(
-            &Line::from(Span::styled(raw.to_string(), block_style)),
-            content_width,
-        );
-        for line in wrapped {
-            let content = line.width();
-            let mut spans = vec![Span::styled("│ ", border_style)];
-            spans.extend(line.spans);
-            let pad = content_width.saturating_sub(content);
-            if pad > 0 {
-                spans.push(Span::styled(" ".repeat(pad), block_style));
-            }
-            spans.push(Span::styled(" │", border_style));
-            lines.push(Line::from(spans));
+fn code_fence_for(text: &str) -> String {
+    let mut current = 0usize;
+    let mut longest = 0usize;
+    for ch in text.chars() {
+        if ch == '`' {
+            current += 1;
+            longest = longest.max(current);
+        } else {
+            current = 0;
         }
     }
-
-    lines.push(Line::from(Span::styled(
-        format!("└{}┘", "─".repeat(width.saturating_sub(2))),
-        border_style,
-    )));
-    lines
+    "`".repeat(longest.saturating_add(1).max(3))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

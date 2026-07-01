@@ -5,7 +5,7 @@ use std::sync::Arc;
 use kxai_client::DaemonClient;
 use kxai_core::chat::{ChatBackend, ChatConfig};
 use kxai_core::tool::ChatMessage;
-use kxai_shared::id::TaskId;
+use kxai_shared::{id::TaskId, protocol::TaskSummary};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
@@ -48,7 +48,7 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let project_root = resolve_project_root(Path::new(&current_dir), &daemon);
+        let session_kxai_dir = resolve_session_kxai_dir(Path::new(&current_dir), &daemon);
 
         Ok(Self {
             mode: Mode::TaskList,
@@ -65,7 +65,7 @@ impl App {
             current_dir,
             token_usage: 0,
             max_tokens: 200_000,
-            session_store: SessionStore::new(&project_root),
+            session_store: SessionStore::from_kxai_dir(&session_kxai_dir),
             manual_port: String::new(),
             manual_path: String::new(),
             manual_focus: ManualConnectField::Port,
@@ -77,8 +77,8 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let project_root =
-            resolve_project_root(Path::new(&current_dir), &DaemonHandle::disconnected());
+        let session_kxai_dir =
+            resolve_session_kxai_dir(Path::new(&current_dir), &DaemonHandle::disconnected());
 
         Self {
             mode: Mode::TaskList,
@@ -92,7 +92,7 @@ impl App {
             current_dir,
             token_usage: 0,
             max_tokens: 200_000,
-            session_store: SessionStore::new(&project_root),
+            session_store: SessionStore::from_kxai_dir(&session_kxai_dir),
             manual_port: String::new(),
             manual_path: String::new(),
             manual_focus: ManualConnectField::Port,
@@ -323,6 +323,19 @@ impl App {
         }
     }
 
+    fn rebind_session_store_to_daemon(&mut self) {
+        let kxai_dir = resolve_session_kxai_dir(Path::new(&self.current_dir), &self.daemon);
+        if self.session_store.kxai_dir() == kxai_dir.as_path() {
+            return;
+        }
+
+        self.session_store = SessionStore::from_kxai_dir(&kxai_dir);
+        if let Some(chat) = self.chat_model.as_mut() {
+            chat.reset_session_sync_tracking();
+        }
+        self.sync_chat_session();
+    }
+
     pub fn clear_chat_session(&mut self) {
         self.sync_chat_session();
         let Some(session_id) = self.session_store.current_id else {
@@ -384,6 +397,18 @@ impl App {
         }
     }
 
+    fn apply_daemon_connection(&mut self, daemon: DaemonHandle, tasks: Vec<TaskSummary>) {
+        self.daemon = daemon;
+        self.tasks = TaskListModel {
+            tasks,
+            ..TaskListModel::new()
+        };
+        self.rebind_session_store_to_daemon();
+        self.connected = true;
+        self.status_message = "Connected".into();
+        self.mode = Mode::TaskList;
+    }
+
     pub fn retry_connect_default(&mut self) {
         let (daemon, tasks) = match tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(DaemonHandle::connect())
@@ -391,14 +416,7 @@ impl App {
             Ok(result) => result,
             Err(_) => return,
         };
-        self.daemon = daemon;
-        self.tasks = TaskListModel {
-            tasks,
-            ..TaskListModel::new()
-        };
-        self.connected = true;
-        self.status_message = "Connected".into();
-        self.mode = Mode::TaskList;
+        self.apply_daemon_connection(daemon, tasks);
     }
 
     pub fn retry_connect_with_port(&mut self, port: u16) {
@@ -408,14 +426,7 @@ impl App {
             Ok(result) => result,
             Err(_) => return,
         };
-        self.daemon = daemon;
-        self.tasks = TaskListModel {
-            tasks,
-            ..TaskListModel::new()
-        };
-        self.connected = true;
-        self.status_message = "Connected".into();
-        self.mode = Mode::TaskList;
+        self.apply_daemon_connection(daemon, tasks);
     }
 
     pub fn retry_connect_with_path(&mut self, path: &str) {
@@ -425,14 +436,7 @@ impl App {
             Ok(result) => result,
             Err(_) => return,
         };
-        self.daemon = daemon;
-        self.tasks = TaskListModel {
-            tasks,
-            ..TaskListModel::new()
-        };
-        self.connected = true;
-        self.status_message = "Connected".into();
-        self.mode = Mode::TaskList;
+        self.apply_daemon_connection(daemon, tasks);
     }
 
     pub fn current_task_id(&self) -> Option<TaskId> {
@@ -491,6 +495,37 @@ fn resolve_project_root(current_dir: &Path, daemon: &DaemonHandle) -> PathBuf {
         .map(PathBuf::from)
         .or_else(|| kxai_client::discovery::find_project_root(current_dir))
         .unwrap_or_else(|| current_dir.to_path_buf())
+}
+
+fn resolve_session_kxai_dir(_current_dir: &Path, daemon: &DaemonHandle) -> PathBuf {
+    if let Some(project_root) = daemon.get_project_root() {
+        return PathBuf::from(project_root).join(".kxai");
+    }
+
+    disconnected_session_kxai_dir()
+}
+
+fn disconnected_session_kxai_dir() -> PathBuf {
+    if cfg!(windows) {
+        if let Some(base) = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))
+        {
+            return PathBuf::from(base).join("kxai").join("tui").join(".kxai");
+        }
+    } else {
+        if let Some(base) = std::env::var_os("XDG_STATE_HOME") {
+            return PathBuf::from(base).join("kxai").join("tui").join(".kxai");
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join(".local")
+                .join("state")
+                .join("kxai")
+                .join("tui")
+                .join(".kxai");
+        }
+    }
+
+    std::env::temp_dir().join("kxai-tui").join(".kxai")
 }
 
 fn load_agent_backend(

@@ -338,6 +338,11 @@ impl ChatModel {
         self.session_synced_token_usage = self.token_usage;
     }
 
+    pub fn reset_session_sync_tracking(&mut self) {
+        self.session_synced_len = 0;
+        self.session_synced_token_usage = 0;
+    }
+
     fn rebuild_entries_from_messages(&mut self) {
         self.entries.clear();
         self.last_separator_date = None;
