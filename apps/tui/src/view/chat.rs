@@ -20,7 +20,7 @@ const USER_BG: Color = Color::Rgb(27, 33, 42);
 const USER_HORIZONTAL_PADDING: usize = 1;
 const USER_PREFIX: &str = "> ";
 const USER_VERTICAL_PADDING: usize = 1;
-const ASSISTANT_PREFIX: &str = "AI ";
+const ASSISTANT_PREFIX: &str = "│  ";
 const ASSISTANT_RAIL: &str = "│  ";
 const TOOL_CODE_BG: Color = Color::Rgb(33, 37, 45);
 const TOOL_DIFF_LINE_LIMIT: usize = 160;
@@ -208,7 +208,7 @@ fn render_assistant_message(
         lines.push(Line::from(""));
     }
 
-    let ai_style = Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD);
+    let prefix_style = Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD);
     let rail_style = Style::default().fg(SUCCESS);
 
     lines
@@ -216,7 +216,7 @@ fn render_assistant_message(
         .enumerate()
         .map(|(idx, line)| {
             if idx == 0 {
-                prefix_rich_line(ASSISTANT_PREFIX, ai_style, line)
+                prefix_rich_line(ASSISTANT_PREFIX, prefix_style, line)
             } else {
                 prefix_rich_line(ASSISTANT_RAIL, rail_style, line)
             }
@@ -1693,7 +1693,7 @@ mod tests {
     }
 
     #[test]
-    fn assistant_message_uses_ai_prefix_and_markdown_width() {
+    fn assistant_message_uses_rail_prefix_and_markdown_width() {
         let lines = render_assistant_message(
             "**bold** words that wrap across several lines",
             11,
@@ -1712,9 +1712,9 @@ mod tests {
         assert!(text.join("\n").contains("bold"));
         assert!(lines.iter().all(|line| line.width() <= 11));
 
-        let ai_style = lines[0].spans[0].style;
-        assert_eq!(ai_style.fg, Some(SUCCESS));
-        assert!(ai_style.add_modifier.contains(Modifier::BOLD));
+        let prefix_style = lines[0].spans[0].style;
+        assert_eq!(prefix_style.fg, Some(SUCCESS));
+        assert!(prefix_style.add_modifier.contains(Modifier::BOLD));
         let rail_style = lines[1].spans[0].style;
         assert_eq!(rail_style.fg, Some(SUCCESS));
         assert!(!rail_style.add_modifier.contains(Modifier::BOLD));
