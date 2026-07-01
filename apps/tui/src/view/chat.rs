@@ -16,6 +16,19 @@ use crate::model::chat::{AgentType, ChatEntryKind, ChatModel};
 use crate::session::{SessionInfo, SessionStore};
 use crate::view::theme::*;
 
+const USER_BG: Color = Color::Rgb(27, 33, 42);
+const USER_HORIZONTAL_PADDING: usize = 1;
+const USER_PREFIX: &str = "> ";
+const USER_VERTICAL_PADDING: usize = 1;
+const ASSISTANT_PREFIX: &str = "AI ";
+const ASSISTANT_RAIL: &str = "│  ";
+const TOOL_CODE_BG: Color = Color::Rgb(33, 37, 45);
+const TOOL_CODE_BORDER: Color = Color::Rgb(82, 92, 112);
+const TOOL_CODE_LABEL: Color = Color::Rgb(183, 196, 218);
+const TOOL_DIFF_LINE_LIMIT: usize = 160;
+const TOOL_DIFF_ADD_BG: Color = Color::Rgb(25, 62, 38);
+const TOOL_DIFF_REMOVE_BG: Color = Color::Rgb(72, 35, 37);
+
 fn render_cache_key(text: &str, width: u16, mode: markdown::MarkdownRenderMode) -> u64 {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
@@ -112,6 +125,616 @@ fn wrap_line_skip(
     out
 }
 
+fn pad_line_to_width(line: &mut Line<'static>, width: usize, style: Style) {
+    let pad = width.saturating_sub(line.width());
+    if pad > 0 {
+        line.spans.push(Span::styled(" ".repeat(pad), style));
+    }
+}
+
+fn render_user_message(text: &str, avail: usize) -> Vec<Line<'static>> {
+    let prefix_width = USER_PREFIX.chars().count();
+    let horizontal_padding = if avail > prefix_width + USER_HORIZONTAL_PADDING * 2 {
+        USER_HORIZONTAL_PADDING
+    } else {
+        0
+    };
+    let content_width = avail
+        .saturating_sub(prefix_width + horizontal_padding * 2)
+        .max(1);
+    let content_style = Style::default().fg(TEXT).bg(USER_BG);
+    let prefix_style = Style::default()
+        .fg(ACCENT)
+        .bg(USER_BG)
+        .add_modifier(Modifier::BOLD);
+    let pane_style = Style::default().bg(USER_BG);
+
+    let mut lines = Vec::new();
+    for _ in 0..USER_VERTICAL_PADDING {
+        lines.push(Line::from(Span::styled(" ".repeat(avail), pane_style)).style(pane_style));
+    }
+
+    lines.extend(
+        wrap_line_raw(
+            &Line::from(Span::styled(text.to_string(), content_style)),
+            content_width,
+        )
+        .into_iter()
+        .map(|line| {
+            let mut spans = Vec::new();
+            if horizontal_padding > 0 {
+                spans.push(Span::styled(" ".repeat(horizontal_padding), pane_style));
+            }
+            spans.push(Span::styled(USER_PREFIX, prefix_style));
+            spans.extend(line.spans);
+            let mut line = Line::from(spans).style(pane_style);
+            pad_line_to_width(&mut line, avail, pane_style);
+            line
+        }),
+    );
+
+    for _ in 0..USER_VERTICAL_PADDING {
+        lines.push(Line::from(Span::styled(" ".repeat(avail), pane_style)).style(pane_style));
+    }
+
+    lines
+}
+
+fn prefix_rich_line(
+    prefix: &'static str,
+    prefix_style: Style,
+    line: Line<'static>,
+) -> Line<'static> {
+    let style = line.style;
+    let mut spans = vec![Span::styled(prefix, prefix_style)];
+    spans.extend(line.spans);
+    Line::from(spans).style(style)
+}
+
+fn render_assistant_message(
+    text: &str,
+    avail: usize,
+    mode: markdown::MarkdownRenderMode,
+) -> Vec<Line<'static>> {
+    let markdown_width = avail
+        .saturating_sub(ASSISTANT_PREFIX.chars().count())
+        .max(1);
+    let mut lines = markdown::render_markdown(
+        text,
+        markdown::MarkdownRenderOptions {
+            max_width: Some(markdown_width),
+            mode,
+        },
+    );
+    if lines.is_empty() {
+        lines.push(Line::from(""));
+    }
+
+    let ai_style = Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD);
+    let rail_style = Style::default().fg(SUCCESS);
+
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(idx, line)| {
+            if idx == 0 {
+                prefix_rich_line(ASSISTANT_PREFIX, ai_style, line)
+            } else {
+                prefix_rich_line(ASSISTANT_RAIL, rail_style, line)
+            }
+        })
+        .collect()
+}
+
+fn render_labeled_plain_entry(
+    label: &str,
+    color: Color,
+    text: &str,
+    avail: usize,
+) -> Vec<Line<'static>> {
+    let prefix_width = label.chars().count() + 1;
+    let content_width = avail.saturating_sub(prefix_width).max(1);
+    let content_style = Style::default().fg(TEXT);
+
+    wrap_line(
+        &Line::from(Span::styled(text.to_string(), content_style)),
+        content_width,
+    )
+    .into_iter()
+    .enumerate()
+    .map(|(idx, line)| {
+        let mut spans = if idx == 0 {
+            vec![
+                Span::styled(
+                    label.to_string(),
+                    Style::default().fg(color).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(" "),
+            ]
+        } else {
+            vec![Span::raw(" ".repeat(prefix_width))]
+        };
+        spans.extend(line.spans);
+        Line::from(spans)
+    })
+    .collect()
+}
+
+fn render_response_footer(text: &str, avail: usize) -> Vec<Line<'static>> {
+    let parts: Vec<&str> = text.split('|').collect();
+    let agent_name = parts.first().copied().unwrap_or("");
+    let rest: &[&str] = parts.get(1..).unwrap_or(&[]);
+    let agent_color = AgentType::list()
+        .iter()
+        .find(|a| a.name() == agent_name)
+        .map(|a| a.color())
+        .unwrap_or(MUTED);
+
+    let mut spans = vec![Span::styled(
+        "meta ",
+        Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+    )];
+    if !agent_name.is_empty() {
+        spans.push(Span::styled(
+            agent_name.to_string(),
+            Style::default()
+                .fg(agent_color)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    for part in rest {
+        spans.push(Span::raw(" · "));
+        let is_error = part.starts_with("error") || *part == "interrupted";
+        if is_error {
+            spans.push(Span::styled(part.to_string(), Style::default().fg(ERROR)));
+        } else {
+            spans.push(Span::styled(part.to_string(), Style::default().fg(MUTED)));
+        }
+    }
+
+    wrap_line(&Line::from(spans), avail)
+}
+
+#[derive(Debug)]
+struct ParsedToolCall<'a> {
+    name: &'a str,
+    args_text: &'a str,
+    args: Option<serde_json::Value>,
+}
+
+fn parse_tool_call_entry(text: &str) -> Option<ParsedToolCall<'_>> {
+    let rest = text.strip_prefix('[')?;
+    let end = rest.find(']')?;
+    let name = rest[..end].trim();
+    if name.is_empty() {
+        return None;
+    }
+    let args_text = rest[end + 1..].trim_start();
+    let args = serde_json::from_str(args_text).ok();
+    Some(ParsedToolCall {
+        name,
+        args_text,
+        args,
+    })
+}
+
+fn render_tool_call_entry(text: &str, avail: usize) -> Vec<Line<'static>> {
+    let Some(parsed) = parse_tool_call_entry(text) else {
+        return render_labeled_plain_entry("tool", WARN, text, avail);
+    };
+
+    if parsed.name == "write_file"
+        && let Some(lines) = render_write_file_tool_call(&parsed, avail)
+    {
+        return lines;
+    }
+
+    render_generic_tool_call(&parsed, avail)
+}
+
+fn render_generic_tool_call(parsed: &ParsedToolCall<'_>, avail: usize) -> Vec<Line<'static>> {
+    let mut lines = render_labeled_plain_entry("tool", WARN, parsed.name, avail);
+    let args_text = parsed.args_text.trim();
+    if !args_text.is_empty() {
+        lines.extend(render_schemed_code_block("json", args_text, avail));
+    }
+    lines
+}
+
+fn render_write_file_tool_call(
+    parsed: &ParsedToolCall<'_>,
+    avail: usize,
+) -> Option<Vec<Line<'static>>> {
+    let args = parsed.args.as_ref()?;
+    let path = args.get("path").and_then(|value| value.as_str())?;
+    let content = args.get("content").and_then(|value| value.as_str())?;
+    let before = write_file_before_content(args, path);
+    let is_modify = before.as_deref().is_some_and(|old| old != content);
+    let action = if is_modify { "modify" } else { "create" };
+
+    let mut lines =
+        render_labeled_plain_entry("tool", WARN, &format!("{action} file {path}"), avail);
+    let diff_rows = if is_modify {
+        build_modify_diff_rows(path, before.as_deref().unwrap_or_default(), content)
+    } else {
+        build_create_diff_rows(path, content)
+    };
+    lines.extend(render_write_file_diff_block(diff_rows, avail));
+    Some(lines)
+}
+
+fn write_file_before_content(args: &serde_json::Value, path: &str) -> Option<String> {
+    for key in [
+        "old_content",
+        "previous_content",
+        "original_content",
+        "before",
+        "before_content",
+    ] {
+        if let Some(value) = args.get(key).and_then(|value| value.as_str()) {
+            return Some(value.to_string());
+        }
+    }
+
+    std::fs::read_to_string(path).ok()
+}
+
+fn render_schemed_code_block(label: &str, text: &str, avail: usize) -> Vec<Line<'static>> {
+    let max_width = avail.max(4);
+    let block_style = Style::default().fg(TEXT).bg(TOOL_CODE_BG);
+    let label_style = Style::default()
+        .fg(TOOL_CODE_LABEL)
+        .bg(TOOL_CODE_BG)
+        .add_modifier(Modifier::BOLD);
+    let raw_lines: Vec<&str> = if text.is_empty() {
+        vec![""]
+    } else {
+        text.lines().collect()
+    };
+    let longest = raw_lines
+        .iter()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(label.chars().count() + 2)
+        .max(1);
+    let content_width = longest.min(max_width.saturating_sub(4).max(1));
+    let width = (content_width + 4).min(max_width);
+    let label_text = if label.is_empty() {
+        String::new()
+    } else {
+        format!(" {label} ")
+    };
+    let top_fill = width.saturating_sub(label_text.chars().count() + 2);
+    let border_style = Style::default().fg(TOOL_CODE_BORDER);
+    let mut lines = vec![Line::from(vec![
+        Span::styled("┌", border_style),
+        Span::styled(label_text, label_style),
+        Span::styled(format!("{}┐", "─".repeat(top_fill)), border_style),
+    ])];
+
+    for raw in raw_lines {
+        let wrapped = wrap_line_raw(
+            &Line::from(Span::styled(raw.to_string(), block_style)),
+            content_width,
+        );
+        for line in wrapped {
+            let content = line.width();
+            let mut spans = vec![Span::styled("│ ", border_style)];
+            spans.extend(line.spans);
+            let pad = content_width.saturating_sub(content);
+            if pad > 0 {
+                spans.push(Span::styled(" ".repeat(pad), block_style));
+            }
+            spans.push(Span::styled(" │", border_style));
+            lines.push(Line::from(spans));
+        }
+    }
+
+    lines.push(Line::from(Span::styled(
+        format!("└{}┘", "─".repeat(width.saturating_sub(2))),
+        border_style,
+    )));
+    lines
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ToolDiffRow {
+    Context(String),
+    Added(String),
+    Removed(String),
+    Changed { removed: String, added: String },
+}
+
+fn render_write_file_diff_block(rows: Vec<ToolDiffRow>, avail: usize) -> Vec<Line<'static>> {
+    let width = avail.max(1);
+    render_tool_diff_code_block(limit_tool_diff_rows(rows), width)
+}
+
+fn build_create_diff_rows(path: &str, content: &str) -> Vec<ToolDiffRow> {
+    let mut rows = vec![ToolDiffRow::Added(format!("+++ {path}"))];
+    if content.is_empty() {
+        rows.push(ToolDiffRow::Added("+".to_string()));
+    } else {
+        rows.extend(
+            content
+                .lines()
+                .map(|line| ToolDiffRow::Added(format!("+{line}"))),
+        );
+    }
+    rows
+}
+
+fn build_modify_diff_rows(path: &str, before: &str, after: &str) -> Vec<ToolDiffRow> {
+    let mut rows = vec![
+        ToolDiffRow::Removed(format!("--- {path}")),
+        ToolDiffRow::Added(format!("+++ {path}")),
+    ];
+    rows.extend(build_line_diff_rows(before, after));
+    if rows.len() == 2 {
+        rows.push(ToolDiffRow::Context(" no changes".to_string()));
+    }
+    rows
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DiffOp {
+    Equal(String),
+    Removed(String),
+    Added(String),
+}
+
+fn build_line_diff_rows(before: &str, after: &str) -> Vec<ToolDiffRow> {
+    let before_lines: Vec<&str> = before.lines().collect();
+    let after_lines: Vec<&str> = after.lines().collect();
+    let ops = if before_lines.len().saturating_mul(after_lines.len()) <= 40_000 {
+        lcs_diff_ops(&before_lines, &after_lines)
+    } else {
+        index_diff_ops(&before_lines, &after_lines)
+    };
+
+    let mut rows = Vec::new();
+    let mut idx = 0;
+    while idx < ops.len() {
+        match &ops[idx] {
+            DiffOp::Equal(line) => {
+                rows.push(ToolDiffRow::Context(format!(" {line}")));
+                idx += 1;
+            }
+            DiffOp::Removed(_) | DiffOp::Added(_) => {
+                let mut removed = Vec::new();
+                let mut added = Vec::new();
+                while idx < ops.len() {
+                    match &ops[idx] {
+                        DiffOp::Removed(line) => removed.push(line.clone()),
+                        DiffOp::Added(line) => added.push(line.clone()),
+                        DiffOp::Equal(_) => break,
+                    }
+                    idx += 1;
+                }
+                push_change_rows(&mut rows, &removed, &added);
+            }
+        }
+    }
+
+    rows
+}
+
+fn lcs_diff_ops(before: &[&str], after: &[&str]) -> Vec<DiffOp> {
+    let cols = after.len() + 1;
+    let mut dp = vec![0usize; (before.len() + 1) * cols];
+    let pos = |i: usize, j: usize| i * cols + j;
+
+    for i in (0..before.len()).rev() {
+        for j in (0..after.len()).rev() {
+            dp[pos(i, j)] = if before[i] == after[j] {
+                dp[pos(i + 1, j + 1)] + 1
+            } else {
+                dp[pos(i + 1, j)].max(dp[pos(i, j + 1)])
+            };
+        }
+    }
+
+    let mut ops = Vec::new();
+    let mut i = 0;
+    let mut j = 0;
+    while i < before.len() && j < after.len() {
+        if before[i] == after[j] {
+            ops.push(DiffOp::Equal(before[i].to_string()));
+            i += 1;
+            j += 1;
+        } else if dp[pos(i + 1, j)] >= dp[pos(i, j + 1)] {
+            ops.push(DiffOp::Removed(before[i].to_string()));
+            i += 1;
+        } else {
+            ops.push(DiffOp::Added(after[j].to_string()));
+            j += 1;
+        }
+    }
+    while i < before.len() {
+        ops.push(DiffOp::Removed(before[i].to_string()));
+        i += 1;
+    }
+    while j < after.len() {
+        ops.push(DiffOp::Added(after[j].to_string()));
+        j += 1;
+    }
+    ops
+}
+
+fn index_diff_ops(before: &[&str], after: &[&str]) -> Vec<DiffOp> {
+    let mut ops = Vec::new();
+    let len = before.len().max(after.len());
+    for idx in 0..len {
+        match (before.get(idx), after.get(idx)) {
+            (Some(old), Some(new)) if old == new => ops.push(DiffOp::Equal((*old).to_string())),
+            (Some(old), Some(new)) => {
+                ops.push(DiffOp::Removed((*old).to_string()));
+                ops.push(DiffOp::Added((*new).to_string()));
+            }
+            (Some(old), None) => ops.push(DiffOp::Removed((*old).to_string())),
+            (None, Some(new)) => ops.push(DiffOp::Added((*new).to_string())),
+            (None, None) => {}
+        }
+    }
+    ops
+}
+
+fn push_change_rows(rows: &mut Vec<ToolDiffRow>, removed: &[String], added: &[String]) {
+    let len = removed.len().max(added.len());
+    for idx in 0..len {
+        match (removed.get(idx), added.get(idx)) {
+            (Some(old), Some(new)) => rows.push(ToolDiffRow::Changed {
+                removed: format!("-{old}"),
+                added: format!("+{new}"),
+            }),
+            (Some(old), None) => rows.push(ToolDiffRow::Removed(format!("-{old}"))),
+            (None, Some(new)) => rows.push(ToolDiffRow::Added(format!("+{new}"))),
+            (None, None) => {}
+        }
+    }
+}
+
+fn limit_tool_diff_rows(mut rows: Vec<ToolDiffRow>) -> Vec<ToolDiffRow> {
+    if rows.len() <= TOOL_DIFF_LINE_LIMIT {
+        return rows;
+    }
+
+    let visible = TOOL_DIFF_LINE_LIMIT.saturating_sub(1).max(1);
+    let omitted = rows.len().saturating_sub(visible);
+    rows.truncate(visible);
+    rows.push(ToolDiffRow::Context(format!(
+        "... {omitted} lines omitted ..."
+    )));
+    rows
+}
+
+fn render_tool_diff_code_block(rows: Vec<ToolDiffRow>, width: usize) -> Vec<Line<'static>> {
+    rows.into_iter()
+        .map(|row| tool_diff_row_line(row, width))
+        .collect()
+}
+
+fn tool_diff_row_line(row: ToolDiffRow, width: usize) -> Line<'static> {
+    let code_style = Style::default().fg(TEXT).bg(TOOL_CODE_BG);
+    match row {
+        ToolDiffRow::Context(text) => tool_full_width_line(
+            vec![Span::styled(fit_cell(&text, width), code_style)],
+            width,
+            code_style,
+        ),
+        ToolDiffRow::Added(text) => {
+            let fill_style = Style::default().fg(TEXT).bg(TOOL_DIFF_ADD_BG);
+            tool_full_width_line(
+                diff_marker_cell_spans(&text, width, SUCCESS, TOOL_DIFF_ADD_BG),
+                width,
+                fill_style,
+            )
+        }
+        ToolDiffRow::Removed(text) => {
+            let fill_style = Style::default().fg(TEXT).bg(TOOL_DIFF_REMOVE_BG);
+            tool_full_width_line(
+                diff_marker_cell_spans(&text, width, ERROR, TOOL_DIFF_REMOVE_BG),
+                width,
+                fill_style,
+            )
+        }
+        ToolDiffRow::Changed { removed, added } => {
+            let (left_width, gap_width, right_width) = diff_pair_widths(width);
+            let mut spans = Vec::new();
+            if left_width > 0 {
+                spans.extend(diff_marker_cell_spans(
+                    &removed,
+                    left_width,
+                    ERROR,
+                    TOOL_DIFF_REMOVE_BG,
+                ));
+            }
+            if gap_width > 0 {
+                spans.push(Span::styled(" ".repeat(gap_width), code_style));
+            }
+            if right_width > 0 {
+                spans.extend(diff_marker_cell_spans(
+                    &added,
+                    right_width,
+                    SUCCESS,
+                    TOOL_DIFF_ADD_BG,
+                ));
+            }
+            tool_full_width_line(spans, width, code_style)
+        }
+    }
+}
+
+fn diff_marker_cell_spans(
+    text: &str,
+    width: usize,
+    marker_color: Color,
+    bg: Color,
+) -> Vec<Span<'static>> {
+    if width == 0 {
+        return Vec::new();
+    }
+
+    let fitted = fit_cell(text, width);
+    let mut chars = fitted.chars();
+    let Some(first) = chars.next() else {
+        return vec![Span::styled(
+            " ".repeat(width),
+            Style::default().fg(TEXT).bg(bg),
+        )];
+    };
+    let rest: String = chars.collect();
+    let text_style = Style::default().fg(TEXT).bg(bg);
+    let marker_style = if first == '+' || first == '-' {
+        Style::default().fg(marker_color).bg(bg)
+    } else {
+        text_style
+    };
+
+    vec![
+        Span::styled(first.to_string(), marker_style),
+        Span::styled(rest, text_style),
+    ]
+}
+
+fn diff_pair_widths(width: usize) -> (usize, usize, usize) {
+    if width <= 3 {
+        return (width, 0, 0);
+    }
+    let gap = 2.min(width.saturating_sub(2));
+    let left = (width - gap) / 2;
+    let right = width.saturating_sub(gap + left);
+    (left, gap, right)
+}
+
+fn tool_full_width_line(
+    spans: Vec<Span<'static>>,
+    width: usize,
+    fill_style: Style,
+) -> Line<'static> {
+    let mut line = Line::from(spans).style(fill_style);
+    pad_line_to_width(&mut line, width, fill_style);
+    line
+}
+
+fn fit_cell(text: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+
+    let mut out: String = text.chars().take(width).collect();
+    if text.chars().count() > width && width > 1 {
+        out.pop();
+        out.push('…');
+    }
+    let pad = width.saturating_sub(out.chars().count());
+    if pad > 0 {
+        out.push_str(&" ".repeat(pad));
+    }
+    out
+}
+
 pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let chat = match app.chat_model.as_mut() {
         Some(c) => c,
@@ -156,96 +779,43 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         let render_key = render_cache_key(&entry.text, chunks[0].width, markdown_mode);
 
         if entry.render_key != Some(render_key) || entry.cached_width != chunks[0].width {
-            let mut entry_lines: Vec<Line> = Vec::new();
-            let (prefix, color) = match entry.kind {
-                ChatEntryKind::UserMessage => ("You", ACCENT),
-                ChatEntryKind::AssistantToken => ("AI", SUCCESS),
-                ChatEntryKind::ToolCall => ("Tool", WARN),
-                ChatEntryKind::ToolSuccess => ("  OK", SUCCESS),
-                ChatEntryKind::ToolError => ("  ERR", ERROR),
-                ChatEntryKind::System => ("", MUTED),
-                ChatEntryKind::ResponseFooter => ("", MUTED),
-                ChatEntryKind::Separator => ("", MUTED),
-            };
-
-            if entry.kind == ChatEntryKind::AssistantToken {
-                entry_lines.push(Line::from(Span::styled(
-                    format!("[{prefix}] "),
-                    Style::default().fg(color).add_modifier(Modifier::BOLD),
-                )));
-                entry_lines.extend(markdown::render_markdown(
-                    &entry.text,
-                    markdown::MarkdownRenderOptions {
-                        max_width: Some(avail),
-                        mode: markdown_mode,
-                    },
-                ));
-            } else if entry.kind == ChatEntryKind::Separator {
-                let separator_style = Style::default().fg(MUTED).bg(Color::Reset);
-                if entry.text.is_empty() {
-                    entry_lines.push(
-                        Line::from(Span::styled("─".repeat(avail), separator_style))
-                            .style(Style::default().bg(Color::Reset)),
-                    );
-                } else {
-                    let dashes = avail.saturating_sub(entry.text.len() + 1);
-                    entry_lines.push(
-                        Line::from(vec![
-                            Span::styled("─".repeat(dashes), separator_style),
-                            Span::styled(" ", Style::default().bg(Color::Reset)),
-                            Span::styled(entry.text.clone(), separator_style),
-                        ])
-                        .style(Style::default().bg(Color::Reset)),
-                    );
+            let entry_lines = match entry.kind {
+                ChatEntryKind::UserMessage => render_user_message(&entry.text, avail),
+                ChatEntryKind::AssistantToken => {
+                    render_assistant_message(&entry.text, avail, markdown_mode)
                 }
-            } else if entry.kind == ChatEntryKind::ResponseFooter {
-                let parts: Vec<&str> = entry.text.split('|').collect();
-                let agent_name = parts.first().copied().unwrap_or("");
-                let rest: &[&str] = parts.get(1..).unwrap_or(&[]);
-                let agent_color = AgentType::list()
-                    .iter()
-                    .find(|a| a.name() == agent_name)
-                    .map(|a| a.color())
-                    .unwrap_or(MUTED);
-                let mut spans = vec![Span::styled(
-                    agent_name.to_string(),
-                    Style::default()
-                        .fg(agent_color)
-                        .add_modifier(Modifier::BOLD),
-                )];
-                for part in rest {
-                    spans.push(Span::raw(" · "));
-                    let is_error = part.starts_with("error") || *part == "interrupted";
-                    if is_error {
-                        spans.push(Span::styled(part.to_string(), Style::default().fg(ERROR)));
+                ChatEntryKind::ToolCall => render_tool_call_entry(&entry.text, avail),
+                ChatEntryKind::ToolSuccess => {
+                    render_labeled_plain_entry("ok", SUCCESS, &entry.text, avail)
+                }
+                ChatEntryKind::ToolError => {
+                    render_labeled_plain_entry("err", ERROR, &entry.text, avail)
+                }
+                ChatEntryKind::System => {
+                    render_labeled_plain_entry("system", MUTED, &entry.text, avail)
+                }
+                ChatEntryKind::ResponseFooter => render_response_footer(&entry.text, avail),
+                ChatEntryKind::Separator => {
+                    let separator_style = Style::default().fg(MUTED).bg(Color::Reset);
+                    if entry.text.is_empty() {
+                        vec![
+                            Line::from(Span::styled("─".repeat(avail), separator_style))
+                                .style(Style::default().bg(Color::Reset)),
+                        ]
                     } else {
-                        spans.push(Span::styled(part.to_string(), Style::default().fg(MUTED)));
+                        let dashes = avail.saturating_sub(entry.text.len() + 1);
+                        vec![
+                            Line::from(vec![
+                                Span::styled("─".repeat(dashes), separator_style),
+                                Span::styled(" ", Style::default().bg(Color::Reset)),
+                                Span::styled(entry.text.clone(), separator_style),
+                            ])
+                            .style(Style::default().bg(Color::Reset)),
+                        ]
                     }
                 }
-                entry_lines.push(Line::from(spans));
-            } else if prefix.is_empty() {
-                entry_lines.push(Line::from(Span::styled(
-                    entry.text.clone(),
-                    Style::default().fg(color),
-                )));
-            } else {
-                entry_lines.push(Line::from(vec![
-                    Span::styled(
-                        format!("[{prefix}] "),
-                        Style::default().fg(color).add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(entry.text.clone(), Style::default().fg(TEXT)),
-                ]));
-            }
-
-            entry.cached_lines = if entry.kind == ChatEntryKind::AssistantToken {
-                entry_lines
-            } else {
-                entry_lines
-                    .into_iter()
-                    .flat_map(|l| wrap_line(&l, avail))
-                    .collect()
             };
+            entry.cached_lines = entry_lines;
             entry.render_key = Some(render_key);
             entry.cached_width = chunks[0].width;
         }
@@ -1105,5 +1675,251 @@ fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area:
             (area.x + 1 + cursor_visual_col as u16).min(area.x + area.width.saturating_sub(2));
         let cursor_row = area.y + 1 + cursor_visual_line as u16;
         f.set_cursor_position((cursor_col, cursor_row));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line_text(line: &Line<'static>) -> String {
+        line.spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect::<Vec<_>>()
+            .join("")
+    }
+
+    fn lines_text(lines: &[Line<'static>]) -> Vec<String> {
+        lines.iter().map(line_text).collect()
+    }
+
+    #[test]
+    fn user_message_uses_marker_background_and_no_bracket_prefix() {
+        let lines = render_user_message("hello from the user message", 12);
+
+        assert!(lines.len() > 3);
+        assert_eq!(line_text(lines.first().unwrap()), " ".repeat(12));
+        assert_eq!(line_text(lines.last().unwrap()), " ".repeat(12));
+        for line in &lines {
+            let text = line_text(line);
+            assert!(!text.contains("[You]"));
+            assert_eq!(line.width(), 12);
+            assert_eq!(line.style.bg, Some(USER_BG));
+            assert!(line.spans.iter().all(|span| span.style.bg == Some(USER_BG)));
+        }
+
+        let text_lines = &lines[USER_VERTICAL_PADDING..lines.len() - USER_VERTICAL_PADDING];
+        for line in text_lines {
+            let text = line_text(line);
+            assert!(text.starts_with(' '));
+            assert!(text.trim_start().starts_with(USER_PREFIX));
+        }
+
+        let marker_span = text_lines[0]
+            .spans
+            .iter()
+            .find(|span| span.content.as_ref() == USER_PREFIX)
+            .unwrap();
+        let marker_style = marker_span.style;
+        assert_eq!(marker_style.fg, Some(ACCENT));
+        assert!(marker_style.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn assistant_message_uses_ai_prefix_and_markdown_width() {
+        let lines = render_assistant_message(
+            "**bold** words that wrap across several lines",
+            11,
+            markdown::MarkdownRenderMode::Final,
+        );
+        let text = lines_text(&lines);
+
+        assert!(lines.len() > 1);
+        assert!(text[0].starts_with(ASSISTANT_PREFIX));
+        assert!(
+            text.iter()
+                .skip(1)
+                .all(|line| line.starts_with(ASSISTANT_RAIL))
+        );
+        assert!(text.iter().all(|line| !line.contains("[AI]")));
+        assert!(text.join("\n").contains("bold"));
+        assert!(lines.iter().all(|line| line.width() <= 11));
+
+        let ai_style = lines[0].spans[0].style;
+        assert_eq!(ai_style.fg, Some(SUCCESS));
+        assert!(ai_style.add_modifier.contains(Modifier::BOLD));
+        let rail_style = lines[1].spans[0].style;
+        assert_eq!(rail_style.fg, Some(SUCCESS));
+        assert!(!rail_style.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn labeled_plain_entries_use_semantic_labels() {
+        let tool_lines =
+            render_labeled_plain_entry("tool", WARN, "run command with several arguments", 15);
+        let tool_text = lines_text(&tool_lines);
+
+        assert!(tool_lines.len() > 1);
+        assert!(tool_text[0].starts_with("tool "));
+        assert!(
+            tool_text
+                .iter()
+                .skip(1)
+                .all(|line| line.starts_with("     "))
+        );
+        assert!(tool_text.iter().all(|line| !line.contains("[Tool]")));
+        assert!(tool_text.iter().all(|line| !line.contains("[OK]")));
+        assert!(tool_text.iter().all(|line| !line.contains("[ERR]")));
+
+        let label_style = tool_lines[0].spans[0].style;
+        assert_eq!(label_style.fg, Some(WARN));
+        assert!(label_style.add_modifier.contains(Modifier::BOLD));
+
+        let system_lines = render_labeled_plain_entry("system", MUTED, "ready", 20);
+        assert!(line_text(&system_lines[0]).starts_with("system "));
+        assert!(!line_text(&system_lines[0]).contains("["));
+    }
+
+    #[test]
+    fn generic_tool_call_uses_bordered_content_width_args() {
+        let lines = render_tool_call_entry("[run_command] {\n  \"command\": \"ls\"\n}", 60);
+        let text = lines_text(&lines);
+        let joined = text.join("\n");
+
+        assert!(text[0].starts_with("tool run_command"));
+        assert!(joined.contains("json"));
+        assert!(joined.contains("\"command\""));
+        assert!(!joined.contains("[run_command]"));
+        assert!(joined.contains('┌'));
+        assert!(joined.contains('└'));
+        assert!(joined.contains('│'));
+        assert!(lines.iter().all(|line| line.width() <= 60));
+
+        let code_lines: Vec<&Line<'static>> = lines
+            .iter()
+            .filter(|line| {
+                let text = line_text(line);
+                text.starts_with('┌') || text.starts_with('│') || text.starts_with('└')
+            })
+            .collect();
+        assert!(!code_lines.is_empty());
+        assert!(code_lines.iter().all(|line| line.width() == 21));
+        assert!(
+            lines
+                .iter()
+                .flat_map(|line| &line.spans)
+                .any(|span| span.style.bg == Some(TOOL_CODE_BG))
+        );
+    }
+
+    #[test]
+    fn write_file_create_uses_borderless_full_width_add_rows() {
+        let args = serde_json::json!({
+            "path": "target/kxai-tui-create-preview.rs",
+            "content": "fn main() {}\nlet value = 1;\n"
+        });
+        let call = format!(
+            "[write_file] {}",
+            serde_json::to_string_pretty(&args).unwrap()
+        );
+        let lines = render_tool_call_entry(&call, 44);
+        let text = lines_text(&lines);
+        let joined = text.join("\n");
+
+        assert!(text[0].starts_with("tool create file"));
+        assert!(joined.contains("+++ target/kxai-tui-create-preview.rs"));
+        assert!(joined.contains("+fn main() {}"));
+        assert!(!joined.contains("[write_file]"));
+        assert!(!joined.contains('┌'));
+        assert!(!joined.contains('└'));
+        assert!(!joined.contains('│'));
+        assert!(lines.iter().all(|line| line.width() <= 44));
+
+        let add_line = lines
+            .iter()
+            .find(|line| line_text(line).contains("+fn main() {}"))
+            .unwrap();
+        assert_eq!(add_line.style.fg, Some(TEXT));
+        assert_eq!(add_line.style.bg, Some(TOOL_DIFF_ADD_BG));
+        assert_eq!(add_line.spans[0].content.as_ref(), "+");
+        assert_eq!(add_line.spans[0].style.fg, Some(SUCCESS));
+        assert_eq!(add_line.spans[0].style.bg, Some(TOOL_DIFF_ADD_BG));
+        assert_eq!(add_line.spans[1].style.fg, Some(TEXT));
+        assert_eq!(add_line.spans[1].style.bg, Some(TOOL_DIFF_ADD_BG));
+    }
+
+    #[test]
+    fn write_file_modify_uses_side_by_side_full_line_diff_colors() {
+        let args = serde_json::json!({
+            "path": "src/lib.rs",
+            "old_content": "let value = 1;\nkeep\n",
+            "content": "let value = 2;\nkeep\nadded\n"
+        });
+        let call = format!(
+            "[write_file] {}",
+            serde_json::to_string_pretty(&args).unwrap()
+        );
+        let lines = render_tool_call_entry(&call, 52);
+        let text = lines_text(&lines);
+        let joined = text.join("\n");
+
+        assert!(text[0].starts_with("tool modify file src/lib.rs"));
+        assert!(joined.contains("--- src/lib.rs"));
+        assert!(joined.contains("+++ src/lib.rs"));
+        assert!(joined.contains("-let value = 1;"));
+        assert!(joined.contains("+let value = 2;"));
+        assert!(joined.contains("+added"));
+        assert!(!joined.contains("[write_file]"));
+        assert!(!joined.contains('┌'));
+        assert!(!joined.contains('└'));
+        assert!(!joined.contains('│'));
+        assert!(lines.iter().all(|line| line.width() <= 52));
+
+        let changed = lines
+            .iter()
+            .find(|line| {
+                let text = line_text(line);
+                text.contains("-let value = 1;") && text.contains("+let value = 2;")
+            })
+            .unwrap();
+        assert_eq!(changed.spans[0].content.as_ref(), "-");
+        assert_eq!(changed.spans[0].style.fg, Some(ERROR));
+        assert_eq!(changed.spans[0].style.bg, Some(TOOL_DIFF_REMOVE_BG));
+        assert_eq!(changed.spans[1].style.fg, Some(TEXT));
+        assert_eq!(changed.spans[1].style.bg, Some(TOOL_DIFF_REMOVE_BG));
+        let added_marker = changed
+            .spans
+            .iter()
+            .find(|span| span.content.as_ref() == "+")
+            .unwrap();
+        assert_eq!(added_marker.style.fg, Some(SUCCESS));
+        assert_eq!(added_marker.style.bg, Some(TOOL_DIFF_ADD_BG));
+
+        let added_line = lines
+            .iter()
+            .find(|line| line_text(line).contains("+added"))
+            .unwrap();
+        assert_eq!(added_line.style.fg, Some(TEXT));
+        assert_eq!(added_line.style.bg, Some(TOOL_DIFF_ADD_BG));
+        assert_eq!(added_line.spans[0].content.as_ref(), "+");
+        assert_eq!(added_line.spans[0].style.fg, Some(SUCCESS));
+        assert_eq!(added_line.spans[1].style.fg, Some(TEXT));
+    }
+
+    #[test]
+    fn response_footer_uses_meta_prefix() {
+        let lines = render_response_footer("Build|tokens 10|interrupted", 80);
+        let text = line_text(&lines[0]);
+
+        assert!(text.starts_with("meta Build"));
+        assert!(!text.contains("["));
+        assert_eq!(lines[0].spans[0].style.fg, Some(MUTED));
+        assert!(
+            lines[0].spans[0]
+                .style
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
     }
 }
