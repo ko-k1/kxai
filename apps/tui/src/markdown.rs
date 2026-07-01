@@ -425,9 +425,10 @@ impl Renderer {
     fn render_code_block(&mut self, code: &str, lang: Option<&str>) {
         self.flush();
 
-        let width = self.options.max_width.unwrap_or(80).max(8);
+        let max_width = self.options.max_width.unwrap_or(80).max(4);
         let label = lang.unwrap_or("code");
-        let label_text = format!("─ {label} ");
+        let width = code_block_width(code, label, max_width);
+        let label_text = code_block_label(label, width);
         let top_fill = width.saturating_sub(label_text.chars().count() + 2);
         self.lines.push(Line::from(Span::styled(
             format!("┌{label_text}{}┐", "─".repeat(top_fill)),
@@ -619,6 +620,28 @@ fn highlight_code_lines(
     }
 
     out
+}
+
+fn code_block_width(code: &str, label: &str, max_width: usize) -> usize {
+    let longest_code_line = code
+        .lines()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0);
+    let content_width = longest_code_line + 4;
+    let label_width = format!("─ {label} ").chars().count() + 2;
+
+    content_width.max(label_width).max(8).min(max_width.max(4))
+}
+
+fn code_block_label(label: &str, width: usize) -> String {
+    let max_chars = width.saturating_sub(2);
+    let label_text = format!("─ {label} ");
+    if label_text.chars().count() <= max_chars {
+        return label_text;
+    }
+
+    label_text.chars().take(max_chars).collect()
 }
 
 fn code_pane_line(content: Vec<Span<'static>>, width: usize) -> Line<'static> {
@@ -1065,7 +1088,7 @@ mod tests {
     }
 
     #[test]
-    fn block_markdown_uses_full_requested_width() {
+    fn code_blocks_fit_content_while_rules_use_full_requested_width() {
         let lines = render_markdown(
             "```text\nwide\n```\n\n---",
             MarkdownRenderOptions {
@@ -1077,11 +1100,11 @@ mod tests {
 
         assert!(
             text.iter()
-                .any(|line| line.starts_with('┌') && line.chars().count() == 140)
+                .any(|line| line.starts_with('┌') && line.chars().count() == 9)
         );
         assert!(
             text.iter()
-                .any(|line| line.starts_with('└') && line.chars().count() == 140)
+                .any(|line| line.starts_with('└') && line.chars().count() == 9)
         );
         assert!(
             text.iter()

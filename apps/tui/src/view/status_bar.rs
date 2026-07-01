@@ -51,27 +51,31 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
         Mode::ManualConnect => "[Tab] switch  [Enter] port  [p] path  [Esc] back",
     };
 
-    let status = Line::from(vec![
+    let connection_label = if app.connected {
+        "Connected"
+    } else {
+        "Disconnected"
+    };
+    let status_message = app.status_message.trim();
+    let mut status_spans = vec![
         Span::styled("●", Style::default().fg(connected_color)),
         Span::raw(" "),
-        Span::styled(
-            if app.connected {
-                "Connected"
-            } else {
-                "Disconnected"
-            },
-            Style::default().fg(connected_color),
-        ),
+        Span::styled(connection_label, Style::default().fg(connected_color)),
         Span::raw(" | "),
         Span::styled(format!("Tasks: {task_count}"), Style::default().fg(TEXT)),
         Span::raw(" | "),
         Span::styled(format!("Running: {running}"), Style::default().fg(ACCENT)),
-        Span::raw("  "),
+        Span::raw(" "),
         Span::styled(mode_hint, Style::default().fg(MUTED)),
-        Span::raw("  "),
-        Span::styled(&app.status_message, Style::default().fg(MUTED)),
-    ]);
-
+    ];
+    if !status_message.is_empty() && status_message != connection_label {
+        status_spans.push(Span::raw(" "));
+        status_spans.push(Span::styled(
+            status_message.to_string(),
+            Style::default().fg(MUTED),
+        ));
+    }
+    let status = Line::from(status_spans);
     let block = Block::default().style(Style::default().bg(SURFACE).fg(TEXT));
     f.render_widget(Paragraph::new(status).block(block), area);
 }
