@@ -268,10 +268,7 @@ fn render_response_footer(text: &str, avail: usize) -> Vec<Line<'static>> {
         .map(|a| a.color())
         .unwrap_or(MUTED);
 
-    let mut spans = vec![Span::styled(
-        "meta ",
-        Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
-    )];
+    let mut spans = Vec::new();
     if !agent_name.is_empty() {
         spans.push(Span::styled(
             agent_name.to_string(),
@@ -1877,13 +1874,14 @@ mod tests {
     }
 
     #[test]
-    fn response_footer_uses_meta_prefix() {
+    fn response_footer_starts_with_agent_name_without_meta_label() {
         let lines = render_response_footer("Build|tokens 10|interrupted", 80);
         let text = line_text(&lines[0]);
 
-        assert!(text.starts_with("meta Build"));
+        assert!(text.starts_with("Build"));
+        assert!(!text.contains("meta"));
         assert!(!text.contains("["));
-        assert_eq!(lines[0].spans[0].style.fg, Some(MUTED));
+        assert_eq!(lines[0].spans[0].style.fg, Some(AgentType::Build.color()));
         assert!(
             lines[0].spans[0]
                 .style
