@@ -298,7 +298,7 @@ impl ChatModel {
     }
 
     pub fn start_new_session(&mut self) {
-        self.reset_chat_state("Started new session. It will be saved when you send a message.");
+        self.reset_chat_state("Started new session.");
     }
 
     fn reset_chat_state(&mut self, system_message: impl Into<String>) {
