@@ -137,7 +137,6 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
 
     let avail = (chunks[0].width.saturating_sub(3) as usize).max(1);
     let mut lines: Vec<Line> = Vec::new();
-    let mut line_offsets: Vec<usize> = Vec::new();
 
     let agent_busy = chat.agent_busy;
     let last_assistant_idx = chat
@@ -146,8 +145,6 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         .rposition(|entry| entry.kind == ChatEntryKind::AssistantToken);
 
     for (entry_idx, entry) in chat.entries.iter_mut().enumerate() {
-        line_offsets.push(lines.len());
-
         let markdown_mode = if entry.kind == ChatEntryKind::AssistantToken
             && agent_busy
             && Some(entry_idx) == last_assistant_idx
@@ -184,18 +181,22 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                     },
                 ));
             } else if entry.kind == ChatEntryKind::Separator {
+                let separator_style = Style::default().fg(MUTED).bg(Color::Reset);
                 if entry.text.is_empty() {
-                    entry_lines.push(Line::from(Span::styled(
-                        "─".repeat(avail),
-                        Style::default().fg(MUTED),
-                    )));
+                    entry_lines.push(
+                        Line::from(Span::styled("─".repeat(avail), separator_style))
+                            .style(Style::default().bg(Color::Reset)),
+                    );
                 } else {
                     let dashes = avail.saturating_sub(entry.text.len() + 1);
-                    entry_lines.push(Line::from(vec![
-                        Span::styled("─".repeat(dashes), Style::default().fg(MUTED)),
-                        Span::raw(" "),
-                        Span::styled(entry.text.clone(), Style::default().fg(MUTED)),
-                    ]));
+                    entry_lines.push(
+                        Line::from(vec![
+                            Span::styled("─".repeat(dashes), separator_style),
+                            Span::styled(" ", Style::default().bg(Color::Reset)),
+                            Span::styled(entry.text.clone(), separator_style),
+                        ])
+                        .style(Style::default().bg(Color::Reset)),
+                    );
                 }
             } else if entry.kind == ChatEntryKind::ResponseFooter {
                 let parts: Vec<&str> = entry.text.split('|').collect();
@@ -252,7 +253,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         lines.extend(entry.cached_lines.iter().cloned());
     }
 
-    if line_offsets.is_empty() {
+    if lines.is_empty() {
         let msg_block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Plain)
@@ -279,28 +280,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         chat.auto_scroll = true;
     }
     let scroll_pos = chat.scroll;
-    let entry_idx = line_offsets
-        .iter()
-        .rposition(|&o| o <= scroll_pos)
-        .unwrap_or(0);
-    let scroll_line = line_offsets[entry_idx];
-    let scroll_line_end = line_offsets
-        .get(entry_idx + 1)
-        .copied()
-        .unwrap_or(lines.len());
-    let styled_lines: Vec<Line> = lines
-        .into_iter()
-        .enumerate()
-        .map(|(i, line)| {
-            if i >= scroll_line && i < scroll_line_end {
-                line.style(Style::default().bg(SELECTED))
-            } else {
-                line
-            }
-        })
-        .collect();
-
-    let visible_lines: Vec<Line> = styled_lines
+    let visible_lines: Vec<Line> = lines
         .into_iter()
         .skip(scroll_pos)
         .take(widget_lines)
