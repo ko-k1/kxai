@@ -336,6 +336,36 @@ impl App {
         self.sync_chat_session();
     }
 
+    pub fn start_new_chat_session(&mut self) {
+        if self.chat_model.as_ref().is_some_and(|chat| chat.agent_busy) {
+            self.status_message =
+                "Agent is busy. Interrupt or wait before starting a new session.".into();
+            if let Some(chat) = self.chat_model.as_mut() {
+                chat.entries.push(crate::model::chat::ChatEntry {
+                    kind: crate::model::chat::ChatEntryKind::System,
+                    text: "Agent is busy. Interrupt or wait before starting a new session.".into(),
+                    render_key: None,
+                    cached_lines: Vec::new(),
+                    cached_width: 0,
+                });
+                chat.scroll_to_end();
+            }
+            return;
+        }
+
+        self.sync_chat_session();
+        self.session_store.current_id = None;
+
+        if let Some(chat) = self.chat_model.as_mut() {
+            chat.start_new_session();
+            chat.mark_session_messages_synced();
+            chat.mark_session_token_synced();
+        }
+        self.status_message =
+            "Started new unsaved chat. It will be saved when you send a message.".into();
+        self.mode = Mode::Chat;
+    }
+
     pub fn clear_chat_session(&mut self) {
         self.sync_chat_session();
         let Some(session_id) = self.session_store.current_id else {

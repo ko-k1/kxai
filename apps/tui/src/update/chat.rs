@@ -15,6 +15,11 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
+    if input == "/new" {
+        app.start_new_chat_session();
+        return false;
+    }
+
     if input == "/compact" {
         app.compact_chat_session();
         if let Some(chat) = app.chat_model.as_mut() {
@@ -574,5 +579,188 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
             chat.scroll_down();
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+
+    use async_trait::async_trait;
+    use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
+    use kxai_core::tool::{ChatMessage, ToolDef};
+
+    use crate::model::chat::ChatModel;
+    use crate::session::SessionStore;
+
+    struct NoopBackend;
+
+    #[async_trait]
+    impl ChatBackend for NoopBackend {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, String> {
+            Ok(ChatResponse {
+                content: String::new(),
+                tool_calls: Vec::new(),
+                token_usage: 0,
+            })
+        }
+    }
+
+    fn test_root(name: &str) -> PathBuf {
+        let suffix = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "kxai-new-session-{name}-{}-{suffix}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        root
+    }
+
+    fn test_app(root: &Path) -> App {
+        let mut app = App::new_disconnected();
+        app.session_store = SessionStore::new(root);
+
+        let backend = Arc::new(NoopBackend);
+        let config = ChatConfig {
+            max_tokens: 1234,
+            system_prompt: "test".into(),
+            ..Default::default()
+        };
+        let mut chat = ChatModel::new(backend, Vec::new(), config);
+        chat.current_agent = AgentType::Refactor;
+        chat.model_name = "unit-model".into();
+        app.chat_model = Some(chat);
+        app.mode = Mode::Chat;
+        app
+    }
+
+    #[test]
+    fn slash_new_syncs_current_session_and_starts_unsaved_blank_chat() {
+        let root = test_root("syncs-current");
+        let mut app = test_app(&root);
+        let old_id = app.session_store.create_session("Ask", "old-model");
+        let session_count = app.session_store.sessions.len();
+
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.messages.push(ChatMessage::user("old question"));
+            chat.messages.push(ChatMessage::assistant("old answer"));
+            chat.token_usage = 77;
+            chat.input = "draft input".into();
+            chat.cursor = chat.input.len();
+            chat.show_help = true;
+            chat.show_agent_picker = true;
+            chat.show_session_picker = true;
+        }
+
+        assert!(!handle_slash_command(&mut app, "/new"));
+
+        assert_eq!(app.session_store.current_id, None);
+        assert_eq!(app.session_store.sessions.len(), session_count);
+
+        let old_messages = app.session_store.load_messages(old_id);
+        assert_eq!(old_messages.len(), 2);
+        assert_eq!(old_messages[0].message.content, "old question");
+        assert_eq!(old_messages[1].message.content, "old answer");
+        let old_info = app
+            .session_store
+            .sessions
+            .iter()
+            .find(|info| info.id == old_id)
+            .unwrap();
+        assert_eq!(old_info.message_count, 2);
+        assert_eq!(old_info.token_usage, 77);
+
+        let chat = app.chat_model.as_ref().unwrap();
+        assert!(chat.messages.is_empty());
+        assert_eq!(chat.token_usage, 0);
+        assert_eq!(chat.input, "");
+        assert_eq!(chat.cursor, 0);
+        assert!(!chat.show_help);
+        assert!(!chat.show_agent_picker);
+        assert!(!chat.show_session_picker);
+        assert!(chat.pending_session_messages().is_empty());
+        assert!(!chat.session_token_needs_sync());
+        assert!(
+            chat.entries
+                .iter()
+                .any(|entry| entry.text.contains("Started new unsaved chat"))
+        );
+
+        app.chat_model
+            .as_mut()
+            .unwrap()
+            .send("first saved message".into());
+        app.sync_chat_session();
+
+        let new_id = app
+            .session_store
+            .current_id
+            .expect("first message creates session");
+        assert_ne!(new_id, old_id);
+        assert_eq!(app.session_store.sessions.len(), session_count + 1);
+        let new_info = app.session_store.current_info().unwrap();
+        assert_eq!(new_info.id, new_id);
+        assert_eq!(new_info.agent, "Refactor");
+        assert_eq!(new_info.model, "unit-model");
+        assert_eq!(new_info.message_count, 1);
+        assert_eq!(new_info.token_usage, 0);
+        let new_messages = app.session_store.load_messages(new_id);
+        assert_eq!(new_messages.len(), 1);
+        assert_eq!(new_messages[0].message.content, "first saved message");
+        assert!(
+            app.chat_model
+                .as_ref()
+                .unwrap()
+                .pending_session_messages()
+                .is_empty()
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn slash_new_refuses_while_agent_busy() {
+        let root = test_root("busy");
+        let mut app = test_app(&root);
+        let old_id = app.session_store.create_session("Ask", "old-model");
+        let session_count = app.session_store.sessions.len();
+
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.agent_busy = true;
+            chat.messages.push(ChatMessage::user("in flight"));
+            chat.token_usage = 55;
+        }
+
+        assert!(!handle_slash_command(&mut app, "/new"));
+
+        assert_eq!(app.session_store.current_id, Some(old_id));
+        assert_eq!(app.session_store.sessions.len(), session_count);
+        assert!(app.session_store.load_messages(old_id).is_empty());
+        assert!(app.status_message.contains("Agent is busy"));
+
+        let chat = app.chat_model.as_ref().unwrap();
+        assert!(chat.agent_busy);
+        assert_eq!(chat.messages.len(), 1);
+        assert_eq!(chat.messages[0].content, "in flight");
+        assert_eq!(chat.token_usage, 55);
+        assert!(
+            chat.entries
+                .iter()
+                .any(|entry| entry.text.contains("starting a new session"))
+        );
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

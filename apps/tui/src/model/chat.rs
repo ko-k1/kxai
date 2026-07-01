@@ -205,8 +205,8 @@ pub struct ChatCompaction {
 }
 
 pub const SLASH_COMMANDS: &[&str] = &[
-    "/help", "/agent", "/clear", "/exit", "/retry", "/compact", "/cost", "/model", "/session",
-    "/init",
+    "/help", "/agent", "/new", "/clear", "/exit", "/retry", "/compact", "/cost", "/model",
+    "/session", "/init",
 ];
 
 impl ChatModel {
@@ -294,10 +294,27 @@ impl ChatModel {
     }
 
     pub fn clear_session(&mut self) {
+        self.reset_chat_state("Conversation cleared");
+    }
+
+    pub fn start_new_session(&mut self) {
+        self.reset_chat_state(
+            "Started new unsaved chat. It will be saved when you send a message.",
+        );
+    }
+
+    fn reset_chat_state(&mut self, system_message: impl Into<String>) {
         self.messages.clear();
         self.entries.clear();
         self.input.clear();
         self.cursor = 0;
+        self.slash_selection = 0;
+        self.show_help = false;
+        self.show_agent_picker = false;
+        self.show_session_picker = false;
+        self.scroll = 0;
+        self.auto_scroll = true;
+        self.max_scroll = 0;
         self.input_history.clear();
         self.history_index = None;
         self.history_saved_input.clear();
@@ -308,9 +325,10 @@ impl ChatModel {
         self.session_synced_len = 0;
         self.session_synced_token_usage = 0;
         self.pending_response_footer = None;
+        self.pending_confirmation = None;
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::System,
-            text: "Conversation cleared".into(),
+            text: system_message.into(),
             render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
