@@ -694,7 +694,7 @@ mod tests {
         assert!(
             chat.entries
                 .iter()
-                .any(|entry| entry.text.contains("Started new unsaved chat"))
+                .any(|entry| entry.text.contains("Started new session"))
         );
 
         app.chat_model

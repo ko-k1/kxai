@@ -362,7 +362,7 @@ impl App {
             chat.mark_session_token_synced();
         }
         self.status_message =
-            "Started new unsaved chat. It will be saved when you send a message.".into();
+            "Started new session.".into();
         self.mode = Mode::Chat;
     }
 
