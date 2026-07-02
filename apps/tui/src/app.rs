@@ -49,11 +49,12 @@ impl App {
             .to_string_lossy()
             .to_string();
         let session_kxai_dir = resolve_session_kxai_dir(Path::new(&current_dir), &daemon);
+        let status_message = provider_status_message(&daemon).unwrap_or_else(|| "Connected".into());
 
         Ok(Self {
             mode: Mode::TaskList,
             connected: true,
-            status_message: "Connected".into(),
+            status_message,
             thinking_wave_phase: 0.0,
             tasks: TaskListModel {
                 tasks,
@@ -497,6 +498,14 @@ fn resolve_session_kxai_dir(_current_dir: &Path, daemon: &DaemonHandle) -> PathB
     }
 
     disconnected_session_kxai_dir()
+}
+
+fn provider_status_message(daemon: &DaemonHandle) -> Option<String> {
+    let status = daemon.get_provider_status()?;
+    if let Some(message) = &status.last_error_message {
+        return Some(format!("LLM {}: {message}", status.state));
+    }
+    Some(format!("LLM {}: {}", status.state, status.provider))
 }
 
 fn disconnected_session_kxai_dir() -> PathBuf {

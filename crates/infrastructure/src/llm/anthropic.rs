@@ -3,11 +3,13 @@ use kxai_core::tool::ToolCall;
 use kxai_shared::error::LLMError;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
+use super::http::send_with_retries;
 use super::{Conversation, MessageRole, Response, SamplingBackend};
 
 pub struct AnthropicConfig {
+    pub base_url: String,
     pub api_key: String,
     pub model: String,
     pub max_tokens: u64,
@@ -36,6 +38,7 @@ impl AnthropicConfig {
 
 pub struct AnthropicBackend {
     client: Client,
+    base_url: String,
     api_key: String,
     model: String,
     max_tokens: u64,
@@ -69,11 +72,16 @@ impl AnthropicBackend {
             .map_err(|e| anyhow::anyhow!("failed to create HTTP client: {e}"))?;
         Ok(Self {
             client,
+            base_url: config.base_url.trim_end_matches('/').to_string(),
             api_key: config.api_key,
             model: config.model,
             max_tokens: config.max_tokens,
             temperature: config.temperature,
         })
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base_url
     }
 }
 
@@ -208,7 +216,7 @@ fn convert_messages(msgs: &[super::Message]) -> Vec<AnthropicMessage> {
 #[async_trait]
 impl SamplingBackend for AnthropicBackend {
     async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
-        let url = "https://api.anthropic.com/v1/messages";
+        let url = format!("{}/v1/messages", self.base_url);
 
         let messages = convert_messages(&conversation.messages);
 
@@ -243,65 +251,14 @@ impl SamplingBackend for AnthropicBackend {
             tools,
         };
 
-        let resp = self
-            .client
-            .post(url)
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", "2023-06-01")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| {
-                if e.is_timeout() {
-                    LLMError::Timeout {
-                        model: self.model.clone(),
-                        duration: Duration::from_secs(180),
-                    }
-                } else if e.is_connect() {
-                    LLMError::ProviderError {
-                        provider: "anthropic".into(),
-                        status_code: None,
-                        message: format!("connection refused: {e}"),
-                    }
-                } else {
-                    LLMError::ProviderError {
-                        provider: "anthropic".into(),
-                        status_code: None,
-                        message: e.to_string(),
-                    }
-                }
-            })?;
-
-        let status_code = resp.status().as_u16();
-        let retry_after = resp
-            .headers()
-            .get("retry-after")
-            .and_then(|h| h.to_str().ok())
-            .and_then(|s| {
-                if let Ok(secs) = s.parse::<u64>() {
-                    return Some(Duration::from_secs(secs));
-                }
-
-                if let Ok(time) = httpdate::parse_http_date(s) {
-                    return Some(time.duration_since(SystemTime::now()).unwrap_or_default());
-                }
-
-                None
-            })
-            .unwrap_or(Duration::from_secs(10));
-
-        if !(200..300).contains(&status_code) {
-            let body_text = resp.text().await.unwrap_or_else(|_| "no body".into());
-            return if status_code == 429 {
-                Err(LLMError::RateLimited { retry_after })
-            } else {
-                Err(LLMError::ProviderError {
-                    provider: "anthropic".into(),
-                    status_code: Some(status_code),
-                    message: body_text,
-                })
-            };
-        }
+        let resp = send_with_retries("anthropic", &self.model, Duration::from_secs(180), || {
+            self.client
+                .post(&url)
+                .header("x-api-key", &self.api_key)
+                .header("anthropic-version", "2023-06-01")
+                .json(&body)
+        })
+        .await?;
 
         let api_resp: AnthropicResponse =
             resp.json().await.map_err(|e| LLMError::InvalidResponse {

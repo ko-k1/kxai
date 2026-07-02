@@ -25,14 +25,27 @@ pub async fn handle_status() -> anyhow::Result<()> {
         }
     };
 
-    format::print_table(
-        &["Metric", "Value"],
-        &[
-            vec!["Running Tasks".into(), status.running_tasks.to_string()],
-            vec!["Queued Tasks".into(), status.queued_tasks.to_string()],
-            vec!["Total Events".into(), status.total_events.to_string()],
-            vec!["Uptime".into(), uptime],
-        ],
-    );
+    let mut rows = vec![
+        vec!["Running Tasks".into(), status.running_tasks.to_string()],
+        vec!["Queued Tasks".into(), status.queued_tasks.to_string()],
+        vec!["Total Events".into(), status.total_events.to_string()],
+        vec!["Uptime".into(), uptime],
+    ];
+
+    if let Some(provider) = status.provider_status {
+        rows.push(vec!["LLM Provider".into(), provider.provider]);
+        rows.push(vec!["LLM Readiness".into(), provider.state.to_string()]);
+        if let Some(model) = provider.model {
+            rows.push(vec!["LLM Model".into(), model]);
+        }
+        if let Some(base_url) = provider.base_url {
+            rows.push(vec!["LLM Base URL".into(), base_url]);
+        }
+        if let Some(message) = provider.last_error_message {
+            rows.push(vec!["LLM Error".into(), message]);
+        }
+    }
+
+    format::print_table(&["Metric", "Value"], &rows);
     Ok(())
 }

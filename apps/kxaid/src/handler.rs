@@ -18,6 +18,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{Mutex, RwLock, mpsc};
 use tracing::{error, info, warn};
 
+use crate::provider_health::ProviderHealth;
 use crate::subscriber::SubscriberRegistry;
 
 pub struct DaemonState {
@@ -34,6 +35,7 @@ pub struct DaemonState {
     pub llm_model: Option<String>,
     pub llm_base_url: Option<String>,
     pub llm_temperature: f64,
+    pub provider_health: Arc<ProviderHealth>,
 }
 
 pub async fn handle_connection(stream: TcpStream, state: &DaemonState) {
@@ -359,6 +361,7 @@ async fn handle_daemon_status(req: &RequestEnvelope, state: &DaemonState) -> Res
         llm_model: state.llm_model.clone(),
         llm_base_url: state.llm_base_url.clone(),
         llm_temperature: Some(state.llm_temperature),
+        provider_status: Some(state.provider_health.snapshot().await),
     };
     ResponseEnvelope::ok(req.id, serde_json::to_value(status).unwrap_or_default())
 }

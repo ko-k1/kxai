@@ -8,7 +8,8 @@ use kxai_client::{ClientError, DaemonClient, EventStream};
 use kxai_shared::event::Event;
 use kxai_shared::id::TaskId;
 use kxai_shared::protocol::{
-    AgentProfileEntry, DaemonInfo, EventFrame, SubmitTaskParams, SubscribeFilter, TaskSummary,
+    AgentProfileEntry, DaemonInfo, EventFrame, ProviderStatus, SubmitTaskParams, SubscribeFilter,
+    TaskSummary,
 };
 use tokio::sync::Mutex;
 
@@ -26,6 +27,7 @@ pub struct DaemonHandle {
     llm_model: Option<String>,
     llm_base_url: Option<String>,
     llm_temperature: Option<f64>,
+    provider_status: Option<ProviderStatus>,
 }
 
 impl DaemonHandle {
@@ -57,6 +59,7 @@ impl DaemonHandle {
         let llm_model = status.as_ref().and_then(|s| s.llm_model.clone());
         let llm_base_url = status.as_ref().and_then(|s| s.llm_base_url.clone());
         let llm_temperature = status.as_ref().and_then(|s| s.llm_temperature);
+        let provider_status = status.as_ref().and_then(|s| s.provider_status.clone());
 
         let agent_profiles = client
             .lock()
@@ -78,6 +81,7 @@ impl DaemonHandle {
                 llm_model,
                 llm_base_url,
                 llm_temperature,
+                provider_status,
             },
             tasks,
         ))
@@ -125,6 +129,7 @@ impl DaemonHandle {
         let llm_model = status.as_ref().and_then(|s| s.llm_model.clone());
         let llm_base_url = status.as_ref().and_then(|s| s.llm_base_url.clone());
         let llm_temperature = status.as_ref().and_then(|s| s.llm_temperature);
+        let provider_status = status.as_ref().and_then(|s| s.provider_status.clone());
 
         let agent_profiles = client
             .lock()
@@ -146,6 +151,7 @@ impl DaemonHandle {
                 llm_model,
                 llm_base_url,
                 llm_temperature,
+                provider_status,
             },
             tasks,
         ))
@@ -165,6 +171,7 @@ impl DaemonHandle {
             llm_model: None,
             llm_base_url: None,
             llm_temperature: None,
+            provider_status: None,
         }
     }
 
@@ -194,6 +201,10 @@ impl DaemonHandle {
 
     pub fn get_llm_temperature(&self) -> Option<f64> {
         self.llm_temperature
+    }
+
+    pub fn get_provider_status(&self) -> Option<&ProviderStatus> {
+        self.provider_status.as_ref()
     }
 
     pub fn daemon_client(&self) -> Option<Arc<tokio::sync::Mutex<DaemonClient>>> {

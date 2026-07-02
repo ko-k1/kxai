@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::sync::Mutex;
 
+use super::http::send_with_retries;
 use super::{Conversation, MessageRole, Response, SamplingBackend};
 
 pub struct OpencodeConfig {
@@ -42,6 +43,10 @@ impl OpencodeBackend {
         }
     }
 
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
     async fn ensure_session(&self) -> Result<String, LLMError> {
         let mut guard = self.session_id.lock().await;
         if let Some(id) = guard.clone() {
@@ -57,36 +62,14 @@ impl OpencodeBackend {
         struct CreateSessionPayload;
 
         let url = format!("{}/session", self.base_url);
-        let mut req = self.client.post(&url).json(&CreateSessionPayload);
-        if !self.password.is_empty() {
-            req = req.basic_auth("opencode", Some(&self.password));
-        }
-
-        let resp = req.send().await.map_err(|e| {
-            if e.is_connect() {
-                LLMError::ProviderError {
-                    provider: "opencode".into(),
-                    status_code: None,
-                    message: format!("connection refused: {e}"),
-                }
-            } else {
-                LLMError::ProviderError {
-                    provider: "opencode".into(),
-                    status_code: None,
-                    message: e.to_string(),
-                }
+        let resp = send_with_retries("opencode", &self.model, Duration::from_secs(120), || {
+            let mut req = self.client.post(&url).json(&CreateSessionPayload);
+            if !self.password.is_empty() {
+                req = req.basic_auth("opencode", Some(&self.password));
             }
-        })?;
-
-        let status = resp.status();
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(LLMError::ProviderError {
-                provider: "opencode".into(),
-                status_code: Some(status.as_u16()),
-                message: body,
-            });
-        }
+            req
+        })
+        .await?;
 
         #[derive(Deserialize)]
         struct SessionResponse {
@@ -172,51 +155,25 @@ impl SamplingBackend for OpencodeBackend {
             temperature: self.temperature,
         };
 
-        let mut req = self.client.post(&url).json(&body);
-        if !self.password.is_empty() {
-            req = req.basic_auth("opencode", Some(&self.password));
-        }
-
-        let resp = req.send().await.map_err(|e| {
-            if e.is_timeout() {
-                LLMError::Timeout {
-                    model: self.model.clone(),
-                    duration: Duration::from_secs(120),
-                }
-            } else if e.is_connect() {
+        let resp = send_with_retries("opencode", &self.model, Duration::from_secs(120), || {
+            let mut req = self.client.post(&url).json(&body);
+            if !self.password.is_empty() {
+                req = req.basic_auth("opencode", Some(&self.password));
+            }
+            req
+        })
+        .await
+        .inspect_err(|err| {
+            if matches!(
+                err,
                 LLMError::ProviderError {
-                    provider: "opencode".into(),
-                    status_code: None,
-                    message: format!("connection refused: {e}"),
+                    status_code: Some(404),
+                    ..
                 }
-            } else {
-                LLMError::ProviderError {
-                    provider: "opencode".into(),
-                    status_code: None,
-                    message: e.to_string(),
-                }
+            ) {
+                let _ = self.session_id.try_lock().map(|mut session| session.take());
             }
         })?;
-
-        let status_code = resp.status().as_u16();
-
-        if !(200..300).contains(&status_code) {
-            let body_text = resp.text().await.unwrap_or_else(|_| "no body".into());
-            if status_code == 404 {
-                self.session_id.lock().await.take();
-            }
-            return if status_code == 429 {
-                Err(LLMError::RateLimited {
-                    retry_after: Duration::from_secs(10),
-                })
-            } else {
-                Err(LLMError::ProviderError {
-                    provider: "opencode".into(),
-                    status_code: Some(status_code),
-                    message: body_text,
-                })
-            };
-        }
 
         let msg_resp: MessageResponse =
             resp.json().await.map_err(|e| LLMError::InvalidResponse {

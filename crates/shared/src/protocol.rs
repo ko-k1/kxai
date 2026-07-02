@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::error::ProviderErrorKind;
 use crate::event::{Event, EventRecord};
 use crate::id::{AgentId, TaskId};
 use crate::task::ToolPermissions;
@@ -196,6 +197,57 @@ pub struct TaskSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderReadinessState {
+    Configured,
+    MissingApiKey,
+    InvalidConfig,
+    Ready,
+    Degraded,
+    RateLimited,
+    NotReady,
+}
+
+impl ProviderReadinessState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Configured => "configured",
+            Self::MissingApiKey => "missing_api_key",
+            Self::InvalidConfig => "invalid_config",
+            Self::Ready => "ready",
+            Self::Degraded => "degraded",
+            Self::RateLimited => "rate_limited",
+            Self::NotReady => "not_ready",
+        }
+    }
+}
+
+impl std::fmt::Display for ProviderReadinessState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderStatus {
+    pub provider: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    pub state: ProviderReadinessState,
+    #[serde(default)]
+    pub last_error_kind: Option<ProviderErrorKind>,
+    #[serde(default)]
+    pub last_error_message: Option<String>,
+    #[serde(default)]
+    pub retry_after: Option<std::time::Duration>,
+    #[serde(default)]
+    pub last_checked_at: Option<String>,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DaemonStatusResult {
     pub running_tasks: usize,
     pub queued_tasks: usize,
@@ -215,6 +267,8 @@ pub struct DaemonStatusResult {
     pub llm_base_url: Option<String>,
     #[serde(default)]
     pub llm_temperature: Option<f64>,
+    #[serde(default)]
+    pub provider_status: Option<ProviderStatus>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

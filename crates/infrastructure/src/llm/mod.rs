@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod anthropic;
 pub mod gemini;
+pub mod http;
 pub mod mock;
 pub mod openai_compat;
 pub mod opencode;

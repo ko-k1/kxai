@@ -5,9 +5,11 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
+use super::http::send_with_retries;
 use super::{Conversation, Response, SamplingBackend};
 
 pub struct GeminiConfig {
+    pub base_url: String,
     pub api_key: String,
     pub model: String,
     pub max_tokens: u64,
@@ -16,6 +18,7 @@ pub struct GeminiConfig {
 
 pub struct GeminiBackend {
     client: Client,
+    base_url: String,
     api_key: String,
     model: String,
     max_tokens: u64,
@@ -30,11 +33,16 @@ impl GeminiBackend {
             .map_err(|e| anyhow::anyhow!("failed to create HTTP client: {e}"))?;
         Ok(Self {
             client,
+            base_url: config.base_url.trim_end_matches('/').to_string(),
             api_key: config.api_key,
             model: config.model,
             max_tokens: config.max_tokens,
             temperature: config.temperature,
         })
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base_url
     }
 }
 
@@ -144,8 +152,8 @@ struct GeminiUsageMetadata {
 impl SamplingBackend for GeminiBackend {
     async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
         let url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent",
-            self.model
+            "{}/v1beta/models/{}:generateContent",
+            self.base_url, self.model
         );
 
         let system_instruction = conversation
@@ -205,55 +213,13 @@ impl SamplingBackend for GeminiBackend {
             tools,
         };
 
-        let resp = self
-            .client
-            .post(&url)
-            .header("x-goog-api-key", &self.api_key)
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| {
-                if e.is_timeout() {
-                    LLMError::Timeout {
-                        model: self.model.clone(),
-                        duration: Duration::from_secs(120),
-                    }
-                } else if e.is_connect() {
-                    LLMError::ProviderError {
-                        provider: "gemini".into(),
-                        status_code: None,
-                        message: format!("connection refused: {e}"),
-                    }
-                } else {
-                    LLMError::ProviderError {
-                        provider: "gemini".into(),
-                        status_code: None,
-                        message: e.to_string(),
-                    }
-                }
-            })?;
-
-        let status_code = resp.status().as_u16();
-        let retry_after = resp
-            .headers()
-            .get("retry-after")
-            .and_then(|h| h.to_str().ok())
-            .and_then(|s| s.parse::<u64>().ok())
-            .map(Duration::from_secs)
-            .unwrap_or(Duration::from_secs(10));
-
-        if !(200..300).contains(&status_code) {
-            let body_text = resp.text().await.unwrap_or_else(|_| "no body".into());
-            return if status_code == 429 {
-                Err(LLMError::RateLimited { retry_after })
-            } else {
-                Err(LLMError::ProviderError {
-                    provider: "gemini".into(),
-                    status_code: Some(status_code),
-                    message: body_text,
-                })
-            };
-        }
+        let resp = send_with_retries("gemini", &self.model, Duration::from_secs(120), || {
+            self.client
+                .post(&url)
+                .header("x-goog-api-key", &self.api_key)
+                .json(&body)
+        })
+        .await?;
 
         let api_resp: GeminiResponse =
             resp.json().await.map_err(|e| LLMError::InvalidResponse {

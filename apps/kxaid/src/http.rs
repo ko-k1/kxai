@@ -220,6 +220,7 @@ async fn status_handler(State(state): State<Arc<DaemonState>>) -> Json<serde_jso
     let uptime = state.start_time.elapsed().as_secs();
     let tasks_count = state.tasks.read().await.len();
     let subs = state.subs.subscriber_count().await;
+    let provider_status = state.provider_health.snapshot().await;
 
     Json(serde_json::json!({
         "running_tasks": running,
@@ -228,6 +229,7 @@ async fn status_handler(State(state): State<Arc<DaemonState>>) -> Json<serde_jso
         "total_events": total_events,
         "uptime_secs": uptime,
         "subscriber_count": subs,
+        "provider_status": provider_status,
     }))
 }
 

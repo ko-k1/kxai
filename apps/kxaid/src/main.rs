@@ -15,17 +15,21 @@ use kxai_infrastructure::validation::{
     CommandValidationPipeline, MockValidationPipeline, ValidationConfig,
 };
 use kxai_infrastructure::workflow::MockWorkflowDriver;
+use kxai_shared::error::ProviderErrorKind;
 use kxai_shared::protocol::DaemonInfo;
+use kxai_shared::protocol::ProviderReadinessState;
 use tokio::net::TcpListener;
 use tokio::sync::RwLock;
 use tracing::{error, info};
 
 mod config;
 mod handler;
+mod provider_health;
 mod subscriber;
 
 use config::DaemonConfig;
 use handler::{DaemonState, handle_connection};
+use provider_health::{HealthTrackingBackend, ProviderHealth, UnavailableBackend, initial_status};
 use subscriber::SubscriberRegistry;
 
 mod http;
@@ -131,18 +135,75 @@ async fn main() -> anyhow::Result<()> {
     let event_bus = Arc::new(EventBus::new());
     let scheduler = Arc::new(RwLock::new(Scheduler::new(workers)));
 
+    let configured_model = llm_model
+        .clone()
+        .or_else(|| provider::provider_default_model(&llm_provider).map(str::to_string));
+    let configured_base_url = llm_base_url
+        .clone()
+        .or_else(|| provider::provider_default_base_url(&llm_provider).map(str::to_string));
+    let missing_api_key = provider::provider_needs_api_key(&llm_provider)
+        && llm_api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .is_none();
+    let provider_health = Arc::new(ProviderHealth::new(initial_status(
+        llm_provider.clone(),
+        configured_model.clone(),
+        configured_base_url,
+        if missing_api_key {
+            ProviderReadinessState::MissingApiKey
+        } else {
+            ProviderReadinessState::Configured
+        },
+        missing_api_key.then_some(ProviderErrorKind::Auth),
+        missing_api_key.then(|| {
+            format!(
+                "API key required for '{llm_provider}'. Provide --llm-api-key or set KXAI_LLM_API_KEY"
+            )
+        }),
+    )));
+
     let backend: Arc<dyn kxai_infrastructure::llm::SamplingBackend>;
     let model_name: String;
-    {
-        let (b, m) = provider::create_backend(
-            &llm_provider,
-            llm_api_key.clone(),
-            llm_model.as_deref(),
-            llm_base_url.as_deref(),
-            llm_temperature,
-        )?;
-        backend = Arc::from(b);
-        model_name = m;
+    match provider::create_backend(
+        &llm_provider,
+        llm_api_key.clone(),
+        llm_model.as_deref(),
+        llm_base_url.as_deref(),
+        llm_temperature,
+    ) {
+        Ok((b, m)) => {
+            let raw_backend: Arc<dyn kxai_infrastructure::llm::SamplingBackend> = Arc::from(b);
+            backend = Arc::new(HealthTrackingBackend::new(
+                raw_backend,
+                provider_health.clone(),
+            ));
+            model_name = m;
+        }
+        Err(err) => {
+            let message = err.to_string();
+            let state = if missing_api_key || message.contains("API key required") {
+                ProviderReadinessState::MissingApiKey
+            } else {
+                ProviderReadinessState::InvalidConfig
+            };
+            let kind = if matches!(state, ProviderReadinessState::MissingApiKey) {
+                ProviderErrorKind::Auth
+            } else {
+                ProviderErrorKind::InvalidRequest
+            };
+            provider_health
+                .mark_startup_error(state, kind, message.clone())
+                .await;
+            let raw_backend: Arc<dyn kxai_infrastructure::llm::SamplingBackend> =
+                Arc::new(UnavailableBackend::new(llm_provider.clone(), kind, message));
+            backend = Arc::new(HealthTrackingBackend::new(
+                raw_backend,
+                provider_health.clone(),
+            ));
+            model_name = configured_model.unwrap_or_else(|| "unavailable".to_string());
+        }
     }
     info!("using LLM provider '{llm_provider}' with model '{model_name}'");
 
@@ -236,6 +297,7 @@ async fn main() -> anyhow::Result<()> {
         llm_model,
         llm_base_url,
         llm_temperature,
+        provider_health,
     });
 
     // Optional HTTP server

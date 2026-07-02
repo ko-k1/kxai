@@ -112,6 +112,39 @@ pub const PROVIDER_PRESETS: &[(&str, ProviderDefaults)] = &[
     ),
 ];
 
+pub fn provider_defaults(provider: &str) -> Option<&'static ProviderDefaults> {
+    PROVIDER_PRESETS
+        .iter()
+        .find(|(name, _)| *name == provider)
+        .map(|(_, defaults)| defaults)
+}
+
+pub fn provider_default_base_url(provider: &str) -> Option<&'static str> {
+    if provider == "opencode" {
+        return Some("http://localhost:4096");
+    }
+    provider_defaults(provider).map(|defaults| defaults.base_url)
+}
+
+pub fn provider_default_model(provider: &str) -> Option<&'static str> {
+    if provider == "opencode" {
+        return Some("default");
+    }
+    provider_defaults(provider).map(|defaults| defaults.model)
+}
+
+pub fn provider_needs_api_key(provider: &str) -> bool {
+    if provider == "mock" {
+        return false;
+    }
+    if provider == "opencode" {
+        return true;
+    }
+    provider_defaults(provider)
+        .map(|defaults| defaults.needs_key)
+        .unwrap_or(true)
+}
+
 pub fn provider_env_var_names(provider: &str) -> Vec<String> {
     let upper = provider.to_uppercase();
     let underscore = upper.replace('-', "_");
@@ -214,8 +247,10 @@ pub fn create_backend(
             anyhow::anyhow!("API key required for 'anthropic'. Provide --llm-api-key, set ANTHROPIC_API_KEY, or set KXAI_LLM_API_KEY")
         })?;
         let model = model.unwrap_or("claude-sonnet-4-20250514").to_string();
+        let resolved_base_url = base_url.unwrap_or("https://api.anthropic.com").to_string();
         return Ok((
             Box::new(AnthropicBackend::new(AnthropicConfig {
+                base_url: resolved_base_url,
                 api_key: key,
                 model: model.clone(),
                 max_tokens: 4000,
@@ -230,8 +265,12 @@ pub fn create_backend(
             anyhow::anyhow!("API key required for 'gemini'. Provide --llm-api-key, set GEMINI_API_KEY, or set KXAI_LLM_API_KEY")
         })?;
         let model = model.unwrap_or("gemini-2.5-flash").to_string();
+        let resolved_base_url = base_url
+            .unwrap_or("https://generativelanguage.googleapis.com")
+            .to_string();
         return Ok((
             Box::new(GeminiBackend::new(GeminiConfig {
+                base_url: resolved_base_url,
                 api_key: key,
                 model: model.clone(),
                 max_tokens: 4000,
@@ -278,6 +317,9 @@ pub fn create_backend(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn provider_env_var_names_include_compact_alias() {
@@ -300,5 +342,130 @@ mod tests {
             std::env::remove_var(var_name);
         }
         assert_eq!(key.as_deref(), Some("resolved-test-key"));
+    }
+
+    #[test]
+    fn missing_key_fails_for_remote_providers() {
+        for provider in [
+            "openai",
+            "anthropic",
+            "gemini",
+            "deepseek",
+            "groq",
+            "openrouter",
+            "z-ai",
+            "302-ai",
+            "opencode",
+            "opencode-proxy",
+            "opencode-zen",
+        ] {
+            without_provider_env(provider, || {
+                let err = match create_backend(provider, None, None, None, 0.7) {
+                    Ok(_) => panic!("{provider} should require an API key"),
+                    Err(err) => err,
+                };
+                assert!(
+                    err.to_string().contains("API key required"),
+                    "{provider}: {err}"
+                );
+            });
+        }
+    }
+
+    #[test]
+    fn ollama_accepts_empty_key() {
+        without_provider_env("ollama", || {
+            create_backend("ollama", None, None, None, 0.7)
+                .expect("ollama should not require an API key");
+        });
+    }
+
+    #[test]
+    fn base_url_defaults_and_backend_configs_are_preserved() {
+        assert_eq!(
+            provider_default_base_url("anthropic"),
+            Some("https://api.anthropic.com")
+        );
+        assert_eq!(
+            provider_default_base_url("gemini"),
+            Some("https://generativelanguage.googleapis.com")
+        );
+        assert_eq!(
+            provider_default_base_url("opencode"),
+            Some("http://localhost:4096")
+        );
+
+        let openai = OpenAiCompatibleBackend::new(OpenAiCompatConfig {
+            base_url: "http://mock-openai/v1".into(),
+            api_key: "key".into(),
+            model: "model".into(),
+            provider_name: "openai".into(),
+            temperature: 0.7,
+        })
+        .unwrap();
+        assert_eq!(openai.base_url(), "http://mock-openai/v1");
+
+        let anthropic = AnthropicBackend::new(AnthropicConfig {
+            base_url: "http://mock-anthropic".into(),
+            api_key: "key".into(),
+            model: "claude-sonnet-4-20250514".into(),
+            max_tokens: 1024,
+            temperature: 0.7,
+        })
+        .unwrap();
+        assert_eq!(anthropic.base_url(), "http://mock-anthropic");
+
+        let gemini = GeminiBackend::new(GeminiConfig {
+            base_url: "http://mock-gemini".into(),
+            api_key: "key".into(),
+            model: "gemini-2.5-flash".into(),
+            max_tokens: 1024,
+            temperature: 0.7,
+        })
+        .unwrap();
+        assert_eq!(gemini.base_url(), "http://mock-gemini");
+
+        let opencode = OpencodeBackend::new(OpencodeConfig {
+            base_url: "http://mock-opencode/".into(),
+            password: "key".into(),
+            model: "default".into(),
+            max_tokens: 1024,
+            temperature: 0.7,
+        });
+        assert_eq!(opencode.base_url(), "http://mock-opencode");
+    }
+
+    fn without_provider_env(provider: &str, f: impl FnOnce()) {
+        let _guard = ENV_LOCK.lock().unwrap();
+        let mut names = provider_env_var_names(provider);
+        names.push("KXAI_LLM_API_KEY".into());
+        if provider == "lm-studio" {
+            names.push("LM_API_TOKEN".into());
+        }
+        names.sort();
+        names.dedup();
+
+        let saved: Vec<_> = names
+            .iter()
+            .map(|name| (name.clone(), std::env::var(name).ok()))
+            .collect();
+
+        unsafe {
+            for name in &names {
+                std::env::remove_var(name);
+            }
+        }
+
+        f();
+
+        unsafe {
+            for (name, value) in saved {
+                if let Some(value) = value {
+                    std::env::set_var(name, value);
+                } else {
+                    std::env::remove_var(name);
+                }
+            }
+        }
     }
 }

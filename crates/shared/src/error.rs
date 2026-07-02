@@ -199,6 +199,48 @@ pub struct LintViolation {
     pub message: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderErrorKind {
+    Auth,
+    RateLimit,
+    Quota,
+    Network,
+    Timeout,
+    Server,
+    InvalidRequest,
+    NotReady,
+    InvalidResponse,
+}
+
+impl Default for ProviderErrorKind {
+    fn default() -> Self {
+        Self::Server
+    }
+}
+
+impl ProviderErrorKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auth => "auth",
+            Self::RateLimit => "rate_limit",
+            Self::Quota => "quota",
+            Self::Network => "network",
+            Self::Timeout => "timeout",
+            Self::Server => "server",
+            Self::InvalidRequest => "invalid_request",
+            Self::NotReady => "not_ready",
+            Self::InvalidResponse => "invalid_response",
+        }
+    }
+}
+
+impl std::fmt::Display for ProviderErrorKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Error)]
 pub enum LLMError {
     #[error("LLM timeout for model {model} after {duration:?}")]
@@ -207,10 +249,14 @@ pub enum LLMError {
     #[error("Token limit: requested {requested}, max {max}")]
     TokenLimit { requested: u64, max: u64 },
 
-    #[error("Provider error: {provider} - {status_code:?} - {message}")]
+    #[error("Provider error: {provider} - {status_code:?} - {kind} - {message}")]
     ProviderError {
         provider: String,
+        #[serde(default)]
+        kind: ProviderErrorKind,
         status_code: Option<u16>,
+        #[serde(default)]
+        retry_after: Option<Duration>,
         message: String,
     },
 
@@ -222,6 +268,44 @@ pub enum LLMError {
 
     #[error("Rate limited, retry after {retry_after:?}")]
     RateLimited { retry_after: Duration },
+}
+
+impl LLMError {
+    pub fn provider_error(
+        provider: impl Into<String>,
+        kind: ProviderErrorKind,
+        status_code: Option<u16>,
+        retry_after: Option<Duration>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self::ProviderError {
+            provider: provider.into(),
+            kind,
+            status_code,
+            retry_after,
+            message: message.into(),
+        }
+    }
+
+    pub fn provider_kind(&self) -> ProviderErrorKind {
+        match self {
+            Self::Timeout { .. } => ProviderErrorKind::Timeout,
+            Self::ProviderError { kind, .. } => *kind,
+            Self::InvalidResponse { .. } => ProviderErrorKind::InvalidResponse,
+            Self::RateLimited { .. } => ProviderErrorKind::RateLimit,
+            Self::TokenLimit { .. } | Self::ContextOverflow { .. } => {
+                ProviderErrorKind::InvalidRequest
+            }
+        }
+    }
+
+    pub fn retry_after(&self) -> Option<Duration> {
+        match self {
+            Self::ProviderError { retry_after, .. } => *retry_after,
+            Self::RateLimited { retry_after } => Some(*retry_after),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Error)]

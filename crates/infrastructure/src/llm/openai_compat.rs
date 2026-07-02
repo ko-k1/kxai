@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 
+use super::http::{classify_http_error, classify_reqwest_error, send_with_retries};
 use super::{Conversation, MessageRole, Response, SamplingBackend};
 
 const TIMEOUT_SECS: u64 = 120;
@@ -55,6 +56,10 @@ impl OpenAiCompatibleBackend {
             provider_name: config.provider_name,
             temperature: config.temperature,
         })
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base_url
     }
 }
 
@@ -225,54 +230,19 @@ impl SamplingBackend for OpenAiCompatibleBackend {
             tools,
         };
 
-        let mut req = self.client.post(&url).json(&body);
-
-        if !self.api_key.is_empty() {
-            req = req.header("Authorization", format!("Bearer {}", self.api_key));
-        }
-
-        let resp = req.send().await.map_err(|e| {
-            if e.is_timeout() {
-                LLMError::Timeout {
-                    model: self.model.clone(),
-                    duration: Duration::from_secs(120),
+        let resp = send_with_retries(
+            &self.provider_name,
+            &self.model,
+            Duration::from_secs(TIMEOUT_SECS),
+            || {
+                let mut req = self.client.post(&url).json(&body);
+                if !self.api_key.is_empty() {
+                    req = req.header("Authorization", format!("Bearer {}", self.api_key));
                 }
-            } else if e.is_connect() {
-                LLMError::ProviderError {
-                    provider: self.provider_name.clone(),
-                    status_code: None,
-                    message: format!("connection refused: {}", e),
-                }
-            } else {
-                LLMError::ProviderError {
-                    provider: self.provider_name.clone(),
-                    status_code: None,
-                    message: e.to_string(),
-                }
-            }
-        })?;
-
-        let status_code = resp.status().as_u16();
-        let retry_after = resp
-            .headers()
-            .get("retry-after")
-            .and_then(|h| h.to_str().ok())
-            .and_then(|s| s.parse::<u64>().ok())
-            .map(Duration::from_secs)
-            .unwrap_or(Duration::from_secs(10));
-
-        if !(200..300).contains(&status_code) {
-            let body_text = resp.text().await.unwrap_or_else(|_| "no body".into());
-            return if status_code == 429 {
-                Err(LLMError::RateLimited { retry_after })
-            } else {
-                Err(LLMError::ProviderError {
-                    provider: self.provider_name.clone(),
-                    status_code: Some(status_code),
-                    message: body_text,
-                })
-            };
-        }
+                req
+            },
+        )
+        .await?;
 
         let chat_resp: ChatResponse = resp.json().await.map_err(|e| LLMError::InvalidResponse {
             reason: format!("failed to parse response: {e}"),
@@ -403,40 +373,22 @@ impl SamplingBackend for OpenAiCompatibleBackend {
         }
 
         let resp = req.send().await.map_err(|e| {
-            if e.is_timeout() {
-                LLMError::Timeout {
-                    model: self.model.clone(),
-                    duration: Duration::from_secs(TIMEOUT_SECS),
-                }
-            } else if e.is_connect() {
-                LLMError::ProviderError {
-                    provider: self.provider_name.clone(),
-                    status_code: None,
-                    message: format!("connection refused: {}", e),
-                }
-            } else {
-                LLMError::ProviderError {
-                    provider: self.provider_name.clone(),
-                    status_code: None,
-                    message: e.to_string(),
-                }
-            }
+            classify_reqwest_error(
+                &self.provider_name,
+                &self.model,
+                Duration::from_secs(TIMEOUT_SECS),
+                &e,
+            )
+            .error
         })?;
 
-        let status_code = resp.status().as_u16();
-        if !(200..300).contains(&status_code) {
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let headers = resp.headers().clone();
             let body_text = resp.text().await.unwrap_or_else(|_| "no body".into());
-            return if status_code == 429 {
-                Err(LLMError::RateLimited {
-                    retry_after: Duration::from_secs(10),
-                })
-            } else {
-                Err(LLMError::ProviderError {
-                    provider: self.provider_name.clone(),
-                    status_code: Some(status_code),
-                    message: body_text,
-                })
-            };
+            return Err(
+                classify_http_error(&self.provider_name, status, &headers, &body_text).error,
+            );
         }
 
         let mut full_content = String::new();
@@ -444,10 +396,14 @@ impl SamplingBackend for OpenAiCompatibleBackend {
         let mut stream = resp.bytes_stream();
 
         while let Some(chunk_result) = stream.next().await {
-            let chunk = chunk_result.map_err(|e| LLMError::ProviderError {
-                provider: self.provider_name.clone(),
-                status_code: None,
-                message: format!("stream read error: {e}"),
+            let chunk = chunk_result.map_err(|e| {
+                classify_reqwest_error(
+                    &self.provider_name,
+                    &self.model,
+                    Duration::from_secs(TIMEOUT_SECS),
+                    &e,
+                )
+                .error
             })?;
             let text = String::from_utf8_lossy(&chunk);
             buffer.push_str(&text);
