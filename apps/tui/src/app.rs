@@ -119,14 +119,7 @@ impl App {
         if chat.agent_busy {
             self.status_message =
                 "Agent is busy. Interrupt or wait before switching agents.".into();
-            chat.entries.push(crate::model::chat::ChatEntry {
-                kind: crate::model::chat::ChatEntryKind::System,
-                text: "Agent is busy. Interrupt or wait before switching agents.".into(),
-                render_key: None,
-                cached_lines: Vec::new(),
-                cached_width: 0,
-            });
-            chat.scroll_to_end();
+            chat.notify_warn("Agent is busy. Interrupt or wait before switching agents.");
             return;
         }
 
@@ -168,14 +161,7 @@ impl App {
             self.status_message =
                 "Agent is busy. Interrupt or wait before switching sessions.".into();
             if let Some(chat) = self.chat_model.as_mut() {
-                chat.entries.push(crate::model::chat::ChatEntry {
-                    kind: crate::model::chat::ChatEntryKind::System,
-                    text: "Agent is busy. Interrupt or wait before switching sessions.".into(),
-                    render_key: None,
-                    cached_lines: Vec::new(),
-                    cached_width: 0,
-                });
-                chat.scroll_to_end();
+                chat.notify_warn("Agent is busy. Interrupt or wait before switching sessions.");
             }
             return;
         }
@@ -238,14 +224,7 @@ impl App {
         chat.show_session_picker = false;
         chat.session_picker_selection =
             session_selection_index(&self.session_store.sessions, session_id);
-        chat.entries.push(crate::model::chat::ChatEntry {
-            kind: crate::model::chat::ChatEntryKind::System,
-            text: format!("Loaded session: {}", session_display_title(&info)),
-            render_key: None,
-            cached_lines: Vec::new(),
-            cached_width: 0,
-        });
-        chat.scroll_to_end();
+        chat.notify_info(format!("Loaded session: {}", session_display_title(&info)));
 
         self.session_store.current_id = Some(session_id);
         self.session_store.update_agent_model(
@@ -341,14 +320,7 @@ impl App {
             self.status_message =
                 "Agent is busy. Interrupt or wait before starting a new session.".into();
             if let Some(chat) = self.chat_model.as_mut() {
-                chat.entries.push(crate::model::chat::ChatEntry {
-                    kind: crate::model::chat::ChatEntryKind::System,
-                    text: "Agent is busy. Interrupt or wait before starting a new session.".into(),
-                    render_key: None,
-                    cached_lines: Vec::new(),
-                    cached_width: 0,
-                });
-                chat.scroll_to_end();
+                chat.notify_warn("Agent is busy. Interrupt or wait before starting a new session.");
             }
             return;
         }
@@ -389,14 +361,7 @@ impl App {
         let keep = 5;
         let Some((agent, model, compaction)) = self.chat_model.as_mut().and_then(|chat| {
             if chat.agent_busy {
-                chat.entries.push(crate::model::chat::ChatEntry {
-                    kind: crate::model::chat::ChatEntryKind::System,
-                    text: "Agent is busy. Interrupt or wait before compacting.".into(),
-                    render_key: None,
-                    cached_lines: Vec::new(),
-                    cached_width: 0,
-                });
-                chat.scroll_to_end();
+                chat.notify_warn("Agent is busy. Interrupt or wait before compacting.");
                 return None;
             }
             let summary = chat.default_compaction_summary(keep);

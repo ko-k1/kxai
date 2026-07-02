@@ -9,6 +9,7 @@ pub fn tick(app: &mut App) {
 
     if let Some(ref mut chat) = app.chat_model {
         chat.poll_events();
+        chat.prune_expired_notifications();
     }
     app.sync_chat_session();
 

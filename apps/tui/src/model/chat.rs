@@ -136,16 +136,26 @@ pub enum ChatEntryKind {
     ToolCall,
     ToolSuccess,
     ToolError,
-    System,
     ResponseFooter,
     Separator,
 }
+
+#[derive(Clone, Debug)]
+pub struct ChatNotification {
+    pub text: String,
+    pub expires_at: Instant,
+}
+
+const MAX_CHAT_NOTIFICATIONS: usize = 4;
+const MIN_NOTIFICATION_MS: u64 = 3_000;
+const MAX_NOTIFICATION_MS: u64 = 10_000;
 
 pub struct ChatModel {
     pub input: String,
     pub cursor: usize,
     pub last_input_width: usize,
     pub entries: Vec<ChatEntry>,
+    pub notifications: Vec<ChatNotification>,
     pub scroll: usize,
     pub auto_scroll: bool,
     pub agent_busy: bool,
@@ -224,19 +234,12 @@ impl ChatModel {
         let (_tx, rx) = mpsc::unbounded_channel();
         let (_done_tx, done_rx) = tokio::sync::oneshot::channel::<Vec<ChatMessage>>();
 
-        let entries = vec![ChatEntry {
-            kind: ChatEntryKind::System,
-            text: "kxai chat — type a message and press Enter".into(),
-            render_key: None,
-            cached_lines: Vec::new(),
-            cached_width: 0,
-        }];
-
-        Self {
+        let mut chat = Self {
             input: String::new(),
             cursor: 0,
             last_input_width: 80,
-            entries,
+            entries: Vec::new(),
+            notifications: Vec::new(),
             scroll: 0,
             auto_scroll: true,
             agent_busy: false,
@@ -278,7 +281,54 @@ impl ChatModel {
             session_synced_len: 0,
             session_synced_token_usage: 0,
             pending_response_footer: None,
+        };
+        chat.notify_info("kxai chat - type a message and press Enter");
+        chat
+    }
+
+    pub fn notification_duration_for_text(text: &str) -> Duration {
+        let char_count = text.chars().count() as u64;
+        let millis = 1_500u64.saturating_add(55u64.saturating_mul(char_count));
+        Duration::from_millis(millis.clamp(MIN_NOTIFICATION_MS, MAX_NOTIFICATION_MS))
+    }
+
+    pub fn notify_info(&mut self, text: impl Into<String>) {
+        self.notify(text);
+    }
+
+    pub fn notify_warn(&mut self, text: impl Into<String>) {
+        self.notify(text);
+    }
+
+    pub fn notify_error(&mut self, text: impl Into<String>) {
+        self.notify(text);
+    }
+
+    fn notify(&mut self, text: impl Into<String>) {
+        self.notify_at(text, Instant::now());
+    }
+
+    fn notify_at(&mut self, text: impl Into<String>, created_at: Instant) {
+        let text = text.into();
+        let expires_at = created_at + Self::notification_duration_for_text(&text);
+        self.prune_expired_notifications_at(created_at);
+        self.notifications
+            .push(ChatNotification { text, expires_at });
+        let overflow = self
+            .notifications
+            .len()
+            .saturating_sub(MAX_CHAT_NOTIFICATIONS);
+        if overflow > 0 {
+            self.notifications.drain(0..overflow);
         }
+    }
+
+    pub fn prune_expired_notifications(&mut self) {
+        self.prune_expired_notifications_at(Instant::now());
+    }
+
+    fn prune_expired_notifications_at(&mut self, now: Instant) {
+        self.notifications.retain(|notice| notice.expires_at > now);
     }
 
     pub fn restore_session(&mut self, messages: Vec<ChatMessage>, token_usage: u64) {
@@ -330,13 +380,7 @@ impl ChatModel {
         self.session_synced_token_usage = 0;
         self.pending_response_footer = None;
         self.pending_confirmation = None;
-        self.entries.push(ChatEntry {
-            kind: ChatEntryKind::System,
-            text: system_message.into(),
-            render_key: None,
-            cached_lines: Vec::new(),
-            cached_width: 0,
-        });
+        self.notify_info(system_message);
         self.scroll_to_end();
     }
 
@@ -370,13 +414,6 @@ impl ChatModel {
         self.last_separator_date = None;
         self.last_separator_text = None;
         if self.messages.is_empty() {
-            self.entries.push(ChatEntry {
-                kind: ChatEntryKind::System,
-                text: "kxai chat — type a message and press Enter".into(),
-                render_key: None,
-                cached_lines: Vec::new(),
-                cached_width: 0,
-            });
             return;
         }
 
@@ -563,17 +600,11 @@ impl ChatModel {
         self.thinking_started_at = None;
         self.interrupt_arm_at = None;
         self.task_handle = None;
-        self.entries.push(ChatEntry {
-            kind: ChatEntryKind::System,
-            text: format!(
-                "Switched to {} agent ({})",
-                self.current_agent.name(),
-                self.model_name
-            ),
-            render_key: None,
-            cached_lines: Vec::new(),
-            cached_width: 0,
-        });
+        self.notify_info(format!(
+            "Switched to {} agent ({})",
+            self.current_agent.name(),
+            self.model_name
+        ));
     }
 
     pub fn default_compaction_summary(&self, keep: usize) -> String {
@@ -607,13 +638,7 @@ impl ChatModel {
             return None;
         }
         if self.messages.len() <= keep {
-            self.entries.push(ChatEntry {
-                kind: ChatEntryKind::System,
-                text: format!("Nothing to compact — fewer than {keep} messages"),
-                render_key: None,
-                cached_lines: Vec::new(),
-                cached_width: 0,
-            });
+            self.notify_info(format!("Nothing to compact - fewer than {keep} messages"));
             self.scroll_to_end();
             return None;
         }
@@ -629,13 +654,9 @@ impl ChatModel {
         self.token_usage = 0;
         self.last_seen_token_usage = 0;
         self.rebuild_entries_from_messages();
-        self.entries.push(ChatEntry {
-            kind: ChatEntryKind::System,
-            text: format!("Conversation compacted — showing last {keep} messages"),
-            render_key: None,
-            cached_lines: Vec::new(),
-            cached_width: 0,
-        });
+        self.notify_info(format!(
+            "Conversation compacted - showing last {keep} messages"
+        ));
         self.scroll_to_end();
 
         Some(ChatCompaction {
@@ -1091,7 +1112,7 @@ mod tests {
     }
 
     #[test]
-    fn switch_agent_preserves_history_and_token_state() {
+    fn switch_agent_preserves_history_token_state_and_notifies() {
         let backend = Arc::new(NoopBackend);
         let config = ChatConfig {
             max_tokens: 123,
@@ -1125,12 +1146,89 @@ mod tests {
         assert_eq!(chat.token_usage, 42);
         assert_eq!(chat.max_tokens, 999);
         assert!(
-            chat.entries
+            chat.notifications
                 .last()
                 .unwrap()
                 .text
                 .contains("Switched to Build agent")
         );
+        assert!(chat.entries.iter().all(|entry| {
+            matches!(
+                entry.kind,
+                ChatEntryKind::UserMessage
+                    | ChatEntryKind::AssistantToken
+                    | ChatEntryKind::ToolCall
+                    | ChatEntryKind::ToolSuccess
+                    | ChatEntryKind::ToolError
+                    | ChatEntryKind::ResponseFooter
+                    | ChatEntryKind::Separator
+            )
+        }));
+    }
+
+    #[test]
+    fn new_session_creates_notification_without_transcript_entry() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::UserMessage,
+            text: "old message".into(),
+            render_key: None,
+            cached_lines: Vec::new(),
+            cached_width: 0,
+        });
+
+        chat.start_new_session();
+
+        assert!(chat.entries.is_empty());
+        assert!(
+            chat.notifications
+                .last()
+                .unwrap()
+                .text
+                .contains("Started new session")
+        );
+    }
+
+    #[test]
+    fn notifications_expire_after_computed_lifetime() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+        chat.notifications.clear();
+
+        let now = Instant::now();
+        chat.notify_at("short", now);
+        let notice = chat.notifications.first().unwrap();
+        let expires_at = notice.expires_at;
+        assert_eq!(
+            expires_at.duration_since(now),
+            ChatModel::notification_duration_for_text("short")
+        );
+
+        chat.prune_expired_notifications_at(expires_at - Duration::from_millis(1));
+        assert_eq!(chat.notifications.len(), 1);
+        chat.prune_expired_notifications_at(expires_at);
+        assert!(chat.notifications.is_empty());
+    }
+
+    #[test]
+    fn notifications_retain_latest_few_active_items() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+        chat.notifications.clear();
+        let now = Instant::now();
+
+        for idx in 0..(MAX_CHAT_NOTIFICATIONS + 2) {
+            chat.notify_at(format!("notice {idx}"), now);
+        }
+
+        assert_eq!(chat.notifications.len(), MAX_CHAT_NOTIFICATIONS);
+        let texts: Vec<_> = chat
+            .notifications
+            .iter()
+            .map(|notice| notice.text.as_str())
+            .collect();
+        assert_eq!(texts, vec!["notice 2", "notice 3", "notice 4", "notice 5"]);
     }
 
     #[test]

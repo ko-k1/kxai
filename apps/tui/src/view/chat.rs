@@ -12,7 +12,7 @@ use std::hash::{Hash, Hasher};
 
 use crate::app::App;
 use crate::markdown;
-use crate::model::chat::{AgentType, ChatEntryKind, ChatModel};
+use crate::model::chat::{AgentType, ChatEntryKind, ChatModel, ChatNotification};
 use crate::session::{SessionInfo, SessionStore};
 use crate::view::theme::*;
 
@@ -26,6 +26,9 @@ const TOOL_CODE_BG: Color = Color::Rgb(33, 37, 45);
 const TOOL_DIFF_LINE_LIMIT: usize = 160;
 const TOOL_DIFF_ADD_BG: Color = Color::Rgb(25, 62, 38);
 const TOOL_DIFF_REMOVE_BG: Color = Color::Rgb(72, 35, 37);
+const NOTIFICATION_MAX_WIDTH: u16 = 54;
+const NOTIFICATION_MIN_WIDTH: u16 = 18;
+const NOTIFICATION_MAX_HEIGHT: u16 = 10;
 
 fn render_cache_key(text: &str, width: u16, mode: markdown::MarkdownRenderMode) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -256,6 +259,73 @@ fn render_labeled_plain_entry(
         Line::from(spans)
     })
     .collect()
+}
+
+fn render_notification_content(
+    notifications: &[ChatNotification],
+    width: usize,
+) -> Vec<Line<'static>> {
+    if width == 0 {
+        return Vec::new();
+    }
+
+    let mut lines = Vec::new();
+    for notification in notifications.iter().rev() {
+        lines.extend(wrap_line(
+            &Line::from(Span::styled(
+                notification.text.clone(),
+                Style::default().fg(TEXT),
+            )),
+            width,
+        ));
+    }
+
+    lines
+}
+
+fn render_notification_pane(f: &mut Frame, notifications: &[ChatNotification], area: Rect) {
+    if notifications.is_empty() || area.width < 12 || area.height < 3 {
+        return;
+    }
+
+    let pane_width = area
+        .width
+        .min(NOTIFICATION_MAX_WIDTH)
+        .max(NOTIFICATION_MIN_WIDTH.min(area.width));
+    let content_width = pane_width.saturating_sub(2) as usize;
+    let mut content = render_notification_content(notifications, content_width);
+    if content.is_empty() {
+        return;
+    }
+
+    let content_cap = NOTIFICATION_MAX_HEIGHT
+        .saturating_sub(2)
+        .min(area.height.saturating_sub(2)) as usize;
+    content.truncate(content_cap.max(1));
+
+    let pane_height = (content.len() as u16 + 2)
+        .min(NOTIFICATION_MAX_HEIGHT)
+        .min(area.height);
+    let pane_area = Rect {
+        x: area.x + area.width.saturating_sub(pane_width),
+        y: area.y,
+        width: pane_width,
+        height: pane_height,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(MUTED))
+        .title(" System ")
+        .title_style(
+            Style::default()
+                .fg(MUTED_LIGHT)
+                .add_modifier(Modifier::BOLD),
+        );
+
+    f.render_widget(Clear, pane_area);
+    f.render_widget(Paragraph::new(Text::from(content)).block(block), pane_area);
 }
 
 fn render_response_footer(text: &str, avail: usize) -> Vec<Line<'static>> {
@@ -757,9 +827,6 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
                 ChatEntryKind::ToolError => {
                     render_labeled_plain_entry("err", ERROR, &entry.text, avail)
                 }
-                ChatEntryKind::System => {
-                    render_labeled_plain_entry("system", MUTED, &entry.text, avail)
-                }
                 ChatEntryKind::ResponseFooter => render_response_footer(&entry.text, avail),
                 ChatEntryKind::Separator => {
                     let separator_style = Style::default().fg(MUTED).bg(Color::Reset);
@@ -787,21 +854,6 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         }
 
         lines.extend(entry.cached_lines.iter().cloned());
-    }
-
-    if lines.is_empty() {
-        let msg_block = Block::default()
-            .borders(Borders::ALL)
-            .border_type(BorderType::Plain)
-            .border_style(Style::default().fg(BORDER))
-            .title(" Chat ")
-            .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
-        f.render_widget(Paragraph::new(Text::from("")).block(msg_block), chunks[0]);
-        render_input(f, chat, app.thinking_wave_phase, chunks[1]);
-        if show_slash {
-            render_slash_pane(f, chat, app.thinking_wave_phase, chunks[1]);
-        }
-        return;
     }
 
     let status_h: u16 = if chat.agent_busy { 1 } else { 0 };
@@ -908,6 +960,8 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         }
         f.render_widget(Paragraph::new(Text::from(scroll_lines)), scrollbar_area);
     }
+
+    render_notification_pane(f, &chat.notifications, content_area);
 
     render_input(f, chat, app.thinking_wave_phase, chunks[1]);
     if show_slash {
@@ -1744,9 +1798,42 @@ mod tests {
         assert_eq!(label_style.fg, Some(WARN));
         assert!(label_style.add_modifier.contains(Modifier::BOLD));
 
-        let system_lines = render_labeled_plain_entry("system", MUTED, "ready", 20);
-        assert!(line_text(&system_lines[0]).starts_with("system "));
-        assert!(!line_text(&system_lines[0]).contains("["));
+        let ok_lines = render_labeled_plain_entry("ok", SUCCESS, "ready", 20);
+        assert!(line_text(&ok_lines[0]).starts_with("ok "));
+        assert!(!line_text(&ok_lines[0]).contains("["));
+    }
+
+    #[test]
+    fn notification_content_wraps_within_pane_width() {
+        let notifications = vec![ChatNotification {
+            text: "A notification message that should wrap cleanly within the pane".into(),
+            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(5),
+        }];
+
+        let lines = render_notification_content(&notifications, 24);
+
+        assert!(lines.len() > 1);
+        assert!(lines.iter().all(|line| line.width() <= 24));
+        assert!(line_text(&lines[0]).starts_with("A notification"));
+        assert!(!lines_text(&lines).join("\n").contains("warn "));
+    }
+
+    #[test]
+    fn notification_content_does_not_render_countdown() {
+        let notifications = vec![ChatNotification {
+            text: "Token usage: 10 / 100 (10.0%)".into(),
+            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(5),
+        }];
+
+        let text = lines_text(&render_notification_content(&notifications, 40)).join("\n");
+
+        assert!(text.contains("Token usage"));
+        assert!(!text.contains("00:"));
+        assert!(!text.contains("info "));
+        assert!(!text.contains("warn "));
+        assert!(!text.contains("error "));
+        assert!(!text.contains("expires"));
+        assert!(!text.contains("remaining"));
     }
 
     #[test]

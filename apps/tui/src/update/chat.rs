@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use crate::app::App;
 use crate::model::Mode;
-use crate::model::chat::{AgentType, ChatEntry, ChatEntryKind, SLASH_COMMANDS};
+use crate::model::chat::{AgentType, SLASH_COMMANDS};
 
 fn handle_slash_command(app: &mut App, input: &str) -> bool {
     let current_dir = app.current_dir.clone();
@@ -73,27 +73,13 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
             } else {
                 0.0
             };
-            chat.entries.push(ChatEntry {
-                kind: ChatEntryKind::System,
-                text: format!("Token usage: {usage} / {limit} ({pct:.1}%)"),
-                render_key: None,
-                cached_lines: Vec::new(),
-                cached_width: 0,
-            });
-            chat.scroll_to_end();
+            chat.notify_info(format!("Token usage: {usage} / {limit} ({pct:.1}%)"));
             chat.input.clear();
             chat.cursor = 0;
             false
         }
         "/model" => {
-            chat.entries.push(ChatEntry {
-                kind: ChatEntryKind::System,
-                text: format!("Project: {current_dir}"),
-                render_key: None,
-                cached_lines: Vec::new(),
-                cached_width: 0,
-            });
-            chat.scroll_to_end();
+            chat.notify_info(format!("Project: {current_dir}"));
             chat.input.clear();
             chat.cursor = 0;
             false
@@ -134,38 +120,18 @@ allow_destructive = true
                 Ok(())
             })();
             match result {
-                Ok(_) => chat.entries.push(ChatEntry {
-                    kind: ChatEntryKind::System,
-                    text: format!(
-                        "Created .koteli/ project config at {}",
-                        koteli_dir.display()
-                    ),
-                    render_key: None,
-                    cached_lines: Vec::new(),
-                    cached_width: 0,
-                }),
-                Err(e) => chat.entries.push(ChatEntry {
-                    kind: ChatEntryKind::System,
-                    text: format!("Failed to create koteli config: {e}"),
-                    render_key: None,
-                    cached_lines: Vec::new(),
-                    cached_width: 0,
-                }),
+                Ok(_) => chat.notify_info(format!(
+                    "Created .koteli/ project config at {}",
+                    koteli_dir.display()
+                )),
+                Err(e) => chat.notify_error(format!("Failed to create koteli config: {e}")),
             }
-            chat.scroll_to_end();
             chat.input.clear();
             chat.cursor = 0;
             false
         }
         _ => {
-            chat.entries.push(ChatEntry {
-                kind: ChatEntryKind::System,
-                text: format!("Unknown command: {input}. Try /help."),
-                render_key: None,
-                cached_lines: Vec::new(),
-                cached_width: 0,
-            });
-            chat.scroll_to_end();
+            chat.notify_warn(format!("Unknown command: {input}. Try /help."));
             chat.input.clear();
             chat.cursor = 0;
             false
@@ -766,10 +732,11 @@ mod tests {
         assert!(!chat.show_session_picker);
         assert!(chat.pending_session_messages().is_empty());
         assert!(!chat.session_token_needs_sync());
+        assert!(chat.entries.is_empty());
         assert!(
-            chat.entries
+            chat.notifications
                 .iter()
-                .any(|entry| entry.text.contains("Started new session"))
+                .any(|notice| notice.text.contains("Started new session"))
         );
 
         app.chat_model
@@ -831,9 +798,30 @@ mod tests {
         assert_eq!(chat.messages[0].content, "in flight");
         assert_eq!(chat.token_usage, 55);
         assert!(
+            chat.notifications
+                .iter()
+                .any(|notice| notice.text.contains("starting a new session"))
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn unknown_slash_command_creates_warning_notification() {
+        let root = test_root("unknown-command");
+        let mut app = test_app(&root);
+
+        assert!(!handle_slash_command(&mut app, "/wat"));
+
+        let chat = app.chat_model.as_ref().unwrap();
+        assert!(
+            chat.notifications
+                .iter()
+                .any(|notice| notice.text == "Unknown command: /wat. Try /help.")
+        );
+        assert!(
             chat.entries
                 .iter()
-                .any(|entry| entry.text.contains("starting a new session"))
+                .all(|entry| entry.text != "Unknown command: /wat. Try /help.")
         );
 
         let _ = std::fs::remove_dir_all(root);
