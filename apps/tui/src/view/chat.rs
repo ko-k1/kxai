@@ -12,7 +12,9 @@ use std::hash::{Hash, Hasher};
 
 use crate::app::App;
 use crate::markdown;
-use crate::model::chat::{AgentType, ChatEntryKind, ChatModel, ChatNotification};
+use crate::model::chat::{
+    AgentType, ChatEntryKind, ChatModel, ChatNotification, PendingConfirmation,
+};
 use crate::session::{SessionInfo, SessionStore};
 use crate::view::theme::*;
 
@@ -954,13 +956,30 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         .min(area.height.saturating_sub(3) as usize)
         .max(3);
     let show_slash = chat.input.starts_with('/');
+    let confirmation_height = confirmation_pane_height(chat, area, input_height as u16);
 
+    let layout_constraints = if confirmation_height > 0 {
+        vec![
+            Constraint::Min(1),
+            Constraint::Length(confirmation_height),
+            Constraint::Length(input_height as u16),
+        ]
+    } else {
+        vec![Constraint::Min(1), Constraint::Length(input_height as u16)]
+    };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(input_height as u16)])
+        .constraints(layout_constraints)
         .split(area);
+    let chat_area = chunks[0];
+    let confirmation_area = if confirmation_height > 0 {
+        Some(chunks[1])
+    } else {
+        None
+    };
+    let input_area = chunks[chunks.len().saturating_sub(1)];
 
-    let avail = (chunks[0].width.saturating_sub(3) as usize).max(1);
+    let avail = (chat_area.width.saturating_sub(3) as usize).max(1);
     let mut lines: Vec<Line> = Vec::new();
 
     let agent_busy = chat.agent_busy;
@@ -978,9 +997,9 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         } else {
             markdown::MarkdownRenderMode::Final
         };
-        let render_key = render_cache_key(&entry.text, chunks[0].width, markdown_mode);
+        let render_key = render_cache_key(&entry.text, chat_area.width, markdown_mode);
 
-        if entry.render_key != Some(render_key) || entry.cached_width != chunks[0].width {
+        if entry.render_key != Some(render_key) || entry.cached_width != chat_area.width {
             let entry_lines = match entry.kind {
                 ChatEntryKind::UserMessage => render_user_message(&entry.text, avail),
                 ChatEntryKind::AssistantToken => {
@@ -1016,14 +1035,14 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             };
             entry.cached_lines = entry_lines;
             entry.render_key = Some(render_key);
-            entry.cached_width = chunks[0].width;
+            entry.cached_width = chat_area.width;
         }
 
         lines.extend(entry.cached_lines.iter().cloned());
     }
 
     let status_h: u16 = if chat.agent_busy { 1 } else { 0 };
-    let widget_lines = (chunks[0].height.saturating_sub(2).saturating_sub(status_h)) as usize;
+    let widget_lines = (chat_area.height.saturating_sub(2).saturating_sub(status_h)) as usize;
     let max_scroll = lines.len().saturating_sub(widget_lines);
     if chat.auto_scroll {
         chat.scroll = max_scroll;
@@ -1048,9 +1067,9 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
 
     chat.max_scroll = max_scroll;
-    f.render_widget(&msg_block, chunks[0]);
+    f.render_widget(&msg_block, chat_area);
 
-    let inner = msg_block.inner(chunks[0]);
+    let inner = msg_block.inner(chat_area);
     let has_scrollbar = max_scroll > 0;
     let inner_chunks = Layout::default()
         .direction(Direction::Horizontal)
@@ -1129,9 +1148,13 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
 
     render_notification_pane(f, &chat.notifications, content_area);
 
-    render_input(f, chat, app.thinking_wave_phase, chunks[1]);
+    if let Some(confirmation_area) = confirmation_area {
+        render_confirmation_pane(f, chat, confirmation_area);
+    }
+
+    render_input(f, chat, app.thinking_wave_phase, input_area);
     if show_slash {
-        render_slash_pane(f, chat, app.thinking_wave_phase, chunks[1]);
+        render_slash_pane(f, chat, app.thinking_wave_phase, input_area);
     }
 
     if chat.show_help {
@@ -1145,17 +1168,50 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     if chat.show_session_picker {
         render_session_picker(f, chat, &app.session_store, area);
     }
-
-    if chat.pending_confirmation.is_some() {
-        render_confirmation_dialog(f, chat, area);
-    }
 }
 
-fn render_confirmation_dialog(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
-    use ratatui::widgets::{Paragraph, Wrap};
+fn confirmation_pane_height(chat: &ChatModel, area: Rect, input_height: u16) -> u16 {
+    let Some(pc) = chat.pending_confirmation.as_ref() else {
+        return 0;
+    };
 
-    let pc = chat.pending_confirmation.as_ref().unwrap();
+    let available = area.height.saturating_sub(input_height).saturating_sub(1);
+    if available < 3 {
+        return 0;
+    }
 
+    let desired = (confirmation_lines(pc).len() as u16 + 2).max(3).min(9);
+    desired.min(available)
+}
+
+fn render_confirmation_pane(f: &mut Frame, chat: &ChatModel, area: Rect) {
+    use ratatui::widgets::Wrap;
+
+    let Some(pc) = chat.pending_confirmation.as_ref() else {
+        return;
+    };
+
+    let title = if pc.ask_mode {
+        " Ask agent "
+    } else {
+        " Destructive command required "
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(WARN))
+        .title(title)
+        .title_style(Style::default().fg(WARN).add_modifier(Modifier::BOLD));
+
+    f.render_widget(
+        Paragraph::new(Text::from(confirmation_lines(pc)))
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        area,
+    );
+}
+
+fn confirmation_lines(pc: &PendingConfirmation) -> Vec<Line<'static>> {
     let buttons = [
         " Allow once ",
         " Per-session ",
@@ -1164,18 +1220,21 @@ fn render_confirmation_dialog(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         " Deny ",
     ];
 
-    let detail_lines: Vec<Line> = if pc.ask_mode {
+    if pc.ask_mode {
         let text = if pc.ask_text.is_empty() {
-            "Message for agent:".to_string()
+            "Message agent:".to_string()
         } else {
             pc.ask_text.clone()
         };
-        vec![
-            Line::from(Span::styled(
-                format!("Tool: {}", pc.name),
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-            )),
-            Line::from(Span::styled(&pc.details, Style::default().fg(TEXT))),
+        return vec![
+            Line::from(vec![
+                Span::styled(
+                    format!("Tool: {}", pc.name),
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw("  "),
+                Span::styled(pc.details.clone(), Style::default().fg(TEXT)),
+            ]),
             Line::from(""),
             Line::from(Span::styled(
                 "Ask agent:",
@@ -1187,71 +1246,45 @@ fn render_confirmation_dialog(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
                 "Enter to send · Esc back",
                 Style::default().fg(MUTED),
             )),
-        ]
-    } else {
-        let mut lines = vec![
-            Line::from(Span::styled(
-                "Allow Destructive Tool?",
-                Style::default().fg(WARN).add_modifier(Modifier::BOLD),
-            )),
-            Line::from(""),
-            Line::from(Span::styled(
+        ];
+    }
+
+    let mut lines = vec![
+        Line::from(Span::styled(
+            "Allow destructive tool?",
+            Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(vec![
+            Span::styled(
                 format!("Tool: {}", pc.name),
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-            )),
-            Line::from(Span::styled(&pc.details, Style::default().fg(TEXT))),
-            Line::from(""),
-        ];
+            ),
+            Span::raw("  "),
+            Span::styled(pc.details.clone(), Style::default().fg(TEXT)),
+        ]),
+        Line::from(""),
+    ];
 
-        let mut button_line = Vec::new();
-        for (i, label) in buttons.iter().enumerate() {
-            let is_sel = i == pc.selection;
-            let style = if is_sel {
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(ACCENT)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(ACCENT).bg(Color::Reset)
-            };
-            button_line.push(Span::styled(label.to_string(), style));
-            button_line.push(Span::raw(" "));
-        }
-        lines.push(Line::from(button_line));
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            "↑↓/Tab select · Enter confirm · Esc deny",
-            Style::default().fg(MUTED),
-        )));
-        lines
-    };
-
-    let max_w = detail_lines.iter().map(|l| l.width()).max().unwrap_or(40);
-    let popup_w = ((max_w + 4) as u16).min(area.width.saturating_sub(4));
-    let content_h = detail_lines.len() as u16 + 2;
-    let popup_h = content_h.min(area.height.saturating_sub(2));
-
-    let popup_area = Rect {
-        x: area.x + (area.width.saturating_sub(popup_w)) / 2,
-        y: area.y + (area.height.saturating_sub(popup_h)) / 2,
-        width: popup_w,
-        height: popup_h,
-    };
-
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(WARN))
-        .title(" Confirmation ")
-        .title_style(Style::default().fg(WARN).add_modifier(Modifier::BOLD));
-
-    f.render_widget(Clear, popup_area);
-    f.render_widget(
-        Paragraph::new(Text::from(detail_lines))
-            .block(block)
-            .wrap(Wrap { trim: false }),
-        popup_area,
-    );
+    let mut button_line = Vec::new();
+    for (i, label) in buttons.iter().enumerate() {
+        let is_sel = i == pc.selection;
+        let style = if is_sel {
+            Style::default()
+                .fg(Color::Black)
+                .bg(ACCENT)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(ACCENT).bg(Color::Reset)
+        };
+        button_line.push(Span::styled(label.to_string(), style));
+        button_line.push(Span::raw(" "));
+    }
+    lines.push(Line::from(button_line));
+    lines.push(Line::from(Span::styled(
+        "↑↓/Tab select · Enter confirm · Esc deny",
+        Style::default().fg(MUTED),
+    )));
+    lines
 }
 
 fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
