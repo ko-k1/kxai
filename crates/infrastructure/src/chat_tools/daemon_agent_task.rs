@@ -164,10 +164,8 @@ impl Tool for DaemonRunAgentTask {
                     Event::AgentNodeThinking { .. } => {
                         stats.step_count += 1;
                     }
-                    Event::AgentNodeToolCall { tool, .. } => {
-                        if !stats.tool_calls.contains(tool) {
-                            stats.tool_calls.push(tool.clone());
-                        }
+                    Event::AgentNodeToolCall { tool, .. } if !stats.tool_calls.contains(tool) => {
+                        stats.tool_calls.push(tool.clone());
                     }
                     Event::AgentNodeOutput { summary, .. } => {
                         stats.final_output = Some(summary.clone());

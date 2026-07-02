@@ -155,24 +155,31 @@ fn render_user_message(text: &str, avail: usize) -> Vec<Line<'static>> {
         lines.push(Line::from(Span::styled(" ".repeat(avail), pane_style)).style(pane_style));
     }
 
-    lines.extend(
-        wrap_line_raw(
-            &Line::from(Span::styled(text.to_string(), content_style)),
-            content_width,
-        )
-        .into_iter()
-        .map(|line| {
-            let mut spans = Vec::new();
-            if horizontal_padding > 0 {
-                spans.push(Span::styled(" ".repeat(horizontal_padding), pane_style));
-            }
-            spans.push(Span::styled(USER_PREFIX, prefix_style));
-            spans.extend(line.spans);
-            let mut line = Line::from(spans).style(pane_style);
-            pad_line_to_width(&mut line, avail, pane_style);
-            line
-        }),
-    );
+    for typed_line in text.split('\n') {
+        lines.extend(
+            wrap_line_raw(
+                &Line::from(Span::styled(typed_line.to_string(), content_style)),
+                content_width,
+            )
+            .into_iter()
+            .enumerate()
+            .map(|(idx, line)| {
+                let mut spans = Vec::new();
+                if horizontal_padding > 0 {
+                    spans.push(Span::styled(" ".repeat(horizontal_padding), pane_style));
+                }
+                if idx == 0 {
+                    spans.push(Span::styled(USER_PREFIX, prefix_style));
+                } else {
+                    spans.push(Span::styled(" ".repeat(prefix_width), pane_style));
+                }
+                spans.extend(line.spans);
+                let mut line = Line::from(spans).style(pane_style);
+                pad_line_to_width(&mut line, avail, pane_style);
+                line
+            }),
+        );
+    }
 
     for _ in 0..USER_VERTICAL_PADDING {
         lines.push(Line::from(Span::styled(" ".repeat(avail), pane_style)).style(pane_style));
@@ -1735,8 +1742,18 @@ mod tests {
         for line in text_lines {
             let text = line_text(line);
             assert!(text.starts_with(' '));
-            assert!(text.trim_start().starts_with(USER_PREFIX));
         }
+        assert!(
+            line_text(&text_lines[0])
+                .trim_start()
+                .starts_with(USER_PREFIX)
+        );
+        assert!(
+            text_lines
+                .iter()
+                .skip(1)
+                .any(|line| !line_text(line).trim_start().starts_with(USER_PREFIX))
+        );
 
         let marker_span = text_lines[0]
             .spans
@@ -1746,6 +1763,35 @@ mod tests {
         let marker_style = marker_span.style;
         assert_eq!(marker_style.fg, Some(ACCENT));
         assert!(marker_style.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn user_message_marks_typed_lines_but_not_soft_wraps() {
+        let lines = render_user_message("alpha beta gamma\nsecond typed line", 14);
+        let text_lines = &lines[USER_VERTICAL_PADDING..lines.len() - USER_VERTICAL_PADDING];
+        let text = lines_text(text_lines);
+
+        assert!(text.len() >= 4);
+        assert!(text.iter().all(|line| !line.contains("[You]")));
+        assert!(text_lines.iter().all(|line| line.width() == 14));
+        assert!(text_lines.iter().all(|line| line.style.bg == Some(USER_BG)));
+        assert!(
+            text_lines
+                .iter()
+                .all(|line| line.spans.iter().all(|span| span.style.bg == Some(USER_BG)))
+        );
+
+        let marked_rows: Vec<usize> = text
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, line)| line.trim_start().starts_with(USER_PREFIX).then_some(idx))
+            .collect();
+        assert_eq!(marked_rows, vec![0, 2]);
+
+        for idx in [1usize, 3] {
+            assert!(text[idx].starts_with("   "));
+            assert!(!text[idx].trim_start().starts_with(USER_PREFIX));
+        }
     }
 
     #[test]
