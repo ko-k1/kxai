@@ -164,10 +164,10 @@ pub fn resolve_api_key(provider: &str, cli_key: Option<String>) -> Option<String
         .or_else(|| {
             let var_names = provider_env_var_names(provider);
             for name in &var_names {
-                if let Ok(val) = std::env::var(name) {
-                    if !val.is_empty() {
-                        return Some(val);
-                    }
+                if let Ok(val) = std::env::var(name)
+                    && !val.is_empty()
+                {
+                    return Some(val);
                 }
             }
             None

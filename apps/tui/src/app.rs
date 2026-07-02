@@ -361,8 +361,7 @@ impl App {
             chat.mark_session_messages_synced();
             chat.mark_session_token_synced();
         }
-        self.status_message =
-            "Started new session.".into();
+        self.status_message = "Started new session.".into();
         self.mode = Mode::Chat;
     }
 
@@ -491,7 +490,7 @@ fn agent_type_from_name(name: &str) -> Option<AgentType> {
         .iter()
         .copied()
         .find(|agent| agent.name().eq_ignore_ascii_case(&normalized))
-        .or_else(|| match normalized.as_str() {
+        .or(match normalized.as_str() {
             "builder" | "build" => Some(AgentType::Build),
             "planner" | "plan" => Some(AgentType::Plan),
             "architect" | "ask" => Some(AgentType::Ask),
@@ -608,57 +607,56 @@ fn load_agent_backend(
     } else {
         HashMap::new()
     };
-    if let Some(profile) = profiles.get(profile_name) {
-        if let Some(result) = try_backend(
+    if let Some(profile) = profiles.get(profile_name)
+        && let Some(result) = try_backend(
             &profile.provider,
             Some(&profile.api_key),
             Some(&profile.model),
             profile.base_url.as_deref(),
             profile.temperature,
-        ) {
-            return Some(result);
-        }
+        )
+    {
+        return Some(result);
     }
 
     // 2. Try daemon cached profiles (loaded from daemon's project_root agents.toml)
-    if let Some(profile) = daemon_profiles.get(profile_name) {
-        if let Some(result) = try_backend(
+    if let Some(profile) = daemon_profiles.get(profile_name)
+        && let Some(result) = try_backend(
             &profile.provider,
             Some(&profile.api_key),
             Some(&profile.model),
             profile.base_url.as_deref(),
             profile.temperature,
-        ) {
-            return Some(result);
-        }
+        )
+    {
+        return Some(result);
     }
 
     // 3. Fall back to kxai.toml config
-    if let Some(cfg) = load_chat_config(project_root) {
-        if let Some(provider) = cfg.llm_provider.as_deref() {
-            if let Some(result) = try_backend(
-                provider,
-                cfg.llm_api_key.as_deref(),
-                cfg.llm_model.as_deref(),
-                cfg.llm_base_url.as_deref(),
-                cfg.llm_temperature.unwrap_or(0.7),
-            ) {
-                return Some(result);
-            }
-        }
+    if let Some(cfg) = load_chat_config(project_root)
+        && let Some(provider) = cfg.llm_provider.as_deref()
+        && let Some(result) = try_backend(
+            provider,
+            cfg.llm_api_key.as_deref(),
+            cfg.llm_model.as_deref(),
+            cfg.llm_base_url.as_deref(),
+            cfg.llm_temperature.unwrap_or(0.7),
+        )
+    {
+        return Some(result);
     }
 
     // 4. Fall back to daemon's own provider config (CLI arg or file_config)
-    if let Some(provider) = daemon.get_llm_provider() {
-        if let Some(result) = try_backend(
+    if let Some(provider) = daemon.get_llm_provider()
+        && let Some(result) = try_backend(
             provider,
             daemon.get_llm_api_key(),
             daemon.get_llm_model(),
             daemon.get_llm_base_url(),
             daemon.get_llm_temperature().unwrap_or(0.7),
-        ) {
-            return Some(result);
-        }
+        )
+    {
+        return Some(result);
     }
 
     tracing::info!(

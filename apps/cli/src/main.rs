@@ -4,7 +4,11 @@ mod commands;
 mod output;
 
 #[derive(Parser)]
-#[command(name = "kxai", version, about = "Kxai AI orchestration CLI — chat is the default")]
+#[command(
+    name = "kxai",
+    version,
+    about = "Kxai AI orchestration CLI — chat is the default"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Command>,
@@ -69,7 +73,7 @@ async fn main() -> anyhow::Result<()> {
         Some(Command::Config(cmd)) => commands::config::handle_config(cmd).await,
         // Default: open chat
         None => {
-            let cmd = commands::chat::ChatCommand::parse_from(&["kxai", "--provider", "mock"]);
+            let cmd = commands::chat::ChatCommand::parse_from(["kxai", "--provider", "mock"]);
             commands::chat::handle_chat(cmd).await
         }
     }

@@ -212,7 +212,11 @@ fn event_color(event: &str) -> gpui::Rgba {
         theme::ACCENT_RED
     } else if event.starts_with('🧠') {
         theme::ACCENT_ORANGE
-    } else if event.starts_with('▶') || event.starts_with('📋') || event.starts_with('🤖') || event.starts_with('🔨') {
+    } else if event.starts_with('▶')
+        || event.starts_with('📋')
+        || event.starts_with('🤖')
+        || event.starts_with('🔨')
+    {
         theme::ACCENT_BLUE
     } else if event.starts_with('⚠') || event.starts_with('📝') || event.starts_with('⏳') {
         theme::ACCENT_ORANGE
@@ -891,9 +895,7 @@ pub fn render_disconnected(app_view: &WeakEntity<App>) -> impl IntoElement {
                         )
                         .id("manual-btn")
                         .on_click(
-                            move |_event: &ClickEvent,
-                                  _window: &mut Window,
-                                  cx: &mut gpui::App| {
+                            move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
                                 app_manual
                                     .update(cx, |app, cx| {
                                         app.showing_manual_dialog = true;
@@ -1033,11 +1035,11 @@ pub fn render_manual_dialog(app_view: &WeakEntity<App>) -> impl IntoElement {
                                             .update(cx, |app, cx| {
                                                 let port_str = app.manual_port.trim().to_string();
                                                 let path_str = app.manual_path.trim().to_string();
-                                                if !port_str.is_empty() {
-                                                    if let Ok(port) = port_str.parse::<u16>() {
-                                                        app.connect_with_port(port, cx);
-                                                        return;
-                                                    }
+                                                if !port_str.is_empty()
+                                                    && let Ok(port) = port_str.parse::<u16>()
+                                                {
+                                                    app.connect_with_port(port, cx);
+                                                    return;
                                                 }
                                                 if !path_str.is_empty() {
                                                     app.connect_with_path(&path_str, cx);
@@ -1052,71 +1054,67 @@ pub fn render_manual_dialog(app_view: &WeakEntity<App>) -> impl IntoElement {
                 .capture_key_down(
                     move |event: &KeyDownEvent, _window: &mut Window, cx: &mut gpui::App| {
                         app_key
-                            .update(cx, |app, cx| {
-                                match event.keystroke.key.as_str() {
-                                    "escape" => {
-                                        app.showing_manual_dialog = false;
-                                        cx.notify();
+                            .update(cx, |app, cx| match event.keystroke.key.as_str() {
+                                "escape" => {
+                                    app.showing_manual_dialog = false;
+                                    cx.notify();
+                                }
+                                "tab" => {
+                                    app.manual_focus = match app.manual_focus {
+                                        ManualField::Port => ManualField::FilePath,
+                                        ManualField::FilePath => ManualField::Port,
+                                    };
+                                    cx.notify();
+                                }
+                                "backspace" => {
+                                    match app.manual_focus {
+                                        ManualField::Port => {
+                                            let mut s = app.manual_port.to_string();
+                                            s.pop();
+                                            app.manual_port = s.into();
+                                        }
+                                        ManualField::FilePath => {
+                                            let mut s = app.manual_path.to_string();
+                                            s.pop();
+                                            app.manual_path = s.into();
+                                        }
                                     }
-                                    "tab" => {
-                                        app.manual_focus = match app.manual_focus {
-                                            ManualField::Port => ManualField::FilePath,
-                                            ManualField::FilePath => ManualField::Port,
-                                        };
-                                        cx.notify();
+                                    cx.notify();
+                                }
+                                "enter" => {
+                                    let port_str = app.manual_port.trim().to_string();
+                                    let path_str = app.manual_path.trim().to_string();
+                                    if !port_str.is_empty()
+                                        && let Ok(port) = port_str.parse::<u16>()
+                                    {
+                                        app.connect_with_port(port, cx);
+                                        return;
                                     }
-                                    "backspace" => {
+                                    if !path_str.is_empty() {
+                                        app.connect_with_path(&path_str, cx);
+                                    }
+                                }
+                                _other => {
+                                    if !event.keystroke.modifiers.control
+                                        && !event.keystroke.modifiers.platform
+                                        && !event.keystroke.modifiers.alt
+                                        && let Some(kc) = &event.keystroke.key_char
+                                        && kc.len() == 1
+                                    {
+                                        let c = kc.chars().next().unwrap();
                                         match app.manual_focus {
                                             ManualField::Port => {
                                                 let mut s = app.manual_port.to_string();
-                                                s.pop();
+                                                s.push(c);
                                                 app.manual_port = s.into();
                                             }
                                             ManualField::FilePath => {
                                                 let mut s = app.manual_path.to_string();
-                                                s.pop();
+                                                s.push(c);
                                                 app.manual_path = s.into();
                                             }
                                         }
                                         cx.notify();
-                                    }
-                                    "enter" => {
-                                        let port_str = app.manual_port.trim().to_string();
-                                        let path_str = app.manual_path.trim().to_string();
-                                        if !port_str.is_empty() {
-                                            if let Ok(port) = port_str.parse::<u16>() {
-                                                app.connect_with_port(port, cx);
-                                                return;
-                                            }
-                                        }
-                                        if !path_str.is_empty() {
-                                            app.connect_with_path(&path_str, cx);
-                                        }
-                                    }
-                                    _other => {
-                                        if !event.keystroke.modifiers.control
-                                            && !event.keystroke.modifiers.platform
-                                            && !event.keystroke.modifiers.alt
-                                        {
-                                            if let Some(kc) = &event.keystroke.key_char {
-                                                if kc.len() == 1 {
-                                                    let c = kc.chars().next().unwrap();
-                                                    match app.manual_focus {
-                                                        ManualField::Port => {
-                                                            let mut s = app.manual_port.to_string();
-                                                            s.push(c);
-                                                            app.manual_port = s.into();
-                                                        }
-                                                        ManualField::FilePath => {
-                                                            let mut s = app.manual_path.to_string();
-                                                            s.push(c);
-                                                            app.manual_path = s.into();
-                                                        }
-                                                    }
-                                                    cx.notify();
-                                                }
-                                            }
-                                        }
                                     }
                                 }
                             })

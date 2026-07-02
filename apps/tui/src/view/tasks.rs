@@ -486,23 +486,23 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
 
     // Help bar
     let mut help = String::from("↑↓ select  ⏎ expand/collapse  Esc back");
-    if let Some(selected) = graph.selected_node() {
-        if graph.is_expanded(&selected.id) {
-            let tc_count = selected.tool_calls.len();
-            let ts_count = selected.thinking_steps.len();
-            let mut detail = format!("Selected: {} ({}", selected.label, selected.id);
-            if ts_count > 0 {
-                detail.push_str(&format!(", {} thinking steps", ts_count));
-            }
-            if tc_count > 0 {
-                detail.push_str(&format!(", {} tool calls", tc_count));
-            }
-            if let Some(ref out) = selected.output {
-                detail.push_str(&format!(", output: {} chars", out.len()));
-            }
-            detail.push(')');
-            help = detail;
+    if let Some(selected) = graph.selected_node()
+        && graph.is_expanded(&selected.id)
+    {
+        let tc_count = selected.tool_calls.len();
+        let ts_count = selected.thinking_steps.len();
+        let mut detail = format!("Selected: {} ({}", selected.label, selected.id);
+        if ts_count > 0 {
+            detail.push_str(&format!(", {} thinking steps", ts_count));
         }
+        if tc_count > 0 {
+            detail.push_str(&format!(", {} tool calls", tc_count));
+        }
+        if let Some(ref out) = selected.output {
+            detail.push_str(&format!(", output: {} chars", out.len()));
+        }
+        detail.push(')');
+        help = detail;
     }
     f.render_widget(
         Paragraph::new(Line::from(Span::styled(help, Style::default().fg(MUTED)))),

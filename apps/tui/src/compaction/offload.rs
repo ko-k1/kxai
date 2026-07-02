@@ -328,10 +328,11 @@ fn filter_docker(content: &str) -> String {
 
     let mut result = String::new();
     for line in &lines {
-        if line.contains("Successfully") || line.contains("error") || line.contains("Error") {
-            result.push_str(line);
-            result.push('\n');
-        } else if !line.contains(" ---> ") && !line.contains("Step ") && !line.trim().is_empty() {
+        if line.contains("Successfully")
+            || line.contains("error")
+            || line.contains("Error")
+            || (!line.contains(" ---> ") && !line.contains("Step ") && !line.trim().is_empty())
+        {
             result.push_str(line);
             result.push('\n');
         }
@@ -363,10 +364,7 @@ fn filter_pip(content: &str) -> String {
             if line.contains("Collecting") || line.contains("Downloading") {
                 continue;
             }
-            if line.contains("error") || line.contains("warning") || line.contains("Successfully") {
-                result.push_str(line);
-                result.push('\n');
-            } else if !line.trim().is_empty() {
+            if !line.trim().is_empty() {
                 result.push_str(line);
                 result.push('\n');
             }
@@ -606,15 +604,9 @@ pub fn diff_fold(content: &str) -> String {
             || line.starts_with("--- ")
             || line.starts_with("+++ ")
             || line.starts_with("index ")
+            || line.starts_with('+')
+            || line.starts_with('-')
         {
-            if in_context && context_count > 3 {
-                result.push_str(&format!("... {context_count} context lines omitted\n"));
-            }
-            in_context = false;
-            context_count = 0;
-            result.push_str(line);
-            result.push('\n');
-        } else if line.starts_with('+') || line.starts_with('-') {
             if in_context && context_count > 3 {
                 result.push_str(&format!("... {context_count} context lines omitted\n"));
             }
@@ -695,7 +687,7 @@ pub fn fold_repeated_lines(content: &str) -> String {
                 result.push('\n');
             }
         }
-        i += count as usize;
+        i += count;
     }
     result
 }

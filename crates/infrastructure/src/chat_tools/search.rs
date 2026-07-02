@@ -69,7 +69,14 @@ impl Tool for SearchFiles {
         let root = Path::new(&self.root_dir);
         let mut results = Vec::new();
 
-        match walk_dir(root, root, &globset, max_results, &mut results, &self.ignore_set) {
+        match walk_dir(
+            root,
+            root,
+            &globset,
+            max_results,
+            &mut results,
+            &self.ignore_set,
+        ) {
             Ok(_) => {
                 if results.is_empty() {
                     ToolResult::Text("No matching files found.".into())

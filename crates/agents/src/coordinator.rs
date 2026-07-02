@@ -47,11 +47,7 @@ impl CoordinatorAgent {
             let is_writable = self.task.writable_paths().iter().any(|p| p == path);
             let sub_task = Task {
                 id: TaskId::new(),
-                description: format!(
-                    "{} — {}",
-                    self.task.description,
-                    path.display()
-                ),
+                description: format!("{} — {}", self.task.description, path.display()),
                 kind: self.task.kind.clone(),
                 state: kxai_shared::task::TaskState::Pending,
                 priority: self.task.priority,
@@ -60,7 +56,11 @@ impl CoordinatorAgent {
                 context_refs: vec![ContextRef {
                     kind: ContextKind::File,
                     id: path.to_string_lossy().to_string(),
-                    scope: if is_writable { Scope::ReadWrite } else { Scope::ReadOnly },
+                    scope: if is_writable {
+                        Scope::ReadWrite
+                    } else {
+                        Scope::ReadOnly
+                    },
                 }],
                 budget: self.task.budget.clone(),
                 created_at: self.task.created_at,
@@ -110,11 +110,9 @@ impl AgentBehavior for CoordinatorAgent {
                 "coordinator submitting sub-task"
             );
             self.cmd_tx
-                .send(RuntimeCommand::SubmitTask(sub_task.clone()))
+                .send(RuntimeCommand::SubmitTask(Box::new(sub_task.clone())))
                 .await
-                .map_err(|e| {
-                    AgentError::SpawnFailed(format!("failed to submit sub-task: {e}"))
-                })?;
+                .map_err(|e| AgentError::SpawnFailed(format!("failed to submit sub-task: {e}")))?;
         }
 
         // Wait for all sub-tasks to complete

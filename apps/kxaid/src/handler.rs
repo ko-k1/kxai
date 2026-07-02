@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -151,7 +151,10 @@ async fn handle_submit_task(
     let task_id = task.id;
     info!("daemon submitting task: {task_id}");
 
-    if let Err(e) = cmd_tx.send(RuntimeCommand::SubmitTask(task)).await {
+    if let Err(e) = cmd_tx
+        .send(RuntimeCommand::SubmitTask(Box::new(task)))
+        .await
+    {
         return ResponseEnvelope::err(req.id, format!("failed to submit task: {e}"));
     }
 
@@ -277,7 +280,10 @@ async fn handle_retry_task(
 
     info!("daemon retrying task {task_id} as new task {new_id}");
 
-    if let Err(e) = cmd_tx.send(RuntimeCommand::SubmitTask(new_task)).await {
+    if let Err(e) = cmd_tx
+        .send(RuntimeCommand::SubmitTask(Box::new(new_task)))
+        .await
+    {
         return ResponseEnvelope::err(req.id, format!("failed to retry: {e}"));
     }
 
@@ -395,10 +401,7 @@ async fn handle_unsubscribe(
     ResponseEnvelope::ok(req.id, serde_json::json!({ "unsubscribed": sub_id }))
 }
 
-async fn handle_get_agent_profiles(
-    req: &RequestEnvelope,
-    project_root: &PathBuf,
-) -> ResponseEnvelope {
+async fn handle_get_agent_profiles(req: &RequestEnvelope, project_root: &Path) -> ResponseEnvelope {
     let profiles = load_agent_profiles(project_root);
     let entries: std::collections::HashMap<String, AgentProfileEntry> = profiles
         .into_iter()

@@ -16,7 +16,7 @@ use crate::task::TaskStateMachine;
 use crate::workflow::{WorkflowDriver, WorkflowResult};
 
 pub enum RuntimeCommand {
-    SubmitTask(Task),
+    SubmitTask(Box<Task>),
     CancelTask(TaskId),
     Shutdown,
 }
@@ -117,7 +117,7 @@ impl Runtime {
                 cmd = self.cmd_rx.recv() => {
                     match cmd {
                         Some(RuntimeCommand::SubmitTask(task)) => {
-                            self.handle_submit_task(task).await;
+                            self.handle_submit_task(*task).await;
                         }
                         Some(RuntimeCommand::CancelTask(task_id)) => {
                             info!("cancelling task: {}", task_id);
@@ -279,13 +279,15 @@ impl Runtime {
                         // Store validation errors in retry_feedback so the
                         // original task description remains immutable.
                         if let Some(task) = tasks.get_mut(&task_id) {
-                            if let SystemError::Task(TaskError::ValidationFailed { reasons, .. }) = &err {
-                                if !reasons.is_empty() {
-                                    task.retry_feedback.push(format!(
-                                        "Your previous attempt failed validation:\n- {}\nFix the code and try again.",
-                                        reasons.join("\n- ")
-                                    ));
-                                }
+                            if let SystemError::Task(TaskError::ValidationFailed {
+                                reasons, ..
+                            }) = &err
+                                && !reasons.is_empty()
+                            {
+                                task.retry_feedback.push(format!(
+                                    "Your previous attempt failed validation:\n- {}\nFix the code and try again.",
+                                    reasons.join("\n- ")
+                                ));
                             }
                             if let Err(e) = TaskStateMachine::transition(task, TaskState::Retry) {
                                 error!("failed to transition task {} to Retry: {}", task_id, e);

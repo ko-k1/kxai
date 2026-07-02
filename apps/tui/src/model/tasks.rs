@@ -58,7 +58,7 @@ impl TaskListModel {
     pub fn advance_thinking(&mut self) {
         if let Some(ref mut anim) = self.thinking_animation {
             self.think_tick += 1;
-            let spinner = anim.next();
+            let spinner = anim.advance();
             let text = self
                 .thinking_display
                 .as_deref()
@@ -77,7 +77,7 @@ impl TaskListModel {
         self.thinking_animation = Some(ThinkingAnimation::new(ThinkingPattern::Spinner));
         self.thinking_display = Some("Agent thinking...".into());
         self.think_tick = 0;
-        let spinner = self.thinking_animation.as_mut().unwrap().next();
+        let spinner = self.thinking_animation.as_mut().unwrap().advance();
         let display = format!("{spinner} Agent thinking...");
         self.events.push(display);
         self.think_event_index = Some(self.events.len() - 1);

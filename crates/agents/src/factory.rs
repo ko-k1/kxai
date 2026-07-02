@@ -14,6 +14,9 @@ use kxai_shared::id::AgentId;
 use kxai_shared::task::{ContextKind, Scope, Task};
 use tokio::sync::Mutex as AsyncMutex;
 
+type CachedBackend = (Arc<dyn SamplingBackend>, String);
+type BackendCache = HashMap<String, CachedBackend>;
+
 pub struct AppBehaviorFactory {
     default_backend: Arc<dyn SamplingBackend>,
     default_model: String,
@@ -21,7 +24,7 @@ pub struct AppBehaviorFactory {
     default_api_key: Option<String>,
     repo: Arc<dyn Repository>,
     profiles: HashMap<String, AgentProfile>,
-    backend_cache: AsyncMutex<HashMap<String, (Arc<dyn SamplingBackend>, String)>>,
+    backend_cache: AsyncMutex<BackendCache>,
     cmd_tx: Mutex<Option<tokio::sync::mpsc::Sender<RuntimeCommand>>>,
     event_bus: Mutex<Option<Arc<EventBus>>>,
 }
@@ -122,11 +125,11 @@ impl AppBehaviorFactory {
                 kxai_infrastructure::llm::provider::provider_env_var_names(&profile.provider);
             let mut key = None;
             for name in &var_names {
-                if let Ok(val) = std::env::var(name) {
-                    if !val.is_empty() {
-                        key = Some(val);
-                        break;
-                    }
+                if let Ok(val) = std::env::var(name)
+                    && !val.is_empty()
+                {
+                    key = Some(val);
+                    break;
                 }
             }
             key.or_else(|| {
@@ -237,9 +240,7 @@ impl BehaviorFactory for AppBehaviorFactory {
             });
         }
 
-        let agent_repo: Arc<dyn Repository> = if capabilities.is_empty() && !tool_perms.read {
-            self.repo.clone()
-        } else if capabilities.is_empty() {
+        let agent_repo: Arc<dyn Repository> = if capabilities.is_empty() {
             self.repo.clone()
         } else {
             Arc::new(CapabilityEnforcer::new(

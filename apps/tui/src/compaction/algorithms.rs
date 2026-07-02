@@ -45,17 +45,17 @@ pub fn compress_ltsc(input: &str) -> LtscResult {
             }
             if pos.len() >= 2 {
                 let key_bytes = slice.to_vec();
-                if let Ok(s) = String::from_utf8(key_bytes) {
-                    if s.trim().len() >= min_len {
-                        dictionary.push((s, pos.len() as u32));
-                    }
+                if let Ok(s) = String::from_utf8(key_bytes)
+                    && s.trim().len() >= min_len
+                {
+                    dictionary.push((s, pos.len() as u32));
                 }
             }
         }
     }
 
     // Sort by frequency (descending) and take top entries
-    dictionary.sort_by(|a, b| b.1.cmp(&a.1));
+    dictionary.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     dictionary.truncate(max_entries);
 
     if dictionary.is_empty() {
@@ -106,21 +106,21 @@ pub fn compress_ltsc(input: &str) -> LtscResult {
 pub fn decompress_ltsc(compressed: &str) -> String {
     let mut result = compressed.to_string();
     // Extract dictionary
-    if let Some(start) = compressed.find("<!--LTSC:") {
-        if let Some(end) = compressed[start..].find("-->") {
-            let dict_str = &compressed[start + 9..start + end];
-            let mut entries: Vec<(String, String)> = Vec::new();
-            for part in dict_str.split(',') {
-                if let Some(eq) = part.find('=') {
-                    let token = part[..eq].to_string();
-                    entries.push((token, String::new()));
-                }
+    if let Some(start) = compressed.find("<!--LTSC:")
+        && let Some(end) = compressed[start..].find("-->")
+    {
+        let dict_str = &compressed[start + 9..start + end];
+        let mut entries: Vec<(String, String)> = Vec::new();
+        for part in dict_str.split(',') {
+            if let Some(eq) = part.find('=') {
+                let token = part[..eq].to_string();
+                entries.push((token, String::new()));
             }
-            // Remove marker
-            result = compressed[..start].to_string() + &compressed[start + end + 3..];
-            // Note: decompression requires knowing original patterns, not lengths.
-            // This is a best-effort decompression.
         }
+        // Remove marker
+        result = compressed[..start].to_string() + &compressed[start + end + 3..];
+        // Note: decompression requires knowing original patterns, not lengths.
+        // This is a best-effort decompression.
     }
     result
 }
@@ -195,7 +195,7 @@ pub fn compress_lzw(input: &str) -> LzwResult {
 
     let mut entries: Vec<(String, u32)> =
         freq.into_iter().filter(|(_, count)| *count >= 2).collect();
-    entries.sort_by(|a, b| b.1.cmp(&a.1));
+    entries.sort_by_key(|entry| std::cmp::Reverse(entry.1));
     entries.truncate(max_entries);
 
     if entries.is_empty() {

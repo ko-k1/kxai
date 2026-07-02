@@ -67,8 +67,8 @@ fn wrap_line_skip(
         let end = if raw_end - start <= max_width {
             // Check for \n before raw_end
             let mut found = None;
-            for i in start..raw_end {
-                if chars[i].0 == '\n' {
+            for (i, (ch, _)) in chars.iter().enumerate().take(raw_end).skip(start) {
+                if *ch == '\n' {
                     found = Some(i);
                     break;
                 }
@@ -806,7 +806,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
 
     let status_h: u16 = if chat.agent_busy { 1 } else { 0 };
     let widget_lines = (chunks[0].height.saturating_sub(2).saturating_sub(status_h)) as usize;
-    let max_scroll = lines.len().saturating_sub(widget_lines).max(0);
+    let max_scroll = lines.len().saturating_sub(widget_lines);
     if chat.auto_scroll {
         chat.scroll = max_scroll;
     } else {
@@ -1060,7 +1060,7 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         k("Esc", "Close help / Back to task list"),
         k("Enter", "Send message or command"),
         k("Shift+Enter", "New line"),
-        k("Tab", "Complete / command"),
+        k("Tab", "Rotate agent (slash: complete command)"),
         k("↑ / ↓", "Navigate history / command list"),
         k("PgUp / PgDn", "Scroll chat"),
         Line::from(""),

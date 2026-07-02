@@ -180,6 +180,19 @@ fn session_picker_ids(app: &App) -> Vec<Uuid> {
     sessions.into_iter().map(|info| info.id).collect()
 }
 
+fn normal_chat_tab_agent(chat: &crate::model::chat::ChatModel) -> Option<AgentType> {
+    if chat.input.starts_with('/')
+        || chat.agent_busy
+        || chat.show_help
+        || chat.show_agent_picker
+        || chat.show_session_picker
+    {
+        return None;
+    }
+
+    Some(chat.current_agent.next_in_rotation())
+}
+
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::KeyCode;
 
@@ -456,6 +469,12 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             }
             false
         }
+        KeyCode::Tab => {
+            if let Some(next_agent) = normal_chat_tab_agent(chat) {
+                app.switch_active_agent(next_agent);
+            }
+            false
+        }
         KeyCode::Char(c) => {
             chat.insert_at_cursor(c);
             if is_slash {
@@ -554,7 +573,7 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         Some(c) => c,
         None => return,
     };
-    let pos = ratatui::layout::Position::new(ev.column.into(), ev.row.into());
+    let pos = ratatui::layout::Position::new(ev.column, ev.row);
     if matches!(ev.kind, MouseEventKind::Down(_)) && chat.show_help && chat.help_area.contains(pos)
     {
         chat.show_help = false;
@@ -642,6 +661,62 @@ mod tests {
         app.chat_model = Some(chat);
         app.mode = Mode::Chat;
         app
+    }
+
+    #[test]
+    fn normal_chat_tab_agent_rotates_only_in_normal_chat_state() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+        chat.current_agent = AgentType::Ask;
+        chat.input = "draft".into();
+        chat.cursor = chat.input.len();
+
+        assert_eq!(normal_chat_tab_agent(&chat), Some(AgentType::Refactor));
+
+        chat.input = "/ag".into();
+        assert_eq!(normal_chat_tab_agent(&chat), None);
+        chat.input.clear();
+
+        chat.show_help = true;
+        assert_eq!(normal_chat_tab_agent(&chat), None);
+        chat.show_help = false;
+
+        chat.show_agent_picker = true;
+        assert_eq!(normal_chat_tab_agent(&chat), None);
+        chat.show_agent_picker = false;
+
+        chat.show_session_picker = true;
+        assert_eq!(normal_chat_tab_agent(&chat), None);
+        chat.show_session_picker = false;
+
+        chat.agent_busy = true;
+        assert_eq!(normal_chat_tab_agent(&chat), None);
+    }
+
+    #[test]
+    fn tab_completes_slash_command_without_rotating_agent() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("slash-tab");
+        let mut app = test_app(&root);
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.current_agent = AgentType::Ask;
+            chat.input = "/ag".into();
+            chat.cursor = chat.input.len();
+        }
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)
+        ));
+
+        let chat = app.chat_model.as_ref().unwrap();
+        assert_eq!(chat.input, "/agent");
+        assert_eq!(chat.cursor, "/agent".len());
+        assert_eq!(chat.current_agent, AgentType::Ask);
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

@@ -158,6 +158,29 @@ pub struct SubmitTaskParams {
     pub retry_limit: Option<u8>,
 }
 
+impl SubmitTaskParams {
+    pub fn new<D, T, K, I>(description: D, targets: I, kind: K) -> Self
+    where
+        D: Into<String>,
+        T: Into<String>,
+        K: Into<String>,
+        I: IntoIterator<Item = T>,
+    {
+        Self {
+            description: description.into(),
+            targets: targets.into_iter().map(Into::into).collect(),
+            kind: kind.into(),
+            llm_provider: None,
+            llm_model: None,
+            llm_base_url: None,
+            llm_temperature: None,
+            repo_path: None,
+            workers: None,
+            retry_limit: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TaskCreatedResult {
     pub task_id: String,

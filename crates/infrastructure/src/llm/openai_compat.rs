@@ -337,10 +337,10 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                 "role": role,
                 "content": msg.content,
             });
-            if msg.role == MessageRole::Tool {
-                if let Some(ref id) = msg.tool_call_id {
-                    entry["tool_call_id"] = serde_json::json!(id);
-                }
+            if msg.role == MessageRole::Tool
+                && let Some(ref id) = msg.tool_call_id
+            {
+                entry["tool_call_id"] = serde_json::json!(id);
             }
             if msg.role == MessageRole::Assistant && !msg.tool_calls.is_empty() {
                 let tool_calls: Vec<serde_json::Value> = msg

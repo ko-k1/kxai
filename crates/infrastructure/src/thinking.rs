@@ -30,7 +30,7 @@ impl ThinkingAnimation {
         Self { frames, current: 0 }
     }
 
-    pub fn next(&mut self) -> &str {
+    pub fn advance(&mut self) -> &str {
         let frame = self.frames[self.current];
         self.current = (self.current + 1) % self.frames.len();
         frame

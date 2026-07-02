@@ -5,6 +5,7 @@ use kxai_client::DaemonClient;
 use kxai_core::tool::{Tool, ToolDef, ToolResult};
 use kxai_shared::event::Event;
 use kxai_shared::id::TaskId;
+use kxai_shared::protocol::SubmitTaskParams;
 use serde_json::Value;
 use tokio::sync::Mutex;
 use tracing::info;
@@ -28,7 +29,11 @@ impl TaskStats {
         }
     }
     fn format(&self) -> String {
-        let mut parts = vec![format!("**Stats:** {} steps, {} tool calls", self.step_count, self.tool_calls.len())];
+        let mut parts = vec![format!(
+            "**Stats:** {} steps, {} tool calls",
+            self.step_count,
+            self.tool_calls.len()
+        )];
         if self.total_tokens > 0 {
             parts.push(format!("{} tokens", self.total_tokens));
         }
@@ -114,7 +119,10 @@ impl Tool for DaemonRunAgentTask {
 
         let mut event_stream = {
             let client = self.client.lock().await;
-            match client.subscribe_events(kxai_shared::protocol::SubscribeFilter::all()).await {
+            match client
+                .subscribe_events(kxai_shared::protocol::SubscribeFilter::all())
+                .await
+            {
                 Ok(s) => s,
                 Err(e) => return ToolResult::Error(format!("failed to subscribe to events: {e}")),
             }
@@ -124,7 +132,11 @@ impl Tool for DaemonRunAgentTask {
         let task_result = {
             let mut client = self.client.lock().await;
             client
-                .submit_task(&description, &targets_refs, &kind, None, None, None, None)
+                .submit_task(SubmitTaskParams::new(
+                    &description,
+                    targets_refs.iter().copied(),
+                    &kind,
+                ))
                 .await
         };
 
@@ -138,7 +150,7 @@ impl Tool for DaemonRunAgentTask {
             Err(_) => {
                 return ToolResult::Error(format!(
                     "daemon returned invalid task id: {task_id_str}"
-                ))
+                ));
             }
         };
 
@@ -160,7 +172,12 @@ impl Tool for DaemonRunAgentTask {
                     Event::AgentNodeOutput { summary, .. } => {
                         stats.final_output = Some(summary.clone());
                     }
-                    Event::AIThinkCompleted { task_id: tid, token_usage, latency_ms, .. } if *tid == task_id => {
+                    Event::AIThinkCompleted {
+                        task_id: tid,
+                        token_usage,
+                        latency_ms,
+                        ..
+                    } if *tid == task_id => {
                         stats.total_tokens += token_usage;
                         stats.total_latency_ms += latency_ms;
                     }
@@ -186,9 +203,7 @@ impl Tool for DaemonRunAgentTask {
                     );
                 }
                 Err(e) => {
-                    return ToolResult::Error(format!(
-                        "daemon event stream error: {e}"
-                    ));
+                    return ToolResult::Error(format!("daemon event stream error: {e}"));
                 }
             }
         }

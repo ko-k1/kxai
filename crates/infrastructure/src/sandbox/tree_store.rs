@@ -57,7 +57,7 @@ fn normalize_path(path: &Path) -> String {
 }
 
 fn denormalize_path(s: &str) -> PathBuf {
-    PathBuf::from(s.replace('/', "\\"))
+    PathBuf::from(s)
 }
 
 #[derive(Serialize, Deserialize)]

@@ -43,7 +43,7 @@ impl Default for MarkdownRenderOptions {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct RenderState {
     strong: u32,
     emphasis: u32,
@@ -110,19 +110,6 @@ struct Renderer {
     in_code: bool,
     code_lang: Option<String>,
     code_buf: String,
-}
-
-impl Default for RenderState {
-    fn default() -> Self {
-        Self {
-            strong: 0,
-            emphasis: 0,
-            strike: 0,
-            heading: None,
-            quote_depth: 0,
-            link: false,
-        }
-    }
 }
 
 pub fn render_markdown(text: &str, options: MarkdownRenderOptions) -> Vec<Line<'static>> {
@@ -788,11 +775,11 @@ fn chars_to_line(chars: Vec<(char, Style)>) -> Line<'static> {
 fn chars_to_spans(chars: Vec<(char, Style)>) -> Vec<Span<'static>> {
     let mut spans: Vec<Span<'static>> = Vec::new();
     for (ch, style) in chars {
-        if let Some(last) = spans.last_mut() {
-            if last.style == style {
-                last.content.to_mut().push(ch);
-                continue;
-            }
+        if let Some(last) = spans.last_mut()
+            && last.style == style
+        {
+            last.content.to_mut().push(ch);
+            continue;
         }
         spans.push(Span::styled(ch.to_string(), style));
     }

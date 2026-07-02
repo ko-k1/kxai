@@ -60,7 +60,9 @@ fn resolve_env_var(s: &str) -> String {
 
 fn resolve_prompt(raw: Option<&RawPrompt>, prompts_dir: &Path, name: &str) -> String {
     match raw {
-        Some(RawPrompt { file: Some(path), .. }) => {
+        Some(RawPrompt {
+            file: Some(path), ..
+        }) => {
             let full_path = prompts_dir.join(path);
             match std::fs::read_to_string(&full_path) {
                 Ok(content) => content,
@@ -73,7 +75,9 @@ fn resolve_prompt(raw: Option<&RawPrompt>, prompts_dir: &Path, name: &str) -> St
                 }
             }
         }
-        Some(RawPrompt { inline: Some(text), .. }) => text.clone(),
+        Some(RawPrompt {
+            inline: Some(text), ..
+        }) => text.clone(),
         _ => format!("You are an AI assistant specialized in {name} tasks."),
     }
 }
@@ -95,10 +99,7 @@ pub fn load_agent_profiles(project_root: &Path) -> HashMap<String, AgentProfile>
         }
     };
 
-    let default_provider = raw
-        .default
-        .as_ref()
-        .and_then(|d| d.provider.as_deref());
+    let default_provider = raw.default.as_ref().and_then(|d| d.provider.as_deref());
     let default_model = raw
         .default
         .as_ref()
@@ -126,11 +127,7 @@ pub fn load_agent_profiles(project_root: &Path) -> HashMap<String, AgentProfile>
             .or(default_provider)
             .unwrap_or("")
             .to_string();
-        let model = entry
-            .model
-            .as_deref()
-            .unwrap_or(default_model)
-            .to_string();
+        let model = entry.model.as_deref().unwrap_or(default_model).to_string();
         let api_key = match &entry.api_key {
             Some(key) => resolve_env_var(key),
             None => default_api_key.map(resolve_env_var).unwrap_or_default(),
@@ -147,16 +144,8 @@ pub fn load_agent_profiles(project_root: &Path) -> HashMap<String, AgentProfile>
             .unwrap_or_else(|| format!("{name} agent"));
         let prompt = resolve_prompt(entry.prompt.as_ref(), &prompts_dir, name);
         let tool_permissions = ToolPermissions {
-            write: entry
-                .tools
-                .as_ref()
-                .and_then(|t| t.write)
-                .unwrap_or(true),
-            read: entry
-                .tools
-                .as_ref()
-                .and_then(|t| t.read)
-                .unwrap_or(true),
+            write: entry.tools.as_ref().and_then(|t| t.write).unwrap_or(true),
+            read: entry.tools.as_ref().and_then(|t| t.read).unwrap_or(true),
         };
 
         profiles.insert(

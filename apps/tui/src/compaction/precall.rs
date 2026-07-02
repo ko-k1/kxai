@@ -96,10 +96,10 @@ const REWRITE_RULES: &[RewriteRule] = &[
 
 pub fn rewrite_command(command: &str) -> String {
     for rule in REWRITE_RULES {
-        if let Ok(re) = regex::Regex::new(rule.pattern) {
-            if re.is_match(command) {
-                return re.replace(command, rule.rewrite).to_string();
-            }
+        if let Ok(re) = regex::Regex::new(rule.pattern)
+            && re.is_match(command)
+        {
+            return re.replace(command, rule.rewrite).to_string();
         }
     }
     command.to_string()

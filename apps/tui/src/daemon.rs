@@ -8,7 +8,7 @@ use kxai_client::{ClientError, DaemonClient, EventStream};
 use kxai_shared::event::Event;
 use kxai_shared::id::TaskId;
 use kxai_shared::protocol::{
-    AgentProfileEntry, DaemonInfo, EventFrame, SubscribeFilter, TaskSummary,
+    AgentProfileEntry, DaemonInfo, EventFrame, SubmitTaskParams, SubscribeFilter, TaskSummary,
 };
 use tokio::sync::Mutex;
 
@@ -256,10 +256,10 @@ impl DaemonHandle {
             }
         }
 
-        if let Ok(mut pending) = self.pending_tasks.try_lock() {
-            if let Some(new_tasks) = pending.take() {
-                tasks.tasks = new_tasks;
-            }
+        if let Ok(mut pending) = self.pending_tasks.try_lock()
+            && let Some(new_tasks) = pending.take()
+        {
+            tasks.tasks = new_tasks;
         }
     }
 
@@ -276,10 +276,10 @@ impl DaemonHandle {
             let pending = self.pending_tasks.clone();
             tokio::spawn(async move {
                 let mut c = client.lock().await;
-                if let Ok(list) = c.list_tasks().await {
-                    if let Ok(mut p) = pending.lock() {
-                        *p = Some(list);
-                    }
+                if let Ok(list) = c.list_tasks().await
+                    && let Ok(mut p) = pending.lock()
+                {
+                    *p = Some(list);
                 }
                 let _ = c.daemon_status().await;
             });
@@ -325,7 +325,11 @@ impl DaemonHandle {
                     .collect();
                 let mut c = client.lock().await;
                 let _ = c
-                    .submit_task(&desc, &targets_list, "auto", None, None, None, None)
+                    .submit_task(SubmitTaskParams::new(
+                        &desc,
+                        targets_list.iter().copied(),
+                        "auto",
+                    ))
                     .await;
             });
         }

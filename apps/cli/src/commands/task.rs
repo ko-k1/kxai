@@ -5,7 +5,7 @@ use clap::Args;
 use kxai_client::client::DaemonClient;
 use kxai_core::runtime::RuntimeCommand;
 use kxai_shared::event::Event;
-use kxai_shared::protocol::SubscribeFilter;
+use kxai_shared::protocol::{SubmitTaskParams, SubscribeFilter};
 use kxai_shared::task::{ContextRef, Task, TaskBudget, TaskState};
 use tracing::{error, info};
 
@@ -128,17 +128,13 @@ async fn handle_task_create_daemon(args: TaskCreateArgs, kind: String) -> anyhow
         .map(|t| t.to_str().unwrap_or(""))
         .collect();
 
-    let result = client
-        .submit_task(
-            &args.description,
-            &targets,
-            &args.kind,
-            args.llm_provider.as_deref(),
-            args.llm_model.as_deref(),
-            args.llm_base_url.as_deref(),
-            args.llm_temperature,
-        )
-        .await?;
+    let mut params = SubmitTaskParams::new(&args.description, targets, &args.kind);
+    params.llm_provider = args.llm_provider.clone();
+    params.llm_model = args.llm_model.clone();
+    params.llm_base_url = args.llm_base_url.clone();
+    params.llm_temperature = args.llm_temperature;
+
+    let result = client.submit_task(params).await?;
 
     let task_id = result.task_id;
     println!("Task {task_id} submitted to daemon: {}", args.description);
@@ -164,11 +160,10 @@ async fn handle_task_create_daemon(args: TaskCreateArgs, kind: String) -> anyhow
                 if matches!(
                     &frame.event.event,
                     Event::TaskFailed(_, _) | Event::TaskCompleted(_, _)
-                ) {
-                    if let Some(h) = think_anim.take() {
-                        h.abort();
-                        print!("\r\x1b[K");
-                    }
+                ) && let Some(h) = think_anim.take()
+                {
+                    h.abort();
+                    print!("\r\x1b[K");
                 }
 
                 let display = match &frame.event.event {
@@ -188,11 +183,15 @@ async fn handle_task_create_daemon(args: TaskCreateArgs, kind: String) -> anyhow
                         let agent_id = *agent_id;
                         let model = model.clone();
                         think_anim = Some(tokio::spawn(async move {
-                            let mut interval = tokio::time::interval(std::time::Duration::from_millis(62));
+                            let mut interval =
+                                tokio::time::interval(std::time::Duration::from_millis(62));
                             interval.tick().await;
                             loop {
                                 interval.tick().await;
-                                print!("\r{} agent {agent_id}: thinking with {model}   ", anim.next());
+                                print!(
+                                    "\r{} agent {agent_id}: thinking with {model}   ",
+                                    anim.advance()
+                                );
                                 let _ = std::io::stdout().flush();
                             }
                         }));
@@ -332,7 +331,9 @@ async fn handle_task_create_self_contained(
     info!("submitting task: {} ({})", task_id, args.description);
     println!("Task {task_id} created: {}", args.description);
 
-    ctx.cmd_tx.send(RuntimeCommand::SubmitTask(task)).await?;
+    ctx.cmd_tx
+        .send(RuntimeCommand::SubmitTask(Box::new(task)))
+        .await?;
 
     let mut event_rx = ctx.event_bus.subscribe(kxai_shared::id::AgentId::new());
     let mut final_status = String::from("unknown");
@@ -367,11 +368,15 @@ async fn handle_task_create_self_contained(
                             let agent_id = *agent_id;
                             let model = model.clone();
                             think_anim = Some(tokio::spawn(async move {
-                                let mut interval = tokio::time::interval(std::time::Duration::from_millis(62));
+                                let mut interval =
+                                    tokio::time::interval(std::time::Duration::from_millis(62));
                                 interval.tick().await;
                                 loop {
                                     interval.tick().await;
-                                    print!("\r{} agent {agent_id}: thinking with {model}   ", anim.next());
+                                    print!(
+                                        "\r{} agent {agent_id}: thinking with {model}   ",
+                                        anim.advance()
+                                    );
                                     let _ = std::io::stdout().flush();
                                 }
                             }));

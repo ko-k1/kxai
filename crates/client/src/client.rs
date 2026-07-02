@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::protocol::{
-    AgentProfileEntry, DaemonStatusResult, EventFrame, RequestEnvelope, SubscribeFilter,
-    SubscribeParams, TaskCreatedResult, TaskSummary, UnsubscribeParams,
+    AgentProfileEntry, DaemonStatusResult, EventFrame, RequestEnvelope, SubmitTaskParams,
+    SubscribeFilter, SubscribeParams, TaskCreatedResult, TaskSummary, UnsubscribeParams,
 };
 use tokio::net::TcpStream;
 
@@ -55,8 +55,7 @@ impl DaemonClient {
     /// Connect to the daemon by discovering its port file from `start_dir`,
     /// falling back to the default port (42137) when no port file is found.
     pub async fn connect(start_dir: &Path) -> Result<Self, ClientError> {
-        let info = discovery::find_daemon(start_dir)
-            .unwrap_or_else(discovery::default_daemon_info);
+        let info = discovery::find_daemon(start_dir).unwrap_or_else(discovery::default_daemon_info);
         Self::connect_to("127.0.0.1", info.port).await
     }
 
@@ -104,23 +103,9 @@ impl DaemonClient {
 
     pub async fn submit_task(
         &mut self,
-        description: &str,
-        targets: &[&str],
-        kind: &str,
-        llm_provider: Option<&str>,
-        llm_model: Option<&str>,
-        llm_base_url: Option<&str>,
-        llm_temperature: Option<f64>,
+        params: SubmitTaskParams,
     ) -> Result<TaskCreatedResult, ClientError> {
-        let params = serde_json::json!({
-            "description": description,
-            "targets": targets,
-            "kind": kind,
-            "llm_provider": llm_provider,
-            "llm_model": llm_model,
-            "llm_base_url": llm_base_url,
-            "llm_temperature": llm_temperature,
-        });
+        let params = serde_json::to_value(params)?;
         let val = self.call("submit_task", params).await?;
         serde_json::from_value(val).map_err(Into::into)
     }

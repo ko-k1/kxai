@@ -11,7 +11,7 @@ use ratatui::{layout::Rect, style::Color, text::Line};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AgentType {
     Build,
     Plan,
@@ -54,6 +54,12 @@ impl AgentType {
             AgentType::Ask,
             AgentType::Refactor,
         ]
+    }
+
+    pub fn next_in_rotation(self) -> AgentType {
+        let agents = Self::list();
+        let idx = agents.iter().position(|agent| *agent == self).unwrap_or(0);
+        agents[(idx + 1) % agents.len()]
     }
 
     pub fn profile_name(&self) -> &'static str {
@@ -824,7 +830,7 @@ impl ChatModel {
 
     pub fn advance_thinking(&mut self) {
         if let Some(ref mut anim) = self.thinking_anim {
-            anim.next();
+            anim.advance();
         }
     }
 
@@ -936,8 +942,8 @@ impl ChatModel {
         while i < byte_offsets.len() {
             let end_idx = (i + width).min(byte_offsets.len());
             let mut nl_at = None;
-            for j in i..end_idx {
-                if byte_offsets[j].1 == '\n' {
+            for (j, (_, ch)) in byte_offsets.iter().enumerate().take(end_idx).skip(i) {
+                if *ch == '\n' {
                     nl_at = Some(j);
                     break;
                 }
@@ -1074,6 +1080,14 @@ mod tests {
                 token_usage: 0,
             })
         }
+    }
+
+    #[test]
+    fn agent_type_next_in_rotation_follows_picker_order() {
+        assert_eq!(AgentType::Build.next_in_rotation(), AgentType::Plan);
+        assert_eq!(AgentType::Plan.next_in_rotation(), AgentType::Ask);
+        assert_eq!(AgentType::Ask.next_in_rotation(), AgentType::Refactor);
+        assert_eq!(AgentType::Refactor.next_in_rotation(), AgentType::Build);
     }
 
     #[test]

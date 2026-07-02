@@ -234,10 +234,10 @@ fn detect_type(content: &str, file_path: Option<&str>) -> ContentType {
     let mut scores = HashMap::new();
 
     for tp in TYPE_PATTERNS {
-        if let Ok(re) = Regex::new(tp.pattern) {
-            if re.is_match(content) {
-                *scores.entry(tp.type_).or_insert(0u32) += tp.weight;
-            }
+        if let Ok(re) = Regex::new(tp.pattern)
+            && re.is_match(content)
+        {
+            *scores.entry(tp.type_).or_insert(0u32) += tp.weight;
         }
     }
 
@@ -280,11 +280,11 @@ pub fn analyze_content(content: &str, file_path: Option<&str>) -> ContentAnalysi
 
     if content_type == ContentType::Text && language == Language::Unknown {
         for (_lang_str, pattern) in LANG_PATTERNS {
-            if let Ok(re) = Regex::new(pattern) {
-                if re.is_match(content) {
-                    content_type = ContentType::Code;
-                    break;
-                }
+            if let Ok(re) = Regex::new(pattern)
+                && re.is_match(content)
+            {
+                content_type = ContentType::Code;
+                break;
             }
         }
     }

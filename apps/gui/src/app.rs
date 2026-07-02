@@ -6,7 +6,7 @@ use gpui::*;
 use kxai_client::{DaemonClient, EventStream};
 use kxai_shared::event::Event;
 use kxai_shared::id::TaskId;
-use kxai_shared::protocol::{EventFrame, SubscribeFilter, TaskSummary};
+use kxai_shared::protocol::{EventFrame, SubmitTaskParams, SubscribeFilter, TaskSummary};
 use tokio::sync::Mutex;
 use tracing::error;
 
@@ -94,11 +94,9 @@ impl App {
         self.daemon = DaemonState::Connecting;
         cx.notify();
 
-        cx.spawn(
-            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                Self::connect_and_update(this, cx, Path::new(".")).await;
-            },
-        )
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            Self::connect_and_update(this, cx, Path::new(".")).await;
+        })
         .detach();
     }
 
@@ -106,11 +104,9 @@ impl App {
         self.daemon = DaemonState::Connecting;
         cx.notify();
 
-        cx.spawn(
-            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                Self::connect_and_update(this, cx, Path::new(".")).await;
-            },
-        )
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            Self::connect_and_update(this, cx, Path::new(".")).await;
+        })
         .detach();
     }
 
@@ -118,11 +114,9 @@ impl App {
         self.daemon = DaemonState::Connecting;
         cx.notify();
 
-        cx.spawn(
-            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                Self::connect_to_and_update(this, cx, port).await;
-            },
-        )
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            Self::connect_to_and_update(this, cx, port).await;
+        })
         .detach();
     }
 
@@ -131,19 +125,13 @@ impl App {
         cx.notify();
 
         let path = path.to_string();
-        cx.spawn(
-            async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                Self::connect_path_and_update(this, cx, &path).await;
-            },
-        )
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            Self::connect_path_and_update(this, cx, &path).await;
+        })
         .detach();
     }
 
-    async fn connect_and_update(
-        this: WeakEntity<Self>,
-        cx: &mut AsyncApp,
-        start_dir: &Path,
-    ) {
+    async fn connect_and_update(this: WeakEntity<Self>, cx: &mut AsyncApp, start_dir: &Path) {
         let client = match DaemonClient::connect(start_dir).await {
             Ok(c) => c,
             Err(e) => {
@@ -158,11 +146,7 @@ impl App {
         Self::finalize_connect(this, cx, client).await;
     }
 
-    async fn connect_to_and_update(
-        this: WeakEntity<Self>,
-        cx: &mut AsyncApp,
-        port: u16,
-    ) {
+    async fn connect_to_and_update(this: WeakEntity<Self>, cx: &mut AsyncApp, port: u16) {
         let client = match DaemonClient::connect_to("127.0.0.1", port).await {
             Ok(c) => c,
             Err(e) => {
@@ -177,11 +161,7 @@ impl App {
         Self::finalize_connect(this, cx, client).await;
     }
 
-    async fn connect_path_and_update(
-        this: WeakEntity<Self>,
-        cx: &mut AsyncApp,
-        path: &str,
-    ) {
+    async fn connect_path_and_update(this: WeakEntity<Self>, cx: &mut AsyncApp, path: &str) {
         let info = match kxai_client::discovery::read_port_file(Path::new(path)) {
             Ok(i) => i,
             Err(e) => {
@@ -207,11 +187,7 @@ impl App {
         Self::finalize_connect(this, cx, client).await;
     }
 
-    async fn finalize_connect(
-        this: WeakEntity<Self>,
-        cx: &mut AsyncApp,
-        client: DaemonClient,
-    ) {
+    async fn finalize_connect(this: WeakEntity<Self>, cx: &mut AsyncApp, client: DaemonClient) {
         let port = client.port();
         let client = Arc::new(Mutex::new(client));
 
@@ -321,7 +297,11 @@ impl App {
             .await
             .map_err(|e| e.to_string())?;
         client
-            .submit_task(description, targets, "auto", None, None, None, None)
+            .submit_task(SubmitTaskParams::new(
+                description,
+                targets.iter().copied(),
+                "auto",
+            ))
             .await
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -402,9 +382,10 @@ impl App {
                         self.think_event_index = None;
                     }
                     _ => {
-                        let s = frame.event.event.format_readable_with_reasoning(
-                            frame.event.reasoning.as_deref(),
-                        );
+                        let s = frame
+                            .event
+                            .event
+                            .format_readable_with_reasoning(frame.event.reasoning.as_deref());
                         if !s.is_empty() && !self.events.contains(&s) {
                             self.events.push(s);
                         }

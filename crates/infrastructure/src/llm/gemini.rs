@@ -57,9 +57,15 @@ struct GeminiContent {
 #[serde(untagged)]
 #[allow(dead_code)]
 enum GeminiPart {
-    Text { text: String },
-    FunctionCall { function_call: GeminiFunctionCall },
-    FunctionResponse { function_response: GeminiFunctionResponse },
+    Text {
+        text: String,
+    },
+    FunctionCall {
+        function_call: GeminiFunctionCall,
+    },
+    FunctionResponse {
+        function_response: GeminiFunctionResponse,
+    },
 }
 
 #[derive(Serialize)]

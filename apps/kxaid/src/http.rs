@@ -112,7 +112,11 @@ async fn submit_task(
     let task_id = task.id;
     info!("HTTP: submitting task: {task_id}");
 
-    if let Err(e) = state.cmd_tx.send(RuntimeCommand::SubmitTask(task)).await {
+    if let Err(e) = state
+        .cmd_tx
+        .send(RuntimeCommand::SubmitTask(Box::new(task)))
+        .await
+    {
         return Err((
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
             format!("failed to submit task: {e}"),
@@ -194,7 +198,7 @@ async fn retry_task(
 
     if let Err(e) = state
         .cmd_tx
-        .send(RuntimeCommand::SubmitTask(new_task))
+        .send(RuntimeCommand::SubmitTask(Box::new(new_task)))
         .await
     {
         return Err((

@@ -45,15 +45,18 @@ pub struct AnthropicBackend {
 impl AnthropicConfig {
     fn model_max_tokens(&self) -> u64 {
         let model_lower = self.model.to_lowercase();
-        if model_lower.contains("sonnet-4") || model_lower.contains("opus-4") {
-            8192
-        } else if model_lower.contains("sonnet-3.5") || model_lower.contains("opus-3") {
-            8192
-        } else if model_lower.contains("haiku-3.5") || model_lower.contains("haiku-4") {
-            8192
-        } else {
-            4096
-        }
+        let supports_extended_output = [
+            "sonnet-4",
+            "opus-4",
+            "sonnet-3.5",
+            "opus-3",
+            "haiku-3.5",
+            "haiku-4",
+        ]
+        .iter()
+        .any(|model| model_lower.contains(model));
+
+        if supports_extended_output { 8192 } else { 4096 }
     }
 }
 

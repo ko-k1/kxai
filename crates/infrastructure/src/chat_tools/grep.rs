@@ -64,7 +64,15 @@ impl Tool for GrepCode {
         let root = Path::new(&self.root_dir);
         let mut results = Vec::new();
 
-        match grep_dir(root, root, &re, path_filter, max_results, &mut results, 0, &self.ignore_set) {
+        let search = GrepSearch {
+            root,
+            re: &re,
+            path_filter,
+            max: max_results,
+            ignore_set: &self.ignore_set,
+        };
+
+        match grep_dir(root, &search, &mut results, 0) {
             Ok(_) => {
                 if results.is_empty() {
                     ToolResult::Text("No matches found.".into())
@@ -77,36 +85,42 @@ impl Tool for GrepCode {
     }
 }
 
+struct GrepSearch<'a> {
+    root: &'a Path,
+    re: &'a Regex,
+    path_filter: Option<&'a str>,
+    max: usize,
+    ignore_set: &'a Option<globset::GlobSet>,
+}
+
 fn grep_dir(
     dir: &Path,
-    root: &Path,
-    re: &Regex,
-    path_filter: Option<&str>,
-    max: usize,
+    search: &GrepSearch<'_>,
     results: &mut Vec<String>,
     depth: usize,
-    ignore_set: &Option<globset::GlobSet>,
 ) -> Result<(), String> {
-    if results.len() >= max || depth > 50 {
+    if results.len() >= search.max || depth > 50 {
         return Ok(());
     }
     let entries = std::fs::read_dir(dir).map_err(|e| format!("read_dir error: {e}"))?;
     for entry in entries {
-        if results.len() >= max {
+        if results.len() >= search.max {
             break;
         }
         let entry = entry.map_err(|e| format!("entry error: {e}"))?;
         let path = entry.path();
         if path.is_dir() {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if !name.starts_with('.') && name != "target" && name != "node_modules"
-                && !is_ignored(&path, root, ignore_set)
+            if !name.starts_with('.')
+                && name != "target"
+                && name != "node_modules"
+                && !is_ignored(&path, search.root, search.ignore_set)
             {
-                grep_dir(&path, root, re, path_filter, max, results, depth + 1, ignore_set)?;
+                grep_dir(&path, search, results, depth + 1)?;
             }
-        } else if !is_ignored(&path, root, ignore_set) {
+        } else if !is_ignored(&path, search.root, search.ignore_set) {
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-            if let Some(filter) = path_filter {
+            if let Some(filter) = search.path_filter {
                 let filter_ext = filter.trim_start_matches("*.");
                 if ext != filter_ext {
                     continue;
@@ -120,10 +134,10 @@ fn grep_dir(
                 Err(_) => continue,
             };
             for (i, line) in content.lines().enumerate() {
-                if results.len() >= max {
+                if results.len() >= search.max {
                     break;
                 }
-                if re.is_match(line) {
+                if search.re.is_match(line) {
                     let rel = path.to_string_lossy();
                     results.push(format!("{}:{}: {}", rel, i + 1, line.trim()));
                 }

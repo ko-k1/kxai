@@ -38,10 +38,10 @@ impl AutoTune {
             });
 
         // Keep only last 100 entries per family
-        if let Some(entries) = inner.get_mut(family) {
-            if entries.len() > 100 {
-                entries.remove(0);
-            }
+        if let Some(entries) = inner.get_mut(family)
+            && entries.len() > 100
+        {
+            entries.remove(0);
         }
     }
 

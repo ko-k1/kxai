@@ -99,28 +99,52 @@ impl Event {
             Event::AgentReady(id) => format!("🤖 Agent ready: {id}"),
             Event::AgentCompleted(id) => format!("🤖 Agent completed: {id}"),
             Event::AgentFailed(id, err) => format!("🤖 Agent failed: {id} — {err}"),
-            Event::AgentNodeSpawned { id, parent_id, label, task_id } => {
+            Event::AgentNodeSpawned {
+                id,
+                parent_id,
+                label,
+                task_id,
+            } => {
                 let parent = parent_id.map_or("root".to_string(), |p| p.to_string());
                 format!("🔷 Graph node spawned: {id} (\"{label}\") parent={parent} task={task_id}")
             }
             Event::AgentNodeThinking { id, step } => {
                 format!("💭 Agent {id} thinking: {step}")
             }
-            Event::AgentNodeToolCall { id, tool, args: _, result: _ } => {
+            Event::AgentNodeToolCall {
+                id,
+                tool,
+                args: _,
+                result: _,
+            } => {
                 format!("🔧 Agent {id} tool: {tool}")
             }
             Event::AgentNodeOutput { id, summary } => {
                 format!("📄 Agent {id} output: {summary}")
             }
-            Event::AIThinkStarted { agent_id, task_id, model } => {
+            Event::AIThinkStarted {
+                agent_id,
+                task_id,
+                model,
+            } => {
                 format!("🧠 Agent {agent_id} thinking on {task_id} (model: {model})")
             }
-            Event::AIThinkCompleted { agent_id, task_id, token_usage, latency_ms, model } => {
+            Event::AIThinkCompleted {
+                agent_id,
+                task_id,
+                token_usage,
+                latency_ms,
+                model,
+            } => {
                 format!(
                     "🧠 Agent {agent_id} finished thinking ({token_usage} tokens, {latency_ms}ms, {model}) — task: {task_id}"
                 )
             }
-            Event::AIThinkToken { agent_id: _, task_id: _, token } => {
+            Event::AIThinkToken {
+                agent_id: _,
+                task_id: _,
+                token,
+            } => {
                 format!("💭 {token}")
             }
             Event::SnapshotCreated(snap) => format!("📸 Snapshot: {}", snap.id),

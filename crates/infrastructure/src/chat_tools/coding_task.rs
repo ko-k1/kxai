@@ -91,10 +91,7 @@ impl Tool for RunAgentTask {
         let kind = args["kind"].as_str().unwrap_or("implement").to_lowercase();
 
         let profile_override = args["agent"].as_str().map(|s| s.to_string());
-        let agent_profile = Some(
-            profile_override
-                .unwrap_or_else(|| kind_to_agent_profile(&kind)),
-        );
+        let agent_profile = Some(profile_override.unwrap_or_else(|| kind_to_agent_profile(&kind)));
 
         let mut rx = self.event_bus.subscribe(kxai_shared::id::AgentId::new());
 
@@ -125,7 +122,11 @@ impl Tool for RunAgentTask {
 
         info!("run_agent_task: submitting task {task_id}");
 
-        if let Err(e) = self.cmd_tx.send(RuntimeCommand::SubmitTask(task)).await {
+        if let Err(e) = self
+            .cmd_tx
+            .send(RuntimeCommand::SubmitTask(Box::new(task)))
+            .await
+        {
             return ToolResult::Error(format!("failed to submit task: {e}"));
         }
 
@@ -133,9 +134,7 @@ impl Tool for RunAgentTask {
             match rx.recv().await {
                 Ok(event) => match event {
                     Event::TaskCompleted(id, _) if id == task_id => {
-                        return ToolResult::Text(format!(
-                            "Task {task_id} completed successfully."
-                        ));
+                        return ToolResult::Text(format!("Task {task_id} completed successfully."));
                     }
                     Event::TaskFailed(id, err) if id == task_id => {
                         return ToolResult::Error(format!("Task {task_id} failed: {err}"));
