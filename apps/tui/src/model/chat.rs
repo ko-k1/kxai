@@ -891,7 +891,7 @@ impl ChatModel {
     }
 
     pub fn complete_to_selected(&mut self, cmd: &str) {
-        if cmd.is_empty() || !self.input.starts_with('/') || self.agent_busy {
+        if cmd.is_empty() || !self.input.starts_with('/') {
             return;
         }
         self.input = cmd.to_string();

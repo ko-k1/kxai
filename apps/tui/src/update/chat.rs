@@ -686,6 +686,34 @@ mod tests {
     }
 
     #[test]
+    fn tab_completes_slash_command_while_agent_busy() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("slash-tab-busy");
+        let mut app = test_app(&root);
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.agent_busy = true;
+            chat.current_agent = AgentType::Ask;
+            chat.input = "/ag".into();
+            chat.cursor = chat.input.len();
+        }
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)
+        ));
+
+        let chat = app.chat_model.as_ref().unwrap();
+        assert!(chat.agent_busy);
+        assert_eq!(chat.input, "/agent");
+        assert_eq!(chat.cursor, "/agent".len());
+        assert_eq!(chat.current_agent, AgentType::Ask);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn slash_new_syncs_current_session_and_starts_unsaved_blank_chat() {
         let root = test_root("syncs-current");
         let mut app = test_app(&root);
