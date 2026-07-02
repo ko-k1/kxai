@@ -431,7 +431,7 @@ fn render_write_file_tool_call(
     } else {
         build_create_diff_rows(path, content)
     };
-    lines.extend(render_write_file_diff_block(diff_rows, avail));
+    lines.extend(render_write_file_diff_block(diff_rows, avail, Some(path)));
     Some(lines)
 }
 
@@ -500,9 +500,13 @@ enum ToolDiffRow {
     },
 }
 
-fn render_write_file_diff_block(rows: Vec<ToolDiffRow>, avail: usize) -> Vec<Line<'static>> {
+fn render_write_file_diff_block(
+    rows: Vec<ToolDiffRow>,
+    avail: usize,
+    syntax_hint: Option<&str>,
+) -> Vec<Line<'static>> {
     let width = avail.max(1);
-    render_tool_diff_code_block(limit_tool_diff_rows(rows), width)
+    render_tool_diff_code_block(limit_tool_diff_rows(rows), width, syntax_hint)
 }
 
 fn build_create_diff_rows(path: &str, content: &str) -> Vec<ToolDiffRow> {
@@ -701,14 +705,23 @@ fn limit_tool_diff_rows(mut rows: Vec<ToolDiffRow>) -> Vec<ToolDiffRow> {
     rows
 }
 
-fn render_tool_diff_code_block(rows: Vec<ToolDiffRow>, width: usize) -> Vec<Line<'static>> {
+fn render_tool_diff_code_block(
+    rows: Vec<ToolDiffRow>,
+    width: usize,
+    syntax_hint: Option<&str>,
+) -> Vec<Line<'static>> {
     let gutter_width = diff_line_gutter_width(&rows);
     rows.into_iter()
-        .map(|row| tool_diff_row_line(row, width, gutter_width))
+        .map(|row| tool_diff_row_line(row, width, gutter_width, syntax_hint))
         .collect()
 }
 
-fn tool_diff_row_line(row: ToolDiffRow, width: usize, gutter_width: usize) -> Line<'static> {
+fn tool_diff_row_line(
+    row: ToolDiffRow,
+    width: usize,
+    gutter_width: usize,
+    syntax_hint: Option<&str>,
+) -> Line<'static> {
     let code_style = Style::default().fg(TEXT).bg(TOOL_CODE_BG);
     match row {
         ToolDiffRow::Context(text) => tool_full_width_line(
@@ -719,7 +732,15 @@ fn tool_diff_row_line(row: ToolDiffRow, width: usize, gutter_width: usize) -> Li
         ToolDiffRow::Added { line, text } => {
             let fill_style = Style::default().fg(TEXT).bg(TOOL_DIFF_ADD_BG);
             tool_full_width_line(
-                diff_marker_cell_spans(&text, line, width, gutter_width, SUCCESS, TOOL_DIFF_ADD_BG),
+                diff_marker_cell_spans(
+                    &text,
+                    line,
+                    width,
+                    gutter_width,
+                    SUCCESS,
+                    TOOL_DIFF_ADD_BG,
+                    syntax_hint,
+                ),
                 width,
                 fill_style,
             )
@@ -734,6 +755,7 @@ fn tool_diff_row_line(row: ToolDiffRow, width: usize, gutter_width: usize) -> Li
                     gutter_width,
                     ERROR,
                     TOOL_DIFF_REMOVE_BG,
+                    syntax_hint,
                 ),
                 width,
                 fill_style,
@@ -755,6 +777,7 @@ fn tool_diff_row_line(row: ToolDiffRow, width: usize, gutter_width: usize) -> Li
                     gutter_width,
                     ERROR,
                     TOOL_DIFF_REMOVE_BG,
+                    syntax_hint,
                 ));
             }
             if gap_width > 0 {
@@ -768,6 +791,7 @@ fn tool_diff_row_line(row: ToolDiffRow, width: usize, gutter_width: usize) -> Li
                     gutter_width,
                     SUCCESS,
                     TOOL_DIFF_ADD_BG,
+                    syntax_hint,
                 ));
             }
             tool_full_width_line(spans, width, code_style)
@@ -804,13 +828,14 @@ fn diff_marker_cell_spans(
     gutter_width: usize,
     marker_color: Color,
     bg: Color,
+    syntax_hint: Option<&str>,
 ) -> Vec<Span<'static>> {
     if width == 0 {
         return Vec::new();
     }
 
     if gutter_width == 0 {
-        return marker_text_spans(text, width, marker_color, bg);
+        return marker_text_spans(text, line, width, marker_color, bg, syntax_hint);
     }
 
     if width <= gutter_width {
@@ -833,18 +858,22 @@ fn diff_marker_cell_spans(
     let mut spans = vec![Span::styled(gutter, Style::default().fg(MUTED).bg(bg))];
     spans.extend(marker_text_spans(
         text,
+        line,
         width - gutter_width,
         marker_color,
         bg,
+        syntax_hint,
     ));
     spans
 }
 
 fn marker_text_spans(
     text: &str,
+    line: Option<usize>,
     width: usize,
     marker_color: Color,
     bg: Color,
+    syntax_hint: Option<&str>,
 ) -> Vec<Span<'static>> {
     let fitted = fit_cell(text, width);
     let mut chars = fitted.chars();
@@ -862,10 +891,13 @@ fn marker_text_spans(
         text_style
     };
 
-    vec![
-        Span::styled(first.to_string(), marker_style),
-        Span::styled(rest, text_style),
-    ]
+    let mut spans = vec![Span::styled(first.to_string(), marker_style)];
+    if line.is_some() && (first == '+' || first == '-') {
+        spans.extend(markdown::highlight_code_line_spans(&rest, syntax_hint, bg));
+    } else {
+        spans.push(Span::styled(rest, text_style));
+    }
+    spans
 }
 
 fn diff_pair_widths(width: usize) -> (usize, usize, usize) {
@@ -2076,7 +2108,7 @@ mod tests {
         assert_eq!(add_line.spans[1].content.as_ref(), "+");
         assert_eq!(add_line.spans[1].style.fg, Some(SUCCESS));
         assert_eq!(add_line.spans[1].style.bg, Some(TOOL_DIFF_ADD_BG));
-        assert_eq!(add_line.spans[2].style.fg, Some(TEXT));
+        assert_ne!(add_line.spans[2].style.fg, Some(TEXT));
         assert_eq!(add_line.spans[2].style.bg, Some(TOOL_DIFF_ADD_BG));
     }
 
@@ -2120,7 +2152,7 @@ mod tests {
         assert_eq!(changed.spans[1].content.as_ref(), "-");
         assert_eq!(changed.spans[1].style.fg, Some(ERROR));
         assert_eq!(changed.spans[1].style.bg, Some(TOOL_DIFF_REMOVE_BG));
-        assert_eq!(changed.spans[2].style.fg, Some(TEXT));
+        assert_ne!(changed.spans[2].style.fg, Some(TEXT));
         assert_eq!(changed.spans[2].style.bg, Some(TOOL_DIFF_REMOVE_BG));
         let added_marker = changed
             .spans
@@ -2140,7 +2172,7 @@ mod tests {
         assert_eq!(added_line.spans[0].style.fg, Some(MUTED));
         assert_eq!(added_line.spans[1].content.as_ref(), "+");
         assert_eq!(added_line.spans[1].style.fg, Some(SUCCESS));
-        assert_eq!(added_line.spans[2].style.fg, Some(TEXT));
+        assert_eq!(added_line.spans[2].style.bg, Some(TOOL_DIFF_ADD_BG));
     }
 
     #[test]

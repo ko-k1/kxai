@@ -548,8 +548,15 @@ fn theme() -> &'static Theme {
 
 fn find_syntax(lang: Option<&str>) -> &'static SyntaxReference {
     let ss = syntax_set();
-    lang.and_then(|lang| ss.find_syntax_by_token(lang))
-        .unwrap_or_else(|| ss.find_syntax_plain_text())
+    lang.and_then(|lang| {
+        ss.find_syntax_by_token(lang).or_else(|| {
+            std::path::Path::new(lang)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .and_then(|ext| ss.find_syntax_by_extension(ext))
+        })
+    })
+    .unwrap_or_else(|| ss.find_syntax_plain_text())
 }
 
 fn syntect_style_to_ratatui(style: &syntect::highlighting::Style) -> Style {
@@ -590,23 +597,41 @@ fn highlight_code_lines(
     let mut out = Vec::new();
 
     for raw_line in code.lines() {
-        let ranges = highlighter
-            .highlight_line(raw_line, syntax_set())
-            .unwrap_or_else(|_| vec![(syntect::highlighting::Style::default(), raw_line)]);
-        let spans = ranges
-            .iter()
-            .map(|(style, text)| {
-                Span::styled(
-                    (*text).to_string(),
-                    syntect_style_to_ratatui(style).bg(CODE_BG),
-                )
-            })
-            .collect::<Vec<_>>();
-
+        let spans = highlight_code_line_with(&mut highlighter, raw_line, CODE_BG);
         out.extend(wrap_code_spans(spans, content_width));
     }
 
     out
+}
+
+pub(crate) fn highlight_code_line_spans(
+    code: &str,
+    lang: Option<&str>,
+    bg: Color,
+) -> Vec<Span<'static>> {
+    let syntax = find_syntax(lang);
+    let mut highlighter = HighlightLines::new(syntax, theme());
+    highlight_code_line_with(&mut highlighter, code, bg)
+}
+
+fn highlight_code_line_with(
+    highlighter: &mut HighlightLines<'_>,
+    raw_line: &str,
+    bg: Color,
+) -> Vec<Span<'static>> {
+    let ranges = highlighter
+        .highlight_line(raw_line, syntax_set())
+        .unwrap_or_else(|_| vec![(syntect::highlighting::Style::default(), raw_line)]);
+    ranges
+        .iter()
+        .map(|(style, text)| {
+            let mut ratatui_style = syntect_style_to_ratatui(style).bg(bg);
+            if ratatui_style.fg.is_none() {
+                ratatui_style = ratatui_style.fg(CODE_LABEL);
+            }
+            Span::styled((*text).to_string(), ratatui_style)
+        })
+        .collect()
 }
 
 fn code_block_width(code: &str, label: &str, max_width: usize) -> usize {
