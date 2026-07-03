@@ -211,11 +211,11 @@ impl ToolLoopObserver for ChatLoopObserver {
             }
             Ok(ConfirmationAction::AllowDir) => ToolDecision::Execute,
             Ok(ConfirmationAction::AskAgent(message)) => ToolDecision::AddUserMessage {
-                message,
-                result: ToolResult::Text(format!(
-                    "[tool {}: user asked agent to explain]",
-                    call.name
+                result: ToolResult::Error(format!(
+                    "destructive tool '{}' was not executed; user asked agent: {}",
+                    call.name, message
                 )),
+                message,
             },
             Ok(ConfirmationAction::Deny) | Err(_) => {
                 ToolDecision::Skip(ToolResult::Error("destructive tool blocked by user".into()))

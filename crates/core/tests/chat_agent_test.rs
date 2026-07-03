@@ -1,8 +1,11 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ChatResponse, ConversationalAgent};
-use kxai_core::tool::{ChatMessage, Tool, ToolCall, ToolDef, ToolResult};
+use kxai_core::chat::{
+    ChatBackend, ChatConfig, ChatEvent, ChatResponse, ConfirmationAction, ConversationalAgent,
+};
+use kxai_core::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -98,6 +101,70 @@ impl Tool for DestructiveTool {
     }
 }
 
+struct AskAgentOrderingBackend {
+    calls: AtomicUsize,
+}
+
+impl AskAgentOrderingBackend {
+    fn new() -> Self {
+        Self {
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl ChatBackend for AskAgentOrderingBackend {
+    async fn chat(
+        &self,
+        messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, String> {
+        match self.calls.fetch_add(1, Ordering::SeqCst) {
+            0 => Ok(ChatResponse {
+                content: "I need to run destroy".into(),
+                tool_calls: vec![ToolCall {
+                    id: "call_destroy".into(),
+                    name: "destroy".into(),
+                    args: json!({"target": "tmp"}),
+                }],
+                token_usage: 0,
+            }),
+            1 => {
+                assert_eq!(messages.len(), 4);
+                assert_eq!(messages[0].role, ChatRole::User);
+                assert_eq!(messages[1].role, ChatRole::Assistant);
+                assert_eq!(messages[1].tool_calls.len(), 1);
+                assert_eq!(messages[1].tool_calls[0].id, "call_destroy");
+                assert_eq!(messages[2].role, ChatRole::Tool);
+                assert_eq!(messages[2].tool_call_id.as_deref(), Some("call_destroy"));
+                assert!(messages[2].content.contains("error: destructive tool"));
+                assert!(messages[2].content.contains("was not executed"));
+                assert!(
+                    messages[2]
+                        .content
+                        .contains("please explain before running it")
+                );
+                assert_eq!(messages[3].role, ChatRole::User);
+                assert_eq!(messages[3].content, "please explain before running it");
+
+                Ok(ChatResponse {
+                    content: "The destructive action was not run; here is why I requested it."
+                        .into(),
+                    tool_calls: Vec::new(),
+                    token_usage: 0,
+                })
+            }
+            call => panic!("unexpected backend call {call}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn test_text_only_response() {
     let backend = Arc::new(TestBackend::new());
@@ -157,6 +224,36 @@ async fn test_tool_call_loop() {
 }
 
 #[tokio::test]
+async fn ask_agent_user_message_follows_tool_result() {
+    let backend = Arc::new(AskAgentOrderingBackend::new());
+    let agent_backend: Arc<dyn ChatBackend> = backend.clone();
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(DestructiveTool)];
+    let config = ChatConfig {
+        allow_destructive: false,
+        max_turns: 10,
+        ..ChatConfig::default()
+    };
+    let mut agent = ConversationalAgent::new(agent_backend, tools, config);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    let handle = tokio::spawn(async move { agent.process_turn("use the tool".into(), tx).await });
+
+    let mut saw_confirm = false;
+    while let Some(event) = rx.recv().await {
+        if let ChatEvent::ConfirmRequest { response, .. } = event {
+            saw_confirm = true;
+            let _ = response.send(ConfirmationAction::AskAgent(
+                "please explain before running it".into(),
+            ));
+        }
+    }
+
+    handle.await.unwrap().unwrap();
+    assert!(saw_confirm);
+    assert_eq!(backend.calls(), 2);
+}
+
+#[tokio::test]
 async fn test_destructive_tool_blocked() {
     let backend = Arc::new(TestBackend::with_tool("destroy"));
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(DestructiveTool)];
@@ -176,7 +273,7 @@ async fn test_destructive_tool_blocked() {
     while let Some(event) = rx.recv().await {
         match event {
             ChatEvent::ConfirmRequest { response, .. } => {
-                let _ = response.send(kxai_core::chat::ConfirmationAction::Deny);
+                let _ = response.send(ConfirmationAction::Deny);
             }
             e => events.push(e),
         }

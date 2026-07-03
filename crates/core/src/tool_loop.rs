@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use crate::chat::{ChatBackend, ChatResponse, Conversation};
-use crate::tool::{ChatMessage, Tool, ToolCall, ToolDef, ToolResult};
+use crate::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
 
 #[derive(Debug, Clone)]
 pub struct ToolLoopConfig {
@@ -74,6 +74,7 @@ pub async fn run_tool_loop(
     let mut accumulated_tokens = 0u64;
 
     for turn in 0..config.max_turns {
+        normalize_tool_call_messages(&mut conversation.messages);
         observer.before_model_turn(turn).await?;
 
         let response = backend
@@ -111,13 +112,22 @@ pub async fn run_tool_loop(
                 response.tool_calls.clone(),
             ));
 
+        let mut deferred_user_messages = Vec::new();
         for call in &response.tool_calls {
             observer.on_tool_call(call).await;
-            let result = execute_tool_call(tools, call, conversation, observer).await;
-            observer.on_tool_result(call, &result).await;
-            conversation
-                .messages
-                .push(ChatMessage::tool(&call.id, tool_result_message(&result)));
+            let execution = execute_tool_call(tools, call, observer).await;
+            observer.on_tool_result(call, &execution.result).await;
+            conversation.messages.push(ChatMessage::tool(
+                &call.id,
+                tool_result_message(&execution.result),
+            ));
+            if let Some(message) = execution.deferred_user_message {
+                deferred_user_messages.push(message);
+            }
+        }
+
+        for message in deferred_user_messages {
+            conversation.messages.push(ChatMessage::user(message));
         }
     }
 
@@ -132,30 +142,191 @@ pub async fn run_tool_loop(
     })
 }
 
+#[derive(Debug, Clone)]
+struct ToolExecution {
+    result: ToolResult,
+    deferred_user_message: Option<String>,
+}
+
 async fn execute_tool_call(
     tools: &[Arc<dyn Tool>],
     call: &ToolCall,
-    conversation: &mut Conversation,
     observer: &mut dyn ToolLoopObserver,
-) -> ToolResult {
+) -> ToolExecution {
     let Some(tool) = tools.iter().find(|tool| tool.def().name == call.name) else {
-        return ToolResult::Error(format!("unknown tool: {}", call.name));
+        return ToolExecution {
+            result: ToolResult::Error(format!("unknown tool: {}", call.name)),
+            deferred_user_message: None,
+        };
     };
 
     let def = tool.def();
     match observer.before_tool_call(call, &def).await {
-        ToolDecision::Execute => tool.call(call.args.clone()).await,
-        ToolDecision::Skip(result) => result,
-        ToolDecision::AddUserMessage { message, result } => {
-            conversation.messages.push(ChatMessage::user(message));
-            result
-        }
+        ToolDecision::Execute => ToolExecution {
+            result: tool.call(call.args.clone()).await,
+            deferred_user_message: None,
+        },
+        ToolDecision::Skip(result) => ToolExecution {
+            result,
+            deferred_user_message: None,
+        },
+        ToolDecision::AddUserMessage { message, result } => ToolExecution {
+            result,
+            deferred_user_message: Some(message),
+        },
     }
+}
+
+pub(crate) fn normalize_tool_call_messages(messages: &mut Vec<ChatMessage>) {
+    let mut normalized = Vec::with_capacity(messages.len());
+    let mut i = 0;
+
+    while i < messages.len() {
+        let message = messages[i].clone();
+        if message.role != ChatRole::Assistant || message.tool_calls.is_empty() {
+            normalized.push(message);
+            i += 1;
+            continue;
+        }
+
+        let required_ids: Vec<&str> = message
+            .tool_calls
+            .iter()
+            .map(|call| call.id.as_str())
+            .collect();
+        let mut matched_positions: Vec<usize> = Vec::with_capacity(required_ids.len());
+        let mut scan = i + 1;
+
+        while scan < messages.len() && matched_positions.len() < required_ids.len() {
+            let candidate = &messages[scan];
+            if candidate.role == ChatRole::Assistant && !candidate.tool_calls.is_empty() {
+                break;
+            }
+
+            if candidate.role == ChatRole::Tool
+                && let Some(tool_call_id) = candidate.tool_call_id.as_deref()
+                && required_ids.contains(&tool_call_id)
+                && !matched_positions
+                    .iter()
+                    .any(|pos| messages[*pos].tool_call_id.as_deref() == Some(tool_call_id))
+            {
+                matched_positions.push(scan);
+            }
+
+            scan += 1;
+        }
+
+        if matched_positions.len() != required_ids.len() {
+            normalized.push(message);
+            i += 1;
+            continue;
+        }
+
+        normalized.push(message);
+        for pos in &matched_positions {
+            normalized.push(messages[*pos].clone());
+        }
+
+        let last_matched_position = *matched_positions
+            .iter()
+            .max()
+            .expect("matched positions are non-empty");
+        for (pos, message) in messages
+            .iter()
+            .enumerate()
+            .take(last_matched_position + 1)
+            .skip(i + 1)
+        {
+            if !matched_positions.contains(&pos) {
+                normalized.push(message.clone());
+            }
+        }
+
+        i = last_matched_position + 1;
+    }
+
+    *messages = normalized;
 }
 
 pub fn tool_result_message(result: &ToolResult) -> String {
     match result {
         ToolResult::Text(text) => text.clone(),
         ToolResult::Error(error) => format!("error: {error}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn tool_call(id: &str) -> ToolCall {
+        ToolCall {
+            id: id.into(),
+            name: "search".into(),
+            args: json!({}),
+        }
+    }
+
+    #[test]
+    fn normalizes_legacy_tool_result_after_user_message() {
+        let mut messages = vec![
+            ChatMessage::assistant_with_tool_calls("running", vec![tool_call("call_1")]),
+            ChatMessage::user("explain first"),
+            ChatMessage::tool("call_1", "result"),
+        ];
+
+        normalize_tool_call_messages(&mut messages);
+
+        assert_eq!(messages[0].role, ChatRole::Assistant);
+        assert_eq!(messages[1].role, ChatRole::Tool);
+        assert_eq!(messages[1].tool_call_id.as_deref(), Some("call_1"));
+        assert_eq!(messages[2].role, ChatRole::User);
+        assert_eq!(messages[2].content, "explain first");
+    }
+
+    #[test]
+    fn normalizes_multiple_tool_results_before_deferred_users() {
+        let mut messages = vec![
+            ChatMessage::assistant_with_tool_calls(
+                "running",
+                vec![tool_call("call_1"), tool_call("call_2")],
+            ),
+            ChatMessage::user("why call one?"),
+            ChatMessage::tool("call_1", "one"),
+            ChatMessage::user("why call two?"),
+            ChatMessage::tool("call_2", "two"),
+        ];
+
+        normalize_tool_call_messages(&mut messages);
+
+        assert_eq!(messages[0].role, ChatRole::Assistant);
+        assert_eq!(messages[1].role, ChatRole::Tool);
+        assert_eq!(messages[1].tool_call_id.as_deref(), Some("call_1"));
+        assert_eq!(messages[2].role, ChatRole::Tool);
+        assert_eq!(messages[2].tool_call_id.as_deref(), Some("call_2"));
+        assert_eq!(messages[3].role, ChatRole::User);
+        assert_eq!(messages[3].content, "why call one?");
+        assert_eq!(messages[4].role, ChatRole::User);
+        assert_eq!(messages[4].content, "why call two?");
+    }
+
+    #[test]
+    fn leaves_missing_tool_result_history_unchanged() {
+        let mut messages = vec![
+            ChatMessage::assistant_with_tool_calls(
+                "running",
+                vec![tool_call("call_1"), tool_call("call_2")],
+            ),
+            ChatMessage::user("explain first"),
+            ChatMessage::tool("call_1", "one"),
+        ];
+
+        normalize_tool_call_messages(&mut messages);
+
+        assert_eq!(messages[0].role, ChatRole::Assistant);
+        assert_eq!(messages[1].role, ChatRole::User);
+        assert_eq!(messages[2].role, ChatRole::Tool);
+        assert_eq!(messages[2].tool_call_id.as_deref(), Some("call_1"));
     }
 }

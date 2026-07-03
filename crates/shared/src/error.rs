@@ -199,7 +199,7 @@ pub struct LintViolation {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderErrorKind {
     Auth,
@@ -207,16 +207,11 @@ pub enum ProviderErrorKind {
     Quota,
     Network,
     Timeout,
+    #[default]
     Server,
     InvalidRequest,
     NotReady,
     InvalidResponse,
-}
-
-impl Default for ProviderErrorKind {
-    fn default() -> Self {
-        Self::Server
-    }
 }
 
 impl ProviderErrorKind {

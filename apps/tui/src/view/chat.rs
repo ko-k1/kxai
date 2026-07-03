@@ -1182,9 +1182,8 @@ fn confirmation_pane_height(chat: &ChatModel, area: Rect, input_height: u16) -> 
 
     let content_width = area.width.saturating_sub(2).max(1) as usize;
     let max_content_height = 7;
-    let desired = (confirmation_lines(pc, content_width, max_content_height).len() as u16 + 2)
-        .max(3)
-        .min(9);
+    let desired =
+        (confirmation_lines(pc, content_width, max_content_height).len() as u16 + 2).clamp(3, 9);
     desired.min(available)
 }
 
