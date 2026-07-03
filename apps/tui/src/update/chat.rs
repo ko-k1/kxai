@@ -154,6 +154,32 @@ fn normal_chat_tab_agent(chat: &crate::model::chat::ChatModel) -> Option<AgentTy
     Some(chat.current_agent.next_in_rotation())
 }
 
+fn should_open_shell_from_key(app: &App, key: &crossterm::event::KeyEvent) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    let KeyCode::Char('$') = key.code else {
+        return false;
+    };
+    let disallowed_modifiers = KeyModifiers::CONTROL
+        | KeyModifiers::ALT
+        | KeyModifiers::SUPER
+        | KeyModifiers::HYPER
+        | KeyModifiers::META;
+    if key.modifiers.intersects(disallowed_modifiers) {
+        return false;
+    }
+
+    app.chat_model.as_ref().is_some_and(|chat| {
+        chat.input.is_empty()
+            && chat.cursor == 0
+            && !chat.agent_busy
+            && chat.pending_confirmation.is_none()
+            && !chat.show_help
+            && !chat.show_agent_picker
+            && !chat.show_session_picker
+    })
+}
+
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::KeyCode;
 
@@ -193,6 +219,15 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             }
             return false;
         }
+    }
+
+    if app.shell_input_active() {
+        return app.handle_shell_key(key);
+    }
+
+    if should_open_shell_from_key(app, key) {
+        app.open_shell_pane();
+        return false;
     }
 
     let session_count = app.session_store.sessions.len();
@@ -704,6 +739,60 @@ mod tests {
         assert_eq!(chat.input, "/agent");
         assert_eq!(chat.cursor, "/agent".len());
         assert_eq!(chat.current_agent, AgentType::Ask);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn dollar_is_the_only_empty_input_shell_trigger() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("shell-trigger");
+        let app = test_app(&root);
+
+        assert!(should_open_shell_from_key(
+            &app,
+            &KeyEvent::new(KeyCode::Char('$'), KeyModifiers::SHIFT)
+        ));
+        assert!(!should_open_shell_from_key(
+            &app,
+            &KeyEvent::new(KeyCode::Char('>'), KeyModifiers::SHIFT)
+        ));
+        assert!(!should_open_shell_from_key(
+            &app,
+            &KeyEvent::new(KeyCode::Char('$'), KeyModifiers::CONTROL)
+        ));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn dollar_shell_trigger_requires_normal_empty_chat_input() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("shell-trigger-non-empty");
+        let mut app = test_app(&root);
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.input = "echo ".into();
+            chat.cursor = chat.input.len();
+        }
+
+        assert!(!should_open_shell_from_key(
+            &app,
+            &KeyEvent::new(KeyCode::Char('$'), KeyModifiers::SHIFT)
+        ));
+
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.input.clear();
+            chat.cursor = 0;
+            chat.show_help = true;
+        }
+        assert!(!should_open_shell_from_key(
+            &app,
+            &KeyEvent::new(KeyCode::Char('$'), KeyModifiers::SHIFT)
+        ));
 
         let _ = std::fs::remove_dir_all(root);
     }

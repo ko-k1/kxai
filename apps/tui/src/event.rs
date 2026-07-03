@@ -123,7 +123,9 @@ pub fn handle_mouse(ev: MouseEvent, app: &mut App) {
 pub fn handle_paste(text: &str, app: &mut App) {
     match app.mode {
         Mode::Chat => {
-            if let Some(ref mut chat) = app.chat_model {
+            if app.shell_input_active() {
+                app.send_shell_paste(text);
+            } else if let Some(ref mut chat) = app.chat_model {
                 chat.insert_str_at_cursor(text);
             }
         }

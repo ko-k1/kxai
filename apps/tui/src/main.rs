@@ -7,6 +7,7 @@ mod markdown;
 mod model;
 #[allow(dead_code)]
 mod session;
+mod shell;
 mod update;
 mod view;
 

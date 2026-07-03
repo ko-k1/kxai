@@ -7,7 +7,7 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Paragraph},
 };
 
-use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 
 use crate::app::App;
@@ -16,7 +16,9 @@ use crate::model::chat::{
     AgentType, ChatEntryKind, ChatModel, ChatNotification, PendingConfirmation,
 };
 use crate::session::{SessionInfo, SessionStore};
+use crate::shell::ShellSession;
 use crate::view::theme::*;
+use tui_term::widget::PseudoTerminal;
 
 const USER_BG: Color = Color::Rgb(27, 33, 42);
 const USER_HORIZONTAL_PADDING: usize = 1;
@@ -940,6 +942,7 @@ fn fit_cell(text: &str, width: usize) -> String {
 }
 
 pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
+    let shell_visible = app.shell_pane_visible();
     let chat = match app.chat_model.as_mut() {
         Some(c) => c,
         None => return,
@@ -952,20 +955,24 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     } else {
         wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), input_inner).len()
     };
-    let input_height = (input_wrapped + 2)
-        .min(area.height.saturating_sub(3) as usize)
-        .max(3);
-    let show_slash = chat.input.starts_with('/');
-    let confirmation_height = confirmation_pane_height(chat, area, input_height as u16);
+    let input_height = if shell_visible {
+        shell_pane_height(area)
+    } else {
+        (input_wrapped + 2)
+            .min(area.height.saturating_sub(3) as usize)
+            .max(3) as u16
+    };
+    let show_slash = !shell_visible && chat.input.starts_with('/');
+    let confirmation_height = confirmation_pane_height(chat, area, input_height);
 
     let layout_constraints = if confirmation_height > 0 {
         vec![
             Constraint::Min(1),
             Constraint::Length(confirmation_height),
-            Constraint::Length(input_height as u16),
+            Constraint::Length(input_height),
         ]
     } else {
-        vec![Constraint::Min(1), Constraint::Length(input_height as u16)]
+        vec![Constraint::Min(1), Constraint::Length(input_height)]
     };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -1152,9 +1159,18 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         render_confirmation_pane(f, chat, confirmation_area);
     }
 
-    render_input(f, chat, app.thinking_wave_phase, input_area);
-    if show_slash {
-        render_slash_pane(f, chat, app.thinking_wave_phase, input_area);
+    if shell_visible {
+        render_shell_pane(
+            f,
+            app.active_shell_session,
+            &mut app.shell_sessions,
+            input_area,
+        );
+    } else {
+        render_input(f, chat, app.thinking_wave_phase, input_area);
+        if show_slash {
+            render_slash_pane(f, chat, app.thinking_wave_phase, input_area);
+        }
     }
 
     if chat.show_help {
@@ -1168,6 +1184,18 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     if chat.show_session_picker {
         render_session_picker(f, chat, &app.session_store, area);
     }
+}
+
+fn shell_pane_height(area: Rect) -> u16 {
+    if area.height <= 6 {
+        return area.height.saturating_sub(1).max(3);
+    }
+
+    let target = area.height.saturating_mul(45) / 100;
+    target
+        .clamp(8, 20)
+        .min(area.height.saturating_sub(3))
+        .max(3)
 }
 
 fn confirmation_pane_height(chat: &ChatModel, area: Rect, input_height: u16) -> u16 {
@@ -1185,6 +1213,52 @@ fn confirmation_pane_height(chat: &ChatModel, area: Rect, input_height: u16) -> 
     let desired =
         (confirmation_lines(pc, content_width, max_content_height).len() as u16 + 2).clamp(3, 9);
     desired.min(available)
+}
+
+fn render_shell_pane(
+    f: &mut Frame,
+    active_shell_session: Option<uuid::Uuid>,
+    shell_sessions: &mut HashMap<uuid::Uuid, ShellSession>,
+    area: Rect,
+) {
+    let Some(session_id) = active_shell_session else {
+        return;
+    };
+    let Some(shell) = shell_sessions.get_mut(&session_id) else {
+        return;
+    };
+
+    let inner_cols = area.width.saturating_sub(2).max(1);
+    let inner_rows = area.height.saturating_sub(2).max(1);
+    shell.resize(inner_cols, inner_rows);
+
+    let title = if shell.is_alive() {
+        " Shell | Ctrl+X close "
+    } else {
+        " Shell exited | Ctrl+X close, $ restarts "
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(ACCENT))
+        .title(title)
+        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+
+    if let Some(screen) = shell.screen_snapshot() {
+        let term = PseudoTerminal::new(&screen)
+            .block(block)
+            .style(Style::default().fg(TEXT).bg(Color::Black));
+        f.render_widget(term, area);
+    } else {
+        f.render_widget(
+            Paragraph::new(Text::from(vec![Line::from(Span::styled(
+                "Shell output unavailable",
+                Style::default().fg(ERROR),
+            ))]))
+            .block(block),
+            area,
+        );
+    }
 }
 
 fn render_confirmation_pane(f: &mut Frame, chat: &ChatModel, area: Rect) {
@@ -1449,6 +1523,10 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         k("Tab", "Rotate agent (slash: complete command)"),
         k("↑ / ↓", "Navigate history / command list"),
         k("PgUp / PgDn", "Scroll chat"),
+        Line::from(""),
+        hdr(" Shell Pane"),
+        k("$", "Open shell from empty input"),
+        k("Ctrl+X", "Hide shell pane"),
         Line::from(""),
         hdr(" Slash Commands"),
         k("/help", "Show this help"),

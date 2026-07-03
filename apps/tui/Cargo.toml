@@ -10,6 +10,8 @@ kxai-core = { path = "../../crates/core" }
 kxai-infrastructure = { path = "../../crates/infrastructure" }
 ratatui = "0.30"
 crossterm = "0.28"
+portable-pty = "0.9"
+tui-term = "0.3"
 tokio.workspace = true
 async-trait.workspace = true
 tracing.workspace = true
