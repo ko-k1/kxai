@@ -10,11 +10,6 @@ use crate::model::chat::{AgentType, SLASH_COMMANDS};
 fn handle_slash_command(app: &mut App, input: &str) -> bool {
     let current_dir = app.current_dir.clone();
 
-    if input == "/clear" {
-        app.clear_chat_session();
-        return false;
-    }
-
     if input == "/new" {
         app.start_new_chat_session();
         return false;
@@ -850,6 +845,36 @@ mod tests {
             chat.entries
                 .iter()
                 .all(|entry| entry.text != "Unknown command: /wat. Try /help.")
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn removed_clear_slash_command_is_unknown_and_preserves_chat() {
+        let root = test_root("removed-clear-command");
+        let mut app = test_app(&root);
+
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.messages.push(ChatMessage::user("keep this message"));
+            chat.token_usage = 42;
+            chat.input = "/clear".into();
+            chat.cursor = chat.input.len();
+        }
+
+        assert!(!handle_slash_command(&mut app, "/clear"));
+
+        let chat = app.chat_model.as_ref().unwrap();
+        assert_eq!(chat.messages.len(), 1);
+        assert_eq!(chat.messages[0].content, "keep this message");
+        assert_eq!(chat.token_usage, 42);
+        assert_eq!(chat.input, "");
+        assert_eq!(chat.cursor, 0);
+        assert!(
+            chat.notifications
+                .iter()
+                .any(|notice| notice.text == "Unknown command: /clear. Try /help.")
         );
 
         let _ = std::fs::remove_dir_all(root);

@@ -145,12 +145,6 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
             "/help" => {
                 println!("/exit    Exit chat");
                 println!("/help   Show this message");
-                println!("/clear  Clear conversation");
-                continue;
-            }
-            "/clear" => {
-                agent.clear_conversation();
-                println!("Conversation cleared.");
                 continue;
             }
             _ => {}

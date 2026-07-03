@@ -125,11 +125,6 @@ impl ConversationalAgent {
         }
     }
 
-    pub fn clear_conversation(&mut self) {
-        self.conversation.messages.clear();
-        self.token_usage = 0;
-    }
-
     pub async fn process_turn(
         &mut self,
         user_input: String,

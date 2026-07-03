@@ -338,21 +338,6 @@ impl App {
         self.mode = Mode::Chat;
     }
 
-    pub fn clear_chat_session(&mut self) {
-        self.sync_chat_session();
-        let Some(session_id) = self.session_store.current_id else {
-            return;
-        };
-        let new_head = self.session_store.raw_message_count(session_id);
-        self.session_store.set_compact_head(session_id, new_head);
-        self.session_store.update_token_usage(session_id, 0);
-        if let Some(chat) = self.chat_model.as_mut() {
-            chat.clear_session();
-            chat.mark_session_messages_synced();
-            chat.mark_session_token_synced();
-        }
-    }
-
     pub fn compact_chat_session(&mut self) {
         self.sync_chat_session();
         let Some(session_id) = self.session_store.current_id else {

@@ -267,7 +267,6 @@ OPTIONS:
 COMMANDS (in-chat):
     /exit        Exit chat
     /undo        Undo last destructive operation
-    /clear       Clear conversation history
     /help        Show available commands
 ```
 

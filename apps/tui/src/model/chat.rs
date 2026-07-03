@@ -221,8 +221,8 @@ pub struct ChatCompaction {
 }
 
 pub const SLASH_COMMANDS: &[&str] = &[
-    "/help", "/agent", "/new", "/clear", "/exit", "/retry", "/compact", "/cost", "/model",
-    "/session", "/init",
+    "/help", "/agent", "/new", "/exit", "/retry", "/compact", "/cost", "/model", "/session",
+    "/init",
 ];
 
 impl ChatModel {
@@ -347,10 +347,6 @@ impl ChatModel {
         self.history_index = None;
         self.history_saved_input.clear();
         self.rebuild_entries_from_messages();
-    }
-
-    pub fn clear_session(&mut self) {
-        self.reset_chat_state("Conversation cleared");
     }
 
     pub fn start_new_session(&mut self) {
