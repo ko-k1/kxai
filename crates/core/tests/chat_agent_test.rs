@@ -165,6 +165,57 @@ impl ChatBackend for AskAgentOrderingBackend {
     }
 }
 
+struct ContinuationBackend {
+    calls: AtomicUsize,
+}
+
+impl ContinuationBackend {
+    fn new() -> Self {
+        Self {
+            calls: AtomicUsize::new(0),
+        }
+    }
+
+    fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl ChatBackend for ContinuationBackend {
+    async fn chat(
+        &self,
+        messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, String> {
+        match self.calls.fetch_add(1, Ordering::SeqCst) {
+            0 => Ok(ChatResponse {
+                content: "using a tool".into(),
+                tool_calls: vec![ToolCall {
+                    id: "call_continue".into(),
+                    name: "echo".into(),
+                    args: json!({"text": "hello"}),
+                }],
+                token_usage: 0,
+            }),
+            1 => {
+                assert!(messages.iter().any(|message| {
+                    message.role == ChatRole::Tool
+                        && message.tool_call_id.as_deref() == Some("call_continue")
+                        && message.content.contains("echo: hello")
+                }));
+                Ok(ChatResponse {
+                    content: "finished after continuation".into(),
+                    tool_calls: Vec::new(),
+                    token_usage: 0,
+                })
+            }
+            call => panic!("unexpected backend call {call}"),
+        }
+    }
+}
+
 #[tokio::test]
 async fn test_text_only_response() {
     let backend = Arc::new(TestBackend::new());
@@ -221,6 +272,39 @@ async fn test_tool_call_loop() {
             .any(|e| matches!(e, ChatEvent::ToolSuccess { .. }))
     );
     assert!(events.iter().any(|e| matches!(e, ChatEvent::Done)));
+}
+
+#[tokio::test]
+async fn chat_completes_after_turn_limit_continuation() {
+    let backend = Arc::new(ContinuationBackend::new());
+    let agent_backend: Arc<dyn ChatBackend> = backend.clone();
+    let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(EchoTool)];
+    let config = ChatConfig {
+        allow_destructive: true,
+        max_turns: 1,
+        max_turn_continuations: 1,
+        ..ChatConfig::default()
+    };
+    let mut agent = ConversationalAgent::new(agent_backend, tools, config);
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    agent.process_turn("use a tool".into(), tx).await.unwrap();
+
+    let mut tokens = Vec::new();
+    let mut done = false;
+    while let Some(event) = rx.recv().await {
+        match event {
+            ChatEvent::Token(token) => tokens.push(token),
+            ChatEvent::Done => done = true,
+            _ => {}
+        }
+    }
+
+    let text: String = tokens.into_iter().collect();
+    assert_eq!(backend.calls(), 2);
+    assert!(text.contains("finished after continuation"));
+    assert!(!text.contains("Reached maximum turn limit."));
+    assert!(done);
 }
 
 #[tokio::test]

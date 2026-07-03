@@ -49,7 +49,7 @@ reading_order: 0
 
 **Chat Compaction** — The implemented TUI `/compact` operation for chat history. It deterministically keeps the last 5 messages, prepends a local summary of earlier messages, archives removed messages under `.kxai/session/{uuid}/compactions/{ts}-raw.jsonl`, and resets session token usage without calling an LLM.
 
-**ChatConfig** — *(See ConversationalAgent)* Configuration for the conversational agent: `allow_destructive`, `max_turns`, `system_prompt`, `max_tool_retries`.
+**ChatConfig** — *(See ConversationalAgent)* Configuration for the conversational agent: `allow_destructive`, `max_turns`, `max_turn_continuations`, `max_tokens`, and `system_prompt`. `max_turns` is the per-chunk model-turn limit; `max_turn_continuations` controls how many automatic chunks may follow. The final `Reached maximum turn limit.` message is emitted only after the total guard is exhausted.
 
 **ChatEvent** — A typed event emitted by the conversational agent during a conversation turn. Variants: `Token`, `ToolCallMade`, `ToolSuccess`, `ToolError`, `ConfirmRequest`, `Done`. Each UI layer renders these according to its visibility settings.
 

@@ -30,6 +30,7 @@ use events::WorkerLoopObserver;
 use prompt::build_system_prompt;
 
 const MAX_TOOL_TURNS: u32 = 25;
+const MAX_TOOL_TURN_CONTINUATIONS: u32 = 7;
 
 pub struct WorkerAgent {
     task: Task,
@@ -153,11 +154,18 @@ impl AgentBehavior for WorkerAgent {
             &chat_backend,
             &tools,
             &mut conversation,
-            ToolLoopConfig::new(MAX_TOOL_TURNS),
+            ToolLoopConfig::new(MAX_TOOL_TURNS).with_max_continuations(MAX_TOOL_TURN_CONTINUATIONS),
             &mut observer,
         )
         .await
         .map_err(|e| AgentError::SpawnFailed(format!("backend think error: {e}")))?;
+
+        if outcome.hit_turn_limit {
+            return Err(AgentError::SpawnFailed(format!(
+                "tool loop exhausted maximum turn guard after {} model turns",
+                outcome.turns
+            )));
+        }
 
         let latency_ms = started.elapsed().as_millis() as u64;
         let changes = observer.into_change_tracker().file_changes().await;

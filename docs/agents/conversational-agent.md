@@ -119,19 +119,25 @@ pub struct ChatConfig {
     /// Maximum conversation turns before forcing a break
     pub max_turns: u32,
 
+    /// Number of automatic continuation chunks after the first max_turns chunk
+    pub max_turn_continuations: u32,
+
+    /// Soft token budget tracked by the chat UI/session
+    pub max_tokens: u64,
+
     /// System prompt prepended to every conversation
     pub system_prompt: String,
-
-    /// How many times to retry a tool call on error before giving up
-    pub max_tool_retries: u8,
 }
 ```
 
 Default values:
 - `allow_destructive`: `false`
-- `max_turns`: `50`
+- `max_turns`: `50` model turns per tool-loop chunk
+- `max_turn_continuations`: `4`, allowing up to `50 * (4 + 1) = 250` model turns before the final guard trips
+- `max_tokens`: `200000`
 - `system_prompt`: `"You are kxai, a helpful AI assistant integrated with a codebase. You can search files, read and write code, run commands, and spawn coding tasks. Always explain what you are doing."`
-- `max_tool_retries`: `3`
+
+`max_turns` is a per-chunk safety limit, not the total turn budget when continuations are enabled. At each chunk boundary the shared tool loop continues automatically without appending the user-visible maximum-turn message. The message `Reached maximum turn limit.` is appended and streamed only after all configured continuation chunks are exhausted.
 
 ### ConversationalAgent
 
@@ -158,7 +164,7 @@ impl ConversationalAgent {
 ```
 1. Append user_input as User message to conversation
 
-2. Loop (up to max_tool_retries tool calls per user turn):
+2. Loop (up to `max_turns * (max_turn_continuations + 1)` model turns):
    a. Call backend.think_with_tools_stream(conversation, tool_defs)
       → Returns Stream<Item = ChatEvent>
       → Forward all events to caller

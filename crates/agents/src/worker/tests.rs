@@ -57,8 +57,12 @@ fn response(content: &str, token_usage: u64, tool_calls: Vec<ToolCall>) -> Respo
 }
 
 fn tool_call(name: &str, args: serde_json::Value) -> ToolCall {
+    tool_call_with_id(&format!("call_{name}"), name, args)
+}
+
+fn tool_call_with_id(id: &str, name: &str, args: serde_json::Value) -> ToolCall {
     ToolCall {
-        id: format!("call_{name}"),
+        id: id.into(),
         name: name.into(),
         args,
     }
@@ -144,6 +148,71 @@ async fn worker_executes_tool_call() {
                 if tool == "read_file" && result.contains("pub fn old")
         )
     }));
+}
+
+#[tokio::test]
+async fn worker_succeeds_after_tool_turn_continuation() {
+    let repo = Arc::new(MockRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+
+    let mut responses = Vec::new();
+    for turn in 0..25 {
+        responses.push(response(
+            &format!("checking {turn}"),
+            1,
+            vec![tool_call_with_id(
+                &format!("call_{turn}"),
+                "read_file",
+                json!({"path": "src/lib.rs"}),
+            )],
+        ));
+    }
+    responses.push(response("completed after continuation", 1, vec![]));
+    let backend = Arc::new(ScriptedBackend::new(responses));
+
+    let (output, _) = run_worker(task("src/lib.rs"), backend.clone(), repo).await;
+
+    assert_eq!(output.reasoning, "completed after continuation");
+    assert_eq!(output.token_usage, 26);
+    assert_eq!(backend.conversations.lock().unwrap().len(), 26);
+}
+
+#[tokio::test]
+async fn worker_errors_when_total_turn_guard_is_exhausted() {
+    let repo = Arc::new(MockRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+
+    let mut responses = Vec::new();
+    for turn in 0..200 {
+        responses.push(response(
+            &format!("checking {turn}"),
+            1,
+            vec![tool_call_with_id(
+                &format!("call_{turn}"),
+                "read_file",
+                json!({"path": "src/lib.rs"}),
+            )],
+        ));
+    }
+    let backend = Arc::new(ScriptedBackend::new(responses));
+    let task = task("src/lib.rs");
+    let agent_id = AgentId::new();
+    let agent =
+        WorkerAgent::new(task, agent_id, backend.clone(), repo, "test-model".into()).unwrap();
+    let mut mailbox = Mailbox::new(agent_id);
+    let bus = EventBus::new();
+
+    let err = agent.execute(&mut mailbox, &bus).await.unwrap_err();
+
+    assert!(
+        err.to_string()
+            .contains("tool loop exhausted maximum turn guard after 200 model turns")
+    );
+    assert_eq!(backend.conversations.lock().unwrap().len(), 200);
 }
 
 #[tokio::test]

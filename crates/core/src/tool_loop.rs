@@ -8,6 +8,7 @@ use crate::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
 #[derive(Debug, Clone)]
 pub struct ToolLoopConfig {
     pub max_turns: u32,
+    pub max_continuations: u32,
     pub max_turn_message: String,
 }
 
@@ -15,8 +16,14 @@ impl ToolLoopConfig {
     pub fn new(max_turns: u32) -> Self {
         Self {
             max_turns,
+            max_continuations: 0,
             max_turn_message: "Reached maximum turn limit.".into(),
         }
+    }
+
+    pub fn with_max_continuations(mut self, max_continuations: u32) -> Self {
+        self.max_continuations = max_continuations;
+        self
     }
 }
 
@@ -55,6 +62,15 @@ pub trait ToolLoopObserver: Send {
 
     async fn on_tool_result(&mut self, _call: &ToolCall, _result: &ToolResult) {}
 
+    async fn on_turn_limit_continue(
+        &mut self,
+        _completed_turns: u32,
+        _max_turns: u32,
+        _continuation: u32,
+        _max_continuations: u32,
+    ) {
+    }
+
     async fn on_max_turns(&mut self, _message: &str) {}
 }
 
@@ -72,8 +88,11 @@ pub async fn run_tool_loop(
 ) -> Result<ToolLoopOutcome, String> {
     let tool_defs: Vec<ToolDef> = tools.iter().map(|t| t.def()).collect();
     let mut accumulated_tokens = 0u64;
+    let total_turn_limit = config
+        .max_turns
+        .saturating_mul(config.max_continuations.saturating_add(1));
 
-    for turn in 0..config.max_turns {
+    for turn in 0..total_turn_limit {
         normalize_tool_call_messages(&mut conversation.messages);
         observer.before_model_turn(turn).await?;
 
@@ -129,6 +148,22 @@ pub async fn run_tool_loop(
         for message in deferred_user_messages {
             conversation.messages.push(ChatMessage::user(message));
         }
+
+        let completed_turns = turn + 1;
+        if config.max_turns > 0
+            && completed_turns < total_turn_limit
+            && completed_turns % config.max_turns == 0
+        {
+            let continuation = completed_turns / config.max_turns;
+            observer
+                .on_turn_limit_continue(
+                    completed_turns,
+                    config.max_turns,
+                    continuation,
+                    config.max_continuations,
+                )
+                .await;
+        }
     }
 
     let message = config.max_turn_message;
@@ -137,7 +172,7 @@ pub async fn run_tool_loop(
     Ok(ToolLoopOutcome {
         final_content: message,
         token_usage: accumulated_tokens,
-        turns: config.max_turns,
+        turns: total_turn_limit,
         hit_turn_limit: true,
     })
 }
@@ -258,6 +293,10 @@ pub fn tool_result_message(result: &ToolResult) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
     use serde_json::json;
 
     fn tool_call(id: &str) -> ToolCall {
@@ -266,6 +305,128 @@ mod tests {
             name: "search".into(),
             args: json!({}),
         }
+    }
+
+    fn response(content: &str, tool_calls: Vec<ToolCall>) -> ChatResponse {
+        ChatResponse {
+            content: content.into(),
+            tool_calls,
+            token_usage: 1,
+        }
+    }
+
+    struct ScriptedBackend {
+        responses: Mutex<VecDeque<ChatResponse>>,
+    }
+
+    impl ScriptedBackend {
+        fn new(responses: Vec<ChatResponse>) -> Self {
+            Self {
+                responses: Mutex::new(responses.into()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl ChatBackend for ScriptedBackend {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, String> {
+            self.responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .ok_or_else(|| "no scripted response".to_string())
+        }
+    }
+
+    struct SearchTool;
+
+    #[async_trait]
+    impl Tool for SearchTool {
+        fn def(&self) -> ToolDef {
+            ToolDef {
+                name: "search".into(),
+                description: "searches".into(),
+                input_schema: json!({"type": "object"}),
+                is_destructive: false,
+            }
+        }
+
+        async fn call(&self, _args: serde_json::Value) -> ToolResult {
+            ToolResult::Text("search result".into())
+        }
+    }
+
+    #[tokio::test]
+    async fn continues_across_chunk_turn_limit_and_returns_final_text() {
+        let backend = ScriptedBackend::new(vec![
+            response("searching once", vec![tool_call("call_1")]),
+            response("searching twice", vec![tool_call("call_2")]),
+            response("finished", vec![]),
+        ]);
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(SearchTool)];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("use tools"));
+        let mut observer = NoopToolLoopObserver;
+
+        let outcome = run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(1).with_max_continuations(2),
+            &mut observer,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome.final_content, "finished");
+        assert_eq!(outcome.turns, 3);
+        assert!(!outcome.hit_turn_limit);
+        assert!(
+            !conversation
+                .messages
+                .iter()
+                .any(|message| message.content == "Reached maximum turn limit.")
+        );
+    }
+
+    #[tokio::test]
+    async fn appends_max_turn_message_only_after_total_guard_is_exhausted() {
+        let backend = ScriptedBackend::new(vec![
+            response("searching once", vec![tool_call("call_1")]),
+            response("searching twice", vec![tool_call("call_2")]),
+        ]);
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(SearchTool)];
+        let mut conversation = Conversation::new(None);
+        conversation
+            .messages
+            .push(ChatMessage::user("keep using tools"));
+        let mut observer = NoopToolLoopObserver;
+
+        let outcome = run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(1).with_max_continuations(1),
+            &mut observer,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome.final_content, "Reached maximum turn limit.");
+        assert_eq!(outcome.turns, 2);
+        assert!(outcome.hit_turn_limit);
+        assert_eq!(
+            conversation
+                .messages
+                .last()
+                .map(|message| message.content.as_str()),
+            Some("Reached maximum turn limit.")
+        );
     }
 
     #[test]

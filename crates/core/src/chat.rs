@@ -20,6 +20,7 @@ pub enum ConfirmationAction {
 pub struct ChatConfig {
     pub allow_destructive: bool,
     pub max_turns: u32,
+    pub max_turn_continuations: u32,
     pub max_tokens: u64,
     pub system_prompt: String,
 }
@@ -29,6 +30,7 @@ impl Default for ChatConfig {
         Self {
             allow_destructive: false,
             max_turns: 50,
+            max_turn_continuations: 4,
             max_tokens: 200_000,
             system_prompt: "\
 You are kxai, a helpful AI assistant integrated with a codebase. \
@@ -152,7 +154,8 @@ impl ConversationalAgent {
             self.backend.as_ref(),
             &self.tools,
             &mut self.conversation,
-            ToolLoopConfig::new(self.config.max_turns),
+            ToolLoopConfig::new(self.config.max_turns)
+                .with_max_continuations(self.config.max_turn_continuations),
             &mut observer,
         )
         .await?;
