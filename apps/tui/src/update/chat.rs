@@ -180,7 +180,6 @@ fn should_open_shell_from_key(app: &App, key: &crossterm::event::KeyEvent) -> bo
     app.chat_model.as_ref().is_some_and(|chat| {
         chat.input.is_empty()
             && chat.cursor == 0
-            && !chat.agent_busy
             && chat.pending_confirmation.is_none()
             && !chat.show_help
             && !chat.show_agent_picker
@@ -1157,6 +1156,22 @@ mod tests {
         assert!(!should_open_shell_from_key(
             &app,
             &KeyEvent::new(KeyCode::Char('$'), KeyModifiers::CONTROL)
+        ));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn dollar_shell_trigger_allows_busy_agent() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("shell-trigger-busy");
+        let mut app = test_app(&root);
+        app.chat_model.as_mut().unwrap().agent_busy = true;
+
+        assert!(should_open_shell_from_key(
+            &app,
+            &KeyEvent::new(KeyCode::Char('$'), KeyModifiers::SHIFT)
         ));
 
         let _ = std::fs::remove_dir_all(root);
