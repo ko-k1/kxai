@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use chrono::Local;
+use chrono::{DateTime, Local, Utc};
 use kxai_core::chat::{
     ChatBackend, ChatConfig, ChatEvent, ConfirmationAction, ConversationalAgent,
 };
@@ -10,6 +10,8 @@ use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
 use ratatui::{layout::Rect, style::Color, text::Line};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+
+use crate::session::SessionInfo;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AgentType {
@@ -170,6 +172,7 @@ pub struct ChatModel {
     pub agent_picker_area: Rect,
     pub show_session_picker: bool,
     pub session_picker_selection: usize,
+    pub session_search: String,
     pub session_picker_area: Rect,
     pub scrollbar_area: Rect,
     pub max_scroll: usize,
@@ -254,6 +257,7 @@ impl ChatModel {
             agent_picker_area: Rect::default(),
             show_session_picker: false,
             session_picker_selection: 0,
+            session_search: String::new(),
             session_picker_area: Rect::default(),
             scrollbar_area: Rect::default(),
             max_scroll: 0,
@@ -362,6 +366,7 @@ impl ChatModel {
         self.show_help = false;
         self.show_agent_picker = false;
         self.show_session_picker = false;
+        self.session_search.clear();
         self.scroll = 0;
         self.auto_scroll = true;
         self.max_scroll = 0;
@@ -894,6 +899,76 @@ impl ChatModel {
         self.cursor = self.input.len();
     }
 
+    pub fn clear_session_search(&mut self) {
+        self.session_search.clear();
+        self.session_picker_selection = 0;
+    }
+
+    pub fn clamp_session_picker_selection(&mut self, session_count: usize) {
+        if session_count == 0 {
+            self.session_picker_selection = 0;
+        } else {
+            self.session_picker_selection = self
+                .session_picker_selection
+                .min(session_count.saturating_sub(1));
+        }
+    }
+
+    pub fn session_picker_sessions<'a>(&self, sessions: &'a [SessionInfo]) -> Vec<&'a SessionInfo> {
+        let mut filtered: Vec<&SessionInfo> = sessions
+            .iter()
+            .filter(|info| self.session_matches_search(info))
+            .collect();
+        filtered.sort_by_key(|info| info.updated_at);
+        filtered.reverse();
+        filtered
+    }
+
+    pub fn session_picker_ids(&self, sessions: &[SessionInfo]) -> Vec<uuid::Uuid> {
+        self.session_picker_sessions(sessions)
+            .into_iter()
+            .map(|info| info.id)
+            .collect()
+    }
+
+    pub fn session_picker_title(info: &SessionInfo) -> String {
+        let title = info.title.trim();
+        if title.is_empty() {
+            "Untitled".to_string()
+        } else {
+            title.to_string()
+        }
+    }
+
+    pub fn session_picker_short_id(id: uuid::Uuid) -> String {
+        id.to_string().chars().take(8).collect()
+    }
+
+    pub fn session_picker_timestamp(ts: DateTime<Utc>) -> String {
+        ts.with_timezone(&Local)
+            .format("%Y-%m-%d %H:%M")
+            .to_string()
+    }
+
+    fn session_matches_search(&self, info: &SessionInfo) -> bool {
+        let query = self.session_search.trim().to_ascii_lowercase();
+        if query.is_empty() {
+            return true;
+        }
+
+        let fields = [
+            Self::session_picker_title(info),
+            info.id.to_string(),
+            Self::session_picker_short_id(info.id),
+            info.agent.clone(),
+            info.model.clone(),
+            Self::session_picker_timestamp(info.updated_at),
+        ];
+        fields
+            .iter()
+            .any(|field| field.to_ascii_lowercase().contains(&query))
+    }
+
     pub fn insert_at_cursor(&mut self, c: char) {
         if self.cursor >= self.input.len() {
             self.input.push(c);
@@ -1099,12 +1174,64 @@ mod tests {
         }
     }
 
+    fn session_info_for_test(
+        id: uuid::Uuid,
+        title: &str,
+        agent: &str,
+        model: &str,
+        updated_at: DateTime<Utc>,
+    ) -> SessionInfo {
+        SessionInfo {
+            id,
+            title: title.to_string(),
+            created_at: updated_at,
+            updated_at,
+            compact_head: 0,
+            token_usage: 0,
+            message_count: 0,
+            agent: agent.to_string(),
+            model: model.to_string(),
+        }
+    }
+
     #[test]
     fn agent_type_next_in_rotation_follows_picker_order() {
         assert_eq!(AgentType::Build.next_in_rotation(), AgentType::Plan);
         assert_eq!(AgentType::Plan.next_in_rotation(), AgentType::Ask);
         assert_eq!(AgentType::Ask.next_in_rotation(), AgentType::Refactor);
         assert_eq!(AgentType::Refactor.next_in_rotation(), AgentType::Build);
+    }
+
+    #[test]
+    fn session_picker_filters_by_visible_fields() {
+        use chrono::TimeZone;
+
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+        let alpha_id = uuid::Uuid::parse_str("01890abc-def0-7000-8000-000000000001").unwrap();
+        let beta_id = uuid::Uuid::parse_str("02890abc-def0-7000-8000-000000000002").unwrap();
+        let alpha_ts = Utc.with_ymd_and_hms(2026, 7, 4, 12, 30, 0).unwrap();
+        let beta_ts = Utc.with_ymd_and_hms(2026, 7, 3, 8, 0, 0).unwrap();
+        let sessions = vec![
+            session_info_for_test(alpha_id, "Deploy Alpha", "Build", "gpt-alpha", alpha_ts),
+            session_info_for_test(beta_id, "Review Beta", "Ask", "gpt-beta", beta_ts),
+        ];
+        let alpha_visible_ts = ChatModel::session_picker_timestamp(alpha_ts);
+
+        for query in [
+            "deploy",
+            "01890abc-def0-7000-8000-000000000001",
+            "01890abc",
+            "build",
+            "gpt-alpha",
+            alpha_visible_ts.as_str(),
+        ] {
+            chat.session_search = query.to_string();
+            assert_eq!(chat.session_picker_ids(&sessions), vec![alpha_id]);
+        }
+
+        chat.session_search.clear();
+        assert_eq!(chat.session_picker_ids(&sessions), vec![alpha_id, beta_id]);
     }
 
     #[test]

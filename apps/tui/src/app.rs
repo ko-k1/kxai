@@ -231,6 +231,7 @@ impl App {
         chat.switch_agent(backend, tools, config, model_name);
         chat.restore_session(messages, token_usage);
         chat.show_session_picker = false;
+        chat.session_search.clear();
         chat.session_picker_selection =
             session_selection_index(&self.session_store.sessions, session_id);
         chat.notify_info(format!("Loaded session: {}", session_display_title(&info)));

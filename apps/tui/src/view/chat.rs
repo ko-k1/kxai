@@ -1,4 +1,4 @@
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Utc};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -18,7 +18,10 @@ use crate::model::chat::{
 use crate::session::{SessionInfo, SessionStore};
 use crate::shell::ShellSession;
 use crate::view::theme::*;
-use tui_term::widget::PseudoTerminal;
+use tui_term::{
+    vt100,
+    widget::{PseudoTerminal, Screen as TerminalScreen},
+};
 
 const USER_BG: Color = Color::Rgb(27, 33, 42);
 const USER_HORIZONTAL_PADDING: usize = 1;
@@ -33,6 +36,39 @@ const TOOL_DIFF_REMOVE_BG: Color = Color::Rgb(72, 35, 37);
 const NOTIFICATION_MAX_WIDTH: u16 = 54;
 const NOTIFICATION_MIN_WIDTH: u16 = 18;
 const NOTIFICATION_MAX_HEIGHT: u16 = 10;
+const SHELL_OUTPUT_BAND_HEIGHT: u16 = 10;
+
+struct ScreenRegion<'a> {
+    screen: &'a vt100::Screen,
+    row_offset: u16,
+    rows: u16,
+    cols: u16,
+    show_cursor: bool,
+}
+
+impl TerminalScreen for ScreenRegion<'_> {
+    type C = vt100::Cell;
+
+    fn cell(&self, row: u16, col: u16) -> Option<&Self::C> {
+        if row >= self.rows || col >= self.cols {
+            return None;
+        }
+        self.screen.cell(row.saturating_add(self.row_offset), col)
+    }
+
+    fn hide_cursor(&self) -> bool {
+        if !self.show_cursor || self.screen.hide_cursor() {
+            return true;
+        }
+        let (row, _) = self.screen.cursor_position();
+        row < self.row_offset || row >= self.row_offset.saturating_add(self.rows)
+    }
+
+    fn cursor_position(&self) -> (u16, u16) {
+        let (row, col) = self.screen.cursor_position();
+        (row.saturating_sub(self.row_offset), col)
+    }
+}
 
 fn render_cache_key(text: &str, width: u16, mode: markdown::MarkdownRenderMode) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -956,13 +992,13 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), input_inner).len()
     };
     let input_height = if shell_visible {
-        shell_pane_height(area)
+        shell_input_height(area)
     } else {
         (input_wrapped + 2)
             .min(area.height.saturating_sub(3) as usize)
             .max(3) as u16
     };
-    let show_slash = !shell_visible && chat.input.starts_with('/');
+    let show_slash = should_show_slash_pane(chat, shell_visible);
     let confirmation_height = confirmation_pane_height(chat, area, input_height);
 
     let layout_constraints = if confirmation_height > 0 {
@@ -1048,8 +1084,45 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         lines.extend(entry.cached_lines.iter().cloned());
     }
 
+    let msg_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(BORDER))
+        .title(" Chat ")
+        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+
+    f.render_widget(&msg_block, chat_area);
+
+    let inner = msg_block.inner(chat_area);
+    let (shell_output_area, transcript_outer_area) = if shell_visible {
+        let shell_height = shell_output_band_height(inner);
+        if shell_height == 0 {
+            (None, inner)
+        } else {
+            let parts = Layout::default()
+                .direction(Direction::Vertical)
+                .constraints([Constraint::Length(shell_height), Constraint::Min(1)])
+                .split(inner);
+            (Some(parts[0]), parts[1])
+        }
+    } else {
+        (None, inner)
+    };
+
+    if let Some(shell_area) = shell_output_area {
+        render_shell_surfaces(
+            f,
+            app.active_shell_session,
+            &mut app.shell_sessions,
+            shell_area,
+            input_area,
+            chat.pending_confirmation.is_some(),
+        );
+    }
+
     let status_h: u16 = if chat.agent_busy { 1 } else { 0 };
-    let widget_lines = (chat_area.height.saturating_sub(2).saturating_sub(status_h)) as usize;
+    let transcript_height = transcript_outer_area.height.saturating_sub(status_h);
+    let widget_lines = transcript_height as usize;
     let max_scroll = lines.len().saturating_sub(widget_lines);
     if chat.auto_scroll {
         chat.scroll = max_scroll;
@@ -1066,17 +1139,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         .take(widget_lines)
         .collect();
 
-    let msg_block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(BORDER))
-        .title(" Chat ")
-        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
-
     chat.max_scroll = max_scroll;
-    f.render_widget(&msg_block, chat_area);
-
-    let inner = msg_block.inner(chat_area);
     let has_scrollbar = max_scroll > 0;
     let inner_chunks = Layout::default()
         .direction(Direction::Horizontal)
@@ -1084,7 +1147,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             Constraint::Min(1),
             Constraint::Length(if has_scrollbar { 1 } else { 0 }),
         ])
-        .split(inner);
+        .split(transcript_outer_area);
 
     let raw_content_area = inner_chunks[0];
     let scrollbar_area = inner_chunks[if has_scrollbar { 1 } else { 0 }];
@@ -1159,14 +1222,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         render_confirmation_pane(f, chat, confirmation_area);
     }
 
-    if shell_visible {
-        render_shell_pane(
-            f,
-            app.active_shell_session,
-            &mut app.shell_sessions,
-            input_area,
-        );
-    } else {
+    if !shell_visible {
         render_input(f, chat, app.thinking_wave_phase, input_area);
         if show_slash {
             render_slash_pane(f, chat, app.thinking_wave_phase, input_area);
@@ -1186,15 +1242,35 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     }
 }
 
-fn shell_pane_height(area: Rect) -> u16 {
-    if area.height <= 6 {
-        return area.height.saturating_sub(1).max(3);
-    }
+fn should_show_slash_pane(chat: &ChatModel, shell_visible: bool) -> bool {
+    should_show_slash_pane_for_state(
+        &chat.input,
+        chat.pending_confirmation.is_some(),
+        shell_visible,
+    )
+}
 
-    let target = area.height.saturating_mul(45) / 100;
-    target
-        .clamp(8, 20)
-        .min(area.height.saturating_sub(3))
+fn should_show_slash_pane_for_state(
+    input: &str,
+    pending_confirmation: bool,
+    shell_visible: bool,
+) -> bool {
+    !shell_visible && !pending_confirmation && input.starts_with('/')
+}
+
+fn shell_input_height(area: Rect) -> u16 {
+    3.min(area.height).max(1)
+}
+
+fn shell_output_band_height(area: Rect) -> u16 {
+    if area.height == 0 {
+        return 0;
+    }
+    if area.height <= 3 {
+        return area.height;
+    }
+    SHELL_OUTPUT_BAND_HEIGHT
+        .min(area.height.saturating_sub(1))
         .max(3)
 }
 
@@ -1215,11 +1291,13 @@ fn confirmation_pane_height(chat: &ChatModel, area: Rect, input_height: u16) -> 
     desired.min(available)
 }
 
-fn render_shell_pane(
+fn render_shell_surfaces(
     f: &mut Frame,
     active_shell_session: Option<uuid::Uuid>,
     shell_sessions: &mut HashMap<uuid::Uuid, ShellSession>,
-    area: Rect,
+    output_area: Rect,
+    input_area: Rect,
+    muted: bool,
 ) {
     let Some(session_id) = active_shell_session else {
         return;
@@ -1228,37 +1306,129 @@ fn render_shell_pane(
         return;
     };
 
-    let inner_cols = area.width.saturating_sub(2).max(1);
-    let inner_rows = area.height.saturating_sub(2).max(1);
-    shell.resize(inner_cols, inner_rows);
+    let output_rows = output_area.height.saturating_sub(2);
+    let input_rows = input_area.height.saturating_sub(2);
+    let inner_cols = output_area
+        .width
+        .min(input_area.width)
+        .saturating_sub(2)
+        .max(1);
+    let total_rows = output_rows.saturating_add(input_rows).max(1);
+    shell.resize(inner_cols, total_rows);
 
     let title = if shell.is_alive() {
+        " Shell Output "
+    } else {
+        " Shell Exited "
+    };
+    let output_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(if muted { MUTED } else { ACCENT }))
+        .title(title)
+        .title_style(
+            Style::default()
+                .fg(if muted { MUTED } else { ACCENT })
+                .add_modifier(Modifier::BOLD),
+        );
+
+    let input_title = if muted {
+        " Shell paused "
+    } else if shell.is_alive() {
         " Shell | Ctrl+X close "
     } else {
         " Shell exited | Ctrl+X close, $ restarts "
     };
-    let block = Block::default()
+    let input_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(ACCENT))
-        .title(title)
-        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+        .border_style(Style::default().fg(if muted { MUTED } else { ACCENT }))
+        .title(input_title)
+        .title_style(
+            Style::default()
+                .fg(if muted { MUTED } else { ACCENT })
+                .add_modifier(Modifier::BOLD),
+        );
 
     if let Some(screen) = shell.screen_snapshot() {
-        let term = PseudoTerminal::new(&screen)
-            .block(block)
-            .style(Style::default().fg(TEXT).bg(Color::Black));
-        f.render_widget(term, area);
+        if muted {
+            render_muted_shell_region(
+                f,
+                &screen,
+                output_area,
+                output_block,
+                0,
+                output_rows,
+                inner_cols,
+            );
+            render_muted_shell_region(
+                f,
+                &screen,
+                input_area,
+                input_block,
+                output_rows,
+                input_rows,
+                inner_cols,
+            );
+        } else {
+            let output_region = ScreenRegion {
+                screen: &screen,
+                row_offset: 0,
+                rows: output_rows,
+                cols: inner_cols,
+                show_cursor: false,
+            };
+            let input_region = ScreenRegion {
+                screen: &screen,
+                row_offset: output_rows,
+                rows: input_rows,
+                cols: inner_cols,
+                show_cursor: true,
+            };
+            f.render_widget(
+                PseudoTerminal::new(&output_region).block(output_block),
+                output_area,
+            );
+            f.render_widget(
+                PseudoTerminal::new(&input_region).block(input_block),
+                input_area,
+            );
+        }
     } else {
         f.render_widget(
             Paragraph::new(Text::from(vec![Line::from(Span::styled(
                 "Shell output unavailable",
                 Style::default().fg(ERROR),
             ))]))
-            .block(block),
-            area,
+            .block(output_block),
+            output_area,
+        );
+        f.render_widget(
+            Paragraph::new(Text::from(vec![Line::from("")])).block(input_block),
+            input_area,
         );
     }
+}
+
+fn render_muted_shell_region(
+    f: &mut Frame,
+    screen: &vt100::Screen,
+    area: Rect,
+    block: Block,
+    row_offset: u16,
+    rows: u16,
+    cols: u16,
+) {
+    let mut lines: Vec<Line> = screen
+        .rows(0, cols)
+        .skip(row_offset as usize)
+        .take(rows as usize)
+        .map(|row| Line::from(Span::styled(row, Style::default().fg(MUTED))))
+        .collect();
+    while lines.len() < rows as usize {
+        lines.push(Line::from(""));
+    }
+    f.render_widget(Paragraph::new(Text::from(lines)).block(block), area);
 }
 
 fn render_confirmation_pane(f: &mut Frame, chat: &ChatModel, area: Rect) {
@@ -1351,7 +1521,7 @@ fn confirmation_help_line(pc: &PendingConfirmation, max_width: usize) -> Line<'s
     let help = if pc.ask_mode {
         "Enter to send · Esc back"
     } else {
-        "↑↓/Tab select · Enter confirm · Esc deny"
+        "hjkl/Tab · Enter confirm · Esc deny"
     };
     clip_line(
         Line::from(Span::styled(help, Style::default().fg(MUTED))),
@@ -1613,7 +1783,7 @@ fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
     }
     content.push(Line::from(""));
     content.push(Line::from(Span::styled(
-        "  ↑/↓ select · Enter confirm · Esc cancel",
+        "  ↑/↓ or j/k select · Enter confirm · Esc cancel",
         Style::default().fg(MUTED),
     )));
 
@@ -1648,12 +1818,10 @@ fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
 fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionStore, area: Rect) {
     use ratatui::widgets::Wrap;
 
-    let mut sessions: Vec<&SessionInfo> = store.sessions.iter().collect();
-    sessions.sort_by_key(|info| info.updated_at);
-    sessions.reverse();
-
     let popup_area = super::centered_rect(area, 70, 62);
     chat.session_picker_area = popup_area;
+    let sessions = chat.session_picker_sessions(&store.sessions);
+    chat.clamp_session_picker_selection(sessions.len());
 
     let block = Block::default()
         .borders(Borders::ALL)
@@ -1668,25 +1836,31 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
             "  Select Session",
             Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
         )),
+        session_search_line(
+            &chat.session_search,
+            popup_area.width.saturating_sub(4) as usize,
+        ),
         Line::from(Span::styled(
-            "  Enter to load · Esc to close",
+            "  Type to filter · ↑/↓ navigate · Enter load · Esc close",
             Style::default().fg(MUTED),
         )),
         Line::from(""),
     ];
 
-    if sessions.is_empty() {
+    if store.sessions.is_empty() {
         content.push(Line::from(Span::styled(
             "  No saved sessions",
             Style::default().fg(MUTED),
         )));
+    } else if sessions.is_empty() {
+        content.push(Line::from(Span::styled(
+            "  No matching sessions",
+            Style::default().fg(MUTED),
+        )));
     } else {
-        let selected = chat
-            .session_picker_selection
-            .min(sessions.len().saturating_sub(1));
-        chat.session_picker_selection = selected;
+        let selected = chat.session_picker_selection;
 
-        let list_height = popup_area.height.saturating_sub(11).max(1) as usize;
+        let list_height = popup_area.height.saturating_sub(12).max(1) as usize;
         let half = list_height / 2;
         let mut start = selected.saturating_sub(half);
         if start + list_height > sessions.len() {
@@ -1742,6 +1916,28 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
             .wrap(Wrap { trim: false }),
         popup_area,
     );
+
+    let prefix_width = "  Search: ".chars().count() as u16;
+    let search_width = popup_area.width.saturating_sub(4 + prefix_width);
+    let search_cursor = chat
+        .session_search
+        .chars()
+        .count()
+        .min(search_width as usize) as u16;
+    let cursor_col = (popup_area.x + 1 + prefix_width + search_cursor)
+        .min(popup_area.x + popup_area.width.saturating_sub(2));
+    let cursor_row = (popup_area.y + 3).min(popup_area.y + popup_area.height.saturating_sub(2));
+    f.set_cursor_position((cursor_col, cursor_row));
+}
+
+fn session_search_line(query: &str, max_width: usize) -> Line<'static> {
+    let prefix = "  Search: ";
+    let value_width = max_width.saturating_sub(prefix.chars().count());
+    let value = truncate_chars(query, value_width.max(1));
+    Line::from(vec![
+        Span::styled(prefix, Style::default().fg(MUTED)),
+        Span::styled(value, Style::default().fg(TEXT)),
+    ])
 }
 
 fn session_line(
@@ -1789,22 +1985,15 @@ fn session_line(
 }
 
 fn session_title(info: &SessionInfo) -> String {
-    let title = info.title.trim();
-    if title.is_empty() {
-        "Untitled".to_string()
-    } else {
-        title.to_string()
-    }
+    ChatModel::session_picker_title(info)
 }
 
 fn short_session_id(id: uuid::Uuid) -> String {
-    id.to_string().chars().take(8).collect()
+    ChatModel::session_picker_short_id(id)
 }
 
 fn format_ts(ts: DateTime<Utc>) -> String {
-    ts.with_timezone(&Local)
-        .format("%Y-%m-%d %H:%M")
-        .to_string()
+    ChatModel::session_picker_timestamp(ts)
 }
 
 fn truncate_chars(value: &str, max_chars: usize) -> String {
@@ -2135,6 +2324,30 @@ mod tests {
             ask_mode,
             koteli_path: std::path::PathBuf::new(),
         }
+    }
+
+    #[test]
+    fn slash_popup_is_hidden_while_confirmation_is_pending() {
+        assert!(should_show_slash_pane_for_state("/ag", false, false));
+        assert!(!should_show_slash_pane_for_state("/ag", true, false));
+        assert!(!should_show_slash_pane_for_state("/ag", false, true));
+    }
+
+    #[test]
+    fn shell_layout_uses_top_band_and_compact_input() {
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 30,
+        };
+
+        assert_eq!(shell_input_height(area), 3);
+        assert_eq!(shell_output_band_height(area), SHELL_OUTPUT_BAND_HEIGHT);
+
+        let short = Rect { height: 4, ..area };
+        assert_eq!(shell_input_height(short), 3);
+        assert_eq!(shell_output_band_height(short), 3);
     }
 
     #[test]

@@ -279,7 +279,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
         );
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(
-                "↑↓ select  ⏎ expand/collapse  Esc back",
+                "↑↓/j/k select  ⏎ expand/collapse  Esc back",
                 Style::default().fg(MUTED),
             ))),
             chunks[1],
@@ -485,7 +485,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
     }
 
     // Help bar
-    let mut help = String::from("↑↓ select  ⏎ expand/collapse  Esc back");
+    let mut help = String::from("↑↓/j/k select  ⏎ expand/collapse  Esc back");
     if let Some(selected) = graph.selected_node()
         && graph.is_expanded(&selected.id)
     {

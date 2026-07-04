@@ -27,6 +27,9 @@ fn handle_slash_command(app: &mut App, input: &str) -> bool {
     if matches!(input, "/session" | "/sessions" | "/session list") {
         app.sync_chat_session();
         let current_id = app.session_store.current_id;
+        if let Some(chat) = app.chat_model.as_mut() {
+            chat.clear_session_search();
+        }
         let selection = session_picker_ids(app)
             .iter()
             .position(|id| Some(*id) == current_id)
@@ -135,10 +138,15 @@ allow_destructive = true
 }
 
 fn session_picker_ids(app: &App) -> Vec<Uuid> {
-    let mut sessions: Vec<_> = app.session_store.sessions.iter().collect();
-    sessions.sort_by_key(|info| info.updated_at);
-    sessions.reverse();
-    sessions.into_iter().map(|info| info.id).collect()
+    app.chat_model
+        .as_ref()
+        .map(|chat| chat.session_picker_ids(&app.session_store.sessions))
+        .unwrap_or_else(|| {
+            let mut sessions: Vec<_> = app.session_store.sessions.iter().collect();
+            sessions.sort_by_key(|info| info.updated_at);
+            sessions.reverse();
+            sessions.into_iter().map(|info| info.id).collect()
+        })
 }
 
 fn normal_chat_tab_agent(chat: &crate::model::chat::ChatModel) -> Option<AgentType> {
@@ -180,45 +188,184 @@ fn should_open_shell_from_key(app: &App, key: &crossterm::event::KeyEvent) -> bo
     })
 }
 
-pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
-    use crossterm::event::KeyCode;
+fn session_picker_count(app: &App) -> usize {
+    app.chat_model
+        .as_ref()
+        .map(|chat| chat.session_picker_ids(&app.session_store.sessions).len())
+        .unwrap_or(0)
+}
 
-    // Handle agent picker Enter before borrowing chat
-    if key.code == KeyCode::Enter {
-        let session_selection = app.chat_model.as_ref().and_then(|chat| {
-            if chat.show_session_picker {
-                Some(chat.session_picker_selection)
-            } else {
-                None
-            }
-        });
-        if let Some(selection) = session_selection {
-            let session_ids = session_picker_ids(app);
-            if let Some(session_id) = session_ids.get(selection) {
-                app.switch_chat_session(*session_id);
-            } else if let Some(chat) = app.chat_model.as_mut() {
+fn selected_session_picker_id(app: &App) -> Option<Uuid> {
+    app.chat_model.as_ref().and_then(|chat| {
+        chat.session_picker_ids(&app.session_store.sessions)
+            .get(chat.session_picker_selection)
+            .copied()
+    })
+}
+
+fn clamp_session_picker_to_filter(app: &mut App) {
+    let count = session_picker_count(app);
+    if let Some(chat) = app.chat_model.as_mut() {
+        chat.clamp_session_picker_selection(count);
+    }
+}
+
+fn handle_session_picker_key(app: &mut App, key: &crossterm::event::KeyEvent) -> Option<bool> {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    if !app
+        .chat_model
+        .as_ref()
+        .is_some_and(|chat| chat.show_session_picker)
+    {
+        return None;
+    }
+
+    match key.code {
+        KeyCode::Esc => {
+            if let Some(chat) = app.chat_model.as_mut() {
                 chat.show_session_picker = false;
             }
-            return false;
+            Some(false)
         }
-
-        let selection = app.chat_model.as_ref().and_then(|c| {
-            if c.show_agent_picker {
-                Some(c.agent_picker_selection)
-            } else {
-                None
+        KeyCode::Enter => {
+            clamp_session_picker_to_filter(app);
+            let session_id = selected_session_picker_id(app);
+            if let Some(session_id) = session_id {
+                app.switch_chat_session(session_id);
             }
-        });
-        if let Some(idx) = selection {
-            let agents = AgentType::list();
-            if let Some(&agent) = agents.get(idx) {
-                app.switch_active_agent(agent);
+            Some(false)
+        }
+        KeyCode::Up => {
+            let count = session_picker_count(app);
+            if let Some(chat) = app.chat_model.as_mut() {
+                if count > 0 {
+                    chat.session_picker_selection = if chat.session_picker_selection == 0 {
+                        count - 1
+                    } else {
+                        chat.session_picker_selection - 1
+                    };
+                }
+            }
+            Some(false)
+        }
+        KeyCode::Down => {
+            let count = session_picker_count(app);
+            if let Some(chat) = app.chat_model.as_mut() {
+                if count > 0 {
+                    chat.session_picker_selection = (chat.session_picker_selection + 1) % count;
+                }
+            }
+            Some(false)
+        }
+        KeyCode::PageUp => {
+            if let Some(chat) = app.chat_model.as_mut() {
+                chat.session_picker_selection = chat.session_picker_selection.saturating_sub(5);
+            }
+            clamp_session_picker_to_filter(app);
+            Some(false)
+        }
+        KeyCode::PageDown => {
+            let count = session_picker_count(app);
+            if let Some(chat) = app.chat_model.as_mut() {
+                if count > 0 {
+                    chat.session_picker_selection =
+                        (chat.session_picker_selection + 5).min(count - 1);
+                }
+            }
+            Some(false)
+        }
+        KeyCode::Backspace => {
+            if let Some(chat) = app.chat_model.as_mut() {
+                chat.session_search.pop();
+                chat.session_picker_selection = 0;
+            }
+            clamp_session_picker_to_filter(app);
+            Some(false)
+        }
+        KeyCode::Char(c)
+            if !key.modifiers.intersects(
+                KeyModifiers::CONTROL
+                    | KeyModifiers::ALT
+                    | KeyModifiers::SUPER
+                    | KeyModifiers::HYPER
+                    | KeyModifiers::META,
+            ) =>
+        {
+            if let Some(chat) = app.chat_model.as_mut() {
+                chat.session_search.push(c);
+                chat.session_picker_selection = 0;
+            }
+            clamp_session_picker_to_filter(app);
+            Some(false)
+        }
+        _ => Some(false),
+    }
+}
+
+fn handle_agent_picker_key(app: &mut App, key: &crossterm::event::KeyEvent) -> Option<bool> {
+    use crossterm::event::KeyCode;
+
+    if !app
+        .chat_model
+        .as_ref()
+        .is_some_and(|chat| chat.show_agent_picker)
+    {
+        return None;
+    }
+
+    let len = AgentType::list().len();
+    match key.code {
+        KeyCode::Esc => {
+            if let Some(chat) = app.chat_model.as_mut() {
+                chat.show_agent_picker = false;
+            }
+            Some(false)
+        }
+        KeyCode::Up | KeyCode::Char('k') => {
+            if let Some(chat) = app.chat_model.as_mut() {
+                chat.agent_picker_selection = (chat.agent_picker_selection + len - 1) % len;
+            }
+            Some(false)
+        }
+        KeyCode::Down | KeyCode::Char('j') => {
+            if let Some(chat) = app.chat_model.as_mut() {
+                chat.agent_picker_selection = (chat.agent_picker_selection + 1) % len;
+            }
+            Some(false)
+        }
+        KeyCode::Enter => {
+            let selection = app
+                .chat_model
+                .as_ref()
+                .map(|chat| chat.agent_picker_selection);
+            if let Some(idx) = selection {
+                if let Some(&agent) = AgentType::list().get(idx) {
+                    app.switch_active_agent(agent);
+                }
             }
             if let Some(chat) = app.chat_model.as_mut() {
                 chat.show_agent_picker = false;
             }
+            Some(false)
+        }
+        _ => Some(false),
+    }
+}
+
+pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
+    use crossterm::event::KeyCode;
+
+    let chat = match app.chat_model.as_mut() {
+        Some(c) => c,
+        None => {
+            app.mode = Mode::TaskList;
             return false;
         }
+    };
+
+    if chat.pending_confirmation.is_some() {
+        return handle_confirmation_key(chat, key);
     }
 
     if app.shell_input_active() {
@@ -230,58 +377,18 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         return false;
     }
 
-    let session_count = app.session_store.sessions.len();
+    if let Some(handled) = handle_session_picker_key(app, key) {
+        return handled;
+    }
+
+    if let Some(handled) = handle_agent_picker_key(app, key) {
+        return handled;
+    }
+
     let chat = match app.chat_model.as_mut() {
         Some(c) => c,
-        None => {
-            app.mode = Mode::TaskList;
-            return false;
-        }
+        None => return false,
     };
-
-    // Confirmation dialog takes priority over all other key handling
-    if chat.pending_confirmation.is_some() {
-        return handle_confirmation_key(chat, key);
-    }
-
-    if chat.show_session_picker {
-        match key.code {
-            KeyCode::Esc => {
-                chat.show_session_picker = false;
-                return false;
-            }
-            KeyCode::Up => {
-                if session_count > 0 {
-                    chat.session_picker_selection = if chat.session_picker_selection == 0 {
-                        session_count - 1
-                    } else {
-                        chat.session_picker_selection - 1
-                    };
-                }
-                return false;
-            }
-            KeyCode::Down => {
-                if session_count > 0 {
-                    chat.session_picker_selection =
-                        (chat.session_picker_selection + 1) % session_count;
-                }
-                return false;
-            }
-            KeyCode::PageUp => {
-                chat.session_picker_selection = chat.session_picker_selection.saturating_sub(5);
-                return false;
-            }
-            KeyCode::PageDown => {
-                if session_count > 0 {
-                    chat.session_picker_selection =
-                        (chat.session_picker_selection + 5).min(session_count - 1);
-                }
-                return false;
-            }
-            _ => {}
-        }
-    }
-
     let is_slash = chat.input.starts_with('/');
 
     // Detect paste: if Enter arrives within 50ms of the previous key event,
@@ -293,23 +400,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     };
     chat.last_key_time = Some(now);
 
-    let agents = AgentType::list();
-
     match key.code {
-        KeyCode::Esc if chat.show_agent_picker => {
-            chat.show_agent_picker = false;
-            false
-        }
-        KeyCode::Up if chat.show_agent_picker => {
-            let len = agents.len();
-            chat.agent_picker_selection = (chat.agent_picker_selection + len - 1) % len;
-            false
-        }
-        KeyCode::Down if chat.show_agent_picker => {
-            let len = agents.len();
-            chat.agent_picker_selection = (chat.agent_picker_selection + 1) % len;
-            false
-        }
         KeyCode::F(1) => {
             chat.show_help = !chat.show_help;
             chat.show_session_picker = false;
@@ -548,12 +639,20 @@ fn handle_confirmation_key(
                 }
                 false
             }
-            KeyCode::Tab | KeyCode::Right => {
+            KeyCode::Tab
+            | KeyCode::Right
+            | KeyCode::Down
+            | KeyCode::Char('l')
+            | KeyCode::Char('j') => {
                 let pc = chat.pending_confirmation.as_mut().unwrap();
                 pc.selection = (pc.selection + 1) % 5;
                 false
             }
-            KeyCode::BackTab | KeyCode::Left => {
+            KeyCode::BackTab
+            | KeyCode::Left
+            | KeyCode::Up
+            | KeyCode::Char('h')
+            | KeyCode::Char('k') => {
                 let pc = chat.pending_confirmation.as_mut().unwrap();
                 pc.selection = (pc.selection + 4) % 5;
                 false
@@ -604,11 +703,12 @@ mod tests {
     use std::sync::Arc;
 
     use async_trait::async_trait;
+    use chrono::{TimeZone, Utc};
     use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
     use kxai_core::tool::{ChatMessage, ToolDef};
 
-    use crate::model::chat::ChatModel;
-    use crate::session::SessionStore;
+    use crate::model::chat::{ChatModel, PendingConfirmation};
+    use crate::session::{SessionInfo, SessionStore};
 
     struct NoopBackend;
 
@@ -659,6 +759,42 @@ mod tests {
         app
     }
 
+    fn pending_confirmation_for_test(
+        app: &mut App,
+    ) -> tokio::sync::oneshot::Receiver<ConfirmationAction> {
+        let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+        app.chat_model.as_mut().unwrap().pending_confirmation = Some(PendingConfirmation {
+            details: "rm -rf target".to_string(),
+            name: "run_command".to_string(),
+            response_tx,
+            selection: 0,
+            ask_text: String::new(),
+            ask_mode: false,
+            koteli_path: PathBuf::new(),
+        });
+        response_rx
+    }
+
+    fn session_info_for_test(
+        id: Uuid,
+        title: &str,
+        agent: &str,
+        model: &str,
+        updated_at: chrono::DateTime<Utc>,
+    ) -> SessionInfo {
+        SessionInfo {
+            id,
+            title: title.to_string(),
+            created_at: updated_at,
+            updated_at,
+            compact_head: 0,
+            token_usage: 0,
+            message_count: 0,
+            agent: agent.to_string(),
+            model: model.to_string(),
+        }
+    }
+
     #[test]
     fn normal_chat_tab_agent_rotates_only_in_normal_chat_state() {
         let backend = Arc::new(NoopBackend);
@@ -687,6 +823,266 @@ mod tests {
 
         chat.agent_busy = true;
         assert_eq!(normal_chat_tab_agent(&chat), None);
+    }
+
+    #[test]
+    fn confirmation_consumes_navigation_before_picker_and_slash_state() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("confirm-priority");
+        let mut app = test_app(&root);
+        let mut response_rx = pending_confirmation_for_test(&mut app);
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.show_session_picker = true;
+            chat.session_picker_selection = 0;
+            chat.input = "/ag".into();
+            chat.cursor = chat.input.len();
+            chat.slash_selection = 0;
+        }
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)
+        ));
+        {
+            let chat = app.chat_model.as_ref().unwrap();
+            assert_eq!(chat.pending_confirmation.as_ref().unwrap().selection, 1);
+            assert_eq!(chat.session_picker_selection, 0);
+            assert_eq!(chat.slash_selection, 0);
+        }
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)
+        ));
+        assert_eq!(
+            app.chat_model
+                .as_ref()
+                .unwrap()
+                .pending_confirmation
+                .as_ref()
+                .unwrap()
+                .selection,
+            2
+        );
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
+        ));
+        assert!(
+            app.chat_model
+                .as_ref()
+                .unwrap()
+                .pending_confirmation
+                .is_none()
+        );
+        assert!(app.chat_model.as_ref().unwrap().show_session_picker);
+        assert!(matches!(
+            response_rx.try_recv(),
+            Ok(ConfirmationAction::Deny)
+        ));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn shell_input_pauses_while_confirmation_is_pending_and_resumes_afterward() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("shell-confirm-priority");
+        let mut app = test_app(&root);
+        app.open_shell_pane();
+        assert!(app.shell_pane_visible());
+        assert!(app.shell_input_active());
+
+        let mut response_rx = pending_confirmation_for_test(&mut app);
+        assert!(!app.shell_input_active());
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)
+        ));
+        assert!(app.shell_pane_visible());
+        assert!(
+            app.chat_model
+                .as_ref()
+                .unwrap()
+                .pending_confirmation
+                .is_some()
+        );
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
+        ));
+        assert!(matches!(
+            response_rx.try_recv(),
+            Ok(ConfirmationAction::Deny)
+        ));
+        assert!(app.shell_input_active());
+
+        app.send_shell_paste("exit\n");
+        app.hide_shell_pane();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn dollar_shell_trigger_is_blocked_by_confirmation() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("shell-trigger-confirmation");
+        let mut app = test_app(&root);
+        let _response_rx = pending_confirmation_for_test(&mut app);
+
+        assert!(!should_open_shell_from_key(
+            &app,
+            &KeyEvent::new(KeyCode::Char('$'), KeyModifiers::SHIFT)
+        ));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn session_picker_search_treats_j_and_k_as_text() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("session-search-jk");
+        let mut app = test_app(&root);
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.show_session_picker = true;
+            chat.session_picker_selection = 0;
+        }
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)
+        ));
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE)
+        ));
+
+        let chat = app.chat_model.as_ref().unwrap();
+        assert_eq!(chat.session_search, "jk");
+        assert_eq!(chat.session_picker_selection, 0);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn selected_session_picker_id_uses_filtered_results() {
+        let root = test_root("session-filtered-enter");
+        let mut app = test_app(&root);
+        let older_id = Uuid::parse_str("01890abc-def0-7000-8000-000000000001").unwrap();
+        let newer_id = Uuid::parse_str("01890abc-def0-7000-8000-000000000002").unwrap();
+        app.session_store.sessions = vec![
+            session_info_for_test(
+                older_id,
+                "Older matching session",
+                "Ask",
+                "old-model",
+                Utc.with_ymd_and_hms(2026, 7, 3, 9, 0, 0).unwrap(),
+            ),
+            session_info_for_test(
+                newer_id,
+                "Newer other session",
+                "Build",
+                "new-model",
+                Utc.with_ymd_and_hms(2026, 7, 4, 9, 0, 0).unwrap(),
+            ),
+        ];
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.show_session_picker = true;
+            chat.session_search = "older".into();
+            chat.session_picker_selection = 0;
+        }
+
+        assert_eq!(selected_session_picker_id(&app), Some(older_id));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn agent_picker_accepts_j_and_k_navigation() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("agent-picker-vim");
+        let mut app = test_app(&root);
+        app.chat_model.as_mut().unwrap().show_agent_picker = true;
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)
+        ));
+        assert_eq!(app.chat_model.as_ref().unwrap().agent_picker_selection, 1);
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE)
+        ));
+        assert_eq!(app.chat_model.as_ref().unwrap().agent_picker_selection, 0);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn confirmation_accepts_vim_button_navigation() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("confirm-vim");
+        let mut app = test_app(&root);
+        let _response_rx = pending_confirmation_for_test(&mut app);
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE)
+        ));
+        assert_eq!(
+            app.chat_model
+                .as_ref()
+                .unwrap()
+                .pending_confirmation
+                .as_ref()
+                .unwrap()
+                .selection,
+            1
+        );
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE)
+        ));
+        assert_eq!(
+            app.chat_model
+                .as_ref()
+                .unwrap()
+                .pending_confirmation
+                .as_ref()
+                .unwrap()
+                .selection,
+            0
+        );
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE)
+        ));
+        assert_eq!(
+            app.chat_model
+                .as_ref()
+                .unwrap()
+                .pending_confirmation
+                .as_ref()
+                .unwrap()
+                .selection,
+            4
+        );
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
