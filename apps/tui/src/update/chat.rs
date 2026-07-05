@@ -237,23 +237,23 @@ fn handle_session_picker_key(app: &mut App, key: &crossterm::event::KeyEvent) ->
         }
         KeyCode::Up => {
             let count = session_picker_count(app);
-            if let Some(chat) = app.chat_model.as_mut() {
-                if count > 0 {
-                    chat.session_picker_selection = if chat.session_picker_selection == 0 {
-                        count - 1
-                    } else {
-                        chat.session_picker_selection - 1
-                    };
-                }
+            if let Some(chat) = app.chat_model.as_mut()
+                && count > 0
+            {
+                chat.session_picker_selection = if chat.session_picker_selection == 0 {
+                    count - 1
+                } else {
+                    chat.session_picker_selection - 1
+                };
             }
             Some(false)
         }
         KeyCode::Down => {
             let count = session_picker_count(app);
-            if let Some(chat) = app.chat_model.as_mut() {
-                if count > 0 {
-                    chat.session_picker_selection = (chat.session_picker_selection + 1) % count;
-                }
+            if let Some(chat) = app.chat_model.as_mut()
+                && count > 0
+            {
+                chat.session_picker_selection = (chat.session_picker_selection + 1) % count;
             }
             Some(false)
         }
@@ -266,11 +266,10 @@ fn handle_session_picker_key(app: &mut App, key: &crossterm::event::KeyEvent) ->
         }
         KeyCode::PageDown => {
             let count = session_picker_count(app);
-            if let Some(chat) = app.chat_model.as_mut() {
-                if count > 0 {
-                    chat.session_picker_selection =
-                        (chat.session_picker_selection + 5).min(count - 1);
-                }
+            if let Some(chat) = app.chat_model.as_mut()
+                && count > 0
+            {
+                chat.session_picker_selection = (chat.session_picker_selection + 5).min(count - 1);
             }
             Some(false)
         }
@@ -338,10 +337,10 @@ fn handle_agent_picker_key(app: &mut App, key: &crossterm::event::KeyEvent) -> O
                 .chat_model
                 .as_ref()
                 .map(|chat| chat.agent_picker_selection);
-            if let Some(idx) = selection {
-                if let Some(&agent) = AgentType::list().get(idx) {
-                    app.switch_active_agent(agent);
-                }
+            if let Some(idx) = selection
+                && let Some(&agent) = AgentType::list().get(idx)
+            {
+                app.switch_active_agent(agent);
             }
             if let Some(chat) = app.chat_model.as_mut() {
                 chat.show_agent_picker = false;

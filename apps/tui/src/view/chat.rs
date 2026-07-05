@@ -42,6 +42,7 @@ struct ScreenRegion<'a> {
     screen: &'a vt100::Screen,
     row_offset: u16,
     rows: u16,
+    source_rows: u16,
     cols: u16,
     show_cursor: bool,
 }
@@ -50,7 +51,7 @@ impl TerminalScreen for ScreenRegion<'_> {
     type C = vt100::Cell;
 
     fn cell(&self, row: u16, col: u16) -> Option<&Self::C> {
-        if row >= self.rows || col >= self.cols {
+        if row >= self.rows || row >= self.source_rows || col >= self.cols {
             return None;
         }
         self.screen.cell(row.saturating_add(self.row_offset), col)
@@ -61,13 +62,29 @@ impl TerminalScreen for ScreenRegion<'_> {
             return true;
         }
         let (row, _) = self.screen.cursor_position();
-        row < self.row_offset || row >= self.row_offset.saturating_add(self.rows)
+        row < self.row_offset || row >= self.row_offset.saturating_add(self.source_rows)
     }
 
     fn cursor_position(&self) -> (u16, u16) {
         let (row, col) = self.screen.cursor_position();
         (row.saturating_sub(self.row_offset), col)
     }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ShellScreenLayout {
+    output_offset: u16,
+    output_source_rows: u16,
+    input_offset: u16,
+    input_source_rows: u16,
+}
+
+#[derive(Clone, Copy)]
+struct ShellRegionSpec {
+    row_offset: u16,
+    rows: u16,
+    source_rows: u16,
+    cols: u16,
 }
 
 fn render_cache_key(text: &str, width: u16, mode: markdown::MarkdownRenderMode) -> u64 {
@@ -1351,37 +1368,56 @@ fn render_shell_surfaces(
         );
 
     if let Some(screen) = shell.screen_snapshot() {
+        let screen_layout = shell_screen_layout(&screen, output_rows, input_rows);
         if muted {
             render_muted_shell_region(
                 f,
                 &screen,
                 output_area,
                 output_block,
-                0,
-                output_rows,
-                inner_cols,
+                ShellRegionSpec {
+                    row_offset: screen_layout.output_offset,
+                    rows: output_rows,
+                    source_rows: screen_layout.output_source_rows,
+                    cols: inner_cols,
+                },
             );
             render_muted_shell_region(
                 f,
                 &screen,
                 input_area,
                 input_block,
-                output_rows,
-                input_rows,
-                inner_cols,
+                ShellRegionSpec {
+                    row_offset: screen_layout.input_offset,
+                    rows: input_rows,
+                    source_rows: screen_layout.input_source_rows,
+                    cols: inner_cols,
+                },
+            );
+        } else if !shell.has_output() {
+            render_pending_shell_region(f, output_area, output_block);
+            f.render_widget(
+                Paragraph::new(Text::from(vec![Line::from("")])).block(input_block),
+                input_area,
             );
         } else {
             let output_region = ScreenRegion {
                 screen: &screen,
-                row_offset: 0,
+                row_offset: screen_layout.output_offset,
                 rows: output_rows,
+                source_rows: screen_layout.output_source_rows,
                 cols: inner_cols,
-                show_cursor: false,
+                show_cursor: cursor_in_region(
+                    &screen,
+                    screen_layout.output_offset,
+                    screen_layout.output_source_rows,
+                ),
             };
             let input_region = ScreenRegion {
                 screen: &screen,
-                row_offset: output_rows,
+                row_offset: screen_layout.input_offset,
                 rows: input_rows,
+                source_rows: screen_layout.input_source_rows,
                 cols: inner_cols,
                 show_cursor: true,
             };
@@ -1410,22 +1446,67 @@ fn render_shell_surfaces(
     }
 }
 
+fn shell_screen_layout(
+    screen: &vt100::Screen,
+    output_rows: u16,
+    input_rows: u16,
+) -> ShellScreenLayout {
+    let (screen_rows, _) = screen.size();
+    let Some(last_screen_row) = screen_rows.checked_sub(1) else {
+        return ShellScreenLayout {
+            output_offset: 0,
+            output_source_rows: 0,
+            input_offset: 0,
+            input_source_rows: 0,
+        };
+    };
+
+    let cursor_row = screen.cursor_position().0.min(last_screen_row);
+    let input_source_rows = input_rows.min(screen_rows);
+    let input_offset = cursor_row
+        .saturating_add(1)
+        .saturating_sub(input_source_rows);
+    let output_source_rows = output_rows.min(input_offset);
+    let output_offset = input_offset.saturating_sub(output_source_rows);
+
+    ShellScreenLayout {
+        output_offset,
+        output_source_rows,
+        input_offset,
+        input_source_rows,
+    }
+}
+
+fn cursor_in_region(screen: &vt100::Screen, row_offset: u16, rows: u16) -> bool {
+    let (row, _) = screen.cursor_position();
+    row >= row_offset && row < row_offset.saturating_add(rows)
+}
+
+fn render_pending_shell_region(f: &mut Frame, area: Rect, block: Block) {
+    f.render_widget(
+        Paragraph::new(Text::from(vec![Line::from(Span::styled(
+            "Starting shell...",
+            Style::default().fg(MUTED),
+        ))]))
+        .block(block),
+        area,
+    );
+}
+
 fn render_muted_shell_region(
     f: &mut Frame,
     screen: &vt100::Screen,
     area: Rect,
     block: Block,
-    row_offset: u16,
-    rows: u16,
-    cols: u16,
+    spec: ShellRegionSpec,
 ) {
     let mut lines: Vec<Line> = screen
-        .rows(0, cols)
-        .skip(row_offset as usize)
-        .take(rows as usize)
+        .rows(0, spec.cols)
+        .skip(spec.row_offset as usize)
+        .take(spec.source_rows as usize)
         .map(|row| Line::from(Span::styled(row, Style::default().fg(MUTED))))
         .collect();
-    while lines.len() < rows as usize {
+    while lines.len() < spec.rows as usize {
         lines.push(Line::from(""));
     }
     f.render_widget(Paragraph::new(Text::from(lines)).block(block), area);
@@ -2348,6 +2429,96 @@ mod tests {
         let short = Rect { height: 4, ..area };
         assert_eq!(shell_input_height(short), 3);
         assert_eq!(shell_output_band_height(short), 3);
+    }
+
+    #[test]
+    fn shell_screen_layout_keeps_fresh_prompt_in_input_pane() {
+        let parser = vt100::Parser::new(9, 20, 100);
+        let screen = parser.screen().clone();
+
+        assert_eq!(
+            shell_screen_layout(&screen, 8, 1),
+            ShellScreenLayout {
+                output_offset: 0,
+                output_source_rows: 0,
+                input_offset: 0,
+                input_source_rows: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn shell_screen_layout_splits_output_above_active_prompt() {
+        let mut parser = vt100::Parser::new(9, 20, 100);
+        parser.process(b"first line\r\nsecond line\r\nPS> ");
+        let screen = parser.screen().clone();
+
+        assert_eq!(
+            shell_screen_layout(&screen, 8, 1),
+            ShellScreenLayout {
+                output_offset: 0,
+                output_source_rows: 2,
+                input_offset: 2,
+                input_source_rows: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn shell_cursor_is_visible_in_the_region_that_contains_it() {
+        let parser = vt100::Parser::new(5, 20, 100);
+        let screen = parser.screen().clone();
+
+        assert!(cursor_in_region(&screen, 0, 3));
+        assert!(!cursor_in_region(&screen, 3, 2));
+
+        let output_region = ScreenRegion {
+            screen: &screen,
+            row_offset: 0,
+            rows: 3,
+            source_rows: 3,
+            cols: 20,
+            show_cursor: cursor_in_region(&screen, 0, 3),
+        };
+        let input_region = ScreenRegion {
+            screen: &screen,
+            row_offset: 3,
+            rows: 2,
+            source_rows: 2,
+            cols: 20,
+            show_cursor: true,
+        };
+
+        assert!(!output_region.hide_cursor());
+        assert!(input_region.hide_cursor());
+    }
+
+    #[test]
+    fn shell_cursor_moves_to_input_region_for_fresh_prompt() {
+        let parser = vt100::Parser::new(5, 20, 100);
+        let screen = parser.screen().clone();
+        let layout = shell_screen_layout(&screen, 4, 1);
+
+        let output_region = ScreenRegion {
+            screen: &screen,
+            row_offset: layout.output_offset,
+            rows: 4,
+            source_rows: layout.output_source_rows,
+            cols: 20,
+            show_cursor: cursor_in_region(&screen, layout.output_offset, layout.output_source_rows),
+        };
+        let input_region = ScreenRegion {
+            screen: &screen,
+            row_offset: layout.input_offset,
+            rows: 1,
+            source_rows: layout.input_source_rows,
+            cols: 20,
+            show_cursor: true,
+        };
+
+        assert!(output_region.hide_cursor());
+        assert!(!input_region.hide_cursor());
+        assert_eq!(input_region.cursor_position(), (0, 0));
     }
 
     #[test]
