@@ -37,6 +37,30 @@ const NOTIFICATION_MAX_WIDTH: u16 = 54;
 const NOTIFICATION_MIN_WIDTH: u16 = 18;
 const NOTIFICATION_MAX_HEIGHT: u16 = 10;
 const SHELL_OUTPUT_BAND_HEIGHT: u16 = 10;
+const NEW_SESSION_MAX_INPUT_WIDTH: u16 = 72;
+const NEW_SESSION_TIP_HEIGHT: u16 = 4;
+const NEW_SESSION_LOGO: &[&str] = &[
+    "██                    ██                ██    ██",
+    "██                    ██      ██████    ██",
+    "██  ▄█████████████  ██████  ██      ██  ██    ██",
+    "██▄███▄     ██    ██  ██    ████████    ██    ██",
+    "███▀ ▀██▄   ██    ██  ██    ██          ██    ██",
+    "██     ▀██  ████████  ▀█████ ▀██████████ ▀██████",
+];
+const NEW_SESSION_COMPACT_LOGO: &str = "kxai";
+const NEW_SESSION_TIPS: &[&str] = &[
+    "Start with the outcome; mention files, commands, or constraints when they matter.",
+    "Use /agent to switch Build, Plan, Ask, or Refactor before sending.",
+    "Use /session to reopen earlier work, /new to reset this screen.",
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct NewSessionLayout {
+    input_area: Rect,
+    logo_area: Option<Rect>,
+    tips_area: Option<Rect>,
+    compact_logo: bool,
+}
 
 struct ScreenRegion<'a> {
     screen: &'a vt100::Screen,
@@ -994,12 +1018,165 @@ fn fit_cell(text: &str, width: usize) -> String {
     out
 }
 
+fn should_show_new_session_page(chat: &ChatModel, shell_visible: bool) -> bool {
+    should_show_new_session_page_for_state(
+        chat.entries.is_empty(),
+        chat.agent_busy,
+        chat.pending_confirmation.is_some(),
+        shell_visible,
+    )
+}
+
+fn should_show_new_session_page_for_state(
+    entries_empty: bool,
+    agent_busy: bool,
+    pending_confirmation: bool,
+    shell_visible: bool,
+) -> bool {
+    entries_empty && !agent_busy && !pending_confirmation && !shell_visible
+}
+
+fn new_session_input_width(area: Rect) -> u16 {
+    if area.width == 0 {
+        return 0;
+    }
+
+    if area.width >= NEW_SESSION_MAX_INPUT_WIDTH + 8 {
+        NEW_SESSION_MAX_INPUT_WIDTH
+    } else if area.width >= 40 {
+        area.width.saturating_sub(8)
+    } else if area.width >= 24 {
+        area.width.saturating_sub(4)
+    } else {
+        area.width
+    }
+}
+
+fn new_session_input_height(input: &str, input_width: u16, max_height: u16) -> u16 {
+    if max_height == 0 {
+        return 0;
+    }
+
+    let input_inner = input_width.saturating_sub(2).max(1) as usize;
+    let input_wrapped = if input.is_empty() {
+        1
+    } else {
+        wrap_line_raw(&Line::from(Span::raw(input.to_string())), input_inner).len()
+    };
+    (input_wrapped as u16 + 2).max(3).min(max_height)
+}
+
+fn new_session_logo_width() -> u16 {
+    NEW_SESSION_LOGO
+        .iter()
+        .map(|line| line.chars().count() as u16)
+        .max()
+        .unwrap_or(0)
+}
+
+fn new_session_logo_line_text(line: &str) -> String {
+    let logo_width = new_session_logo_width() as usize;
+    let padding = logo_width.saturating_sub(line.chars().count());
+    let mut text = String::with_capacity(line.len() + padding);
+    text.push_str(line);
+    text.push_str(&" ".repeat(padding));
+    text
+}
+
+fn new_session_layout(area: Rect, input_height: u16) -> NewSessionLayout {
+    let input_width = new_session_input_width(area);
+    let input_height = input_height.min(area.height);
+    let input_x = area.x + area.width.saturating_sub(input_width) / 2;
+
+    let full_logo_height = NEW_SESSION_LOGO.len() as u16;
+    let can_show_full_logo = area.width >= new_session_logo_width()
+        && area.height
+            >= input_height
+                .saturating_add(full_logo_height)
+                .saturating_add(1);
+    let can_show_compact_logo = area.height >= input_height.saturating_add(2);
+    let (logo_height, compact_logo) = if can_show_full_logo {
+        (full_logo_height, false)
+    } else if can_show_compact_logo {
+        (1, true)
+    } else {
+        (0, false)
+    };
+
+    let logo_gap = if logo_height > 0 { 1 } else { 0 };
+    let can_show_tips = area.height
+        >= input_height
+            .saturating_add(logo_height)
+            .saturating_add(logo_gap)
+            .saturating_add(1)
+            .saturating_add(NEW_SESSION_TIP_HEIGHT);
+    let tips_height = if can_show_tips {
+        NEW_SESSION_TIP_HEIGHT
+    } else {
+        0
+    };
+    let tips_gap = if tips_height > 0 { 1 } else { 0 };
+    let stack_height = logo_height
+        .saturating_add(logo_gap)
+        .saturating_add(input_height)
+        .saturating_add(tips_gap)
+        .saturating_add(tips_height);
+    let start_y = area.y + area.height.saturating_sub(stack_height) / 2;
+
+    let logo_area = if logo_height > 0 {
+        Some(Rect {
+            x: area.x,
+            y: start_y,
+            width: area.width,
+            height: logo_height,
+        })
+    } else {
+        None
+    };
+    let input_y = start_y.saturating_add(logo_height).saturating_add(logo_gap);
+    let input_area = Rect {
+        x: input_x,
+        y: input_y,
+        width: input_width,
+        height: input_height,
+    };
+    let tips_area = if tips_height > 0 {
+        Some(Rect {
+            x: area.x,
+            y: input_y
+                .saturating_add(input_height)
+                .saturating_add(tips_gap),
+            width: area.width,
+            height: tips_height,
+        })
+    } else {
+        None
+    };
+
+    NewSessionLayout {
+        input_area,
+        logo_area,
+        tips_area,
+        compact_logo,
+    }
+}
+
 pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let shell_visible = app.shell_pane_visible();
     let chat = match app.chat_model.as_mut() {
         Some(c) => c,
         None => return,
     };
+
+    if should_show_new_session_page(chat, shell_visible) {
+        let show_slash = should_show_slash_pane(chat, shell_visible);
+        let input_area = render_new_session_page(f, area, chat, app.thinking_wave_phase);
+        if show_slash && input_area.width > 0 && input_area.height > 0 {
+            render_slash_pane(f, chat, app.thinking_wave_phase, input_area);
+        }
+        render_chat_overlays(f, chat, &app.session_store, area);
+        return;
+    }
 
     let input_inner = (area.width.saturating_sub(2) as usize).max(1);
     chat.last_input_width = input_inner;
@@ -1246,6 +1423,10 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         }
     }
 
+    render_chat_overlays(f, chat, &app.session_store, area);
+}
+
+fn render_chat_overlays(f: &mut Frame, chat: &mut ChatModel, store: &SessionStore, area: Rect) {
     if chat.show_help {
         render_help_overlay(f, chat, area);
     }
@@ -1255,8 +1436,81 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     }
 
     if chat.show_session_picker {
-        render_session_picker(f, chat, &app.session_store, area);
+        render_session_picker(f, chat, store, area);
     }
+}
+
+fn render_new_session_page(
+    f: &mut Frame,
+    area: Rect,
+    chat: &mut ChatModel,
+    thinking_wave_phase: f64,
+) -> Rect {
+    use ratatui::widgets::Wrap;
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(BORDER))
+        .title(" New Session ")
+        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+
+    f.render_widget(&block, area);
+    let inner = block.inner(area);
+    let input_width = new_session_input_width(inner);
+    let input_height = new_session_input_height(&chat.input, input_width, inner.height);
+    let layout = new_session_layout(inner, input_height);
+    chat.last_input_width = layout.input_area.width.saturating_sub(2).max(1) as usize;
+    chat.scrollbar_area = Rect::default();
+    chat.max_scroll = 0;
+
+    if let Some(logo_area) = layout.logo_area {
+        let logo_lines = if layout.compact_logo {
+            vec![Line::from(Span::styled(
+                NEW_SESSION_COMPACT_LOGO,
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ))]
+        } else {
+            NEW_SESSION_LOGO
+                .iter()
+                .map(|line| {
+                    Line::from(Span::styled(
+                        new_session_logo_line_text(line),
+                        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    ))
+                })
+                .collect()
+        };
+        f.render_widget(Paragraph::new(Text::from(logo_lines)).centered(), logo_area);
+    }
+
+    if layout.input_area.width > 0 && layout.input_area.height > 0 {
+        render_input(f, chat, thinking_wave_phase, layout.input_area);
+    }
+
+    if let Some(tips_area) = layout.tips_area {
+        let mut lines = vec![Line::from(Span::styled(
+            "Tips",
+            Style::default()
+                .fg(MUTED_LIGHT)
+                .add_modifier(Modifier::BOLD),
+        ))];
+        lines.extend(NEW_SESSION_TIPS.iter().map(|tip| {
+            Line::from(vec![
+                Span::styled("- ", Style::default().fg(MUTED)),
+                Span::styled((*tip).to_string(), Style::default().fg(MUTED)),
+            ])
+        }));
+        f.render_widget(
+            Paragraph::new(Text::from(lines))
+                .centered()
+                .wrap(Wrap { trim: false }),
+            tips_area,
+        );
+    }
+
+    render_notification_pane(f, &chat.notifications, inner);
+    layout.input_area
 }
 
 fn should_show_slash_pane(chat: &ChatModel, shell_visible: bool) -> bool {
@@ -2412,6 +2666,77 @@ mod tests {
         assert!(should_show_slash_pane_for_state("/ag", false, false));
         assert!(!should_show_slash_pane_for_state("/ag", true, false));
         assert!(!should_show_slash_pane_for_state("/ag", false, true));
+    }
+
+    #[test]
+    fn new_session_page_only_shows_for_idle_blank_chat() {
+        assert!(should_show_new_session_page_for_state(
+            true, false, false, false
+        ));
+        assert!(!should_show_new_session_page_for_state(
+            false, false, false, false
+        ));
+        assert!(!should_show_new_session_page_for_state(
+            true, true, false, false
+        ));
+        assert!(!should_show_new_session_page_for_state(
+            true, false, true, false
+        ));
+        assert!(!should_show_new_session_page_for_state(
+            true, false, false, true
+        ));
+    }
+
+    #[test]
+    fn new_session_logo_render_lines_share_width() {
+        let logo_width = new_session_logo_width() as usize;
+        for line in NEW_SESSION_LOGO {
+            let rendered = new_session_logo_line_text(line);
+            assert_eq!(rendered.chars().count(), logo_width);
+            assert!(rendered.starts_with(line));
+        }
+    }
+
+    #[test]
+    fn new_session_layout_centers_input_between_logo_and_tips() {
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 30,
+        };
+
+        let layout = new_session_layout(area, 3);
+
+        assert_eq!(layout.input_area.width, NEW_SESSION_MAX_INPUT_WIDTH);
+        assert_eq!(layout.input_area.x, 14);
+        assert!(layout.logo_area.is_some());
+        assert!(!layout.compact_logo);
+        assert!(layout.tips_area.is_some());
+        assert!(layout.logo_area.unwrap().y < layout.input_area.y);
+        assert!(layout.tips_area.unwrap().y > layout.input_area.y);
+    }
+
+    #[test]
+    fn new_session_layout_keeps_centered_input_on_small_terminals() {
+        let area = Rect {
+            x: 4,
+            y: 2,
+            width: 28,
+            height: 6,
+        };
+
+        let layout = new_session_layout(area, 3);
+
+        assert_eq!(layout.input_area.x, 6);
+        assert_eq!(layout.input_area.width, 24);
+        assert_eq!(layout.input_area.height, 3);
+        assert!(layout.input_area.y >= area.y);
+        assert!(
+            layout.input_area.y.saturating_add(layout.input_area.height)
+                <= area.y.saturating_add(area.height)
+        );
+        assert!(layout.tips_area.is_none());
     }
 
     #[test]

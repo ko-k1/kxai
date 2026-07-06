@@ -47,7 +47,7 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
         Mode::TaskDetail(_) => "[Esc] back  [g] graph  [c] cancel  [t] retry  [q] quit",
         Mode::Graph(_) => "[j/k] nav  [Enter] expand  [Esc] back",
         Mode::Submit => "[Tab] switch  [Enter] submit  [Esc] back",
-        Mode::Chat => "[Enter] send  [Esc] back  [/] commands",
+        Mode::Chat => chat_mode_hint(app),
         Mode::ManualConnect => "[Tab] switch  [Enter] port  [p] path  [Esc] back",
     };
 
@@ -78,6 +78,21 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
     let status = Line::from(status_spans);
     let block = Block::default().style(Style::default().bg(SURFACE).fg(TEXT));
     f.render_widget(Paragraph::new(status).block(block), area);
+}
+
+fn chat_mode_hint(app: &App) -> &'static str {
+    let landing = app.chat_model.as_ref().is_some_and(|chat| {
+        chat.entries.is_empty()
+            && !chat.agent_busy
+            && chat.pending_confirmation.is_none()
+            && !app.shell_pane_visible()
+    });
+
+    if landing {
+        "[Enter] send  [Shift+Enter] new line  [Tab] agent  [/] commands  [$] shell  [F1] help  [Esc] back"
+    } else {
+        "[Enter] send  [Esc] back  [/] commands"
+    }
 }
 
 fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
