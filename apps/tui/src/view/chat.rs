@@ -1448,15 +1448,7 @@ fn render_new_session_page(
 ) -> Rect {
     use ratatui::widgets::Wrap;
 
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(BORDER))
-        .title(" New Session ")
-        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
-
-    f.render_widget(&block, area);
-    let inner = block.inner(area);
+    let inner = area;
     let input_width = new_session_input_width(inner);
     let input_height = new_session_input_height(&chat.input, input_width, inner.height);
     let layout = new_session_layout(inner, input_height);
