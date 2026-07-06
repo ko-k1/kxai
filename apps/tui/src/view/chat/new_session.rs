@@ -1,0 +1,207 @@
+use ratatui::layout::Rect;
+
+pub(super) const MAX_INPUT_WIDTH: u16 = 72;
+const TIP_HEIGHT: u16 = 4;
+
+pub(super) const LOGO: &[&str] = &[
+    "██                    ██                ██",
+    "██                    ██      ██████    ██    ██",
+    "██  ▄█████████████  ██████  ██      ██  ██",
+    "██▄███▄     ██    ██  ██    ████████    ██    ██",
+    "███▀ ▀██▄   ██    ██  ██    ██          ██    ██",
+    "██     ▀██  ████████  ▀█████ ▀██████████ ▀██████",
+];
+pub(super) const COMPACT_LOGO: &str = "kxai";
+pub(super) const TIPS: &[&str] = &[
+    "Start with the outcome; mention files, commands, or constraints when they matter.",
+    "Use /agent to switch Build, Plan, Ask, or Refactor before sending.",
+    "Use /session to reopen earlier work, /new to reset this screen.",
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Layout {
+    pub(super) input_area: Rect,
+    pub(super) logo_area: Option<Rect>,
+    pub(super) tips_area: Option<Rect>,
+    pub(super) compact_logo: bool,
+}
+
+pub(super) fn input_width(area: Rect) -> u16 {
+    if area.width == 0 {
+        return 0;
+    }
+
+    if area.width >= MAX_INPUT_WIDTH + 8 {
+        MAX_INPUT_WIDTH
+    } else if area.width >= 40 {
+        area.width.saturating_sub(8)
+    } else if area.width >= 24 {
+        area.width.saturating_sub(4)
+    } else {
+        area.width
+    }
+}
+
+pub(super) fn logo_width() -> u16 {
+    LOGO.iter()
+        .map(|line| line.chars().count() as u16)
+        .max()
+        .unwrap_or(0)
+}
+
+pub(super) fn logo_line_text(line: &str) -> String {
+    let logo_width = logo_width() as usize;
+    let padding = logo_width.saturating_sub(line.chars().count());
+    let mut text = String::with_capacity(line.len() + padding);
+    text.push_str(line);
+    text.push_str(&" ".repeat(padding));
+    text
+}
+
+pub(super) fn layout(area: Rect, input_height: u16) -> Layout {
+    let input_width = input_width(area);
+    let input_height = input_height.min(area.height);
+    let input_x = area.x + area.width.saturating_sub(input_width) / 2;
+
+    let full_logo_height = LOGO.len() as u16;
+    let can_show_full_logo = area.width >= logo_width()
+        && area.height
+            >= input_height
+                .saturating_add(full_logo_height)
+                .saturating_add(1);
+    let can_show_compact_logo = area.height >= input_height.saturating_add(2);
+    let (logo_height, compact_logo) = if can_show_full_logo {
+        (full_logo_height, false)
+    } else if can_show_compact_logo {
+        (1, true)
+    } else {
+        (0, false)
+    };
+
+    let logo_gap = if logo_height > 0 { 1 } else { 0 };
+    let can_show_tips = area.height
+        >= input_height
+            .saturating_add(logo_height)
+            .saturating_add(logo_gap)
+            .saturating_add(1)
+            .saturating_add(TIP_HEIGHT);
+    let tips_height = if can_show_tips { TIP_HEIGHT } else { 0 };
+    let tips_gap = if tips_height > 0 { 1 } else { 0 };
+    let stack_height = logo_height
+        .saturating_add(logo_gap)
+        .saturating_add(input_height)
+        .saturating_add(tips_gap)
+        .saturating_add(tips_height);
+    let start_y = area.y + area.height.saturating_sub(stack_height) / 2;
+
+    let logo_area = if logo_height > 0 {
+        Some(Rect {
+            x: area.x,
+            y: start_y,
+            width: area.width,
+            height: logo_height,
+        })
+    } else {
+        None
+    };
+    let input_y = start_y.saturating_add(logo_height).saturating_add(logo_gap);
+    let input_area = Rect {
+        x: input_x,
+        y: input_y,
+        width: input_width,
+        height: input_height,
+    };
+    let tips_area = if tips_height > 0 {
+        Some(Rect {
+            x: area.x,
+            y: input_y
+                .saturating_add(input_height)
+                .saturating_add(tips_gap),
+            width: area.width,
+            height: tips_height,
+        })
+    } else {
+        None
+    };
+
+    Layout {
+        input_area,
+        logo_area,
+        tips_area,
+        compact_logo,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn logo_render_lines_share_width() {
+        let logo_width = logo_width() as usize;
+        for line in LOGO {
+            let rendered = logo_line_text(line);
+            assert_eq!(rendered.chars().count(), logo_width);
+            assert!(rendered.starts_with(line));
+        }
+    }
+
+    #[test]
+    fn layout_centers_input_between_logo_and_tips() {
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 30,
+        };
+
+        let layout = layout(area, 3);
+
+        assert_eq!(layout.input_area.width, MAX_INPUT_WIDTH);
+        assert_eq!(layout.input_area.x, 14);
+        assert!(layout.logo_area.is_some());
+        assert!(!layout.compact_logo);
+        assert!(layout.tips_area.is_some());
+        assert!(layout.logo_area.unwrap().y < layout.input_area.y);
+        assert!(layout.tips_area.unwrap().y > layout.input_area.y);
+    }
+
+    #[test]
+    fn layout_keeps_centered_input_on_small_terminals() {
+        let area = Rect {
+            x: 4,
+            y: 2,
+            width: 28,
+            height: 6,
+        };
+
+        let layout = layout(area, 3);
+
+        assert_eq!(layout.input_area.x, 6);
+        assert_eq!(layout.input_area.width, 24);
+        assert_eq!(layout.input_area.height, 3);
+        assert!(layout.input_area.y >= area.y);
+        assert!(
+            layout.input_area.y.saturating_add(layout.input_area.height)
+                <= area.y.saturating_add(area.height)
+        );
+        assert!(layout.tips_area.is_none());
+    }
+
+    #[test]
+    fn layout_clamps_input_height_to_available_area() {
+        let area = Rect {
+            x: 2,
+            y: 3,
+            width: 20,
+            height: 2,
+        };
+
+        let layout = layout(area, 6);
+
+        assert_eq!(layout.input_area.height, area.height);
+        assert_eq!(layout.input_area.y, area.y);
+        assert!(layout.logo_area.is_none());
+        assert!(layout.tips_area.is_none());
+    }
+}
