@@ -88,14 +88,16 @@ impl SessionStore {
 
         let sessions = Self::load_index(&sessions_file);
 
-        Self {
+        let mut store = Self {
             kxai_dir,
             sessions_dir,
             sessions_file,
             sessions,
             current_id: None,
             learnings_file,
-        }
+        };
+        store.prune_placeholder_sessions();
+        store
     }
 
     pub fn kxai_dir(&self) -> &Path {
@@ -119,6 +121,39 @@ impl SessionStore {
         if std::fs::write(&tmp, &contents).is_ok() {
             let _ = std::fs::rename(&tmp, &self.sessions_file);
         }
+    }
+
+    fn prune_placeholder_sessions(&mut self) {
+        let placeholder_ids: Vec<Uuid> = self
+            .sessions
+            .iter()
+            .filter(|info| self.is_placeholder_session(info))
+            .map(|info| info.id)
+            .collect();
+        if placeholder_ids.is_empty() {
+            return;
+        }
+
+        for id in &placeholder_ids {
+            let _ = std::fs::remove_dir_all(self.sessions_dir.join(id.to_string()));
+        }
+        self.sessions
+            .retain(|info| !placeholder_ids.contains(&info.id));
+        if self
+            .current_id
+            .is_some_and(|id| placeholder_ids.contains(&id))
+        {
+            self.current_id = None;
+        }
+        self.save_index();
+    }
+
+    fn is_placeholder_session(&self, info: &SessionInfo) -> bool {
+        info.title.trim().is_empty()
+            && info.message_count == 0
+            && std::fs::read_to_string(self.get_messages_path(info.id))
+                .map(|contents| contents.trim().is_empty())
+                .unwrap_or(true)
     }
 
     pub fn create_session(&mut self, agent: &str, model: &str) -> Uuid {
@@ -545,6 +580,21 @@ mod tests {
         root
     }
 
+    fn session_info_for_test(id: Uuid, title: &str, message_count: usize) -> SessionInfo {
+        let now = Utc::now();
+        SessionInfo {
+            id,
+            title: title.to_string(),
+            created_at: now,
+            updated_at: now,
+            compact_head: 0,
+            token_usage: 0,
+            message_count,
+            agent: "Ask".to_string(),
+            model: "test-model".to_string(),
+        }
+    }
+
     #[test]
     fn from_kxai_dir_anchors_sessions_and_learnings_to_that_dir() {
         let root = test_root();
@@ -587,6 +637,52 @@ mod tests {
         assert_eq!(loaded[0].tool_calls, assistant.tool_calls);
         assert_eq!(loaded[1].tool_call_id, tool.tool_call_id);
         assert_eq!(loaded[1].role, ChatRole::Tool);
+    }
+
+    #[test]
+    fn prunes_only_empty_untitled_placeholder_sessions_on_load() {
+        let root = test_root();
+        let kxai_dir = root.join(".kxai");
+        let sessions_dir = kxai_dir.join("session");
+        std::fs::create_dir_all(&sessions_dir).unwrap();
+
+        let placeholder_id = Uuid::now_v7();
+        let message_file_id = Uuid::now_v7();
+        let named_empty_id = Uuid::now_v7();
+        let sessions = vec![
+            session_info_for_test(placeholder_id, "", 0),
+            session_info_for_test(message_file_id, "", 0),
+            session_info_for_test(named_empty_id, "Saved shell notes", 0),
+        ];
+        std::fs::write(
+            sessions_dir.join("sessions.json"),
+            serde_json::to_string_pretty(&sessions).unwrap(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(sessions_dir.join(placeholder_id.to_string())).unwrap();
+        std::fs::create_dir_all(sessions_dir.join(message_file_id.to_string())).unwrap();
+        std::fs::create_dir_all(sessions_dir.join(named_empty_id.to_string())).unwrap();
+        std::fs::write(
+            sessions_dir
+                .join(message_file_id.to_string())
+                .join("messages.jsonl"),
+            "not empty\n",
+        )
+        .unwrap();
+
+        let store = SessionStore::from_kxai_dir(&kxai_dir);
+        let ids: Vec<Uuid> = store.sessions.iter().map(|info| info.id).collect();
+
+        assert_eq!(ids, vec![message_file_id, named_empty_id]);
+        assert!(!sessions_dir.join(placeholder_id.to_string()).exists());
+        assert!(sessions_dir.join(message_file_id.to_string()).exists());
+        assert!(sessions_dir.join(named_empty_id.to_string()).exists());
+
+        let saved = SessionStore::load_index(&sessions_dir.join("sessions.json"));
+        assert_eq!(
+            saved.iter().map(|info| info.id).collect::<Vec<_>>(),
+            vec![message_file_id, named_empty_id]
+        );
     }
 
     #[test]

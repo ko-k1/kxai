@@ -162,6 +162,13 @@ fn normal_chat_tab_agent(chat: &crate::model::chat::ChatModel) -> Option<AgentTy
     Some(chat.current_agent.next_in_rotation())
 }
 
+fn is_control_c_key(key: &crossterm::event::KeyEvent) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    matches!(key.code, KeyCode::Char('c') | KeyCode::Char('C'))
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+}
+
 fn should_open_shell_from_key(app: &App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
 
@@ -354,20 +361,23 @@ fn handle_agent_picker_key(app: &mut App, key: &crossterm::event::KeyEvent) -> O
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::KeyCode;
 
-    let chat = match app.chat_model.as_mut() {
-        Some(c) => c,
-        None => {
-            app.mode = Mode::TaskList;
-            return false;
-        }
-    };
-
-    if chat.pending_confirmation.is_some() {
-        return handle_confirmation_key(chat, key);
+    if app.chat_model.is_none() {
+        app.mode = Mode::TaskList;
+        return false;
     }
 
     if app.shell_input_active() {
         return app.handle_shell_key(key);
+    }
+
+    if is_control_c_key(key) {
+        return false;
+    }
+
+    let chat = app.chat_model.as_mut().unwrap();
+
+    if chat.pending_confirmation.is_some() {
+        return handle_confirmation_key(chat, key);
     }
 
     if should_open_shell_from_key(app, key) {
@@ -923,6 +933,92 @@ mod tests {
 
         app.send_shell_paste("exit\n");
         app.hide_shell_pane();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn opening_shell_on_blank_chat_does_not_create_session() {
+        let root = test_root("shell-no-placeholder");
+        let mut app = test_app(&root);
+
+        app.open_shell_pane();
+
+        assert_eq!(app.session_store.current_id, None);
+        assert!(app.session_store.sessions.is_empty());
+        assert!(app.active_shell_session.is_some());
+        assert_eq!(app.shell_sessions.len(), 1);
+
+        app.send_shell_paste("exit\n");
+        app.hide_shell_pane();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn first_message_after_transient_shell_rebinds_shell_to_saved_session() {
+        let root = test_root("shell-rebind");
+        let mut app = test_app(&root);
+
+        app.open_shell_pane();
+        let transient_id = app.active_shell_session.expect("shell opens");
+
+        app.chat_model
+            .as_mut()
+            .unwrap()
+            .send("first saved message".into());
+        app.sync_chat_session();
+
+        let session_id = app
+            .session_store
+            .current_id
+            .expect("first message creates session");
+        assert_ne!(session_id, transient_id);
+        assert_eq!(app.active_shell_session, Some(session_id));
+        assert!(app.shell_sessions.contains_key(&session_id));
+        assert!(!app.shell_sessions.contains_key(&transient_id));
+        assert_eq!(app.session_store.sessions.len(), 1);
+
+        app.send_shell_paste("exit\n");
+        app.hide_shell_pane();
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn token_only_dirty_state_does_not_create_session() {
+        let root = test_root("token-only-no-placeholder");
+        let mut app = test_app(&root);
+
+        app.chat_model.as_mut().unwrap().token_usage = 42;
+        app.sync_chat_session();
+
+        assert_eq!(app.session_store.current_id, None);
+        assert!(app.session_store.sessions.is_empty());
+        assert!(!app.chat_model.as_ref().unwrap().session_token_needs_sync());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn chat_ctrl_c_is_consumed_without_quitting_or_editing_input() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("ctrl-c-noop");
+        let mut app = test_app(&root);
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.input = "draft".into();
+            chat.cursor = chat.input.len();
+        }
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)
+        ));
+
+        let chat = app.chat_model.as_ref().unwrap();
+        assert!(matches!(app.mode, Mode::Chat));
+        assert_eq!(chat.input, "draft");
+        assert_eq!(chat.cursor, "draft".len());
+
         let _ = std::fs::remove_dir_all(root);
     }
 

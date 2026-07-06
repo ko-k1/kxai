@@ -42,6 +42,7 @@ pub struct App {
 
     pub shell_sessions: HashMap<Uuid, ShellSession>,
     pub active_shell_session: Option<Uuid>,
+    transient_shell_session: Option<Uuid>,
 }
 
 impl App {
@@ -76,6 +77,7 @@ impl App {
             manual_focus: ManualConnectField::Port,
             shell_sessions: HashMap::new(),
             active_shell_session: None,
+            transient_shell_session: None,
         })
     }
 
@@ -105,6 +107,7 @@ impl App {
             manual_focus: ManualConnectField::Port,
             shell_sessions: HashMap::new(),
             active_shell_session: None,
+            transient_shell_session: None,
         }
     }
 
@@ -221,28 +224,32 @@ impl App {
             .collect();
         let token_usage = info.token_usage;
 
-        let chat = self.chat_model.get_or_insert_with(|| {
-            let mut chat = ChatModel::new(backend.clone(), tools.clone(), config.clone());
+        let (agent_name, model_name) = {
+            let chat = self.chat_model.get_or_insert_with(|| {
+                let mut chat = ChatModel::new(backend.clone(), tools.clone(), config.clone());
+                chat.current_agent = agent_type;
+                chat.model_name = model_name.clone();
+                chat
+            });
             chat.current_agent = agent_type;
-            chat.model_name = model_name.clone();
-            chat
-        });
-        chat.current_agent = agent_type;
-        chat.switch_agent(backend, tools, config, model_name);
-        chat.restore_session(messages, token_usage);
-        chat.show_session_picker = false;
-        chat.session_search.clear();
-        chat.session_picker_selection =
-            session_selection_index(&self.session_store.sessions, session_id);
-        chat.notify_info(format!("Loaded session: {}", session_display_title(&info)));
+            chat.switch_agent(backend, tools, config, model_name);
+            chat.restore_session(messages, token_usage);
+            chat.show_session_picker = false;
+            chat.session_search.clear();
+            chat.session_picker_selection =
+                session_selection_index(&self.session_store.sessions, session_id);
+            chat.notify_info(format!("Loaded session: {}", session_display_title(&info)));
+            (
+                chat.current_agent.name().to_string(),
+                chat.model_name.clone(),
+            )
+        };
 
         self.session_store.current_id = Some(session_id);
+        self.discard_transient_shell_session();
         self.active_shell_session = None;
-        self.session_store.update_agent_model(
-            session_id,
-            chat.current_agent.name(),
-            &chat.model_name,
-        );
+        self.session_store
+            .update_agent_model(session_id, &agent_name, &model_name);
         self.mode = Mode::Chat;
     }
 
@@ -270,6 +277,7 @@ impl App {
             chat.current_agent = agent_type;
             chat.model_name = model_name;
             self.session_store.current_id = None;
+            self.discard_transient_shell_session();
             self.active_shell_session = None;
             self.chat_model = Some(chat);
             self.mode = Mode::Chat;
@@ -281,22 +289,31 @@ impl App {
     }
 
     pub fn sync_chat_session(&mut self) {
-        let Some(chat) = self.chat_model.as_mut() else {
+        let Some((has_token_update, agent, model, token_usage, pending)) = (|| {
+            let chat = self.chat_model.as_mut()?;
+            let has_pending_messages = !chat.pending_session_messages().is_empty();
+            let has_token_update = chat.session_token_needs_sync();
+            if !has_pending_messages && !has_token_update {
+                return None;
+            }
+            if self.session_store.current_id.is_none() && !has_pending_messages {
+                chat.mark_session_token_synced();
+                return None;
+            }
+
+            Some((
+                has_token_update,
+                chat.current_agent.name().to_string(),
+                chat.model_name.clone(),
+                chat.token_usage,
+                chat.pending_session_messages().to_vec(),
+            ))
+        })() else {
             return;
         };
-        let has_pending_messages = !chat.pending_session_messages().is_empty();
-        let has_token_update = chat.session_token_needs_sync();
-        if self.session_store.current_id.is_none() && !has_pending_messages && !has_token_update {
-            return;
-        }
 
-        let session_id = self
-            .session_store
-            .ensure_current_session(chat.current_agent.name(), &chat.model_name);
-        let agent = chat.current_agent.name().to_string();
-        let model = chat.model_name.clone();
-        let token_usage = chat.token_usage;
-        let pending: Vec<ChatMessage> = chat.pending_session_messages().to_vec();
+        let session_id = self.session_store.ensure_current_session(&agent, &model);
+        self.rebind_transient_shell_to_session(session_id);
         for message in pending {
             self.session_store.append_chat_message(
                 session_id,
@@ -306,11 +323,15 @@ impl App {
                 token_usage,
             );
         }
-        chat.mark_session_messages_synced();
         if has_token_update {
             self.session_store
-                .update_token_usage(session_id, chat.token_usage);
-            chat.mark_session_token_synced();
+                .update_token_usage(session_id, token_usage);
+        }
+        if let Some(chat) = self.chat_model.as_mut() {
+            chat.mark_session_messages_synced();
+            if has_token_update {
+                chat.mark_session_token_synced();
+            }
         }
     }
 
@@ -339,6 +360,7 @@ impl App {
 
         self.sync_chat_session();
         self.session_store.current_id = None;
+        self.discard_transient_shell_session();
         self.active_shell_session = None;
 
         if let Some(chat) = self.chat_model.as_mut() {
@@ -467,12 +489,10 @@ impl App {
     pub fn open_shell_pane(&mut self) {
         self.sync_chat_session();
 
-        let Some(chat) = self.chat_model.as_mut() else {
+        if self.chat_model.is_none() {
             return;
-        };
-        let session_id = self
-            .session_store
-            .ensure_current_session(chat.current_agent.name(), &chat.model_name);
+        }
+        let session_id = self.shell_session_id_for_open();
 
         let should_restart = self
             .shell_sessions
@@ -484,14 +504,18 @@ impl App {
                     self.shell_sessions.insert(session_id, shell);
                 }
                 Err(err) => {
-                    chat.notify_error(format!("Failed to open shell: {err}"));
+                    if let Some(chat) = self.chat_model.as_mut() {
+                        chat.notify_error(format!("Failed to open shell: {err}"));
+                    }
                     return;
                 }
             }
         }
 
-        chat.input.clear();
-        chat.cursor = 0;
+        if let Some(chat) = self.chat_model.as_mut() {
+            chat.input.clear();
+            chat.cursor = 0;
+        }
         self.active_shell_session = Some(session_id);
     }
 
@@ -521,6 +545,42 @@ impl App {
     fn active_shell_mut(&mut self) -> Option<&mut ShellSession> {
         let session_id = self.active_shell_session?;
         self.shell_sessions.get_mut(&session_id)
+    }
+
+    fn shell_session_id_for_open(&mut self) -> Uuid {
+        if let Some(session_id) = self.session_store.current_id {
+            self.rebind_transient_shell_to_session(session_id);
+            return session_id;
+        }
+
+        *self
+            .transient_shell_session
+            .get_or_insert_with(Uuid::now_v7)
+    }
+
+    fn rebind_transient_shell_to_session(&mut self, session_id: Uuid) {
+        let Some(transient_id) = self.transient_shell_session.take() else {
+            return;
+        };
+        if transient_id == session_id {
+            return;
+        }
+        if let Some(shell) = self.shell_sessions.remove(&transient_id) {
+            self.shell_sessions.entry(session_id).or_insert(shell);
+        }
+        if self.active_shell_session == Some(transient_id) {
+            self.active_shell_session = Some(session_id);
+        }
+    }
+
+    fn discard_transient_shell_session(&mut self) {
+        let Some(transient_id) = self.transient_shell_session.take() else {
+            return;
+        };
+        self.shell_sessions.remove(&transient_id);
+        if self.active_shell_session == Some(transient_id) {
+            self.active_shell_session = None;
+        }
     }
 }
 
