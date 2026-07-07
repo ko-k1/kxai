@@ -1,34 +1,40 @@
 use super::ChatModel;
 
-pub const SLASH_COMMANDS: &[&str] = &[
-    "/help",
-    "/agent",
-    "/new",
-    "/exit",
-    "/retry",
-    "/compact",
-    "/cost",
-    "/model",
-    "/session",
-    "/tabs",
-    "/tab close",
-    "/split",
-    "/unsplit",
-    "/init",
+pub struct SlashCommand {
+    pub name: &'static str,
+    pub description: &'static str,
+}
+
+const fn slash_command(name: &'static str, description: &'static str) -> SlashCommand {
+    SlashCommand { name, description }
+}
+
+pub const SLASH_COMMANDS: &[SlashCommand] = &[
+    slash_command("/help", "Show this help"),
+    slash_command("/agent", "Select agent (build/plan/ask/refactor)"),
+    slash_command("/new", "New session"),
+    slash_command("/tabs", "Show live tabs"),
+    slash_command("/tab close", "Close focused tab"),
+    slash_command("/split", "Open session in split"),
+    slash_command("/unsplit", "Collapse split panes"),
+    slash_command("/exit", "Back to task list"),
+    slash_command("/retry", "Re-send last message"),
+    slash_command("/compact", "Compact conversation (keep 5)"),
+    slash_command("/cost", "Show token usage"),
+    slash_command("/model", "Show project info"),
+    slash_command("/session", "Open session picker"),
+    slash_command("/init", "Create ./koteli/ project config"),
 ];
+
+pub fn matching_slash_commands(input: &str) -> impl Iterator<Item = &'static SlashCommand> + '_ {
+    SLASH_COMMANDS
+        .iter()
+        .filter(move |cmd| cmd.name.starts_with(input))
+}
 
 impl ChatModel {
     pub fn slash_cmd_count(&self) -> usize {
-        let trimmed = self.input.trim();
-        let matching = SLASH_COMMANDS
-            .iter()
-            .filter(|c| c.starts_with(trimmed))
-            .count();
-        if matching == 0 && trimmed.len() > 1 {
-            SLASH_COMMANDS.len()
-        } else {
-            matching.max(1)
-        }
+        matching_slash_commands(&self.input).count()
     }
 
     pub fn reset_slash_selection(&mut self) {

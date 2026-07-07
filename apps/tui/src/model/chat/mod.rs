@@ -9,7 +9,7 @@ mod workspace;
 pub use self::agent::AgentType;
 pub use self::entry::{ChatEntry, ChatEntryKind};
 pub use self::events::PendingConfirmation;
-pub use self::input::SLASH_COMMANDS;
+pub use self::input::{SLASH_COMMANDS, matching_slash_commands};
 pub use self::notifications::ChatNotification;
 #[allow(unused_imports)]
 pub use self::session::ChatCompaction;

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::app::App;
 use crate::model::Mode;
-use crate::model::chat::{SLASH_COMMANDS, SpatialDirection};
+use crate::model::chat::{SpatialDirection, matching_slash_commands};
 
 use agent_picker::{handle_agent_picker_key, normal_chat_tab_agent};
 use confirmation::handle_confirmation_key;
@@ -211,20 +211,11 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         KeyCode::Tab if is_slash => {
-            let trimmed = chat.input.trim().to_string();
-            let matching: Vec<&&str> = SLASH_COMMANDS
-                .iter()
-                .filter(|c| c.starts_with(&trimmed))
-                .collect();
-            let display: Vec<&&str> = if matching.is_empty() && trimmed.len() > 1 {
-                SLASH_COMMANDS.iter().collect()
-            } else {
-                matching
-            };
-            let count = display.len();
-            if count > 0 {
-                let sel = chat.slash_selection.min(count.saturating_sub(1));
-                chat.complete_to_selected(display[sel]);
+            let matching: Vec<_> = matching_slash_commands(&chat.input).collect();
+            if let Some(cmd) =
+                matching.get(chat.slash_selection.min(matching.len().saturating_sub(1)))
+            {
+                chat.complete_to_selected(cmd.name);
             }
             false
         }
@@ -792,6 +783,59 @@ mod tests {
         let chat = app.chat_model().unwrap();
         assert_eq!(chat.input, "/agent");
         assert_eq!(chat.cursor, "/agent".len());
+        assert_eq!(chat.current_agent, AgentType::Ask);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn tab_completes_slash_command_with_space_prefix() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("slash-tab-space");
+        let mut app = test_app(&root);
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.input = "/tab ".into();
+            chat.cursor = chat.input.len();
+            assert_eq!(chat.slash_cmd_count(), 1);
+        }
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)
+        ));
+
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.input, "/tab close");
+        assert_eq!(chat.cursor, "/tab close".len());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn tab_completes_slash_command_no_match_leaves_input() {
+        use crate::model::chat::AgentType;
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("slash-tab-no-match");
+        let mut app = test_app(&root);
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.current_agent = AgentType::Ask;
+            chat.input = "/wat".into();
+            chat.cursor = chat.input.len();
+            assert_eq!(chat.slash_cmd_count(), 0);
+        }
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)
+        ));
+
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.input, "/wat");
+        assert_eq!(chat.cursor, "/wat".len());
         assert_eq!(chat.current_agent, AgentType::Ask);
 
         let _ = std::fs::remove_dir_all(root);

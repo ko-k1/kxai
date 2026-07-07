@@ -7,7 +7,7 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
 };
 
-use crate::model::chat::ChatModel;
+use crate::model::chat::{ChatModel, SLASH_COMMANDS, matching_slash_commands};
 use crate::session::{SessionInfo, SessionStore};
 use crate::view::theme::*;
 
@@ -67,7 +67,7 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         Line::from(Span::styled(s.to_string(), Style::default().fg(MUTED)))
     }
 
-    let content = vec![
+    let mut content = vec![
         Line::from(""),
         hdr(" Keyboard Shortcuts"),
         k("F1", "Toggle this help"),
@@ -83,22 +83,12 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         k("Ctrl+X", "Hide shell pane"),
         Line::from(""),
         hdr(" Slash Commands"),
-        k("/help", "Show this help"),
-        k("/agent", "Select agent (build/plan/ask/refactor)"),
-        k("/new", "New session"),
-        k("/tabs", "Show live tabs"),
-        k("/tab close", "Close focused tab"),
-        k("/split", "Open session in split"),
-        k("/unsplit", "Collapse split panes"),
-        k("/exit", "Back to task list"),
-        k("/retry", "Re-send last message"),
-        k("/compact", "Compact conversation (keep 5)"),
-        k("/cost", "Show token usage"),
-        k("/model", "Show project info"),
-        k("/session", "Open session picker"),
-        Line::from(""),
-        mutd(" Click anywhere or press Esc to close"),
     ];
+    for cmd in SLASH_COMMANDS {
+        content.push(k(cmd.name, cmd.description));
+    }
+    content.push(Line::from(""));
+    content.push(mutd(" Click anywhere or press Esc to close"));
 
     let popup_area = super::super::centered_rect(area, 52, 52);
     chat.help_area = popup_area;
@@ -458,38 +448,13 @@ pub(super) fn render_slash_pane(
     thinking_wave_phase: f64,
     input_area: Rect,
 ) {
-    let cmd_pairs = [
-        ("/help", "Show this help"),
-        ("/agent", "Select agent (build/plan/ask/refactor)"),
-        ("/new", "New session"),
-        ("/tabs", "Show live tabs"),
-        ("/tab close", "Close focused tab"),
-        ("/split", "Open session in split"),
-        ("/unsplit", "Collapse split panes"),
-        ("/exit", "Back to task list"),
-        ("/retry", "Re-send last message"),
-        ("/compact", "Compact conversation (keep 5)"),
-        ("/cost", "Show token usage"),
-        ("/model", "Show project info"),
-        ("/session", "Open session picker"),
-        ("/init", "Create ./koteli/ project config"),
-    ];
-    let trimmed = chat.input.trim();
-    let matching: Vec<&(&str, &str)> = cmd_pairs
-        .iter()
-        .filter(|(cmd, _)| cmd.starts_with(trimmed))
-        .collect();
-    let no_match = trimmed.len() > 1 && matching.is_empty();
-    let display: Vec<&(&str, &str)> = if no_match {
-        cmd_pairs.iter().collect()
-    } else {
-        matching
-    };
+    let display: Vec<_> = matching_slash_commands(&chat.input).collect();
+    let no_match = chat.input.len() > 1 && display.is_empty();
     let sel = chat.slash_selection.min(display.len().saturating_sub(1));
     let cmd_lines: Vec<Line> = display
         .iter()
         .enumerate()
-        .map(|(i, (cmd, desc))| {
+        .map(|(i, cmd)| {
             let is_sel = i == sel;
             let cmd_style = if is_sel {
                 Style::default()
@@ -507,8 +472,8 @@ pub(super) fn render_slash_pane(
                 Style::default().fg(MUTED)
             };
             let mut line = Line::from(vec![
-                Span::styled(*cmd, cmd_style),
-                Span::styled(format!("  {desc}"), desc_style),
+                Span::styled(cmd.name, cmd_style),
+                Span::styled(format!("  {}", cmd.description), desc_style),
             ]);
             if is_sel {
                 line = line.style(Style::default().bg(SELECTED));
