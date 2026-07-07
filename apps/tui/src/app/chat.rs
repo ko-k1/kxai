@@ -379,23 +379,36 @@ impl App {
         else {
             return;
         };
-        let old_shell_id = self
+
+        let focused_has_saved_session = self
             .chat_workspace
             .as_ref()
             .and_then(|workspace| workspace.focused_tab())
-            .and_then(|tab| tab.shell_session_id);
-        if let Some(tab) = self
-            .chat_workspace
-            .as_mut()
-            .and_then(|workspace| workspace.focused_tab_mut())
-        {
-            tab.session_id = None;
-            tab.shell_session_id = None;
-            tab.shell_visible = false;
-            tab.chat = new_chat;
-        }
-        if let Some(shell_id) = old_shell_id {
-            self.shell_sessions.remove(&shell_id);
+            .is_some_and(|tab| tab.session_id.is_some());
+        if focused_has_saved_session {
+            if let Some(workspace) = self.chat_workspace.as_mut() {
+                let tab_id = workspace.add_tab(None, new_chat);
+                workspace.focus_tab_in_focused_pane(tab_id);
+            }
+        } else {
+            let old_shell_id = self
+                .chat_workspace
+                .as_ref()
+                .and_then(|workspace| workspace.focused_tab())
+                .and_then(|tab| tab.shell_session_id);
+            if let Some(tab) = self
+                .chat_workspace
+                .as_mut()
+                .and_then(|workspace| workspace.focused_tab_mut())
+            {
+                tab.session_id = None;
+                tab.shell_session_id = None;
+                tab.shell_visible = false;
+                tab.chat = new_chat;
+            }
+            if let Some(shell_id) = old_shell_id {
+                self.shell_sessions.remove(&shell_id);
+            }
         }
         self.session_store.current_id = None;
         self.sync_active_shell_session();

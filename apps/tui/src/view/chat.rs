@@ -18,7 +18,7 @@ use std::hash::{Hash, Hasher};
 
 use crate::app::App;
 use crate::markdown;
-use crate::model::chat::{ChatEntryKind, ChatModel, ChatWorkspace, PaneLayout};
+use crate::model::chat::{ChatEntryKind, ChatModel, ChatTabId, ChatWorkspace, PaneLayout};
 use crate::session::SessionStore;
 use crate::shell::ShellSession;
 use crate::view::theme::*;
@@ -199,7 +199,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         return;
     }
 
-    let show_tab_bar = workspace.tabs().iter().any(|tab| tab.session_id.is_some());
+    let show_tab_bar = tab_bar_tab_ids(workspace).next().is_some();
     let pane_area = if show_tab_bar {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
@@ -260,12 +260,10 @@ fn render_tab_bar(f: &mut Frame, area: Rect, workspace: &mut ChatWorkspace, stor
     let mut hit_areas = Vec::new();
     let mut x = area.x;
 
-    for (idx, tab) in workspace
-        .tabs()
-        .iter()
-        .filter(|tab| tab.session_id.is_some())
-        .enumerate()
-    {
+    for (idx, tab_id) in tab_bar_tab_ids(workspace).enumerate() {
+        let Some(tab) = workspace.tab(tab_id) else {
+            continue;
+        };
         let title = tab
             .session_id
             .and_then(|id| store.sessions.iter().find(|info| info.id == id))
@@ -323,6 +321,13 @@ fn render_tab_bar(f: &mut Frame, area: Rect, workspace: &mut ChatWorkspace, stor
     }
     let line = Line::from(spans).style(Style::default().bg(SURFACE));
     f.render_widget(Paragraph::new(Text::from(vec![line])), area);
+}
+
+fn tab_bar_tab_ids(workspace: &ChatWorkspace) -> impl Iterator<Item = ChatTabId> + '_ {
+    workspace
+        .tabs()
+        .iter()
+        .filter_map(|tab| tab.session_id.map(|_| tab.id))
 }
 
 fn render_collapsed_split_badge(f: &mut Frame, area: Rect) {
@@ -717,6 +722,33 @@ fn render_new_session_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use async_trait::async_trait;
+    use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
+    use kxai_core::tool::{ChatMessage, ToolDef};
+    use std::sync::Arc;
+    use uuid::Uuid;
+
+    struct NoopBackend;
+
+    #[async_trait]
+    impl ChatBackend for NoopBackend {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, String> {
+            Ok(ChatResponse {
+                content: String::new(),
+                tool_calls: Vec::new(),
+                token_usage: 0,
+            })
+        }
+    }
+
+    fn chat() -> ChatModel {
+        ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default())
+    }
 
     #[test]
     fn new_session_page_only_shows_for_idle_blank_chat() {
@@ -754,5 +786,29 @@ mod tests {
         assert!(!should_show_new_session_shell_page_for_state(
             true, false, false, false
         ));
+    }
+
+    #[test]
+    fn tab_bar_tabs_omits_unsaved_tabs() {
+        let saved_id = Uuid::now_v7();
+        let mut workspace = ChatWorkspace::new(chat());
+        let saved_tab_id = workspace.add_tab(Some(saved_id), chat());
+        let blank_tab_id = workspace.add_and_focus_tab(None, chat());
+
+        let visible: Vec<_> = tab_bar_tab_ids(&workspace).collect();
+
+        assert_eq!(visible, vec![saved_tab_id]);
+        assert_eq!(workspace.focused_tab_id(), blank_tab_id);
+        assert!(should_show_new_session_page(
+            &workspace.focused_tab().unwrap().chat,
+            false
+        ));
+    }
+
+    #[test]
+    fn tab_bar_tabs_can_be_empty_for_blank_new_session() {
+        let workspace = ChatWorkspace::new(chat());
+
+        assert_eq!(tab_bar_tab_ids(&workspace).count(), 0);
     }
 }

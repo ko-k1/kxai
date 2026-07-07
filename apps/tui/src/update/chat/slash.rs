@@ -214,7 +214,10 @@ mod tests {
         assert!(!handle_slash_command(&mut app, "/new"));
 
         assert_eq!(app.session_store.current_id, None);
-        assert_eq!(app.chat_workspace().unwrap().tab_count(), 1);
+        assert_eq!(app.chat_workspace().unwrap().tab_count(), 2);
+        let tab_summary = live_tab_summary(&app);
+        assert!(!tab_summary.contains("no saved session tabs"));
+        assert!(!tab_summary.contains("New session"));
         assert_eq!(app.session_store.sessions.len(), session_count + 1);
         assert!(app.session_store.load_messages(existing_id).is_empty());
 
