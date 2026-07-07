@@ -94,7 +94,7 @@ The repository is optionally wrapped in a `CapabilityEnforcer` that checks `Reso
 | OpenAiCompatibleBackend | infrastructure | OpenAI, DeepSeek, Groq, LM Studio, Ollama, OpenRouter, etc. |
 | OpencodeBackend | infrastructure | kxai's opencode provider |
 
-Provider presets define per-provider defaults (base URL, model name, env var for API key). Currently all backends are usable but only `MockBackend` is wired into the task execution path — real LLM task execution is a stub.
+Provider presets define per-provider defaults (base URL, model name, env var for API key). Task execution uses the configured `SamplingBackend` through `WorkerAgent`; `MockBackend` remains the default offline provider when mock is selected.
 
 ### Conversational Agent
 
@@ -109,8 +109,8 @@ User ──► CLI/TUI Chat ──► ConversationalAgent ──► SamplingBack
                             ├── read_file
                             ├── write_file (☐ confirm)
                             ├── run_command (☐ confirm)
-                            ├── ask_llm (planned)
-                            └── run_coding_task (planned ──► WorkerAgent)
+                            └── run_agent_task (child task via Runtime)
+
 ```
 
 See [`../agents/conversational-agent.md`](../agents/conversational-agent.md) for the full architecture.
@@ -119,11 +119,11 @@ See [`../agents/conversational-agent.md`](../agents/conversational-agent.md) for
 
 | Client | Crate | Description |
 |--------|-------|-------------|
-| **kxai** (CLI) | `apps/cli/` | `kxai task create`, `list`, `cancel`, `retry`, `status`. Also `kxai chat` (interactive), `kxaid start` (daemon mode), `kxai config show/validate`, `trace`, `log`, `metrics`, `status`. Self-contained or `--connect` for daemon |
-| **kxai-tui** (TUI) | `apps/tui/` | Terminal dashboard using Ratatui. Task list + detail view + event log + chat mode. Connects to daemon via auto-discovered port. Keyboard navigation: j/k, Enter, Esc, r, c, t, q |
+| **kxai** (CLI) | `apps/cli/` | `kxai task create`, `list`, `cancel`, `retry`, `status`. Also `kxai chat` (interactive), `kxai start` (daemon mode), `kxai config show/validate`, `trace`, `log`, `metrics`, `status`. Self-contained or `--connect` for daemon |
+| **kxai-tui** (TUI) | `apps/tui/` | Terminal dashboard using Ratatui. Task list + detail view + event log + chat mode + node graph. Connects to daemon via auto-discovered port. Keyboard navigation: j/k, Enter, Esc, r, c, t, q |
 | **kxai-gui** (GUI) | `apps/gui/` | Gpui-based desktop app (macOS/Linux only). Structurally complete but blocked on GPU deps |
 
-All clients connect via [`DaemonClient`](`../client/daemon.md`) which handles TCP transport, auto-discovery of daemon port via `.kxai/daemon.json`, and request/response framing.
+Daemon-backed clients use `kxai-client::DaemonClient` for TCP transport, auto-discovery of `.kxai/daemon.json`, and request/response framing.
 
 ## Crate Architecture
 
@@ -151,7 +151,7 @@ Dependency direction is strict: each layer depends only on the layers below it. 
 
 2. **TCP for control, HTTP for visibility** — CLI/TUI use a persistent TCP connection with length-prefixed JSON. HTTP is optional and provides REST/SSE for browser dashboards and external integration.
 
-3. **Mock-first execution** — The task execution path uses `MockWorkflowDriver` which completes tasks in ~8ms. Real LLM execution is implemented on the backend trait but not yet wired into the workflow.
+3. **SamplingBackend task execution** — `WorkerAgent` invokes the configured `SamplingBackend`; `MockBackend` keeps the default path deterministic and offline, while real providers are available when configured.
 
 4. **Event-driven internals** — Components communicate via the `EventBus` (Tokio broadcast). This enables loose coupling: subscribers, HTTP SSE streams, and internal listeners all consume the same event stream.
 
@@ -167,7 +167,7 @@ Dependency direction is strict: each layer depends only on the layers below it. 
 | Event transport | Tokio broadcast channels | Simple, in-process, sufficient for single-process architecture |
 | LLM abstraction | SamplingBackend trait | Testable core, swappable backends |
 | Repository | Content-addressed Blobs + Trees | Dedup, crash-safe atomic writes, rollback support |
-| Task execution | MockWorkflowDriver by default | Deterministic, fast (8ms), no AI dependency for basic flow |
+| Task execution | WorkerAgent via configured SamplingBackend | Mock provider is deterministic/offline; real providers run through the same worker path |
 
 ## Notable Absences (Design Phase)
 
@@ -175,12 +175,11 @@ The following components are described in the vision but not yet implemented:
 
 | Component | Status | Notes |
 |-----------|--------|-------|
-| Agent hierarchy (Root → Lead → Worker) | ⬜ design | Single `WorkerAgent` stub exists |
-| Persistent storage (SQLite/PostgreSQL) | ⬜ design | All state is in-memory |
+| Agent hierarchy (Root → Lead → Worker) | 🟡 partial | `WorkerAgent` handles single-file tasks; `CoordinatorAgent` delegates multi-file tasks. Root/Lead/Reviewer roles remain design |
+| Persistent storage (SQLite/PostgreSQL) | ⬜ design | Runtime maps are in-memory; optional filesystem repository data lives under `.kxai/store/` |
 | NATS event bus / distributed workers | ⬜ design | Phase 5 |
-| Semantic indexing (tree-sitter) | ⬜ design | `kxai-semantic` crate has parser stubs only |
+| Semantic indexing (tree-sitter) | 🔴 stub | `kxai-semantic` crate has parser/symbol/graph stubs only |
 | Sandbox worker isolation | ⬜ design | In-memory snapshots work; git worktree/container not built |
-| Real LLM task execution | ⬜ design | Backends exist but `MockWorkflowDriver` is wired |
 
 ---
 

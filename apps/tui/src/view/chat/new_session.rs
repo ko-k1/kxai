@@ -11,7 +11,13 @@ pub(super) const LOGO: &[&str] = &[
     "███▀ ▀██▄   ██    ██  ██    ██          ██    ██",
     "██     ▀██  ████████  ▀█████ ▀██████████ ▀██████",
 ];
-pub(super) const COMPACT_LOGO: &str = "kxai";
+pub(super) const MINI_LOGO: &[&str] = &[
+    "█          █   ▄▄▄  █  ▄",
+    "█ ▄▀▀▀█▀▀▄▀█▀ █▄▄▄▀ █  ▄",
+    "█▀ ▀▄ █▄▄█ ▀▄▄▀▄▄▄▄▄▀▄▄█",
+];
+pub(super) const TEXT_LOGO: &str = "Koteli";
+const TEXT_LOGO_LINES: &[&str] = &[TEXT_LOGO];
 pub(super) const TIPS: &[&str] = &[
     "Start with the outcome; mention files, commands, or constraints when they matter.",
     "Use /agent to switch Build, Plan, Ask, or Refactor before sending.",
@@ -19,11 +25,18 @@ pub(super) const TIPS: &[&str] = &[
 ];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum LogoVariant {
+    Full,
+    Mini,
+    Text,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Layout {
     pub(super) input_area: Rect,
     pub(super) logo_area: Option<Rect>,
     pub(super) tips_area: Option<Rect>,
-    pub(super) compact_logo: bool,
+    pub(super) logo: Option<LogoVariant>,
 }
 
 pub(super) fn input_width(area: Rect) -> u16 {
@@ -42,15 +55,28 @@ pub(super) fn input_width(area: Rect) -> u16 {
     }
 }
 
-pub(super) fn logo_width() -> u16 {
-    LOGO.iter()
+pub(super) fn logo_lines(variant: LogoVariant) -> &'static [&'static str] {
+    match variant {
+        LogoVariant::Full => LOGO,
+        LogoVariant::Mini => MINI_LOGO,
+        LogoVariant::Text => TEXT_LOGO_LINES,
+    }
+}
+
+pub(super) fn logo_width(variant: LogoVariant) -> u16 {
+    logo_lines(variant)
+        .iter()
         .map(|line| line.chars().count() as u16)
         .max()
         .unwrap_or(0)
 }
 
-pub(super) fn logo_line_text(line: &str) -> String {
-    let logo_width = logo_width() as usize;
+fn logo_height(variant: LogoVariant) -> u16 {
+    logo_lines(variant).len() as u16
+}
+
+pub(super) fn logo_line_text(variant: LogoVariant, line: &str) -> String {
+    let logo_width = logo_width(variant) as usize;
     let padding = logo_width.saturating_sub(line.chars().count());
     let mut text = String::with_capacity(line.len() + padding);
     text.push_str(line);
@@ -58,25 +84,25 @@ pub(super) fn logo_line_text(line: &str) -> String {
     text
 }
 
+fn logo_that_fits(area: Rect, input_height: u16) -> Option<LogoVariant> {
+    [LogoVariant::Full, LogoVariant::Mini, LogoVariant::Text]
+        .into_iter()
+        .find(|variant| {
+            area.width >= logo_width(*variant)
+                && area.height
+                    >= input_height
+                        .saturating_add(logo_height(*variant))
+                        .saturating_add(1)
+        })
+}
+
 pub(super) fn layout(area: Rect, input_height: u16) -> Layout {
     let input_width = input_width(area);
     let input_height = input_height.min(area.height);
     let input_x = area.x + area.width.saturating_sub(input_width) / 2;
 
-    let full_logo_height = LOGO.len() as u16;
-    let can_show_full_logo = area.width >= logo_width()
-        && area.height
-            >= input_height
-                .saturating_add(full_logo_height)
-                .saturating_add(1);
-    let can_show_compact_logo = area.height >= input_height.saturating_add(2);
-    let (logo_height, compact_logo) = if can_show_full_logo {
-        (full_logo_height, false)
-    } else if can_show_compact_logo {
-        (1, true)
-    } else {
-        (0, false)
-    };
+    let logo = logo_that_fits(area, input_height);
+    let logo_height = logo.map(logo_height).unwrap_or(0);
 
     let logo_gap = if logo_height > 0 { 1 } else { 0 };
     let can_show_tips = area.height
@@ -128,7 +154,7 @@ pub(super) fn layout(area: Rect, input_height: u16) -> Layout {
         input_area,
         logo_area,
         tips_area,
-        compact_logo,
+        logo,
     }
 }
 
@@ -137,12 +163,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn logo_render_lines_share_width() {
-        let logo_width = logo_width() as usize;
-        for line in LOGO {
-            let rendered = logo_line_text(line);
-            assert_eq!(rendered.chars().count(), logo_width);
-            assert!(rendered.starts_with(line));
+    fn logo_render_lines_share_variant_width() {
+        for variant in [LogoVariant::Full, LogoVariant::Mini, LogoVariant::Text] {
+            let logo_width = logo_width(variant) as usize;
+
+            for line in logo_lines(variant) {
+                let rendered = logo_line_text(variant, line);
+                assert_eq!(rendered.chars().count(), logo_width);
+                assert!(rendered.starts_with(line));
+            }
         }
     }
 
@@ -159,11 +188,80 @@ mod tests {
 
         assert_eq!(layout.input_area.width, MAX_INPUT_WIDTH);
         assert_eq!(layout.input_area.x, 14);
+        assert_eq!(layout.logo, Some(LogoVariant::Full));
         assert!(layout.logo_area.is_some());
-        assert!(!layout.compact_logo);
         assert!(layout.tips_area.is_some());
         assert!(layout.logo_area.unwrap().y < layout.input_area.y);
         assert!(layout.tips_area.unwrap().y > layout.input_area.y);
+    }
+
+    #[test]
+    fn layout_falls_back_to_mini_logo_when_full_logo_is_too_wide() {
+        assert!(logo_width(LogoVariant::Mini) < logo_width(LogoVariant::Full));
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: logo_width(LogoVariant::Mini),
+            height: 3 + logo_height(LogoVariant::Mini) + 1,
+        };
+
+        let layout = layout(area, 3);
+
+        assert_eq!(layout.logo, Some(LogoVariant::Mini));
+        assert_eq!(
+            layout.logo_area.map(|area| area.height),
+            Some(logo_height(LogoVariant::Mini))
+        );
+    }
+
+    #[test]
+    fn layout_falls_back_to_text_logo_when_mini_logo_is_too_wide() {
+        assert!(logo_width(LogoVariant::Text) < logo_width(LogoVariant::Mini));
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: logo_width(LogoVariant::Text),
+            height: 3 + logo_height(LogoVariant::Text) + 1,
+        };
+
+        let layout = layout(area, 3);
+
+        assert_eq!(layout.logo, Some(LogoVariant::Text));
+        assert_eq!(
+            layout.logo_area.map(|area| area.height),
+            Some(logo_height(LogoVariant::Text))
+        );
+    }
+
+    #[test]
+    fn layout_hides_logo_when_text_logo_is_too_wide() {
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: logo_width(LogoVariant::Text).saturating_sub(1),
+            height: 12,
+        };
+
+        let layout = layout(area, 3);
+
+        assert_eq!(layout.logo, None);
+        assert!(layout.logo_area.is_none());
+    }
+
+    #[test]
+    fn layout_hides_logo_without_room_for_logo_gap() {
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: logo_width(LogoVariant::Full),
+            height: 3 + logo_height(LogoVariant::Text),
+        };
+
+        let layout = layout(area, 3);
+
+        assert_eq!(layout.logo, None);
+        assert!(layout.logo_area.is_none());
+        assert_eq!(layout.input_area.height, 3);
     }
 
     #[test]
@@ -185,6 +283,7 @@ mod tests {
             layout.input_area.y.saturating_add(layout.input_area.height)
                 <= area.y.saturating_add(area.height)
         );
+        assert_eq!(layout.logo, Some(LogoVariant::Text));
         assert!(layout.tips_area.is_none());
     }
 
@@ -201,6 +300,7 @@ mod tests {
 
         assert_eq!(layout.input_area.height, area.height);
         assert_eq!(layout.input_area.y, area.y);
+        assert_eq!(layout.logo, None);
         assert!(layout.logo_area.is_none());
         assert!(layout.tips_area.is_none());
     }

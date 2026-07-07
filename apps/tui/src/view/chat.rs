@@ -445,23 +445,16 @@ fn render_new_session_page(
     chat.scrollbar_area = Rect::default();
     chat.max_scroll = 0;
 
-    if let Some(logo_area) = layout.logo_area {
-        let logo_lines = if layout.compact_logo {
-            vec![Line::from(Span::styled(
-                new_session::COMPACT_LOGO,
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-            ))]
-        } else {
-            new_session::LOGO
-                .iter()
-                .map(|line| {
-                    Line::from(Span::styled(
-                        new_session::logo_line_text(line),
-                        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-                    ))
-                })
-                .collect()
-        };
+    if let (Some(logo_area), Some(logo)) = (layout.logo_area, layout.logo) {
+        let logo_lines = new_session::logo_lines(logo)
+            .iter()
+            .map(|line| {
+                Line::from(Span::styled(
+                    new_session::logo_line_text(logo, line),
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                ))
+            })
+            .collect::<Vec<_>>();
         f.render_widget(Paragraph::new(Text::from(logo_lines)).centered(), logo_area);
     }
 

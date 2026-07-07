@@ -2,7 +2,7 @@
 
 **AI is cognition, not infrastructure.**
 
-kxai is an AI orchestration platform — a distributed runtime where you **talk to AI naturally** through chat, and AI decomposes your intent into orchestrated agent tasks behind the scenes. All agent activity is visualized as a live node graph you can inspect, pause, and steer.
+kxai is an AI orchestration platform — a single-process runtime where you **talk to AI naturally** through chat, and AI can decompose your intent into orchestrated agent tasks behind the scenes. Agent activity is emitted as graph events and can be inspected in the TUI node graph; web/GUI graph renderers remain planned work.
 
 The system is built on a core principle: **deterministic parts belong to the system, non-deterministic parts go to AI.** Automation, scheduling, state management, and event routing are handled by the runtime. AI drives semantic reasoning, planning, research, code generation, analysis, and creative work — any knowledge task, not just software development.
 
@@ -29,7 +29,7 @@ The system is built on a core principle: **deterministic parts belong to the sys
 - **Chat-first, task-internal** — You talk to AI naturally. Tasks are internal: AI decomposes intent into agent work.
 - **System-first, AI-assisted** — The runtime is a deterministic state machine. AI runs on top.
 - **Event-driven actor model** — Agents are stateful actors communicating via message passing over an event bus.
-- **Live orchestration visualization** — Every agent is a node in a live graph. Click to see thinking, tool calls, and output.
+- **Live orchestration visualization** — Agent node events expose thinking, tool calls, and output. The TUI renders these as a live graph; browser and GUI graph views are future work.
 - **Any knowledge work** — Not just code. Research, OSINT, writing, analysis, design — any task AI can help with.
 - **Capability security** — Every agent has scoped permissions. No agent can touch what it doesn't own.
 - **Failure-premise design** — Timeouts, retries, rollbacks, and validation gates are built in from day one.
@@ -38,7 +38,7 @@ The system is built on a core principle: **deterministic parts belong to the sys
 
 - **Core Runtime**: Rust, Tokio, Serde
 - **Agent Model**: Actor-based via Tokio channels
-- **LLM Integration**: OpenAI-compatible, Anthropic/Claude, Google Gemini (pluggable, 11 provider presets, all optional — defaults to `MockBrain`)
+- **LLM Integration**: OpenAI-compatible, Anthropic/Claude, Google Gemini, opencode, and other presets (pluggable and optional — defaults to `MockBackend`)
 - **Storage**: Content-addressed blob store (blake3) or in-memory
 
 ## Self-Contained
@@ -66,7 +66,7 @@ All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, n
 | [Architecture](docs/architecture/architecture.md) | System structure and layer boundaries |
 | [Agent Model](docs/agents/agent-model.md) | Agent lifecycle, capabilities, communication |
 | [Event System](docs/core/event-system.md) | Event types, bus, sourcing |
-| [MCP Architecture](docs/mcp/architecture.md) | Protocol layer: tools, resources, sampling, distributed node model |
+| [MCP Architecture](docs/mcp/architecture.md) | Future protocol layer for MCP tools, resources, sampling, and distributed nodes |
 | [Task System](docs/core/task-system.md) | Task model, state machine, dependency graph |
 | [Memory Model](docs/agents/memory-model.md) | Multi-layer memory hierarchy |
 | [Consistency Model](docs/core/consistency-model.md) | Semantic consistency, locking, transactions |
@@ -77,7 +77,7 @@ All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, n
 | [Error Handling](docs/quality/error-handling.md) | Error type hierarchy, propagation, recovery strategies |
 | [Glossary](docs/glossary.md) | Complete terminology reference |
 | [Node Graph](docs/operations/node-graph.md) | Live agent orchestration visualization |
-| [Model Router](docs/operations/model-router.md) | Cost-aware model selection and escalation |
+| [Model Router](docs/operations/model-router.md) | Planned cost-aware model selection and escalation |
 | [Scheduler](docs/core/scheduler.md) | Task graph processing, resource allocation |
 | [Security Model](docs/core/security-model.md) | Capability security, isolation, prompt injection prevention |
 | [Failure Mode](docs/quality/failure-mode.md) | Failure catalog, detection, recovery |
@@ -86,7 +86,7 @@ All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, n
 | [Knowledge Compression](docs/operations/knowledge-compression.md) | Context reduction for AI invocations |
 | [Smart Compaction](docs/architecture/smart-compaction.md) | Chat `/compact` behavior and planned smart-compaction pipeline |
 | [Testing Strategy](docs/quality/testing-strategy.md) | Mock-first, multi-level testing |
-| [Interaction Model](docs/agents/interaction-model.md) | CLI, Discord bot, web dashboard, API |
+| [Interaction Model](docs/agents/interaction-model.md) | CLI, TUI, GUI, web dashboard, TCP/HTTP API |
 | [Project Structure](docs/architecture/project-structure.md) | Crate layout and dependency rules |
 | [Self-Contained](docs/operations/self-contained.md) | Zero-external-dependency design, build/runtime/platform isolation |
 | [Future Directions](docs/vision/future-directions.md) | Self-improving scheduler, negotiation protocol, CRDT, recursive agents |
@@ -115,9 +115,9 @@ cargo run -p kxai
 cargo run -p kxai -- chat
 
 # Submit a task via CLI (power users / scripting)
-cargo run -p kxai -- task create -d "test task" -t src/main.rs
+cargo run -p kxai -- task create "test task" --targets src/main.rs
 
-# Open terminal dashboard with node graph
+# Open terminal dashboard with task list, chat, and node graph
 cargo run -p kxai-tui
 ```
 
@@ -127,6 +127,6 @@ All state is kept at the project root: `.kxai/kxai.toml` (config), `.kxai/daemon
 
 ```bash
 cargo run -p kxai
-# → opens interactive chat. Try "research the Rust async ecosystem"
-# → AI decomposes your intent into tasks, spawns agents, shows progress
+# → opens interactive chat with the mock provider by default.
+# → pass --provider or configure .kxai/kxai.toml for a real LLM.
 ```

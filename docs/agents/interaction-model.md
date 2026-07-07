@@ -65,7 +65,7 @@ Error responses include an `error` string field instead of `result`.
 |--------|--------|---------|
 | `submit_task` | `description`, `targets`, `kind` | `task_id` |
 | `list_tasks` | — | `Vec<TaskSummary>` |
-| `get_task` | `task_id` | `Task` |
+| `get_task` | `task_id` | `TaskSummary` |
 | `cancel_task` | `task_id` | `cancelled` |
 | `retry_task` | `task_id` | `retried`, `new_task_id` |
 | `list_agents` | — | `Vec<AgentId>` |
@@ -73,6 +73,7 @@ Error responses include an `error` string field instead of `result`.
 | `daemon_status` | — | scheduler + event bus stats |
 | `subscribe` | `filter` | event stream (see below) |
 | `unsubscribe` | `subscription_id` | — |
+| `get_agent_profiles` | — | `Map<String, AgentProfileEntry>` |
 
 ### Event Streaming
 
@@ -95,7 +96,7 @@ Primary interface for scripted and interactive use.
 
 ```
 Task Management:
-  kxai task create <description> -t <targets> [--kind] [--connect]
+  kxai task create <description> --targets <targets> [--kind] [--connect]
   kxai task list
   kxai task status <task-id>
   kxai task cancel <task-id>
@@ -130,10 +131,10 @@ Tasks can run in two modes:
 
 ```
 # Self-contained (no daemon needed)
-kxai task create "fix typo in handler" -t src/main.rs
+kxai task create "fix typo in handler" --targets src/main.rs
 
 # Daemon mode (requires kxaid running)
-kxai task create "add auth" -t src/auth.rs --connect
+kxai task create "add auth" --targets src/auth.rs --connect
 ```
 
 ### Chat
@@ -158,6 +159,7 @@ Terminal dashboard built with Ratatui. Connects to a running daemon via auto-dis
 - **Task List** — Table with ID, description, kind, state, created timestamp
 - **Task Detail** — Info pane + scrollable 100-event log
 - **Chat Mode** — Conversation pane + input pane + collapsible tool call sidebar
+- **Node Graph** — Event-backed agent graph with expandable thinking/tool/output details
 
 ### Keyboard Shortcuts
 
