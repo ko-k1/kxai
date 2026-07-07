@@ -160,13 +160,19 @@ impl SessionStore {
         }
     }
 
-    pub fn delete_session(&mut self, session_id: Uuid) {
+    pub fn delete_session(&mut self, session_id: Uuid) -> bool {
+        let before = self.sessions.len();
+        self.sessions.retain(|s| s.id != session_id);
+        if self.sessions.len() == before {
+            return false;
+        }
+
         let dir = self.sessions_dir.join(session_id.to_string());
         let _ = std::fs::remove_dir_all(&dir);
-        self.sessions.retain(|s| s.id != session_id);
         if self.current_id == Some(session_id) {
-            self.current_id = self.sessions.last().map(|s| s.id);
+            self.current_id = None;
         }
         self.save_index();
+        true
     }
 }

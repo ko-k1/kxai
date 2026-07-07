@@ -131,9 +131,12 @@ pub fn handle_paste(text: &str, app: &mut App) {
                         pc.ask_text.push_str(text);
                     }
                 } else if chat.show_session_picker {
-                    chat.session_search
-                        .push_str(&text.chars().filter(|c| !c.is_control()).collect::<String>());
-                    chat.session_picker_selection = 0;
+                    if chat.pending_session_delete.is_none() {
+                        chat.session_search.push_str(
+                            &text.chars().filter(|c| !c.is_control()).collect::<String>(),
+                        );
+                        chat.session_picker_selection = 0;
+                    }
                 } else if chat.show_agent_picker || chat.show_help {
                     // Focused overlays consume paste rather than writing into hidden chat input.
                 } else {

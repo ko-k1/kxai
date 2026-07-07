@@ -4,7 +4,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, BorderType, Borders, Clear, Paragraph},
+    widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
 };
 
 use crate::model::chat::ChatModel;
@@ -225,7 +225,7 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
             popup_area.width.saturating_sub(4) as usize,
         ),
         Line::from(Span::styled(
-            "  Type to filter · ↑/↓ navigate · Enter load · Esc close",
+            "  Type to filter · ↑/↓ navigate · Enter load · d delete · Esc close",
             Style::default().fg(MUTED),
         )),
         Line::from(""),
@@ -301,6 +301,11 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
         popup_area,
     );
 
+    if let Some(session_id) = chat.pending_session_delete {
+        render_session_delete_confirmation(f, session_id, store, area);
+        return;
+    }
+
     let prefix_width = "  Search: ".chars().count() as u16;
     let search_width = popup_area.width.saturating_sub(4 + prefix_width);
     let search_cursor = chat
@@ -312,6 +317,60 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
         .min(popup_area.x + popup_area.width.saturating_sub(2));
     let cursor_row = (popup_area.y + 3).min(popup_area.y + popup_area.height.saturating_sub(2));
     f.set_cursor_position((cursor_col, cursor_row));
+}
+
+fn render_session_delete_confirmation(
+    f: &mut Frame,
+    session_id: uuid::Uuid,
+    store: &SessionStore,
+    area: Rect,
+) {
+    let info = store.sessions.iter().find(|info| info.id == session_id);
+    let title = info
+        .map(session_title)
+        .unwrap_or_else(|| session_id.to_string());
+    let short_id = info
+        .map(|info| short_session_id(info.id))
+        .unwrap_or_else(|| short_session_id(session_id));
+
+    let popup_area = super::super::centered_rect(area, 56, 24);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(WARN))
+        .title(" Delete session ")
+        .title_style(Style::default().fg(WARN).add_modifier(Modifier::BOLD));
+
+    let max_title_width = popup_area.width.saturating_sub(8) as usize;
+    let content = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            "  Delete this session?",
+            Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(vec![
+            Span::styled("  ", Style::default()),
+            Span::styled(short_id, Style::default().fg(MUTED)),
+            Span::raw("  "),
+            Span::styled(
+                truncate_chars(&title, max_title_width.max(12)),
+                Style::default().fg(TEXT),
+            ),
+        ]),
+        Line::from(""),
+        Line::from(Span::styled(
+            "  y confirm · n/Esc cancel",
+            Style::default().fg(MUTED),
+        )),
+    ];
+
+    f.render_widget(Clear, popup_area);
+    f.render_widget(
+        Paragraph::new(Text::from(content))
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        popup_area,
+    );
 }
 
 fn session_search_line(query: &str, max_width: usize) -> Line<'static> {

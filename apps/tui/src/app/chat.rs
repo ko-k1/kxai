@@ -277,6 +277,77 @@ impl App {
         self.mode = Mode::Chat;
     }
 
+    pub fn delete_chat_session(&mut self, session_id: Uuid) {
+        self.sync_chat_session();
+
+        if self.chat_model.as_ref().is_some_and(|chat| chat.agent_busy) {
+            let message = "Agent is busy. Interrupt or wait before deleting sessions.";
+            self.status_message = message.into();
+            if let Some(chat) = self.chat_model.as_mut() {
+                chat.pending_session_delete = None;
+                chat.show_session_picker = true;
+                chat.notify_warn(message);
+            }
+            return;
+        }
+
+        let Some(title) = self
+            .session_store
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .map(session_display_title)
+        else {
+            if let Some(chat) = self.chat_model.as_mut() {
+                chat.pending_session_delete = None;
+                chat.show_session_picker = true;
+                chat.notify_warn("Session no longer exists.");
+            }
+            self.clamp_session_picker_to_filter();
+            return;
+        };
+
+        let was_current = self.session_store.current_id == Some(session_id);
+        if !self.session_store.delete_session(session_id) {
+            if let Some(chat) = self.chat_model.as_mut() {
+                chat.pending_session_delete = None;
+                chat.show_session_picker = true;
+                chat.notify_warn("Session no longer exists.");
+            }
+            self.clamp_session_picker_to_filter();
+            return;
+        }
+
+        self.shell_sessions.remove(&session_id);
+        if self.active_shell_session == Some(session_id) {
+            self.active_shell_session = None;
+        }
+
+        let message = format!("Deleted session: {title}");
+        if let Some(chat) = self.chat_model.as_mut() {
+            if was_current {
+                chat.clear_deleted_current_session(message);
+            } else {
+                chat.pending_session_delete = None;
+                chat.notify_info(message);
+            }
+            chat.show_session_picker = true;
+        }
+        self.clamp_session_picker_to_filter();
+        self.mode = Mode::Chat;
+    }
+
+    fn clamp_session_picker_to_filter(&mut self) {
+        let count = self
+            .chat_model
+            .as_ref()
+            .map(|chat| chat.session_picker_ids(&self.session_store.sessions).len())
+            .unwrap_or(0);
+        if let Some(chat) = self.chat_model.as_mut() {
+            chat.clamp_session_picker_selection(count);
+        }
+    }
+
     pub fn compact_chat_session(&mut self) {
         self.sync_chat_session();
         let Some(session_id) = self.session_store.current_id else {

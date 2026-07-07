@@ -3,6 +3,7 @@
 ## [Unreleased] — 2026-06-29
 
 ### Added
+- **TUI session deletion control** (`apps/tui/src/update/chat/session_picker.rs`): The session picker now supports `d` on the selected session, followed by a `y`/`n` confirmation dialog. Deleting the active session clears the chat into a blank unsaved state.
 - **WorkerAgent refactor design doc** (`docs/agents/worker-agent.md`): Documents the target split between shared tool-loop control, repository-backed worker tools, worker prompt/context assembly, runtime event reporting, and output/change tracking.
 - **Shared tool loop** (`crates/core/src/tool_loop.rs`): Added reusable turn control for `ChatBackend` + `Tool` execution, including token accounting, assistant tool-call messages, unknown-tool handling, max-turn handling, and observer hooks.
 - **Repository-backed worker tools** (`crates/infrastructure/src/repository_tools.rs`): Added reusable `read_file`, `write_file`, `search_files`, and `grep_code` tools backed by the `Repository` trait and task writable paths.

@@ -199,4 +199,29 @@ mod tests {
         assert_eq!(loaded[1].message.role, ChatRole::Assistant);
         assert_eq!(loaded[1].token_usage, 9);
     }
+
+    #[test]
+    fn delete_session_removes_index_dir_and_current_id() {
+        let root = test_root();
+        let mut store = SessionStore::new(&root);
+        let sid = store.create_session("Ask", "delete-model");
+        store.append_chat_message(
+            sid,
+            ChatMessage::user("remove me"),
+            "Ask",
+            "delete-model",
+            4,
+        );
+        let session_dir = store.sessions_dir().join(sid.to_string());
+
+        assert!(session_dir.exists());
+        assert_eq!(store.current_id, Some(sid));
+        assert!(store.delete_session(sid));
+
+        assert!(!session_dir.exists());
+        assert_eq!(store.current_id, None);
+        assert!(store.sessions.is_empty());
+        assert!(SessionStore::load_index(&store.sessions_file).is_empty());
+        assert!(!store.delete_session(sid));
+    }
 }

@@ -36,11 +36,56 @@ fn clamp_session_picker_to_filter(app: &mut App) {
     }
 }
 
+fn pending_session_delete_id(app: &App) -> Option<Uuid> {
+    app.chat_model
+        .as_ref()
+        .and_then(|chat| chat.pending_session_delete)
+}
+
+fn has_text_input_modifiers(modifiers: crossterm::event::KeyModifiers) -> bool {
+    use crossterm::event::KeyModifiers;
+    modifiers.intersects(
+        KeyModifiers::CONTROL
+            | KeyModifiers::ALT
+            | KeyModifiers::SUPER
+            | KeyModifiers::HYPER
+            | KeyModifiers::META,
+    )
+}
+
+fn handle_session_delete_confirmation(
+    app: &mut App,
+    key: &crossterm::event::KeyEvent,
+) -> Option<bool> {
+    use crossterm::event::KeyCode;
+
+    let session_id = pending_session_delete_id(app)?;
+    match key.code {
+        KeyCode::Char('y') | KeyCode::Char('Y') if !has_text_input_modifiers(key.modifiers) => {
+            app.delete_chat_session(session_id);
+            Some(false)
+        }
+        KeyCode::Char('n') | KeyCode::Char('N') if !has_text_input_modifiers(key.modifiers) => {
+            if let Some(chat) = app.chat_model.as_mut() {
+                chat.pending_session_delete = None;
+            }
+            Some(false)
+        }
+        KeyCode::Esc => {
+            if let Some(chat) = app.chat_model.as_mut() {
+                chat.pending_session_delete = None;
+            }
+            Some(false)
+        }
+        _ => Some(false),
+    }
+}
+
 pub(super) fn handle_session_picker_key(
     app: &mut App,
     key: &crossterm::event::KeyEvent,
 ) -> Option<bool> {
-    use crossterm::event::{KeyCode, KeyModifiers};
+    use crossterm::event::KeyCode;
 
     if !app
         .chat_model
@@ -48,6 +93,10 @@ pub(super) fn handle_session_picker_key(
         .is_some_and(|chat| chat.show_session_picker)
     {
         return None;
+    }
+
+    if let Some(handled) = handle_session_delete_confirmation(app, key) {
+        return Some(handled);
     }
 
     match key.code {
@@ -111,15 +160,17 @@ pub(super) fn handle_session_picker_key(
             clamp_session_picker_to_filter(app);
             Some(false)
         }
-        KeyCode::Char(c)
-            if !key.modifiers.intersects(
-                KeyModifiers::CONTROL
-                    | KeyModifiers::ALT
-                    | KeyModifiers::SUPER
-                    | KeyModifiers::HYPER
-                    | KeyModifiers::META,
-            ) =>
-        {
+        KeyCode::Char('d') | KeyCode::Char('D') if !has_text_input_modifiers(key.modifiers) => {
+            clamp_session_picker_to_filter(app);
+            let session_id = selected_session_picker_id(app);
+            if let Some(session_id) = session_id
+                && let Some(chat) = app.chat_model.as_mut()
+            {
+                chat.pending_session_delete = Some(session_id);
+            }
+            Some(false)
+        }
+        KeyCode::Char(c) if !has_text_input_modifiers(key.modifiers) => {
             if let Some(chat) = app.chat_model.as_mut() {
                 chat.session_search.push(c);
                 chat.session_picker_selection = 0;
@@ -136,6 +187,7 @@ mod tests {
     use super::super::test_support::{session_info_for_test, test_app, test_root};
     use super::*;
     use chrono::{TimeZone, Utc};
+    use kxai_core::tool::ChatMessage;
 
     #[test]
     fn session_picker_search_treats_j_and_k_as_text() {
@@ -201,6 +253,220 @@ mod tests {
         }
 
         assert_eq!(selected_session_picker_id(&app), Some(older_id));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn session_picker_d_opens_delete_dialog_without_searching() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("session-delete-key");
+        let mut app = test_app(&root);
+        let session_id = app.session_store.create_session("Ask", "delete-model");
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.show_session_picker = true;
+            chat.session_picker_selection = 0;
+        }
+
+        assert_eq!(
+            handle_session_picker_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)
+            ),
+            Some(false)
+        );
+
+        let chat = app.chat_model.as_ref().unwrap();
+        assert_eq!(chat.pending_session_delete, Some(session_id));
+        assert_eq!(chat.session_search, "");
+        assert_eq!(app.session_store.sessions.len(), 1);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn session_delete_dialog_cancel_preserves_session() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("session-delete-cancel");
+        let mut app = test_app(&root);
+        let session_id = app.session_store.create_session("Ask", "delete-model");
+        app.chat_model.as_mut().unwrap().show_session_picker = true;
+
+        assert_eq!(
+            handle_session_picker_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            handle_session_picker_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Char('n'), KeyModifiers::NONE)
+            ),
+            Some(false)
+        );
+
+        assert_eq!(app.session_store.sessions.len(), 1);
+        assert_eq!(app.session_store.sessions[0].id, session_id);
+        let chat = app.chat_model.as_ref().unwrap();
+        assert!(chat.pending_session_delete.is_none());
+        assert!(chat.show_session_picker);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn session_delete_dialog_confirms_filtered_selection() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("session-delete-filtered");
+        let mut app = test_app(&root);
+        std::fs::create_dir_all(app.session_store.sessions_dir()).unwrap();
+        let older_id = Uuid::parse_str("01890abc-def0-7000-8000-000000000001").unwrap();
+        let newer_id = Uuid::parse_str("01890abc-def0-7000-8000-000000000002").unwrap();
+        app.session_store.sessions = vec![
+            session_info_for_test(
+                older_id,
+                "Older matching session",
+                "Ask",
+                "old-model",
+                Utc.with_ymd_and_hms(2026, 7, 3, 9, 0, 0).unwrap(),
+            ),
+            session_info_for_test(
+                newer_id,
+                "Newer other session",
+                "Build",
+                "new-model",
+                Utc.with_ymd_and_hms(2026, 7, 4, 9, 0, 0).unwrap(),
+            ),
+        ];
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.show_session_picker = true;
+            chat.session_search = "older".into();
+            chat.session_picker_selection = 0;
+        }
+
+        assert_eq!(
+            handle_session_picker_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            handle_session_picker_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)
+            ),
+            Some(false)
+        );
+
+        assert_eq!(
+            app.session_store
+                .sessions
+                .iter()
+                .map(|session| session.id)
+                .collect::<Vec<_>>(),
+            vec![newer_id]
+        );
+        let chat = app.chat_model.as_ref().unwrap();
+        assert!(chat.pending_session_delete.is_none());
+        assert!(chat.show_session_picker);
+        assert_eq!(chat.session_search, "older");
+        assert_eq!(chat.session_picker_selection, 0);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn deleting_active_session_clears_chat_and_shell_focus() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("session-delete-active");
+        let mut app = test_app(&root);
+        let session_id = app.session_store.create_session("Ask", "active-model");
+        app.active_shell_session = Some(session_id);
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.messages.push(ChatMessage::user("active question"));
+            chat.token_usage = 42;
+            chat.show_session_picker = true;
+            chat.session_picker_selection = 0;
+        }
+
+        assert_eq!(
+            handle_session_picker_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            handle_session_picker_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)
+            ),
+            Some(false)
+        );
+
+        assert_eq!(app.session_store.current_id, None);
+        assert!(app.session_store.sessions.is_empty());
+        assert_eq!(app.active_shell_session, None);
+        let chat = app.chat_model.as_ref().unwrap();
+        assert!(chat.messages.is_empty());
+        assert_eq!(chat.token_usage, 0);
+        assert!(chat.pending_session_messages().is_empty());
+        assert!(!chat.session_token_needs_sync());
+        assert!(chat.show_session_picker);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn deleting_session_is_refused_while_agent_busy() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("session-delete-busy");
+        let mut app = test_app(&root);
+        let session_id = app.session_store.create_session("Ask", "busy-model");
+        {
+            let chat = app.chat_model.as_mut().unwrap();
+            chat.agent_busy = true;
+            chat.show_session_picker = true;
+            chat.session_picker_selection = 0;
+        }
+
+        assert_eq!(
+            handle_session_picker_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)
+            ),
+            Some(false)
+        );
+        assert_eq!(
+            handle_session_picker_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE)
+            ),
+            Some(false)
+        );
+
+        assert_eq!(app.session_store.current_id, Some(session_id));
+        assert_eq!(app.session_store.sessions.len(), 1);
+        assert!(app.status_message.contains("deleting sessions"));
+        let chat = app.chat_model.as_ref().unwrap();
+        assert!(chat.pending_session_delete.is_none());
+        assert!(chat.show_session_picker);
+        assert!(
+            chat.notifications
+                .iter()
+                .any(|notice| notice.text.contains("deleting sessions"))
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }

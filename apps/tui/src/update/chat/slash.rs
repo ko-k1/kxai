@@ -33,6 +33,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         if let Some(chat) = app.chat_model.as_mut() {
             chat.show_session_picker = true;
             chat.session_picker_selection = selection;
+            chat.pending_session_delete = None;
             chat.show_help = false;
             chat.show_agent_picker = false;
             chat.input.clear();
@@ -47,6 +48,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.show_help = true;
             chat.show_session_picker = false;
             chat.show_agent_picker = false;
+            chat.pending_session_delete = None;
             chat.input.clear();
             chat.cursor = 0;
             false
@@ -82,6 +84,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.show_agent_picker = true;
             chat.show_session_picker = false;
             chat.show_help = false;
+            chat.pending_session_delete = None;
             chat.agent_picker_selection = 0;
             chat.input.clear();
             chat.cursor = 0;

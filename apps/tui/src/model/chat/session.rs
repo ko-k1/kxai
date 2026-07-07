@@ -26,11 +26,23 @@ impl ChatModel {
             .collect();
         self.history_index = None;
         self.history_saved_input.clear();
+        self.pending_session_delete = None;
         self.rebuild_entries_from_messages();
     }
 
     pub fn start_new_session(&mut self) {
         self.reset_chat_state("Started new session.");
+    }
+
+    pub fn clear_deleted_current_session(&mut self, system_message: impl Into<String>) {
+        let show_session_picker = self.show_session_picker;
+        let session_search = self.session_search.clone();
+        let session_picker_selection = self.session_picker_selection;
+
+        self.reset_chat_state(system_message);
+        self.show_session_picker = show_session_picker;
+        self.session_search = session_search;
+        self.session_picker_selection = session_picker_selection;
     }
 
     fn reset_chat_state(&mut self, system_message: impl Into<String>) {
@@ -57,6 +69,7 @@ impl ChatModel {
         self.session_synced_token_usage = 0;
         self.pending_response_footer = None;
         self.pending_confirmation = None;
+        self.pending_session_delete = None;
         self.notify_info(system_message);
         self.scroll_to_end();
     }
