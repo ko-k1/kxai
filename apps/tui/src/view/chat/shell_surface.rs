@@ -66,8 +66,36 @@ struct ShellRegionSpec {
     cols: u16,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct FullShellLayout {
+    pub(super) output_area: Rect,
+    pub(super) input_area: Rect,
+}
+
 pub(super) fn shell_input_height(area: Rect) -> u16 {
     3.min(area.height).max(1)
+}
+
+pub(super) fn full_shell_layout(area: Rect) -> FullShellLayout {
+    let input_height = shell_input_height(area).min(area.height);
+    let output_height = area.height.saturating_sub(input_height);
+    let output_area = Rect {
+        x: area.x,
+        y: area.y,
+        width: area.width,
+        height: output_height,
+    };
+    let input_area = Rect {
+        x: area.x,
+        y: area.y.saturating_add(output_height),
+        width: area.width,
+        height: input_height,
+    };
+
+    FullShellLayout {
+        output_area,
+        input_area,
+    }
 }
 
 pub(super) fn shell_output_band_height(area: Rect) -> u16 {
@@ -305,6 +333,62 @@ mod tests {
         let short = Rect { height: 4, ..area };
         assert_eq!(shell_input_height(short), 3);
         assert_eq!(shell_output_band_height(short), 3);
+    }
+
+    #[test]
+    fn full_shell_layout_gives_remaining_space_to_output() {
+        let area = Rect {
+            x: 2,
+            y: 4,
+            width: 100,
+            height: 30,
+        };
+
+        assert_eq!(
+            full_shell_layout(area),
+            FullShellLayout {
+                output_area: Rect {
+                    x: 2,
+                    y: 4,
+                    width: 100,
+                    height: 27,
+                },
+                input_area: Rect {
+                    x: 2,
+                    y: 31,
+                    width: 100,
+                    height: 3,
+                },
+            }
+        );
+    }
+
+    #[test]
+    fn full_shell_layout_clamps_on_tiny_terminals() {
+        let area = Rect {
+            x: 1,
+            y: 2,
+            width: 20,
+            height: 2,
+        };
+
+        assert_eq!(
+            full_shell_layout(area),
+            FullShellLayout {
+                output_area: Rect {
+                    x: 1,
+                    y: 2,
+                    width: 20,
+                    height: 0,
+                },
+                input_area: Rect {
+                    x: 1,
+                    y: 2,
+                    width: 20,
+                    height: 2,
+                },
+            }
+        );
     }
 
     #[test]

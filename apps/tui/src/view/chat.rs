@@ -27,7 +27,9 @@ use messages::{
     render_response_footer, render_user_message,
 };
 use overlays::{render_chat_overlays, render_input, render_slash_pane, should_show_slash_pane};
-use shell_surface::{render_shell_surfaces, shell_input_height, shell_output_band_height};
+use shell_surface::{
+    full_shell_layout, render_shell_surfaces, shell_input_height, shell_output_band_height,
+};
 use tool_calls::render_tool_call_entry;
 
 fn render_cache_key(text: &str, width: u16, mode: markdown::MarkdownRenderMode) -> u64 {
@@ -151,6 +153,24 @@ fn should_show_new_session_page_for_state(
     entries_empty && !agent_busy && !pending_confirmation && !shell_visible
 }
 
+fn should_show_new_session_shell_page(chat: &ChatModel, shell_visible: bool) -> bool {
+    should_show_new_session_shell_page_for_state(
+        chat.entries.is_empty(),
+        chat.agent_busy,
+        chat.pending_confirmation.is_some(),
+        shell_visible,
+    )
+}
+
+fn should_show_new_session_shell_page_for_state(
+    entries_empty: bool,
+    agent_busy: bool,
+    pending_confirmation: bool,
+    shell_visible: bool,
+) -> bool {
+    entries_empty && !agent_busy && !pending_confirmation && shell_visible
+}
+
 fn new_session_input_height(input: &str, input_width: u16, max_height: u16) -> u16 {
     if max_height == 0 {
         return 0;
@@ -178,6 +198,24 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         if show_slash && input_area.width > 0 && input_area.height > 0 {
             render_slash_pane(f, chat, app.thinking_wave_phase, input_area);
         }
+        render_chat_overlays(f, chat, &app.session_store, area);
+        return;
+    }
+
+    if should_show_new_session_shell_page(chat, shell_visible) {
+        chat.last_input_width = area.width.saturating_sub(2).max(1) as usize;
+        chat.scrollbar_area = Rect::default();
+        chat.max_scroll = 0;
+
+        let shell_layout = full_shell_layout(area);
+        render_shell_surfaces(
+            f,
+            app.active_shell_session,
+            &mut app.shell_sessions,
+            shell_layout.output_area,
+            shell_layout.input_area,
+            false,
+        );
         render_chat_overlays(f, chat, &app.session_store, area);
         return;
     }
@@ -507,6 +545,25 @@ mod tests {
         ));
         assert!(!should_show_new_session_page_for_state(
             true, false, false, true
+        ));
+    }
+
+    #[test]
+    fn new_session_shell_page_only_shows_for_idle_blank_chat_with_shell() {
+        assert!(should_show_new_session_shell_page_for_state(
+            true, false, false, true
+        ));
+        assert!(!should_show_new_session_shell_page_for_state(
+            false, false, false, true
+        ));
+        assert!(!should_show_new_session_shell_page_for_state(
+            true, true, false, true
+        ));
+        assert!(!should_show_new_session_shell_page_for_state(
+            true, false, true, true
+        ));
+        assert!(!should_show_new_session_shell_page_for_state(
+            true, false, false, false
         ));
     }
 }
