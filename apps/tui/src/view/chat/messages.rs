@@ -1,0 +1,454 @@
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Color, Modifier, Style},
+    text::{Line, Span, Text},
+    widgets::{Block, BorderType, Borders, Clear, Paragraph},
+};
+
+use crate::markdown;
+use crate::model::chat::{AgentType, ChatNotification};
+use crate::view::theme::*;
+
+use super::{pad_line_to_width, wrap_line, wrap_line_raw};
+
+const USER_BG: Color = Color::Rgb(27, 33, 42);
+const USER_HORIZONTAL_PADDING: usize = 1;
+const USER_PREFIX: &str = "> ";
+const USER_VERTICAL_PADDING: usize = 1;
+const ASSISTANT_PREFIX: &str = "│  ";
+const ASSISTANT_RAIL: &str = "│  ";
+const NOTIFICATION_MAX_WIDTH: u16 = 54;
+const NOTIFICATION_MIN_WIDTH: u16 = 18;
+const NOTIFICATION_MAX_HEIGHT: u16 = 10;
+
+pub(super) fn render_user_message(text: &str, avail: usize) -> Vec<Line<'static>> {
+    let prefix_width = USER_PREFIX.chars().count();
+    let horizontal_padding = if avail > prefix_width + USER_HORIZONTAL_PADDING * 2 {
+        USER_HORIZONTAL_PADDING
+    } else {
+        0
+    };
+    let content_width = avail
+        .saturating_sub(prefix_width + horizontal_padding * 2)
+        .max(1);
+    let content_style = Style::default().fg(TEXT).bg(USER_BG);
+    let prefix_style = Style::default()
+        .fg(ACCENT)
+        .bg(USER_BG)
+        .add_modifier(Modifier::BOLD);
+    let pane_style = Style::default().bg(USER_BG);
+
+    let mut lines = Vec::new();
+    for _ in 0..USER_VERTICAL_PADDING {
+        lines.push(Line::from(Span::styled(" ".repeat(avail), pane_style)).style(pane_style));
+    }
+
+    for typed_line in text.split('\n') {
+        lines.extend(
+            wrap_line_raw(
+                &Line::from(Span::styled(typed_line.to_string(), content_style)),
+                content_width,
+            )
+            .into_iter()
+            .enumerate()
+            .map(|(idx, line)| {
+                let mut spans = Vec::new();
+                if horizontal_padding > 0 {
+                    spans.push(Span::styled(" ".repeat(horizontal_padding), pane_style));
+                }
+                if idx == 0 {
+                    spans.push(Span::styled(USER_PREFIX, prefix_style));
+                } else {
+                    spans.push(Span::styled(" ".repeat(prefix_width), pane_style));
+                }
+                spans.extend(line.spans);
+                let mut line = Line::from(spans).style(pane_style);
+                pad_line_to_width(&mut line, avail, pane_style);
+                line
+            }),
+        );
+    }
+
+    for _ in 0..USER_VERTICAL_PADDING {
+        lines.push(Line::from(Span::styled(" ".repeat(avail), pane_style)).style(pane_style));
+    }
+
+    lines
+}
+
+fn prefix_rich_line(
+    prefix: &'static str,
+    prefix_style: Style,
+    line: Line<'static>,
+) -> Line<'static> {
+    let style = line.style;
+    let mut spans = vec![Span::styled(prefix, prefix_style)];
+    spans.extend(line.spans);
+    Line::from(spans).style(style)
+}
+
+pub(super) fn render_assistant_message(
+    text: &str,
+    avail: usize,
+    mode: markdown::MarkdownRenderMode,
+) -> Vec<Line<'static>> {
+    let markdown_width = avail
+        .saturating_sub(ASSISTANT_PREFIX.chars().count())
+        .max(1);
+    let mut lines = markdown::render_markdown(
+        text,
+        markdown::MarkdownRenderOptions {
+            max_width: Some(markdown_width),
+            mode,
+        },
+    );
+    if lines.is_empty() {
+        lines.push(Line::from(""));
+    }
+
+    let prefix_style = Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD);
+    let rail_style = Style::default().fg(SUCCESS);
+
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(idx, line)| {
+            if idx == 0 {
+                prefix_rich_line(ASSISTANT_PREFIX, prefix_style, line)
+            } else {
+                prefix_rich_line(ASSISTANT_RAIL, rail_style, line)
+            }
+        })
+        .collect()
+}
+
+pub(super) fn render_labeled_plain_entry(
+    label: &str,
+    color: Color,
+    text: &str,
+    avail: usize,
+) -> Vec<Line<'static>> {
+    let prefix_width = label.chars().count() + 1;
+    let content_width = avail.saturating_sub(prefix_width).max(1);
+    let content_style = Style::default().fg(TEXT);
+
+    wrap_line(
+        &Line::from(Span::styled(text.to_string(), content_style)),
+        content_width,
+    )
+    .into_iter()
+    .enumerate()
+    .map(|(idx, line)| {
+        let mut spans = if idx == 0 {
+            vec![
+                Span::styled(
+                    label.to_string(),
+                    Style::default().fg(color).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(" "),
+            ]
+        } else {
+            vec![Span::raw(" ".repeat(prefix_width))]
+        };
+        spans.extend(line.spans);
+        Line::from(spans)
+    })
+    .collect()
+}
+
+fn render_notification_content(
+    notifications: &[ChatNotification],
+    width: usize,
+) -> Vec<Line<'static>> {
+    if width == 0 {
+        return Vec::new();
+    }
+
+    let mut lines = Vec::new();
+    for notification in notifications.iter().rev() {
+        lines.extend(wrap_line(
+            &Line::from(Span::styled(
+                notification.text.clone(),
+                Style::default().fg(TEXT),
+            )),
+            width,
+        ));
+    }
+
+    lines
+}
+
+pub(super) fn render_notification_pane(
+    f: &mut Frame,
+    notifications: &[ChatNotification],
+    area: Rect,
+) {
+    if notifications.is_empty() || area.width < 12 || area.height < 3 {
+        return;
+    }
+
+    let pane_width = area
+        .width
+        .min(NOTIFICATION_MAX_WIDTH)
+        .max(NOTIFICATION_MIN_WIDTH.min(area.width));
+    let content_width = pane_width.saturating_sub(2) as usize;
+    let mut content = render_notification_content(notifications, content_width);
+    if content.is_empty() {
+        return;
+    }
+
+    let content_cap = NOTIFICATION_MAX_HEIGHT
+        .saturating_sub(2)
+        .min(area.height.saturating_sub(2)) as usize;
+    content.truncate(content_cap.max(1));
+
+    let pane_height = (content.len() as u16 + 2)
+        .min(NOTIFICATION_MAX_HEIGHT)
+        .min(area.height);
+    let pane_area = Rect {
+        x: area.x + area.width.saturating_sub(pane_width),
+        y: area.y,
+        width: pane_width,
+        height: pane_height,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(MUTED))
+        .title(" System ")
+        .title_style(
+            Style::default()
+                .fg(MUTED_LIGHT)
+                .add_modifier(Modifier::BOLD),
+        );
+
+    f.render_widget(Clear, pane_area);
+    f.render_widget(Paragraph::new(Text::from(content)).block(block), pane_area);
+}
+
+pub(super) fn render_response_footer(text: &str, avail: usize) -> Vec<Line<'static>> {
+    let parts: Vec<&str> = text.split('|').collect();
+    let agent_name = parts.first().copied().unwrap_or("");
+    let rest: &[&str] = parts.get(1..).unwrap_or(&[]);
+    let agent_color = AgentType::list()
+        .iter()
+        .find(|a| a.name() == agent_name)
+        .map(|a| a.color())
+        .unwrap_or(MUTED);
+
+    let mut spans = Vec::new();
+    if !agent_name.is_empty() {
+        spans.push(Span::styled(
+            agent_name.to_string(),
+            Style::default()
+                .fg(agent_color)
+                .add_modifier(Modifier::BOLD),
+        ));
+    }
+    for part in rest {
+        spans.push(Span::raw(" · "));
+        let is_error = part.starts_with("error") || *part == "interrupted";
+        if is_error {
+            spans.push(Span::styled(part.to_string(), Style::default().fg(ERROR)));
+        } else {
+            spans.push(Span::styled(part.to_string(), Style::default().fg(MUTED)));
+        }
+    }
+
+    wrap_line(&Line::from(spans), avail)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line_text(line: &Line<'static>) -> String {
+        line.spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect::<Vec<_>>()
+            .join("")
+    }
+
+    fn lines_text(lines: &[Line<'static>]) -> Vec<String> {
+        lines.iter().map(line_text).collect()
+    }
+
+    #[test]
+    fn user_message_uses_marker_background_and_no_bracket_prefix() {
+        let lines = render_user_message("hello from the user message", 12);
+
+        assert!(lines.len() > 3);
+        assert_eq!(line_text(lines.first().unwrap()), " ".repeat(12));
+        assert_eq!(line_text(lines.last().unwrap()), " ".repeat(12));
+        for line in &lines {
+            let text = line_text(line);
+            assert!(!text.contains("[You]"));
+            assert_eq!(line.width(), 12);
+            assert_eq!(line.style.bg, Some(USER_BG));
+            assert!(line.spans.iter().all(|span| span.style.bg == Some(USER_BG)));
+        }
+
+        let text_lines = &lines[USER_VERTICAL_PADDING..lines.len() - USER_VERTICAL_PADDING];
+        for line in text_lines {
+            let text = line_text(line);
+            assert!(text.starts_with(' '));
+        }
+        assert!(
+            line_text(&text_lines[0])
+                .trim_start()
+                .starts_with(USER_PREFIX)
+        );
+        assert!(
+            text_lines
+                .iter()
+                .skip(1)
+                .any(|line| !line_text(line).trim_start().starts_with(USER_PREFIX))
+        );
+
+        let marker_span = text_lines[0]
+            .spans
+            .iter()
+            .find(|span| span.content.as_ref() == USER_PREFIX)
+            .unwrap();
+        let marker_style = marker_span.style;
+        assert_eq!(marker_style.fg, Some(ACCENT));
+        assert!(marker_style.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn user_message_marks_typed_lines_but_not_soft_wraps() {
+        let lines = render_user_message("alpha beta gamma\nsecond typed line", 14);
+        let text_lines = &lines[USER_VERTICAL_PADDING..lines.len() - USER_VERTICAL_PADDING];
+        let text = lines_text(text_lines);
+
+        assert!(text.len() >= 4);
+        assert!(text.iter().all(|line| !line.contains("[You]")));
+        assert!(text_lines.iter().all(|line| line.width() == 14));
+        assert!(text_lines.iter().all(|line| line.style.bg == Some(USER_BG)));
+        assert!(
+            text_lines
+                .iter()
+                .all(|line| line.spans.iter().all(|span| span.style.bg == Some(USER_BG)))
+        );
+
+        let marked_rows: Vec<usize> = text
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, line)| line.trim_start().starts_with(USER_PREFIX).then_some(idx))
+            .collect();
+        assert_eq!(marked_rows, vec![0, 2]);
+
+        for idx in [1usize, 3] {
+            assert!(text[idx].starts_with("   "));
+            assert!(!text[idx].trim_start().starts_with(USER_PREFIX));
+        }
+    }
+
+    #[test]
+    fn assistant_message_uses_rail_prefix_and_markdown_width() {
+        let lines = render_assistant_message(
+            "**bold** words that wrap across several lines",
+            11,
+            markdown::MarkdownRenderMode::Final,
+        );
+        let text = lines_text(&lines);
+
+        assert!(lines.len() > 1);
+        assert!(text[0].starts_with(ASSISTANT_PREFIX));
+        assert!(
+            text.iter()
+                .skip(1)
+                .all(|line| line.starts_with(ASSISTANT_RAIL))
+        );
+        assert!(text.iter().all(|line| !line.contains("[AI]")));
+        assert!(text.join("\n").contains("bold"));
+        assert!(lines.iter().all(|line| line.width() <= 11));
+
+        let prefix_style = lines[0].spans[0].style;
+        assert_eq!(prefix_style.fg, Some(SUCCESS));
+        assert!(prefix_style.add_modifier.contains(Modifier::BOLD));
+        let rail_style = lines[1].spans[0].style;
+        assert_eq!(rail_style.fg, Some(SUCCESS));
+        assert!(!rail_style.add_modifier.contains(Modifier::BOLD));
+    }
+
+    #[test]
+    fn labeled_plain_entries_use_semantic_labels() {
+        let tool_lines =
+            render_labeled_plain_entry("tool", WARN, "run command with several arguments", 15);
+        let tool_text = lines_text(&tool_lines);
+
+        assert!(tool_lines.len() > 1);
+        assert!(tool_text[0].starts_with("tool "));
+        assert!(
+            tool_text
+                .iter()
+                .skip(1)
+                .all(|line| line.starts_with("     "))
+        );
+        assert!(tool_text.iter().all(|line| !line.contains("[Tool]")));
+        assert!(tool_text.iter().all(|line| !line.contains("[OK]")));
+        assert!(tool_text.iter().all(|line| !line.contains("[ERR]")));
+
+        let label_style = tool_lines[0].spans[0].style;
+        assert_eq!(label_style.fg, Some(WARN));
+        assert!(label_style.add_modifier.contains(Modifier::BOLD));
+
+        let ok_lines = render_labeled_plain_entry("ok", SUCCESS, "ready", 20);
+        assert!(line_text(&ok_lines[0]).starts_with("ok "));
+        assert!(!line_text(&ok_lines[0]).contains("["));
+    }
+
+    #[test]
+    fn notification_content_wraps_within_pane_width() {
+        let notifications = vec![ChatNotification {
+            text: "A notification message that should wrap cleanly within the pane".into(),
+            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(5),
+        }];
+
+        let lines = render_notification_content(&notifications, 24);
+
+        assert!(lines.len() > 1);
+        assert!(lines.iter().all(|line| line.width() <= 24));
+        assert!(line_text(&lines[0]).starts_with("A notification"));
+        assert!(!lines_text(&lines).join("\n").contains("warn "));
+    }
+
+    #[test]
+    fn notification_content_does_not_render_countdown() {
+        let notifications = vec![ChatNotification {
+            text: "Token usage: 10 / 100 (10.0%)".into(),
+            expires_at: std::time::Instant::now() + std::time::Duration::from_secs(5),
+        }];
+
+        let text = lines_text(&render_notification_content(&notifications, 40)).join("\n");
+
+        assert!(text.contains("Token usage"));
+        assert!(!text.contains("00:"));
+        assert!(!text.contains("info "));
+        assert!(!text.contains("warn "));
+        assert!(!text.contains("error "));
+        assert!(!text.contains("expires"));
+        assert!(!text.contains("remaining"));
+    }
+
+    #[test]
+    fn response_footer_starts_with_agent_name_without_meta_label() {
+        let lines = render_response_footer("Build|tokens 10|interrupted", 80);
+        let text = line_text(&lines[0]);
+
+        assert!(text.starts_with("Build"));
+        assert!(!text.contains("meta"));
+        assert!(!text.contains("["));
+        assert_eq!(lines[0].spans[0].style.fg, Some(AgentType::Build.color()));
+        assert!(
+            lines[0].spans[0]
+                .style
+                .add_modifier
+                .contains(Modifier::BOLD)
+        );
+    }
+}

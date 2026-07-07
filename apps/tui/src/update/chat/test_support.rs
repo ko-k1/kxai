@@ -1,0 +1,97 @@
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use chrono::{DateTime, Utc};
+use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse, ConfirmationAction};
+use kxai_core::tool::{ChatMessage, ToolDef};
+
+use crate::app::App;
+use crate::model::Mode;
+use crate::model::chat::{AgentType, ChatModel, PendingConfirmation};
+use crate::session::{SessionInfo, SessionStore};
+
+pub(super) struct NoopBackend;
+
+#[async_trait]
+impl ChatBackend for NoopBackend {
+    async fn chat(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, String> {
+        Ok(ChatResponse {
+            content: String::new(),
+            tool_calls: Vec::new(),
+            token_usage: 0,
+        })
+    }
+}
+
+pub(super) fn test_root(name: &str) -> PathBuf {
+    let suffix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "kxai-new-session-{name}-{}-{suffix}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    root
+}
+
+pub(super) fn test_app(root: &Path) -> App {
+    let mut app = App::new_disconnected();
+    app.session_store = SessionStore::new(root);
+
+    let backend = Arc::new(NoopBackend);
+    let config = ChatConfig {
+        max_tokens: 1234,
+        system_prompt: "test".into(),
+        ..Default::default()
+    };
+    let mut chat = ChatModel::new(backend, Vec::new(), config);
+    chat.current_agent = AgentType::Refactor;
+    chat.model_name = "unit-model".into();
+    app.chat_model = Some(chat);
+    app.mode = Mode::Chat;
+    app
+}
+
+pub(super) fn pending_confirmation_for_test(
+    app: &mut App,
+) -> tokio::sync::oneshot::Receiver<ConfirmationAction> {
+    let (response_tx, response_rx) = tokio::sync::oneshot::channel();
+    app.chat_model.as_mut().unwrap().pending_confirmation = Some(PendingConfirmation {
+        details: "rm -rf target".to_string(),
+        name: "run_command".to_string(),
+        response_tx,
+        selection: 0,
+        ask_text: String::new(),
+        ask_mode: false,
+        koteli_path: PathBuf::new(),
+    });
+    response_rx
+}
+
+pub(super) fn session_info_for_test(
+    id: uuid::Uuid,
+    title: &str,
+    agent: &str,
+    model: &str,
+    updated_at: DateTime<Utc>,
+) -> SessionInfo {
+    SessionInfo {
+        id,
+        title: title.to_string(),
+        created_at: updated_at,
+        updated_at,
+        compact_head: 0,
+        token_usage: 0,
+        message_count: 0,
+        agent: agent.to_string(),
+        model: model.to_string(),
+    }
+}

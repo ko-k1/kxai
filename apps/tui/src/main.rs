@@ -5,29 +5,19 @@ mod daemon;
 mod event;
 mod markdown;
 mod model;
+mod runtime;
 #[allow(dead_code)]
 mod session;
 mod shell;
 mod update;
 mod view;
 
-use std::time::Duration;
 use std::{fs, io, path::Path};
 
 use anyhow::Context;
-use crossterm::{
-    event::{
-        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
-    },
-    execute,
-    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
-};
-use ratatui::{Terminal, backend::CrosstermBackend};
 use tracing_subscriber::EnvFilter;
 
 use crate::app::App;
-use crate::event::{handle_key, handle_mouse, handle_paste};
 
 fn main() -> anyhow::Result<()> {
     dotenvy::dotenv().ok();
@@ -45,37 +35,7 @@ fn main() -> anyhow::Result<()> {
     };
     let _tracing_guard = init_tracing(app.tui_log_dir());
 
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(
-        stdout,
-        EnterAlternateScreen,
-        EnableMouseCapture,
-        EnableBracketedPaste
-    )?;
-    execute!(
-        stdout,
-        PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES)
-    )
-    .ok();
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
-    terminal.clear()?;
-
-    let tick_rate = Duration::from_millis(100);
-    let result = run(&mut terminal, &mut app, tick_rate);
-
-    disable_raw_mode()?;
-    execute!(
-        terminal.backend_mut(),
-        LeaveAlternateScreen,
-        DisableMouseCapture,
-        DisableBracketedPaste
-    )?;
-    execute!(terminal.backend_mut(), PopKeyboardEnhancementFlags).ok();
-    terminal.show_cursor()?;
-
-    result
+    runtime::run(&mut app)
 }
 
 fn init_tracing(
@@ -111,37 +71,4 @@ fn init_tracing(
 
 fn log_filter() -> EnvFilter {
     EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,kxai_tui=debug"))
-}
-
-fn run(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
-    app: &mut App,
-    tick_rate: Duration,
-) -> anyhow::Result<()> {
-    loop {
-        update::tick(app);
-
-        terminal.draw(|f| view::draw(f, app))?;
-
-        if crossterm::event::poll(tick_rate)? {
-            match crossterm::event::read()? {
-                crossterm::event::Event::Key(key) => {
-                    let quit = handle_key(key, app);
-                    if quit {
-                        return Ok(());
-                    }
-                }
-                crossterm::event::Event::Mouse(m) => {
-                    handle_mouse(m, app);
-                }
-                crossterm::event::Event::Paste(text) => {
-                    handle_paste(&text, app);
-                }
-                crossterm::event::Event::Resize(_, _) => {
-                    terminal.clear()?;
-                }
-                _ => {}
-            }
-        }
-    }
 }

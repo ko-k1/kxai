@@ -1,0 +1,381 @@
+mod agent;
+mod entry;
+mod events;
+mod input;
+mod notifications;
+mod session;
+
+pub use self::agent::AgentType;
+pub use self::entry::{ChatEntry, ChatEntryKind};
+pub use self::events::PendingConfirmation;
+pub use self::input::SLASH_COMMANDS;
+pub use self::notifications::ChatNotification;
+#[allow(unused_imports)]
+pub use self::session::ChatCompaction;
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent};
+use kxai_core::tool::{ChatMessage, Tool};
+use kxai_infrastructure::thinking::ThinkingAnimation;
+use ratatui::layout::Rect;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+pub struct ChatModel {
+    pub input: String,
+    pub cursor: usize,
+    pub last_input_width: usize,
+    pub entries: Vec<ChatEntry>,
+    pub notifications: Vec<ChatNotification>,
+    pub scroll: usize,
+    pub auto_scroll: bool,
+    pub agent_busy: bool,
+
+    pub thinking_anim: Option<ThinkingAnimation>,
+    pub slash_selection: usize,
+    pub show_help: bool,
+    pub help_area: Rect,
+    pub show_agent_picker: bool,
+    pub current_agent: AgentType,
+    pub agent_picker_selection: usize,
+    pub agent_picker_area: Rect,
+    pub show_session_picker: bool,
+    pub session_picker_selection: usize,
+    pub session_search: String,
+    pub session_picker_area: Rect,
+    pub scrollbar_area: Rect,
+    pub max_scroll: usize,
+
+    pub messages: Vec<ChatMessage>,
+    pub model_name: String,
+    backend: Arc<dyn ChatBackend>,
+    tools: Vec<Arc<dyn Tool>>,
+    config: ChatConfig,
+    input_history: Vec<String>,
+    pub history_index: Option<usize>,
+    pub history_saved_input: String,
+
+    pub last_key_time: Option<Instant>,
+
+    event_rx: mpsc::UnboundedReceiver<ChatEvent>,
+    result_rx: tokio::sync::oneshot::Receiver<Vec<ChatMessage>>,
+    pending_input: Option<String>,
+
+    pub thinking_started_at: Option<Instant>,
+    pub interrupt_arm_at: Option<Instant>,
+    task_handle: Option<JoinHandle<()>>,
+    pub last_separator_date: Option<String>,
+    pub last_separator_text: Option<String>,
+
+    pub pending_confirmation: Option<PendingConfirmation>,
+
+    pub token_usage: u64,
+    pub max_tokens: u64,
+    last_seen_token_usage: u64,
+    session_synced_len: usize,
+    session_synced_token_usage: u64,
+    pending_response_footer: Option<String>,
+}
+
+impl ChatModel {
+    pub fn new(
+        backend: Arc<dyn ChatBackend>,
+        tools: Vec<Arc<dyn Tool>>,
+        config: ChatConfig,
+    ) -> Self {
+        let (_tx, rx) = mpsc::unbounded_channel();
+        let (_done_tx, done_rx) = tokio::sync::oneshot::channel::<Vec<ChatMessage>>();
+
+        let mut chat = Self {
+            input: String::new(),
+            cursor: 0,
+            last_input_width: 80,
+            entries: Vec::new(),
+            notifications: Vec::new(),
+            scroll: 0,
+            auto_scroll: true,
+            agent_busy: false,
+
+            thinking_anim: None,
+            slash_selection: 0,
+            show_help: false,
+            help_area: Rect::default(),
+            show_agent_picker: false,
+            current_agent: AgentType::Ask,
+            agent_picker_selection: 0,
+            agent_picker_area: Rect::default(),
+            show_session_picker: false,
+            session_picker_selection: 0,
+            session_search: String::new(),
+            session_picker_area: Rect::default(),
+            scrollbar_area: Rect::default(),
+            max_scroll: 0,
+            messages: Vec::new(),
+            model_name: String::new(),
+            backend,
+            tools,
+            max_tokens: config.max_tokens,
+            config,
+            input_history: Vec::new(),
+            history_index: None,
+            history_saved_input: String::new(),
+            last_key_time: None,
+            event_rx: rx,
+            result_rx: done_rx,
+            pending_input: None,
+            thinking_started_at: None,
+            interrupt_arm_at: None,
+            task_handle: None,
+            last_separator_date: None,
+            last_separator_text: None,
+            pending_confirmation: None,
+            token_usage: 0,
+            last_seen_token_usage: 0,
+            session_synced_len: 0,
+            session_synced_token_usage: 0,
+            pending_response_footer: None,
+        };
+        chat.notify_info("kxai chat - type a message and press Enter");
+        chat
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use chrono::{DateTime, Utc};
+    use kxai_core::chat::ChatResponse;
+    use kxai_core::tool::{ChatRole, ToolDef};
+    use std::time::Duration;
+
+    use super::notifications::MAX_CHAT_NOTIFICATIONS;
+    use crate::session::SessionInfo;
+
+    struct NoopBackend;
+
+    #[async_trait]
+    impl ChatBackend for NoopBackend {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, String> {
+            Ok(ChatResponse {
+                content: "ok".into(),
+                tool_calls: Vec::new(),
+                token_usage: 0,
+            })
+        }
+    }
+
+    fn session_info_for_test(
+        id: uuid::Uuid,
+        title: &str,
+        agent: &str,
+        model: &str,
+        updated_at: DateTime<Utc>,
+    ) -> SessionInfo {
+        SessionInfo {
+            id,
+            title: title.to_string(),
+            created_at: updated_at,
+            updated_at,
+            compact_head: 0,
+            token_usage: 0,
+            message_count: 0,
+            agent: agent.to_string(),
+            model: model.to_string(),
+        }
+    }
+
+    #[test]
+    fn agent_type_next_in_rotation_follows_picker_order() {
+        assert_eq!(AgentType::Build.next_in_rotation(), AgentType::Plan);
+        assert_eq!(AgentType::Plan.next_in_rotation(), AgentType::Ask);
+        assert_eq!(AgentType::Ask.next_in_rotation(), AgentType::Refactor);
+        assert_eq!(AgentType::Refactor.next_in_rotation(), AgentType::Build);
+    }
+
+    #[test]
+    fn session_picker_filters_by_visible_fields() {
+        use chrono::TimeZone;
+
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+        let alpha_id = uuid::Uuid::parse_str("01890abc-def0-7000-8000-000000000001").unwrap();
+        let beta_id = uuid::Uuid::parse_str("02890abc-def0-7000-8000-000000000002").unwrap();
+        let alpha_ts = Utc.with_ymd_and_hms(2026, 7, 4, 12, 30, 0).unwrap();
+        let beta_ts = Utc.with_ymd_and_hms(2026, 7, 3, 8, 0, 0).unwrap();
+        let sessions = vec![
+            session_info_for_test(alpha_id, "Deploy Alpha", "Build", "gpt-alpha", alpha_ts),
+            session_info_for_test(beta_id, "Review Beta", "Ask", "gpt-beta", beta_ts),
+        ];
+        let alpha_visible_ts = ChatModel::session_picker_timestamp(alpha_ts);
+
+        for query in [
+            "deploy",
+            "01890abc-def0-7000-8000-000000000001",
+            "01890abc",
+            "build",
+            "gpt-alpha",
+            alpha_visible_ts.as_str(),
+        ] {
+            chat.session_search = query.to_string();
+            assert_eq!(chat.session_picker_ids(&sessions), vec![alpha_id]);
+        }
+
+        chat.session_search.clear();
+        assert_eq!(chat.session_picker_ids(&sessions), vec![alpha_id, beta_id]);
+    }
+
+    #[test]
+    fn switch_agent_preserves_history_token_state_and_notifies() {
+        let backend = Arc::new(NoopBackend);
+        let config = ChatConfig {
+            max_tokens: 123,
+            system_prompt: "old".into(),
+            ..Default::default()
+        };
+        let mut chat = ChatModel::new(backend.clone(), Vec::new(), config);
+        chat.current_agent = AgentType::Plan;
+        chat.messages.push(ChatMessage::user("keep me"));
+        chat.input_history.push("keep me".into());
+        chat.token_usage = 42;
+        chat.max_tokens = 999;
+        chat.mark_session_messages_synced();
+        chat.mark_session_token_synced();
+
+        chat.current_agent = AgentType::Build;
+        chat.switch_agent(
+            backend,
+            Vec::new(),
+            ChatConfig {
+                max_tokens: 321,
+                system_prompt: "new".into(),
+                ..Default::default()
+            },
+            "test-model".into(),
+        );
+
+        assert_eq!(chat.messages.len(), 1);
+        assert_eq!(chat.messages[0].content, "keep me");
+        assert_eq!(chat.input_history, vec!["keep me"]);
+        assert_eq!(chat.token_usage, 42);
+        assert_eq!(chat.max_tokens, 999);
+        assert!(
+            chat.notifications
+                .last()
+                .unwrap()
+                .text
+                .contains("Switched to Build agent")
+        );
+        assert!(chat.entries.iter().all(|entry| {
+            matches!(
+                entry.kind,
+                ChatEntryKind::UserMessage
+                    | ChatEntryKind::AssistantToken
+                    | ChatEntryKind::ToolCall
+                    | ChatEntryKind::ToolSuccess
+                    | ChatEntryKind::ToolError
+                    | ChatEntryKind::ResponseFooter
+                    | ChatEntryKind::Separator
+            )
+        }));
+    }
+
+    #[test]
+    fn new_session_creates_notification_without_transcript_entry() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::UserMessage,
+            text: "old message".into(),
+            render_key: None,
+            cached_lines: Vec::new(),
+            cached_width: 0,
+        });
+
+        chat.start_new_session();
+
+        assert!(chat.entries.is_empty());
+        assert!(
+            chat.notifications
+                .last()
+                .unwrap()
+                .text
+                .contains("Started new session")
+        );
+    }
+
+    #[test]
+    fn notifications_expire_after_computed_lifetime() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+        chat.notifications.clear();
+
+        let now = Instant::now();
+        chat.notify_at("short", now);
+        let notice = chat.notifications.first().unwrap();
+        let expires_at = notice.expires_at;
+        assert_eq!(
+            expires_at.duration_since(now),
+            ChatModel::notification_duration_for_text("short")
+        );
+
+        chat.prune_expired_notifications_at(expires_at - Duration::from_millis(1));
+        assert_eq!(chat.notifications.len(), 1);
+        chat.prune_expired_notifications_at(expires_at);
+        assert!(chat.notifications.is_empty());
+    }
+
+    #[test]
+    fn notifications_retain_latest_few_active_items() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+        chat.notifications.clear();
+        let now = Instant::now();
+
+        for idx in 0..(MAX_CHAT_NOTIFICATIONS + 2) {
+            chat.notify_at(format!("notice {idx}"), now);
+        }
+
+        assert_eq!(chat.notifications.len(), MAX_CHAT_NOTIFICATIONS);
+        let texts: Vec<_> = chat
+            .notifications
+            .iter()
+            .map(|notice| notice.text.as_str())
+            .collect();
+        assert_eq!(texts, vec!["notice 2", "notice 3", "notice 4", "notice 5"]);
+    }
+
+    #[test]
+    fn compaction_replaces_old_messages_and_resets_tokens() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+        chat.messages = vec![
+            ChatMessage::user("u1"),
+            ChatMessage::assistant("a1"),
+            ChatMessage::user("u2"),
+            ChatMessage::assistant("a2"),
+            ChatMessage::user("u3"),
+            ChatMessage::assistant("a3"),
+        ];
+        chat.token_usage = 88;
+
+        let compaction = chat
+            .compact_with_summary("summary".into(), 2)
+            .expect("messages should compact");
+
+        assert_eq!(compaction.compacted_messages.len(), 4);
+        assert_eq!(chat.messages.len(), 3);
+        assert_eq!(chat.messages[0].role, ChatRole::Assistant);
+        assert_eq!(chat.messages[0].content, "summary");
+        assert_eq!(chat.messages[1].content, "u3");
+        assert_eq!(chat.messages[2].content, "a3");
+        assert_eq!(chat.token_usage, 0);
+    }
+}

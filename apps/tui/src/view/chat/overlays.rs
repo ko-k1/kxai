@@ -1,0 +1,699 @@
+use chrono::{DateTime, Utc};
+use ratatui::{
+    Frame,
+    layout::Rect,
+    style::{Color, Modifier, Style},
+    text::{Line, Span, Text},
+    widgets::{Block, BorderType, Borders, Clear, Paragraph},
+};
+
+use crate::model::chat::ChatModel;
+use crate::session::{SessionInfo, SessionStore};
+use crate::view::theme::*;
+
+use super::wrap_line_raw;
+
+pub(super) fn render_chat_overlays(
+    f: &mut Frame,
+    chat: &mut ChatModel,
+    store: &SessionStore,
+    area: Rect,
+) {
+    if chat.show_help {
+        render_help_overlay(f, chat, area);
+    }
+
+    if chat.show_agent_picker {
+        render_agent_picker(f, chat, area);
+    }
+
+    if chat.show_session_picker {
+        render_session_picker(f, chat, store, area);
+    }
+}
+
+pub(super) fn should_show_slash_pane(chat: &ChatModel, shell_visible: bool) -> bool {
+    should_show_slash_pane_for_state(
+        &chat.input,
+        chat.pending_confirmation.is_some(),
+        shell_visible,
+    )
+}
+
+fn should_show_slash_pane_for_state(
+    input: &str,
+    pending_confirmation: bool,
+    shell_visible: bool,
+) -> bool {
+    !shell_visible && !pending_confirmation && input.starts_with('/')
+}
+
+fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
+    use ratatui::widgets::Wrap;
+
+    fn hdr(s: &str) -> Line<'static> {
+        Line::from(Span::styled(
+            s.to_string(),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ))
+    }
+    fn k(k: &str, d: &str) -> Line<'static> {
+        Line::from(vec![
+            Span::styled(format!("  {k:<14}"), Style::default().fg(ACCENT)),
+            Span::styled(d.to_string(), Style::default().fg(TEXT)),
+        ])
+    }
+    fn mutd(s: &str) -> Line<'static> {
+        Line::from(Span::styled(s.to_string(), Style::default().fg(MUTED)))
+    }
+
+    let content = vec![
+        Line::from(""),
+        hdr(" Keyboard Shortcuts"),
+        k("F1", "Toggle this help"),
+        k("Esc", "Close help / Back to task list"),
+        k("Enter", "Send message or command"),
+        k("Shift+Enter", "New line"),
+        k("Tab", "Rotate agent (slash: complete command)"),
+        k("↑ / ↓", "Navigate history / command list"),
+        k("PgUp / PgDn", "Scroll chat"),
+        Line::from(""),
+        hdr(" Shell Pane"),
+        k("$", "Open shell from empty input"),
+        k("Ctrl+X", "Hide shell pane"),
+        Line::from(""),
+        hdr(" Slash Commands"),
+        k("/help", "Show this help"),
+        k("/agent", "Select agent (build/plan/ask/refactor)"),
+        k("/new", "Start new session"),
+        k("/exit", "Back to task list"),
+        k("/retry", "Re-send last message"),
+        k("/compact", "Compact conversation (keep 5)"),
+        k("/cost", "Show token usage"),
+        k("/model", "Show project info"),
+        k("/session", "Open session picker"),
+        Line::from(""),
+        mutd(" Click anywhere or press Esc to close"),
+    ];
+
+    let popup_area = super::super::centered_rect(area, 52, 52);
+    chat.help_area = popup_area;
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(ACCENT))
+        .title(" Help ")
+        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+
+    f.render_widget(Clear, popup_area);
+    f.render_widget(
+        Paragraph::new(Text::from(content))
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        popup_area,
+    );
+}
+
+fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
+    use crate::model::chat::AgentType;
+    use ratatui::widgets::Wrap;
+
+    fn agent_line(agent: &AgentType, selected: bool, is_current: bool) -> Line<'static> {
+        let name_style = if selected {
+            Style::default()
+                .fg(agent.color())
+                .add_modifier(Modifier::BOLD)
+                .add_modifier(Modifier::REVERSED)
+        } else {
+            Style::default()
+                .fg(agent.color())
+                .add_modifier(Modifier::BOLD)
+        };
+        let desc_style = Style::default().fg(MUTED);
+        let indicator = if is_current {
+            Span::styled(
+                "■",
+                Style::default()
+                    .fg(agent.color())
+                    .add_modifier(Modifier::BOLD),
+            )
+        } else {
+            Span::raw(" ")
+        };
+        Line::from(vec![
+            indicator,
+            Span::raw(" "),
+            Span::styled(format!("{:>8}", agent.name()), name_style),
+            Span::styled("  ", Style::default()),
+            Span::styled(agent.description(), desc_style),
+        ])
+    }
+
+    let mut content = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            "  Select Agent",
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+    ];
+    for (i, agent) in AgentType::list().iter().enumerate() {
+        content.push(agent_line(
+            agent,
+            i == chat.agent_picker_selection,
+            *agent == chat.current_agent,
+        ));
+    }
+    content.push(Line::from(""));
+    content.push(Line::from(Span::styled(
+        "  ↑/↓ or j/k select · Enter confirm · Esc cancel",
+        Style::default().fg(MUTED),
+    )));
+
+    let max_content_w = content.iter().map(|l| l.width()).max().unwrap_or(40);
+    let popup_w = (max_content_w as u16 + 4).min(area.width.saturating_sub(2));
+    let content_h = content.len() as u16 + 2;
+    let popup_h = content_h.min(area.height.saturating_sub(2));
+    let popup_area = Rect {
+        x: area.x + (area.width.saturating_sub(popup_w)) / 2,
+        y: area.y + (area.height.saturating_sub(popup_h)) / 2,
+        width: popup_w,
+        height: popup_h,
+    };
+    chat.agent_picker_area = popup_area;
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(ACCENT))
+        .title(" Agent ")
+        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+
+    f.render_widget(Clear, popup_area);
+    f.render_widget(
+        Paragraph::new(Text::from(content))
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        popup_area,
+    );
+}
+
+fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionStore, area: Rect) {
+    use ratatui::widgets::Wrap;
+
+    let popup_area = super::super::centered_rect(area, 70, 62);
+    chat.session_picker_area = popup_area;
+    let sessions = chat.session_picker_sessions(&store.sessions);
+    chat.clamp_session_picker_selection(sessions.len());
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(ACCENT))
+        .title(" Sessions ")
+        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+
+    let mut content = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            "  Select Session",
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        )),
+        session_search_line(
+            &chat.session_search,
+            popup_area.width.saturating_sub(4) as usize,
+        ),
+        Line::from(Span::styled(
+            "  Type to filter · ↑/↓ navigate · Enter load · Esc close",
+            Style::default().fg(MUTED),
+        )),
+        Line::from(""),
+    ];
+
+    if store.sessions.is_empty() {
+        content.push(Line::from(Span::styled(
+            "  No saved sessions",
+            Style::default().fg(MUTED),
+        )));
+    } else if sessions.is_empty() {
+        content.push(Line::from(Span::styled(
+            "  No matching sessions",
+            Style::default().fg(MUTED),
+        )));
+    } else {
+        let selected = chat.session_picker_selection;
+
+        let list_height = popup_area.height.saturating_sub(12).max(1) as usize;
+        let half = list_height / 2;
+        let mut start = selected.saturating_sub(half);
+        if start + list_height > sessions.len() {
+            start = sessions.len().saturating_sub(list_height);
+        }
+        let end = (start + list_height).min(sessions.len());
+
+        for (idx, info) in sessions[start..end].iter().enumerate() {
+            let actual_idx = start + idx;
+            content.push(session_line(
+                info,
+                actual_idx == selected,
+                Some(info.id) == store.current_id,
+                popup_area.width.saturating_sub(6) as usize,
+            ));
+        }
+
+        if sessions.len() > list_height {
+            content.push(Line::from(Span::styled(
+                format!("  {} of {}", selected + 1, sessions.len()),
+                Style::default().fg(MUTED),
+            )));
+        }
+
+        let selected_info = sessions[selected];
+        content.push(Line::from(""));
+        content.push(Line::from(vec![
+            Span::styled("  ID: ", Style::default().fg(MUTED)),
+            Span::styled(selected_info.id.to_string(), Style::default().fg(TEXT)),
+        ]));
+        content.push(Line::from(vec![
+            Span::styled("  Model: ", Style::default().fg(MUTED)),
+            Span::styled(selected_info.model.clone(), Style::default().fg(TEXT)),
+        ]));
+        content.push(Line::from(vec![
+            Span::styled("  Tokens: ", Style::default().fg(MUTED)),
+            Span::styled(
+                selected_info.token_usage.to_string(),
+                Style::default().fg(TEXT),
+            ),
+            Span::styled("  Updated: ", Style::default().fg(MUTED)),
+            Span::styled(
+                format_ts(selected_info.updated_at),
+                Style::default().fg(TEXT),
+            ),
+        ]));
+    }
+
+    f.render_widget(Clear, popup_area);
+    f.render_widget(
+        Paragraph::new(Text::from(content))
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        popup_area,
+    );
+
+    let prefix_width = "  Search: ".chars().count() as u16;
+    let search_width = popup_area.width.saturating_sub(4 + prefix_width);
+    let search_cursor = chat
+        .session_search
+        .chars()
+        .count()
+        .min(search_width as usize) as u16;
+    let cursor_col = (popup_area.x + 1 + prefix_width + search_cursor)
+        .min(popup_area.x + popup_area.width.saturating_sub(2));
+    let cursor_row = (popup_area.y + 3).min(popup_area.y + popup_area.height.saturating_sub(2));
+    f.set_cursor_position((cursor_col, cursor_row));
+}
+
+fn session_search_line(query: &str, max_width: usize) -> Line<'static> {
+    let prefix = "  Search: ";
+    let value_width = max_width.saturating_sub(prefix.chars().count());
+    let value = truncate_chars(query, value_width.max(1));
+    Line::from(vec![
+        Span::styled(prefix, Style::default().fg(MUTED)),
+        Span::styled(value, Style::default().fg(TEXT)),
+    ])
+}
+
+fn session_line(
+    info: &SessionInfo,
+    selected: bool,
+    is_current: bool,
+    max_width: usize,
+) -> Line<'static> {
+    let marker = if is_current { "*" } else { " " };
+    let title = truncate_chars(&session_title(info), max_width.saturating_sub(36).max(12));
+    let updated = format_ts(info.updated_at);
+    let style = if selected {
+        Style::default().bg(SELECTED)
+    } else {
+        Style::default()
+    };
+    let title_style = if selected {
+        Style::default()
+            .fg(ACCENT)
+            .add_modifier(Modifier::BOLD)
+            .add_modifier(Modifier::REVERSED)
+    } else {
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+    };
+
+    Line::from(vec![
+        Span::styled(format!("  {marker} "), Style::default().fg(MUTED)),
+        Span::styled(
+            format!("{:<8}", short_session_id(info.id)),
+            Style::default().fg(MUTED),
+        ),
+        Span::raw("  "),
+        Span::styled(format!("{title:<24}"), title_style),
+        Span::raw("  "),
+        Span::styled(
+            format!("{:>3} msg", info.message_count),
+            Style::default().fg(TEXT),
+        ),
+        Span::raw("  "),
+        Span::styled(info.agent.clone(), Style::default().fg(MUTED)),
+        Span::raw("  "),
+        Span::styled(updated, Style::default().fg(MUTED)),
+    ])
+    .style(style)
+}
+
+fn session_title(info: &SessionInfo) -> String {
+    ChatModel::session_picker_title(info)
+}
+
+fn short_session_id(id: uuid::Uuid) -> String {
+    ChatModel::session_picker_short_id(id)
+}
+
+fn format_ts(ts: DateTime<Utc>) -> String {
+    ChatModel::session_picker_timestamp(ts)
+}
+
+fn truncate_chars(value: &str, max_chars: usize) -> String {
+    let mut out = value.chars().take(max_chars).collect::<String>();
+    if value.chars().count() > max_chars && max_chars > 1 {
+        out.pop();
+        out.push('…');
+    }
+    out
+}
+
+pub(super) fn render_slash_pane(
+    f: &mut Frame,
+    chat: &ChatModel,
+    thinking_wave_phase: f64,
+    input_area: Rect,
+) {
+    let cmd_pairs = [
+        ("/help", "Show this help"),
+        ("/agent", "Select agent (build/plan/ask/refactor)"),
+        ("/new", "Start new session"),
+        ("/exit", "Back to task list"),
+        ("/retry", "Re-send last message"),
+        ("/compact", "Compact conversation (keep 5)"),
+        ("/cost", "Show token usage"),
+        ("/model", "Show project info"),
+        ("/session", "Open session picker"),
+        ("/init", "Create ./koteli/ project config"),
+    ];
+    let trimmed = chat.input.trim();
+    let matching: Vec<&(&str, &str)> = cmd_pairs
+        .iter()
+        .filter(|(cmd, _)| cmd.starts_with(trimmed))
+        .collect();
+    let no_match = trimmed.len() > 1 && matching.is_empty();
+    let display: Vec<&(&str, &str)> = if no_match {
+        cmd_pairs.iter().collect()
+    } else {
+        matching
+    };
+    let sel = chat.slash_selection.min(display.len().saturating_sub(1));
+    let cmd_lines: Vec<Line> = display
+        .iter()
+        .enumerate()
+        .map(|(i, (cmd, desc))| {
+            let is_sel = i == sel;
+            let cmd_style = if is_sel {
+                Style::default()
+                    .fg(ACCENT)
+                    .add_modifier(Modifier::BOLD)
+                    .add_modifier(Modifier::REVERSED)
+            } else {
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+            };
+            let desc_style = if is_sel {
+                Style::default()
+                    .fg(MUTED_LIGHT)
+                    .add_modifier(Modifier::ITALIC)
+            } else {
+                Style::default().fg(MUTED)
+            };
+            let mut line = Line::from(vec![
+                Span::styled(*cmd, cmd_style),
+                Span::styled(format!("  {desc}"), desc_style),
+            ]);
+            if is_sel {
+                line = line.style(Style::default().bg(SELECTED));
+            }
+            line
+        })
+        .collect();
+
+    let cmd_max_w = cmd_lines.iter().map(|l| l.width()).max().unwrap_or(0);
+    let input_raw_w = chat
+        .input
+        .lines()
+        .map(|l| l.chars().count())
+        .max()
+        .unwrap_or(0);
+    let inner_w = cmd_max_w
+        .max(input_raw_w)
+        .min(input_area.width.saturating_sub(2) as usize)
+        .max(1);
+
+    let input_lines = if chat.agent_busy {
+        let spinner = chat
+            .thinking_anim
+            .as_ref()
+            .map(|a| a.current())
+            .unwrap_or("⠸⠉");
+        let phase = thinking_wave_phase;
+        let spinner_spans: Vec<Span> = spinner
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let angle = phase + i as f64 * 0.2;
+                let shaped = angle + 0.35 * (2.0 * angle).sin();
+                let w = (shaped.sin() + 1.0) * 0.5;
+                let r = (90.0 + (245.0 - 90.0) * w) as u8;
+                let g = (95.0 + (248.0 - 95.0) * w) as u8;
+                let b = (105.0 + (250.0 - 105.0) * w) as u8;
+                Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+            })
+            .collect::<Vec<_>>();
+        if chat.input.is_empty() {
+            let text = "Thinking...";
+            let text_spans: Vec<Span> = text
+                .chars()
+                .enumerate()
+                .map(|(i, c)| {
+                    let angle = phase + (spinner.len() + 1 + i) as f64 * 0.2;
+                    let shaped = angle + 0.35 * (2.0 * angle).sin();
+                    let w = (shaped.sin() + 1.0) * 0.5;
+                    let r = (90.0 + (245.0 - 90.0) * w) as u8;
+                    let g = (95.0 + (248.0 - 95.0) * w) as u8;
+                    let b = (105.0 + (250.0 - 105.0) * w) as u8;
+                    Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+                })
+                .collect::<Vec<_>>();
+            let mut spans = spinner_spans;
+            spans.push(Span::raw(" "));
+            spans.extend(text_spans);
+            vec![Line::from(spans)]
+        } else {
+            let mut spans = spinner_spans;
+            spans.push(Span::raw(" "));
+            spans.push(Span::raw(chat.input.clone()));
+            wrap_line_raw(&Line::from(spans), inner_w)
+        }
+    } else if chat.input.is_empty() {
+        vec![Line::from(Span::raw(""))]
+    } else {
+        wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), inner_w)
+    };
+
+    let sep = Line::from(Span::raw("─".repeat(inner_w)));
+
+    let input_start_line = cmd_lines.len() + if no_match { 1 } else { 0 } + 1;
+
+    let mut content = Vec::new();
+    content.extend(cmd_lines);
+    if no_match {
+        content.push(Line::from(Span::styled(
+            "  Command not found",
+            Style::default().fg(ERROR),
+        )));
+    }
+    content.push(sep);
+    content.extend(input_lines.clone());
+
+    let actual_max = content.iter().map(|l| l.width()).max().unwrap_or(0);
+    let popup_w = (actual_max + 4).min(input_area.width as usize) as u16;
+    let popup_h = (content.len() + 2) as u16;
+
+    let popup_y = (input_area.y + input_area.height).saturating_sub(popup_h);
+
+    let popup_area = Rect {
+        x: input_area.x,
+        y: popup_y,
+        width: popup_w.max(4),
+        height: popup_h,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(ACCENT));
+
+    f.render_widget(Clear, popup_area);
+    f.render_widget(Paragraph::new(Text::from(content)).block(block), popup_area);
+
+    if !(chat.agent_busy && chat.input.is_empty()) {
+        let prefix_chars = if chat.agent_busy {
+            chat.thinking_anim
+                .as_ref()
+                .map(|a| a.current().chars().count())
+                .unwrap_or(0)
+                + 1
+        } else {
+            0
+        };
+        let visible_cursor = prefix_chars
+            + chat.input[..chat.cursor]
+                .chars()
+                .filter(|&c| c != '\n')
+                .count();
+        let mut cursor_visual_line = input_lines.len().saturating_sub(1);
+        let mut cursor_visual_col = input_lines.last().map(|l| l.width()).unwrap_or(0);
+        let mut char_count = 0;
+        for (i, line) in input_lines.iter().enumerate() {
+            let line_chars: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
+            if char_count + line_chars > visible_cursor {
+                cursor_visual_line = i;
+                cursor_visual_col = visible_cursor - char_count;
+                break;
+            }
+            char_count += line_chars;
+        }
+        let cursor_row = popup_area.y + 1 + input_start_line as u16 + cursor_visual_line as u16;
+        let cursor_col = (popup_area.x + 1 + cursor_visual_col as u16)
+            .min(popup_area.x + popup_area.width.saturating_sub(2));
+        f.set_cursor_position((cursor_col, cursor_row));
+    }
+}
+
+pub(super) fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area: Rect) {
+    let agent_color = chat.current_agent.color();
+    let input_border = if chat.agent_busy { MUTED } else { agent_color };
+    let title_text = chat.current_agent.name();
+    let title_label = if chat.model_name.is_empty() {
+        title_text.to_string()
+    } else {
+        format!("{title_text} ({})", chat.model_name)
+    };
+    let input_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(input_border))
+        .title(format!(" {title_label} "))
+        .title_style(Style::default().fg(if chat.agent_busy { MUTED } else { agent_color }));
+    let input_inner = (area.width.saturating_sub(2) as usize).max(1);
+    let input_lines: Vec<Line> = if chat.agent_busy {
+        let spinner = chat
+            .thinking_anim
+            .as_ref()
+            .map(|a| a.current())
+            .unwrap_or("⠸⠉");
+        let phase = thinking_wave_phase;
+        let spinner_spans: Vec<Span> = spinner
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let angle = phase + i as f64 * 0.2;
+                let shaped = angle + 0.35 * (2.0 * angle).sin();
+                let w = (shaped.sin() + 1.0) * 0.5;
+                let r = (90.0 + (245.0 - 90.0) * w) as u8;
+                let g = (95.0 + (248.0 - 95.0) * w) as u8;
+                let b = (105.0 + (250.0 - 105.0) * w) as u8;
+                Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+            })
+            .collect::<Vec<_>>();
+        if chat.input.is_empty() {
+            let text = "Thinking...";
+            let text_spans: Vec<Span> = text
+                .chars()
+                .enumerate()
+                .map(|(i, c)| {
+                    let angle = phase + (spinner.len() + 1 + i) as f64 * 0.2;
+                    let shaped = angle + 0.35 * (2.0 * angle).sin();
+                    let w = (shaped.sin() + 1.0) * 0.5;
+                    let r = (90.0 + (245.0 - 90.0) * w) as u8;
+                    let g = (95.0 + (248.0 - 95.0) * w) as u8;
+                    let b = (105.0 + (250.0 - 105.0) * w) as u8;
+                    Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+                })
+                .collect::<Vec<_>>();
+            let mut spans = spinner_spans;
+            spans.push(Span::raw(" "));
+            spans.extend(text_spans);
+            vec![Line::from(spans)]
+        } else {
+            let mut spans = spinner_spans;
+            spans.push(Span::raw(" "));
+            spans.push(Span::raw(chat.input.clone()));
+            wrap_line_raw(&Line::from(spans), input_inner)
+        }
+    } else {
+        wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), input_inner)
+    };
+    f.render_widget(
+        Paragraph::new(Text::from(input_lines.clone())).block(input_block),
+        area,
+    );
+
+    if !(chat.agent_busy && chat.input.is_empty()) {
+        let prefix_chars = if chat.agent_busy {
+            chat.thinking_anim
+                .as_ref()
+                .map(|a| a.current().chars().count())
+                .unwrap_or(0)
+                + 1
+        } else {
+            0
+        };
+        let visible_cursor = chat.input[..chat.cursor]
+            .chars()
+            .filter(|&c| c != '\n')
+            .count()
+            + prefix_chars;
+        let mut cursor_visual_line = input_lines.len().saturating_sub(1);
+        let mut cursor_visual_col = input_lines.last().map(|l| l.width()).unwrap_or(0);
+        let mut char_count = 0;
+        for (i, line) in input_lines.iter().enumerate() {
+            let line_chars: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
+            if char_count + line_chars > visible_cursor {
+                cursor_visual_line = i;
+                cursor_visual_col = visible_cursor - char_count;
+                break;
+            }
+            char_count += line_chars;
+        }
+        let cursor_col =
+            (area.x + 1 + cursor_visual_col as u16).min(area.x + area.width.saturating_sub(2));
+        let cursor_row = area.y + 1 + cursor_visual_line as u16;
+        f.set_cursor_position((cursor_col, cursor_row));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slash_popup_is_hidden_while_confirmation_is_pending() {
+        assert!(should_show_slash_pane_for_state("/ag", false, false));
+        assert!(!should_show_slash_pane_for_state("/ag", true, false));
+        assert!(!should_show_slash_pane_for_state("/ag", false, true));
+    }
+}

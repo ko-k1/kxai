@@ -10,14 +10,16 @@ use axum::{
     routing::{get, post},
 };
 use futures::stream::{self, Stream};
-use kxai_core::runtime::RuntimeCommand;
 use kxai_shared::event::Event;
-use kxai_shared::id::AgentId;
+use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::protocol::TaskSummary;
 use tokio::sync::broadcast;
 use tracing::info;
 
-use crate::handler::DaemonState;
+use crate::state::DaemonState;
+use crate::task_service::{
+    DaemonServiceError, TaskService, http_status_snapshot, response_error_message,
+};
 
 pub async fn start_http_server(state: Arc<DaemonState>, http_port: u16) -> anyhow::Result<()> {
     let app = Router::new()
@@ -43,194 +45,54 @@ async fn root_handler() -> Html<&'static str> {
 }
 
 async fn list_tasks(State(state): State<Arc<DaemonState>>) -> Json<Vec<TaskSummary>> {
-    let tasks = state.tasks.read().await;
-    let summaries: Vec<TaskSummary> = tasks
-        .values()
-        .map(|t| TaskSummary {
-            id: t.id.to_string(),
-            description: t.description.clone(),
-            kind: t.kind.clone(),
-            state: format!("{:?}", t.state),
-            created_at: t.created_at.to_rfc3339(),
-        })
-        .collect();
-    drop(tasks);
-    Json(summaries)
+    let service = TaskService::new(&state.cmd_tx, &state.tasks);
+    Json(service.list_tasks().await)
 }
 
 async fn submit_task(
     State(state): State<Arc<DaemonState>>,
     Json(payload): Json<serde_json::Value>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let description = payload["description"]
-        .as_str()
-        .unwrap_or("untitled")
-        .to_string();
-    let kind_str = payload["kind"].as_str().unwrap_or("implement");
-    let targets: Vec<String> = payload["targets"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    if targets.is_empty() {
-        return Err((
-            axum::http::StatusCode::BAD_REQUEST,
-            "at least one target required".into(),
-        ));
+    let service = TaskService::new(&state.cmd_tx, &state.tasks);
+    match service.submit_task(&payload).await {
+        Ok(task_id) => Ok(Json(serde_json::json!({ "task_id": task_id.to_string() }))),
+        Err(error) => Err(http_error(error)),
     }
-
-    let kind = kind_str.to_lowercase();
-
-    let task = kxai_shared::task::Task {
-        id: kxai_shared::id::TaskId::new(),
-        description,
-        kind,
-        state: kxai_shared::task::TaskState::Pending,
-        priority: 100,
-        dependencies: vec![],
-        owner: None,
-        context_refs: targets
-            .into_iter()
-            .map(|t| kxai_shared::task::ContextRef {
-                kind: kxai_shared::task::ContextKind::File,
-                id: t,
-                scope: kxai_shared::task::Scope::ReadWrite,
-            })
-            .collect(),
-        budget: kxai_shared::task::TaskBudget::default(),
-        created_at: chrono::Utc::now(),
-        deadline: None,
-        agent_profile: None,
-        tool_permissions: kxai_shared::task::ToolPermissions::default(),
-        retry_feedback: Vec::new(),
-    };
-
-    let task_id = task.id;
-    info!("HTTP: submitting task: {task_id}");
-
-    if let Err(e) = state
-        .cmd_tx
-        .send(RuntimeCommand::SubmitTask(Box::new(task)))
-        .await
-    {
-        return Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            format!("failed to submit task: {e}"),
-        ));
-    }
-
-    Ok(Json(serde_json::json!({ "task_id": task_id.to_string() })))
 }
 
 async fn cancel_task(
     State(state): State<Arc<DaemonState>>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let task_id = id.parse::<kxai_shared::id::TaskId>().map_err(|e| {
-        (
-            axum::http::StatusCode::BAD_REQUEST,
-            format!("invalid task id: {e}"),
-        )
-    })?;
+    let task_id = parse_http_task_id(&id)?;
 
-    info!("HTTP: cancelling task: {task_id}");
-
-    if let Err(e) = state.cmd_tx.send(RuntimeCommand::CancelTask(task_id)).await {
-        return Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            format!("failed to cancel: {e}"),
-        ));
+    let service = TaskService::new(&state.cmd_tx, &state.tasks);
+    match service.cancel_task(task_id).await {
+        Ok(()) => Ok(Json(
+            serde_json::json!({ "cancelled": task_id.to_string() }),
+        )),
+        Err(error) => Err(http_error(error)),
     }
-
-    Ok(Json(
-        serde_json::json!({ "cancelled": task_id.to_string() }),
-    ))
 }
 
 async fn retry_task(
     State(state): State<Arc<DaemonState>>,
     Path(id): Path<String>,
 ) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let task_id = id.parse::<kxai_shared::id::TaskId>().map_err(|e| {
-        (
-            axum::http::StatusCode::BAD_REQUEST,
-            format!("invalid task id: {e}"),
-        )
-    })?;
+    let task_id = parse_http_task_id(&id)?;
 
-    // Look up the original task
-    let orig = {
-        let tasks = state.tasks.read().await;
-        tasks.get(&task_id).cloned()
-    };
-
-    let orig = orig.ok_or_else(|| {
-        (
-            axum::http::StatusCode::NOT_FOUND,
-            format!("task {task_id} not found"),
-        )
-    })?;
-
-    // Create a new task with same description/kind/targets but fresh ID
-    let new_task = kxai_shared::task::Task {
-        id: kxai_shared::id::TaskId::new(),
-        description: orig.description,
-        kind: orig.kind,
-        state: kxai_shared::task::TaskState::Pending,
-        priority: orig.priority,
-        dependencies: vec![],
-        owner: None,
-        context_refs: orig.context_refs,
-        budget: orig.budget,
-        created_at: chrono::Utc::now(),
-        deadline: None,
-        agent_profile: orig.agent_profile.clone(),
-        tool_permissions: orig.tool_permissions,
-        retry_feedback: Vec::new(),
-    };
-    let new_id = new_task.id;
-
-    info!("HTTP: retrying task {task_id} as new task {new_id}");
-
-    if let Err(e) = state
-        .cmd_tx
-        .send(RuntimeCommand::SubmitTask(Box::new(new_task)))
-        .await
-    {
-        return Err((
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            format!("failed to retry: {e}"),
-        ));
+    let service = TaskService::new(&state.cmd_tx, &state.tasks);
+    match service.retry_task(task_id).await {
+        Ok(new_id) => Ok(Json(serde_json::json!({
+            "retried": task_id.to_string(),
+            "new_task_id": new_id.to_string(),
+        }))),
+        Err(error) => Err(http_error(error)),
     }
-
-    Ok(Json(serde_json::json!({
-        "retried": task_id.to_string(),
-        "new_task_id": new_id.to_string(),
-    })))
 }
 
 async fn status_handler(State(state): State<Arc<DaemonState>>) -> Json<serde_json::Value> {
-    let running = state.scheduler.read().await.running_count();
-    let queued = state.scheduler.read().await.queued_count();
-    let total_events = state.event_bus.event_count().await;
-    let uptime = state.start_time.elapsed().as_secs();
-    let tasks_count = state.tasks.read().await.len();
-    let subs = state.subs.subscriber_count().await;
-    let provider_status = state.provider_health.snapshot().await;
-
-    Json(serde_json::json!({
-        "running_tasks": running,
-        "queued_tasks": queued,
-        "total_tasks": tasks_count,
-        "total_events": total_events,
-        "uptime_secs": uptime,
-        "subscriber_count": subs,
-        "provider_status": provider_status,
-    }))
+    Json(http_status_snapshot(&state).await)
 }
 
 async fn event_stream_handler(
@@ -267,4 +129,22 @@ fn event_stream(
             Err(broadcast::error::RecvError::Closed) => None,
         }
     })
+}
+
+fn parse_http_task_id(id: &str) -> Result<TaskId, (axum::http::StatusCode, String)> {
+    id.parse::<TaskId>().map_err(|e| {
+        (
+            axum::http::StatusCode::BAD_REQUEST,
+            format!("invalid task id: {e}"),
+        )
+    })
+}
+
+fn http_error(error: DaemonServiceError) -> (axum::http::StatusCode, String) {
+    let status = match error {
+        DaemonServiceError::InvalidInput(_) => axum::http::StatusCode::BAD_REQUEST,
+        DaemonServiceError::NotFound(_) => axum::http::StatusCode::NOT_FOUND,
+        DaemonServiceError::Internal(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+    };
+    (status, response_error_message(error))
 }
