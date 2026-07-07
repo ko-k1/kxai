@@ -4,6 +4,7 @@ mod events;
 mod input;
 mod notifications;
 mod session;
+mod workspace;
 
 pub use self::agent::AgentType;
 pub use self::entry::{ChatEntry, ChatEntryKind};
@@ -12,6 +13,7 @@ pub use self::input::SLASH_COMMANDS;
 pub use self::notifications::ChatNotification;
 #[allow(unused_imports)]
 pub use self::session::ChatCompaction;
+pub use self::workspace::{ChatTabId, ChatWorkspace, HitArea, PaneLayout, SpatialDirection};
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -42,6 +44,7 @@ pub struct ChatModel {
     pub agent_picker_selection: usize,
     pub agent_picker_area: Rect,
     pub show_session_picker: bool,
+    pub session_picker_split: bool,
     pub session_picker_selection: usize,
     pub session_search: String,
     pub pending_session_delete: Option<uuid::Uuid>,
@@ -108,6 +111,7 @@ impl ChatModel {
             agent_picker_selection: 0,
             agent_picker_area: Rect::default(),
             show_session_picker: false,
+            session_picker_split: false,
             session_picker_selection: 0,
             session_search: String::new(),
             pending_session_delete: None,
@@ -140,6 +144,21 @@ impl ChatModel {
             pending_response_footer: None,
         };
         chat.notify_info("kxai chat - type a message and press Enter");
+        chat
+    }
+
+    pub fn blank_with_current_defaults(&self, notice: impl Into<String>) -> Self {
+        let mut chat = Self::new(
+            self.backend.clone(),
+            self.tools.clone(),
+            self.config.clone(),
+        );
+        chat.current_agent = self.current_agent;
+        chat.model_name = self.model_name.clone();
+        chat.notifications.clear();
+        chat.notify_info(notice);
+        chat.mark_session_messages_synced();
+        chat.mark_session_token_synced();
         chat
     }
 }

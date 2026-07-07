@@ -7,9 +7,11 @@ use crate::app::App;
 pub fn tick(app: &mut App) {
     app.daemon.poll_events(&mut app.tasks, &mut app.token_usage);
 
-    if let Some(ref mut chat) = app.chat_model {
-        chat.poll_events();
-        chat.prune_expired_notifications();
+    if let Some(workspace) = app.chat_workspace_mut() {
+        for tab in workspace.tabs_mut() {
+            tab.chat.poll_events();
+            tab.chat.prune_expired_notifications();
+        }
     }
     app.sync_chat_session();
 
@@ -18,8 +20,10 @@ pub fn tick(app: &mut App) {
         app.thinking_wave_phase -= std::f64::consts::TAU;
     }
     app.tasks.advance_thinking();
-    if let Some(ref mut chat) = app.chat_model {
-        chat.advance_thinking();
+    if let Some(workspace) = app.chat_workspace_mut() {
+        for tab in workspace.tabs_mut() {
+            tab.chat.advance_thinking();
+        }
     }
 
     app.daemon.auto_refresh();

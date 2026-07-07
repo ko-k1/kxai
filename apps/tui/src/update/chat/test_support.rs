@@ -55,7 +55,7 @@ pub(super) fn test_app(root: &Path) -> App {
     let mut chat = ChatModel::new(backend, Vec::new(), config);
     chat.current_agent = AgentType::Refactor;
     chat.model_name = "unit-model".into();
-    app.chat_model = Some(chat);
+    app.set_chat_model(chat);
     app.mode = Mode::Chat;
     app
 }
@@ -64,7 +64,7 @@ pub(super) fn pending_confirmation_for_test(
     app: &mut App,
 ) -> tokio::sync::oneshot::Receiver<ConfirmationAction> {
     let (response_tx, response_rx) = tokio::sync::oneshot::channel();
-    app.chat_model.as_mut().unwrap().pending_confirmation = Some(PendingConfirmation {
+    app.chat_model_mut().unwrap().pending_confirmation = Some(PendingConfirmation {
         details: "rm -rf target".to_string(),
         name: "run_command".to_string(),
         response_tx,

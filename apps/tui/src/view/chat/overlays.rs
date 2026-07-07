@@ -85,7 +85,11 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         hdr(" Slash Commands"),
         k("/help", "Show this help"),
         k("/agent", "Select agent (build/plan/ask/refactor)"),
-        k("/new", "Start new session"),
+        k("/new", "New session"),
+        k("/tabs", "Show live tabs"),
+        k("/tab close", "Close focused tab"),
+        k("/split", "Open session in split"),
+        k("/unsplit", "Collapse split panes"),
         k("/exit", "Back to task list"),
         k("/retry", "Re-send last message"),
         k("/compact", "Compact conversation (keep 5)"),
@@ -457,7 +461,11 @@ pub(super) fn render_slash_pane(
     let cmd_pairs = [
         ("/help", "Show this help"),
         ("/agent", "Select agent (build/plan/ask/refactor)"),
-        ("/new", "Start new session"),
+        ("/new", "New session"),
+        ("/tabs", "Show live tabs"),
+        ("/tab close", "Close focused tab"),
+        ("/split", "Open session in split"),
+        ("/unsplit", "Collapse split panes"),
         ("/exit", "Back to task list"),
         ("/retry", "Re-send last message"),
         ("/compact", "Compact conversation (keep 5)"),
@@ -642,9 +650,21 @@ pub(super) fn render_slash_pane(
     }
 }
 
-pub(super) fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase: f64, area: Rect) {
+pub(super) fn render_input_with_focus(
+    f: &mut Frame,
+    chat: &ChatModel,
+    thinking_wave_phase: f64,
+    area: Rect,
+    focused: bool,
+) {
     let agent_color = chat.current_agent.color();
-    let input_border = if chat.agent_busy { MUTED } else { agent_color };
+    let input_border = if !focused {
+        BORDER
+    } else if chat.agent_busy {
+        MUTED
+    } else {
+        agent_color
+    };
     let title_text = chat.current_agent.name();
     let title_label = if chat.model_name.is_empty() {
         title_text.to_string()
@@ -656,7 +676,11 @@ pub(super) fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase:
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(input_border))
         .title(format!(" {title_label} "))
-        .title_style(Style::default().fg(if chat.agent_busy { MUTED } else { agent_color }));
+        .title_style(Style::default().fg(if !focused || chat.agent_busy {
+            MUTED
+        } else {
+            agent_color
+        }));
     let input_inner = (area.width.saturating_sub(2) as usize).max(1);
     let input_lines: Vec<Line> = if chat.agent_busy {
         let spinner = chat
@@ -711,7 +735,7 @@ pub(super) fn render_input(f: &mut Frame, chat: &ChatModel, thinking_wave_phase:
         area,
     );
 
-    if !(chat.agent_busy && chat.input.is_empty()) {
+    if focused && !(chat.agent_busy && chat.input.is_empty()) {
         let prefix_chars = if chat.agent_busy {
             chat.thinking_anim
                 .as_ref()

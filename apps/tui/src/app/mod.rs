@@ -13,7 +13,10 @@ use uuid::Uuid;
 
 use crate::daemon::DaemonHandle;
 use crate::model::{
-    ManualConnectField, Mode, chat::ChatModel, submit::SubmitForm, tasks::TaskListModel,
+    ManualConnectField, Mode,
+    chat::{ChatModel, ChatWorkspace},
+    submit::SubmitForm,
+    tasks::TaskListModel,
 };
 use crate::session::SessionStore;
 use crate::shell::ShellSession;
@@ -27,7 +30,7 @@ pub struct App {
 
     pub tasks: TaskListModel,
     pub submit: SubmitForm,
-    pub chat_model: Option<ChatModel>,
+    pub chat_workspace: Option<ChatWorkspace>,
 
     pub daemon: DaemonHandle,
 
@@ -42,7 +45,6 @@ pub struct App {
 
     pub shell_sessions: HashMap<Uuid, ShellSession>,
     pub active_shell_session: Option<Uuid>,
-    transient_shell_session: Option<Uuid>,
 }
 
 impl App {
@@ -66,7 +68,7 @@ impl App {
                 ..TaskListModel::new()
             },
             submit: SubmitForm::new(),
-            chat_model: None,
+            chat_workspace: None,
             daemon,
             current_dir,
             token_usage: 0,
@@ -77,7 +79,6 @@ impl App {
             manual_focus: ManualConnectField::Port,
             shell_sessions: HashMap::new(),
             active_shell_session: None,
-            transient_shell_session: None,
         })
     }
 
@@ -96,7 +97,7 @@ impl App {
             thinking_wave_phase: 0.0,
             tasks: TaskListModel::new(),
             submit: SubmitForm::new(),
-            chat_model: None,
+            chat_workspace: None,
             daemon: DaemonHandle::disconnected(),
             current_dir,
             token_usage: 0,
@@ -107,9 +108,33 @@ impl App {
             manual_focus: ManualConnectField::Port,
             shell_sessions: HashMap::new(),
             active_shell_session: None,
-            transient_shell_session: None,
         }
     }
+    pub fn chat_model(&self) -> Option<&ChatModel> {
+        self.chat_workspace
+            .as_ref()
+            .and_then(ChatWorkspace::focused_chat)
+    }
+
+    pub fn chat_model_mut(&mut self) -> Option<&mut ChatModel> {
+        self.chat_workspace
+            .as_mut()
+            .and_then(ChatWorkspace::focused_chat_mut)
+    }
+
+    pub fn set_chat_model(&mut self, chat: ChatModel) {
+        self.chat_workspace = Some(ChatWorkspace::new(chat));
+        self.sync_active_shell_session();
+    }
+
+    pub fn chat_workspace(&self) -> Option<&ChatWorkspace> {
+        self.chat_workspace.as_ref()
+    }
+
+    pub fn chat_workspace_mut(&mut self) -> Option<&mut ChatWorkspace> {
+        self.chat_workspace.as_mut()
+    }
+
     pub fn current_task_id(&self) -> Option<TaskId> {
         match &self.mode {
             Mode::TaskDetail(id) => Some(*id),

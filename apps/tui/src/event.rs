@@ -125,7 +125,7 @@ pub fn handle_paste(text: &str, app: &mut App) {
         Mode::Chat => {
             if app.shell_input_active() {
                 app.send_shell_paste(text);
-            } else if let Some(ref mut chat) = app.chat_model {
+            } else if let Some(chat) = app.chat_model_mut() {
                 if let Some(pc) = chat.pending_confirmation.as_mut() {
                     if pc.ask_mode {
                         pc.ask_text.push_str(text);

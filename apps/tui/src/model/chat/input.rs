@@ -1,7 +1,19 @@
 use super::ChatModel;
 
 pub const SLASH_COMMANDS: &[&str] = &[
-    "/help", "/agent", "/new", "/exit", "/retry", "/compact", "/cost", "/model", "/session",
+    "/help",
+    "/agent",
+    "/new",
+    "/exit",
+    "/retry",
+    "/compact",
+    "/cost",
+    "/model",
+    "/session",
+    "/tabs",
+    "/tab close",
+    "/split",
+    "/unsplit",
     "/init",
 ];
 

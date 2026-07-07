@@ -1,8 +1,6 @@
 use crate::app::App;
 use crate::model::Mode;
 
-use super::session_picker::session_picker_ids;
-
 pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
     let current_dir = app.current_dir.clone();
 
@@ -11,9 +9,33 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
+    if input == "/tab close" {
+        app.close_focused_chat_tab();
+        return false;
+    }
+
+    if input == "/tabs" {
+        let summary = live_tab_summary(app);
+        if let Some(chat) = app.chat_model_mut() {
+            chat.notify_info(summary);
+            chat.input.clear();
+            chat.cursor = 0;
+        }
+        return false;
+    }
+
+    if input == "/unsplit" {
+        app.collapse_chat_to_focused_pane();
+        if let Some(chat) = app.chat_model_mut() {
+            chat.input.clear();
+            chat.cursor = 0;
+        }
+        return false;
+    }
+
     if input == "/compact" {
         app.compact_chat_session();
-        if let Some(chat) = app.chat_model.as_mut() {
+        if let Some(chat) = app.chat_model_mut() {
             chat.input.clear();
             chat.cursor = 0;
         }
@@ -21,28 +43,16 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
     }
 
     if matches!(input, "/session" | "/sessions" | "/session list") {
-        app.sync_chat_session();
-        let current_id = app.session_store.current_id;
-        if let Some(chat) = app.chat_model.as_mut() {
-            chat.clear_session_search();
-        }
-        let selection = session_picker_ids(app)
-            .iter()
-            .position(|id| Some(*id) == current_id)
-            .unwrap_or(0);
-        if let Some(chat) = app.chat_model.as_mut() {
-            chat.show_session_picker = true;
-            chat.session_picker_selection = selection;
-            chat.pending_session_delete = None;
-            chat.show_help = false;
-            chat.show_agent_picker = false;
-            chat.input.clear();
-            chat.cursor = 0;
-        }
+        app.show_chat_session_picker(false);
         return false;
     }
 
-    let chat = app.chat_model.as_mut().unwrap();
+    if input == "/split" {
+        app.show_chat_session_picker(true);
+        return false;
+    }
+
+    let chat = app.chat_model_mut().unwrap();
     match input {
         "/help" => {
             chat.show_help = true;
@@ -136,6 +146,46 @@ allow_destructive = true
     }
 }
 
+fn live_tab_summary(app: &App) -> String {
+    let Some(workspace) = app.chat_workspace() else {
+        return "Tabs: none".to_string();
+    };
+    let mut labels = Vec::new();
+    for tab in workspace.tabs() {
+        if tab.session_id.is_none() {
+            continue;
+        }
+        let display_idx = labels.len() + 1;
+        let title = tab
+            .session_id
+            .and_then(|id| app.session_store.sessions.iter().find(|info| info.id == id))
+            .map(|info| {
+                let title = info.title.trim();
+                if title.is_empty() { "Untitled" } else { title }
+            })
+            .unwrap_or("Untitled");
+        let focus = if tab.id == workspace.focused_tab_id() {
+            "*"
+        } else {
+            " "
+        };
+        let busy = if tab.chat.agent_busy { " busy" } else { "" };
+        let pending = if tab.chat.pending_confirmation.is_some() {
+            " confirm"
+        } else {
+            ""
+        };
+        labels.push(format!("{focus}{display_idx}:{title}{busy}{pending}"));
+    }
+    if labels.is_empty() {
+        return "Tabs: no saved session tabs | /new starts a blank session here".to_string();
+    }
+    format!(
+        "Tabs: {} | Alt+Left/Right switch | Alt+1..4 jump | Ctrl+N new | Ctrl+W close",
+        labels.join("  ")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::test_support::{test_app, test_root};
@@ -143,14 +193,14 @@ mod tests {
     use kxai_core::tool::ChatMessage;
 
     #[test]
-    fn slash_new_syncs_current_session_and_starts_unsaved_blank_chat() {
+    fn slash_new_syncs_focused_tab_and_starts_unsaved_blank_session() {
         let root = test_root("syncs-current");
         let mut app = test_app(&root);
-        let old_id = app.session_store.create_session("Ask", "old-model");
+        let existing_id = app.session_store.create_session("Ask", "old-model");
         let session_count = app.session_store.sessions.len();
 
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.messages.push(ChatMessage::user("old question"));
             chat.messages.push(ChatMessage::assistant("old answer"));
             chat.token_usage = 77;
@@ -164,22 +214,31 @@ mod tests {
         assert!(!handle_slash_command(&mut app, "/new"));
 
         assert_eq!(app.session_store.current_id, None);
-        assert_eq!(app.session_store.sessions.len(), session_count);
+        assert_eq!(app.chat_workspace().unwrap().tab_count(), 1);
+        assert_eq!(app.session_store.sessions.len(), session_count + 1);
+        assert!(app.session_store.load_messages(existing_id).is_empty());
 
-        let old_messages = app.session_store.load_messages(old_id);
-        assert_eq!(old_messages.len(), 2);
-        assert_eq!(old_messages[0].message.content, "old question");
-        assert_eq!(old_messages[1].message.content, "old answer");
-        let old_info = app
+        let synced_id = app
             .session_store
             .sessions
             .iter()
-            .find(|info| info.id == old_id)
+            .map(|info| info.id)
+            .find(|id| *id != existing_id)
             .unwrap();
-        assert_eq!(old_info.message_count, 2);
-        assert_eq!(old_info.token_usage, 77);
+        let synced_messages = app.session_store.load_messages(synced_id);
+        assert_eq!(synced_messages.len(), 2);
+        assert_eq!(synced_messages[0].message.content, "old question");
+        assert_eq!(synced_messages[1].message.content, "old answer");
+        let synced_info = app
+            .session_store
+            .sessions
+            .iter()
+            .find(|info| info.id == synced_id)
+            .unwrap();
+        assert_eq!(synced_info.message_count, 2);
+        assert_eq!(synced_info.token_usage, 77);
 
-        let chat = app.chat_model.as_ref().unwrap();
+        let chat = app.chat_model().unwrap();
         assert!(chat.messages.is_empty());
         assert_eq!(chat.token_usage, 0);
         assert_eq!(chat.input, "");
@@ -196,8 +255,7 @@ mod tests {
                 .any(|notice| notice.text.contains("Started new session"))
         );
 
-        app.chat_model
-            .as_mut()
+        app.chat_model_mut()
             .unwrap()
             .send("first saved message".into());
         app.sync_chat_session();
@@ -205,9 +263,10 @@ mod tests {
         let new_id = app
             .session_store
             .current_id
-            .expect("first message creates session");
-        assert_ne!(new_id, old_id);
-        assert_eq!(app.session_store.sessions.len(), session_count + 1);
+            .expect("first message in new focused tab creates session");
+        assert_ne!(new_id, existing_id);
+        assert_ne!(new_id, synced_id);
+        assert_eq!(app.session_store.sessions.len(), session_count + 2);
         let new_info = app.session_store.current_info().unwrap();
         assert_eq!(new_info.id, new_id);
         assert_eq!(new_info.agent, "Refactor");
@@ -218,8 +277,7 @@ mod tests {
         assert_eq!(new_messages.len(), 1);
         assert_eq!(new_messages[0].message.content, "first saved message");
         assert!(
-            app.chat_model
-                .as_ref()
+            app.chat_model()
                 .unwrap()
                 .pending_session_messages()
                 .is_empty()
@@ -232,11 +290,11 @@ mod tests {
     fn slash_new_refuses_while_agent_busy() {
         let root = test_root("busy");
         let mut app = test_app(&root);
-        let old_id = app.session_store.create_session("Ask", "old-model");
+        let existing_id = app.session_store.create_session("Ask", "old-model");
         let session_count = app.session_store.sessions.len();
 
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.agent_busy = true;
             chat.messages.push(ChatMessage::user("in flight"));
             chat.token_usage = 55;
@@ -244,12 +302,13 @@ mod tests {
 
         assert!(!handle_slash_command(&mut app, "/new"));
 
-        assert_eq!(app.session_store.current_id, Some(old_id));
+        assert_eq!(app.session_store.current_id, Some(existing_id));
+        assert_eq!(app.chat_workspace().unwrap().tab_count(), 1);
         assert_eq!(app.session_store.sessions.len(), session_count);
-        assert!(app.session_store.load_messages(old_id).is_empty());
+        assert!(app.session_store.load_messages(existing_id).is_empty());
         assert!(app.status_message.contains("Agent is busy"));
 
-        let chat = app.chat_model.as_ref().unwrap();
+        let chat = app.chat_model().unwrap();
         assert!(chat.agent_busy);
         assert_eq!(chat.messages.len(), 1);
         assert_eq!(chat.messages[0].content, "in flight");
@@ -269,7 +328,7 @@ mod tests {
 
         assert!(!handle_slash_command(&mut app, "/wat"));
 
-        let chat = app.chat_model.as_ref().unwrap();
+        let chat = app.chat_model().unwrap();
         assert!(
             chat.notifications
                 .iter()
@@ -290,7 +349,7 @@ mod tests {
         let mut app = test_app(&root);
 
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.messages.push(ChatMessage::user("keep this message"));
             chat.token_usage = 42;
             chat.input = "/clear".into();
@@ -299,7 +358,7 @@ mod tests {
 
         assert!(!handle_slash_command(&mut app, "/clear"));
 
-        let chat = app.chat_model.as_ref().unwrap();
+        let chat = app.chat_model().unwrap();
         assert_eq!(chat.messages.len(), 1);
         assert_eq!(chat.messages[0].content, "keep this message");
         assert_eq!(chat.token_usage, 42);

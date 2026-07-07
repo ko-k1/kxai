@@ -13,20 +13,25 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Paragraph},
 };
 
-use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, hash_map::DefaultHasher};
 use std::hash::{Hash, Hasher};
 
 use crate::app::App;
 use crate::markdown;
-use crate::model::chat::{ChatEntryKind, ChatModel};
+use crate::model::chat::{ChatEntryKind, ChatModel, ChatWorkspace, PaneLayout};
+use crate::session::SessionStore;
+use crate::shell::ShellSession;
 use crate::view::theme::*;
+use uuid::Uuid;
 
 use confirmation::{confirmation_pane_height, render_confirmation_pane};
 use messages::{
     render_assistant_message, render_labeled_plain_entry, render_notification_pane,
     render_response_footer, render_user_message,
 };
-use overlays::{render_chat_overlays, render_input, render_slash_pane, should_show_slash_pane};
+use overlays::{
+    render_chat_overlays, render_input_with_focus, render_slash_pane, should_show_slash_pane,
+};
 use shell_surface::{
     full_shell_layout, render_shell_surfaces, shell_input_height, shell_output_band_height,
 };
@@ -186,19 +191,194 @@ fn new_session_input_height(input: &str, input_width: u16, max_height: u16) -> u
 }
 
 pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
-    let shell_visible = app.shell_pane_visible();
-    let chat = match app.chat_model.as_mut() {
-        Some(c) => c,
-        None => return,
+    let Some(workspace) = app.chat_workspace.as_mut() else {
+        return;
     };
 
-    if should_show_new_session_page(chat, shell_visible) {
-        let show_slash = should_show_slash_pane(chat, shell_visible);
-        let input_area = render_new_session_page(f, area, chat, app.thinking_wave_phase);
-        if show_slash && input_area.width > 0 && input_area.height > 0 {
-            render_slash_pane(f, chat, app.thinking_wave_phase, input_area);
+    if area.height == 0 || area.width == 0 {
+        return;
+    }
+
+    let show_tab_bar = workspace.tabs().iter().any(|tab| tab.session_id.is_some());
+    let pane_area = if show_tab_bar {
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Length(1), Constraint::Min(1)])
+            .split(area);
+        render_tab_bar(f, chunks[0], workspace, &app.session_store);
+        chunks[1]
+    } else {
+        workspace.tab_hit_areas.clear();
+        area
+    };
+
+    let layout = workspace.layout(pane_area);
+    let collapsed = matches!(layout, PaneLayout::Collapsed { .. });
+    let panes = match layout {
+        PaneLayout::Expanded(panes) => panes,
+        PaneLayout::Collapsed { tab_id, area } => vec![(tab_id, area)],
+    };
+
+    let thinking_wave_phase = app.thinking_wave_phase;
+    let session_store = &app.session_store;
+    let shell_sessions = &mut app.shell_sessions;
+
+    for (tab_id, pane_rect) in panes {
+        let is_focused = workspace.focused_pane_tab_id() == tab_id;
+        let shell_session_id = workspace
+            .tab(tab_id)
+            .and_then(|tab| tab.shell_visible.then_some(tab.shell_session_id).flatten());
+        let active_shell_session = if is_focused {
+            shell_session_id.filter(|session_id| shell_sessions.contains_key(session_id))
+        } else {
+            None
+        };
+        let shell_visible = active_shell_session.is_some();
+        let Some(tab) = workspace.tab_mut(tab_id) else {
+            continue;
+        };
+        draw_chat_pane(
+            f,
+            pane_rect,
+            &mut tab.chat,
+            thinking_wave_phase,
+            session_store,
+            active_shell_session,
+            shell_sessions,
+            shell_visible,
+            is_focused,
+        );
+    }
+
+    if collapsed {
+        render_collapsed_split_badge(f, pane_area);
+    }
+}
+
+fn render_tab_bar(f: &mut Frame, area: Rect, workspace: &mut ChatWorkspace, store: &SessionStore) {
+    let mut spans = Vec::new();
+    let mut hit_areas = Vec::new();
+    let mut x = area.x;
+
+    for (idx, tab) in workspace
+        .tabs()
+        .iter()
+        .filter(|tab| tab.session_id.is_some())
+        .enumerate()
+    {
+        let title = tab
+            .session_id
+            .and_then(|id| store.sessions.iter().find(|info| info.id == id))
+            .map(|info| {
+                let title = info.title.trim();
+                if title.is_empty() { "Untitled" } else { title }
+            })
+            .unwrap_or("Untitled");
+        let mut label = format!(" {} {}", idx + 1, truncate_tab_title(title, 18));
+        if tab.chat.agent_busy {
+            label.push_str(" B");
         }
-        render_chat_overlays(f, chat, &app.session_store, area);
+        if tab.chat.pending_confirmation.is_some() {
+            label.push_str(" ?");
+        }
+        if !tab.chat.input.is_empty() {
+            label.push_str(" D");
+        }
+        label.push(' ');
+
+        let width = label.chars().count() as u16;
+        if x < area.x.saturating_add(area.width) {
+            let available = area.x.saturating_add(area.width).saturating_sub(x);
+            hit_areas.push(crate::model::chat::HitArea {
+                id: tab.id,
+                area: Rect {
+                    x,
+                    y: area.y,
+                    width: width.min(available),
+                    height: area.height,
+                },
+            });
+        }
+        x = x.saturating_add(width);
+
+        let style = if tab.id == workspace.focused_tab_id() {
+            Style::default()
+                .fg(ACCENT)
+                .bg(SURFACE)
+                .add_modifier(Modifier::BOLD)
+        } else if workspace.is_tab_visible(tab.id) {
+            Style::default().fg(TEXT).bg(SURFACE)
+        } else {
+            Style::default().fg(MUTED).bg(SURFACE)
+        };
+        spans.push(Span::styled(label, style));
+    }
+
+    workspace.tab_hit_areas = hit_areas;
+    if spans.is_empty() {
+        spans.push(Span::styled(
+            " New ",
+            Style::default().fg(MUTED).bg(SURFACE),
+        ));
+    }
+    let line = Line::from(spans).style(Style::default().bg(SURFACE));
+    f.render_widget(Paragraph::new(Text::from(vec![line])), area);
+}
+
+fn render_collapsed_split_badge(f: &mut Frame, area: Rect) {
+    let text = " splits hidden ";
+    let width = text.len() as u16;
+    if area.width < width || area.height == 0 {
+        return;
+    }
+    let badge = Rect {
+        x: area.x + area.width - width,
+        y: area.y,
+        width,
+        height: 1,
+    };
+    f.render_widget(
+        Paragraph::new(Text::from(Line::from(Span::styled(
+            text,
+            Style::default()
+                .fg(WARN)
+                .bg(SURFACE)
+                .add_modifier(Modifier::BOLD),
+        )))),
+        badge,
+    );
+}
+
+fn truncate_tab_title(title: &str, max_chars: usize) -> String {
+    let mut out = title.chars().take(max_chars).collect::<String>();
+    if title.chars().count() > max_chars && max_chars > 1 {
+        out.pop();
+        out.push('…');
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_chat_pane(
+    f: &mut Frame,
+    area: Rect,
+    chat: &mut ChatModel,
+    thinking_wave_phase: f64,
+    session_store: &SessionStore,
+    active_shell_session: Option<Uuid>,
+    shell_sessions: &mut HashMap<Uuid, ShellSession>,
+    shell_visible: bool,
+    is_focused: bool,
+) {
+    if should_show_new_session_page(chat, shell_visible) {
+        let show_slash = is_focused && should_show_slash_pane(chat, shell_visible);
+        let input_area = render_new_session_page(f, area, chat, thinking_wave_phase, is_focused);
+        if is_focused && show_slash && input_area.width > 0 && input_area.height > 0 {
+            render_slash_pane(f, chat, thinking_wave_phase, input_area);
+        }
+        if is_focused {
+            render_chat_overlays(f, chat, session_store, area);
+        }
         return;
     }
 
@@ -210,13 +390,15 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         let shell_layout = full_shell_layout(area);
         render_shell_surfaces(
             f,
-            app.active_shell_session,
-            &mut app.shell_sessions,
+            active_shell_session,
+            shell_sessions,
             shell_layout.output_area,
             shell_layout.input_area,
             false,
         );
-        render_chat_overlays(f, chat, &app.session_store, area);
+        if is_focused {
+            render_chat_overlays(f, chat, session_store, area);
+        }
         return;
     }
 
@@ -234,8 +416,12 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
             .min(area.height.saturating_sub(3) as usize)
             .max(3) as u16
     };
-    let show_slash = should_show_slash_pane(chat, shell_visible);
-    let confirmation_height = confirmation_pane_height(chat, area, input_height);
+    let show_slash = is_focused && should_show_slash_pane(chat, shell_visible);
+    let confirmation_height = if is_focused {
+        confirmation_pane_height(chat, area, input_height)
+    } else {
+        0
+    };
 
     let layout_constraints = if confirmation_height > 0 {
         vec![
@@ -348,8 +534,8 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     if let Some(shell_area) = shell_output_area {
         render_shell_surfaces(
             f,
-            app.active_shell_session,
-            &mut app.shell_sessions,
+            active_shell_session,
+            shell_sessions,
             shell_area,
             input_area,
             chat.pending_confirmation.is_some(),
@@ -459,13 +645,15 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     }
 
     if !shell_visible {
-        render_input(f, chat, app.thinking_wave_phase, input_area);
-        if show_slash {
-            render_slash_pane(f, chat, app.thinking_wave_phase, input_area);
+        render_input_with_focus(f, chat, thinking_wave_phase, input_area, is_focused);
+        if is_focused && show_slash {
+            render_slash_pane(f, chat, thinking_wave_phase, input_area);
         }
     }
 
-    render_chat_overlays(f, chat, &app.session_store, area);
+    if is_focused {
+        render_chat_overlays(f, chat, session_store, area);
+    }
 }
 
 fn render_new_session_page(
@@ -473,6 +661,7 @@ fn render_new_session_page(
     area: Rect,
     chat: &mut ChatModel,
     thinking_wave_phase: f64,
+    focused: bool,
 ) -> Rect {
     use ratatui::widgets::Wrap;
 
@@ -497,7 +686,7 @@ fn render_new_session_page(
     }
 
     if layout.input_area.width > 0 && layout.input_area.height > 0 {
-        render_input(f, chat, thinking_wave_phase, layout.input_area);
+        render_input_with_focus(f, chat, thinking_wave_phase, layout.input_area, focused);
     }
 
     if let Some(tips_area) = layout.tips_area {

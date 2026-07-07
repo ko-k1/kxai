@@ -2,27 +2,14 @@ use uuid::Uuid;
 
 use crate::app::App;
 
-pub(super) fn session_picker_ids(app: &App) -> Vec<Uuid> {
-    app.chat_model
-        .as_ref()
-        .map(|chat| chat.session_picker_ids(&app.session_store.sessions))
-        .unwrap_or_else(|| {
-            let mut sessions: Vec<_> = app.session_store.sessions.iter().collect();
-            sessions.sort_by_key(|info| info.updated_at);
-            sessions.reverse();
-            sessions.into_iter().map(|info| info.id).collect()
-        })
-}
-
 fn session_picker_count(app: &App) -> usize {
-    app.chat_model
-        .as_ref()
+    app.chat_model()
         .map(|chat| chat.session_picker_ids(&app.session_store.sessions).len())
         .unwrap_or(0)
 }
 
 fn selected_session_picker_id(app: &App) -> Option<Uuid> {
-    app.chat_model.as_ref().and_then(|chat| {
+    app.chat_model().and_then(|chat| {
         chat.session_picker_ids(&app.session_store.sessions)
             .get(chat.session_picker_selection)
             .copied()
@@ -31,14 +18,13 @@ fn selected_session_picker_id(app: &App) -> Option<Uuid> {
 
 fn clamp_session_picker_to_filter(app: &mut App) {
     let count = session_picker_count(app);
-    if let Some(chat) = app.chat_model.as_mut() {
+    if let Some(chat) = app.chat_model_mut() {
         chat.clamp_session_picker_selection(count);
     }
 }
 
 fn pending_session_delete_id(app: &App) -> Option<Uuid> {
-    app.chat_model
-        .as_ref()
+    app.chat_model()
         .and_then(|chat| chat.pending_session_delete)
 }
 
@@ -66,13 +52,13 @@ fn handle_session_delete_confirmation(
             Some(false)
         }
         KeyCode::Char('n') | KeyCode::Char('N') if !has_text_input_modifiers(key.modifiers) => {
-            if let Some(chat) = app.chat_model.as_mut() {
+            if let Some(chat) = app.chat_model_mut() {
                 chat.pending_session_delete = None;
             }
             Some(false)
         }
         KeyCode::Esc => {
-            if let Some(chat) = app.chat_model.as_mut() {
+            if let Some(chat) = app.chat_model_mut() {
                 chat.pending_session_delete = None;
             }
             Some(false)
@@ -85,11 +71,10 @@ pub(super) fn handle_session_picker_key(
     app: &mut App,
     key: &crossterm::event::KeyEvent,
 ) -> Option<bool> {
-    use crossterm::event::KeyCode;
+    use crossterm::event::{KeyCode, KeyModifiers};
 
     if !app
-        .chat_model
-        .as_ref()
+        .chat_model()
         .is_some_and(|chat| chat.show_session_picker)
     {
         return None;
@@ -101,22 +86,31 @@ pub(super) fn handle_session_picker_key(
 
     match key.code {
         KeyCode::Esc => {
-            if let Some(chat) = app.chat_model.as_mut() {
+            if let Some(chat) = app.chat_model_mut() {
                 chat.show_session_picker = false;
+                chat.session_picker_split = false;
             }
             Some(false)
         }
         KeyCode::Enter => {
             clamp_session_picker_to_filter(app);
+            let split = key.modifiers.contains(KeyModifiers::CONTROL)
+                || app
+                    .chat_model()
+                    .is_some_and(|chat| chat.session_picker_split);
             let session_id = selected_session_picker_id(app);
             if let Some(session_id) = session_id {
-                app.switch_chat_session(session_id);
+                if split {
+                    app.switch_chat_session_in_split(session_id);
+                } else {
+                    app.switch_chat_session(session_id);
+                }
             }
             Some(false)
         }
         KeyCode::Up => {
             let count = session_picker_count(app);
-            if let Some(chat) = app.chat_model.as_mut()
+            if let Some(chat) = app.chat_model_mut()
                 && count > 0
             {
                 chat.session_picker_selection = if chat.session_picker_selection == 0 {
@@ -129,7 +123,7 @@ pub(super) fn handle_session_picker_key(
         }
         KeyCode::Down => {
             let count = session_picker_count(app);
-            if let Some(chat) = app.chat_model.as_mut()
+            if let Some(chat) = app.chat_model_mut()
                 && count > 0
             {
                 chat.session_picker_selection = (chat.session_picker_selection + 1) % count;
@@ -137,7 +131,7 @@ pub(super) fn handle_session_picker_key(
             Some(false)
         }
         KeyCode::PageUp => {
-            if let Some(chat) = app.chat_model.as_mut() {
+            if let Some(chat) = app.chat_model_mut() {
                 chat.session_picker_selection = chat.session_picker_selection.saturating_sub(5);
             }
             clamp_session_picker_to_filter(app);
@@ -145,7 +139,7 @@ pub(super) fn handle_session_picker_key(
         }
         KeyCode::PageDown => {
             let count = session_picker_count(app);
-            if let Some(chat) = app.chat_model.as_mut()
+            if let Some(chat) = app.chat_model_mut()
                 && count > 0
             {
                 chat.session_picker_selection = (chat.session_picker_selection + 5).min(count - 1);
@@ -153,7 +147,7 @@ pub(super) fn handle_session_picker_key(
             Some(false)
         }
         KeyCode::Backspace => {
-            if let Some(chat) = app.chat_model.as_mut() {
+            if let Some(chat) = app.chat_model_mut() {
                 chat.session_search.pop();
                 chat.session_picker_selection = 0;
             }
@@ -164,14 +158,14 @@ pub(super) fn handle_session_picker_key(
             clamp_session_picker_to_filter(app);
             let session_id = selected_session_picker_id(app);
             if let Some(session_id) = session_id
-                && let Some(chat) = app.chat_model.as_mut()
+                && let Some(chat) = app.chat_model_mut()
             {
                 chat.pending_session_delete = Some(session_id);
             }
             Some(false)
         }
         KeyCode::Char(c) if !has_text_input_modifiers(key.modifiers) => {
-            if let Some(chat) = app.chat_model.as_mut() {
+            if let Some(chat) = app.chat_model_mut() {
                 chat.session_search.push(c);
                 chat.session_picker_selection = 0;
             }
@@ -190,13 +184,112 @@ mod tests {
     use kxai_core::tool::ChatMessage;
 
     #[test]
+    fn ctrl_enter_focuses_existing_session_in_split_without_duplicate_tab() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("session-ctrl-enter-duplicate-split");
+        let mut app = test_app(&root);
+        let session_id = app.session_store.create_session("Ask", "split-model");
+        {
+            let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
+            tab.session_id = Some(session_id);
+            tab.shell_session_id = Some(session_id);
+        }
+        let chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("blank tab");
+        app.chat_workspace_mut()
+            .unwrap()
+            .add_and_focus_tab(None, chat);
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.show_session_picker = true;
+            chat.session_picker_selection = 0;
+        }
+
+        assert_eq!(
+            handle_session_picker_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL),
+            ),
+            Some(false)
+        );
+
+        let workspace = app.chat_workspace().unwrap();
+        assert_eq!(workspace.tab_count(), 2);
+        assert_eq!(workspace.visible_pane_count(), 2);
+        assert_eq!(app.session_store.current_id, Some(session_id));
+        assert!(!app.chat_model().unwrap().show_session_picker);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn ctrl_enter_split_overflow_focuses_tab_without_adding_pane() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::layout::Rect;
+
+        let root = test_root("session-ctrl-enter-overflow");
+        let mut app = test_app(&root);
+        for _ in 0..3 {
+            let chat = app
+                .chat_model()
+                .unwrap()
+                .blank_with_current_defaults("extra tab");
+            let tab_id = app.chat_workspace_mut().unwrap().add_tab(None, chat);
+            assert!(
+                app.chat_workspace_mut()
+                    .unwrap()
+                    .split_focused_with_tab(tab_id, Rect::new(0, 0, 120, 30))
+            );
+        }
+        let session_id = app.session_store.create_session("Ask", "overflow-model");
+        let chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("overflow tab");
+        app.chat_workspace_mut()
+            .unwrap()
+            .add_tab(Some(session_id), chat);
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.show_session_picker = true;
+            chat.session_picker_selection = 0;
+        }
+
+        assert_eq!(
+            handle_session_picker_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL),
+            ),
+            Some(false)
+        );
+
+        let workspace = app.chat_workspace().unwrap();
+        assert_eq!(workspace.visible_pane_count(), 4);
+        assert_eq!(workspace.tab_count(), 5);
+        assert_eq!(app.session_store.current_id, Some(session_id));
+        assert!(
+            app.chat_workspace()
+                .unwrap()
+                .tabs()
+                .iter()
+                .flat_map(|tab| tab.chat.notifications.iter())
+                .any(|notice| notice.text.contains("Split limit"))
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn session_picker_search_treats_j_and_k_as_text() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
         let root = test_root("session-search-jk");
         let mut app = test_app(&root);
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.show_session_picker = true;
             chat.session_picker_selection = 0;
         }
@@ -216,7 +309,7 @@ mod tests {
             Some(false)
         );
 
-        let chat = app.chat_model.as_ref().unwrap();
+        let chat = app.chat_model().unwrap();
         assert_eq!(chat.session_search, "jk");
         assert_eq!(chat.session_picker_selection, 0);
 
@@ -246,7 +339,7 @@ mod tests {
             ),
         ];
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.show_session_picker = true;
             chat.session_search = "older".into();
             chat.session_picker_selection = 0;
@@ -265,7 +358,7 @@ mod tests {
         let mut app = test_app(&root);
         let session_id = app.session_store.create_session("Ask", "delete-model");
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.show_session_picker = true;
             chat.session_picker_selection = 0;
         }
@@ -278,7 +371,7 @@ mod tests {
             Some(false)
         );
 
-        let chat = app.chat_model.as_ref().unwrap();
+        let chat = app.chat_model().unwrap();
         assert_eq!(chat.pending_session_delete, Some(session_id));
         assert_eq!(chat.session_search, "");
         assert_eq!(app.session_store.sessions.len(), 1);
@@ -293,7 +386,7 @@ mod tests {
         let root = test_root("session-delete-cancel");
         let mut app = test_app(&root);
         let session_id = app.session_store.create_session("Ask", "delete-model");
-        app.chat_model.as_mut().unwrap().show_session_picker = true;
+        app.chat_model_mut().unwrap().show_session_picker = true;
 
         assert_eq!(
             handle_session_picker_key(
@@ -312,7 +405,7 @@ mod tests {
 
         assert_eq!(app.session_store.sessions.len(), 1);
         assert_eq!(app.session_store.sessions[0].id, session_id);
-        let chat = app.chat_model.as_ref().unwrap();
+        let chat = app.chat_model().unwrap();
         assert!(chat.pending_session_delete.is_none());
         assert!(chat.show_session_picker);
 
@@ -345,7 +438,7 @@ mod tests {
             ),
         ];
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.show_session_picker = true;
             chat.session_search = "older".into();
             chat.session_picker_selection = 0;
@@ -374,7 +467,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![newer_id]
         );
-        let chat = app.chat_model.as_ref().unwrap();
+        let chat = app.chat_model().unwrap();
         assert!(chat.pending_session_delete.is_none());
         assert!(chat.show_session_picker);
         assert_eq!(chat.session_search, "older");
@@ -390,9 +483,15 @@ mod tests {
         let root = test_root("session-delete-active");
         let mut app = test_app(&root);
         let session_id = app.session_store.create_session("Ask", "active-model");
+        {
+            let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
+            tab.session_id = Some(session_id);
+            tab.shell_session_id = Some(session_id);
+            tab.shell_visible = true;
+        }
         app.active_shell_session = Some(session_id);
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.messages.push(ChatMessage::user("active question"));
             chat.token_usage = 42;
             chat.show_session_picker = true;
@@ -417,7 +516,7 @@ mod tests {
         assert_eq!(app.session_store.current_id, None);
         assert!(app.session_store.sessions.is_empty());
         assert_eq!(app.active_shell_session, None);
-        let chat = app.chat_model.as_ref().unwrap();
+        let chat = app.chat_model().unwrap();
         assert!(chat.messages.is_empty());
         assert_eq!(chat.token_usage, 0);
         assert!(chat.pending_session_messages().is_empty());
@@ -435,7 +534,12 @@ mod tests {
         let mut app = test_app(&root);
         let session_id = app.session_store.create_session("Ask", "busy-model");
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
+            tab.session_id = Some(session_id);
+            tab.shell_session_id = Some(session_id);
+        }
+        {
+            let chat = app.chat_model_mut().unwrap();
             chat.agent_busy = true;
             chat.show_session_picker = true;
             chat.session_picker_selection = 0;
@@ -459,7 +563,7 @@ mod tests {
         assert_eq!(app.session_store.current_id, Some(session_id));
         assert_eq!(app.session_store.sessions.len(), 1);
         assert!(app.status_message.contains("deleting sessions"));
-        let chat = app.chat_model.as_ref().unwrap();
+        let chat = app.chat_model().unwrap();
         assert!(chat.pending_session_delete.is_none());
         assert!(chat.show_session_picker);
         assert!(

@@ -22,7 +22,7 @@ pub(super) fn should_open_shell_from_key(app: &App, key: &crossterm::event::KeyE
         return false;
     }
 
-    app.chat_model.as_ref().is_some_and(|chat| {
+    app.chat_model().is_some_and(|chat| {
         chat.input.is_empty()
             && chat.cursor == 0
             && chat.pending_confirmation.is_none()
@@ -82,7 +82,7 @@ mod tests {
 
         let root = test_root("shell-trigger-busy");
         let mut app = test_app(&root);
-        app.chat_model.as_mut().unwrap().agent_busy = true;
+        app.chat_model_mut().unwrap().agent_busy = true;
 
         assert!(should_open_shell_from_key(
             &app,
@@ -99,7 +99,7 @@ mod tests {
         let root = test_root("shell-trigger-non-empty");
         let mut app = test_app(&root);
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.input = "echo ".into();
             chat.cursor = chat.input.len();
         }
@@ -110,7 +110,7 @@ mod tests {
         ));
 
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.input.clear();
             chat.cursor = 0;
             chat.show_help = true;

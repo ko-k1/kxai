@@ -20,45 +20,38 @@ pub(super) fn handle_agent_picker_key(
 ) -> Option<bool> {
     use crossterm::event::KeyCode;
 
-    if !app
-        .chat_model
-        .as_ref()
-        .is_some_and(|chat| chat.show_agent_picker)
-    {
+    if !app.chat_model().is_some_and(|chat| chat.show_agent_picker) {
         return None;
     }
 
     let len = AgentType::list().len();
     match key.code {
         KeyCode::Esc => {
-            if let Some(chat) = app.chat_model.as_mut() {
+            if let Some(chat) = app.chat_model_mut() {
                 chat.show_agent_picker = false;
             }
             Some(false)
         }
         KeyCode::Up | KeyCode::Char('k') => {
-            if let Some(chat) = app.chat_model.as_mut() {
+            if let Some(chat) = app.chat_model_mut() {
                 chat.agent_picker_selection = (chat.agent_picker_selection + len - 1) % len;
             }
             Some(false)
         }
         KeyCode::Down | KeyCode::Char('j') => {
-            if let Some(chat) = app.chat_model.as_mut() {
+            if let Some(chat) = app.chat_model_mut() {
                 chat.agent_picker_selection = (chat.agent_picker_selection + 1) % len;
             }
             Some(false)
         }
         KeyCode::Enter => {
-            let selection = app
-                .chat_model
-                .as_ref()
-                .map(|chat| chat.agent_picker_selection);
+            let selection = app.chat_model().map(|chat| chat.agent_picker_selection);
             if let Some(idx) = selection
                 && let Some(&agent) = AgentType::list().get(idx)
             {
                 app.switch_active_agent(agent);
             }
-            if let Some(chat) = app.chat_model.as_mut() {
+            if let Some(chat) = app.chat_model_mut() {
                 chat.show_agent_picker = false;
             }
             Some(false)
@@ -111,7 +104,7 @@ mod tests {
 
         let root = test_root("agent-picker-vim");
         let mut app = test_app(&root);
-        app.chat_model.as_mut().unwrap().show_agent_picker = true;
+        app.chat_model_mut().unwrap().show_agent_picker = true;
 
         assert_eq!(
             handle_agent_picker_key(
@@ -120,7 +113,7 @@ mod tests {
             ),
             Some(false)
         );
-        assert_eq!(app.chat_model.as_ref().unwrap().agent_picker_selection, 1);
+        assert_eq!(app.chat_model().unwrap().agent_picker_selection, 1);
 
         assert_eq!(
             handle_agent_picker_key(
@@ -129,7 +122,7 @@ mod tests {
             ),
             Some(false)
         );
-        assert_eq!(app.chat_model.as_ref().unwrap().agent_picker_selection, 0);
+        assert_eq!(app.chat_model().unwrap().agent_picker_selection, 0);
 
         let _ = std::fs::remove_dir_all(root);
     }

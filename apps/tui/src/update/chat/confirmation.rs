@@ -105,12 +105,11 @@ mod tests {
         let _response_rx = pending_confirmation_for_test(&mut app);
 
         assert!(!handle_confirmation_key(
-            app.chat_model.as_mut().unwrap(),
+            app.chat_model_mut().unwrap(),
             &KeyEvent::new(KeyCode::Char('l'), KeyModifiers::NONE)
         ));
         assert_eq!(
-            app.chat_model
-                .as_ref()
+            app.chat_model()
                 .unwrap()
                 .pending_confirmation
                 .as_ref()
@@ -120,12 +119,11 @@ mod tests {
         );
 
         assert!(!handle_confirmation_key(
-            app.chat_model.as_mut().unwrap(),
+            app.chat_model_mut().unwrap(),
             &KeyEvent::new(KeyCode::Char('h'), KeyModifiers::NONE)
         ));
         assert_eq!(
-            app.chat_model
-                .as_ref()
+            app.chat_model()
                 .unwrap()
                 .pending_confirmation
                 .as_ref()
@@ -135,12 +133,11 @@ mod tests {
         );
 
         assert!(!handle_confirmation_key(
-            app.chat_model.as_mut().unwrap(),
+            app.chat_model_mut().unwrap(),
             &KeyEvent::new(KeyCode::Char('k'), KeyModifiers::NONE)
         ));
         assert_eq!(
-            app.chat_model
-                .as_ref()
+            app.chat_model()
                 .unwrap()
                 .pending_confirmation
                 .as_ref()

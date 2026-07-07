@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use crate::app::App;
 use crate::model::Mode;
-use crate::model::chat::SLASH_COMMANDS;
+use crate::model::chat::{SLASH_COMMANDS, SpatialDirection};
 
 use agent_picker::{handle_agent_picker_key, normal_chat_tab_agent};
 use confirmation::handle_confirmation_key;
@@ -21,8 +21,12 @@ use slash::handle_slash_command;
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::KeyCode;
 
-    if app.chat_model.is_none() {
+    if app.chat_model().is_none() {
         app.mode = Mode::TaskList;
+        return false;
+    }
+
+    if handle_workspace_key(app, key) {
         return false;
     }
 
@@ -34,7 +38,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         return false;
     }
 
-    let chat = app.chat_model.as_mut().unwrap();
+    let chat = app.chat_model_mut().unwrap();
 
     if chat.pending_confirmation.is_some() {
         return handle_confirmation_key(chat, key);
@@ -53,7 +57,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         return handled;
     }
 
-    let chat = match app.chat_model.as_mut() {
+    let chat = match app.chat_model_mut() {
         Some(c) => c,
         None => return false,
     };
@@ -135,7 +139,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                 // chat borrow is dropped — can re-borrow app
                 if is_slash_cmd {
                     handle_slash_command(app, &input_text)
-                } else if let Some(c) = app.chat_model.as_mut() {
+                } else if let Some(c) = app.chat_model_mut() {
                     c.send(input_text);
                     false
                 } else {
@@ -241,36 +245,140 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     }
 }
 
+fn handle_workspace_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
+    use crossterm::event::{KeyCode, KeyModifiers};
+
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        match key.code {
+            KeyCode::Char('n') | KeyCode::Char('N') => {
+                app.create_blank_chat_tab();
+                return true;
+            }
+            KeyCode::Char('w') | KeyCode::Char('W') => {
+                app.close_focused_chat_tab();
+                return true;
+            }
+            KeyCode::Char('h') | KeyCode::Char('H') => {
+                app.focus_chat_pane_direction(SpatialDirection::Left);
+                return true;
+            }
+            KeyCode::Char('j') | KeyCode::Char('J') => {
+                app.focus_chat_pane_direction(SpatialDirection::Down);
+                return true;
+            }
+            KeyCode::Char('k') | KeyCode::Char('K') => {
+                app.focus_chat_pane_direction(SpatialDirection::Up);
+                return true;
+            }
+            KeyCode::Char('l') | KeyCode::Char('L') => {
+                app.focus_chat_pane_direction(SpatialDirection::Right);
+                return true;
+            }
+            _ => {}
+        }
+    }
+
+    if key.modifiers.contains(KeyModifiers::ALT) {
+        match key.code {
+            KeyCode::Left => {
+                app.focus_previous_chat_tab();
+                return true;
+            }
+            KeyCode::Right => {
+                app.focus_next_chat_tab();
+                return true;
+            }
+            KeyCode::Char(c) if ('1'..='4').contains(&c) => {
+                app.focus_chat_tab_index(c as usize - '1' as usize);
+                return true;
+            }
+            _ => {}
+        }
+    }
+
+    false
+}
+
 pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
-    use crossterm::event::MouseEventKind;
-    let chat = match app.chat_model.as_mut() {
-        Some(c) => c,
-        None => return,
-    };
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
+
     let pos = ratatui::layout::Position::new(ev.column, ev.row);
-    if matches!(ev.kind, MouseEventKind::Down(_)) && chat.show_help && chat.help_area.contains(pos)
+
+    if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left)) {
+        let tab_id = app
+            .chat_workspace()
+            .and_then(|workspace| workspace.tab_at(pos));
+        if let Some(tab_id) = tab_id {
+            if ev.modifiers.contains(KeyModifiers::CONTROL) {
+                app.split_chat_tab(tab_id);
+            } else {
+                app.focus_chat_tab(tab_id);
+            }
+            return;
+        }
+    }
+
+    let pane_id = app
+        .chat_workspace()
+        .and_then(|workspace| workspace.pane_at(pos));
+
+    if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left))
+        && let Some(tab_id) = pane_id
+    {
+        app.focus_chat_pane(tab_id);
+    }
+
+    if let Some(chat) = app.chat_model_mut()
+        && matches!(ev.kind, MouseEventKind::Down(_))
+        && chat.show_help
+        && chat.help_area.contains(pos)
     {
         chat.show_help = false;
         return;
     }
+
+    let target_tab = match ev.kind {
+        MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => pane_id,
+        MouseEventKind::Down(_) | MouseEventKind::Drag(_) => app
+            .chat_workspace()
+            .and_then(|workspace| {
+                workspace
+                    .tabs()
+                    .iter()
+                    .find(|tab| tab.chat.scrollbar_area.contains(pos))
+                    .map(|tab| tab.id)
+            })
+            .or(pane_id),
+        _ => pane_id,
+    };
+
+    let Some(target_tab) = target_tab else {
+        return;
+    };
+    let Some(chat) = app
+        .chat_workspace_mut()
+        .and_then(|workspace| workspace.tab_mut(target_tab))
+        .map(|tab| &mut tab.chat)
+    else {
+        return;
+    };
+
     if matches!(ev.kind, MouseEventKind::Down(_) | MouseEventKind::Drag(_))
         && chat.scrollbar_area.contains(pos)
         && chat.max_scroll > 0
     {
         let row = ev.row.saturating_sub(chat.scrollbar_area.y) as usize;
         let track_h = chat.scrollbar_area.height as usize;
-        let new_scroll = row * chat.max_scroll / track_h;
-        chat.scroll = new_scroll.min(chat.max_scroll);
-        chat.auto_scroll = chat.scroll >= chat.max_scroll;
+        if let Some(new_scroll) = row.saturating_mul(chat.max_scroll).checked_div(track_h) {
+            chat.scroll = new_scroll.min(chat.max_scroll);
+            chat.auto_scroll = chat.scroll >= chat.max_scroll;
+        }
         return;
     }
+
     match ev.kind {
-        MouseEventKind::ScrollUp => {
-            chat.scroll_up();
-        }
-        MouseEventKind::ScrollDown => {
-            chat.scroll_down();
-        }
+        MouseEventKind::ScrollUp => chat.scroll_up(),
+        MouseEventKind::ScrollDown => chat.scroll_down(),
         _ => {}
     }
 }
@@ -281,6 +389,212 @@ mod tests {
     use super::*;
 
     use kxai_core::chat::ConfirmationAction;
+
+    #[test]
+    fn sync_chat_session_persists_inactive_live_tabs() {
+        use kxai_core::tool::ChatMessage;
+
+        let root = test_root("sync-inactive-tabs");
+        let mut app = test_app(&root);
+        let first_id = app.chat_workspace().unwrap().focused_tab_id();
+        let second_chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("second tab");
+        let second_id = app.chat_workspace_mut().unwrap().add_tab(None, second_chat);
+        app.focus_chat_tab(first_id);
+        {
+            let workspace = app.chat_workspace_mut().unwrap();
+            workspace
+                .tab_mut(first_id)
+                .unwrap()
+                .chat
+                .messages
+                .push(ChatMessage::user("first tab"));
+            workspace
+                .tab_mut(second_id)
+                .unwrap()
+                .chat
+                .messages
+                .push(ChatMessage::user("second tab"));
+        }
+
+        app.sync_chat_session();
+
+        let workspace = app.chat_workspace().unwrap();
+        let first_session = workspace.tab(first_id).unwrap().session_id.unwrap();
+        let second_session = workspace.tab(second_id).unwrap().session_id.unwrap();
+        assert_ne!(first_session, second_session);
+        assert_eq!(
+            app.session_store.load_messages(first_session)[0]
+                .message
+                .content,
+            "first tab"
+        );
+        assert_eq!(
+            app.session_store.load_messages(second_session)[0]
+                .message
+                .content,
+            "second tab"
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn closing_last_tab_resets_to_blank_session() {
+        use kxai_core::tool::ChatMessage;
+
+        let root = test_root("close-last-tab-reset");
+        let mut app = test_app(&root);
+        app.chat_model_mut()
+            .unwrap()
+            .messages
+            .push(ChatMessage::user("draft session"));
+
+        app.close_focused_chat_tab();
+
+        let workspace = app.chat_workspace().unwrap();
+        assert_eq!(workspace.tab_count(), 1);
+        assert_eq!(app.session_store.current_id, None);
+        let chat = app.chat_model().unwrap();
+        assert!(chat.messages.is_empty());
+        assert!(chat.entries.is_empty());
+        assert!(chat.pending_session_messages().is_empty());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn mouse_tab_click_focuses_and_ctrl_click_splits() {
+        use crate::model::chat::HitArea;
+        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        use ratatui::layout::Rect;
+
+        let root = test_root("mouse-tab-focus-split");
+        let mut app = test_app(&root);
+        let first_id = app.chat_workspace().unwrap().focused_tab_id();
+        let second_chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("second tab");
+        let second_id = app.chat_workspace_mut().unwrap().add_tab(None, second_chat);
+        app.chat_workspace_mut().unwrap().tab_hit_areas = vec![
+            HitArea {
+                id: first_id,
+                area: Rect::new(0, 0, 8, 1),
+            },
+            HitArea {
+                id: second_id,
+                area: Rect::new(8, 0, 8, 1),
+            },
+        ];
+
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 9,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        assert_eq!(app.chat_workspace().unwrap().focused_tab_id(), second_id);
+        assert_eq!(app.chat_workspace().unwrap().visible_pane_count(), 1);
+
+        app.focus_chat_tab(first_id);
+        app.chat_workspace_mut().unwrap().tab_hit_areas = vec![HitArea {
+            id: second_id,
+            area: Rect::new(8, 0, 8, 1),
+        }];
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 9,
+                row: 0,
+                modifiers: KeyModifiers::CONTROL,
+            },
+        );
+        assert_eq!(
+            app.chat_workspace().unwrap().focused_pane_tab_id(),
+            second_id
+        );
+        assert_eq!(app.chat_workspace().unwrap().visible_pane_count(), 2);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn mouse_pane_focus_and_scrollbar_route_to_target_pane() {
+        use crate::model::chat::HitArea;
+        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        use ratatui::layout::Rect;
+
+        let root = test_root("mouse-pane-scrollbar");
+        let mut app = test_app(&root);
+        let first_id = app.chat_workspace().unwrap().focused_tab_id();
+        let second_chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("second tab");
+        let second_id = app.chat_workspace_mut().unwrap().add_tab(None, second_chat);
+        assert!(
+            app.chat_workspace_mut()
+                .unwrap()
+                .split_focused_with_tab(second_id, Rect::new(0, 1, 80, 20))
+        );
+        app.focus_chat_pane(first_id);
+        app.chat_workspace_mut().unwrap().pane_hit_areas = vec![
+            HitArea {
+                id: first_id,
+                area: Rect::new(0, 1, 40, 20),
+            },
+            HitArea {
+                id: second_id,
+                area: Rect::new(40, 1, 40, 20),
+            },
+        ];
+        {
+            let second = app
+                .chat_workspace_mut()
+                .unwrap()
+                .tab_mut(second_id)
+                .unwrap();
+            second.chat.scrollbar_area = Rect::new(79, 1, 1, 20);
+            second.chat.max_scroll = 100;
+        }
+
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 45,
+                row: 3,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        assert_eq!(
+            app.chat_workspace().unwrap().focused_pane_tab_id(),
+            second_id
+        );
+
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 79,
+                row: 11,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
+        assert_eq!(second.chat.scroll, 50);
+        assert!(!second.chat.auto_scroll);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn confirmation_consumes_navigation_before_picker_and_slash_state() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -289,7 +603,7 @@ mod tests {
         let mut app = test_app(&root);
         let mut response_rx = pending_confirmation_for_test(&mut app);
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.show_session_picker = true;
             chat.session_picker_selection = 0;
             chat.input = "/ag".into();
@@ -302,7 +616,7 @@ mod tests {
             &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)
         ));
         {
-            let chat = app.chat_model.as_ref().unwrap();
+            let chat = app.chat_model().unwrap();
             assert_eq!(chat.pending_confirmation.as_ref().unwrap().selection, 1);
             assert_eq!(chat.session_picker_selection, 0);
             assert_eq!(chat.slash_selection, 0);
@@ -313,8 +627,7 @@ mod tests {
             &KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)
         ));
         assert_eq!(
-            app.chat_model
-                .as_ref()
+            app.chat_model()
                 .unwrap()
                 .pending_confirmation
                 .as_ref()
@@ -327,14 +640,8 @@ mod tests {
             &mut app,
             &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
         ));
-        assert!(
-            app.chat_model
-                .as_ref()
-                .unwrap()
-                .pending_confirmation
-                .is_none()
-        );
-        assert!(app.chat_model.as_ref().unwrap().show_session_picker);
+        assert!(app.chat_model().unwrap().pending_confirmation.is_none());
+        assert!(app.chat_model().unwrap().show_session_picker);
         assert!(matches!(
             response_rx.try_recv(),
             Ok(ConfirmationAction::Deny)
@@ -361,13 +668,7 @@ mod tests {
             &KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)
         ));
         assert!(app.shell_pane_visible());
-        assert!(
-            app.chat_model
-                .as_ref()
-                .unwrap()
-                .pending_confirmation
-                .is_some()
-        );
+        assert!(app.chat_model().unwrap().pending_confirmation.is_some());
 
         assert!(!on_key(
             &mut app,
@@ -409,8 +710,7 @@ mod tests {
         app.open_shell_pane();
         let transient_id = app.active_shell_session.expect("shell opens");
 
-        app.chat_model
-            .as_mut()
+        app.chat_model_mut()
             .unwrap()
             .send("first saved message".into());
         app.sync_chat_session();
@@ -435,12 +735,12 @@ mod tests {
         let root = test_root("token-only-no-placeholder");
         let mut app = test_app(&root);
 
-        app.chat_model.as_mut().unwrap().token_usage = 42;
+        app.chat_model_mut().unwrap().token_usage = 42;
         app.sync_chat_session();
 
         assert_eq!(app.session_store.current_id, None);
         assert!(app.session_store.sessions.is_empty());
-        assert!(!app.chat_model.as_ref().unwrap().session_token_needs_sync());
+        assert!(!app.chat_model().unwrap().session_token_needs_sync());
 
         let _ = std::fs::remove_dir_all(root);
     }
@@ -452,7 +752,7 @@ mod tests {
         let root = test_root("ctrl-c-noop");
         let mut app = test_app(&root);
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.input = "draft".into();
             chat.cursor = chat.input.len();
         }
@@ -462,7 +762,7 @@ mod tests {
             &KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)
         ));
 
-        let chat = app.chat_model.as_ref().unwrap();
+        let chat = app.chat_model().unwrap();
         assert!(matches!(app.mode, Mode::Chat));
         assert_eq!(chat.input, "draft");
         assert_eq!(chat.cursor, "draft".len());
@@ -478,7 +778,7 @@ mod tests {
         let root = test_root("slash-tab");
         let mut app = test_app(&root);
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.current_agent = AgentType::Ask;
             chat.input = "/ag".into();
             chat.cursor = chat.input.len();
@@ -489,7 +789,7 @@ mod tests {
             &KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)
         ));
 
-        let chat = app.chat_model.as_ref().unwrap();
+        let chat = app.chat_model().unwrap();
         assert_eq!(chat.input, "/agent");
         assert_eq!(chat.cursor, "/agent".len());
         assert_eq!(chat.current_agent, AgentType::Ask);
@@ -505,7 +805,7 @@ mod tests {
         let root = test_root("slash-tab-busy");
         let mut app = test_app(&root);
         {
-            let chat = app.chat_model.as_mut().unwrap();
+            let chat = app.chat_model_mut().unwrap();
             chat.agent_busy = true;
             chat.current_agent = AgentType::Ask;
             chat.input = "/ag".into();
@@ -517,7 +817,7 @@ mod tests {
             &KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE)
         ));
 
-        let chat = app.chat_model.as_ref().unwrap();
+        let chat = app.chat_model().unwrap();
         assert!(chat.agent_busy);
         assert_eq!(chat.input, "/agent");
         assert_eq!(chat.cursor, "/agent".len());

@@ -81,7 +81,7 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
 }
 
 fn chat_mode_hint(app: &App) -> &'static str {
-    let landing = app.chat_model.as_ref().is_some_and(|chat| {
+    let landing = app.chat_model().is_some_and(|chat| {
         chat.entries.is_empty()
             && !chat.agent_busy
             && chat.pending_confirmation.is_none()
@@ -96,7 +96,7 @@ fn chat_mode_hint(app: &App) -> &'static str {
 }
 
 fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
-    let (tokens, max_tokens) = if let Some(chat) = &app.chat_model {
+    let (tokens, max_tokens) = if let Some(chat) = app.chat_model() {
         (
             format_tokens(chat.token_usage),
             format_tokens(chat.max_tokens),

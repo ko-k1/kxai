@@ -30,6 +30,7 @@ impl ChatModel {
         self.rebuild_entries_from_messages();
     }
 
+    #[cfg(test)]
     pub fn start_new_session(&mut self) {
         self.reset_chat_state("Started new session.");
     }
@@ -54,6 +55,7 @@ impl ChatModel {
         self.show_help = false;
         self.show_agent_picker = false;
         self.show_session_picker = false;
+        self.session_picker_split = false;
         self.session_search.clear();
         self.scroll = 0;
         self.auto_scroll = true;
