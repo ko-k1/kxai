@@ -465,6 +465,7 @@ mod tests {
         let root = test_root("mouse-tab-focus-split");
         let mut app = test_app(&root);
         let first_id = app.chat_workspace().unwrap().focused_tab_id();
+        app.chat_model_mut().unwrap().send("first message".into());
         let second_chat = app
             .chat_model()
             .unwrap()

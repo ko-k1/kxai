@@ -526,6 +526,13 @@ impl App {
     }
 
     fn split_or_focus_tab(&mut self, tab_id: ChatTabId) -> bool {
+        if self.focused_tab_shows_new_session_page() {
+            let Some(workspace) = self.chat_workspace.as_mut() else {
+                return false;
+            };
+            return workspace.focus_tab(tab_id);
+        }
+
         let focused_rect = self
             .chat_workspace
             .as_ref()
@@ -544,6 +551,7 @@ impl App {
 
     pub fn show_chat_session_picker(&mut self, split: bool) {
         self.sync_chat_session();
+        let split = split && !self.focused_tab_shows_new_session_page();
         let current_id = self.focused_session_id();
         let selection = {
             let ids = self
@@ -565,6 +573,18 @@ impl App {
             chat.input.clear();
             chat.cursor = 0;
         }
+    }
+
+    fn focused_tab_shows_new_session_page(&self) -> bool {
+        self.chat_workspace
+            .as_ref()
+            .and_then(|workspace| workspace.focused_tab())
+            .is_some_and(|tab| {
+                tab.chat.entries.is_empty()
+                    && !tab.chat.agent_busy
+                    && tab.chat.pending_confirmation.is_none()
+                    && !tab.shell_visible
+            })
     }
 
     pub fn delete_chat_session(&mut self, session_id: Uuid) {

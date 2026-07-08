@@ -184,7 +184,7 @@ mod tests {
     use kxai_core::tool::ChatMessage;
 
     #[test]
-    fn ctrl_enter_focuses_existing_session_in_split_without_duplicate_tab() {
+    fn ctrl_enter_from_new_session_page_focuses_existing_session_without_split() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
         let root = test_root("session-ctrl-enter-duplicate-split");
@@ -218,7 +218,7 @@ mod tests {
 
         let workspace = app.chat_workspace().unwrap();
         assert_eq!(workspace.tab_count(), 2);
-        assert_eq!(workspace.visible_pane_count(), 2);
+        assert_eq!(workspace.visible_pane_count(), 1);
         assert_eq!(app.session_store.current_id, Some(session_id));
         assert!(!app.chat_model().unwrap().show_session_picker);
 
@@ -254,6 +254,7 @@ mod tests {
             .add_tab(Some(session_id), chat);
         {
             let chat = app.chat_model_mut().unwrap();
+            chat.send("active pane".into());
             chat.show_session_picker = true;
             chat.session_picker_selection = 0;
         }

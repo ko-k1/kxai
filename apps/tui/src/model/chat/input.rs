@@ -35,7 +35,7 @@ pub fn matching_slash_commands(input: &str) -> impl Iterator<Item = &'static Sla
 pub fn displayed_slash_commands(input: &str) -> (Vec<&'static SlashCommand>, bool) {
     let matching: Vec<_> = matching_slash_commands(input).collect();
     if input.len() > 1 && matching.is_empty() {
-        (SLASH_COMMANDS.iter().collect(), true)
+        (vec![&SLASH_COMMANDS[0]], true)
     } else {
         (matching, false)
     }
@@ -260,11 +260,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn displayed_slash_commands_falls_back_to_all_commands_on_no_match() {
+    fn displayed_slash_commands_falls_back_to_help_on_no_match() {
         let (commands, no_match) = displayed_slash_commands("/wat");
 
         assert!(no_match);
-        assert_eq!(commands.len(), SLASH_COMMANDS.len());
-        assert_eq!(commands[0].name, SLASH_COMMANDS[0].name);
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].name, "/help");
     }
 }

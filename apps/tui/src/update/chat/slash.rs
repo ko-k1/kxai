@@ -325,23 +325,41 @@ mod tests {
     }
 
     #[test]
+    fn slash_split_from_new_session_page_opens_picker_without_split_mode() {
+        let root = test_root("split-new-session-page");
+        let mut app = test_app(&root);
+
+        assert!(!handle_slash_command(&mut app, "/split"));
+
+        let chat = app.chat_model().unwrap();
+        assert!(chat.show_session_picker);
+        assert!(!chat.session_picker_split);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn unknown_slash_command_creates_warning_notification() {
         let root = test_root("unknown-command");
         let mut app = test_app(&root);
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.input = "/wat".into();
+            chat.cursor = chat.input.len();
+        }
 
         assert!(!handle_slash_command(&mut app, "/wat"));
 
         let chat = app.chat_model().unwrap();
+        assert!(!chat.show_help);
         assert!(
             chat.notifications
                 .iter()
                 .any(|notice| notice.text == "Unknown command: /wat. Try /help.")
         );
-        assert!(
-            chat.entries
-                .iter()
-                .all(|entry| entry.text != "Unknown command: /wat. Try /help.")
-        );
+        assert!(chat.entries.is_empty());
+        assert_eq!(chat.input, "");
+        assert_eq!(chat.cursor, 0);
 
         let _ = std::fs::remove_dir_all(root);
     }
@@ -367,6 +385,7 @@ mod tests {
         assert_eq!(chat.token_usage, 42);
         assert_eq!(chat.input, "");
         assert_eq!(chat.cursor, 0);
+        assert!(!chat.show_help);
         assert!(
             chat.notifications
                 .iter()

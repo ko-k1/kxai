@@ -13,6 +13,8 @@ use crate::view::theme::*;
 
 use super::wrap_line_raw;
 
+const SLASH_COMMAND_VISIBLE_ROWS: usize = 10;
+
 pub(super) fn render_chat_overlays(
     f: &mut Frame,
     chat: &mut ChatModel,
@@ -450,9 +452,12 @@ pub(super) fn render_slash_pane(
 ) {
     let (display, no_match) = displayed_slash_commands(&chat.input);
     let sel = chat.slash_selection.min(display.len().saturating_sub(1));
-    let cmd_lines: Vec<Line> = display
+    let cmd_start = slash_command_window_start(display.len(), sel);
+    let mut cmd_lines: Vec<Line> = display
         .iter()
         .enumerate()
+        .skip(cmd_start)
+        .take(SLASH_COMMAND_VISIBLE_ROWS)
         .map(|(i, cmd)| {
             let is_sel = i == sel;
             let cmd_style = if is_sel {
@@ -480,6 +485,24 @@ pub(super) fn render_slash_pane(
             line
         })
         .collect();
+    if display.len() > SLASH_COMMAND_VISIBLE_ROWS {
+        let cmd_max_w = cmd_lines.iter().map(|l| l.width()).max().unwrap_or(0);
+        let thumb_h = 1
+            .max(SLASH_COMMAND_VISIBLE_ROWS * SLASH_COMMAND_VISIBLE_ROWS / display.len())
+            .min(SLASH_COMMAND_VISIBLE_ROWS);
+        let max_start = display.len() - SLASH_COMMAND_VISIBLE_ROWS;
+        let thumb_pos = cmd_start * (SLASH_COMMAND_VISIBLE_ROWS - thumb_h) / max_start;
+        for (row, line) in cmd_lines.iter_mut().enumerate() {
+            line.spans
+                .push(Span::raw(" ".repeat(cmd_max_w - line.width() + 1)));
+            let style = if row >= thumb_pos && row < thumb_pos + thumb_h {
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(BORDER)
+            };
+            line.spans.push(Span::styled("█", style));
+        }
+    }
 
     let cmd_max_w = cmd_lines.iter().map(|l| l.width()).max().unwrap_or(0);
     let input_raw_w = chat
@@ -614,6 +637,12 @@ pub(super) fn render_slash_pane(
     }
 }
 
+fn slash_command_window_start(total: usize, selected: usize) -> usize {
+    selected
+        .saturating_sub(SLASH_COMMAND_VISIBLE_ROWS - 1)
+        .min(total.saturating_sub(SLASH_COMMAND_VISIBLE_ROWS))
+}
+
 pub(super) fn render_input_with_focus(
     f: &mut Frame,
     chat: &ChatModel,
@@ -742,5 +771,13 @@ mod tests {
         assert!(should_show_slash_pane_for_state("/ag", false, false));
         assert!(!should_show_slash_pane_for_state("/ag", true, false));
         assert!(!should_show_slash_pane_for_state("/ag", false, true));
+    }
+
+    #[test]
+    fn slash_command_window_keeps_selection_in_ten_row_view() {
+        assert_eq!(slash_command_window_start(14, 0), 0);
+        assert_eq!(slash_command_window_start(14, 9), 0);
+        assert_eq!(slash_command_window_start(14, 10), 1);
+        assert_eq!(slash_command_window_start(14, 13), 4);
     }
 }
