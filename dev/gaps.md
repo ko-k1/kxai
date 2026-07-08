@@ -72,15 +72,15 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | Component | Status | Reality |
 |-----------|--------|---------|
 | `AgentNodeSpawned` event | 🟢 Done | Added in this session — includes `id`, `parent_id`, `label`, `task_id`. |
-| `AgentNodeThinking` event | 🟢 Done | Added in this session — published after each AI think turn. |
-| `AgentNodeToolCall` event | 🟢 Done | Added in this session — published per tool execution. |
-| `AgentNodeOutput` event | 🟢 Done | Added in this session — published on agent completion. |
-| `Mode::Graph` in kxai-tui | ❌ Not started | TUI has no graph view yet. |
+| `AgentNodeThinking` event | 🟢 Done | Published after each AI think turn and carries `task_id` for task filters. |
+| `AgentNodeToolCall` event | 🟢 Done | Published per tool execution and carries `task_id` for task filters. |
+| `AgentNodeOutput` event | 🟢 Done | Published on agent completion and carries `task_id` for task filters. |
+| `Mode::Graph` in kxai-tui | 🟡 Partial | TUI renders live agent nodes with task-scoped navigation. |
 | Web dashboard canvas/SVG graph | ❌ Not started | SPA dashboard has table view only. |
 | gpui graph view in kxai-gui | ❌ Not started | GUI is blocked on GPU deps. |
-| AgentNodeStore (in-memory graph state) | ⚪ Design | No store exists — consumers must accumulate events themselves. |
-| Expandable detail panels | ⚪ Design | Not implemented in any consumer. |
-| Live arrow-key navigation | ⚪ Design | Not implemented. |
+| AgentNodeStore (in-memory graph state) | 🟡 Partial | TUI accumulates graph state locally; shared store/API not implemented. |
+| Expandable detail panels | 🟡 Partial | TUI nodes can expand/collapse; richer detail panels are not implemented. |
+| Live arrow-key navigation | 🟡 Partial | TUI supports keyboard navigation; web/GUI navigation is not implemented. |
 
 ## Workflow Pipeline (aspirational: docs/core/workflow.md)
 
@@ -124,7 +124,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | EventBus (in-process broadcast) | 🟢 Done | Working with subscribe/publish/log. |
 | EventRecord with timestamp + reasoning | 🟢 Done | Full event sourcing model. |
 | TCP/SSE event streaming | 🟢 Done | Frame-based TCP IPC + HTTP SSE bridge. |
-| SubscriberRegistry | 🟡 Partial | Registered but not wired to EventBus for agent-level subscriptions. |
+| SubscriberRegistry | 🟢 Done | Wired to EventBus and forwards filtered TCP subscriptions. |
 | Agent subscription patterns | 🟡 Partial | `EventPattern` enum defined and parsed but not used by any agent. |
 | Distributed event bus (NATS/Redis) | ⚪ Design | Not implemented. |
 
@@ -185,10 +185,10 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | Task/agent listing RPCs | 🟢 Done | Reads from scheduler + agent map. |
 | Cancel/retry (TCP + HTTP) | 🟢 Done | Sends real CancelTask / re-submit. |
 | SSE event stream | 🟢 Done | Bridges EventBus broadcast. |
-| SubscriberRegistry | 🟡 Partial | Registered but not wired to EventBus. |
-| Event filtering | 🟡 Partial | Filter parsed but ignored. |
+| SubscriberRegistry | 🟢 Done | Wired to EventBus and forwards filtered TCP subscriptions. |
+| Event filtering | 🟢 Done | Task and agent filters apply before forwarding events. |
 | Real LLM agent execution | 🟢 Done | Uses the configured `SamplingBackend`; `MockBackend` completes instantly when the mock provider is selected. |
-| Config loading | 🟢 Done | `.kxai/config.toml` + CLI overrides. |
+| Config loading | 🟢 Done | `.kxai/kxai.toml` + CLI overrides. |
 | Port file discovery | 🟢 Done | `.kxai/daemon.json` write/read/remove. |
 | Rate limiting | ❌ Not started | No request throttling on TCP or HTTP. |
 
@@ -223,7 +223,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | Task list view | 🟢 Done | Table with ID/desc/kind/state/created. |
 | Task detail view | 🟢 Done | Info pane + 100-event log. |
 | Chat mode | 🟢 Done | Conversation pane + collapsible tool log. |
-| Node graph view (`Mode::Graph`) | ❌ Not started | Phase 2 — TUI graph of agent orchestration. |
+| Node graph view (`Mode::Graph`) | 🟡 Partial | Renders live agent nodes with task-scoped navigation. |
 | Submit form | 🔴 Stub | Not implemented. |
 | Keyboard navigation | 🟢 Done | j/k, Enter, Esc, r, c, t, q. |
 | Auto-refresh | 🟢 Done | 5-second timer. |

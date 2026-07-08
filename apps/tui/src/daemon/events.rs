@@ -41,18 +41,19 @@ impl DaemonHandle {
                         .graph
                         .add_node(*id, *parent_id, label, &task_id.to_string());
                 }
-                Event::AgentNodeThinking { id, step } => {
+                Event::AgentNodeThinking { id, step, .. } => {
                     tasks.graph.add_thinking_step(*id, step);
                 }
                 Event::AgentNodeToolCall {
                     id,
                     tool,
-                    args: _,
+                    args,
                     result,
+                    ..
                 } => {
-                    tasks.graph.add_tool_call(*id, tool, "", result);
+                    tasks.graph.add_tool_call(*id, tool, args, result);
                 }
-                Event::AgentNodeOutput { id, summary } => {
+                Event::AgentNodeOutput { id, summary, .. } => {
                     tasks.graph.set_output(*id, summary);
                 }
                 _ => {

@@ -10,8 +10,8 @@ use tracing::warn;
 const SUBSCRIBER_CHANNEL_CAPACITY: usize = 1024;
 
 /// Holds all active event subscriptions.
-/// Currently a stub — all subscribed clients receive every event.
-/// Future: filter evaluation, backpressure, reconnect replay.
+/// Fans EventBus records out to TCP subscribers after applying their filters.
+/// Future: backpressure policy and reconnect replay.
 pub struct SubscriberRegistry {
     subs: Arc<RwLock<Vec<Subscriber>>>,
     next_id: AtomicU64,

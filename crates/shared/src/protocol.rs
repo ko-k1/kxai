@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::ProviderErrorKind;
-use crate::event::{Event, EventRecord};
+use crate::event::EventRecord;
 use crate::id::{AgentId, TaskId};
 use crate::task::ToolPermissions;
 
@@ -90,7 +90,7 @@ impl SubscribeFilter {
                     Ok(id) => id,
                     Err(_) => return false,
                 };
-                extract_task_id_from_event(&record.event) == Some(filter_task_id)
+                record.event.task_id() == Some(filter_task_id)
             }
             "agent" => {
                 let filter_agent_id: AgentId = match serde_json::from_value(self.value.clone()) {
@@ -98,39 +98,59 @@ impl SubscribeFilter {
                     Err(_) => return false,
                 };
                 record.agent_id == Some(filter_agent_id)
-                    || extract_agent_id_from_event(&record.event) == Some(filter_agent_id)
+                    || record.event.agent_id() == Some(filter_agent_id)
             }
             _ => false,
         }
     }
 }
 
-fn extract_task_id_from_event(event: &Event) -> Option<TaskId> {
-    match event {
-        Event::TaskCreated(id)
-        | Event::TaskStarted(id)
-        | Event::TaskCompleted(id, _)
-        | Event::TaskFailed(id, _)
-        | Event::TaskBlocked(id, _) => Some(*id),
-        Event::AIThinkStarted { task_id, .. }
-        | Event::AIThinkCompleted { task_id, .. }
-        | Event::AIThinkToken { task_id, .. }
-        | Event::AgentNodeSpawned { task_id, .. } => Some(*task_id),
-        _ => None,
-    }
-}
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
 
-fn extract_agent_id_from_event(event: &Event) -> Option<AgentId> {
-    match event {
-        Event::AgentSpawned(id)
-        | Event::AgentReady(id)
-        | Event::AgentCompleted(id)
-        | Event::AgentFailed(id, _)
-        | Event::AgentNodeSpawned { id, .. }
-        | Event::AgentNodeThinking { id, .. }
-        | Event::AgentNodeToolCall { id, .. }
-        | Event::AgentNodeOutput { id, .. } => Some(*id),
-        _ => None,
+    use super::*;
+    use crate::event::Event;
+    use crate::id::EventId;
+
+    fn record(agent_id: AgentId, event: Event) -> EventRecord {
+        EventRecord {
+            id: EventId::new(),
+            timestamp: Utc::now(),
+            agent_id: Some(agent_id),
+            event,
+            reasoning: None,
+            parent_id: None,
+        }
+    }
+
+    #[test]
+    fn task_filter_matches_full_agent_node_stream() {
+        let task_id = TaskId::new();
+        let agent_id = AgentId::new();
+        let filter = SubscribeFilter::task(task_id);
+
+        for event in [
+            Event::AgentNodeThinking {
+                id: agent_id,
+                task_id,
+                step: "thinking".into(),
+            },
+            Event::AgentNodeToolCall {
+                id: agent_id,
+                task_id,
+                tool: "read_file".into(),
+                args: "{}".into(),
+                result: "ok".into(),
+            },
+            Event::AgentNodeOutput {
+                id: agent_id,
+                task_id,
+                summary: "done".into(),
+            },
+        ] {
+            assert!(filter.matches(&record(agent_id, event)));
+        }
     }
 }
 

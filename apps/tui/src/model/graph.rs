@@ -10,7 +10,6 @@ pub enum GraphNodeState {
 #[derive(Clone, Debug)]
 pub struct ToolCallEntry {
     pub tool: String,
-    #[allow(dead_code)]
     pub args: String,
     pub result: String,
 }
@@ -19,9 +18,7 @@ pub struct ToolCallEntry {
 pub struct GraphNode {
     pub id: String,
     pub label: String,
-    #[allow(dead_code)]
     pub parent_id: Option<String>,
-    #[allow(dead_code)]
     pub task_id: String,
     pub state: GraphNodeState,
     pub thinking_steps: Vec<String>,
@@ -97,18 +94,41 @@ impl GraphData {
         }
     }
 
-    pub fn select_next(&mut self) {
-        if !self.nodes.is_empty() {
-            self.selected = (self.selected + 1).min(self.nodes.len() - 1);
+    fn visible_indices(&self, task_id: Option<&str>) -> Vec<usize> {
+        self.nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| task_id.is_none_or(|id| node.task_id == id))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    pub fn select_next(&mut self, task_id: Option<&str>) {
+        let indices = self.visible_indices(task_id);
+        if indices.is_empty() {
+            return;
         }
+        let pos = indices
+            .iter()
+            .position(|index| *index == self.selected)
+            .unwrap_or(0);
+        self.selected = indices[(pos + 1).min(indices.len() - 1)];
     }
 
-    pub fn select_prev(&mut self) {
-        self.selected = self.selected.saturating_sub(1);
+    pub fn select_prev(&mut self, task_id: Option<&str>) {
+        let indices = self.visible_indices(task_id);
+        if indices.is_empty() {
+            return;
+        }
+        let pos = indices
+            .iter()
+            .position(|index| *index == self.selected)
+            .unwrap_or(0);
+        self.selected = indices[pos.saturating_sub(1)];
     }
 
-    pub fn toggle_expand(&mut self) {
-        if let Some(node) = self.nodes.get(self.selected) {
+    pub fn toggle_expand(&mut self, task_id: Option<&str>) {
+        if let Some(node) = self.selected_node(task_id) {
             let id = node.id.clone();
             if let Some(pos) = self.expanded_nodes.iter().position(|e| e == &id) {
                 self.expanded_nodes.remove(pos);
@@ -122,11 +142,42 @@ impl GraphData {
         self.expanded_nodes.iter().any(|e| e == id)
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+    pub fn has_nodes(&self, task_id: Option<&str>) -> bool {
+        self.nodes
+            .iter()
+            .any(|node| task_id.is_none_or(|id| node.task_id == id))
     }
 
-    pub fn selected_node(&self) -> Option<&GraphNode> {
-        self.nodes.get(self.selected)
+    pub fn selected_node(&self, task_id: Option<&str>) -> Option<&GraphNode> {
+        match self.nodes.get(self.selected) {
+            Some(node) if task_id.is_none_or(|id| node.task_id == id) => Some(node),
+            _ => self
+                .visible_indices(task_id)
+                .first()
+                .and_then(|index| self.nodes.get(*index)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_respects_task_filter() {
+        let mut graph = GraphData::new();
+        let first = AgentId::new();
+        let second = AgentId::new();
+
+        graph.add_node(first, None, "first", "task-a");
+        graph.add_node(second, None, "second", "task-b");
+        graph.select_next(Some("task-b"));
+
+        let selected = graph.selected_node(Some("task-b")).unwrap();
+        assert_eq!(selected.id, second.to_string());
+
+        graph.toggle_expand(Some("task-b"));
+        assert!(graph.is_expanded(&first.to_string()));
+        assert!(!graph.is_expanded(&second.to_string()));
     }
 }

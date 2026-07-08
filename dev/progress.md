@@ -24,7 +24,7 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | `kxai-core` — EventBus, Runtime, Scheduler | ✅ done | Task lifecycle, command dispatch, event sourcing |
 | `kxai-client` — DaemonClient, EventStream | ✅ done | transport, discovery, all RPC methods |
 | `kxai-agents` — WorkerAgent | ✅ done | Shared tool-loop based `WorkerAgent`; compatibility alias remains for `MockWorkerAgent` |
-| `kxai-semantic` — tree-sitter stubs | ⬜ stub | Parser structs defined, no real integration |
+| `crates/semantic` - tree-sitter stubs | parked | Stub source kept for future semantic work; not a workspace member |
 | `kxai-infrastructure` — LLM adapters, repo | ✅ done | OpenAI-compatible, Anthropic, Gemini, Mock. 23 tests |
 
 ### Daemon — kxaid (60%)
@@ -34,14 +34,14 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | TCP listener + connection handler | ✅ done | Split-stream, dispatch by method name |
 | Task submission via RPC | ✅ done | Creates Task, sends SubmitTask command |
 | Task list / status / agent list RPCs | ✅ done | Reads from scheduler + tasks map |
-| SubscriberRegistry | ⬜ stub | Registered but not wired to EventBus |
-| Event filtering | ⬜ stub | Filter parsed but ignored |
+| SubscriberRegistry | ✅ done | Wired to EventBus and fans records out to TCP subscribers |
+| Event filtering | ✅ done | Applies task/agent filters before forwarding events |
 | Cancel/retry via TCP | ✅ done | Sends real CancelTask / re-submit |
 | Cancel/retry via HTTP | ✅ done | Sends real CancelTask / re-submit |
 | SSE event stream | ✅ done | Bridges EventBus broadcast channel |
 | SPA dashboard | ✅ done | Dark theme, task list + detail + submit |
 | Real LLM agent execution | ✅ done | WorkerAgent uses configured `SamplingBackend`; `MockBackend` remains the default offline provider |
-| Config loading | ✅ done | `.kxai/config.toml` + CLI overrides |
+| Config loading | ✅ done | `.kxai/kxai.toml` + CLI overrides |
 | Port file discovery | ✅ done | `.kxai/daemon.json` write/read/remove |
 
 ### CLI — kxai (55%)
@@ -64,7 +64,7 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | Task list view | ✅ done | Table with ID/desc/kind/state/created |
 | Task detail view | ✅ done | Info pane + 100-event log |
 | Chat mode | ✅ done | Conversation pane + collapsible tool log |
-| Node graph view | ❌ planned | Phase 2 — TUI graph of agent orchestration |
+| Node graph view | 🟡 partial | Renders live agent nodes with task-scoped navigation |
 | Keyboard navigation | ✅ done | j/k, Enter, Esc, r, c, t, q |
 | Submit form | ⬜ stub | Not implemented |
 | Auto-refresh | ✅ done | 5-second timer |

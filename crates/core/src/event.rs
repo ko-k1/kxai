@@ -6,8 +6,6 @@ use kxai_shared::error::SystemError;
 use kxai_shared::event::{Event, EventRecord};
 use kxai_shared::id::{AgentId, EventId};
 use tokio::sync::broadcast;
-use tracing::warn;
-
 const CHANNEL_CAPACITY: usize = 256;
 
 #[derive(Clone)]
@@ -81,11 +79,7 @@ impl EventBus {
             log.push(record);
         }
 
-        if let Err(e) = self.tx.send(event) {
-            warn!("event bus send failed (no active receivers): {e}");
-            return Err(SystemError::Internal("event bus send failed".into()));
-        }
-
+        let _ = self.tx.send(event);
         let _ = self.record_tx.send(record_for_broadcast);
 
         Ok(())
@@ -107,21 +101,7 @@ impl EventBus {
     pub async fn events_for_task(&self, task_id: kxai_shared::id::TaskId) -> Vec<EventRecord> {
         let log = self.log.lock().await;
         log.iter()
-            .filter(|r| {
-                let event_task = match &r.event {
-                    Event::TaskCreated(id)
-                    | Event::TaskStarted(id)
-                    | Event::TaskCompleted(id, _)
-                    | Event::TaskFailed(id, _)
-                    | Event::TaskBlocked(id, _) => *id,
-                    Event::AIThinkStarted { task_id, .. }
-                    | Event::AIThinkCompleted { task_id, .. }
-                    | Event::AIThinkToken { task_id, .. }
-                    | Event::AgentNodeSpawned { task_id, .. } => *task_id,
-                    _ => return false,
-                };
-                event_task == task_id
-            })
+            .filter(|r| r.event.task_id() == Some(task_id))
             .cloned()
             .collect()
     }
@@ -133,18 +113,7 @@ impl EventBus {
                 if r.agent_id == Some(agent_id) {
                     return true;
                 }
-                matches!(
-                    &r.event,
-                    Event::AgentSpawned(id)
-                        | Event::AgentReady(id)
-                        | Event::AgentCompleted(id)
-                        | Event::AgentFailed(id, _)
-                        | Event::AgentNodeSpawned { id, .. }
-                        | Event::AgentNodeThinking { id, .. }
-                        | Event::AgentNodeToolCall { id, .. }
-                        | Event::AgentNodeOutput { id, .. }
-                    if *id == agent_id
-                )
+                r.event.agent_id() == Some(agent_id)
             })
             .cloned()
             .collect()
@@ -159,26 +128,8 @@ impl EventBus {
         patterns.iter().any(|p| match p {
             EventPattern::All => true,
             EventPattern::Exact(e) => std::mem::discriminant(e) == std::mem::discriminant(event),
-            EventPattern::TaskRelated(expected_id) => match event {
-                Event::TaskCreated(id) => id == expected_id,
-                Event::TaskStarted(id) => id == expected_id,
-                Event::TaskCompleted(id, _) => id == expected_id,
-                Event::TaskFailed(id, _) => id == expected_id,
-                Event::TaskBlocked(id, _) => id == expected_id,
-                Event::AIThinkToken { task_id, .. } => task_id == expected_id,
-                _ => false,
-            },
-            EventPattern::AgentRelated(id) => match event {
-                Event::AgentSpawned(a)
-                | Event::AgentReady(a)
-                | Event::AgentCompleted(a)
-                | Event::AgentNodeSpawned { id: a, .. }
-                | Event::AgentNodeThinking { id: a, .. }
-                | Event::AgentNodeToolCall { id: a, .. }
-                | Event::AgentNodeOutput { id: a, .. } => *a == *id,
-                Event::AgentFailed(a, _) => *a == *id,
-                _ => false,
-            },
+            EventPattern::TaskRelated(expected_id) => event.task_id() == Some(*expected_id),
+            EventPattern::AgentRelated(id) => event.agent_id() == Some(*id),
             EventPattern::FailureEvents => {
                 matches!(
                     event,
@@ -189,5 +140,26 @@ impl EventBus {
                 )
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kxai_shared::id::TaskId;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn publish_without_event_subscribers_still_sends_records() {
+        let bus = EventBus::new();
+        let mut records = bus.subscribe_records();
+        let task_id = TaskId::new();
+
+        bus.publish(Event::TaskCreated(task_id), None, None, None)
+            .await
+            .unwrap();
+
+        let record = records.recv().await.unwrap();
+        assert_eq!(record.event.task_id(), Some(task_id));
     }
 }

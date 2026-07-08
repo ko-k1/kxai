@@ -9,6 +9,7 @@ use ratatui::{
 };
 
 use crate::app::App;
+use crate::model::Mode;
 use crate::model::graph::{GraphNode, GraphNodeState};
 use crate::view::theme::*;
 
@@ -84,8 +85,13 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
         .split(area);
 
     let graph = &app.tasks.graph;
+    let task_filter = match &app.mode {
+        Mode::Graph(Some(task_id)) => Some(task_id.to_string()),
+        _ => None,
+    };
+    let task_filter = task_filter.as_deref();
 
-    if graph.is_empty() {
+    if !graph.has_nodes(task_filter) {
         let block = Block::default()
             .borders(Borders::ALL)
             .border_style(Style::default().fg(BORDER))
@@ -93,7 +99,11 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
             .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(
-                "No agent nodes yet. Submit a task to see the graph.",
+                if task_filter.is_some() {
+                    "No agent nodes yet for this task."
+                } else {
+                    "No agent nodes yet. Submit a task to see the graph."
+                },
                 Style::default().fg(MUTED),
             )))
             .block(block),
@@ -109,13 +119,26 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
         return;
     }
 
+    let visible_node_ids: Vec<&str> = graph
+        .nodes
+        .iter()
+        .filter(|node| task_filter.is_none_or(|task_id| node.task_id == task_id))
+        .map(|node| node.id.as_str())
+        .collect();
+
     // Build children map
     let mut children: HashMap<Option<String>, Vec<&GraphNode>> = HashMap::new();
-    for node in &graph.nodes {
-        children
-            .entry(node.parent_id.clone())
-            .or_default()
-            .push(node);
+    for node in graph
+        .nodes
+        .iter()
+        .filter(|node| task_filter.is_none_or(|task_id| node.task_id == task_id))
+    {
+        let parent_id = node.parent_id.as_ref().and_then(|parent_id| {
+            visible_node_ids
+                .contains(&parent_id.as_str())
+                .then(|| parent_id.clone())
+        });
+        children.entry(parent_id).or_default().push(node);
     }
 
     // Collect visible nodes in DFS order (only recursing into expanded parents)
@@ -168,7 +191,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
         let depth = depths.get(node.id.as_str()).copied().unwrap_or(0);
         let indent = (depth * 2) as u16;
         let sel = graph
-            .selected_node()
+            .selected_node(task_filter)
             .map(|n| n.id == node.id)
             .unwrap_or(false);
 
@@ -275,13 +298,23 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
                     Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
                 )));
                 for tc in &node.tool_calls {
-                    let r = if tc.result.len() > 60 {
-                        format!("{}...", &tc.result[..60])
+                    let label = if tc.args.trim().is_empty() || tc.args == "{}" {
+                        tc.tool.clone()
+                    } else {
+                        format!("{} {}", tc.tool, tc.args)
+                    };
+                    let label = if label.len() > 52 {
+                        format!("{}...", &label[..52])
+                    } else {
+                        label
+                    };
+                    let r = if tc.result.len() > 48 {
+                        format!("{}...", &tc.result[..48])
                     } else {
                         tc.result.clone()
                     };
                     content.push(Line::from(Span::styled(
-                        format!("    {} → {}", tc.tool, r),
+                        format!("    {} → {}", label, r),
                         Style::default().fg(TEXT),
                     )));
                 }
@@ -308,12 +341,15 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
 
     // Help bar
     let mut help = String::from("↑↓/j/k select  ⏎ expand/collapse  Esc back");
-    if let Some(selected) = graph.selected_node()
+    if let Some(selected) = graph.selected_node(task_filter)
         && graph.is_expanded(&selected.id)
     {
         let tc_count = selected.tool_calls.len();
         let ts_count = selected.thinking_steps.len();
-        let mut detail = format!("Selected: {} ({}", selected.label, selected.id);
+        let mut detail = format!(
+            "Selected: {} ({}, task {}",
+            selected.label, selected.id, selected.task_id
+        );
         if ts_count > 0 {
             detail.push_str(&format!(", {} thinking steps", ts_count));
         }

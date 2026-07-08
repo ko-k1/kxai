@@ -3000,13 +3000,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "kxai-semantic"
-version = "0.0.10"
-dependencies = [
- "kxai-shared",
-]
-
-[[package]]
 name = "kxai-shared"
 version = "0.0.10"
 dependencies = [

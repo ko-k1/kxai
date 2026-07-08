@@ -25,16 +25,19 @@ pub enum Event {
     },
     AgentNodeThinking {
         id: AgentId,
+        task_id: TaskId,
         step: String,
     },
     AgentNodeToolCall {
         id: AgentId,
+        task_id: TaskId,
         tool: String,
         args: String,
         result: String,
     },
     AgentNodeOutput {
         id: AgentId,
+        task_id: TaskId,
         summary: String,
     },
 
@@ -86,6 +89,41 @@ pub enum Event {
 }
 
 impl Event {
+    pub fn task_id(&self) -> Option<TaskId> {
+        match self {
+            Event::TaskCreated(id)
+            | Event::TaskStarted(id)
+            | Event::TaskCompleted(id, _)
+            | Event::TaskFailed(id, _)
+            | Event::TaskBlocked(id, _) => Some(*id),
+            Event::AgentNodeSpawned { task_id, .. }
+            | Event::AgentNodeThinking { task_id, .. }
+            | Event::AgentNodeToolCall { task_id, .. }
+            | Event::AgentNodeOutput { task_id, .. }
+            | Event::AIThinkStarted { task_id, .. }
+            | Event::AIThinkCompleted { task_id, .. }
+            | Event::AIThinkToken { task_id, .. } => Some(*task_id),
+            _ => None,
+        }
+    }
+
+    pub fn agent_id(&self) -> Option<AgentId> {
+        match self {
+            Event::AgentSpawned(id)
+            | Event::AgentReady(id)
+            | Event::AgentCompleted(id)
+            | Event::AgentFailed(id, _)
+            | Event::AgentNodeSpawned { id, .. }
+            | Event::AgentNodeThinking { id, .. }
+            | Event::AgentNodeToolCall { id, .. }
+            | Event::AgentNodeOutput { id, .. } => Some(*id),
+            Event::AIThinkStarted { agent_id, .. }
+            | Event::AIThinkCompleted { agent_id, .. }
+            | Event::AIThinkToken { agent_id, .. } => Some(*agent_id),
+            _ => None,
+        }
+    }
+
     pub fn format_readable(&self) -> String {
         match self {
             Event::TaskCreated(id) => format!("📋 Task created: {id}"),
@@ -108,7 +146,7 @@ impl Event {
                 let parent = parent_id.map_or("root".to_string(), |p| p.to_string());
                 format!("🔷 Graph node spawned: {id} (\"{label}\") parent={parent} task={task_id}")
             }
-            Event::AgentNodeThinking { id, step } => {
+            Event::AgentNodeThinking { id, step, .. } => {
                 format!("💭 Agent {id} thinking: {step}")
             }
             Event::AgentNodeToolCall {
@@ -116,10 +154,11 @@ impl Event {
                 tool,
                 args: _,
                 result: _,
+                ..
             } => {
                 format!("🔧 Agent {id} tool: {tool}")
             }
-            Event::AgentNodeOutput { id, summary } => {
+            Event::AgentNodeOutput { id, summary, .. } => {
                 format!("📄 Agent {id} output: {summary}")
             }
             Event::AIThinkStarted {

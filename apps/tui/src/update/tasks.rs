@@ -1,6 +1,13 @@
 use crate::app::App;
 use crate::model::Mode;
 
+fn graph_task_id(app: &App) -> Option<String> {
+    match &app.mode {
+        Mode::Graph(Some(task_id)) => Some(task_id.to_string()),
+        _ => None,
+    }
+}
+
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use Mode::*;
     use crossterm::event::{KeyCode, KeyModifiers};
@@ -28,7 +35,8 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
 
         KeyCode::Char('j') | KeyCode::Down => {
             if matches!(app.mode, Graph(_)) {
-                app.tasks.graph.select_next();
+                let task_id = graph_task_id(app);
+                app.tasks.graph.select_next(task_id.as_deref());
             } else {
                 app.tasks.select_next();
             }
@@ -36,7 +44,8 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
         KeyCode::Char('k') | KeyCode::Up => {
             if matches!(app.mode, Graph(_)) {
-                app.tasks.graph.select_prev();
+                let task_id = graph_task_id(app);
+                app.tasks.graph.select_prev(task_id.as_deref());
             } else {
                 app.tasks.select_prev();
             }
@@ -45,7 +54,8 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         KeyCode::Enter => {
             match app.mode {
                 Graph(_) => {
-                    app.tasks.graph.toggle_expand();
+                    let task_id = graph_task_id(app);
+                    app.tasks.graph.toggle_expand(task_id.as_deref());
                 }
                 TaskList => {
                     if let Some(task) = app.tasks.selected_task()
@@ -101,6 +111,14 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
 pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
     use crossterm::event::MouseEventKind;
     match ev.kind {
+        MouseEventKind::ScrollUp if matches!(app.mode, Mode::Graph(_)) => {
+            let task_id = graph_task_id(app);
+            app.tasks.graph.select_prev(task_id.as_deref());
+        }
+        MouseEventKind::ScrollDown if matches!(app.mode, Mode::Graph(_)) => {
+            let task_id = graph_task_id(app);
+            app.tasks.graph.select_next(task_id.as_deref());
+        }
         MouseEventKind::ScrollUp => app.tasks.select_prev(),
         MouseEventKind::ScrollDown => app.tasks.select_next(),
         _ => {}

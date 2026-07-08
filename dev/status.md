@@ -18,7 +18,6 @@ test_command: cargo test --workspace --exclude kxai-gui
 | `kxai-core` | lib | ✅ | ✅ pass |
 | `kxai-client` | lib | ✅ | ✅ pass |
 | `kxai-agents` | lib | ✅ | ✅ 5 pass |
-| `kxai-semantic` | lib | ✅ | — |
 | `kxai-infrastructure` | lib | ✅ | ✅ 23 pass |
 | `kxai-cli` | bin | ✅ | ✅ pass |
 | `kxai-tui` | bin | ✅ | ✅ pass |

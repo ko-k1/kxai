@@ -73,6 +73,7 @@ impl ToolLoopObserver for WorkerLoopObserver {
             .publish(
                 Event::AgentNodeThinking {
                     id: self.agent_id,
+                    task_id: self.task_id,
                     step: response.content.clone(),
                 },
                 Some(self.agent_id),
@@ -89,6 +90,7 @@ impl ToolLoopObserver for WorkerLoopObserver {
             .publish(
                 Event::AgentNodeToolCall {
                     id: self.agent_id,
+                    task_id: self.task_id,
                     tool: call.name.clone(),
                     args: serde_json::to_string(&call.args).unwrap_or_default(),
                     result: result_text,

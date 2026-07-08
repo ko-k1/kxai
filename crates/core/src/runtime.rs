@@ -477,6 +477,7 @@ impl Runtime {
                         .publish(
                             Event::AgentNodeOutput {
                                 id: output.agent_id,
+                                task_id: output.task_id,
                                 summary,
                             },
                             Some(output.agent_id),
