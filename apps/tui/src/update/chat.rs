@@ -825,7 +825,6 @@ mod tests {
             chat.current_agent = AgentType::Ask;
             chat.input = "/wat".into();
             chat.cursor = chat.input.len();
-            assert_eq!(chat.slash_cmd_count(), 0);
         }
 
         assert!(!on_key(

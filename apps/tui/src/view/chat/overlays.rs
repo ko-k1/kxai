@@ -7,7 +7,7 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
 };
 
-use crate::model::chat::{ChatModel, SLASH_COMMANDS, matching_slash_commands};
+use crate::model::chat::{ChatModel, SLASH_COMMANDS, displayed_slash_commands};
 use crate::session::{SessionInfo, SessionStore};
 use crate::view::theme::*;
 
@@ -448,8 +448,7 @@ pub(super) fn render_slash_pane(
     thinking_wave_phase: f64,
     input_area: Rect,
 ) {
-    let display: Vec<_> = matching_slash_commands(&chat.input).collect();
-    let no_match = chat.input.len() > 1 && display.is_empty();
+    let (display, no_match) = displayed_slash_commands(&chat.input);
     let sel = chat.slash_selection.min(display.len().saturating_sub(1));
     let cmd_lines: Vec<Line> = display
         .iter()
