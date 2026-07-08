@@ -1,3 +1,11 @@
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+static TERMINAL_ESCAPE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\x1B(?:\][^\x07\x1B]*(?:\x07|\x1B\\)?|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])").unwrap()
+});
+
 pub(super) fn strip_html_tags(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut in_tag = false;
@@ -23,6 +31,20 @@ pub(super) fn strip_html_tags(s: &str) -> String {
     }
 
     collapse_ws(&out)
+}
+
+pub(super) fn strip_terminal_controls(s: &str) -> String {
+    let cleaned = TERMINAL_ESCAPE_RE.replace_all(s, "");
+    let mut out = String::with_capacity(cleaned.len());
+    for ch in cleaned.chars() {
+        match ch {
+            '\t' => out.push_str("    "),
+            '\n' => out.push(ch),
+            ch if ch.is_control() => {}
+            ch => out.push(ch),
+        }
+    }
+    out
 }
 
 fn collapse_ws(s: &str) -> String {

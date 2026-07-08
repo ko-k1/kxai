@@ -6,12 +6,21 @@ use kxai_shared::protocol::{EventFrame, RequestEnvelope, ResponseEnvelope};
 
 use crate::error::ClientError;
 
+// ponytail: one shared cap; make it configurable only if real payloads hit it.
+pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+
 /// Send a length-prefixed JSON frame to any async writer.
 pub async fn send_frame<W: AsyncWrite + Unpin>(
     writer: &mut W,
     value: &impl Serialize,
 ) -> Result<(), ClientError> {
     let json = serde_json::to_vec(value)?;
+    if json.len() > MAX_FRAME_BYTES {
+        return Err(ClientError::FrameTooLarge {
+            len: json.len(),
+            max: MAX_FRAME_BYTES,
+        });
+    }
     let len = json.len() as u32;
     writer.write_all(&len.to_le_bytes()).await?;
     writer.write_all(&json).await?;
@@ -47,6 +56,12 @@ pub async fn recv_frame<R: AsyncRead + Unpin>(
         Err(e) => return Err(e.into()),
     }
     let len = u32::from_le_bytes(len_buf) as usize;
+    if len > MAX_FRAME_BYTES {
+        return Err(ClientError::FrameTooLarge {
+            len,
+            max: MAX_FRAME_BYTES,
+        });
+    }
     let mut buf = vec![0u8; len];
     reader.read_exact(&mut buf).await?;
     let value: Value = serde_json::from_slice(&buf)?;
@@ -92,5 +107,40 @@ pub async fn recv_event(
             Err(_) => Err(ClientError::UnexpectedResponse),
         },
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncWriteExt, duplex};
+
+    #[tokio::test]
+    async fn recv_frame_rejects_oversized_length_before_body() {
+        let (mut tx, mut rx) = duplex(8);
+        tx.write_all(&((MAX_FRAME_BYTES as u32 + 1).to_le_bytes()))
+            .await
+            .unwrap();
+        drop(tx);
+
+        let err = recv_frame(&mut rx).await.unwrap_err();
+        assert!(matches!(
+            err,
+            ClientError::FrameTooLarge {
+                len,
+                max: MAX_FRAME_BYTES
+            } if len == MAX_FRAME_BYTES + 1
+        ));
+    }
+
+    #[tokio::test]
+    async fn recv_frame_accepts_valid_json() {
+        let (mut tx, mut rx) = duplex(1024);
+        send_frame(&mut tx, &serde_json::json!({ "ok": true }))
+            .await
+            .unwrap();
+
+        let value = recv_frame(&mut rx).await.unwrap().unwrap();
+        assert_eq!(value["ok"], true);
     }
 }

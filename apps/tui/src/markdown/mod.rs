@@ -10,7 +10,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use self::code::{code_block_label, code_block_width, code_pane_line, highlight_code_lines};
-use self::sanitize::{strip_emojis, strip_html_tags};
+use self::sanitize::{strip_emojis, strip_html_tags, strip_terminal_controls};
 use self::table::{fit_table_width, table_border};
 use self::wrap::{
     prefix_width, quote_prefix, spans_text_width, trim_blank_edges, wrap_code_line, wrap_spans,
@@ -193,8 +193,10 @@ impl Renderer {
                 self.code_buf.clear();
                 self.code_lang = match kind {
                     CodeBlockKind::Fenced(info) => {
-                        let lang = info.split_whitespace().next().unwrap_or("").trim();
-                        (!lang.is_empty()).then(|| lang.to_string())
+                        let lang = strip_terminal_controls(
+                            info.split_whitespace().next().unwrap_or("").trim(),
+                        );
+                        (!lang.is_empty()).then_some(lang)
                     }
                     CodeBlockKind::Indented => None,
                 };
@@ -298,11 +300,14 @@ impl Renderer {
 
     fn push_text(&mut self, text: &str) {
         if self.in_code {
-            self.code_buf.push_str(text);
+            self.code_buf.push_str(&strip_terminal_controls(text));
             return;
         }
 
-        let span = Span::styled(strip_emojis(text), self.state.style());
+        let span = Span::styled(
+            strip_emojis(&strip_terminal_controls(text)),
+            self.state.style(),
+        );
         if self.in_table_cell {
             self.table_cell.push(span);
         } else {
@@ -312,7 +317,7 @@ impl Renderer {
 
     fn push_inline_code(&mut self, text: &str) {
         let span = Span::styled(
-            text.to_string(),
+            strip_terminal_controls(text),
             Style::default().fg(INLINE_CODE_FG).bg(INLINE_CODE_BG),
         );
         if self.in_table_cell {
@@ -700,5 +705,42 @@ mod tests {
         let text = plain(&lines).join(" ");
         assert!(!text.contains("<span>"));
         assert!(text.contains("a hidden b"));
+    }
+
+    #[test]
+    fn strips_terminal_controls_from_markdown_output() {
+        let lines = render(
+            "\x1b]52;c;secret\x07plain `co\x1b[31mde`\n\n```ru\x1b[31mst\nfn\x1b[2J main() {}\n```\n<span>x\x1b[2Jy</span>",
+            80,
+        );
+
+        assert_no_terminal_controls(&lines);
+        let text = plain(&lines).join("\n");
+        assert!(text.contains("plain"));
+        assert!(text.contains("code"));
+        assert!(text.contains("fn main"));
+    }
+
+    #[test]
+    fn markdown_fuzz_cases_do_not_emit_terminal_controls() {
+        for case in [
+            "\0\x1b[31mred",
+            "<a\x1b[1m>text</a>",
+            "```text\n\x1b]0;title\x07body\n```",
+            "| a |\n| - |\n| \x1b[2J |",
+            "> quote\x08\n- item\x1f",
+        ] {
+            assert_no_terminal_controls(&render(case, 24));
+        }
+    }
+
+    fn assert_no_terminal_controls(lines: &[Line<'static>]) {
+        assert!(
+            !lines
+                .iter()
+                .flat_map(|line| line.spans.iter())
+                .flat_map(|span| span.content.chars())
+                .any(char::is_control)
+        );
     }
 }

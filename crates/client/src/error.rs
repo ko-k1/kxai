@@ -17,6 +17,9 @@ pub enum ClientError {
     #[error("daemon error: {0}")]
     Daemon(String),
 
+    #[error("frame too large: {len} bytes exceeds {max}")]
+    FrameTooLarge { len: usize, max: usize },
+
     #[error("unexpected response type")]
     UnexpectedResponse,
 
