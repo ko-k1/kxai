@@ -259,38 +259,26 @@ fn render_tab_bar(f: &mut Frame, area: Rect, workspace: &mut ChatWorkspace, stor
     let mut spans = Vec::new();
     let mut hit_areas = Vec::new();
     let mut x = area.x;
-    let (split_tabs, hidden_tabs) = tab_bar_tab_groups(workspace);
+    let tab_groups = tab_bar_tab_groups(workspace);
     let mut idx = 0;
 
-    for tab_id in split_tabs {
-        push_tab_bar_tab(
-            &mut spans,
-            &mut hit_areas,
-            &mut x,
-            area,
-            workspace,
-            store,
-            idx,
-            tab_id,
-        );
-        idx += 1;
-    }
-
-    for tab_id in hidden_tabs {
+    for group in tab_groups {
         if idx > 0 {
             push_tab_bar_gap(&mut spans, &mut x);
         }
-        push_tab_bar_tab(
-            &mut spans,
-            &mut hit_areas,
-            &mut x,
-            area,
-            workspace,
-            store,
-            idx,
-            tab_id,
-        );
-        idx += 1;
+        for tab_id in group {
+            push_tab_bar_tab(
+                &mut spans,
+                &mut hit_areas,
+                &mut x,
+                area,
+                workspace,
+                store,
+                idx,
+                tab_id,
+            );
+            idx += 1;
+        }
     }
 
     workspace.tab_hit_areas = hit_areas;
@@ -372,31 +360,39 @@ fn push_tab_bar_tab(
 }
 
 fn tab_bar_tab_ids(workspace: &ChatWorkspace) -> Vec<ChatTabId> {
-    let (visible, hidden) = tab_bar_tab_groups(workspace);
-    visible.into_iter().chain(hidden).collect()
+    tab_bar_tab_groups(workspace)
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
-fn tab_bar_tab_groups(workspace: &ChatWorkspace) -> (Vec<ChatTabId>, Vec<ChatTabId>) {
-    let mut split_tabs = Vec::new();
-    let mut hidden = Vec::new();
-    for tab_id in workspace.split_tab_ids() {
-        if workspace
-            .tab(tab_id)
-            .is_some_and(|tab| tab.session_id.is_some())
-        {
-            split_tabs.push(tab_id);
-        }
-    }
+fn tab_bar_tab_groups(workspace: &ChatWorkspace) -> Vec<Vec<ChatTabId>> {
+    let split_groups = workspace.split_tab_groups();
+    let grouped_tabs: Vec<_> = split_groups.iter().flatten().copied().collect();
+    let mut groups: Vec<Vec<_>> = split_groups
+        .into_iter()
+        .map(|group| {
+            group
+                .into_iter()
+                .filter(|tab_id| {
+                    workspace
+                        .tab(*tab_id)
+                        .is_some_and(|tab| tab.session_id.is_some())
+                })
+                .collect()
+        })
+        .filter(|group: &Vec<_>| !group.is_empty())
+        .collect();
     for tab in workspace
         .tabs()
         .iter()
         .filter(|tab| tab.session_id.is_some())
     {
-        if !split_tabs.contains(&tab.id) {
-            hidden.push(tab.id);
+        if !grouped_tabs.contains(&tab.id) {
+            groups.push(vec![tab.id]);
         }
     }
-    (split_tabs, hidden)
+    groups
 }
 
 fn render_collapsed_split_badge(f: &mut Frame, area: Rect) {
@@ -913,7 +909,10 @@ mod tests {
         assert!(workspace.split_focused_with_tab(third_tab, Rect::new(0, 0, 120, 30)));
         assert!(workspace.focus_tab(hidden_tab));
         assert_eq!(workspace.visible_pane_count(), 1);
-        assert_eq!(workspace.split_tab_ids(), vec![first_tab, third_tab]);
+        assert_eq!(
+            workspace.split_tab_groups(),
+            vec![vec![first_tab, third_tab]]
+        );
 
         assert_eq!(
             tab_bar_tab_ids(&workspace),
@@ -941,6 +940,102 @@ mod tests {
         assert_eq!(buffer[(16, 0)].bg, Color::Reset);
         assert_eq!(buffer[(6, 0)].bg, SURFACE);
         assert_eq!(buffer[(17, 0)].bg, SURFACE);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn tab_bar_keeps_group_order_and_gaps_only_between_clusters() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let root = std::env::temp_dir().join(format!("kxai-tab-groups-{}", Uuid::now_v7()));
+        let mut store = SessionStore::new(&root);
+        let sessions: Vec<_> = (0..5).map(|_| Uuid::now_v7()).collect();
+        store.sessions = ["One", "Two", "Three", "Four", "Five"]
+            .into_iter()
+            .zip(sessions.iter().copied())
+            .map(|(title, id)| session_info(id, title))
+            .collect();
+
+        let mut workspace = ChatWorkspace::new(chat());
+        let first = workspace.add_tab(Some(sessions[0]), chat());
+        let second = workspace.add_tab(Some(sessions[1]), chat());
+        let third = workspace.add_tab(Some(sessions[2]), chat());
+        let fourth = workspace.add_tab(Some(sessions[3]), chat());
+        let standalone = workspace.add_tab(Some(sessions[4]), chat());
+        assert!(workspace.focus_tab(first));
+        assert!(workspace.split_focused_with_tab(third, Rect::new(0, 0, 120, 30)));
+        assert!(workspace.focus_tab(second));
+        assert!(workspace.split_focused_with_tab(fourth, Rect::new(0, 0, 120, 30)));
+        assert!(workspace.focus_tab(first));
+        assert!(workspace.focus_tab(standalone));
+
+        assert_eq!(
+            workspace.split_tab_groups(),
+            vec![vec![first, third], vec![second, fourth]]
+        );
+        assert_eq!(
+            tab_bar_tab_ids(&workspace),
+            vec![first, third, second, fourth, standalone]
+        );
+
+        let backend = TestBackend::new(80, 1);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| {
+                render_tab_bar(frame, Rect::new(0, 0, 80, 1), &mut workspace, &store);
+            })
+            .unwrap();
+
+        assert_eq!(
+            workspace.tab_hit_areas,
+            vec![
+                HitArea {
+                    id: first,
+                    area: Rect::new(0, 0, 7, 1),
+                },
+                HitArea {
+                    id: third,
+                    area: Rect::new(7, 0, 9, 1),
+                },
+                HitArea {
+                    id: second,
+                    area: Rect::new(17, 0, 7, 1),
+                },
+                HitArea {
+                    id: fourth,
+                    area: Rect::new(24, 0, 8, 1),
+                },
+                HitArea {
+                    id: standalone,
+                    area: Rect::new(33, 0, 8, 1),
+                },
+            ]
+        );
+        assert_eq!(
+            workspace.tab_at(ratatui::layout::Position::new(7, 0)),
+            Some(third)
+        );
+        assert_eq!(
+            workspace.tab_at(ratatui::layout::Position::new(24, 0)),
+            Some(fourth)
+        );
+        assert_eq!(
+            workspace.tab_at(ratatui::layout::Position::new(16, 0)),
+            None
+        );
+        assert_eq!(
+            workspace.tab_at(ratatui::layout::Position::new(32, 0)),
+            None
+        );
+
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(7, 0)].bg, SURFACE);
+        assert_eq!(buffer[(16, 0)].bg, Color::Reset);
+        assert_eq!(buffer[(24, 0)].bg, SURFACE);
+        assert_eq!(buffer[(32, 0)].bg, Color::Reset);
+        assert_eq!(buffer[(33, 0)].bg, SURFACE);
 
         let _ = std::fs::remove_dir_all(root);
     }

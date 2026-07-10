@@ -324,7 +324,7 @@ mod tests {
         let workspace = app.chat_workspace().unwrap();
         assert_eq!(workspace.visible_pane_count(), 1);
         assert_eq!(workspace.focused_tab().unwrap().session_id, None);
-        assert_eq!(workspace.split_tab_ids().len(), 2);
+        assert_eq!(workspace.split_tab_groups()[0].len(), 2);
         assert!(
             workspace
                 .tabs()
@@ -387,6 +387,61 @@ mod tests {
         let chat = app.chat_model().unwrap();
         assert!(chat.show_session_picker);
         assert!(!chat.session_picker_split);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn slash_unsplit_dissolves_only_the_active_group() {
+        use ratatui::layout::Rect;
+
+        let root = test_root("unsplit-active-group");
+        let mut app = test_app(&root);
+        let first = app.chat_workspace().unwrap().focused_tab_id();
+        let second_chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("second tab");
+        let second = app.chat_workspace_mut().unwrap().add_tab(None, second_chat);
+        assert!(
+            app.chat_workspace_mut()
+                .unwrap()
+                .split_focused_with_tab(second, Rect::new(0, 0, 120, 30))
+        );
+
+        let third_chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("third tab");
+        let third = app
+            .chat_workspace_mut()
+            .unwrap()
+            .add_and_focus_tab(None, third_chat);
+        let fourth_chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("fourth tab");
+        let fourth = app.chat_workspace_mut().unwrap().add_tab(None, fourth_chat);
+        assert!(
+            app.chat_workspace_mut()
+                .unwrap()
+                .split_focused_with_tab(fourth, Rect::new(0, 0, 120, 30))
+        );
+
+        app.chat_model_mut().unwrap().input = "/unsplit".into();
+        assert!(!handle_slash_command(&mut app, "/unsplit"));
+        let workspace = app.chat_workspace().unwrap();
+        assert_eq!(workspace.split_tab_groups(), vec![vec![first, second]]);
+        assert_eq!(workspace.focused_tab_id(), fourth);
+        assert_eq!(workspace.visible_pane_count(), 1);
+
+        assert!(!handle_slash_command(&mut app, "/unsplit"));
+        assert_eq!(
+            app.chat_workspace().unwrap().split_tab_groups(),
+            vec![vec![first, second]]
+        );
+        assert!(app.chat_workspace_mut().unwrap().focus_tab(third));
+        assert_eq!(app.chat_workspace().unwrap().visible_pane_count(), 1);
 
         let _ = std::fs::remove_dir_all(root);
     }

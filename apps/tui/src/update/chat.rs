@@ -462,6 +462,39 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_w_closes_the_focused_group_tab_and_dissolves_a_pair() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::layout::Rect;
+
+        let root = test_root("ctrl-w-group-member");
+        let mut app = test_app(&root);
+        let first = app.chat_workspace().unwrap().focused_tab_id();
+        let second_chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("second tab");
+        let second = app.chat_workspace_mut().unwrap().add_tab(None, second_chat);
+        assert!(
+            app.chat_workspace_mut()
+                .unwrap()
+                .split_focused_with_tab(second, Rect::new(0, 0, 120, 30))
+        );
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('w'), KeyModifiers::CONTROL)
+        ));
+
+        let workspace = app.chat_workspace().unwrap();
+        assert_eq!(workspace.tab_count(), 1);
+        assert_eq!(workspace.focused_tab_id(), first);
+        assert_eq!(workspace.visible_pane_count(), 1);
+        assert!(workspace.split_tab_groups().is_empty());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn mouse_tab_click_focuses_and_ctrl_click_splits() {
         use crate::model::chat::HitArea;
         use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -560,8 +593,8 @@ mod tests {
         assert_eq!(app.chat_workspace().unwrap().focused_tab_id(), third_id);
         assert_eq!(app.chat_workspace().unwrap().visible_pane_count(), 1);
         assert_eq!(
-            app.chat_workspace().unwrap().split_tab_ids(),
-            vec![first_id, second_id]
+            app.chat_workspace().unwrap().split_tab_groups(),
+            vec![vec![first_id, second_id]]
         );
 
         app.chat_workspace_mut().unwrap().tab_hit_areas = vec![HitArea {
@@ -582,6 +615,26 @@ mod tests {
             first_id
         );
         assert_eq!(app.chat_workspace().unwrap().visible_pane_count(), 2);
+
+        app.chat_workspace_mut().unwrap().tab_hit_areas = vec![HitArea {
+            id: third_id,
+            area: Rect::new(16, 0, 8, 1),
+        }];
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 17,
+                row: 0,
+                modifiers: KeyModifiers::CONTROL,
+            },
+        );
+        assert_eq!(app.chat_workspace().unwrap().visible_pane_count(), 3);
+        assert_eq!(
+            app.chat_workspace().unwrap().split_tab_groups(),
+            vec![vec![first_id, second_id, third_id]]
+        );
+        assert_eq!(app.chat_workspace().unwrap().focused_tab_id(), third_id);
 
         let _ = std::fs::remove_dir_all(root);
     }
