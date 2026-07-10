@@ -226,6 +226,126 @@ mod tests {
     }
 
     #[test]
+    fn enter_from_split_opens_selected_session_full_view_and_preserves_split() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        use ratatui::layout::Rect;
+
+        let root = test_root("session-enter-from-split");
+        let mut app = test_app(&root);
+        let first_session = app.session_store.create_session("Ask", "first-model");
+        {
+            let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
+            tab.session_id = Some(first_session);
+            tab.shell_session_id = Some(first_session);
+            tab.chat.send("first pane".into());
+        }
+        let second_session = app.session_store.create_session("Ask", "second-model");
+        let mut second_chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("second tab");
+        second_chat.send("second pane".into());
+        let second_tab = app
+            .chat_workspace_mut()
+            .unwrap()
+            .add_tab(Some(second_session), second_chat);
+        assert!(
+            app.chat_workspace_mut()
+                .unwrap()
+                .split_focused_with_tab(second_tab, Rect::new(0, 0, 120, 30))
+        );
+        let third_session = app.session_store.create_session("Ask", "third-model");
+        let third_chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("third tab");
+        app.chat_workspace_mut()
+            .unwrap()
+            .add_tab(Some(third_session), third_chat);
+        let selection = app
+            .chat_model()
+            .unwrap()
+            .session_picker_ids(&app.session_store.sessions)
+            .iter()
+            .position(|id| *id == third_session)
+            .unwrap();
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.show_session_picker = true;
+            chat.session_picker_selection = selection;
+        }
+        let selected = selected_session_picker_id(&app).unwrap();
+
+        assert_eq!(
+            handle_session_picker_key(&mut app, &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),),
+            Some(false)
+        );
+
+        let workspace = app.chat_workspace().unwrap();
+        assert_eq!(workspace.visible_pane_count(), 1);
+        assert_eq!(workspace.focused_tab().unwrap().session_id, Some(selected));
+        assert_eq!(workspace.split_tab_ids().len(), 2);
+        assert_eq!(app.session_store.current_id, Some(selected));
+        assert!(!app.chat_model().unwrap().show_session_picker);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn ctrl_enter_from_saved_session_opens_selected_session_in_split() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("session-ctrl-enter-split");
+        let mut app = test_app(&root);
+        let first_session = app.session_store.create_session("Ask", "first-model");
+        {
+            let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
+            tab.session_id = Some(first_session);
+            tab.shell_session_id = Some(first_session);
+            tab.chat.send("first pane".into());
+        }
+        let second_session = app.session_store.create_session("Ask", "second-model");
+        let second_chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("second tab");
+        app.chat_workspace_mut()
+            .unwrap()
+            .add_tab(Some(second_session), second_chat);
+        let selection = app
+            .chat_model()
+            .unwrap()
+            .session_picker_ids(&app.session_store.sessions)
+            .iter()
+            .position(|id| *id == second_session)
+            .unwrap();
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.show_session_picker = true;
+            chat.session_picker_selection = selection;
+        }
+
+        assert_eq!(
+            handle_session_picker_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Enter, KeyModifiers::CONTROL),
+            ),
+            Some(false)
+        );
+
+        let workspace = app.chat_workspace().unwrap();
+        assert_eq!(workspace.visible_pane_count(), 2);
+        assert_eq!(
+            workspace.focused_tab().unwrap().session_id,
+            Some(second_session)
+        );
+        assert_eq!(workspace.focused_pane_tab_id(), workspace.focused_tab_id());
+        assert_eq!(app.session_store.current_id, Some(second_session));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn ctrl_enter_split_overflow_focuses_tab_without_adding_pane() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
         use ratatui::layout::Rect;
@@ -268,7 +388,8 @@ mod tests {
         );
 
         let workspace = app.chat_workspace().unwrap();
-        assert_eq!(workspace.visible_pane_count(), 4);
+        assert_eq!(workspace.visible_pane_count(), 1);
+        assert_eq!(workspace.split_tab_ids().len(), 4);
         assert_eq!(workspace.tab_count(), 5);
         assert_eq!(app.session_store.current_id, Some(session_id));
         assert!(

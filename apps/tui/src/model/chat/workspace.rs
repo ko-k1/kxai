@@ -59,6 +59,8 @@ pub struct ChatWorkspace {
     focused_pane: ChatTabId,
     next_tab_id: ChatTabId,
     pane_tree: PaneTree,
+    suspended_pane_tree: Option<PaneTree>,
+    suspended_focused_pane: Option<ChatTabId>,
     pub tab_hit_areas: Vec<HitArea>,
     pub pane_hit_areas: Vec<HitArea>,
 }
@@ -78,6 +80,8 @@ impl ChatWorkspace {
             focused_pane: tab_id,
             next_tab_id: tab_id + 1,
             pane_tree: PaneTree::Leaf(tab_id),
+            suspended_pane_tree: None,
+            suspended_focused_pane: None,
             tab_hit_areas: Vec::new(),
             pane_hit_areas: Vec::new(),
         }
@@ -156,32 +160,48 @@ impl ChatWorkspace {
     #[cfg(test)]
     pub fn add_and_focus_tab(&mut self, session_id: Option<Uuid>, chat: ChatModel) -> ChatTabId {
         let id = self.add_tab(session_id, chat);
-        self.focus_tab_in_focused_pane(id);
+        self.focus_tab(id);
         id
-    }
-
-    pub fn focus_tab_in_focused_pane(&mut self, tab_id: ChatTabId) -> bool {
-        if self.tab(tab_id).is_none() {
-            return false;
-        }
-        self.replace_focused_leaf(tab_id);
-        self.focused_tab = tab_id;
-        self.focused_pane = tab_id;
-        true
     }
 
     pub fn focus_tab(&mut self, tab_id: ChatTabId) -> bool {
         if self.tab(tab_id).is_none() {
             return false;
         }
+
+        if self
+            .suspended_pane_tree
+            .as_ref()
+            .is_some_and(|tree| tree.contains(tab_id))
+        {
+            self.restore_suspended_split();
+            self.focused_pane = tab_id;
+            self.focused_tab = tab_id;
+            return true;
+        }
+
         if self.pane_tree.contains(tab_id) {
             self.focused_pane = tab_id;
-        } else {
-            self.replace_focused_leaf(tab_id);
-            self.focused_pane = tab_id;
+            self.focused_tab = tab_id;
+            return true;
         }
+
+        self.suspend_current_split();
+        self.pane_tree = PaneTree::Leaf(tab_id);
+        self.focused_pane = tab_id;
         self.focused_tab = tab_id;
+        self.pane_hit_areas.clear();
         true
+    }
+
+    pub fn split_tab_ids(&self) -> Vec<ChatTabId> {
+        let mut ids = Vec::new();
+        if self.pane_tree.leaf_count() > 1 {
+            self.pane_tree.leaf_ids(&mut ids);
+        } else if let Some(tree) = &self.suspended_pane_tree {
+            tree.leaf_ids(&mut ids);
+        }
+        ids
     }
 
     pub fn focus_pane(&mut self, tab_id: ChatTabId) -> bool {
@@ -205,7 +225,7 @@ impl ChatWorkspace {
             .unwrap_or(0);
         let next = (current + 1) % self.tabs.len();
         let id = self.tabs[next].id;
-        self.focus_tab_in_focused_pane(id)
+        self.focus_tab(id)
     }
 
     pub fn focus_previous_tab(&mut self) -> bool {
@@ -223,7 +243,7 @@ impl ChatWorkspace {
             current - 1
         };
         let id = self.tabs[prev].id;
-        self.focus_tab_in_focused_pane(id)
+        self.focus_tab(id)
     }
 
     pub fn visible_pane_count(&self) -> usize {
@@ -241,6 +261,9 @@ impl ChatWorkspace {
     pub fn split_focused_with_tab(&mut self, tab_id: ChatTabId, focused_rect: Rect) -> bool {
         if self.tab(tab_id).is_none() {
             return false;
+        }
+        if self.pane_tree.leaf_count() == 1 && self.suspended_pane_tree.is_some() {
+            self.restore_suspended_split();
         }
         if self.pane_tree.contains(tab_id) {
             return self.focus_pane(tab_id);
@@ -277,18 +300,42 @@ impl ChatWorkspace {
             self.focused_tab = tab.id;
             self.focused_pane = tab.id;
             self.pane_tree = PaneTree::Leaf(tab.id);
+            self.suspended_pane_tree = None;
+            self.suspended_focused_pane = None;
             self.tab_hit_areas.clear();
             self.pane_hit_areas.clear();
             return None;
         }
 
+        let closing_full_overlay =
+            self.pane_tree.leaf_count() == 1 && self.suspended_pane_tree.is_some();
         let tab_index = self.tabs.iter().position(|tab| tab.id == closing_id)?;
         let closed = self.tabs.remove(tab_index);
         let fallback_index = tab_index.min(self.tabs.len().saturating_sub(1));
         let fallback_id = self.tabs[fallback_index].id;
 
+        let valid_ids = self.tab_ids();
         self.pane_tree.remove_leaf(closing_id, fallback_id);
-        self.pane_tree.prune_missing(&self.tab_ids(), fallback_id);
+        self.pane_tree.prune_missing(&valid_ids, fallback_id);
+        if let Some(tree) = self.suspended_pane_tree.as_mut() {
+            tree.remove_leaf(closing_id, fallback_id);
+            tree.prune_missing(&valid_ids, fallback_id);
+        }
+        if self.suspended_focused_pane == Some(closing_id) {
+            self.suspended_focused_pane = Some(fallback_id);
+        }
+        if self
+            .suspended_pane_tree
+            .as_ref()
+            .is_some_and(|tree| tree.leaf_count() <= 1)
+        {
+            self.suspended_pane_tree = None;
+            self.suspended_focused_pane = None;
+        }
+        if closing_full_overlay && self.suspended_pane_tree.is_some() {
+            self.restore_suspended_split();
+            return Some(closed);
+        }
         if !self.pane_tree.contains(self.focused_pane) {
             self.focused_pane = fallback_id;
         }
@@ -363,6 +410,8 @@ impl ChatWorkspace {
     pub fn collapse_to_focused_pane(&mut self) {
         self.pane_tree = PaneTree::Leaf(self.focused_pane);
         self.focused_tab = self.focused_pane;
+        self.suspended_pane_tree = None;
+        self.suspended_focused_pane = None;
         self.pane_hit_areas.clear();
     }
 
@@ -421,10 +470,29 @@ impl ChatWorkspace {
         self.focus_pane(tab_id)
     }
 
-    fn replace_focused_leaf(&mut self, tab_id: ChatTabId) {
-        if !self.pane_tree.replace_leaf(self.focused_pane, tab_id) {
-            self.pane_tree = PaneTree::Leaf(tab_id);
+    fn suspend_current_split(&mut self) {
+        if self.pane_tree.leaf_count() <= 1 {
+            return;
         }
+        self.suspended_focused_pane = Some(self.focused_pane);
+        self.suspended_pane_tree = Some(self.pane_tree.clone());
+    }
+
+    fn restore_suspended_split(&mut self) -> bool {
+        let Some(tree) = self.suspended_pane_tree.take() else {
+            return false;
+        };
+        let fallback = tree.first_leaf().unwrap_or(self.focused_tab);
+        let focus = self
+            .suspended_focused_pane
+            .take()
+            .filter(|tab_id| tree.contains(*tab_id))
+            .unwrap_or(fallback);
+        self.pane_tree = tree;
+        self.focused_pane = focus;
+        self.focused_tab = focus;
+        self.pane_hit_areas.clear();
+        true
     }
 
     fn tab_ids(&self) -> Vec<ChatTabId> {
@@ -449,6 +517,23 @@ impl PaneTree {
         }
     }
 
+    fn first_leaf(&self) -> Option<ChatTabId> {
+        match self {
+            PaneTree::Leaf(id) => Some(*id),
+            PaneTree::Split { first, .. } => first.first_leaf(),
+        }
+    }
+
+    fn leaf_ids(&self, out: &mut Vec<ChatTabId>) {
+        match self {
+            PaneTree::Leaf(id) => out.push(*id),
+            PaneTree::Split { first, second, .. } => {
+                first.leaf_ids(out);
+                second.leaf_ids(out);
+            }
+        }
+    }
+
     fn split_leaf(
         &mut self,
         target: ChatTabId,
@@ -468,19 +553,6 @@ impl PaneTree {
             PaneTree::Split { first, second, .. } => {
                 first.split_leaf(target, new_tab_id, direction)
                     || second.split_leaf(target, new_tab_id, direction)
-            }
-        }
-    }
-
-    fn replace_leaf(&mut self, target: ChatTabId, replacement: ChatTabId) -> bool {
-        match self {
-            PaneTree::Leaf(id) if *id == target => {
-                *id = replacement;
-                true
-            }
-            PaneTree::Leaf(_) => false,
-            PaneTree::Split { first, second, .. } => {
-                first.replace_leaf(target, replacement) || second.replace_leaf(target, replacement)
             }
         }
     }
@@ -649,6 +721,32 @@ mod tests {
         };
         assert_eq!(layout[0], (first, Rect::new(0, 0, 60, 30)));
         assert_eq!(layout[1], (second, Rect::new(60, 0, 60, 30)));
+    }
+
+    #[test]
+    fn full_focus_suspends_and_restores_split_without_replacing_panes() {
+        let mut ws = ChatWorkspace::new(chat());
+        let first = ws.focused_tab_id();
+        let second = ws.add_tab(None, chat());
+        let third = ws.add_tab(None, chat());
+        assert!(ws.split_focused_with_tab(second, Rect::new(0, 0, 120, 30)));
+
+        assert!(ws.focus_tab(third));
+        assert_eq!(ws.visible_pane_count(), 1);
+        assert_eq!(ws.pane_tree(), &PaneTree::Leaf(third));
+        assert_eq!(ws.split_tab_ids(), vec![first, second]);
+
+        assert!(ws.focus_tab(first));
+        assert_eq!(ws.visible_pane_count(), 2);
+        assert_eq!(
+            ws.pane_tree(),
+            &PaneTree::Split {
+                direction: SplitDirection::Horizontal,
+                first: Box::new(PaneTree::Leaf(first)),
+                second: Box::new(PaneTree::Leaf(second)),
+            }
+        );
+        assert_eq!(ws.focused_pane_tab_id(), first);
     }
 
     #[test]

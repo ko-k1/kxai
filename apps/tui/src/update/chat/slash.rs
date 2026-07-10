@@ -290,6 +290,59 @@ mod tests {
     }
 
     #[test]
+    fn slash_new_from_split_opens_blank_full_view_and_preserves_split() {
+        use ratatui::layout::Rect;
+
+        let root = test_root("new-from-split");
+        let mut app = test_app(&root);
+        let first_session = app.session_store.create_session("Ask", "first-model");
+        {
+            let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
+            tab.session_id = Some(first_session);
+            tab.shell_session_id = Some(first_session);
+            tab.chat.send("first pane".into());
+        }
+        let second_session = app.session_store.create_session("Ask", "second-model");
+        let mut second_chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("second tab");
+        second_chat.send("second pane".into());
+        let second_tab = app
+            .chat_workspace_mut()
+            .unwrap()
+            .add_tab(Some(second_session), second_chat);
+        assert!(
+            app.chat_workspace_mut()
+                .unwrap()
+                .split_focused_with_tab(second_tab, Rect::new(0, 0, 120, 30))
+        );
+        assert_eq!(app.chat_workspace().unwrap().visible_pane_count(), 2);
+
+        assert!(!handle_slash_command(&mut app, "/new"));
+
+        let workspace = app.chat_workspace().unwrap();
+        assert_eq!(workspace.visible_pane_count(), 1);
+        assert_eq!(workspace.focused_tab().unwrap().session_id, None);
+        assert_eq!(workspace.split_tab_ids().len(), 2);
+        assert!(
+            workspace
+                .tabs()
+                .iter()
+                .any(|tab| tab.session_id == Some(first_session))
+        );
+        assert!(
+            workspace
+                .tabs()
+                .iter()
+                .any(|tab| tab.session_id == Some(second_session))
+        );
+        assert_eq!(app.session_store.current_id, None);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn slash_new_refuses_while_agent_busy() {
         let root = test_root("busy");
         let mut app = test_app(&root);

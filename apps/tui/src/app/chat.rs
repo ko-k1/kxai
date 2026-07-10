@@ -116,9 +116,7 @@ impl App {
         {
             match target {
                 ChatOpenTarget::FocusedPane => {
-                    if let Some(workspace) = self.chat_workspace.as_mut() {
-                        workspace.focus_tab(tab_id);
-                    }
+                    self.focus_chat_tab_preserving_split(tab_id);
                 }
                 ChatOpenTarget::SplitPane => {
                     if !self.split_or_focus_tab(tab_id) {
@@ -149,9 +147,7 @@ impl App {
             };
             match target {
                 ChatOpenTarget::FocusedPane => {
-                    if let Some(workspace) = self.chat_workspace.as_mut() {
-                        workspace.focus_tab_in_focused_pane(tab_id);
-                    }
+                    self.focus_chat_tab_preserving_split(tab_id);
                 }
                 ChatOpenTarget::SplitPane => {
                     if !self.split_or_focus_tab(tab_id) {
@@ -388,7 +384,7 @@ impl App {
         if focused_has_saved_session {
             if let Some(workspace) = self.chat_workspace.as_mut() {
                 let tab_id = workspace.add_tab(None, new_chat);
-                workspace.focus_tab_in_focused_pane(tab_id);
+                workspace.focus_tab(tab_id);
             }
         } else {
             let old_shell_id = self
@@ -491,10 +487,9 @@ impl App {
     }
 
     pub fn focus_chat_tab(&mut self, tab_id: ChatTabId) {
-        if let Some(workspace) = self.chat_workspace.as_mut() {
-            workspace.focus_tab(tab_id);
+        if self.focus_chat_tab_preserving_split(tab_id) {
+            self.set_current_session_to_focused();
         }
-        self.set_current_session_to_focused();
     }
 
     pub fn split_chat_tab(&mut self, tab_id: ChatTabId) {
@@ -527,10 +522,7 @@ impl App {
 
     fn split_or_focus_tab(&mut self, tab_id: ChatTabId) -> bool {
         if self.focused_tab_shows_new_session_page() {
-            let Some(workspace) = self.chat_workspace.as_mut() else {
-                return false;
-            };
-            return workspace.focus_tab(tab_id);
+            return self.focus_chat_tab_preserving_split(tab_id);
         }
 
         let focused_rect = self
@@ -547,6 +539,13 @@ impl App {
             workspace.focus_tab(tab_id);
         }
         split_or_focused || could_split
+    }
+
+    fn focus_chat_tab_preserving_split(&mut self, tab_id: ChatTabId) -> bool {
+        let Some(workspace) = self.chat_workspace.as_mut() else {
+            return false;
+        };
+        workspace.focus_tab(tab_id)
     }
 
     pub fn show_chat_session_picker(&mut self, split: bool) {

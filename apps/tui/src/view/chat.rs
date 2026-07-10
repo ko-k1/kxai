@@ -18,7 +18,7 @@ use std::hash::{Hash, Hasher};
 
 use crate::app::App;
 use crate::markdown;
-use crate::model::chat::{ChatEntryKind, ChatModel, ChatTabId, ChatWorkspace, PaneLayout};
+use crate::model::chat::{ChatEntryKind, ChatModel, ChatTabId, ChatWorkspace, HitArea, PaneLayout};
 use crate::session::SessionStore;
 use crate::shell::ShellSession;
 use crate::view::theme::*;
@@ -199,7 +199,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         return;
     }
 
-    let show_tab_bar = tab_bar_tab_ids(workspace).next().is_some();
+    let show_tab_bar = !tab_bar_tab_ids(workspace).is_empty();
     let pane_area = if show_tab_bar {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
@@ -259,57 +259,38 @@ fn render_tab_bar(f: &mut Frame, area: Rect, workspace: &mut ChatWorkspace, stor
     let mut spans = Vec::new();
     let mut hit_areas = Vec::new();
     let mut x = area.x;
+    let (split_tabs, hidden_tabs) = tab_bar_tab_groups(workspace);
+    let mut idx = 0;
 
-    for (idx, tab_id) in tab_bar_tab_ids(workspace).enumerate() {
-        let Some(tab) = workspace.tab(tab_id) else {
-            continue;
-        };
-        let title = tab
-            .session_id
-            .and_then(|id| store.sessions.iter().find(|info| info.id == id))
-            .map(|info| {
-                let title = info.title.trim();
-                if title.is_empty() { "Untitled" } else { title }
-            })
-            .unwrap_or("Untitled");
-        let mut label = format!(" {} {}", idx + 1, truncate_tab_title(title, 18));
-        if tab.chat.agent_busy {
-            label.push_str(" B");
-        }
-        if tab.chat.pending_confirmation.is_some() {
-            label.push_str(" ?");
-        }
-        if !tab.chat.input.is_empty() {
-            label.push_str(" D");
-        }
-        label.push(' ');
+    for tab_id in split_tabs {
+        push_tab_bar_tab(
+            &mut spans,
+            &mut hit_areas,
+            &mut x,
+            area,
+            workspace,
+            store,
+            idx,
+            tab_id,
+        );
+        idx += 1;
+    }
 
-        let width = label.chars().count() as u16;
-        if x < area.x.saturating_add(area.width) {
-            let available = area.x.saturating_add(area.width).saturating_sub(x);
-            hit_areas.push(crate::model::chat::HitArea {
-                id: tab.id,
-                area: Rect {
-                    x,
-                    y: area.y,
-                    width: width.min(available),
-                    height: area.height,
-                },
-            });
+    for tab_id in hidden_tabs {
+        if idx > 0 {
+            push_tab_bar_gap(&mut spans, &mut x);
         }
-        x = x.saturating_add(width);
-
-        let style = if tab.id == workspace.focused_tab_id() {
-            Style::default()
-                .fg(ACCENT)
-                .bg(SURFACE)
-                .add_modifier(Modifier::BOLD)
-        } else if workspace.is_tab_visible(tab.id) {
-            Style::default().fg(TEXT).bg(SURFACE)
-        } else {
-            Style::default().fg(MUTED).bg(SURFACE)
-        };
-        spans.push(Span::styled(label, style));
+        push_tab_bar_tab(
+            &mut spans,
+            &mut hit_areas,
+            &mut x,
+            area,
+            workspace,
+            store,
+            idx,
+            tab_id,
+        );
+        idx += 1;
     }
 
     workspace.tab_hit_areas = hit_areas;
@@ -323,11 +304,99 @@ fn render_tab_bar(f: &mut Frame, area: Rect, workspace: &mut ChatWorkspace, stor
     f.render_widget(Paragraph::new(Text::from(vec![line])), area);
 }
 
-fn tab_bar_tab_ids(workspace: &ChatWorkspace) -> impl Iterator<Item = ChatTabId> + '_ {
-    workspace
+fn push_tab_bar_gap(spans: &mut Vec<Span<'static>>, x: &mut u16) {
+    spans.push(Span::styled(" ", Style::default().bg(Color::Reset)));
+    *x = (*x).saturating_add(1);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_tab_bar_tab(
+    spans: &mut Vec<Span<'static>>,
+    hit_areas: &mut Vec<HitArea>,
+    x: &mut u16,
+    area: Rect,
+    workspace: &ChatWorkspace,
+    store: &SessionStore,
+    idx: usize,
+    tab_id: ChatTabId,
+) {
+    let Some(tab) = workspace.tab(tab_id) else {
+        return;
+    };
+    let title = tab
+        .session_id
+        .and_then(|id| store.sessions.iter().find(|info| info.id == id))
+        .map(|info| {
+            let title = info.title.trim();
+            if title.is_empty() { "Untitled" } else { title }
+        })
+        .unwrap_or("Untitled");
+    let mut label = format!(" {} {}", idx + 1, truncate_tab_title(title, 18));
+    if tab.chat.agent_busy {
+        label.push_str(" B");
+    }
+    if tab.chat.pending_confirmation.is_some() {
+        label.push_str(" ?");
+    }
+    if !tab.chat.input.is_empty() {
+        label.push_str(" D");
+    }
+    label.push(' ');
+
+    let width = label.chars().count() as u16;
+    if *x < area.x.saturating_add(area.width) {
+        let available = area.x.saturating_add(area.width).saturating_sub(*x);
+        hit_areas.push(HitArea {
+            id: tab.id,
+            area: Rect {
+                x: *x,
+                y: area.y,
+                width: width.min(available),
+                height: area.height,
+            },
+        });
+    }
+    *x = (*x).saturating_add(width);
+
+    let style = if tab.id == workspace.focused_tab_id() {
+        Style::default()
+            .fg(ACCENT)
+            .bg(SURFACE)
+            .add_modifier(Modifier::BOLD)
+    } else if workspace.is_tab_visible(tab.id) {
+        Style::default().fg(TEXT).bg(SURFACE)
+    } else {
+        Style::default().fg(MUTED).bg(SURFACE)
+    };
+    spans.push(Span::styled(label, style));
+}
+
+fn tab_bar_tab_ids(workspace: &ChatWorkspace) -> Vec<ChatTabId> {
+    let (visible, hidden) = tab_bar_tab_groups(workspace);
+    visible.into_iter().chain(hidden).collect()
+}
+
+fn tab_bar_tab_groups(workspace: &ChatWorkspace) -> (Vec<ChatTabId>, Vec<ChatTabId>) {
+    let mut split_tabs = Vec::new();
+    let mut hidden = Vec::new();
+    for tab_id in workspace.split_tab_ids() {
+        if workspace
+            .tab(tab_id)
+            .is_some_and(|tab| tab.session_id.is_some())
+        {
+            split_tabs.push(tab_id);
+        }
+    }
+    for tab in workspace
         .tabs()
         .iter()
-        .filter_map(|tab| tab.session_id.map(|_| tab.id))
+        .filter(|tab| tab.session_id.is_some())
+    {
+        if !split_tabs.contains(&tab.id) {
+            hidden.push(tab.id);
+        }
+    }
+    (split_tabs, hidden)
 }
 
 fn render_collapsed_split_badge(f: &mut Frame, area: Rect) {
@@ -750,6 +819,21 @@ mod tests {
         ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default())
     }
 
+    fn session_info(id: Uuid, title: &str) -> crate::session::SessionInfo {
+        let now = chrono::Utc::now();
+        crate::session::SessionInfo {
+            id,
+            title: title.to_string(),
+            created_at: now,
+            updated_at: now,
+            compact_head: 0,
+            token_usage: 0,
+            message_count: 1,
+            agent: "Ask".to_string(),
+            model: "unit-model".to_string(),
+        }
+    }
+
     #[test]
     fn new_session_page_only_shows_for_idle_blank_chat() {
         assert!(should_show_new_session_page_for_state(
@@ -795,7 +879,7 @@ mod tests {
         let saved_tab_id = workspace.add_tab(Some(saved_id), chat());
         let blank_tab_id = workspace.add_and_focus_tab(None, chat());
 
-        let visible: Vec<_> = tab_bar_tab_ids(&workspace).collect();
+        let visible = tab_bar_tab_ids(&workspace);
 
         assert_eq!(visible, vec![saved_tab_id]);
         assert_eq!(workspace.focused_tab_id(), blank_tab_id);
@@ -806,9 +890,65 @@ mod tests {
     }
 
     #[test]
+    fn tab_bar_combines_split_tabs_and_separates_saved_tabs() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let root = std::env::temp_dir().join(format!("kxai-tab-bar-{}", Uuid::now_v7()));
+        let mut store = SessionStore::new(&root);
+        let first_session = Uuid::now_v7();
+        let hidden_session = Uuid::now_v7();
+        let third_session = Uuid::now_v7();
+        store.sessions = vec![
+            session_info(first_session, "One"),
+            session_info(hidden_session, "Two"),
+            session_info(third_session, "Three"),
+        ];
+
+        let mut workspace = ChatWorkspace::new(chat());
+        let first_tab = workspace.add_tab(Some(first_session), chat());
+        let hidden_tab = workspace.add_tab(Some(hidden_session), chat());
+        let third_tab = workspace.add_tab(Some(third_session), chat());
+        workspace.focus_tab(first_tab);
+        assert!(workspace.split_focused_with_tab(third_tab, Rect::new(0, 0, 120, 30)));
+        assert!(workspace.focus_tab(hidden_tab));
+        assert_eq!(workspace.visible_pane_count(), 1);
+        assert_eq!(workspace.split_tab_ids(), vec![first_tab, third_tab]);
+
+        assert_eq!(
+            tab_bar_tab_ids(&workspace),
+            vec![first_tab, third_tab, hidden_tab]
+        );
+
+        let backend = TestBackend::new(80, 1);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| {
+                render_tab_bar(frame, Rect::new(0, 0, 80, 1), &mut workspace, &store);
+            })
+            .unwrap();
+
+        assert_eq!(workspace.tab_hit_areas.len(), 3);
+        assert_eq!(workspace.tab_hit_areas[0].id, first_tab);
+        assert_eq!(workspace.tab_hit_areas[0].area, Rect::new(0, 0, 7, 1));
+        assert_eq!(workspace.tab_hit_areas[1].id, third_tab);
+        assert_eq!(workspace.tab_hit_areas[1].area, Rect::new(7, 0, 9, 1));
+        assert_eq!(workspace.tab_hit_areas[2].id, hidden_tab);
+        assert_eq!(workspace.tab_hit_areas[2].area, Rect::new(17, 0, 7, 1));
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(7, 0)].bg, SURFACE);
+        assert_eq!(buffer[(16, 0)].symbol(), " ");
+        assert_eq!(buffer[(16, 0)].bg, Color::Reset);
+        assert_eq!(buffer[(6, 0)].bg, SURFACE);
+        assert_eq!(buffer[(17, 0)].bg, SURFACE);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn tab_bar_tabs_can_be_empty_for_blank_new_session() {
         let workspace = ChatWorkspace::new(chat());
 
-        assert_eq!(tab_bar_tab_ids(&workspace).count(), 0);
+        assert!(tab_bar_tab_ids(&workspace).is_empty());
     }
 }
