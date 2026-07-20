@@ -234,11 +234,11 @@ fn theme_picker_line(
     };
     let name_style = if selected {
         Style::default()
-            .fg(colors.accent)
+            .fg(theme().accent)
             .add_modifier(Modifier::BOLD | Modifier::REVERSED)
     } else {
         Style::default()
-            .fg(colors.accent)
+            .fg(theme().accent)
             .add_modifier(Modifier::BOLD)
     };
     let indicator = if is_current {
@@ -945,7 +945,7 @@ mod tests {
             theme_picker_line("theme-name-that-does-not-fit", colors, false, false, true);
 
         assert_eq!(line.spans[0].content, "■");
-        assert_eq!(line.spans[2].style.fg, Some(colors.accent));
+        assert_eq!(line.spans[2].style.fg, Some(theme().accent));
         assert!(line.spans[2].style.add_modifier.contains(Modifier::BOLD));
         assert!(
             line.spans[2]
