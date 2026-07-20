@@ -221,7 +221,7 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
             popup_area.width.saturating_sub(4) as usize,
         ),
         Line::from(Span::styled(
-            "  Type to filter · ↑/↓ navigate · Enter load · d delete · Esc close",
+            "  ↑/↓ move · Enter open · Ctrl+D delete · Esc close",
             Style::default().fg(MUTED),
         )),
         Line::from(""),

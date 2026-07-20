@@ -154,7 +154,7 @@ pub(super) fn handle_session_picker_key(
             clamp_session_picker_to_filter(app);
             Some(false)
         }
-        KeyCode::Char('d') | KeyCode::Char('D') if !has_text_input_modifiers(key.modifiers) => {
+        KeyCode::Char('d') if key.modifiers == KeyModifiers::CONTROL => {
             clamp_session_picker_to_filter(app);
             let session_id = selected_session_picker_id(app);
             if let Some(session_id) = session_id
@@ -545,7 +545,7 @@ mod tests {
     }
 
     #[test]
-    fn session_picker_d_opens_delete_dialog_without_searching() {
+    fn session_picker_plain_d_searches_and_ctrl_d_opens_delete_dialog() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
         let root = test_root("session-delete-key");
@@ -561,6 +561,22 @@ mod tests {
             handle_session_picker_key(
                 &mut app,
                 &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)
+            ),
+            Some(false)
+        );
+
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.session_search, "d");
+        assert!(chat.pending_session_delete.is_none());
+
+        handle_session_picker_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+        );
+        assert_eq!(
+            handle_session_picker_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)
             ),
             Some(false)
         );
@@ -585,7 +601,7 @@ mod tests {
         assert_eq!(
             handle_session_picker_key(
                 &mut app,
-                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)
+                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)
             ),
             Some(false)
         );
@@ -641,7 +657,7 @@ mod tests {
         assert_eq!(
             handle_session_picker_key(
                 &mut app,
-                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)
+                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)
             ),
             Some(false)
         );
@@ -695,7 +711,7 @@ mod tests {
         assert_eq!(
             handle_session_picker_key(
                 &mut app,
-                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)
+                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)
             ),
             Some(false)
         );
@@ -742,7 +758,7 @@ mod tests {
         assert_eq!(
             handle_session_picker_key(
                 &mut app,
-                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE)
+                &KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL)
             ),
             Some(false)
         );
