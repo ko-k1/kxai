@@ -1,7 +1,13 @@
-use ratatui::layout::Rect;
+use ratatui::{
+    layout::Rect,
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+};
 
 pub(super) const MAX_INPUT_WIDTH: u16 = 72;
 const TIP_HEIGHT: u16 = 4;
+const LOGO_GRADIENT_START: (u8, u8, u8) = (0, 255, 255);
+const LOGO_GRADIENT_END: (u8, u8, u8) = (95, 62, 251);
 
 pub(super) const LOGO: &[&str] = &[
     "██                    ██                ██",
@@ -75,13 +81,33 @@ fn logo_height(variant: LogoVariant) -> u16 {
     logo_lines(variant).len() as u16
 }
 
-pub(super) fn logo_line_text(variant: LogoVariant, line: &str) -> String {
+pub(super) fn logo_line(variant: LogoVariant, line: &str) -> Line<'static> {
     let logo_width = logo_width(variant) as usize;
     let padding = logo_width.saturating_sub(line.chars().count());
     let mut text = String::with_capacity(line.len() + padding);
     text.push_str(line);
     text.push_str(&" ".repeat(padding));
-    text
+
+    let last = logo_width.saturating_sub(1).max(1) as i32;
+    Line::from(
+        text.chars()
+            .enumerate()
+            .map(|(i, ch)| {
+                let blend = |start: u8, end: u8| {
+                    (start as i32 + (end as i32 - start as i32) * i as i32 / last) as u8
+                };
+                let color = Color::Rgb(
+                    blend(LOGO_GRADIENT_START.0, LOGO_GRADIENT_END.0),
+                    blend(LOGO_GRADIENT_START.1, LOGO_GRADIENT_END.1),
+                    blend(LOGO_GRADIENT_START.2, LOGO_GRADIENT_END.2),
+                );
+                Span::styled(
+                    ch.to_string(),
+                    Style::default().fg(color).add_modifier(Modifier::BOLD),
+                )
+            })
+            .collect::<Vec<_>>(),
+    )
 }
 
 fn logo_that_fits(area: Rect, input_height: u16) -> Option<LogoVariant> {
@@ -163,14 +189,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn logo_render_lines_share_variant_width() {
+    fn logo_render_lines_share_variant_width_and_gradient() {
         for variant in [LogoVariant::Full, LogoVariant::Mini, LogoVariant::Text] {
             let logo_width = logo_width(variant) as usize;
 
             for line in logo_lines(variant) {
-                let rendered = logo_line_text(variant, line);
-                assert_eq!(rendered.chars().count(), logo_width);
-                assert!(rendered.starts_with(line));
+                let rendered = logo_line(variant, line);
+                let text = rendered
+                    .spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>();
+                assert_eq!(rendered.width(), logo_width);
+                assert!(text.starts_with(line));
+                assert_eq!(
+                    rendered.spans.first().unwrap().style.fg,
+                    Some(Color::Rgb(0, 255, 255))
+                );
+                assert_eq!(
+                    rendered.spans.last().unwrap().style.fg,
+                    Some(Color::Rgb(95, 62, 251))
+                );
             }
         }
     }
