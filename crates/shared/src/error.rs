@@ -49,6 +49,9 @@ pub enum TaskError {
     #[error("Dependency failed: {task_id} - {reason}")]
     DependencyFailed { task_id: TaskId, reason: String },
 
+    #[error("Task cancelled by user: {task_id}")]
+    Cancelled { task_id: TaskId },
+
     #[error("Budget exceeded: {kind} limit {limit}, actual {actual}")]
     BudgetExceeded {
         kind: BudgetKind,
@@ -127,6 +130,16 @@ pub enum RepoError {
     #[error("File not found: {0}")]
     FileNotFound(PathBuf),
 
+    #[error("Invalid repository path {path}: {reason}")]
+    InvalidPath { path: PathBuf, reason: String },
+
+    #[error("Repository I/O failed while {operation} at {path}: {reason}")]
+    Io {
+        operation: String,
+        path: PathBuf,
+        reason: String,
+    },
+
     #[error("Write denied: {path} by {agent} - {capability:?}")]
     WriteDenied {
         path: PathBuf,
@@ -151,6 +164,12 @@ pub enum RepoError {
 
     #[error("Blob too large: {size} bytes (max {max})")]
     BlobTooLarge { size: u64, max: u64 },
+
+    #[error("Corrupt content blob {id}: actual hash is {actual}")]
+    CorruptBlob { id: String, actual: String },
+
+    #[error("Corrupt repository tree {id}: actual hash is {actual}")]
+    CorruptTree { id: String, actual: String },
 
     #[error(
         "Semantic conflict: affected traits {affected_traits:?}, impacted agents {impacted_agents:?}"

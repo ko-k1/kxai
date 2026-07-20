@@ -8,7 +8,7 @@ use kxai_core::runtime::RuntimeCommand;
 use kxai_infrastructure::capability::CapabilityEnforcer;
 use kxai_infrastructure::llm::SamplingBackend;
 use kxai_infrastructure::llm::provider;
-use kxai_infrastructure::repository::Repository;
+use kxai_infrastructure::repository::{Repository, WorkspaceRepository};
 use kxai_shared::capability::{Action, Capability, ResourcePattern};
 use kxai_shared::id::AgentId;
 use kxai_shared::task::{ContextKind, Scope, Task};
@@ -78,8 +78,14 @@ impl AppBehaviorFactory {
         cmd_tx: tokio::sync::mpsc::Sender<RuntimeCommand>,
         event_bus: Arc<EventBus>,
     ) {
-        *self.cmd_tx.lock().unwrap() = Some(cmd_tx);
-        *self.event_bus.lock().unwrap() = Some(event_bus);
+        *self.cmd_tx.lock().unwrap_or_else(|poisoned| {
+            tracing::warn!("recovering poisoned runtime command-channel lock");
+            poisoned.into_inner()
+        }) = Some(cmd_tx);
+        *self.event_bus.lock().unwrap_or_else(|poisoned| {
+            tracing::warn!("recovering poisoned event-bus lock");
+            poisoned.into_inner()
+        }) = Some(event_bus);
     }
 
     pub fn profiles(&self) -> &HashMap<String, AgentProfile> {
@@ -87,11 +93,37 @@ impl AppBehaviorFactory {
     }
 
     pub fn cmd_tx(&self) -> Option<tokio::sync::mpsc::Sender<RuntimeCommand>> {
-        self.cmd_tx.lock().unwrap().clone()
+        self.cmd_tx
+            .lock()
+            .unwrap_or_else(|poisoned| {
+                tracing::warn!("recovering poisoned runtime command-channel lock");
+                poisoned.into_inner()
+            })
+            .clone()
     }
 
     pub fn event_bus(&self) -> Option<Arc<EventBus>> {
-        self.event_bus.lock().unwrap().clone()
+        self.event_bus
+            .lock()
+            .unwrap_or_else(|poisoned| {
+                tracing::warn!("recovering poisoned event-bus lock");
+                poisoned.into_inner()
+            })
+            .clone()
+    }
+
+    pub async fn resolve_chat_backend(
+        &self,
+        profile_name: Option<&str>,
+    ) -> Result<(Arc<dyn SamplingBackend>, String, Option<String>), BehaviorCreationError> {
+        let (backend, model) = match profile_name {
+            Some(name) => self.get_or_create_backend(name).await?,
+            None => (self.default_backend.clone(), self.default_model.clone()),
+        };
+        let prompt = profile_name
+            .and_then(|name| self.profiles.get(name))
+            .map(|profile| profile.prompt.clone());
+        Ok((backend, model, prompt))
     }
 
     async fn get_or_create_backend(
@@ -196,15 +228,9 @@ impl BehaviorFactory for AppBehaviorFactory {
         }
 
         let profile_name = task.agent_profile.as_deref();
-        let (backend, model_name) = match profile_name {
-            Some(name) => self.get_or_create_backend(name).await?,
-            None => (self.default_backend.clone(), self.default_model.clone()),
-        };
+        let (backend, model_name, prompt) = self.resolve_chat_backend(profile_name).await?;
 
         let tool_perms = task.tool_permissions;
-        let prompt = profile_name
-            .and_then(|name| self.profiles.get(name))
-            .map(|p| p.prompt.clone());
 
         let mut capabilities: Vec<Capability> = task
             .context_refs
@@ -240,17 +266,13 @@ impl BehaviorFactory for AppBehaviorFactory {
             });
         }
 
-        let agent_repo: Arc<dyn Repository> = if capabilities.is_empty() {
-            self.repo.clone()
-        } else {
-            Arc::new(CapabilityEnforcer::new(
-                self.repo.clone(),
-                agent_id,
-                capabilities,
-            ))
-        };
+        // Deny by default: an empty capability set must not unwrap the repository
+        // and accidentally grant unrestricted access.
+        let workspace: Arc<dyn Repository> = Arc::new(WorkspaceRepository::new(self.repo.clone()));
+        let agent_repo: Arc<dyn Repository> =
+            Arc::new(CapabilityEnforcer::new(workspace, agent_id, capabilities));
 
-        let agent = crate::WorkerAgent::new_with_prompt(
+        let agent = crate::WorkerAgent::new_with_prepared_repository(
             task.clone(),
             agent_id,
             backend.clone(),

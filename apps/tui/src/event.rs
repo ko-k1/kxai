@@ -14,7 +14,7 @@ pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
         return handle_manual_connect_key(key, app);
     }
 
-    if !app.connected {
+    if !app.connected && app.mode != Mode::Chat {
         return handle_disconnected_key(key, app);
     }
 
@@ -42,6 +42,10 @@ fn handle_disconnected_key(key: KeyEvent, app: &mut App) -> bool {
         }
         KeyCode::Char('m') | KeyCode::Char('M') => {
             app.mode = Mode::ManualConnect;
+            false
+        }
+        KeyCode::Char('i') | KeyCode::Char('I') => {
+            app.switch_to_chat();
             false
         }
         _ => false,
@@ -148,5 +152,24 @@ pub fn handle_paste(text: &str, app: &mut App) {
             app.submit.push_str(text);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn disconnected_client_can_open_chat() {
+        let mut app = App::new_disconnected();
+
+        assert!(!handle_key(
+            KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE),
+            &mut app,
+        ));
+
+        assert!(matches!(app.mode, Mode::Chat));
+        assert!(app.chat_model().is_some());
     }
 }

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use kxai_agents::factory::AppBehaviorFactory;
 use kxai_core::runtime::RuntimeCommand;
 use kxai_core::scheduler::Scheduler;
 use kxai_shared::id::{AgentId, TaskId};
@@ -22,9 +23,7 @@ pub struct DaemonState {
     pub start_time: Instant,
     pub project_root: PathBuf,
     pub llm_provider: String,
-    pub llm_api_key: Option<String>,
     pub llm_model: Option<String>,
-    pub llm_base_url: Option<String>,
-    pub llm_temperature: f64,
     pub provider_health: Arc<ProviderHealth>,
+    pub behavior_factory: Arc<AppBehaviorFactory>,
 }

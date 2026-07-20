@@ -122,6 +122,11 @@ impl Scheduler {
         self.running_tasks.remove(&task_id);
     }
 
+    pub fn cancel_task(&mut self, task_id: TaskId) {
+        self.running_tasks.remove(&task_id);
+        self.queue.retain(|scheduled| scheduled.task.id != task_id);
+    }
+
     pub fn retry_task(&mut self, task_id: TaskId) {
         self.running_tasks.remove(&task_id);
     }
@@ -148,5 +153,45 @@ impl Scheduler {
 
     pub fn queued_tasks(&self) -> Vec<Task> {
         self.queue.iter().map(|st| st.task.clone()).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use kxai_shared::task::{TaskBudget, ToolPermissions};
+
+    use super::*;
+
+    fn queued_task() -> Task {
+        Task {
+            id: TaskId::new(),
+            description: "queued cancellation".into(),
+            kind: "test".into(),
+            state: TaskState::Queued,
+            priority: 0,
+            dependencies: vec![],
+            owner: None,
+            context_refs: vec![],
+            budget: TaskBudget::default(),
+            created_at: Utc::now(),
+            deadline: None,
+            agent_profile: None,
+            tool_permissions: ToolPermissions::default(),
+            retry_feedback: vec![],
+        }
+    }
+
+    #[test]
+    fn cancellation_removes_queued_task() {
+        let mut scheduler = Scheduler::new(0);
+        let task = queued_task();
+        scheduler.enqueue(task.clone());
+
+        scheduler.cancel_task(task.id);
+
+        assert_eq!(scheduler.queued_count(), 0);
+        scheduler.set_concurrency_limit(1);
+        assert!(scheduler.schedule_next().is_none());
     }
 }

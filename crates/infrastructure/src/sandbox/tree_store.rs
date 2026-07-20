@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use kxai_shared::error::RepoError;
+use kxai_shared::id::SnapshotId;
 use serde::{Deserialize, Serialize};
 
 use super::content_store::BlobId;
@@ -88,8 +89,14 @@ impl FsTreeStore {
         Ok(Self { trees_path })
     }
 
-    fn tree_path(&self, id: &TreeId) -> PathBuf {
-        self.trees_path.join(format!("{}.tree", id.0))
+    fn tree_path(&self, id: &TreeId) -> Result<PathBuf, RepoError> {
+        if id.0.len() != 64 || !id.0.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(RepoError::InvalidPath {
+                path: PathBuf::from(&id.0),
+                reason: "tree ID must be a 64-character hexadecimal hash".into(),
+            });
+        }
+        Ok(self.trees_path.join(format!("{}.tree", id.0)))
     }
 }
 
@@ -99,25 +106,60 @@ impl TreeStore for FsTreeStore {
         let json = canonical_json(entries)?;
         let hash = blake3::hash(&json);
         let id = TreeId(hash.to_hex().to_string());
-        let path = self.tree_path(&id);
-        if !path.exists() {
-            tokio::fs::write(&path, &json)
+        let path = self.tree_path(&id)?;
+        if path.exists() {
+            self.load_tree(&id).await?;
+        } else {
+            let temporary = self.trees_path.join(format!(".{}.tmp", SnapshotId::new()));
+            tokio::fs::write(&temporary, &json)
                 .await
-                .map_err(|e| RepoError::FileNotFound(PathBuf::from(e.to_string())))?;
+                .map_err(|error| RepoError::Io {
+                    operation: "writing temporary repository tree".into(),
+                    path: temporary.clone(),
+                    reason: error.to_string(),
+                })?;
+            if let Err(error) = tokio::fs::rename(&temporary, &path).await {
+                let destination_exists = tokio::fs::symlink_metadata(&path).await.is_ok();
+                let _ = tokio::fs::remove_file(&temporary).await;
+                if destination_exists {
+                    self.load_tree(&id).await?;
+                } else {
+                    return Err(RepoError::Io {
+                        operation: "installing repository tree".into(),
+                        path,
+                        reason: error.to_string(),
+                    });
+                }
+            }
         }
         Ok(id)
     }
 
     async fn load_tree(&self, id: &TreeId) -> Result<BTreeMap<PathBuf, BlobId>, RepoError> {
-        let path = self.tree_path(id);
-        let data = tokio::fs::read(&path)
-            .await
-            .map_err(|_| RepoError::FileNotFound(path))?;
+        let path = self.tree_path(id)?;
+        let data = tokio::fs::read(&path).await.map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                RepoError::FileNotFound(path.clone())
+            } else {
+                RepoError::Io {
+                    operation: "reading repository tree".into(),
+                    path: path.clone(),
+                    reason: error.to_string(),
+                }
+            }
+        })?;
+        let actual = blake3::hash(&data).to_hex().to_string();
+        if actual != id.0 {
+            return Err(RepoError::CorruptTree {
+                id: id.0.clone(),
+                actual,
+            });
+        }
         parse_json(&data)
     }
 
     async fn tree_exists(&self, id: &TreeId) -> Result<bool, RepoError> {
-        Ok(self.tree_path(id).exists())
+        Ok(self.tree_path(id)?.exists())
     }
 
     async fn diff(&self, from: &TreeId, to: &TreeId) -> Result<Vec<TreeDiffEntry>, RepoError> {
@@ -198,6 +240,33 @@ mod tests {
         let id1 = ts.store_tree(&entries).await.unwrap();
         let id2 = ts.store_tree(&entries).await.unwrap();
         assert_eq!(id1, id2);
+    }
+
+    #[tokio::test]
+    async fn rejects_malformed_tree_id_before_filesystem_access() {
+        let (_dir, store) = test_store();
+
+        let error = store
+            .load_tree(&TreeId("../outside".into()))
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, RepoError::InvalidPath { .. }));
+    }
+
+    #[tokio::test]
+    async fn detects_corrupt_tree_content() {
+        let (dir, store) = test_store();
+        let id = store.store_tree(&BTreeMap::new()).await.unwrap();
+        std::fs::write(
+            dir.path().join("trees").join(format!("{}.tree", id.0)),
+            b"[] ",
+        )
+        .unwrap();
+
+        let error = store.load_tree(&id).await.unwrap_err();
+
+        assert!(matches!(error, RepoError::CorruptTree { .. }));
     }
 
     #[tokio::test]

@@ -27,9 +27,11 @@ Error Occurs
 SystemError
  ├── Task
  │    ├── DependencyFailed
+ │    ├── Cancelled
  │    ├── BudgetExceeded
  │    ├── InvalidState
  │    ├── RetryExhausted
+ │    ├── ValidationFailed
  │    └── Timeout
  ├── Agent
  │    ├── SpawnFailed
@@ -40,9 +42,12 @@ SystemError
  ├── Repository
  │    ├── SnapshotStale
  │    ├── FileNotFound
+ │    ├── InvalidPath
+ │    ├── Io
  │    ├── WriteDenied
  │    ├── MergeConflict
  │    ├── RollbackFailed
+ │    ├── CorruptBlob / CorruptTree
  │    └── SemanticConflict
  ├── Build
  │    ├── Compilation

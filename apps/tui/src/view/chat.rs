@@ -319,19 +319,27 @@ fn push_tab_bar_tab(
             if title.is_empty() { "Untitled" } else { title }
         })
         .unwrap_or("Untitled");
-    let mut label = format!(" {} {}", idx + 1, truncate_tab_title(title, 18));
-    if tab.chat.agent_busy {
-        label.push_str(" B");
-    }
-    if tab.chat.pending_confirmation.is_some() {
-        label.push_str(" ?");
-    }
+    let pending_confirmation = tab.chat.pending_confirmation.is_some();
+    let status = if pending_confirmation {
+        Some(" ?".to_string())
+    } else if tab.chat.agent_busy {
+        tab.chat
+            .thinking_anim
+            .as_ref()
+            .map(|anim| format!(" {}", anim.current()))
+    } else {
+        None
+    };
+    let number = format!(" {}", idx + 1);
+    let mut label = format!(" {}", truncate_tab_title(title, 18));
     if !tab.chat.input.is_empty() {
         label.push_str(" D");
     }
     label.push(' ');
 
-    let width = label.chars().count() as u16;
+    let width = number.chars().count() as u16
+        + status.as_ref().map_or(0, |text| text.chars().count()) as u16
+        + label.chars().count() as u16;
     if *x < area.x.saturating_add(area.width) {
         let available = area.x.saturating_add(area.width).saturating_sub(*x);
         hit_areas.push(HitArea {
@@ -356,6 +364,18 @@ fn push_tab_bar_tab(
     } else {
         Style::default().fg(MUTED).bg(SURFACE)
     };
+    spans.push(Span::styled(number, style));
+    if let Some(status) = status {
+        let status_style = if pending_confirmation {
+            Style::default()
+                .fg(WARN)
+                .bg(SURFACE)
+                .add_modifier(Modifier::BOLD | Modifier::SLOW_BLINK)
+        } else {
+            style
+        };
+        spans.push(Span::styled(status, status_style));
+    }
     spans.push(Span::styled(label, style));
 }
 
@@ -790,6 +810,7 @@ mod tests {
     use async_trait::async_trait;
     use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
     use kxai_core::tool::{ChatMessage, ToolDef};
+    use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
     use std::sync::Arc;
     use uuid::Uuid;
 
@@ -883,6 +904,106 @@ mod tests {
             &workspace.focused_tab().unwrap().chat,
             false
         ));
+    }
+
+    #[test]
+    fn tab_bar_renders_animated_and_confirmation_statuses() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let root = std::env::temp_dir().join(format!("kxai-tab-status-{}", Uuid::now_v7()));
+        let mut store = SessionStore::new(&root);
+        let sessions: Vec<_> = (0..3).map(|_| Uuid::now_v7()).collect();
+        store.sessions = ["Busy", "Confirm", "Ask"]
+            .into_iter()
+            .zip(sessions.iter().copied())
+            .map(|(title, id)| session_info(id, title))
+            .collect();
+        let pending_confirmation = |ask_mode| {
+            let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
+            crate::model::chat::PendingConfirmation {
+                details: "rm -rf target".to_string(),
+                name: "run_command".to_string(),
+                response_tx,
+                selection: 0,
+                ask_text: String::new(),
+                ask_mode,
+                koteli_path: root.join(".koteli"),
+            }
+        };
+
+        let mut busy = chat();
+        busy.agent_busy = true;
+        busy.thinking_anim = Some(ThinkingAnimation::new(ThinkingPattern::ThinkingSpinner));
+        busy.input = "draft".to_string();
+        let mut confirm = chat();
+        confirm.agent_busy = true;
+        confirm.thinking_anim = Some(ThinkingAnimation::new(ThinkingPattern::ThinkingSpinner));
+        confirm.pending_confirmation = Some(pending_confirmation(false));
+        let mut ask = chat();
+        ask.pending_confirmation = Some(pending_confirmation(true));
+
+        let mut workspace = ChatWorkspace::new(chat());
+        let busy_tab = workspace.add_tab(Some(sessions[0]), busy);
+        let confirm_tab = workspace.add_tab(Some(sessions[1]), confirm);
+        let ask_tab = workspace.add_tab(Some(sessions[2]), ask);
+        assert!(workspace.focus_tab(busy_tab));
+        assert!(workspace.split_focused_with_tab(confirm_tab, Rect::new(0, 0, 120, 30)));
+        assert!(workspace.split_focused_with_tab(ask_tab, Rect::new(0, 0, 120, 30)));
+
+        let backend = TestBackend::new(80, 1);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| {
+                render_tab_bar(frame, Rect::new(0, 0, 80, 1), &mut workspace, &store);
+            })
+            .unwrap();
+
+        assert_eq!(
+            workspace.tab_hit_areas,
+            vec![
+                HitArea {
+                    id: busy_tab,
+                    area: Rect::new(0, 0, 13, 1),
+                },
+                HitArea {
+                    id: confirm_tab,
+                    area: Rect::new(13, 0, 13, 1),
+                },
+                HitArea {
+                    id: ask_tab,
+                    area: Rect::new(26, 0, 9, 1),
+                },
+            ]
+        );
+        let buffer = terminal.backend().buffer();
+        let rendered = (0..35).fold(String::new(), |mut text, x| {
+            text.push_str(buffer[(x, 0)].symbol());
+            text
+        });
+        assert_eq!(rendered, " 1 ⠸⠉ Busy D  2 ? Confirm  3 ? Ask ");
+        assert!(!rendered.contains("Busy B"));
+        assert!(!rendered.contains("Confirm ?"));
+        assert!(!rendered.contains("Ask ?"));
+        for x in [16, 29] {
+            assert_eq!(buffer[(x, 0)].symbol(), "?");
+            assert_eq!(buffer[(x, 0)].fg, WARN);
+            assert!(buffer[(x, 0)].modifier.contains(Modifier::BOLD));
+            assert!(buffer[(x, 0)].modifier.contains(Modifier::SLOW_BLINK));
+        }
+
+        workspace.tab_mut(busy_tab).unwrap().chat.advance_thinking();
+        terminal
+            .draw(|frame| {
+                render_tab_bar(frame, Rect::new(0, 0, 80, 1), &mut workspace, &store);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(3, 0)].symbol(), "⠘");
+        assert_eq!(buffer[(4, 0)].symbol(), "⠙");
+        assert_eq!(buffer[(16, 0)].symbol(), "?");
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

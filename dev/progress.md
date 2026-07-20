@@ -1,6 +1,6 @@
 ---
 title: Project Progress
-last_updated: 2026-06-29
+last_updated: 2026-07-16
 ---
 
 # Project Progress
@@ -23,9 +23,9 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | `kxai-shared` — protocol, types, IDs | ✅ done | TaskKind replaced with String |
 | `kxai-core` — EventBus, Runtime, Scheduler | ✅ done | Task lifecycle, command dispatch, event sourcing |
 | `kxai-client` — DaemonClient, EventStream | ✅ done | transport, discovery, all RPC methods |
-| `kxai-agents` — WorkerAgent | ✅ done | Shared tool-loop based `WorkerAgent`; compatibility alias remains for `MockWorkerAgent` |
+| `kxai-agents` — WorkerAgent | ✅ done | Shared tool-loop with private write overlay; compatibility alias remains for `MockWorkerAgent` |
 | `crates/semantic` - tree-sitter stubs | parked | Stub source kept for future semantic work; not a workspace member |
-| `kxai-infrastructure` — LLM adapters, repo | ✅ done | OpenAI-compatible, Anthropic, Gemini, Mock. 23 tests |
+| `kxai-infrastructure` — LLM adapters, repo | ✅ done | Transactional filesystem repository, verified content-addressed stores, capability enforcement, and provider adapters. 50 tests |
 
 ### Daemon — kxaid (60%)
 

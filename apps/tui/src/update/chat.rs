@@ -21,6 +21,8 @@ use slash::handle_slash_command;
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::KeyCode;
 
+    let daemon_connected = app.connected;
+
     if app.chat_model().is_none() {
         app.mode = Mode::TaskList;
         return false;
@@ -129,6 +131,12 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                         return false;
                     }
                     let is_slash = input.starts_with('/');
+                    if !is_slash && !daemon_connected {
+                        chat.notify_warn(
+                            "Daemon not connected. Start kxaid or reconnect; draft preserved.",
+                        );
+                        return false;
+                    }
                     chat.input.clear();
                     chat.cursor = 0;
                     if is_slash {
@@ -385,6 +393,34 @@ mod tests {
     use super::*;
 
     use kxai_core::chat::ConfirmationAction;
+
+    #[test]
+    fn offline_enter_preserves_the_draft() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("offline-draft");
+        let mut app = test_app(&root);
+        app.connected = false;
+        app.chat_model_mut().unwrap().input = "keep this question".into();
+        app.chat_model_mut().unwrap().cursor = "keep this question".len();
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
+        ));
+
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.input, "keep this question");
+        assert!(chat.messages.is_empty());
+        assert!(
+            chat.notifications
+                .last()
+                .unwrap()
+                .text
+                .contains("draft preserved")
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn sync_chat_session_persists_inactive_live_tabs() {

@@ -34,10 +34,7 @@ pub enum TaskState {
 
 impl TaskState {
     pub fn is_terminal(&self) -> bool {
-        matches!(
-            self,
-            TaskState::Merged | TaskState::Cancelled | TaskState::RetryExhausted
-        )
+        matches!(self, TaskState::Merged | TaskState::Cancelled)
     }
 
     pub fn can_transition_to(&self, next: TaskState) -> bool {
@@ -54,8 +51,14 @@ impl TaskState {
                 | (TaskState::Retry, TaskState::Running)
                 | (TaskState::Passed, TaskState::Merged)
                 | (TaskState::Retry, TaskState::RetryExhausted)
+                | (TaskState::Pending, TaskState::Cancelled)
+                | (TaskState::Queued, TaskState::Cancelled)
+                | (TaskState::Running, TaskState::Cancelled)
+                | (TaskState::Passed, TaskState::Cancelled)
                 | (TaskState::Failed, TaskState::Cancelled)
+                | (TaskState::Retry, TaskState::Cancelled)
                 | (TaskState::RetryExhausted, TaskState::Cancelled)
+                | (TaskState::Suspended, TaskState::Cancelled)
         )
     }
 }

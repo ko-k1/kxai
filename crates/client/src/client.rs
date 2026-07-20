@@ -1,11 +1,13 @@
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::protocol::{
-    AgentProfileEntry, DaemonStatusResult, EventFrame, RequestEnvelope, SubmitTaskParams,
-    SubscribeFilter, SubscribeParams, TaskCreatedResult, TaskSummary, UnsubscribeParams,
+    AgentProfileEntry, ChatCompletionParams, ChatCompletionResult, DaemonStatusResult, EventFrame,
+    RequestEnvelope, SubmitTaskParams, SubscribeFilter, SubscribeParams, TaskCreatedResult,
+    TaskSummary, UnsubscribeParams,
 };
 use tokio::net::TcpStream;
 
@@ -52,11 +54,36 @@ impl EventStream {
 }
 
 impl DaemonClient {
-    /// Connect to the daemon by discovering its port file from `start_dir`,
-    /// falling back to the default port (42137) when no port file is found.
+    /// Connect to the nearest project daemon, then the user-wide daemon, then
+    /// the default port. Stale endpoint files are skipped.
     pub async fn connect(start_dir: &Path) -> Result<Self, ClientError> {
-        let info = discovery::find_daemon(start_dir).unwrap_or_else(discovery::default_daemon_info);
-        Self::connect_to("127.0.0.1", info.port).await
+        let mut ports = Vec::new();
+        if let Some(info) = discovery::find_daemon(start_dir) {
+            ports.push(info.port);
+        }
+        if let Some(info) = discovery::find_user_daemon() {
+            ports.push(info.port);
+        }
+        ports.push(discovery::DEFAULT_DAEMON_PORT);
+
+        Self::connect_ports(ports).await
+    }
+
+    async fn connect_ports(ports: impl IntoIterator<Item = u16>) -> Result<Self, ClientError> {
+        let mut seen = HashSet::new();
+        let mut last_error = None;
+        for port in ports {
+            if !seen.insert(port) {
+                continue;
+            }
+            match Self::connect_to("127.0.0.1", port).await {
+                Ok(client) => return Ok(client),
+                Err(error) => last_error = Some(error),
+            }
+        }
+        Err(last_error.unwrap_or_else(|| {
+            ClientError::ConnectionRefused("no daemon endpoint available".into())
+        }))
     }
 
     /// Connect to a daemon at a specific address.
@@ -162,6 +189,16 @@ impl DaemonClient {
         serde_json::from_value(val).map_err(Into::into)
     }
 
+    pub async fn chat_completion(
+        &mut self,
+        params: ChatCompletionParams,
+    ) -> Result<ChatCompletionResult, ClientError> {
+        let val = self
+            .call("chat_completion", serde_json::to_value(params)?)
+            .await?;
+        serde_json::from_value(val).map_err(Into::into)
+    }
+
     // ── Subscribe (dedicated event stream connection) ──
 
     /// Open a new TCP connection to the daemon and subscribe to events.
@@ -215,5 +252,26 @@ impl DaemonClient {
         )
         .await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    #[tokio::test]
+    async fn stale_endpoint_falls_through_to_the_next_port() {
+        let stale_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stale_port = stale_listener.local_addr().unwrap().port();
+        drop(stale_listener);
+        let live_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let live_port = live_listener.local_addr().unwrap().port();
+
+        let client = DaemonClient::connect_ports([stale_port, live_port])
+            .await
+            .unwrap();
+
+        assert_eq!(client.port(), live_port);
     }
 }

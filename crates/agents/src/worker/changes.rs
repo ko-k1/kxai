@@ -2,18 +2,18 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use kxai_infrastructure::repository::Repository;
+use kxai_infrastructure::repository::{Repository, content_hash};
 use kxai_shared::event::{ChangeType, FileChange};
 
 pub struct ChangeTracker {
     repo: Arc<dyn Repository>,
-    baselines: HashMap<PathBuf, bool>,
+    baselines: HashMap<PathBuf, Option<String>>,
     writes: HashMap<PathBuf, PendingWrite>,
 }
 
 struct PendingWrite {
     content: Vec<u8>,
-    existed_before: bool,
+    old_hash: Option<String>,
 }
 
 impl ChangeTracker {
@@ -29,22 +29,24 @@ impl ChangeTracker {
         if self.baselines.contains_key(&path) {
             return;
         }
-        let existed_before = self.repo.exists(&path).await.unwrap_or(false);
-        self.baselines.insert(path, existed_before);
+        let old_hash = match self.repo.read_file(&path).await {
+            Ok(content) => Some(content_hash(&content)),
+            Err(_) => None,
+        };
+        self.baselines.insert(path, old_hash);
     }
 
     pub async fn record_write(&mut self, path: PathBuf, content: Vec<u8>) {
-        let existed_before = match self.baselines.get(&path) {
-            Some(existed_before) => *existed_before,
-            None => self.repo.exists(&path).await.unwrap_or(false),
+        let old_hash = match self.baselines.get(&path) {
+            Some(old_hash) => old_hash.clone(),
+            None => self
+                .repo
+                .read_file(&path)
+                .await
+                .ok()
+                .map(|content| content_hash(&content)),
         };
-        self.writes.insert(
-            path,
-            PendingWrite {
-                content,
-                existed_before,
-            },
-        );
+        self.writes.insert(path, PendingWrite { content, old_hash });
     }
 
     pub async fn file_changes(self) -> Vec<FileChange> {
@@ -52,9 +54,9 @@ impl ChangeTracker {
             .into_iter()
             .map(|(path, write)| FileChange {
                 path: path.to_string_lossy().to_string(),
-                old_hash: None,
+                old_hash: write.old_hash.clone(),
                 new_content: write.content,
-                change_type: if write.existed_before {
+                change_type: if write.old_hash.is_some() {
                     ChangeType::Modify
                 } else {
                     ChangeType::Create

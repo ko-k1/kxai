@@ -77,7 +77,7 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
             cmd.base_url.as_deref(),
             cmd.temperature,
         )?;
-        Arc::new(SamplingChatBackend(llm_backend))
+        Arc::new(SamplingChatBackend(Arc::from(llm_backend)))
     };
 
     // Initialize background runtime for run_coding_task tool

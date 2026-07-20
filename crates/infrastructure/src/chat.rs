@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use kxai_core::chat::{ChatBackend, ChatResponse};
 use kxai_core::tool::{ChatMessage, ToolDef};
@@ -5,7 +7,7 @@ use kxai_core::tool::{ChatMessage, ToolDef};
 use crate::llm::SamplingBackend;
 use crate::llm::{Conversation as LlmConversation, Message, MessageRole};
 
-pub struct SamplingChatBackend(pub Box<dyn SamplingBackend>);
+pub struct SamplingChatBackend(pub Arc<dyn SamplingBackend>);
 
 #[async_trait]
 impl ChatBackend for SamplingChatBackend {

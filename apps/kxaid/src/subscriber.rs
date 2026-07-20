@@ -4,14 +4,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use kxai_core::event::EventBus;
 use kxai_shared::event::EventRecord;
 use kxai_shared::protocol::SubscribeFilter;
-use tokio::sync::{RwLock, mpsc};
+use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::{RwLock, broadcast, mpsc};
 use tracing::warn;
 
+#[cfg(not(test))]
 const SUBSCRIBER_CHANNEL_CAPACITY: usize = 1024;
+#[cfg(test)]
+const SUBSCRIBER_CHANNEL_CAPACITY: usize = 2;
 
 /// Holds all active event subscriptions.
 /// Fans EventBus records out to TCP subscribers after applying their filters.
-/// Future: backpressure policy and reconnect replay.
 pub struct SubscriberRegistry {
     subs: Arc<RwLock<Vec<Subscriber>>>,
     next_id: AtomicU64,
@@ -57,16 +60,33 @@ impl SubscriberRegistry {
         let subs = self.clone();
         let mut rx = event_bus.subscribe_records();
         tokio::spawn(async move {
-            while let Ok(record) = rx.recv().await {
-                let subscribers = subs.subs.read().await;
-                for sub in subscribers.iter() {
-                    if !sub.filter.matches(&record) {
+            loop {
+                let record = match rx.recv().await {
+                    Ok(record) => record,
+                    Err(broadcast::error::RecvError::Lagged(count)) => {
+                        warn!("subscriber fan-out lagged; dropped {count} event records");
                         continue;
                     }
-                    if let Err(e) = sub.sender.try_send(record.clone()) {
-                        warn!("subscriber {} send failed: {}", sub.id, e);
+                    Err(broadcast::error::RecvError::Closed) => break,
+                };
+
+                let mut subscribers = subs.subs.write().await;
+                subscribers.retain(|sub| {
+                    if sub.sender.is_closed() {
+                        return false;
                     }
-                }
+                    if !sub.filter.matches(&record) {
+                        return true;
+                    }
+                    match sub.sender.try_send(record.clone()) {
+                        Ok(()) => true,
+                        Err(TrySendError::Full(_)) => {
+                            warn!("subscriber {} is lagging; dropping subscriber", sub.id);
+                            false
+                        }
+                        Err(TrySendError::Closed(_)) => false,
+                    }
+                });
             }
         });
     }
@@ -75,5 +95,55 @@ impl SubscriberRegistry {
 impl Default for SubscriberRegistry {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kxai_core::event::EventBus;
+    use kxai_shared::event::Event;
+    use kxai_shared::protocol::SubscribeFilter;
+
+    use super::SubscriberRegistry;
+
+    #[tokio::test]
+    async fn drops_subscriber_when_its_bounded_queue_is_full() {
+        let bus = Arc::new(EventBus::new());
+        let registry = Arc::new(SubscriberRegistry::new());
+        registry.spawn_fan_out(&bus);
+        let (_id, _unread_receiver) = registry.register(SubscribeFilter::all()).await;
+
+        for _ in 0..3 {
+            bus.publish(Event::Tick, None, None, None).await.unwrap();
+            tokio::task::yield_now().await;
+        }
+
+        for _ in 0..20 {
+            if registry.subscriber_count().await == 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(registry.subscriber_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn unregisters_subscriber_after_receiver_disconnects() {
+        let bus = Arc::new(EventBus::new());
+        let registry = Arc::new(SubscriberRegistry::new());
+        registry.spawn_fan_out(&bus);
+        let (_id, receiver) = registry.register(SubscribeFilter::all()).await;
+        drop(receiver);
+
+        bus.publish(Event::Tick, None, None, None).await.unwrap();
+        for _ in 0..20 {
+            if registry.subscriber_count().await == 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(registry.subscriber_count().await, 0);
     }
 }

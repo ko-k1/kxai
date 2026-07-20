@@ -252,8 +252,7 @@ ALLOWED transitions:
   Retry      → Running   (retry attempt dispatched)
   Passed     → Merged    (change committed)
   Retry      → RetryExhausted (all retries consumed)
-  Failed     → Cancelled (explicit or dependency cascade)
-  RetryExhausted → Cancelled
+  Any non-final state → Cancelled (explicit cancellation or dependency cascade)
 
 FORBIDDEN transitions:
   Pending    → Running   (dependencies not checked)

@@ -3019,7 +3019,6 @@ dependencies = [
  "blake3",
  "chrono",
  "crossterm 0.28.1",
- "dotenvy",
  "globset",
  "kxai-client",
  "kxai-core",

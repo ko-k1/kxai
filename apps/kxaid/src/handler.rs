@@ -1,17 +1,18 @@
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 
 use kxai_client::transport;
+use kxai_core::chat::{ChatBackend, ChatResponse};
 use kxai_core::runtime::RuntimeCommand;
-use kxai_infrastructure::agent_profiles::load_agent_profiles;
+use kxai_infrastructure::chat::SamplingChatBackend;
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::protocol::{
-    AgentProfileEntry, EventFrame, RequestEnvelope, ResponseEnvelope, SubscribeFilter,
+    AgentProfileEntry, ChatCompletionParams, EventFrame, RequestEnvelope, ResponseEnvelope,
+    SubscribeFilter,
 };
 use tokio::io::BufReader;
 use tokio::net::TcpStream;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, oneshot};
 use tracing::{error, info, warn};
 
 use crate::state::DaemonState;
@@ -24,6 +25,7 @@ pub async fn handle_connection(stream: TcpStream, state: Arc<DaemonState>) {
     let (reader, writer) = tokio::io::split(stream);
     let writer = Arc::new(Mutex::new(writer));
     let mut buf_reader = BufReader::new(reader);
+    let mut connection_subscriptions = Vec::new();
 
     loop {
         match transport::recv_frame_stream(&mut buf_reader).await {
@@ -32,12 +34,41 @@ pub async fn handle_connection(stream: TcpStream, state: Arc<DaemonState>) {
                     Ok(r) => r,
                     Err(e) => {
                         let resp = ResponseEnvelope::err(0, format!("invalid request: {e}"));
-                        send_response(&writer, &resp).await;
+                        if send_response(&writer, &resp).await.is_err() {
+                            break;
+                        }
                         continue;
                     }
                 };
-                let resp = dispatch(&req, &state, Some(&writer)).await;
-                send_response(&writer, &resp).await;
+                if req.method == "subscribe" {
+                    let (resp, activate_forwarder) =
+                        handle_subscribe(&req, &state.subs, &writer).await;
+                    if let Some(subscription_id) = resp
+                        .result
+                        .as_ref()
+                        .and_then(|result| result.get("subscription_id"))
+                        .and_then(serde_json::Value::as_u64)
+                    {
+                        connection_subscriptions.push(subscription_id);
+                    }
+                    if send_response(&writer, &resp).await.is_err() {
+                        break;
+                    }
+                    if let Some(activate_forwarder) = activate_forwarder {
+                        let _ = activate_forwarder.send(());
+                    }
+                    continue;
+                }
+
+                let resp = dispatch(&req, &state).await;
+                if req.method == "unsubscribe"
+                    && let Some(subscription_id) = req.params["subscription_id"].as_u64()
+                {
+                    connection_subscriptions.retain(|id| *id != subscription_id);
+                }
+                if send_response(&writer, &resp).await.is_err() {
+                    break;
+                }
             }
             Ok(None) => {
                 info!("client disconnected");
@@ -49,23 +80,26 @@ pub async fn handle_connection(stream: TcpStream, state: Arc<DaemonState>) {
             }
         }
     }
+
+    for subscription_id in connection_subscriptions {
+        state.subs.unregister(subscription_id).await;
+    }
 }
 
 async fn send_response(
     writer: &Arc<Mutex<tokio::io::WriteHalf<TcpStream>>>,
     resp: &ResponseEnvelope,
-) {
+) -> Result<(), kxai_client::ClientError> {
     let mut w = writer.lock().await;
-    if let Err(e) = transport::send_frame_raw(&mut *w, resp).await {
-        error!("failed to send response: {e}");
-    }
+    transport::send_frame_raw(&mut *w, resp)
+        .await
+        .map_err(|error| {
+            error!("failed to send response: {error}");
+            error
+        })
 }
 
-async fn dispatch(
-    req: &RequestEnvelope,
-    state: &DaemonState,
-    writer: Option<&Arc<Mutex<tokio::io::WriteHalf<TcpStream>>>>,
-) -> ResponseEnvelope {
+async fn dispatch(req: &RequestEnvelope, state: &DaemonState) -> ResponseEnvelope {
     match req.method.as_str() {
         "submit_task" => handle_submit_task(req, state).await,
         "list_tasks" => handle_list_tasks(req, state).await,
@@ -74,14 +108,46 @@ async fn dispatch(
         "retry_task" => handle_retry_task(req, state).await,
         "list_agents" => handle_list_agents(req, &state.running_agents).await,
         "kill_agent" => handle_kill_agent(req, state).await,
+        "chat_completion" => handle_chat_completion(req, &state.behavior_factory).await,
         "daemon_status" => handle_daemon_status(req, state).await,
-        "subscribe" => match writer {
-            Some(writer) => handle_subscribe(req, &state.subs, writer).await,
-            None => ResponseEnvelope::err(req.id, "subscription writer unavailable"),
-        },
+        "subscribe" => ResponseEnvelope::err(req.id, "subscription setup unavailable"),
         "unsubscribe" => handle_unsubscribe(req, &state.subs).await,
-        "get_agent_profiles" => handle_get_agent_profiles(req, &state.project_root).await,
+        "get_agent_profiles" => handle_get_agent_profiles(req, state).await,
         _ => ResponseEnvelope::err(req.id, format!("unknown method: {}", req.method)),
+    }
+}
+
+async fn handle_chat_completion(
+    req: &RequestEnvelope,
+    behavior_factory: &kxai_agents::factory::AppBehaviorFactory,
+) -> ResponseEnvelope {
+    let params: ChatCompletionParams = match serde_json::from_value(req.params.clone()) {
+        Ok(params) => params,
+        Err(error) => {
+            return ResponseEnvelope::err(req.id, format!("invalid chat parameters: {error}"));
+        }
+    };
+    let (backend, _model, profile_prompt) = match behavior_factory
+        .resolve_chat_backend(params.profile_name.as_deref())
+        .await
+    {
+        Ok(resolved) => resolved,
+        Err(error) => return ResponseEnvelope::err(req.id, error.to_string()),
+    };
+    let system_prompt = profile_prompt
+        .as_deref()
+        .filter(|prompt| !prompt.trim().is_empty())
+        .or(params.system_prompt.as_deref());
+    let chat_backend = SamplingChatBackend(backend);
+    let result: Result<ChatResponse, String> = chat_backend
+        .chat(&params.messages, system_prompt, &params.tools)
+        .await;
+
+    match result {
+        Ok(response) => {
+            ResponseEnvelope::ok(req.id, serde_json::to_value(response).unwrap_or_default())
+        }
+        Err(error) => ResponseEnvelope::err(req.id, error),
     }
 }
 
@@ -197,13 +263,35 @@ async fn handle_subscribe(
     req: &RequestEnvelope,
     subs: &Arc<SubscriberRegistry>,
     writer: &Arc<Mutex<tokio::io::WriteHalf<TcpStream>>>,
-) -> ResponseEnvelope {
-    let filter: SubscribeFilter = serde_json::from_value(req.params["filter"].clone())
-        .unwrap_or_else(|_| SubscribeFilter::all());
+) -> (ResponseEnvelope, Option<oneshot::Sender<()>>) {
+    let Some(filter_value) = req.params.get("filter") else {
+        return (
+            ResponseEnvelope::err(req.id, "missing subscription filter"),
+            None,
+        );
+    };
+    let filter: SubscribeFilter = match serde_json::from_value(filter_value.clone()) {
+        Ok(filter) => filter,
+        Err(error) => {
+            return (
+                ResponseEnvelope::err(req.id, format!("invalid subscription filter: {error}")),
+                None,
+            );
+        }
+    };
+    if let Err(error) = filter.validate() {
+        return (ResponseEnvelope::err(req.id, error), None);
+    }
     let (sub_id, mut rx) = subs.register(filter).await;
+    let (activate_tx, activate_rx) = oneshot::channel();
 
     let fwd_writer = writer.clone();
+    let fwd_subs = subs.clone();
     tokio::spawn(async move {
+        if activate_rx.await.is_err() {
+            fwd_subs.unregister(sub_id).await;
+            return;
+        }
         while let Some(event) = rx.recv().await {
             let frame = EventFrame {
                 subscription_id: sub_id,
@@ -215,40 +303,189 @@ async fn handle_subscribe(
                 break;
             }
         }
+        fwd_subs.unregister(sub_id).await;
     });
 
-    ResponseEnvelope::ok(req.id, serde_json::json!({ "subscription_id": sub_id }))
+    (
+        ResponseEnvelope::ok(req.id, serde_json::json!({ "subscription_id": sub_id })),
+        Some(activate_tx),
+    )
 }
 
 async fn handle_unsubscribe(
     req: &RequestEnvelope,
     subs: &Arc<SubscriberRegistry>,
 ) -> ResponseEnvelope {
-    let sub_id = req.params["subscription_id"].as_u64().unwrap_or(0);
+    let Some(sub_id) = req.params["subscription_id"].as_u64() else {
+        return ResponseEnvelope::err(req.id, "missing or invalid subscription_id");
+    };
     subs.unregister(sub_id).await;
     ResponseEnvelope::ok(req.id, serde_json::json!({ "unsubscribed": sub_id }))
 }
 
-async fn handle_get_agent_profiles(req: &RequestEnvelope, project_root: &Path) -> ResponseEnvelope {
-    let profiles = load_agent_profiles(project_root);
+async fn handle_get_agent_profiles(req: &RequestEnvelope, state: &DaemonState) -> ResponseEnvelope {
+    let profiles = state.behavior_factory.profiles();
     let entries: HashMap<String, AgentProfileEntry> = profiles
-        .into_iter()
+        .iter()
         .map(|(name, ap)| {
             (
-                name,
+                name.clone(),
                 AgentProfileEntry {
-                    name: ap.name,
-                    description: ap.description,
-                    provider: ap.provider,
-                    model: ap.model,
-                    api_key: ap.api_key,
-                    base_url: ap.base_url,
+                    name: ap.name.clone(),
+                    description: ap.description.clone(),
+                    provider: ap.provider.clone(),
+                    model: ap.model.clone(),
+                    // Profile metadata is useful to clients, but resolved credentials
+                    // must remain inside the daemon process.
+                    api_key: String::new(),
+                    base_url: ap.base_url.clone(),
                     temperature: ap.temperature,
-                    prompt: ap.prompt,
+                    prompt: ap.prompt.clone(),
                     tool_permissions: ap.tool_permissions,
                 },
             )
         })
         .collect();
     ResponseEnvelope::ok(req.id, serde_json::to_value(entries).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex as StdMutex};
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use kxai_agents::factory::AppBehaviorFactory;
+    use kxai_client::transport;
+    use kxai_core::agent::AgentProfile;
+    use kxai_core::event::EventBus;
+    use kxai_infrastructure::llm::{Conversation, Response, SamplingBackend};
+    use kxai_infrastructure::repository::MockRepository;
+    use kxai_shared::event::Event;
+    use kxai_shared::protocol::{
+        ChatCompletionParams, ChatCompletionResult, ChatMessage, EventFrame, RequestEnvelope,
+        ResponseEnvelope, SubscribeFilter,
+    };
+    use kxai_shared::task::ToolPermissions;
+    use tokio::io::BufReader;
+    use tokio::net::{TcpListener, TcpStream};
+    use tokio::sync::Mutex;
+
+    use super::{handle_chat_completion, handle_subscribe, send_response};
+    use crate::subscriber::SubscriberRegistry;
+
+    struct RecordingBackend(Arc<StdMutex<Option<String>>>);
+
+    #[async_trait]
+    impl SamplingBackend for RecordingBackend {
+        async fn think(
+            &self,
+            conversation: Conversation,
+        ) -> Result<Response, kxai_shared::error::LLMError> {
+            *self.0.lock().unwrap() = conversation.system_prompt;
+            Ok(Response {
+                content: "daemon response".into(),
+                token_usage: 7,
+                tool_calls: Vec::new(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_completion_uses_daemon_profile_prompt_and_backend() {
+        let seen_prompt = Arc::new(StdMutex::new(None));
+        let profile = AgentProfile {
+            name: "build".into(),
+            description: "build".into(),
+            provider: "invalid-provider-for-fallback".into(),
+            model: "configured-model".into(),
+            api_key: String::new(),
+            base_url: None,
+            temperature: 0.7,
+            prompt: "daemon profile prompt".into(),
+            tool_permissions: ToolPermissions::default(),
+        };
+        let factory = AppBehaviorFactory::with_profiles(
+            Arc::new(RecordingBackend(seen_prompt.clone())),
+            Arc::new(MockRepository::new()),
+            "default-model".into(),
+            "mock".into(),
+            None,
+            HashMap::from([("build".into(), profile)]),
+        );
+        let params = ChatCompletionParams {
+            profile_name: Some("build".into()),
+            messages: vec![ChatMessage::user("hello")],
+            system_prompt: Some("client fallback prompt".into()),
+            tools: Vec::new(),
+        };
+        let request = RequestEnvelope {
+            id: 9,
+            method: "chat_completion".into(),
+            params: serde_json::to_value(params).unwrap(),
+        };
+
+        let response = handle_chat_completion(&request, &factory).await;
+        let result: ChatCompletionResult =
+            serde_json::from_value(response.result.unwrap()).unwrap();
+
+        assert_eq!(result.content, "daemon response");
+        assert_eq!(result.token_usage, 7);
+        assert_eq!(
+            seen_prompt.lock().unwrap().as_deref(),
+            Some("daemon profile prompt")
+        );
+    }
+
+    #[tokio::test]
+    async fn subscription_forwarding_waits_for_response_acknowledgement() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let client_connect =
+            tokio::spawn(async move { TcpStream::connect(address).await.unwrap() });
+        let (server, _) = listener.accept().await.unwrap();
+        let client = client_connect.await.unwrap();
+        let (_reader, writer) = tokio::io::split(server);
+        let writer = Arc::new(Mutex::new(writer));
+        let mut client_reader = BufReader::new(client);
+        let bus = Arc::new(EventBus::new());
+        let registry = Arc::new(SubscriberRegistry::new());
+        registry.spawn_fan_out(&bus);
+        let request = RequestEnvelope {
+            id: 7,
+            method: "subscribe".into(),
+            params: serde_json::json!({ "filter": SubscribeFilter::all() }),
+        };
+
+        let (response, activate) = handle_subscribe(&request, &registry, &writer).await;
+        bus.publish(Event::Tick, None, None, None).await.unwrap();
+        tokio::task::yield_now().await;
+
+        assert!(
+            tokio::time::timeout(
+                Duration::from_millis(20),
+                transport::recv_frame_stream(&mut client_reader),
+            )
+            .await
+            .is_err()
+        );
+
+        send_response(&writer, &response).await.unwrap();
+        activate.unwrap().send(()).unwrap();
+
+        let response_value = transport::recv_frame_stream(&mut client_reader)
+            .await
+            .unwrap()
+            .unwrap();
+        let response: ResponseEnvelope = serde_json::from_value(response_value).unwrap();
+        assert_eq!(response.id, 7);
+
+        let event_value = transport::recv_frame_stream(&mut client_reader)
+            .await
+            .unwrap()
+            .unwrap();
+        let event: EventFrame = serde_json::from_value(event_value).unwrap();
+        assert!(matches!(event.event.event, Event::Tick));
+    }
 }

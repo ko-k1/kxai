@@ -12,7 +12,7 @@ mod shell;
 mod update;
 mod view;
 
-use std::{fs, io, path::Path};
+use std::{fs, io};
 
 use anyhow::Context;
 use tracing_subscriber::EnvFilter;
@@ -20,12 +20,6 @@ use tracing_subscriber::EnvFilter;
 use crate::app::App;
 
 fn main() -> anyhow::Result<()> {
-    dotenvy::dotenv().ok();
-    let kxai_env = Path::new(".kxai/.env");
-    if kxai_env.exists() {
-        dotenvy::from_path(kxai_env).ok();
-    }
-
     let rt = tokio::runtime::Runtime::new().context("create tokio runtime")?;
     let _guard = rt.enter();
 

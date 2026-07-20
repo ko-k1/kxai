@@ -62,38 +62,39 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let project_root = resolve_project_root(Path::new(&root), &self.daemon);
-        if let Some((backend, model_name, system_prompt)) =
-            load_agent_backend(agent_type, &project_root, &self.daemon)
-        {
-            let ignore_set =
-                kxai_infrastructure::chat_tools::load_agentignore(&project_root.join(".koteli"));
-            let tools =
-                load_agent_tools(agent_type, &root, self.daemon.daemon_client(), ignore_set);
-            let allow_destructive =
-                resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
-            let config = ChatConfig {
-                allow_destructive,
-                system_prompt,
-                ..Default::default()
-            };
-            let session_id = self.focused_session_id();
-            let Some((agent_name, model_name)) = self.chat_model_mut().map(|chat| {
-                chat.current_agent = agent_type;
-                chat.switch_agent(backend, tools, config, model_name);
-                (
-                    chat.current_agent.name().to_string(),
-                    chat.model_name.clone(),
-                )
-            }) else {
-                return;
-            };
-            if let Some(session_id) = session_id {
-                self.session_store
-                    .update_agent_model(session_id, &agent_name, &model_name);
-            }
-        } else {
-            self.status_message = "No LLM provider configured for this agent".into();
+        let project_root = resolve_project_root(Path::new(&root));
+        let (backend, model_name, system_prompt) =
+            load_agent_backend(agent_type, &self.daemon, self.chat_daemon_port.clone());
+        let ignore_set =
+            kxai_infrastructure::chat_tools::load_agentignore(&project_root.join(".koteli"));
+        let tools = load_agent_tools(
+            agent_type,
+            &root,
+            self.daemon.daemon_client(),
+            self.daemon.get_project_root(),
+            ignore_set,
+        );
+        let allow_destructive =
+            resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
+        let config = ChatConfig {
+            allow_destructive,
+            system_prompt,
+            ..Default::default()
+        };
+        let session_id = self.focused_session_id();
+        let Some((agent_name, model_name)) = self.chat_model_mut().map(|chat| {
+            chat.current_agent = agent_type;
+            chat.switch_agent(backend, tools, config, model_name);
+            (
+                chat.current_agent.name().to_string(),
+                chat.model_name.clone(),
+            )
+        }) else {
+            return;
+        };
+        if let Some(session_id) = session_id {
+            self.session_store
+                .update_agent_model(session_id, &agent_name, &model_name);
         }
     }
 
@@ -179,18 +180,20 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let project_root = resolve_project_root(Path::new(&root), &self.daemon);
+        let project_root = resolve_project_root(Path::new(&root));
 
-        let Some((backend, model_name, system_prompt)) =
-            load_agent_backend(agent_type, &project_root, &self.daemon)
-        else {
-            self.status_message = "No LLM provider configured for this session's agent".into();
-            return None;
-        };
+        let (backend, model_name, system_prompt) =
+            load_agent_backend(agent_type, &self.daemon, self.chat_daemon_port.clone());
 
         let ignore_set =
             kxai_infrastructure::chat_tools::load_agentignore(&project_root.join(".koteli"));
-        let tools = load_agent_tools(agent_type, &root, self.daemon.daemon_client(), ignore_set);
+        let tools = load_agent_tools(
+            agent_type,
+            &root,
+            self.daemon.daemon_client(),
+            self.daemon.get_project_root(),
+            ignore_set,
+        );
         let allow_destructive =
             resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
         let config = ChatConfig {
@@ -226,33 +229,33 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let project_root = resolve_project_root(Path::new(&root), &self.daemon);
-        if let Some((backend, model_name, system_prompt)) =
-            load_agent_backend(agent_type, &project_root, &self.daemon)
-        {
-            let daemon_client = self.daemon.daemon_client();
-            let ignore_set =
-                kxai_infrastructure::chat_tools::load_agentignore(&project_root.join(".koteli"));
-            let tools = load_agent_tools(agent_type, &root, daemon_client, ignore_set);
-            let allow_destructive =
-                resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
-            let config = ChatConfig {
-                allow_destructive,
-                system_prompt,
-                ..Default::default()
-            };
-            let mut chat = ChatModel::new(backend, tools, config);
-            chat.current_agent = agent_type;
-            chat.model_name = model_name;
-            self.session_store.current_id = None;
-            self.active_shell_session = None;
-            self.set_chat_model(chat);
-            self.mode = Mode::Chat;
-        } else {
-            self.status_message =
-                "No LLM provider configured. Set --llm-provider or configure .kxai/kxai.toml"
-                    .into();
-        }
+        let project_root = resolve_project_root(Path::new(&root));
+        let (backend, model_name, system_prompt) =
+            load_agent_backend(agent_type, &self.daemon, self.chat_daemon_port.clone());
+        let daemon_client = self.daemon.daemon_client();
+        let ignore_set =
+            kxai_infrastructure::chat_tools::load_agentignore(&project_root.join(".koteli"));
+        let tools = load_agent_tools(
+            agent_type,
+            &root,
+            daemon_client,
+            self.daemon.get_project_root(),
+            ignore_set,
+        );
+        let allow_destructive =
+            resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
+        let config = ChatConfig {
+            allow_destructive,
+            system_prompt,
+            ..Default::default()
+        };
+        let mut chat = ChatModel::new(backend, tools, config);
+        chat.current_agent = agent_type;
+        chat.model_name = model_name;
+        self.session_store.current_id = None;
+        self.active_shell_session = None;
+        self.set_chat_model(chat);
+        self.mode = Mode::Chat;
     }
 
     pub fn sync_chat_session(&mut self) {
@@ -330,7 +333,7 @@ impl App {
     }
 
     pub(super) fn rebind_session_store_to_daemon(&mut self) {
-        let kxai_dir = resolve_session_kxai_dir(Path::new(&self.current_dir), &self.daemon);
+        let kxai_dir = resolve_session_kxai_dir(self.daemon.get_project_root());
         if self.session_store.kxai_dir() == kxai_dir.as_path() {
             return;
         }
@@ -347,6 +350,37 @@ impl App {
             }
         }
         self.sync_chat_session();
+    }
+
+    pub(super) fn refresh_chat_runtime(&mut self) {
+        let root = self.current_dir.clone();
+        let project_root = resolve_project_root(Path::new(&root));
+        let ignore_set =
+            kxai_infrastructure::chat_tools::load_agentignore(&project_root.join(".koteli"));
+        let daemon_client = self.daemon.daemon_client();
+        let daemon_root = self.daemon.get_project_root().map(str::to_owned);
+        let profiles = self.daemon.get_agent_profiles().clone();
+        let default_model = self.daemon.get_llm_model().map(str::to_owned);
+        let Some(workspace) = self.chat_workspace.as_mut() else {
+            return;
+        };
+
+        for tab in workspace.tabs_mut() {
+            let agent = tab.chat.current_agent;
+            let tools = load_agent_tools(
+                agent,
+                &root,
+                daemon_client.clone(),
+                daemon_root.as_deref(),
+                ignore_set.clone(),
+            );
+            let model = profiles
+                .get(agent.profile_name())
+                .map(|profile| profile.model.clone())
+                .or_else(|| default_model.clone())
+                .unwrap_or_else(|| "daemon".into());
+            tab.chat.replace_runtime(tools, model);
+        }
     }
 
     pub fn start_new_chat_session(&mut self) {

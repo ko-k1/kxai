@@ -35,10 +35,21 @@ pub struct RuntimeBootstrap {
     pub tasks: Arc<RwLock<HashMap<TaskId, Task>>>,
     pub cmd_tx: mpsc::Sender<RuntimeCommand>,
     pub provider_health: Arc<ProviderHealth>,
+    pub behavior_factory: Arc<AppBehaviorFactory>,
     pub runtime_handle: JoinHandle<()>,
 }
 
 pub async fn bootstrap_runtime(config: &ResolvedDaemonConfig) -> RuntimeBootstrap {
+    try_bootstrap_runtime(config)
+        .await
+        .expect("failed to initialize daemon runtime")
+}
+
+/// Fallible runtime bootstrap used by process boundaries so startup errors are
+/// returned to the caller instead of panicking.
+pub async fn try_bootstrap_runtime(
+    config: &ResolvedDaemonConfig,
+) -> anyhow::Result<RuntimeBootstrap> {
     let event_bus = Arc::new(EventBus::new());
     let scheduler = Arc::new(RwLock::new(Scheduler::new(config.workers)));
 
@@ -127,7 +138,10 @@ pub async fn bootstrap_runtime(config: &ResolvedDaemonConfig) -> RuntimeBootstra
     let repo: Arc<dyn Repository> = match &config.repo_path {
         Some(path) => {
             info!("using filesystem repository: {}", path.display());
-            Arc::new(FilesystemRepository::create(path.clone(), config.sandbox))
+            Arc::new(FilesystemRepository::try_create(
+                path.clone(),
+                config.sandbox,
+            )?)
         }
         None => {
             info!("using in-memory mock repository");
@@ -174,15 +188,16 @@ pub async fn bootstrap_runtime(config: &ResolvedDaemonConfig) -> RuntimeBootstra
         runtime.run().await;
     });
 
-    RuntimeBootstrap {
+    Ok(RuntimeBootstrap {
         event_bus,
         scheduler,
         running_agents,
         tasks,
         cmd_tx,
         provider_health,
+        behavior_factory,
         runtime_handle,
-    }
+    })
 }
 
 fn create_behavior_factory(

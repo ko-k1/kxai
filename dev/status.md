@@ -1,6 +1,6 @@
 ---
 title: Project Status
-last_updated: 2026-06-29
+last_updated: 2026-07-16
 build_command: cargo build --workspace --exclude kxai-gui
 test_command: cargo test --workspace --exclude kxai-gui
 ---
@@ -14,14 +14,14 @@ test_command: cargo test --workspace --exclude kxai-gui
 
 | Package | Type | Build | Tests |
 |---------|------|-------|-------|
-| `kxai-shared` | lib | ✅ | ✅ pass |
-| `kxai-core` | lib | ✅ | ✅ pass |
-| `kxai-client` | lib | ✅ | ✅ pass |
-| `kxai-agents` | lib | ✅ | ✅ 5 pass |
-| `kxai-infrastructure` | lib | ✅ | ✅ 23 pass |
+| `kxai-shared` | lib | ✅ | ✅ 4 pass |
+| `kxai-core` | lib | ✅ | ✅ 17 pass |
+| `kxai-client` | lib | ✅ | ✅ 2 pass |
+| `kxai-agents` | lib | ✅ | ✅ 8 pass |
+| `kxai-infrastructure` | lib | ✅ | ✅ 50 pass |
 | `kxai-cli` | bin | ✅ | ✅ pass |
-| `kxai-tui` | bin | ✅ | ✅ pass |
-| `kxaid` | bin | ✅ | ✅ pass |
+| `kxai-tui` | bin | ✅ | ✅ 121 pass |
+| `kxaid` | bin | ✅ | ✅ 14 pass |
 | `kxai-gui` | bin | ⚠️ needs GPU deps | — |
 
 ## Consumer Apps
@@ -93,4 +93,7 @@ cargo run -p kxai-tui
 
 # Run all tests
 cargo test --workspace --exclude kxai-gui
+
+# Lower-memory CI/development environments
+CARGO_BUILD_JOBS=1 RUSTFLAGS='-C debuginfo=0' cargo test --workspace --exclude kxai-gui
 ```

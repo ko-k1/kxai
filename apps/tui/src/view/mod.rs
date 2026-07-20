@@ -26,7 +26,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 }
 
 fn draw_body(f: &mut Frame, area: Rect, app: &mut App) {
-    if !app.connected {
+    if !app.connected && app.mode != Mode::Chat {
         if app.mode == Mode::ManualConnect {
             self::connection::draw_manual_connect(f, area, app);
         } else {

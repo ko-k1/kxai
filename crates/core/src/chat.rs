@@ -7,6 +7,8 @@ use crate::tool::ToolResult;
 use crate::tool::{ChatMessage, Tool, ToolCall, ToolDef};
 use crate::tool_loop::{ToolDecision, ToolLoopConfig, ToolLoopObserver, run_tool_loop};
 
+pub use kxai_shared::protocol::ChatCompletionResult as ChatResponse;
+
 #[derive(Debug)]
 pub enum ConfirmationAction {
     AllowOnce,
@@ -68,13 +70,6 @@ pub enum ChatEvent {
     TokenUsage(u64),
     Done,
     Error(String),
-}
-
-#[derive(Debug, Clone)]
-pub struct ChatResponse {
-    pub content: String,
-    pub tool_calls: Vec<ToolCall>,
-    pub token_usage: u64,
 }
 
 #[async_trait]
@@ -167,6 +162,18 @@ struct ChatLoopObserver {
     starting_token_usage: u64,
 }
 
+fn summarize_tool_result(text: &str) -> String {
+    let char_count = text.chars().count();
+    if char_count > 80 {
+        format!(
+            "{}... ({char_count} chars)",
+            text.chars().take(80).collect::<String>()
+        )
+    } else {
+        text.to_string()
+    }
+}
+
 #[async_trait]
 impl ToolLoopObserver for ChatLoopObserver {
     async fn on_token(&mut self, token: &str) {
@@ -224,14 +231,9 @@ impl ToolLoopObserver for ChatLoopObserver {
     async fn on_tool_result(&mut self, call: &ToolCall, result: &ToolResult) {
         match result {
             ToolResult::Text(text) => {
-                let summary = if text.len() > 80 {
-                    format!("{}... ({} chars)", &text[..80], text.len())
-                } else {
-                    text.clone()
-                };
                 let _ = self.events.send(ChatEvent::ToolSuccess {
                     id: call.id.clone(),
-                    summary,
+                    summary: summarize_tool_result(text),
                 });
             }
             ToolResult::Error(error) => {
@@ -246,5 +248,22 @@ impl ToolLoopObserver for ChatLoopObserver {
 
     async fn on_max_turns(&mut self, message: &str) {
         let _ = self.events.send(ChatEvent::Token(message.into()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::summarize_tool_result;
+
+    #[test]
+    fn summarizes_multibyte_tool_results_at_character_boundary() {
+        let eighty = "界".repeat(80);
+        assert_eq!(summarize_tool_result(&eighty), eighty);
+
+        let eighty_one = "界".repeat(81);
+        assert_eq!(
+            summarize_tool_result(&eighty_one),
+            format!("{}... (81 chars)", "界".repeat(80))
+        );
     }
 }

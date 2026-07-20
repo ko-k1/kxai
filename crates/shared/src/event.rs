@@ -149,13 +149,7 @@ impl Event {
             Event::AgentNodeThinking { id, step, .. } => {
                 format!("💭 Agent {id} thinking: {step}")
             }
-            Event::AgentNodeToolCall {
-                id,
-                tool,
-                args: _,
-                result: _,
-                ..
-            } => {
+            Event::AgentNodeToolCall { id, tool, .. } => {
                 format!("🔧 Agent {id} tool: {tool}")
             }
             Event::AgentNodeOutput { id, summary, .. } => {

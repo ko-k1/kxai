@@ -5,6 +5,100 @@ use crate::event::EventRecord;
 use crate::id::{AgentId, TaskId};
 use crate::task::ToolPermissions;
 
+// ── Chat wire values ──────────────────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ToolDef {
+    pub name: String,
+    pub description: String,
+    pub input_schema: serde_json::Value,
+    pub is_destructive: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub args: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub role: ChatRole,
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_call_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_calls: Vec<ToolCall>,
+}
+
+impl ChatMessage {
+    pub fn user(content: impl Into<String>) -> Self {
+        Self {
+            role: ChatRole::User,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: Vec::new(),
+        }
+    }
+
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Self {
+            role: ChatRole::Assistant,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: Vec::new(),
+        }
+    }
+
+    pub fn assistant_with_tool_calls(
+        content: impl Into<String>,
+        tool_calls: Vec<ToolCall>,
+    ) -> Self {
+        Self {
+            role: ChatRole::Assistant,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls,
+        }
+    }
+
+    pub fn tool(tool_call_id: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            role: ChatRole::Tool,
+            content: content.into(),
+            tool_call_id: Some(tool_call_id.into()),
+            tool_calls: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatRole {
+    User,
+    Assistant,
+    Tool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatCompletionParams {
+    #[serde(default)]
+    pub profile_name: Option<String>,
+    pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub system_prompt: Option<String>,
+    #[serde(default)]
+    pub tools: Vec<ToolDef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatCompletionResult {
+    pub content: String,
+    pub tool_calls: Vec<ToolCall>,
+    pub token_usage: u64,
+}
+
 // ── Transport framing ──────────────────────────────────────
 
 /// Single request frame over TCP.
@@ -82,6 +176,19 @@ impl SubscribeFilter {
         }
     }
 
+    pub fn validate(&self) -> Result<(), String> {
+        match self.kind.as_str() {
+            "all" => Ok(()),
+            "task" => serde_json::from_value::<TaskId>(self.value.clone())
+                .map(|_| ())
+                .map_err(|error| format!("invalid task subscription filter: {error}")),
+            "agent" => serde_json::from_value::<AgentId>(self.value.clone())
+                .map(|_| ())
+                .map_err(|error| format!("invalid agent subscription filter: {error}")),
+            kind => Err(format!("unknown subscription filter kind: {kind}")),
+        }
+    }
+
     pub fn matches(&self, record: &EventRecord) -> bool {
         match self.kind.as_str() {
             "all" => true,
@@ -151,6 +258,112 @@ mod tests {
         ] {
             assert!(filter.matches(&record(agent_id, event)));
         }
+    }
+
+    #[test]
+    fn subscription_filter_validation_rejects_unknown_and_malformed_filters() {
+        assert!(SubscribeFilter::all().validate().is_ok());
+        assert!(
+            SubscribeFilter {
+                kind: "unknown".into(),
+                value: serde_json::Value::Null,
+            }
+            .validate()
+            .is_err()
+        );
+        assert!(
+            SubscribeFilter::task_str("not-a-task-id")
+                .validate()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn daemon_status_serialization_never_exports_model_configuration() {
+        let status = DaemonStatusResult {
+            running_tasks: 0,
+            queued_tasks: 0,
+            total_events: 0,
+            uptime_secs: 0,
+            subscriber_count: 0,
+            project_root: None,
+            llm_provider: Some("test".into()),
+            llm_api_key: Some("super-secret".into()),
+            llm_model: None,
+            llm_base_url: Some("https://private.example".into()),
+            llm_temperature: Some(1.2),
+            provider_status: Some(ProviderStatus {
+                provider: "test".into(),
+                model: Some("test-model".into()),
+                base_url: Some("https://provider-private.example".into()),
+                state: ProviderReadinessState::Configured,
+                last_error_kind: None,
+                last_error_message: None,
+                retry_after: None,
+                last_checked_at: None,
+                updated_at: "now".into(),
+            }),
+        };
+
+        let serialized = serde_json::to_string(&status).unwrap();
+
+        assert!(!serialized.contains("super-secret"));
+        assert!(!serialized.contains("llm_api_key"));
+        assert!(!serialized.contains("llm_base_url"));
+        assert!(!serialized.contains("llm_temperature"));
+        assert!(!serialized.contains("private.example"));
+    }
+
+    #[test]
+    fn agent_profile_serialization_never_exports_api_key() {
+        let profile = AgentProfileEntry {
+            name: "test".into(),
+            description: "test".into(),
+            provider: "test".into(),
+            model: "test".into(),
+            api_key: "profile-secret".into(),
+            base_url: None,
+            temperature: 0.7,
+            prompt: String::new(),
+            tool_permissions: ToolPermissions::default(),
+        };
+
+        let serialized = serde_json::to_string(&profile).unwrap();
+
+        assert!(!serialized.contains("profile-secret"));
+        assert!(!serialized.contains("api_key"));
+        assert!(!serialized.contains("base_url"));
+        assert!(!serialized.contains("temperature"));
+        assert!(!serialized.contains("prompt"));
+    }
+
+    #[test]
+    fn chat_completion_round_trips_tool_values() {
+        let params = ChatCompletionParams {
+            profile_name: Some("build".into()),
+            messages: vec![ChatMessage::assistant_with_tool_calls(
+                "checking",
+                vec![ToolCall {
+                    id: "call-1".into(),
+                    name: "read_file".into(),
+                    args: serde_json::json!({ "path": "src/main.rs" }),
+                }],
+            )],
+            system_prompt: Some("fallback".into()),
+            tools: vec![ToolDef {
+                name: "read_file".into(),
+                description: "Read a file".into(),
+                input_schema: serde_json::json!({ "type": "object" }),
+                is_destructive: false,
+            }],
+        };
+
+        let decoded: ChatCompletionParams =
+            serde_json::from_value(serde_json::to_value(params).unwrap()).unwrap();
+
+        assert_eq!(decoded.profile_name.as_deref(), Some("build"));
+        assert_eq!(decoded.messages[0].tool_calls[0].name, "read_file");
+        assert_eq!(decoded.tools[0].name, "read_file");
     }
 }
 
@@ -253,7 +466,7 @@ pub struct ProviderStatus {
     pub provider: String,
     #[serde(default)]
     pub model: Option<String>,
-    #[serde(default)]
+    #[serde(skip_serializing, default)]
     pub base_url: Option<String>,
     pub state: ProviderReadinessState,
     #[serde(default)]
@@ -279,13 +492,13 @@ pub struct DaemonStatusResult {
     pub project_root: Option<String>,
     #[serde(default)]
     pub llm_provider: Option<String>,
-    #[serde(default)]
+    #[serde(skip_serializing, default)]
     pub llm_api_key: Option<String>,
     #[serde(default)]
     pub llm_model: Option<String>,
-    #[serde(default)]
+    #[serde(skip_serializing, default)]
     pub llm_base_url: Option<String>,
-    #[serde(default)]
+    #[serde(skip_serializing, default)]
     pub llm_temperature: Option<f64>,
     #[serde(default)]
     pub provider_status: Option<ProviderStatus>,
@@ -309,9 +522,13 @@ pub struct AgentProfileEntry {
     pub description: String,
     pub provider: String,
     pub model: String,
+    #[serde(skip_serializing, default)]
     pub api_key: String,
+    #[serde(skip_serializing, default)]
     pub base_url: Option<String>,
+    #[serde(skip_serializing, default)]
     pub temperature: f64,
+    #[serde(skip_serializing, default)]
     pub prompt: String,
     pub tool_permissions: ToolPermissions,
 }

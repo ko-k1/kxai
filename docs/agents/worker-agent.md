@@ -1,6 +1,6 @@
 ---
 title: Worker Agent
-last_updated: 2026-06-29
+last_updated: 2026-07-16
 ---
 
 # Worker Agent
@@ -10,7 +10,9 @@ last_updated: 2026-06-29
 `WorkerAgent` executes single-file task work through a real
 `SamplingBackend` pipeline. It snapshots task files, assembles prompt context,
 calls the model, executes repository tools, emits runtime events, and reports
-`AgentOutput` changes.
+`AgentOutput` changes. Repository tool writes are held in a per-worker
+`WorkspaceRepository`; the shared repository is only changed later by the
+validated workflow commit.
 
 The old `MockWorkerAgent` name remains only as a temporary type alias for
 compatibility. `AppBehaviorFactory` constructs `WorkerAgent` directly.
@@ -37,6 +39,10 @@ behavior stays at the edges.
 - Write enforcement stays layered: task writable paths are checked by the
   worker tool and repository capabilities are still enforced by
   `CapabilityEnforcer`.
+- Worker write isolation is real, but stable snapshot reads are still partial:
+  reads not already in the overlay fall through to the live base repository.
+  Original content hashes prevent a later commit from silently overwriting a
+  concurrently modified target.
 - The non-GUI verification gate is `cargo test --workspace --exclude kxai-gui`.
   The GUI remains platform/GPU-dependent and is not part of this refactor gate.
 
@@ -49,5 +55,6 @@ cargo test --workspace --exclude kxai-gui
 ```
 
 Worker behavior is covered by tests for plain text responses, tool calls,
-write-scope denial, unknown tools, and output change tracking. Chat behavior
-continues to pass the existing chat-agent tests while using the shared loop.
+write-scope denial, unknown tools, output change tracking, and proof that tool
+writes do not mutate the shared repository. Chat behavior continues to pass
+the existing chat-agent tests while using the shared loop.

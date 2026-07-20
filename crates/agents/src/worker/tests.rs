@@ -297,8 +297,34 @@ async fn worker_tracks_created_output_change() {
     assert_eq!(output.changes[0].path, "src/new.rs");
     assert_eq!(output.changes[0].new_content, b"pub fn new_item() {}\n");
     assert_eq!(output.changes[0].change_type, ChangeType::Create);
+    assert!(!repo.exists(&PathBuf::from("src/new.rs")).await.unwrap());
+}
+
+#[tokio::test]
+async fn worker_tracks_modified_output_without_mutating_shared_repository() {
+    let repo = Arc::new(MockRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"old")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "updating",
+            3,
+            vec![tool_call(
+                "write_file",
+                json!({"path": "src/lib.rs", "content": "new"}),
+            )],
+        ),
+        response("updated", 2, vec![]),
+    ]));
+
+    let (output, _) = run_worker(task("src/lib.rs"), backend, repo.clone()).await;
+
+    assert_eq!(output.changes.len(), 1);
+    assert_eq!(output.changes[0].change_type, ChangeType::Modify);
+    assert!(output.changes[0].old_hash.is_some());
     assert_eq!(
-        repo.read_file(&PathBuf::from("src/new.rs")).await.unwrap(),
-        b"pub fn new_item() {}\n"
+        repo.read_file(&PathBuf::from("src/lib.rs")).await.unwrap(),
+        b"old"
     );
 }

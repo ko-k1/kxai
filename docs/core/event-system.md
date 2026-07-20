@@ -53,9 +53,11 @@ enum SystemError {
 
 enum TaskError {
     DependencyFailed { task_id: TaskId, reason: String },
+    Cancelled { task_id: TaskId },
     BudgetExceeded { kind: BudgetKind, limit: u64, actual: u64 },
     InvalidState { expected: TaskState, actual: TaskState },
     RetryExhausted { attempts: u8, last_error: Box<SystemError> },
+    ValidationFailed { reasons: Vec<String>, is_fatal: bool },
     Timeout(Duration),
 }
 

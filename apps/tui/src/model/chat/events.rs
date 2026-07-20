@@ -169,6 +169,14 @@ impl ChatModel {
             self.model_name
         ));
     }
+
+    pub fn replace_runtime(&mut self, tools: Vec<Arc<dyn Tool>>, model_name: String) {
+        if !self.agent_busy {
+            self.tools = tools;
+            self.model_name = model_name;
+        }
+    }
+
     fn finish_pending_response(&mut self) {
         let Some(footer) = self.pending_response_footer.take() else {
             return;

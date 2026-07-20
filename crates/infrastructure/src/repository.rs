@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use kxai_shared::error::RepoError;
@@ -20,6 +20,138 @@ pub trait Repository: Send + Sync {
     async fn exists(&self, path: &Path) -> Result<bool, RepoError>;
     async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, RepoError>;
     async fn diff(&self, from: &SnapshotId, to: &SnapshotId) -> Result<Vec<FileChange>, RepoError>;
+}
+
+/// A per-worker write overlay. Reads fall through to the shared repository,
+/// while writes remain private until the workflow validates and commits the
+/// resulting `FileChange` values against the shared repository.
+pub struct WorkspaceRepository {
+    base: Arc<dyn Repository>,
+    files: RwLock<HashMap<PathBuf, Vec<u8>>>,
+}
+
+impl WorkspaceRepository {
+    pub fn new(base: Arc<dyn Repository>) -> Self {
+        Self {
+            base,
+            files: RwLock::new(HashMap::new()),
+        }
+    }
+}
+
+pub fn content_hash(content: &[u8]) -> String {
+    blake3::hash(content).to_hex().to_string()
+}
+
+fn validate_workspace_path(path: &Path) -> Result<PathBuf, RepoError> {
+    if path.as_os_str().is_empty() || path.is_absolute() {
+        return Err(RepoError::InvalidPath {
+            path: path.to_path_buf(),
+            reason: "path must be a non-empty repository-relative path".into(),
+        });
+    }
+
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => normalized.push(part),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(RepoError::InvalidPath {
+                    path: path.to_path_buf(),
+                    reason: "path traversal is not allowed".into(),
+                });
+            }
+        }
+    }
+
+    if normalized.as_os_str().is_empty()
+        || normalized == Path::new(".kxai/store")
+        || normalized.starts_with(".kxai/store")
+    {
+        return Err(RepoError::InvalidPath {
+            path: path.to_path_buf(),
+            reason: "path targets repository-internal storage".into(),
+        });
+    }
+    Ok(normalized)
+}
+
+#[async_trait]
+impl Repository for WorkspaceRepository {
+    async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
+        let path = validate_workspace_path(path)?;
+        if let Some(content) = self
+            .files
+            .read()
+            .map_err(|e| RepoError::LockPoisoned(format!("workspace read lock poisoned: {e:?}")))?
+            .get(&path)
+            .cloned()
+        {
+            return Ok(content);
+        }
+        self.base.read_file(&path).await
+    }
+
+    async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
+        let path = validate_workspace_path(path)?;
+        self.files
+            .write()
+            .map_err(|e| RepoError::LockPoisoned(format!("workspace write lock poisoned: {e:?}")))?
+            .insert(path, content.to_vec());
+        Ok(())
+    }
+
+    async fn snapshot(&self, scope: &[PathBuf]) -> Result<RepoSnapshot, RepoError> {
+        self.base.snapshot(scope).await
+    }
+
+    async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError> {
+        self.base.propose_change(proposal).await
+    }
+
+    async fn commit(
+        &self,
+        proposal_id: kxai_shared::id::ProposalId,
+    ) -> Result<CommitId, RepoError> {
+        self.base.commit(proposal_id).await
+    }
+
+    async fn rollback(&self, snapshot: RepoSnapshot) -> Result<(), RepoError> {
+        self.base.rollback(snapshot).await
+    }
+
+    async fn exists(&self, path: &Path) -> Result<bool, RepoError> {
+        let path = validate_workspace_path(path)?;
+        if self
+            .files
+            .read()
+            .map_err(|e| RepoError::LockPoisoned(format!("workspace exists lock poisoned: {e:?}")))?
+            .contains_key(&path)
+        {
+            return Ok(true);
+        }
+        self.base.exists(&path).await
+    }
+
+    async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, RepoError> {
+        let matcher = globset::Glob::new(pattern)
+            .map_err(|e| RepoError::InvalidGlobPattern(e.to_string()))?
+            .compile_matcher();
+        let mut paths: HashSet<PathBuf> = self.base.glob(pattern).await?.into_iter().collect();
+        let files = self
+            .files
+            .read()
+            .map_err(|e| RepoError::LockPoisoned(format!("workspace glob lock poisoned: {e:?}")))?;
+        paths.extend(files.keys().filter(|path| matcher.is_match(path)).cloned());
+        let mut paths: Vec<_> = paths.into_iter().collect();
+        paths.sort();
+        Ok(paths)
+    }
+
+    async fn diff(&self, from: &SnapshotId, to: &SnapshotId) -> Result<Vec<FileChange>, RepoError> {
+        self.base.diff(from, to).await
+    }
 }
 
 pub struct MockRepository {

@@ -13,7 +13,10 @@ reading_order: 5
 > conflict detection, and configurable consistency levels (Strong/Eventual/Causal) described
 > here are **not yet implemented**. Current system uses basic file-level snapshot isolation
 > without rebase or semantic conflict detection.
-> See [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
+> Current workers have private write overlays and file-hash conflict checks,
+> but reads still fall through to the live base repository; stable snapshot
+> reads and rebase are not implemented. See
+> [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
 
 ## Core Principle
 

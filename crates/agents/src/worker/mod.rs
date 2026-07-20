@@ -9,7 +9,7 @@ use kxai_core::message::Mailbox;
 use kxai_core::tool::ChatMessage;
 use kxai_core::tool_loop::{ToolLoopConfig, run_tool_loop};
 use kxai_infrastructure::llm::SamplingBackend;
-use kxai_infrastructure::repository::Repository;
+use kxai_infrastructure::repository::{Repository, WorkspaceRepository};
 use kxai_infrastructure::repository_tools::worker_repository_tools;
 use kxai_shared::error::AgentError;
 use kxai_shared::event::Event;
@@ -55,6 +55,18 @@ impl WorkerAgent {
     }
 
     pub fn new_with_prompt(
+        task: Task,
+        agent_id: AgentId,
+        backend: Arc<dyn SamplingBackend>,
+        repo: Arc<dyn Repository>,
+        model_name: String,
+        prompt: Option<String>,
+    ) -> Result<Self, anyhow::Error> {
+        let repo: Arc<dyn Repository> = Arc::new(WorkspaceRepository::new(repo));
+        Self::new_with_prepared_repository(task, agent_id, backend, repo, model_name, prompt)
+    }
+
+    pub(crate) fn new_with_prepared_repository(
         task: Task,
         agent_id: AgentId,
         backend: Arc<dyn SamplingBackend>,

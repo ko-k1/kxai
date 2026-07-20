@@ -2,7 +2,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use kxai_shared::capability::{Action, Capability, ResourcePattern};
-use kxai_shared::id::AgentId;
+use kxai_shared::error::RepoError;
+use kxai_shared::event::{ChangeProposal, ChangeType, FileChange};
+use kxai_shared::id::{AgentId, ProposalId, TaskId};
 
 use crate::capability::CapabilityEnforcer;
 use crate::repository::Repository;
@@ -25,7 +27,7 @@ fn test_repo() -> (tempfile::TempDir, FilesystemRepository) {
     let ss: Arc<dyn SnapshotStore> =
         Arc::new(FsSnapshotStore::new(data_dir, cs.clone(), ts.clone()).unwrap());
 
-    let repo = FilesystemRepository::new(base, ss, ts, cs);
+    let repo = FilesystemRepository::try_new(base, ss, ts, cs).unwrap();
     (dir, repo)
 }
 
@@ -45,6 +47,238 @@ async fn snapshot_and_rollback_restores_files() {
     repo.rollback(snap).await.unwrap();
     let content_after_rollback = repo.read_file(&path).await.unwrap();
     assert_eq!(content_after_rollback, b"original");
+}
+
+#[tokio::test]
+async fn targeted_rollback_preserves_unrelated_files() {
+    let (_dir, repo) = test_repo();
+    let target = PathBuf::from("target.txt");
+    let unrelated = PathBuf::from("unrelated.txt");
+
+    repo.write_file(&target, b"target-before").await.unwrap();
+    repo.write_file(&unrelated, b"unrelated-before")
+        .await
+        .unwrap();
+    let snapshot = repo.snapshot(std::slice::from_ref(&target)).await.unwrap();
+
+    repo.write_file(&target, b"target-after").await.unwrap();
+    repo.write_file(&unrelated, b"unrelated-after")
+        .await
+        .unwrap();
+    repo.rollback(snapshot).await.unwrap();
+
+    assert_eq!(repo.read_file(&target).await.unwrap(), b"target-before");
+    assert_eq!(
+        repo.read_file(&unrelated).await.unwrap(),
+        b"unrelated-after"
+    );
+}
+
+#[tokio::test]
+async fn targeted_rollback_removes_new_file_in_scope_only() {
+    let (_dir, repo) = test_repo();
+    let target = PathBuf::from("new-target.txt");
+    let unrelated = PathBuf::from("unrelated.txt");
+    let snapshot = repo.snapshot(std::slice::from_ref(&target)).await.unwrap();
+
+    repo.write_file(&target, b"new").await.unwrap();
+    repo.write_file(&unrelated, b"keep").await.unwrap();
+    repo.rollback(snapshot).await.unwrap();
+
+    assert!(!repo.exists(&target).await.unwrap());
+    assert_eq!(repo.read_file(&unrelated).await.unwrap(), b"keep");
+}
+
+#[tokio::test]
+async fn rollback_uses_repository_snapshot_not_caller_supplied_files() {
+    let (dir, repo) = test_repo();
+    let target = PathBuf::from("target.txt");
+    repo.write_file(&target, b"before").await.unwrap();
+    let mut snapshot = repo.snapshot(std::slice::from_ref(&target)).await.unwrap();
+    repo.write_file(&target, b"after").await.unwrap();
+
+    snapshot.files.insert(
+        "../escaped.txt".into(),
+        kxai_shared::event::FileEntry {
+            hash: blake3::hash(b"attacker content").to_hex().to_string(),
+            size: 16,
+        },
+    );
+    repo.rollback(snapshot).await.unwrap();
+
+    assert_eq!(repo.read_file(&target).await.unwrap(), b"before");
+    assert!(!dir.path().join("escaped.txt").exists());
+}
+
+#[tokio::test]
+async fn rollback_preflight_failure_leaves_repository_unchanged() {
+    let (dir, repo) = test_repo();
+    let target = PathBuf::from("target.txt");
+    let created = PathBuf::from("created.txt");
+    repo.write_file(&target, b"before").await.unwrap();
+    let snapshot = repo.snapshot(&[]).await.unwrap();
+    repo.write_file(&target, b"after").await.unwrap();
+    repo.write_file(&created, b"keep-on-failure").await.unwrap();
+
+    let original_hash = blake3::hash(b"before").to_hex().to_string();
+    std::fs::write(
+        dir.path()
+            .join(".kxai/blobs/blobs")
+            .join(format!("{original_hash}.blob")),
+        b"corrupt",
+    )
+    .unwrap();
+
+    let error = repo.rollback(snapshot).await.unwrap_err();
+
+    assert!(matches!(error, RepoError::RollbackFailed { .. }));
+    assert_eq!(repo.read_file(&target).await.unwrap(), b"after");
+    assert_eq!(repo.read_file(&created).await.unwrap(), b"keep-on-failure");
+}
+
+#[tokio::test]
+async fn repository_rejects_parent_traversal_for_missing_paths() {
+    let (dir, repo) = test_repo();
+    let path = PathBuf::from("missing/../../escaped.txt");
+
+    let error = repo.write_file(&path, b"escape").await.unwrap_err();
+
+    assert!(matches!(error, RepoError::InvalidPath { .. }));
+    assert!(!dir.path().join("escaped.txt").exists());
+}
+
+#[tokio::test]
+async fn repository_rejects_root_as_a_file_path() {
+    let (_dir, repo) = test_repo();
+
+    let error = repo
+        .write_file(Path::new("."), b"invalid")
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, RepoError::InvalidPath { .. }));
+}
+
+#[tokio::test]
+async fn commit_rejects_parent_traversal_before_writing() {
+    let (dir, repo) = test_repo();
+    let proposal = ChangeProposal {
+        id: ProposalId::new(),
+        task_id: TaskId::new(),
+        agent_id: AgentId::new(),
+        based_on_snapshot: kxai_shared::id::SnapshotId::new(),
+        changes: vec![FileChange {
+            path: "missing/../../escaped.txt".into(),
+            old_hash: None,
+            new_content: b"escape".to_vec(),
+            change_type: ChangeType::Create,
+        }],
+        reasoning: "test".into(),
+    };
+
+    let error = repo.propose_change(proposal).await.unwrap_err();
+
+    assert!(matches!(error, RepoError::InvalidPath { .. }));
+    assert!(!dir.path().join("escaped.txt").exists());
+}
+
+#[tokio::test]
+async fn commit_rejects_unsupported_change_before_mutating_earlier_files() {
+    let (_dir, repo) = test_repo();
+    let target = PathBuf::from("target.txt");
+    repo.write_file(&target, b"before").await.unwrap();
+    let proposal_id = ProposalId::new();
+    repo.propose_change(ChangeProposal {
+        id: proposal_id,
+        task_id: TaskId::new(),
+        agent_id: AgentId::new(),
+        based_on_snapshot: kxai_shared::id::SnapshotId::new(),
+        changes: vec![
+            FileChange {
+                path: "target.txt".into(),
+                old_hash: Some(blake3::hash(b"before").to_hex().to_string()),
+                new_content: b"after".to_vec(),
+                change_type: ChangeType::Modify,
+            },
+            FileChange {
+                path: "renamed.txt".into(),
+                old_hash: None,
+                new_content: vec![],
+                change_type: ChangeType::Rename,
+            },
+        ],
+        reasoning: "test".into(),
+    })
+    .await
+    .unwrap();
+
+    let error = repo.commit(proposal_id).await.unwrap_err();
+
+    assert!(matches!(error, RepoError::InvalidPath { .. }));
+    assert_eq!(repo.read_file(&target).await.unwrap(), b"before");
+}
+
+#[tokio::test]
+async fn commit_preflight_failure_is_atomic_across_multiple_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = FilesystemRepository::try_create(
+        dir.path().to_path_buf(),
+        Some(crate::sandbox::SandboxConfig {
+            max_blob_size: Some(4),
+        }),
+    )
+    .unwrap();
+    let target = PathBuf::from("target.txt");
+    repo.write_file(&target, b"old").await.unwrap();
+    let proposal_id = ProposalId::new();
+    repo.propose_change(ChangeProposal {
+        id: proposal_id,
+        task_id: TaskId::new(),
+        agent_id: AgentId::new(),
+        based_on_snapshot: kxai_shared::id::SnapshotId::new(),
+        changes: vec![
+            FileChange {
+                path: "target.txt".into(),
+                old_hash: Some(blake3::hash(b"old").to_hex().to_string()),
+                new_content: b"okay".to_vec(),
+                change_type: ChangeType::Modify,
+            },
+            FileChange {
+                path: "new.txt".into(),
+                old_hash: None,
+                new_content: b"too long".to_vec(),
+                change_type: ChangeType::Create,
+            },
+        ],
+        reasoning: "test".into(),
+    })
+    .await
+    .unwrap();
+
+    let error = repo.commit(proposal_id).await.unwrap_err();
+
+    assert!(matches!(error, RepoError::BlobTooLarge { .. }));
+    assert_eq!(repo.read_file(&target).await.unwrap(), b"old");
+    assert!(!repo.exists(Path::new("new.txt")).await.unwrap());
+}
+
+#[tokio::test]
+async fn full_snapshot_excludes_internal_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = FilesystemRepository::try_create(dir.path().to_path_buf(), None).unwrap();
+    repo.write_file(Path::new("source.txt"), b"source")
+        .await
+        .unwrap();
+
+    let snapshot = repo.snapshot(&[]).await.unwrap();
+
+    assert!(snapshot.files.contains_key("source.txt"));
+    assert!(
+        snapshot
+            .files
+            .keys()
+            .all(|path| !path.starts_with(".kxai/store"))
+    );
 }
 
 #[tokio::test]

@@ -1,7 +1,8 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use kxai_shared::error::RepoError;
 use kxai_shared::id::{ProposalId, SnapshotId};
 
 use crate::sandbox::content_store::{ContentStore, FsContentStore};
@@ -21,6 +22,8 @@ pub struct FilesystemRepository {
     tree_store: Arc<dyn TreeStore>,
     content_store: Arc<dyn ContentStore>,
     snapshot_tree_map: Mutex<HashMap<SnapshotId, crate::sandbox::tree_store::TreeId>>,
+    snapshot_scopes: Mutex<HashMap<SnapshotId, Vec<PathBuf>>>,
+    mutation_lock: tokio::sync::RwLock<()>,
 }
 
 impl FilesystemRepository {
@@ -30,77 +33,152 @@ impl FilesystemRepository {
         tree_store: Arc<dyn TreeStore>,
         content_store: Arc<dyn ContentStore>,
     ) -> Self {
-        std::fs::create_dir_all(&base_path).expect("failed to create base_path");
-        Self {
-            base_path: base_path
-                .canonicalize()
-                .expect("base_path must be a valid directory"),
+        Self::try_new(base_path, snapshot_store, tree_store, content_store)
+            .expect("failed to initialize filesystem repository")
+    }
+
+    /// Fallible constructor for application boundaries where initialization
+    /// errors must be reported instead of terminating the process.
+    pub fn try_new(
+        base_path: PathBuf,
+        snapshot_store: Arc<dyn SnapshotStore>,
+        tree_store: Arc<dyn TreeStore>,
+        content_store: Arc<dyn ContentStore>,
+    ) -> Result<Self, RepoError> {
+        std::fs::create_dir_all(&base_path)
+            .map_err(|error| Self::io_error("creating repository root", &base_path, error))?;
+        let base_path = base_path
+            .canonicalize()
+            .map_err(|error| Self::io_error("canonicalizing repository root", &base_path, error))?;
+        if !base_path.is_dir() {
+            return Err(RepoError::InvalidPath {
+                path: base_path,
+                reason: "repository root is not a directory".into(),
+            });
+        }
+
+        Ok(Self {
+            base_path,
             proposals: Mutex::new(HashMap::new()),
             snapshots: Mutex::new(HashMap::new()),
             snapshot_store,
             tree_store,
             content_store,
             snapshot_tree_map: Mutex::new(HashMap::new()),
+            snapshot_scopes: Mutex::new(HashMap::new()),
+            mutation_lock: tokio::sync::RwLock::new(()),
+        })
+    }
+
+    fn io_error(operation: &str, path: &Path, error: std::io::Error) -> RepoError {
+        RepoError::Io {
+            operation: operation.into(),
+            path: path.to_path_buf(),
+            reason: error.to_string(),
         }
     }
 
-    pub fn resolve(&self, path: &Path) -> Result<PathBuf, kxai_shared::error::RepoError> {
-        let joined = self.base_path.join(path);
-
-        match joined.canonicalize() {
-            Ok(canonical) if canonical.starts_with(&self.base_path) => Ok(canonical),
-            Ok(_) => Err(kxai_shared::error::RepoError::FileNotFound(
-                path.to_path_buf(),
-            )),
-            Err(_) => {
-                let parent = joined.parent().unwrap_or(&self.base_path);
-                match parent.canonicalize() {
-                    Ok(canonical_parent) => {
-                        let resolved =
-                            canonical_parent.join(joined.file_name().unwrap_or_default());
-                        if resolved.starts_with(&self.base_path) {
-                            Ok(resolved)
-                        } else {
-                            Err(kxai_shared::error::RepoError::FileNotFound(
-                                path.to_path_buf(),
-                            ))
-                        }
-                    }
-                    Err(_) => {
-                        if joined.starts_with(&self.base_path) {
-                            Ok(joined)
-                        } else {
-                            Err(kxai_shared::error::RepoError::FileNotFound(
-                                path.to_path_buf(),
-                            ))
-                        }
-                    }
+    fn normalize_relative(path: &Path) -> Result<PathBuf, RepoError> {
+        let mut normalized = PathBuf::new();
+        for component in path.components() {
+            match component {
+                Component::Normal(part) => normalized.push(part),
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    return Err(RepoError::InvalidPath {
+                        path: path.to_path_buf(),
+                        reason: "parent-directory components are not allowed".into(),
+                    });
+                }
+                Component::RootDir | Component::Prefix(_) => {
+                    return Err(RepoError::InvalidPath {
+                        path: path.to_path_buf(),
+                        reason: "absolute paths are not allowed".into(),
+                    });
                 }
             }
         }
+        if normalized.starts_with(Path::new(".kxai/store")) {
+            return Err(RepoError::InvalidPath {
+                path: path.to_path_buf(),
+                reason: "the internal .kxai/store directory is not part of the repository".into(),
+            });
+        }
+        Ok(normalized)
+    }
+
+    pub fn resolve(&self, path: &Path) -> Result<PathBuf, RepoError> {
+        let relative = Self::normalize_relative(path)?;
+        if relative.as_os_str().is_empty() {
+            return Err(RepoError::InvalidPath {
+                path: path.to_path_buf(),
+                reason: "repository root is not a file path".into(),
+            });
+        }
+        let mut resolved = self.base_path.clone();
+
+        for component in relative.components() {
+            let Component::Normal(part) = component else {
+                continue;
+            };
+            resolved.push(part);
+            match std::fs::symlink_metadata(&resolved) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    return Err(RepoError::InvalidPath {
+                        path: path.to_path_buf(),
+                        reason: format!(
+                            "symbolic links are not allowed in repository paths ({})",
+                            resolved.display()
+                        ),
+                    });
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(Self::io_error(
+                        "inspecting repository path",
+                        &resolved,
+                        error,
+                    ));
+                }
+            }
+        }
+
+        Ok(resolved)
     }
 
     fn hash_content(content: &[u8]) -> String {
         blake3::hash(content).to_hex().to_string()
     }
 
-    fn walk_files(&self, dir: &Path) -> Vec<PathBuf> {
+    fn walk_files(&self, dir: &Path) -> Result<Vec<PathBuf>, RepoError> {
         let mut files = Vec::new();
         let mut stack = vec![dir.to_path_buf()];
         while let Some(dir) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
+            let entries = std::fs::read_dir(&dir)
+                .map_err(|error| Self::io_error("reading repository directory", &dir, error))?;
+            for entry in entries {
+                let entry = entry.map_err(|error| {
+                    Self::io_error("reading repository directory entry", &dir, error)
+                })?;
                 let path = entry.path();
-                if path.is_dir() {
+                if path == self.base_path.join(".kxai/store") {
+                    continue;
+                }
+                let file_type = entry.file_type().map_err(|error| {
+                    Self::io_error("inspecting repository directory entry", &path, error)
+                })?;
+                if file_type.is_symlink() {
+                    continue;
+                }
+                if file_type.is_dir() {
                     stack.push(path);
-                } else if path.is_file() {
+                } else if file_type.is_file() {
                     files.push(path);
                 }
             }
         }
-        files
+        Ok(files)
     }
 
     pub fn base_path(&self) -> &Path {
@@ -108,21 +186,35 @@ impl FilesystemRepository {
     }
 
     pub fn create(base_path: PathBuf, sandbox: Option<crate::sandbox::SandboxConfig>) -> Self {
+        Self::try_create(base_path, sandbox)
+            .expect("failed to initialize filesystem repository and content store")
+    }
+
+    /// Create a repository and its content-addressed stores without panicking.
+    pub fn try_create(
+        base_path: PathBuf,
+        sandbox: Option<crate::sandbox::SandboxConfig>,
+    ) -> Result<Self, RepoError> {
         let data_dir = base_path.join(".kxai/store");
-        std::fs::create_dir_all(&data_dir).expect("failed to create .kxai/store");
+        std::fs::create_dir_all(&data_dir)
+            .map_err(|error| Self::io_error("creating repository store", &data_dir, error))?;
 
         let max_blob_size = sandbox.and_then(|s| s.max_blob_size);
+        let blobs_path = data_dir.join("blobs");
         let cs: Arc<dyn ContentStore> = Arc::new(
-            FsContentStore::new(data_dir.join("blobs"), max_blob_size)
-                .expect("failed to create ContentStore"),
+            FsContentStore::new(blobs_path.clone(), max_blob_size)
+                .map_err(|error| Self::io_error("creating content store", &blobs_path, error))?,
         );
-        let ts: Arc<dyn TreeStore> =
-            Arc::new(FsTreeStore::new(data_dir.join("trees")).expect("failed to create TreeStore"));
+        let trees_path = data_dir.join("trees");
+        let ts: Arc<dyn TreeStore> = Arc::new(
+            FsTreeStore::new(trees_path.clone())
+                .map_err(|error| Self::io_error("creating tree store", &trees_path, error))?,
+        );
         let ss: Arc<dyn SnapshotStore> = Arc::new(
-            FsSnapshotStore::new(data_dir, cs.clone(), ts.clone())
-                .expect("failed to create SnapshotStore"),
+            FsSnapshotStore::new(data_dir.clone(), cs.clone(), ts.clone())
+                .map_err(|error| Self::io_error("creating snapshot store", &data_dir, error))?,
         );
 
-        Self::new(base_path, ss, ts, cs)
+        Self::try_new(base_path, ss, ts, cs)
     }
 }

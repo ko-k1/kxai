@@ -155,7 +155,7 @@ Dependency direction is strict: each layer depends only on the layers below it. 
 
 4. **Event-driven internals** — Components communicate via the `EventBus` (Tokio broadcast). This enables loose coupling: subscribers, HTTP SSE streams, and internal listeners all consume the same event stream.
 
-5. **Optional real repository** — With no `--repo-path`, the daemon uses an in-memory mock repository for testing. With a path, it uses `FilesystemRepository` with content-addressed blob storage and atomic snapshot isolation.
+5. **Optional real repository** — With no `--repo-path`, the daemon uses an in-memory mock repository for testing. With a path, it uses `FilesystemRepository` with verified content-addressed storage, transactional commit/rollback, and per-worker write isolation. Stable snapshot reads are not yet implemented.
 
 ## Decision Summary
 

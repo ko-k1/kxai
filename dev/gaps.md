@@ -1,7 +1,7 @@
 ---
 title: Implementation Gaps
 subtitle: What the docs describe vs. what actually exists
-last_updated: 2026-06-30
+last_updated: 2026-07-16
 ---
 
 # Implementation Gaps
@@ -111,7 +111,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| File-level snapshot isolation | 🟢 Done | `RepoSnapshot` with per-file hash tracking. |
+| File-level snapshot isolation | 🟡 Partial | Workers have private write overlays and original-content hashes, but uncached reads still fall through to the live base repository; stable snapshot reads/rebase are not implemented. |
 | Semantic locking | ⚪ Design | Not implemented — depends on semantic index. |
 | MVCC semantics with rebase | ⚪ Design | Snapshots are flat copies; no rebase. |
 | 5-level conflict detection | ⚪ Design | No conflict detection beyond basic file-level checks. |
@@ -134,6 +134,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 |-----------|--------|---------|
 | `FilesystemRepository` | 🟢 Done | Working with read/write/snapshot/rollback. |
 | `MockRepository` | 🟢 Done | Used in tests. |
+| Per-worker write overlay | 🟢 Done | `WorkspaceRepository` keeps tool writes private until validation and workflow commit. |
 | `GitRepository` (gitoxide/libgit2) | ⚪ Design | Not implemented. |
 | `VirtualRepository` | ⚪ Design | Not implemented. |
 | Tree store | 🟢 Done | Content-addressed blob store with path→hash mapping. |
@@ -156,11 +157,11 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | Component | Status | Reality |
 |-----------|--------|---------|
 | Tool permissions (read/write) | 🟢 Done | `ToolPermissions` on Task, enforced by factory capability wrapping and worker repository tools. |
-| Sandbox isolation (temp dir) | 🟢 Done | Worker executes in project directory with file-scope enforcement. |
+| Sandbox isolation (temp dir) | 🟡 Partial | Workers use an in-memory write overlay with file/capability scope enforcement; this is not OS-, temp-directory-, worktree-, or container-level isolation. |
 | Sandbox (git worktree) | ⚪ Design | Not implemented. |
 | Sandbox (container) | ⚪ Design | Not implemented. |
 | Sandbox (Firecracker microVM) | ⚪ Design | Not implemented. |
-| Capability-based agent permissions | 🟢 Done | `CapabilityEnforcer` wraps worker repositories according to task file scopes. |
+| Capability-based agent permissions | 🟢 Done | `CapabilityEnforcer` wraps worker overlays, denies empty grants by default, and checks proposal actions according to task file scopes. |
 | Signed capability grants | ⚪ Design | Not implemented. |
 | Audit trail (security events) | ⚪ Design | Not implemented beyond EventBus log. |
 

@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 use blake3::Hash;
 use kxai_shared::error::RepoError;
+use kxai_shared::id::SnapshotId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -46,8 +47,14 @@ impl FsContentStore {
         })
     }
 
-    fn blob_path(&self, id: &BlobId) -> PathBuf {
-        self.blobs_path.join(format!("{}.blob", id.0))
+    fn blob_path(&self, id: &BlobId) -> Result<PathBuf, RepoError> {
+        if id.0.len() != 64 || !id.0.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(RepoError::InvalidPath {
+                path: PathBuf::from(&id.0),
+                reason: "content blob ID must be a 64-character hexadecimal hash".into(),
+            });
+        }
+        Ok(self.blobs_path.join(format!("{}.blob", id.0)))
     }
 }
 
@@ -63,23 +70,93 @@ impl ContentStore for FsContentStore {
             });
         }
         let id = BlobId::new(data);
-        let path = self.blob_path(&id);
-        if !path.exists() {
-            tokio::fs::write(&path, data)
+        let path = self.blob_path(&id)?;
+        if path.exists() {
+            self.load_blob(&id).await?;
+        } else {
+            let temporary = self.blobs_path.join(format!(".{}.tmp", SnapshotId::new()));
+            tokio::fs::write(&temporary, data)
                 .await
-                .map_err(|e| RepoError::FileNotFound(PathBuf::from(e.to_string())))?;
+                .map_err(|error| RepoError::Io {
+                    operation: "writing temporary content blob".into(),
+                    path: temporary.clone(),
+                    reason: error.to_string(),
+                })?;
+            if let Err(error) = tokio::fs::rename(&temporary, &path).await {
+                let destination_exists = tokio::fs::symlink_metadata(&path).await.is_ok();
+                let _ = tokio::fs::remove_file(&temporary).await;
+                if destination_exists {
+                    self.load_blob(&id).await?;
+                } else {
+                    return Err(RepoError::Io {
+                        operation: "installing content blob".into(),
+                        path,
+                        reason: error.to_string(),
+                    });
+                }
+            }
         }
         Ok(id)
     }
 
     async fn load_blob(&self, id: &BlobId) -> Result<Vec<u8>, RepoError> {
-        let path = self.blob_path(id);
-        tokio::fs::read(&path)
-            .await
-            .map_err(|_| RepoError::FileNotFound(path))
+        let path = self.blob_path(id)?;
+        let content = tokio::fs::read(&path).await.map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                RepoError::FileNotFound(path.clone())
+            } else {
+                RepoError::Io {
+                    operation: "reading content blob".into(),
+                    path: path.clone(),
+                    reason: error.to_string(),
+                }
+            }
+        })?;
+        let actual = BlobId::new(&content).0;
+        if actual != id.0 {
+            return Err(RepoError::CorruptBlob {
+                id: id.0.clone(),
+                actual,
+            });
+        }
+        Ok(content)
     }
 
     async fn blob_exists(&self, id: &BlobId) -> Result<bool, RepoError> {
-        Ok(self.blob_path(id).exists())
+        Ok(self.blob_path(id)?.exists())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn rejects_malformed_blob_id_before_filesystem_access() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FsContentStore::new(dir.path().to_path_buf(), None).unwrap();
+
+        let error = store
+            .load_blob(&BlobId("../outside".into()))
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, RepoError::InvalidPath { .. }));
+    }
+
+    #[tokio::test]
+    async fn detects_corrupt_blob_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FsContentStore::new(dir.path().to_path_buf(), None).unwrap();
+        let id = store.store_blob(b"original").await.unwrap();
+        std::fs::write(
+            dir.path().join("blobs").join(format!("{}.blob", id.0)),
+            b"corrupt",
+        )
+        .unwrap();
+
+        let error = store.load_blob(&id).await.unwrap_err();
+
+        assert!(matches!(error, RepoError::CorruptBlob { .. }));
     }
 }

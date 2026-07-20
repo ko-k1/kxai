@@ -1,27 +1,22 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU16;
 
 use kxai_client::DaemonClient;
 use kxai_core::chat::ChatBackend;
 use tokio::sync::Mutex;
 
-use crate::daemon::DaemonHandle;
+use crate::daemon::{DaemonChatBackend, DaemonHandle};
 use crate::model::chat::AgentType;
-pub(super) fn resolve_project_root(current_dir: &Path, daemon: &DaemonHandle) -> PathBuf {
-    daemon
-        .get_project_root()
-        .map(PathBuf::from)
-        .or_else(|| kxai_client::discovery::find_project_root(current_dir))
-        .unwrap_or_else(|| current_dir.to_path_buf())
+
+pub(super) fn resolve_project_root(current_dir: &Path) -> PathBuf {
+    current_dir.to_path_buf()
 }
 
-pub(super) fn resolve_session_kxai_dir(_current_dir: &Path, daemon: &DaemonHandle) -> PathBuf {
-    if let Some(project_root) = daemon.get_project_root() {
-        return PathBuf::from(project_root).join(".kxai");
-    }
-
-    disconnected_session_kxai_dir()
+pub(super) fn resolve_session_kxai_dir(daemon_project_root: Option<&str>) -> PathBuf {
+    daemon_project_root
+        .map(|root| PathBuf::from(root).join(".kxai"))
+        .unwrap_or_else(user_session_kxai_dir)
 }
 
 pub(super) fn provider_status_message(daemon: &DaemonHandle) -> Option<String> {
@@ -32,7 +27,7 @@ pub(super) fn provider_status_message(daemon: &DaemonHandle) -> Option<String> {
     Some(format!("LLM {}: {}", status.state, status.provider))
 }
 
-fn disconnected_session_kxai_dir() -> PathBuf {
+fn user_session_kxai_dir() -> PathBuf {
     if cfg!(windows) {
         if let Some(base) = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))
         {
@@ -57,124 +52,34 @@ fn disconnected_session_kxai_dir() -> PathBuf {
 
 pub(super) fn load_agent_backend(
     agent_type: AgentType,
-    project_root: &Path,
     daemon: &DaemonHandle,
-) -> Option<(Arc<dyn ChatBackend>, String, String)> {
+    daemon_port: Arc<AtomicU16>,
+) -> (Arc<dyn ChatBackend>, String, String) {
     let profile_name = agent_type.profile_name();
-    let daemon_profiles = daemon.get_agent_profiles();
-
-    // Helper: try to create a backend from a provider config, skip "mock"
-    let try_backend = |provider: &str,
-                       api_key: Option<&str>,
-                       model: Option<&str>,
-                       base_url: Option<&str>,
-                       temperature: f64|
-     -> Option<(Arc<dyn ChatBackend>, String, String)> {
-        if provider == "mock" {
-            return None;
-        }
-        let resolved_key = api_key
-            .map(|s| s.to_string())
-            .or_else(|| kxai_infrastructure::llm::provider::resolve_api_key(provider, None))
-            .or_else(|| {
-                std::env::var("KXAI_LLM_API_KEY")
-                    .ok()
-                    .filter(|k| !k.is_empty())
-            });
-        let result = kxai_infrastructure::llm::provider::create_backend(
-            provider,
-            resolved_key,
-            model,
-            base_url,
-            temperature,
-        );
-        match result {
-            Ok((backend, model)) => Some((
-                Arc::new(kxai_infrastructure::chat::SamplingChatBackend(backend)),
-                model,
-                agent_type.system_prompt().to_string(),
-            )),
-            Err(_) => None,
-        }
-    };
-
-    // 1. Try filesystem agent profiles (only when daemon has no cached profiles —
-    //    otherwise skip: the daemon already resolved env vars server-side)
-    let profiles = if daemon_profiles.is_empty() {
-        kxai_infrastructure::agent_profiles::load_agent_profiles(project_root)
-    } else {
-        HashMap::new()
-    };
-    if let Some(profile) = profiles.get(profile_name)
-        && let Some(result) = try_backend(
-            &profile.provider,
-            Some(&profile.api_key),
-            Some(&profile.model),
-            profile.base_url.as_deref(),
-            profile.temperature,
-        )
-    {
-        return Some(result);
-    }
-
-    // 2. Try daemon cached profiles (loaded from daemon's project_root agents.toml)
-    if let Some(profile) = daemon_profiles.get(profile_name)
-        && let Some(result) = try_backend(
-            &profile.provider,
-            Some(&profile.api_key),
-            Some(&profile.model),
-            profile.base_url.as_deref(),
-            profile.temperature,
-        )
-    {
-        return Some(result);
-    }
-
-    // 3. Fall back to kxai.toml config
-    if let Some(cfg) = load_chat_config(project_root)
-        && let Some(provider) = cfg.llm_provider.as_deref()
-        && let Some(result) = try_backend(
-            provider,
-            cfg.llm_api_key.as_deref(),
-            cfg.llm_model.as_deref(),
-            cfg.llm_base_url.as_deref(),
-            cfg.llm_temperature.unwrap_or(0.7),
-        )
-    {
-        return Some(result);
-    }
-
-    // 4. Fall back to daemon's own provider config (CLI arg or file_config)
-    if let Some(provider) = daemon.get_llm_provider()
-        && let Some(result) = try_backend(
-            provider,
-            daemon.get_llm_api_key(),
-            daemon.get_llm_model(),
-            daemon.get_llm_base_url(),
-            daemon.get_llm_temperature().unwrap_or(0.7),
-        )
-    {
-        return Some(result);
-    }
-
-    tracing::info!(
-        "all 4 fallback attempts failed — no LLM backend available for '{profile_name}'"
-    );
-    None
-}
-
-fn load_chat_config(project_root: &Path) -> Option<ChatCfg> {
-    let contents = std::fs::read_to_string(project_root.join(".kxai/kxai.toml")).ok()?;
-    toml::from_str(&contents).ok()
+    let model = daemon
+        .get_agent_profiles()
+        .get(profile_name)
+        .map(|profile| profile.model.clone())
+        .or_else(|| daemon.get_llm_model().map(str::to_owned))
+        .unwrap_or_else(|| "daemon".into());
+    (
+        Arc::new(DaemonChatBackend::new(daemon_port, profile_name)),
+        model,
+        agent_type.system_prompt().to_string(),
+    )
 }
 
 pub(super) fn load_agent_tools(
     agent_type: AgentType,
     root_dir: &str,
     daemon_client: Option<Arc<Mutex<DaemonClient>>>,
+    daemon_project_root: Option<&str>,
     ignore_set: Option<globset::GlobSet>,
 ) -> Vec<Arc<dyn kxai_core::tool::Tool>> {
-    if let Some(client) = daemon_client {
+    if let Some(client) = daemon_client.filter(|_| {
+        daemon_project_root
+            .is_some_and(|daemon_root| same_directory(Path::new(root_dir), Path::new(daemon_root)))
+    }) {
         kxai_infrastructure::chat_tools::tools_with_daemon_agent(
             root_dir,
             agent_type.allows_write(),
@@ -193,16 +98,22 @@ pub(super) fn load_agent_tools(
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct ChatCfg {
-    llm_provider: Option<String>,
-    llm_api_key: Option<String>,
-    llm_model: Option<String>,
-    llm_base_url: Option<String>,
-    llm_temperature: Option<f64>,
     allow_destructive: Option<bool>,
 }
 
+fn load_chat_config(project_root: &Path) -> Option<ChatCfg> {
+    let contents = std::fs::read_to_string(project_root.join(".kxai/kxai.toml")).ok()?;
+    toml::from_str(&contents).ok()
+}
+
+fn same_directory(left: &Path, right: &Path) -> bool {
+    let left = std::fs::canonicalize(left).unwrap_or_else(|_| left.to_path_buf());
+    let right = std::fs::canonicalize(right).unwrap_or_else(|_| right.to_path_buf());
+    left == right
+}
+
 fn read_project_cfg(project_root: &Path) -> Option<ProjectCfg> {
-    let path = project_root.join("koteli/koteli.toml");
+    let path = project_root.join(".koteli/koteli.toml");
     let contents = std::fs::read_to_string(path).ok()?;
     toml::from_str(&contents).ok()
 }
@@ -242,4 +153,62 @@ pub(crate) fn persist_allow_destructive(koteli_path: &Path) {
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct ProjectCfg {
     allow_destructive: Option<bool>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    fn test_dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "kxai-tui-tools-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ))
+    }
+
+    #[test]
+    fn connected_sessions_use_the_daemon_config_directory() {
+        let root = test_dir("session-root");
+
+        assert_eq!(resolve_session_kxai_dir(root.to_str()), root.join(".kxai"));
+    }
+
+    #[tokio::test]
+    async fn daemon_task_tool_is_only_added_for_the_same_root() {
+        let local_root = test_dir("local");
+        let other_root = test_dir("other");
+        std::fs::create_dir_all(&local_root).unwrap();
+        std::fs::create_dir_all(&other_root).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = DaemonClient::connect_to("127.0.0.1", listener.local_addr().unwrap().port())
+            .await
+            .unwrap();
+        let client = Arc::new(Mutex::new(client));
+        let local = local_root.to_string_lossy();
+
+        let different = load_agent_tools(
+            AgentType::Build,
+            &local,
+            Some(client.clone()),
+            Some(&other_root.to_string_lossy()),
+            None,
+        );
+        assert!(
+            different
+                .iter()
+                .all(|tool| tool.def().name != "run_agent_task")
+        );
+
+        let same = load_agent_tools(AgentType::Build, &local, Some(client), Some(&local), None);
+        assert!(same.iter().any(|tool| tool.def().name == "run_agent_task"));
+
+        drop(listener);
+        let _ = std::fs::remove_dir_all(local_root);
+        let _ = std::fs::remove_dir_all(other_root);
+    }
 }

@@ -224,3 +224,57 @@ impl BudgetEnforcer {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use kxai_shared::id::TaskId;
+    use kxai_shared::task::{Task, TaskBudget, TaskState, ToolPermissions};
+
+    use super::TaskStateMachine;
+
+    fn task(state: TaskState) -> Task {
+        Task {
+            id: TaskId::new(),
+            description: "state test".into(),
+            kind: "test".into(),
+            state,
+            priority: 0,
+            dependencies: vec![],
+            owner: None,
+            context_refs: vec![],
+            budget: TaskBudget::default(),
+            created_at: Utc::now(),
+            deadline: None,
+            agent_profile: None,
+            tool_permissions: ToolPermissions::default(),
+            retry_feedback: vec![],
+        }
+    }
+
+    #[test]
+    fn explicit_cancellation_is_allowed_from_every_non_final_state() {
+        for state in [
+            TaskState::Pending,
+            TaskState::Queued,
+            TaskState::Running,
+            TaskState::Passed,
+            TaskState::Failed,
+            TaskState::Retry,
+            TaskState::RetryExhausted,
+            TaskState::Suspended,
+        ] {
+            let mut task = task(state);
+            TaskStateMachine::transition(&mut task, TaskState::Cancelled).unwrap();
+            assert_eq!(task.state, TaskState::Cancelled);
+        }
+    }
+
+    #[test]
+    fn final_states_cannot_be_cancelled_again() {
+        for state in [TaskState::Cancelled, TaskState::Merged] {
+            let mut task = task(state);
+            assert!(TaskStateMachine::transition(&mut task, TaskState::Cancelled).is_err());
+        }
+    }
+}

@@ -1,11 +1,12 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use kxai_shared::capability::{Action, Capability};
 use kxai_shared::error::RepoError;
 use kxai_shared::event::{ChangeProposal, FileChange, RepoSnapshot};
-use kxai_shared::id::{AgentId, CommitId, SnapshotId};
+use kxai_shared::id::{AgentId, CommitId, ProposalId, SnapshotId};
 use tracing::warn;
 
 use crate::repository::Repository;
@@ -14,6 +15,7 @@ pub struct CapabilityEnforcer {
     inner: Arc<dyn Repository>,
     agent_id: AgentId,
     capabilities: Vec<Capability>,
+    authorized_proposals: Mutex<HashSet<ProposalId>>,
 }
 
 impl CapabilityEnforcer {
@@ -26,16 +28,22 @@ impl CapabilityEnforcer {
             inner,
             agent_id,
             capabilities,
+            authorized_proposals: Mutex::new(HashSet::new()),
         }
     }
 
-    fn check_capability(&self, path: &Path, action: Action) -> Result<(), RepoError> {
+    fn is_allowed(&self, path: &Path, action: Action) -> bool {
         let path_str = path.to_string_lossy();
-        for cap in &self.capabilities {
-            if cap.actions.contains(&action) && cap.resource.matches(&path_str) {
-                return Ok(());
-            }
+        self.capabilities
+            .iter()
+            .any(|cap| cap.actions.contains(&action) && cap.resource.matches(&path_str))
+    }
+
+    fn check_capability(&self, path: &Path, action: Action) -> Result<(), RepoError> {
+        if self.is_allowed(path, action) {
+            return Ok(());
         }
+        let path_str = path.to_string_lossy();
         let denied = Capability {
             resource: kxai_shared::capability::ResourcePattern("*".into()),
             actions: vec![action],
@@ -71,14 +79,62 @@ impl Repository for CapabilityEnforcer {
     }
 
     async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError> {
-        self.inner.propose_change(proposal).await
+        for change in &proposal.changes {
+            let action = match change.change_type {
+                kxai_shared::event::ChangeType::Create | kxai_shared::event::ChangeType::Modify => {
+                    Action::Write
+                }
+                kxai_shared::event::ChangeType::Delete => Action::Delete,
+                kxai_shared::event::ChangeType::Rename => {
+                    return Err(RepoError::InvalidPath {
+                        path: PathBuf::from(&change.path),
+                        reason: "rename changes are not supported".into(),
+                    });
+                }
+            };
+            self.check_capability(Path::new(&change.path), action)?;
+        }
+        let proposal_id = proposal.id;
+        self.inner.propose_change(proposal).await?;
+        self.authorized_proposals
+            .lock()
+            .map_err(|error| {
+                RepoError::LockPoisoned(format!("authorized proposal lock poisoned: {error}"))
+            })?
+            .insert(proposal_id);
+        Ok(())
     }
 
     async fn commit(
         &self,
         proposal_id: kxai_shared::id::ProposalId,
     ) -> Result<CommitId, RepoError> {
-        self.inner.commit(proposal_id).await
+        let authorized = self
+            .authorized_proposals
+            .lock()
+            .map_err(|error| {
+                RepoError::LockPoisoned(format!("authorized proposal lock poisoned: {error}"))
+            })?
+            .contains(&proposal_id);
+        if !authorized {
+            return Err(RepoError::WriteDenied {
+                path: PathBuf::from(format!("<proposal:{proposal_id}>")),
+                agent: self.agent_id,
+                capability: Capability {
+                    resource: kxai_shared::capability::ResourcePattern("*".into()),
+                    actions: vec![Action::Write],
+                },
+            });
+        }
+
+        let commit_id = self.inner.commit(proposal_id).await?;
+        self.authorized_proposals
+            .lock()
+            .map_err(|error| {
+                RepoError::LockPoisoned(format!("authorized proposal lock poisoned: {error}"))
+            })?
+            .remove(&proposal_id);
+        Ok(commit_id)
     }
 
     async fn rollback(&self, snapshot: RepoSnapshot) -> Result<(), RepoError> {
@@ -91,7 +147,13 @@ impl Repository for CapabilityEnforcer {
     }
 
     async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, RepoError> {
-        self.inner.glob(pattern).await
+        Ok(self
+            .inner
+            .glob(pattern)
+            .await?
+            .into_iter()
+            .filter(|path| self.is_allowed(path, Action::Read))
+            .collect())
     }
 
     async fn diff(&self, from: &SnapshotId, to: &SnapshotId) -> Result<Vec<FileChange>, RepoError> {
@@ -104,7 +166,8 @@ mod tests {
     use std::sync::Arc;
 
     use kxai_shared::capability::{Action, Capability, ResourcePattern};
-    use kxai_shared::id::AgentId;
+    use kxai_shared::event::{ChangeProposal, ChangeType, FileChange};
+    use kxai_shared::id::{AgentId, ProposalId, SnapshotId, TaskId};
 
     use super::*;
     use crate::repository::MockRepository;
@@ -188,5 +251,69 @@ mod tests {
 
         let result = enforcer.read_file(&PathBuf::from("Cargo.toml")).await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn denies_unauthorized_proposal_before_it_reaches_repository() {
+        let inner = Arc::new(MockRepository::new());
+        let enforcer = CapabilityEnforcer::new(
+            inner.clone(),
+            AgentId::new(),
+            vec![Capability {
+                resource: ResourcePattern("src/**".into()),
+                actions: vec![Action::Write],
+            }],
+        );
+        let proposal_id = ProposalId::new();
+        let proposal = ChangeProposal {
+            id: proposal_id,
+            task_id: TaskId::new(),
+            agent_id: AgentId::new(),
+            based_on_snapshot: SnapshotId::new(),
+            changes: vec![FileChange {
+                path: "Cargo.toml".into(),
+                old_hash: None,
+                new_content: b"denied".to_vec(),
+                change_type: ChangeType::Create,
+            }],
+            reasoning: "test".into(),
+        };
+
+        let error = enforcer.propose_change(proposal).await.unwrap_err();
+
+        assert!(matches!(error, RepoError::WriteDenied { .. }));
+        assert!(matches!(
+            inner.commit(proposal_id).await,
+            Err(RepoError::ProposalNotFound(id)) if id == proposal_id
+        ));
+    }
+
+    #[tokio::test]
+    async fn commit_requires_proposal_authorized_by_same_enforcer() {
+        let inner = Arc::new(MockRepository::new());
+        let proposal_id = ProposalId::new();
+        inner
+            .propose_change(ChangeProposal {
+                id: proposal_id,
+                task_id: TaskId::new(),
+                agent_id: AgentId::new(),
+                based_on_snapshot: SnapshotId::new(),
+                changes: vec![],
+                reasoning: "preexisting".into(),
+            })
+            .await
+            .unwrap();
+        let enforcer = CapabilityEnforcer::new(
+            inner,
+            AgentId::new(),
+            vec![Capability {
+                resource: ResourcePattern("*".into()),
+                actions: vec![Action::Write],
+            }],
+        );
+
+        let error = enforcer.commit(proposal_id).await.unwrap_err();
+
+        assert!(matches!(error, RepoError::WriteDenied { .. }));
     }
 }

@@ -1,8 +1,11 @@
 # Changelog
 
-## [Unreleased] — 2026-06-29
+## [Unreleased] — 2026-07-16
 
 ### Added
+- **Isolated worker repositories** (`crates/infrastructure/src/repository.rs`, `crates/agents/src/`): Worker writes now stay in a per-worker overlay until the validation/workflow pipeline commits the resulting changes. Modified files carry their original content hash for optimistic conflict detection.
+- **Fallible repository/runtime initialization** (`crates/infrastructure/src/fs_repo/`, `apps/kxaid/`): Added `try_new`, `try_create`, and `try_bootstrap_runtime` paths so application startup reports typed initialization errors while retaining the existing constructors for API compatibility.
+- **Repository security regression coverage**: Added tests for path traversal, forged rollback snapshots, scoped rollback, internal-store exclusion, transactional preflight, worker isolation, capability enforcement, bounded subscribers, malformed task input, and credential redaction.
 - **TUI session deletion control** (`apps/tui/src/update/chat/session_picker.rs`): The session picker now supports `d` on the selected session, followed by a `y`/`n` confirmation dialog. Deleting the active session clears the chat into a blank unsaved state.
 - **WorkerAgent refactor design doc** (`docs/agents/worker-agent.md`): Documents the target split between shared tool-loop control, repository-backed worker tools, worker prompt/context assembly, runtime event reporting, and output/change tracking.
 - **Shared tool loop** (`crates/core/src/tool_loop.rs`): Added reusable turn control for `ChatBackend` + `Tool` execution, including token accounting, assistant tool-call messages, unknown-tool handling, max-turn handling, and observer hooks.
@@ -10,9 +13,18 @@
 - **WorkerAgent tests** (`crates/agents/src/worker/tests.rs`): Added coverage for text responses, tool calls, write-scope denial, unknown tools, and output change tracking.
 
 ### Changed
+- **Repository transactions and storage integrity** (`crates/infrastructure/src/fs_repo/`, `crates/infrastructure/src/sandbox/`): Commits, snapshot application, and rollback now stage changes before mutation, preserve recoverable backups, serialize conflicting filesystem operations, and recover originals when installation or commit logging fails. Content-addressed blob/tree IDs and loaded hashes are validated, and store writes use unique atomic temporary files.
+- **Cancellation and subscriber backpressure** (`crates/core/src/`, `crates/shared/src/task.rs`, `apps/kxaid/`): Explicit cancellation is accepted from every non-final task state, removes queued work, sends shutdown to running/coordinator agents, cascades to coordinator-owned sub-tasks, and is serialized against the commit boundary. Slow or disconnected event subscribers are removed instead of accumulating dropped events, and malformed subscription filters are rejected.
+- **Task request validation** (`apps/kxaid/src/task_service.rs`): Task parameters now reject malformed, oversized, escaping, or internal-store targets instead of silently filtering values; `retry_limit` is applied to the task budget and task listings are deterministic.
 - **Development tracking** (`dev/tasks.md`, `dev/progress.md`, `dev/status.md`, `docs/INDEX.md`): Added T-027 for the WorkerAgent refactor and recorded the non-GUI workspace test gate.
 - **Worker agent implementation** (`crates/agents/src/worker/`): Replaced the large `MockWorkerAgent` module with `WorkerAgent` split into prompt/context assembly, `SamplingBackend` adapter, event observer, and change tracking modules. A `MockWorkerAgent` alias remains for compatibility.
 - **Conversational agent loop** (`crates/core/src/chat.rs`): Migrated chat processing onto the shared tool loop while preserving chat events and destructive-tool confirmation behavior.
+
+### Fixed
+- **Repository boundary escapes and destructive rollback**: Repository paths now reject absolute paths, parent traversal, symbolic-link traversal, root-as-file access, and `.kxai/store`; full snapshots exclude the internal store. Rollback trusts repository-owned snapshot metadata and only removes newly introduced files inside the original snapshot scope.
+- **Capability deny-default bypass** (`crates/agents/src/factory.rs`, `crates/infrastructure/src/capability.rs`): Empty capability sets no longer unwrap to unrestricted repository access. Change proposals are checked per action and can only be committed by the enforcer that authorized them.
+- **Credential exposure over daemon RPC** (`crates/shared/src/protocol.rs`, `apps/kxaid/`, `apps/tui/`): Resolved daemon/profile API keys are no longer serialized to clients; local TUI provider setup resolves credentials from local configuration or environment variables.
+- **Daemon/runtime cleanup and response consistency**: Task detail kinds no longer contain debug quotes, missing task cancellation returns a not-found error, agent mailboxes no longer leak after task completion/cancellation, connection-owned subscriptions are unregistered on disconnect, lagged fan-out continues, and response write failures close the connection cleanly.
 
 ## [0.0.10] — 2026-05-16
 

@@ -6,7 +6,9 @@ mod shell;
 pub(crate) use self::config::persist_allow_destructive;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU16;
 
 use kxai_shared::id::TaskId;
 use uuid::Uuid;
@@ -33,6 +35,7 @@ pub struct App {
     pub chat_workspace: Option<ChatWorkspace>,
 
     pub daemon: DaemonHandle,
+    pub chat_daemon_port: Arc<AtomicU16>,
 
     pub current_dir: String,
     pub token_usage: u64,
@@ -55,8 +58,9 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let session_kxai_dir = resolve_session_kxai_dir(Path::new(&current_dir), &daemon);
+        let session_kxai_dir = resolve_session_kxai_dir(daemon.get_project_root());
         let status_message = provider_status_message(&daemon).unwrap_or_else(|| "Connected".into());
+        let chat_daemon_port = Arc::new(AtomicU16::new(daemon.port().unwrap_or(0)));
 
         Ok(Self {
             mode: Mode::TaskList,
@@ -70,6 +74,7 @@ impl App {
             submit: SubmitForm::new(),
             chat_workspace: None,
             daemon,
+            chat_daemon_port,
             current_dir,
             token_usage: 0,
             max_tokens: 200_000,
@@ -87,8 +92,7 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
-        let session_kxai_dir =
-            resolve_session_kxai_dir(Path::new(&current_dir), &DaemonHandle::disconnected());
+        let session_kxai_dir = resolve_session_kxai_dir(None);
 
         Self {
             mode: Mode::TaskList,
@@ -99,6 +103,7 @@ impl App {
             submit: SubmitForm::new(),
             chat_workspace: None,
             daemon: DaemonHandle::disconnected(),
+            chat_daemon_port: Arc::new(AtomicU16::new(0)),
             current_dir,
             token_usage: 0,
             max_tokens: 200_000,
@@ -145,8 +150,6 @@ impl App {
     }
 
     pub fn tui_log_dir(&self) -> Option<PathBuf> {
-        self.daemon
-            .get_project_root()
-            .map(|_| self.session_store.sessions_dir().to_path_buf())
+        Some(self.session_store.sessions_dir().to_path_buf())
     }
 }

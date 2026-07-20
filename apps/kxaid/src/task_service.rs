@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::{Component, Path};
 use std::sync::Arc;
 
 use kxai_core::runtime::RuntimeCommand;
@@ -68,7 +69,13 @@ impl<'a> TaskService<'a> {
 
     pub async fn list_tasks(&self) -> Vec<TaskSummary> {
         let tasks = self.tasks.read().await;
-        tasks.values().map(task_summary).collect()
+        let mut summaries: Vec<_> = tasks.values().map(task_summary).collect();
+        summaries.sort_by(|left, right| {
+            left.created_at
+                .cmp(&right.created_at)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        summaries
     }
 
     pub async fn get_task_summary(
@@ -78,11 +85,23 @@ impl<'a> TaskService<'a> {
         let tasks = self.tasks.read().await;
         tasks
             .get(&task_id)
-            .map(task_status_summary)
+            .map(task_summary)
             .ok_or_else(|| DaemonServiceError::NotFound(format!("task {task_id} not found")))
     }
 
     pub async fn cancel_task(&self, task_id: TaskId) -> Result<(), DaemonServiceError> {
+        let state = self
+            .tasks
+            .read()
+            .await
+            .get(&task_id)
+            .map(|task| task.state)
+            .ok_or_else(|| DaemonServiceError::NotFound(format!("task {task_id} not found")))?;
+        if state.is_terminal() {
+            return Err(DaemonServiceError::InvalidInput(format!(
+                "task {task_id} is already in terminal state {state:?}"
+            )));
+        }
         info!("daemon cancelling task: {task_id}");
         self.cmd_tx
             .send(RuntimeCommand::CancelTask(task_id))
@@ -97,7 +116,6 @@ impl<'a> TaskService<'a> {
             tasks.get(&task_id).cloned()
         }
         .ok_or_else(|| DaemonServiceError::NotFound(format!("task {task_id} not found")))?;
-
         let new_task = clone_for_retry(orig);
         let new_id = new_task.id;
 
@@ -113,28 +131,116 @@ impl<'a> TaskService<'a> {
 }
 
 pub fn build_task_from_params(params: &serde_json::Value) -> Result<Task, DaemonServiceError> {
-    let description = params["description"]
-        .as_str()
-        .unwrap_or("untitled")
-        .to_string();
-    let kind = params["kind"]
-        .as_str()
-        .unwrap_or("implement")
-        .to_lowercase();
-    let targets: Vec<String> = params["targets"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|v| v.as_str().map(String::from))
-                .collect()
+    let object = params.as_object().ok_or_else(|| {
+        DaemonServiceError::InvalidInput("task parameters must be a JSON object".into())
+    })?;
+    let description = match object.get("description") {
+        None => "untitled".into(),
+        Some(value) => value
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                DaemonServiceError::InvalidInput("description must be a non-empty string".into())
+            })?,
+    };
+    if description.len() > 64 * 1024 {
+        return Err(DaemonServiceError::InvalidInput(
+            "description exceeds 65536 bytes".into(),
+        ));
+    }
+
+    let kind = match object.get("kind") {
+        None => "implement".into(),
+        Some(value) => value
+            .as_str()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_lowercase)
+            .ok_or_else(|| {
+                DaemonServiceError::InvalidInput("kind must be a non-empty string".into())
+            })?,
+    };
+    if kind.len() > 64 {
+        return Err(DaemonServiceError::InvalidInput(
+            "kind exceeds 64 bytes".into(),
+        ));
+    }
+
+    let target_values = object
+        .get("targets")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| DaemonServiceError::InvalidInput("targets must be an array".into()))?;
+    if target_values.len() > 1024 {
+        return Err(DaemonServiceError::InvalidInput(
+            "targets exceeds 1024 entries".into(),
+        ));
+    }
+    let targets = target_values
+        .iter()
+        .enumerate()
+        .map(|(index, value)| {
+            let target = value
+                .as_str()
+                .map(str::trim)
+                .filter(|target| !target.is_empty())
+                .ok_or_else(|| {
+                    DaemonServiceError::InvalidInput(format!(
+                        "target at index {index} must be a non-empty string"
+                    ))
+                })?;
+            if target.len() > 4096 {
+                return Err(DaemonServiceError::InvalidInput(format!(
+                    "target at index {index} exceeds 4096 bytes"
+                )));
+            }
+            let path = Path::new(target);
+            if path.is_absolute()
+                || path.components().any(|component| {
+                    matches!(component, Component::ParentDir | Component::Prefix(_))
+                })
+                || path.starts_with(Path::new(".kxai/store"))
+            {
+                return Err(DaemonServiceError::InvalidInput(format!(
+                    "target at index {index} must stay within the repository"
+                )));
+            }
+            Ok(target.to_owned())
         })
-        .unwrap_or_default();
+        .collect::<Result<Vec<_>, DaemonServiceError>>()?;
 
     if targets.is_empty() {
         return Err(DaemonServiceError::InvalidInput(
             "at least one target required".into(),
         ));
     }
+
+    let mut budget = TaskBudget::default();
+    if let Some(value) = object.get("retry_limit") {
+        let retry_limit = value.as_u64().ok_or_else(|| {
+            DaemonServiceError::InvalidInput("retry_limit must be an integer from 0 to 255".into())
+        })?;
+        budget.max_retries = u8::try_from(retry_limit).map_err(|_| {
+            DaemonServiceError::InvalidInput("retry_limit must be an integer from 0 to 255".into())
+        })?;
+    }
+
+    let agent_profile = match object.get("llm_provider") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(value) => Some(
+            value
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| {
+                    DaemonServiceError::InvalidInput(
+                        "llm_provider must be a non-empty string".into(),
+                    )
+                })?,
+        ),
+    };
 
     Ok(Task {
         id: TaskId::new(),
@@ -152,10 +258,10 @@ pub fn build_task_from_params(params: &serde_json::Value) -> Result<Task, Daemon
                 scope: Scope::ReadWrite,
             })
             .collect(),
-        budget: TaskBudget::default(),
+        budget,
         created_at: chrono::Utc::now(),
         deadline: None,
-        agent_profile: params["llm_provider"].as_str().map(|s| s.to_string()),
+        agent_profile,
         tool_permissions: ToolPermissions::default(),
         retry_feedback: Vec::new(),
     })
@@ -183,13 +289,7 @@ pub fn task_summary(task: &Task) -> TaskSummary {
 }
 
 pub fn task_status_summary(task: &Task) -> TaskSummary {
-    TaskSummary {
-        id: task.id.to_string(),
-        description: task.description.clone(),
-        kind: format!("{:?}", task.kind),
-        state: format!("{:?}", task.state),
-        created_at: task.created_at.to_rfc3339(),
-    }
+    task_summary(task)
 }
 
 pub fn clone_for_retry(orig: Task) -> Task {
@@ -226,10 +326,11 @@ pub async fn daemon_status_snapshot(state: &DaemonState) -> DaemonStatusResult {
         subscriber_count,
         project_root: Some(state.project_root.to_string_lossy().to_string()),
         llm_provider: Some(state.llm_provider.clone()),
-        llm_api_key: state.llm_api_key.clone(),
+        // Credentials are process-local secrets and must never cross status APIs.
+        llm_api_key: None,
         llm_model: state.llm_model.clone(),
-        llm_base_url: state.llm_base_url.clone(),
-        llm_temperature: Some(state.llm_temperature),
+        llm_base_url: None,
+        llm_temperature: None,
         provider_status: Some(state.provider_health.snapshot().await),
     }
 }
@@ -259,9 +360,12 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
+    use kxai_agents::factory::AppBehaviorFactory;
     use kxai_core::event::EventBus;
     use kxai_core::runtime::RuntimeCommand;
     use kxai_core::scheduler::Scheduler;
+    use kxai_infrastructure::llm::MockBackend;
+    use kxai_infrastructure::repository::MockRepository;
     use kxai_shared::id::TaskId;
     use kxai_shared::protocol::ProviderReadinessState;
     use kxai_shared::task::{ContextKind, Scope, TaskBudget, TaskState, ToolPermissions};
@@ -282,8 +386,9 @@ mod tests {
             .submit_task(&serde_json::json!({
                 "description": "Fix bug",
                 "kind": "FIX",
-                "targets": ["src/lib.rs", 12, "README.md"],
-                "llm_provider": "build"
+                "targets": ["src/lib.rs", "README.md"],
+                "llm_provider": "build",
+                "retry_limit": 5
             }))
             .await
             .unwrap();
@@ -310,7 +415,7 @@ mod tests {
             task.budget.max_duration_secs,
             TaskBudget::default().max_duration_secs
         );
-        assert_eq!(task.budget.max_retries, TaskBudget::default().max_retries);
+        assert_eq!(task.budget.max_retries, 5);
         assert_eq!(
             task.budget.complexity_limit,
             TaskBudget::default().complexity_limit
@@ -333,6 +438,19 @@ mod tests {
             err,
             DaemonServiceError::InvalidInput("at least one target required".into())
         );
+    }
+
+    #[test]
+    fn submit_task_rejects_malformed_and_escaping_targets() {
+        for target in [serde_json::json!(12), serde_json::json!("../outside.rs")] {
+            let err = build_task_from_params(&serde_json::json!({
+                "description": "Fix bug",
+                "targets": [target]
+            }))
+            .unwrap_err();
+
+            assert!(matches!(err, DaemonServiceError::InvalidInput(_)));
+        }
     }
 
     #[tokio::test]
@@ -408,6 +526,13 @@ mod tests {
             None,
             None,
         )));
+        let behavior_factory = Arc::new(AppBehaviorFactory::new(
+            Arc::new(MockBackend),
+            Arc::new(MockRepository::new()),
+            "mock-backend".into(),
+            "mock".into(),
+            None,
+        ));
         let state = DaemonState {
             cmd_tx: tx,
             running_agents: Arc::new(RwLock::new(HashMap::new())),
@@ -418,11 +543,9 @@ mod tests {
             start_time: Instant::now(),
             project_root: PathBuf::from("/tmp/project"),
             llm_provider: "mock".into(),
-            llm_api_key: None,
             llm_model: Some("mock-backend".into()),
-            llm_base_url: None,
-            llm_temperature: 0.7,
             provider_health,
+            behavior_factory,
         };
 
         let service = TaskService::new(&state.cmd_tx, &state.tasks);
@@ -434,7 +557,7 @@ mod tests {
         assert_eq!(summaries[0].state, "Pending");
 
         let get_summary = service.get_task_summary(task_id).await.unwrap();
-        assert_eq!(get_summary.kind, "\"test\"");
+        assert_eq!(get_summary.kind, "test");
 
         let daemon_status = daemon_status_snapshot(&state).await;
         assert_eq!(daemon_status.queued_tasks, 1);
