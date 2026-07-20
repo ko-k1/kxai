@@ -3,7 +3,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, BorderType, Borders, Clear, Paragraph},
+    widgets::{Block, BorderType, Borders, Paragraph},
 };
 
 use crate::markdown;
@@ -12,7 +12,6 @@ use crate::view::theme::*;
 
 use super::{pad_line_to_width, wrap_line, wrap_line_raw};
 
-const USER_BG: Color = Color::Rgb(27, 33, 42);
 const USER_HORIZONTAL_PADDING: usize = 1;
 const USER_PREFIX: &str = "> ";
 const USER_VERTICAL_PADDING: usize = 1;
@@ -32,12 +31,12 @@ pub(super) fn render_user_message(text: &str, avail: usize) -> Vec<Line<'static>
     let content_width = avail
         .saturating_sub(prefix_width + horizontal_padding * 2)
         .max(1);
-    let content_style = Style::default().fg(TEXT).bg(USER_BG);
+    let content_style = Style::default().fg(theme().text).bg(theme().user_bg);
     let prefix_style = Style::default()
-        .fg(ACCENT)
-        .bg(USER_BG)
+        .fg(theme().accent)
+        .bg(theme().user_bg)
         .add_modifier(Modifier::BOLD);
-    let pane_style = Style::default().bg(USER_BG);
+    let pane_style = Style::default().bg(theme().user_bg);
 
     let mut lines = Vec::new();
     for _ in 0..USER_VERTICAL_PADDING {
@@ -107,8 +106,10 @@ pub(super) fn render_assistant_message(
         lines.push(Line::from(""));
     }
 
-    let prefix_style = Style::default().fg(SUCCESS).add_modifier(Modifier::BOLD);
-    let rail_style = Style::default().fg(SUCCESS);
+    let prefix_style = Style::default()
+        .fg(theme().success)
+        .add_modifier(Modifier::BOLD);
+    let rail_style = Style::default().fg(theme().success);
 
     lines
         .into_iter()
@@ -131,7 +132,7 @@ pub(super) fn render_labeled_plain_entry(
 ) -> Vec<Line<'static>> {
     let prefix_width = label.chars().count() + 1;
     let content_width = avail.saturating_sub(prefix_width).max(1);
-    let content_style = Style::default().fg(TEXT);
+    let content_style = Style::default().fg(theme().text);
 
     wrap_line(
         &Line::from(Span::styled(text.to_string(), content_style)),
@@ -170,7 +171,7 @@ fn render_notification_content(
         lines.extend(wrap_line(
             &Line::from(Span::styled(
                 notification.text.clone(),
-                Style::default().fg(TEXT),
+                Style::default().fg(theme().text),
             )),
             width,
         ));
@@ -216,15 +217,15 @@ pub(super) fn render_notification_pane(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(MUTED))
+        .border_style(Style::default().fg(theme().muted))
         .title(" System ")
         .title_style(
             Style::default()
-                .fg(MUTED_LIGHT)
+                .fg(theme().muted_light)
                 .add_modifier(Modifier::BOLD),
         );
 
-    f.render_widget(Clear, pane_area);
+    clear(f, pane_area);
     f.render_widget(Paragraph::new(Text::from(content)).block(block), pane_area);
 }
 
@@ -236,7 +237,7 @@ pub(super) fn render_response_footer(text: &str, avail: usize) -> Vec<Line<'stat
         .iter()
         .find(|a| a.name() == agent_name)
         .map(|a| a.color())
-        .unwrap_or(MUTED);
+        .unwrap_or(theme().muted);
 
     let mut spans = Vec::new();
     if !agent_name.is_empty() {
@@ -251,9 +252,15 @@ pub(super) fn render_response_footer(text: &str, avail: usize) -> Vec<Line<'stat
         spans.push(Span::raw(" · "));
         let is_error = part.starts_with("error") || *part == "interrupted";
         if is_error {
-            spans.push(Span::styled(part.to_string(), Style::default().fg(ERROR)));
+            spans.push(Span::styled(
+                part.to_string(),
+                Style::default().fg(theme().error),
+            ));
         } else {
-            spans.push(Span::styled(part.to_string(), Style::default().fg(MUTED)));
+            spans.push(Span::styled(
+                part.to_string(),
+                Style::default().fg(theme().muted),
+            ));
         }
     }
 
@@ -287,8 +294,12 @@ mod tests {
             let text = line_text(line);
             assert!(!text.contains("[You]"));
             assert_eq!(line.width(), 12);
-            assert_eq!(line.style.bg, Some(USER_BG));
-            assert!(line.spans.iter().all(|span| span.style.bg == Some(USER_BG)));
+            assert_eq!(line.style.bg, Some(theme().user_bg));
+            assert!(
+                line.spans
+                    .iter()
+                    .all(|span| span.style.bg == Some(theme().user_bg))
+            );
         }
 
         let text_lines = &lines[USER_VERTICAL_PADDING..lines.len() - USER_VERTICAL_PADDING];
@@ -314,7 +325,7 @@ mod tests {
             .find(|span| span.content.as_ref() == USER_PREFIX)
             .unwrap();
         let marker_style = marker_span.style;
-        assert_eq!(marker_style.fg, Some(ACCENT));
+        assert_eq!(marker_style.fg, Some(theme().accent));
         assert!(marker_style.add_modifier.contains(Modifier::BOLD));
     }
 
@@ -327,12 +338,16 @@ mod tests {
         assert!(text.len() >= 4);
         assert!(text.iter().all(|line| !line.contains("[You]")));
         assert!(text_lines.iter().all(|line| line.width() == 14));
-        assert!(text_lines.iter().all(|line| line.style.bg == Some(USER_BG)));
         assert!(
             text_lines
                 .iter()
-                .all(|line| line.spans.iter().all(|span| span.style.bg == Some(USER_BG)))
+                .all(|line| line.style.bg == Some(theme().user_bg))
         );
+        assert!(text_lines.iter().all(|line| {
+            line.spans
+                .iter()
+                .all(|span| span.style.bg == Some(theme().user_bg))
+        }));
 
         let marked_rows: Vec<usize> = text
             .iter()
@@ -368,17 +383,21 @@ mod tests {
         assert!(lines.iter().all(|line| line.width() <= 11));
 
         let prefix_style = lines[0].spans[0].style;
-        assert_eq!(prefix_style.fg, Some(SUCCESS));
+        assert_eq!(prefix_style.fg, Some(theme().success));
         assert!(prefix_style.add_modifier.contains(Modifier::BOLD));
         let rail_style = lines[1].spans[0].style;
-        assert_eq!(rail_style.fg, Some(SUCCESS));
+        assert_eq!(rail_style.fg, Some(theme().success));
         assert!(!rail_style.add_modifier.contains(Modifier::BOLD));
     }
 
     #[test]
     fn labeled_plain_entries_use_semantic_labels() {
-        let tool_lines =
-            render_labeled_plain_entry("tool", WARN, "run command with several arguments", 15);
+        let tool_lines = render_labeled_plain_entry(
+            "tool",
+            theme().warn,
+            "run command with several arguments",
+            15,
+        );
         let tool_text = lines_text(&tool_lines);
 
         assert!(tool_lines.len() > 1);
@@ -394,10 +413,10 @@ mod tests {
         assert!(tool_text.iter().all(|line| !line.contains("[ERR]")));
 
         let label_style = tool_lines[0].spans[0].style;
-        assert_eq!(label_style.fg, Some(WARN));
+        assert_eq!(label_style.fg, Some(theme().warn));
         assert!(label_style.add_modifier.contains(Modifier::BOLD));
 
-        let ok_lines = render_labeled_plain_entry("ok", SUCCESS, "ready", 20);
+        let ok_lines = render_labeled_plain_entry("ok", theme().success, "ready", 20);
         assert!(line_text(&ok_lines[0]).starts_with("ok "));
         assert!(!line_text(&ok_lines[0]).contains("["));
     }

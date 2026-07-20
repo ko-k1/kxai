@@ -1,13 +1,13 @@
 use ratatui::{
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
 };
 
+use crate::view::theme::{blend, theme};
+
 pub(super) const MAX_INPUT_WIDTH: u16 = 72;
 const TIP_HEIGHT: u16 = 4;
-const LOGO_GRADIENT_START: (u8, u8, u8) = (0, 255, 255);
-const LOGO_GRADIENT_END: (u8, u8, u8) = (95, 62, 251);
 
 pub(super) const LOGO: &[&str] = &[
     "██                    ██                ██",
@@ -88,19 +88,12 @@ pub(super) fn logo_line(variant: LogoVariant, line: &str) -> Line<'static> {
     text.push_str(line);
     text.push_str(&" ".repeat(padding));
 
-    let last = logo_width.saturating_sub(1).max(1) as i32;
+    let last = logo_width.saturating_sub(1).max(1) as f64;
     Line::from(
         text.chars()
             .enumerate()
             .map(|(i, ch)| {
-                let blend = |start: u8, end: u8| {
-                    (start as i32 + (end as i32 - start as i32) * i as i32 / last) as u8
-                };
-                let color = Color::Rgb(
-                    blend(LOGO_GRADIENT_START.0, LOGO_GRADIENT_END.0),
-                    blend(LOGO_GRADIENT_START.1, LOGO_GRADIENT_END.1),
-                    blend(LOGO_GRADIENT_START.2, LOGO_GRADIENT_END.2),
-                );
+                let color = blend(theme().logo_start, theme().logo_end, i as f64 / last);
                 Span::styled(
                     ch.to_string(),
                     Style::default().fg(color).add_modifier(Modifier::BOLD),
@@ -204,11 +197,11 @@ mod tests {
                 assert!(text.starts_with(line));
                 assert_eq!(
                     rendered.spans.first().unwrap().style.fg,
-                    Some(Color::Rgb(0, 255, 255))
+                    Some(theme().logo_start)
                 );
                 assert_eq!(
                     rendered.spans.last().unwrap().style.fg,
-                    Some(Color::Rgb(95, 62, 251))
+                    Some(theme().logo_end)
                 );
             }
         }

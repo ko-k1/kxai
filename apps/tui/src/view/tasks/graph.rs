@@ -15,8 +15,8 @@ use crate::view::theme::*;
 
 fn node_color(state: &GraphNodeState) -> Color {
     match state {
-        GraphNodeState::Thinking | GraphNodeState::ToolCalling => ACCENT,
-        GraphNodeState::Completed => SUCCESS,
+        GraphNodeState::Thinking | GraphNodeState::ToolCalling => theme().accent,
+        GraphNodeState::Completed => theme().success,
     }
 }
 
@@ -94,9 +94,13 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
     if !graph.has_nodes(task_filter) {
         let block = Block::default()
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(BORDER))
+            .border_style(Style::default().fg(theme().border))
             .title(" Agent Graph ")
-            .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+            .title_style(
+                Style::default()
+                    .fg(theme().accent)
+                    .add_modifier(Modifier::BOLD),
+            );
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(
                 if task_filter.is_some() {
@@ -104,7 +108,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
                 } else {
                     "No agent nodes yet. Submit a task to see the graph."
                 },
-                Style::default().fg(MUTED),
+                Style::default().fg(theme().muted),
             )))
             .block(block),
             chunks[0],
@@ -112,7 +116,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(
                 "↑↓/j/k select  ⏎ expand/collapse  Esc back",
-                Style::default().fg(MUTED),
+                Style::default().fg(theme().muted),
             ))),
             chunks[1],
         );
@@ -205,7 +209,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
             .border_style(if sel {
                 Style::default().fg(color).add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(BORDER)
+                Style::default().fg(theme().border)
             })
             .title(title)
             .title_style(Style::default().fg(color).add_modifier(Modifier::BOLD));
@@ -233,7 +237,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
             let mut branch_lines: Vec<Line> = Vec::new();
             branch_lines.push(Line::from(Span::styled(
                 branch_char,
-                Style::default().fg(MUTED),
+                Style::default().fg(theme().muted),
             )));
             for _ in 1..h {
                 branch_lines.push(Line::from(Span::raw("")));
@@ -255,7 +259,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
         };
         content.push(Line::from(Span::styled(
             format!("  ID: {}", short_id),
-            Style::default().fg(TEXT),
+            Style::default().fg(theme().text),
         )));
 
         let state_text = node_state_line(
@@ -272,7 +276,9 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
             if !node.thinking_steps.is_empty() {
                 content.push(Line::from(Span::styled(
                     "  Thinking:",
-                    Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(theme().muted)
+                        .add_modifier(Modifier::BOLD),
                 )));
                 for step in node.thinking_steps.iter().rev().take(5) {
                     let t = if step.len() > 80 {
@@ -282,20 +288,22 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
                     };
                     content.push(Line::from(Span::styled(
                         format!("    {}", t),
-                        Style::default().fg(TEXT),
+                        Style::default().fg(theme().text),
                     )));
                 }
                 if node.thinking_steps.len() > 5 {
                     content.push(Line::from(Span::styled(
                         format!("    ...{} more steps", node.thinking_steps.len() - 5),
-                        Style::default().fg(MUTED),
+                        Style::default().fg(theme().muted),
                     )));
                 }
             }
             if !node.tool_calls.is_empty() {
                 content.push(Line::from(Span::styled(
                     "  Tools:",
-                    Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(theme().muted)
+                        .add_modifier(Modifier::BOLD),
                 )));
                 for tc in &node.tool_calls {
                     let label = if tc.args.trim().is_empty() || tc.args == "{}" {
@@ -315,7 +323,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
                     };
                     content.push(Line::from(Span::styled(
                         format!("    {} → {}", label, r),
-                        Style::default().fg(TEXT),
+                        Style::default().fg(theme().text),
                     )));
                 }
             }
@@ -327,11 +335,13 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
                 };
                 content.push(Line::from(Span::styled(
                     "  Output:",
-                    Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(theme().muted)
+                        .add_modifier(Modifier::BOLD),
                 )));
                 content.push(Line::from(Span::styled(
                     format!("    {}", o),
-                    Style::default().fg(SUCCESS),
+                    Style::default().fg(theme().success),
                 )));
             }
         }
@@ -363,7 +373,10 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
         help = detail;
     }
     f.render_widget(
-        Paragraph::new(Line::from(Span::styled(help, Style::default().fg(MUTED)))),
+        Paragraph::new(Line::from(Span::styled(
+            help,
+            Style::default().fg(theme().muted),
+        ))),
         chunks[1],
     );
 }

@@ -54,6 +54,8 @@ impl ChatModel {
         self.slash_selection = 0;
         self.show_help = false;
         self.show_agent_picker = false;
+        self.show_theme_picker = false;
+        self.theme_picker_items.clear();
         self.show_session_picker = false;
         self.session_picker_split = false;
         self.session_search.clear();

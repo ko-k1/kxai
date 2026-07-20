@@ -26,18 +26,18 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
         let state_style = state_color(&task.state);
         let info = vec![
             Line::from(vec![
-                Span::styled("ID: ", Style::default().fg(MUTED)),
+                Span::styled("ID: ", Style::default().fg(theme().muted)),
                 Span::raw(&task.id),
             ]),
             Line::from(vec![
-                Span::styled("Description: ", Style::default().fg(MUTED)),
+                Span::styled("Description: ", Style::default().fg(theme().muted)),
                 Span::raw(&task.description),
             ]),
             Line::from(vec![
-                Span::styled("Kind: ", Style::default().fg(MUTED)),
+                Span::styled("Kind: ", Style::default().fg(theme().muted)),
                 Span::raw(&task.kind),
                 Span::raw("  "),
-                Span::styled("State: ", Style::default().fg(MUTED)),
+                Span::styled("State: ", Style::default().fg(theme().muted)),
                 Span::styled(
                     &task.state,
                     Style::default()
@@ -46,7 +46,7 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
                 ),
             ]),
             Line::from(vec![
-                Span::styled("Created: ", Style::default().fg(MUTED)),
+                Span::styled("Created: ", Style::default().fg(theme().muted)),
                 Span::raw(&task.created_at),
             ]),
         ];
@@ -54,22 +54,22 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
         let info_block = Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Plain)
-            .border_style(Style::default().fg(BORDER))
+            .border_style(Style::default().fg(theme().border))
             .title(" Task Detail ")
-            .title_style(Style::default().fg(ACCENT));
+            .title_style(Style::default().fg(theme().accent));
 
         f.render_widget(Paragraph::new(info).block(info_block), chunks[0]);
     } else {
         let no_task = Paragraph::new(Line::from(Span::styled(
             "Task not found",
-            Style::default().fg(MUTED),
+            Style::default().fg(theme().muted),
         )));
         f.render_widget(
             no_task.block(
                 Block::default()
                     .borders(Borders::ALL)
                     .border_type(BorderType::Plain)
-                    .border_style(Style::default().fg(BORDER)),
+                    .border_style(Style::default().fg(theme().border)),
             ),
             chunks[0],
         );
@@ -85,19 +85,21 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
             .map_or("⠿", |a| a.current());
         event_lines.push(Line::from(Span::styled(
             format!("{spinner} Agent thinking..."),
-            Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme().warn)
+                .add_modifier(Modifier::BOLD),
         )));
         event_lines.push(Line::from(Span::styled(
             "━".repeat(40),
-            Style::default().fg(BORDER),
+            Style::default().fg(theme().border),
         )));
     }
 
     event_lines.extend(app.tasks.events.iter().rev().take(100).map(|e| {
         let color = if e.starts_with('✅') || e.starts_with('✔') {
-            SUCCESS
+            theme().success
         } else if e.starts_with('❌') || e.starts_with('✘') {
-            ERROR
+            theme().error
         } else if e.starts_with('⠋')
             || e.starts_with('⠙')
             || e.starts_with('⠹')
@@ -109,15 +111,15 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
             || e.starts_with('⠇')
             || e.starts_with('⠏')
         {
-            WARN
+            theme().warn
         } else if e.starts_with('▶') || e.starts_with('📋') || e.starts_with('🤖') {
-            ACCENT
+            theme().accent
         } else if e.starts_with('⚠') || e.starts_with('📝') {
-            WARN
+            theme().warn
         } else if e.starts_with('🔨') {
-            ACCENT
+            theme().accent
         } else {
-            TEXT
+            theme().text
         };
         Line::from(Span::styled(e.clone(), Style::default().fg(color)))
     }));
@@ -125,9 +127,9 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
     let events_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(BORDER))
+        .border_style(Style::default().fg(theme().border))
         .title(" Events ")
-        .title_style(Style::default().fg(ACCENT));
+        .title_style(Style::default().fg(theme().accent));
 
     f.render_widget(
         Paragraph::new(Text::from(event_lines)).block(events_block),

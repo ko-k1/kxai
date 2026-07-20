@@ -1,5 +1,7 @@
 use ratatui::style::Color;
 
+use crate::view::theme::theme;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AgentType {
     Build,
@@ -20,10 +22,10 @@ impl AgentType {
 
     pub fn color(&self) -> Color {
         match self {
-            AgentType::Build => Color::Rgb(63, 185, 80),
-            AgentType::Plan => Color::Rgb(95, 62, 251),
-            AgentType::Ask => Color::Rgb(210, 153, 34),
-            AgentType::Refactor => Color::Rgb(248, 81, 73),
+            AgentType::Build => theme().success,
+            AgentType::Plan => theme().accent,
+            AgentType::Ask => theme().warn,
+            AgentType::Refactor => theme().error,
         }
     }
 

@@ -5,6 +5,7 @@ pub mod tasks;
 use crate::app::App;
 
 pub fn tick(app: &mut App) {
+    chat::tick(app);
     app.poll_connection();
     let disconnected = app.daemon.poll_events(&mut app.tasks, &mut app.token_usage);
     if app.connected && disconnected {

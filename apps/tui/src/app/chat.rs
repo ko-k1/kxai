@@ -603,6 +603,8 @@ impl App {
             chat.pending_session_delete = None;
             chat.show_help = false;
             chat.show_agent_picker = false;
+            chat.show_theme_picker = false;
+            chat.theme_picker_items.clear();
             chat.input.clear();
             chat.cursor = 0;
         }

@@ -8,6 +8,8 @@ pub mod theme;
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
+    style::Style,
+    widgets::Block,
 };
 
 use crate::app::App;
@@ -19,6 +21,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
 
     let area = f.area();
+    let theme = theme::theme();
+    f.render_widget(
+        Block::default().style(Style::default().fg(theme.text).bg(theme.background)),
+        area,
+    );
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)

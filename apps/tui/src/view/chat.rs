@@ -8,7 +8,7 @@ mod tool_calls;
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span, Text},
     widgets::{Block, BorderType, Borders, Paragraph},
 };
@@ -285,15 +285,15 @@ fn render_tab_bar(f: &mut Frame, area: Rect, workspace: &mut ChatWorkspace, stor
     if spans.is_empty() {
         spans.push(Span::styled(
             " New ",
-            Style::default().fg(MUTED).bg(SURFACE),
+            Style::default().fg(theme().muted).bg(theme().surface),
         ));
     }
-    let line = Line::from(spans).style(Style::default().bg(SURFACE));
+    let line = Line::from(spans).style(Style::default().bg(theme().surface));
     f.render_widget(Paragraph::new(Text::from(vec![line])), area);
 }
 
 fn push_tab_bar_gap(spans: &mut Vec<Span<'static>>, x: &mut u16) {
-    spans.push(Span::styled(" ", Style::default().bg(Color::Reset)));
+    spans.push(Span::styled(" ", Style::default().bg(theme().background)));
     *x = (*x).saturating_add(1);
 }
 
@@ -356,20 +356,20 @@ fn push_tab_bar_tab(
 
     let style = if tab.id == workspace.focused_tab_id() {
         Style::default()
-            .fg(ACCENT)
-            .bg(SURFACE)
+            .fg(theme().accent)
+            .bg(theme().surface)
             .add_modifier(Modifier::BOLD)
     } else if workspace.is_tab_visible(tab.id) {
-        Style::default().fg(TEXT).bg(SURFACE)
+        Style::default().fg(theme().text).bg(theme().surface)
     } else {
-        Style::default().fg(MUTED).bg(SURFACE)
+        Style::default().fg(theme().muted).bg(theme().surface)
     };
     spans.push(Span::styled(number, style));
     if let Some(status) = status {
         let status_style = if pending_confirmation {
             Style::default()
-                .fg(WARN)
-                .bg(SURFACE)
+                .fg(theme().warn)
+                .bg(theme().surface)
                 .add_modifier(Modifier::BOLD | Modifier::SLOW_BLINK)
         } else {
             style
@@ -431,8 +431,8 @@ fn render_collapsed_split_badge(f: &mut Frame, area: Rect) {
         Paragraph::new(Text::from(Line::from(Span::styled(
             text,
             Style::default()
-                .fg(WARN)
-                .bg(SURFACE)
+                .fg(theme().warn)
+                .bg(theme().surface)
                 .add_modifier(Modifier::BOLD),
         )))),
         badge,
@@ -564,28 +564,28 @@ fn draw_chat_pane(
                     render_tool_call_entry(&entry.text, avail, entry.action.as_ref())
                 }
                 ChatEntryKind::ToolSuccess => {
-                    render_labeled_plain_entry("ok", SUCCESS, &entry.text, avail)
+                    render_labeled_plain_entry("ok", theme().success, &entry.text, avail)
                 }
                 ChatEntryKind::ToolError => {
-                    render_labeled_plain_entry("err", ERROR, &entry.text, avail)
+                    render_labeled_plain_entry("err", theme().error, &entry.text, avail)
                 }
                 ChatEntryKind::ResponseFooter => render_response_footer(&entry.text, avail),
                 ChatEntryKind::Separator => {
-                    let separator_style = Style::default().fg(MUTED).bg(Color::Reset);
+                    let separator_style = Style::default().fg(theme().muted).bg(theme().background);
                     if entry.text.is_empty() {
                         vec![
                             Line::from(Span::styled("─".repeat(avail), separator_style))
-                                .style(Style::default().bg(Color::Reset)),
+                                .style(Style::default().bg(theme().background)),
                         ]
                     } else {
                         let dashes = avail.saturating_sub(entry.text.len() + 1);
                         vec![
                             Line::from(vec![
                                 Span::styled("─".repeat(dashes), separator_style),
-                                Span::styled(" ", Style::default().bg(Color::Reset)),
+                                Span::styled(" ", Style::default().bg(theme().background)),
                                 Span::styled(entry.text.clone(), separator_style),
                             ])
-                            .style(Style::default().bg(Color::Reset)),
+                            .style(Style::default().bg(theme().background)),
                         ]
                     }
                 }
@@ -601,9 +601,13 @@ fn draw_chat_pane(
     let msg_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(BORDER))
+        .border_style(Style::default().fg(theme().border))
         .title(" Chat ")
-        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+        .title_style(
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        );
 
     f.render_widget(&msg_block, chat_area);
 
@@ -702,9 +706,9 @@ fn draw_chat_pane(
             .width
             .saturating_sub(left_text.len() as u16 + right_text.len() as u16 + 1);
         let status_line = Line::from(vec![
-            Span::styled(left_text, Style::default().fg(WARN)),
+            Span::styled(left_text, Style::default().fg(theme().warn)),
             Span::raw(" ".repeat(pad as usize)),
-            Span::styled(right_text, Style::default().fg(MUTED)),
+            Span::styled(right_text, Style::default().fg(theme().muted)),
         ]);
         f.render_widget(Paragraph::new(Text::from(vec![status_line])), status_rect);
     }
@@ -720,10 +724,12 @@ fn draw_chat_pane(
             let ch = if i >= thumb_pos && i < thumb_pos + thumb_h {
                 Span::styled(
                     "█",
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                    Style::default()
+                        .fg(theme().accent)
+                        .add_modifier(Modifier::BOLD),
                 )
             } else {
-                Span::styled("█", Style::default().fg(BORDER))
+                Span::styled("█", Style::default().fg(theme().border))
             };
             scroll_lines.push(Line::from(ch));
         }
@@ -780,13 +786,13 @@ fn render_new_session_page(
         let mut lines = vec![Line::from(Span::styled(
             "Tips",
             Style::default()
-                .fg(MUTED_LIGHT)
+                .fg(theme().muted_light)
                 .add_modifier(Modifier::BOLD),
         ))];
         lines.extend(new_session::TIPS.iter().map(|tip| {
             Line::from(vec![
-                Span::styled("- ", Style::default().fg(MUTED)),
-                Span::styled((*tip).to_string(), Style::default().fg(MUTED)),
+                Span::styled("- ", Style::default().fg(theme().muted)),
+                Span::styled((*tip).to_string(), Style::default().fg(theme().muted)),
             ])
         }));
         f.render_widget(
@@ -1118,7 +1124,7 @@ mod tests {
         assert!(!rendered.contains("Ask ?"));
         for x in [16, 29] {
             assert_eq!(buffer[(x, 0)].symbol(), "?");
-            assert_eq!(buffer[(x, 0)].fg, WARN);
+            assert_eq!(buffer[(x, 0)].fg, theme().warn);
             assert!(buffer[(x, 0)].modifier.contains(Modifier::BOLD));
             assert!(buffer[(x, 0)].modifier.contains(Modifier::SLOW_BLINK));
         }
@@ -1187,11 +1193,11 @@ mod tests {
         assert_eq!(workspace.tab_hit_areas[2].id, hidden_tab);
         assert_eq!(workspace.tab_hit_areas[2].area, Rect::new(17, 0, 7, 1));
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(7, 0)].bg, SURFACE);
+        assert_eq!(buffer[(7, 0)].bg, theme().surface);
         assert_eq!(buffer[(16, 0)].symbol(), " ");
-        assert_eq!(buffer[(16, 0)].bg, Color::Reset);
-        assert_eq!(buffer[(6, 0)].bg, SURFACE);
-        assert_eq!(buffer[(17, 0)].bg, SURFACE);
+        assert_eq!(buffer[(16, 0)].bg, theme().background);
+        assert_eq!(buffer[(6, 0)].bg, theme().surface);
+        assert_eq!(buffer[(17, 0)].bg, theme().surface);
 
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1283,11 +1289,11 @@ mod tests {
         );
 
         let buffer = terminal.backend().buffer();
-        assert_eq!(buffer[(7, 0)].bg, SURFACE);
-        assert_eq!(buffer[(16, 0)].bg, Color::Reset);
-        assert_eq!(buffer[(24, 0)].bg, SURFACE);
-        assert_eq!(buffer[(32, 0)].bg, Color::Reset);
-        assert_eq!(buffer[(33, 0)].bg, SURFACE);
+        assert_eq!(buffer[(7, 0)].bg, theme().surface);
+        assert_eq!(buffer[(16, 0)].bg, theme().background);
+        assert_eq!(buffer[(24, 0)].bg, theme().surface);
+        assert_eq!(buffer[(32, 0)].bg, theme().background);
+        assert_eq!(buffer[(33, 0)].bg, theme().surface);
 
         let _ = std::fs::remove_dir_all(root);
     }

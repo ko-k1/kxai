@@ -16,7 +16,11 @@ use agent_picker::{handle_agent_picker_key, normal_chat_tab_agent};
 use confirmation::handle_confirmation_key;
 use session_picker::handle_session_picker_key;
 use shell_trigger::{is_control_c_key, should_open_shell_from_key};
-use slash::handle_slash_command;
+use slash::{handle_slash_command, handle_theme_picker_key, tick_theme_picker};
+
+pub fn tick(app: &mut App) {
+    tick_theme_picker(app);
+}
 
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::KeyCode;
@@ -26,6 +30,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     if app.chat_model().is_none() {
         app.mode = Mode::TaskList;
         return false;
+    }
+
+    if let Some(handled) = handle_theme_picker_key(app, key) {
+        return handled;
     }
 
     if handle_workspace_key(app, key) {
@@ -79,6 +87,8 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.show_help = !chat.show_help;
             chat.show_session_picker = false;
             chat.show_agent_picker = false;
+            chat.show_theme_picker = false;
+            chat.theme_picker_items.clear();
             false
         }
         KeyCode::Esc if chat.show_help => {

@@ -6,6 +6,7 @@ pub(super) fn normal_chat_tab_agent(chat: &ChatModel) -> Option<AgentType> {
         || chat.agent_busy
         || chat.show_help
         || chat.show_agent_picker
+        || chat.show_theme_picker
         || chat.show_session_picker
     {
         return None;
@@ -89,6 +90,10 @@ mod tests {
         chat.show_agent_picker = true;
         assert_eq!(normal_chat_tab_agent(&chat), None);
         chat.show_agent_picker = false;
+
+        chat.show_theme_picker = true;
+        assert_eq!(normal_chat_tab_agent(&chat), None);
+        chat.show_theme_picker = false;
 
         chat.show_session_picker = true;
         assert_eq!(normal_chat_tab_agent(&chat), None);

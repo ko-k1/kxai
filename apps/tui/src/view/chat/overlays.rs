@@ -4,7 +4,7 @@ use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, BorderType, Borders, Clear, Paragraph, Wrap},
+    widgets::{Block, BorderType, Borders, Paragraph, Wrap},
 };
 
 use crate::model::chat::{ChatModel, SLASH_COMMANDS, displayed_slash_commands};
@@ -14,6 +14,12 @@ use crate::view::theme::*;
 use super::wrap_line_raw;
 
 const SLASH_COMMAND_VISIBLE_ROWS: usize = 10;
+
+fn thinking_color(angle: f64) -> Color {
+    let shaped = angle + 0.35 * (2.0 * angle).sin();
+    let weight = (shaped.sin() + 1.0) * 0.5;
+    blend(theme().muted, theme().text, weight)
+}
 
 pub(super) fn render_chat_overlays(
     f: &mut Frame,
@@ -27,6 +33,10 @@ pub(super) fn render_chat_overlays(
 
     if chat.show_agent_picker {
         render_agent_picker(f, chat, area);
+    }
+
+    if chat.show_theme_picker {
+        render_theme_picker(f, chat, area);
     }
 
     if chat.show_session_picker {
@@ -56,17 +66,22 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
     fn hdr(s: &str) -> Line<'static> {
         Line::from(Span::styled(
             s.to_string(),
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
         ))
     }
     fn k(k: &str, d: &str) -> Line<'static> {
         Line::from(vec![
-            Span::styled(format!("  {k:<14}"), Style::default().fg(ACCENT)),
-            Span::styled(d.to_string(), Style::default().fg(TEXT)),
+            Span::styled(format!("  {k:<14}"), Style::default().fg(theme().accent)),
+            Span::styled(d.to_string(), Style::default().fg(theme().text)),
         ])
     }
     fn mutd(s: &str) -> Line<'static> {
-        Line::from(Span::styled(s.to_string(), Style::default().fg(MUTED)))
+        Line::from(Span::styled(
+            s.to_string(),
+            Style::default().fg(theme().muted),
+        ))
     }
 
     let mut content = vec![
@@ -98,11 +113,15 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(ACCENT))
+        .border_style(Style::default().fg(theme().accent))
         .title(" Help ")
-        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+        .title_style(
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        );
 
-    f.render_widget(Clear, popup_area);
+    clear(f, popup_area);
     f.render_widget(
         Paragraph::new(Text::from(content))
             .block(block)
@@ -126,7 +145,7 @@ fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
                 .fg(agent.color())
                 .add_modifier(Modifier::BOLD)
         };
-        let desc_style = Style::default().fg(MUTED);
+        let desc_style = Style::default().fg(theme().muted);
         let indicator = if is_current {
             Span::styled(
                 "■",
@@ -150,7 +169,9 @@ fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         Line::from(""),
         Line::from(Span::styled(
             "  Select Agent",
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
         )),
         Line::from(""),
     ];
@@ -164,7 +185,7 @@ fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
     content.push(Line::from(""));
     content.push(Line::from(Span::styled(
         "  ↑/↓ or j/k select · Enter confirm · Esc cancel",
-        Style::default().fg(MUTED),
+        Style::default().fg(theme().muted),
     )));
 
     let max_content_w = content.iter().map(|l| l.width()).max().unwrap_or(40);
@@ -182,11 +203,142 @@ fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(ACCENT))
+        .border_style(Style::default().fg(theme().accent))
         .title(" Agent ")
-        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+        .title_style(
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        );
 
-    f.render_widget(Clear, popup_area);
+    clear(f, popup_area);
+    f.render_widget(
+        Paragraph::new(Text::from(content))
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        popup_area,
+    );
+}
+
+fn theme_picker_line(
+    name: &str,
+    colors: Theme,
+    selected: bool,
+    is_current: bool,
+    is_custom: bool,
+) -> Line<'static> {
+    let display_name = if name.len() > 14 {
+        format!("{}…", &name[..13])
+    } else {
+        name.to_string()
+    };
+    let name_style = if selected {
+        Style::default()
+            .fg(colors.accent)
+            .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+    } else {
+        Style::default()
+            .fg(colors.accent)
+            .add_modifier(Modifier::BOLD)
+    };
+    let indicator = if is_current {
+        Span::styled(
+            "■",
+            Style::default()
+                .fg(colors.accent)
+                .add_modifier(Modifier::BOLD),
+        )
+    } else {
+        Span::raw(" ")
+    };
+
+    Line::from(vec![
+        indicator,
+        Span::raw(" "),
+        Span::styled(format!("{display_name:>14}"), name_style),
+        Span::raw("  "),
+        Span::styled(
+            if is_custom { "custom  " } else { "built-in" },
+            Style::default().fg(theme().muted),
+        ),
+        Span::raw("  "),
+        Span::styled("▄▄", Style::default().fg(colors.accent)),
+        Span::styled("▄▄", Style::default().fg(colors.success)),
+        Span::styled("▄▄", Style::default().fg(colors.warn)),
+        Span::styled("▄▄", Style::default().fg(colors.error)),
+    ])
+}
+
+fn render_theme_picker(f: &mut Frame, chat: &ChatModel, area: Rect) {
+    let selected = chat
+        .theme_picker_selection
+        .min(chat.theme_picker_items.len().saturating_sub(1));
+    let visible_rows = area.height.saturating_sub(9).max(1) as usize;
+    let start = selected
+        .saturating_sub(visible_rows - 1)
+        .min(chat.theme_picker_items.len().saturating_sub(visible_rows));
+    let end = (start + visible_rows).min(chat.theme_picker_items.len());
+    let active = chat
+        .theme_picker_original
+        .as_ref()
+        .map(|(name, _)| name.clone())
+        .unwrap_or_else(active_theme_name);
+    let builtins = builtin_theme_names();
+
+    let mut content = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            "  Select Theme",
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+    ];
+    for (index, (name, colors)) in chat.theme_picker_items[start..end].iter().enumerate() {
+        content.push(theme_picker_line(
+            name,
+            *colors,
+            start + index == selected,
+            name == &active,
+            !builtins.contains(&name.as_str()),
+        ));
+    }
+    content.push(Line::from(""));
+    content.push(Line::from(Span::styled(
+        if chat.theme_picker_items.len() > visible_rows {
+            format!(
+                "  ↑/↓ j/k · Enter apply · Esc restore  {}/{}",
+                selected.saturating_add(1),
+                chat.theme_picker_items.len()
+            )
+        } else {
+            "  ↑/↓ j/k · Enter apply · Esc restore".to_string()
+        },
+        Style::default().fg(theme().muted),
+    )));
+
+    let max_content_width = content.iter().map(Line::width).max().unwrap_or(40);
+    let popup_width = (max_content_width as u16 + 4).min(area.width.saturating_sub(2));
+    let popup_height = (content.len() as u16 + 2).min(area.height.saturating_sub(2));
+    let popup_area = Rect {
+        x: area.x + area.width.saturating_sub(popup_width) / 2,
+        y: area.y + area.height.saturating_sub(popup_height) / 2,
+        width: popup_width,
+        height: popup_height,
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(theme().accent))
+        .title(" Theme ")
+        .title_style(
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        );
+
+    clear(f, popup_area);
     f.render_widget(
         Paragraph::new(Text::from(content))
             .block(block)
@@ -206,15 +358,21 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(ACCENT))
+        .border_style(Style::default().fg(theme().accent))
         .title(" Sessions ")
-        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+        .title_style(
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        );
 
     let mut content = vec![
         Line::from(""),
         Line::from(Span::styled(
             "  Select Session",
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
         )),
         session_search_line(
             &chat.session_search,
@@ -222,7 +380,7 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
         ),
         Line::from(Span::styled(
             "  ↑/↓ move · Enter open · Ctrl+D delete · Esc close",
-            Style::default().fg(MUTED),
+            Style::default().fg(theme().muted),
         )),
         Line::from(""),
     ];
@@ -230,12 +388,12 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
     if store.sessions.is_empty() {
         content.push(Line::from(Span::styled(
             "  No saved sessions",
-            Style::default().fg(MUTED),
+            Style::default().fg(theme().muted),
         )));
     } else if sessions.is_empty() {
         content.push(Line::from(Span::styled(
             "  No matching sessions",
-            Style::default().fg(MUTED),
+            Style::default().fg(theme().muted),
         )));
     } else {
         let selected = chat.session_picker_selection;
@@ -261,35 +419,41 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
         if sessions.len() > list_height {
             content.push(Line::from(Span::styled(
                 format!("  {} of {}", selected + 1, sessions.len()),
-                Style::default().fg(MUTED),
+                Style::default().fg(theme().muted),
             )));
         }
 
         let selected_info = sessions[selected];
         content.push(Line::from(""));
         content.push(Line::from(vec![
-            Span::styled("  ID: ", Style::default().fg(MUTED)),
-            Span::styled(selected_info.id.to_string(), Style::default().fg(TEXT)),
+            Span::styled("  ID: ", Style::default().fg(theme().muted)),
+            Span::styled(
+                selected_info.id.to_string(),
+                Style::default().fg(theme().text),
+            ),
         ]));
         content.push(Line::from(vec![
-            Span::styled("  Model: ", Style::default().fg(MUTED)),
-            Span::styled(selected_info.model.clone(), Style::default().fg(TEXT)),
+            Span::styled("  Model: ", Style::default().fg(theme().muted)),
+            Span::styled(
+                selected_info.model.clone(),
+                Style::default().fg(theme().text),
+            ),
         ]));
         content.push(Line::from(vec![
-            Span::styled("  Tokens: ", Style::default().fg(MUTED)),
+            Span::styled("  Tokens: ", Style::default().fg(theme().muted)),
             Span::styled(
                 selected_info.token_usage.to_string(),
-                Style::default().fg(TEXT),
+                Style::default().fg(theme().text),
             ),
-            Span::styled("  Updated: ", Style::default().fg(MUTED)),
+            Span::styled("  Updated: ", Style::default().fg(theme().muted)),
             Span::styled(
                 format_ts(selected_info.updated_at),
-                Style::default().fg(TEXT),
+                Style::default().fg(theme().text),
             ),
         ]));
     }
 
-    f.render_widget(Clear, popup_area);
+    clear(f, popup_area);
     f.render_widget(
         Paragraph::new(Text::from(content))
             .block(block)
@@ -333,34 +497,40 @@ fn render_session_delete_confirmation(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(WARN))
+        .border_style(Style::default().fg(theme().warn))
         .title(" Delete session ")
-        .title_style(Style::default().fg(WARN).add_modifier(Modifier::BOLD));
+        .title_style(
+            Style::default()
+                .fg(theme().warn)
+                .add_modifier(Modifier::BOLD),
+        );
 
     let max_title_width = popup_area.width.saturating_sub(8) as usize;
     let content = vec![
         Line::from(""),
         Line::from(Span::styled(
             "  Delete this session?",
-            Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme().warn)
+                .add_modifier(Modifier::BOLD),
         )),
         Line::from(vec![
             Span::styled("  ", Style::default()),
-            Span::styled(short_id, Style::default().fg(MUTED)),
+            Span::styled(short_id, Style::default().fg(theme().muted)),
             Span::raw("  "),
             Span::styled(
                 truncate_chars(&title, max_title_width.max(12)),
-                Style::default().fg(TEXT),
+                Style::default().fg(theme().text),
             ),
         ]),
         Line::from(""),
         Line::from(Span::styled(
             "  y confirm · n/Esc cancel",
-            Style::default().fg(MUTED),
+            Style::default().fg(theme().muted),
         )),
     ];
 
-    f.render_widget(Clear, popup_area);
+    clear(f, popup_area);
     f.render_widget(
         Paragraph::new(Text::from(content))
             .block(block)
@@ -374,8 +544,8 @@ fn session_search_line(query: &str, max_width: usize) -> Line<'static> {
     let value_width = max_width.saturating_sub(prefix.chars().count());
     let value = truncate_chars(query, value_width.max(1));
     Line::from(vec![
-        Span::styled(prefix, Style::default().fg(MUTED)),
-        Span::styled(value, Style::default().fg(TEXT)),
+        Span::styled(prefix, Style::default().fg(theme().muted)),
+        Span::styled(value, Style::default().fg(theme().text)),
     ])
 }
 
@@ -389,36 +559,38 @@ fn session_line(
     let title = truncate_chars(&session_title(info), max_width.saturating_sub(36).max(12));
     let updated = format_ts(info.updated_at);
     let style = if selected {
-        Style::default().bg(SELECTED)
+        Style::default().bg(theme().selected)
     } else {
         Style::default()
     };
     let title_style = if selected {
         Style::default()
-            .fg(ACCENT)
+            .fg(theme().accent)
             .add_modifier(Modifier::BOLD)
             .add_modifier(Modifier::REVERSED)
     } else {
-        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+        Style::default()
+            .fg(theme().accent)
+            .add_modifier(Modifier::BOLD)
     };
 
     Line::from(vec![
-        Span::styled(format!("  {marker} "), Style::default().fg(MUTED)),
+        Span::styled(format!("  {marker} "), Style::default().fg(theme().muted)),
         Span::styled(
             format!("{:<8}", short_session_id(info.id)),
-            Style::default().fg(MUTED),
+            Style::default().fg(theme().muted),
         ),
         Span::raw("  "),
         Span::styled(format!("{title:<24}"), title_style),
         Span::raw("  "),
         Span::styled(
             format!("{:>3} msg", info.message_count),
-            Style::default().fg(TEXT),
+            Style::default().fg(theme().text),
         ),
         Span::raw("  "),
-        Span::styled(info.agent.clone(), Style::default().fg(MUTED)),
+        Span::styled(info.agent.clone(), Style::default().fg(theme().muted)),
         Span::raw("  "),
-        Span::styled(updated, Style::default().fg(MUTED)),
+        Span::styled(updated, Style::default().fg(theme().muted)),
     ])
     .style(style)
 }
@@ -462,25 +634,27 @@ pub(super) fn render_slash_pane(
             let is_sel = i == sel;
             let cmd_style = if is_sel {
                 Style::default()
-                    .fg(ACCENT)
+                    .fg(theme().accent)
                     .add_modifier(Modifier::BOLD)
                     .add_modifier(Modifier::REVERSED)
             } else {
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(theme().accent)
+                    .add_modifier(Modifier::BOLD)
             };
             let desc_style = if is_sel {
                 Style::default()
-                    .fg(MUTED_LIGHT)
+                    .fg(theme().muted_light)
                     .add_modifier(Modifier::ITALIC)
             } else {
-                Style::default().fg(MUTED)
+                Style::default().fg(theme().muted)
             };
             let mut line = Line::from(vec![
                 Span::styled(cmd.name, cmd_style),
                 Span::styled(format!("  {}", cmd.description), desc_style),
             ]);
             if is_sel {
-                line = line.style(Style::default().bg(SELECTED));
+                line = line.style(Style::default().bg(theme().selected));
             }
             line
         })
@@ -496,9 +670,11 @@ pub(super) fn render_slash_pane(
             line.spans
                 .push(Span::raw(" ".repeat(cmd_max_w - line.width() + 1)));
             let style = if row >= thumb_pos && row < thumb_pos + thumb_h {
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+                Style::default()
+                    .fg(theme().accent)
+                    .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(BORDER)
+                Style::default().fg(theme().border)
             };
             line.spans.push(Span::styled("█", style));
         }
@@ -528,12 +704,7 @@ pub(super) fn render_slash_pane(
             .enumerate()
             .map(|(i, c)| {
                 let angle = phase + i as f64 * 0.2;
-                let shaped = angle + 0.35 * (2.0 * angle).sin();
-                let w = (shaped.sin() + 1.0) * 0.5;
-                let r = (90.0 + (245.0 - 90.0) * w) as u8;
-                let g = (95.0 + (248.0 - 95.0) * w) as u8;
-                let b = (105.0 + (250.0 - 105.0) * w) as u8;
-                Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+                Span::styled(c.to_string(), Style::default().fg(thinking_color(angle)))
             })
             .collect::<Vec<_>>();
         if chat.input.is_empty() {
@@ -543,12 +714,7 @@ pub(super) fn render_slash_pane(
                 .enumerate()
                 .map(|(i, c)| {
                     let angle = phase + (spinner.len() + 1 + i) as f64 * 0.2;
-                    let shaped = angle + 0.35 * (2.0 * angle).sin();
-                    let w = (shaped.sin() + 1.0) * 0.5;
-                    let r = (90.0 + (245.0 - 90.0) * w) as u8;
-                    let g = (95.0 + (248.0 - 95.0) * w) as u8;
-                    let b = (105.0 + (250.0 - 105.0) * w) as u8;
-                    Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+                    Span::styled(c.to_string(), Style::default().fg(thinking_color(angle)))
                 })
                 .collect::<Vec<_>>();
             let mut spans = spinner_spans;
@@ -576,7 +742,7 @@ pub(super) fn render_slash_pane(
     if no_match {
         content.push(Line::from(Span::styled(
             "  Command not found",
-            Style::default().fg(ERROR),
+            Style::default().fg(theme().error),
         )));
     }
     content.push(sep);
@@ -598,9 +764,9 @@ pub(super) fn render_slash_pane(
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(ACCENT));
+        .border_style(Style::default().fg(theme().accent));
 
-    f.render_widget(Clear, popup_area);
+    clear(f, popup_area);
     f.render_widget(Paragraph::new(Text::from(content)).block(block), popup_area);
 
     if !(chat.agent_busy && chat.input.is_empty()) {
@@ -652,9 +818,9 @@ pub(super) fn render_input_with_focus(
 ) {
     let agent_color = chat.current_agent.color();
     let input_border = if !focused {
-        BORDER
+        theme().border
     } else if chat.agent_busy {
-        MUTED
+        theme().muted
     } else {
         agent_color
     };
@@ -670,7 +836,7 @@ pub(super) fn render_input_with_focus(
         .border_style(Style::default().fg(input_border))
         .title(format!(" {title_label} "))
         .title_style(Style::default().fg(if !focused || chat.agent_busy {
-            MUTED
+            theme().muted
         } else {
             agent_color
         }));
@@ -687,12 +853,7 @@ pub(super) fn render_input_with_focus(
             .enumerate()
             .map(|(i, c)| {
                 let angle = phase + i as f64 * 0.2;
-                let shaped = angle + 0.35 * (2.0 * angle).sin();
-                let w = (shaped.sin() + 1.0) * 0.5;
-                let r = (90.0 + (245.0 - 90.0) * w) as u8;
-                let g = (95.0 + (248.0 - 95.0) * w) as u8;
-                let b = (105.0 + (250.0 - 105.0) * w) as u8;
-                Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+                Span::styled(c.to_string(), Style::default().fg(thinking_color(angle)))
             })
             .collect::<Vec<_>>();
         if chat.input.is_empty() {
@@ -702,12 +863,7 @@ pub(super) fn render_input_with_focus(
                 .enumerate()
                 .map(|(i, c)| {
                     let angle = phase + (spinner.len() + 1 + i) as f64 * 0.2;
-                    let shaped = angle + 0.35 * (2.0 * angle).sin();
-                    let w = (shaped.sin() + 1.0) * 0.5;
-                    let r = (90.0 + (245.0 - 90.0) * w) as u8;
-                    let g = (95.0 + (248.0 - 95.0) * w) as u8;
-                    let b = (105.0 + (250.0 - 105.0) * w) as u8;
-                    Span::styled(c.to_string(), Style::default().fg(Color::Rgb(r, g, b)))
+                    Span::styled(c.to_string(), Style::default().fg(thinking_color(angle)))
                 })
                 .collect::<Vec<_>>();
             let mut spans = spinner_spans;
@@ -779,5 +935,27 @@ mod tests {
         assert_eq!(slash_command_window_start(14, 9), 0);
         assert_eq!(slash_command_window_start(14, 10), 1);
         assert_eq!(slash_command_window_start(14, 13), 4);
+    }
+
+    #[test]
+    fn theme_picker_uses_agent_picker_selection_style() {
+        let colors = preview_theme("ayu").unwrap();
+        let line = theme_picker_line("ayu", colors, true, true, false);
+        let long_line =
+            theme_picker_line("theme-name-that-does-not-fit", colors, false, false, true);
+
+        assert_eq!(line.spans[0].content, "■");
+        assert_eq!(line.spans[2].style.fg, Some(colors.accent));
+        assert!(line.spans[2].style.add_modifier.contains(Modifier::BOLD));
+        assert!(
+            line.spans[2]
+                .style
+                .add_modifier
+                .contains(Modifier::REVERSED)
+        );
+        assert!(line.spans[6..].iter().all(|span| span.content == "▄▄"));
+        assert!(line.width() <= 36);
+        assert!(long_line.width() <= 36);
+        assert_eq!(long_line.spans[2].content, "theme-name-th…");
     }
 }

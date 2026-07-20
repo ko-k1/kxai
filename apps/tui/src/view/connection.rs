@@ -3,7 +3,7 @@ use ratatui::{
     layout::Rect,
     style::{Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, BorderType, Borders, Clear, Paragraph},
+    widgets::{Block, BorderType, Borders, Paragraph},
 };
 
 use crate::app::App;
@@ -12,8 +12,14 @@ use crate::view::theme::*;
 
 pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
     let connecting = app.is_user_connecting();
-    let state_color = if connecting { ACCENT } else { WARN };
-    let key_style = Style::default().fg(ACCENT).add_modifier(Modifier::BOLD);
+    let state_color = if connecting {
+        theme().accent
+    } else {
+        theme().warn
+    };
+    let key_style = Style::default()
+        .fg(theme().accent)
+        .add_modifier(Modifier::BOLD);
     let text = Text::from(vec![
         Line::from(""),
         Line::from(vec![
@@ -34,8 +40,8 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
         Line::from("Start it in another terminal; reconnect is automatic."),
         Line::from(""),
         Line::from(vec![
-            Span::styled("$ ", Style::default().fg(MUTED)),
-            Span::styled("kxaid", Style::default().fg(SUCCESS)),
+            Span::styled("$ ", Style::default().fg(theme().muted)),
+            Span::styled("kxaid", Style::default().fg(theme().success)),
         ]),
         Line::from(""),
         Line::from(vec![
@@ -55,9 +61,13 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(BORDER))
+        .border_style(Style::default().fg(theme().border))
         .title(" kxai ")
-        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
+        .title_style(
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        );
 
     let width = area.width.min(64);
     let height = area.height.min(12);
@@ -67,7 +77,7 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
         width,
         height,
     );
-    f.render_widget(Clear, area);
+    clear(f, area);
     f.render_widget(Paragraph::new(text).block(block).centered(), area);
 }
 
@@ -76,13 +86,13 @@ pub(super) fn draw_manual_connect(f: &mut Frame, area: Rect, app: &mut App) {
     let path_focused = app.manual_focus == ManualConnectField::FilePath;
 
     let port_style = if port_focused {
-        Style::default().fg(ACCENT)
+        Style::default().fg(theme().accent)
     } else {
         Style::default()
     };
 
     let path_style = if path_focused {
-        Style::default().fg(ACCENT)
+        Style::default().fg(theme().accent)
     } else {
         Style::default()
     };
@@ -102,7 +112,9 @@ pub(super) fn draw_manual_connect(f: &mut Frame, area: Rect, app: &mut App) {
     let text = Text::from(vec![
         Line::from(Span::styled(
             "Manual Connect\n\n",
-            Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme().warn)
+                .add_modifier(Modifier::BOLD),
         )),
         Line::from(vec![
             Span::styled("Port: ", port_style),
@@ -123,11 +135,15 @@ pub(super) fn draw_manual_connect(f: &mut Frame, area: Rect, app: &mut App) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(WARN))
+        .border_style(Style::default().fg(theme().warn))
         .title(" Manual Connect ")
-        .title_style(Style::default().fg(WARN).add_modifier(Modifier::BOLD));
+        .title_style(
+            Style::default()
+                .fg(theme().warn)
+                .add_modifier(Modifier::BOLD),
+        );
 
     let area = super::centered_rect(area, 60, 40);
-    f.render_widget(Clear, area);
+    clear(f, area);
     f.render_widget(Paragraph::new(text).block(block).centered(), area);
 }

@@ -31,7 +31,11 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
-    let connected_color = if app.connected { SUCCESS } else { WARN };
+    let connected_color = if app.connected {
+        theme().success
+    } else {
+        theme().warn
+    };
     let mode_hint = if !app.connected && app.mode != Mode::Chat {
         match app.mode {
             Mode::ManualConnect => "[Tab] switch  [Enter] port  [p] path  [Esc] back",
@@ -73,24 +77,30 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
             .count();
         status_spans.extend([
             Span::raw(" | "),
-            Span::styled(format!("Tasks: {task_count}"), Style::default().fg(TEXT)),
+            Span::styled(
+                format!("Tasks: {task_count}"),
+                Style::default().fg(theme().text),
+            ),
             Span::raw(" | "),
-            Span::styled(format!("Running: {running}"), Style::default().fg(ACCENT)),
+            Span::styled(
+                format!("Running: {running}"),
+                Style::default().fg(theme().accent),
+            ),
         ]);
     }
     status_spans.extend([
         Span::raw(" "),
-        Span::styled(mode_hint, Style::default().fg(MUTED)),
+        Span::styled(mode_hint, Style::default().fg(theme().muted)),
     ]);
     if app.connected && !status_message.is_empty() && status_message != connection_label {
         status_spans.push(Span::raw(" "));
         status_spans.push(Span::styled(
             status_message.to_string(),
-            Style::default().fg(MUTED),
+            Style::default().fg(theme().muted),
         ));
     }
     let status = Line::from(status_spans);
-    let block = Block::default().style(Style::default().bg(SURFACE).fg(TEXT));
+    let block = Block::default().style(Style::default().bg(theme().surface).fg(theme().text));
     f.render_widget(Paragraph::new(status).block(block), area);
 }
 
@@ -128,8 +138,8 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
     let left_width = dir.chars().count() as u16;
     let right_width = token_text.chars().count() as u16;
 
-    let left = Span::styled(dir.clone(), Style::default().fg(MUTED));
-    let right = Span::styled(token_text, Style::default().fg(MUTED));
+    let left = Span::styled(dir.clone(), Style::default().fg(theme().muted));
+    let right = Span::styled(token_text, Style::default().fg(theme().muted));
     let padding = area.width.saturating_sub(left_width + right_width + 2);
 
     let line = if padding > 0 {
@@ -140,13 +150,13 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
                 dir.chars()
                     .take(area.width.saturating_sub(right_width + 3) as usize)
                     .collect::<String>(),
-                Style::default().fg(MUTED),
+                Style::default().fg(theme().muted),
             ),
             Span::raw(" "),
             right,
         ])
     };
 
-    let block = Block::default().style(Style::default().bg(SURFACE).fg(TEXT));
+    let block = Block::default().style(Style::default().bg(theme().surface).fg(theme().text));
     f.render_widget(Paragraph::new(line).block(block), area);
 }

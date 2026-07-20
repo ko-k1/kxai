@@ -22,17 +22,25 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         .split(area);
 
     let desc_focus = app.submit.focus_field == FocusField::Description;
-    let desc_border = if desc_focus { ACCENT } else { BORDER };
+    let desc_border = if desc_focus {
+        theme().accent
+    } else {
+        theme().border
+    };
     let desc_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(desc_border))
         .title(" Description ")
-        .title_style(Style::default().fg(if desc_focus { ACCENT } else { MUTED }));
+        .title_style(Style::default().fg(if desc_focus {
+            theme().accent
+        } else {
+            theme().muted
+        }));
     let desc_text = if app.submit.description.is_empty() && !desc_focus {
         Span::styled(
             "Describe what you want to accomplish...",
-            Style::default().fg(MUTED),
+            Style::default().fg(theme().muted),
         )
     } else {
         Span::raw(&app.submit.description)
@@ -43,15 +51,26 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     );
 
     let targets_focus = app.submit.focus_field == FocusField::Targets;
-    let targets_border = if targets_focus { ACCENT } else { BORDER };
+    let targets_border = if targets_focus {
+        theme().accent
+    } else {
+        theme().border
+    };
     let targets_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(targets_border))
         .title(" Targets (one per line) ")
-        .title_style(Style::default().fg(if targets_focus { ACCENT } else { MUTED }));
+        .title_style(Style::default().fg(if targets_focus {
+            theme().accent
+        } else {
+            theme().muted
+        }));
     let targets_text = if app.submit.targets.is_empty() && !targets_focus {
-        Span::styled("file1.rs\nfile2.rs\n...", Style::default().fg(MUTED))
+        Span::styled(
+            "file1.rs\nfile2.rs\n...",
+            Style::default().fg(theme().muted),
+        )
     } else {
         Span::raw(&app.submit.targets)
     };
@@ -64,19 +83,19 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         Span::styled(
             "  [Enter] Submit  ",
             Style::default().fg(if !app.submit.description.is_empty() {
-                SUCCESS
+                theme().success
             } else {
-                MUTED
+                theme().muted
             }),
         ),
-        Span::styled("[Esc] Cancel", Style::default().fg(ERROR)),
+        Span::styled("[Esc] Cancel", Style::default().fg(theme().error)),
     ]);
     let actions_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(BORDER))
+        .border_style(Style::default().fg(theme().border))
         .title(" Actions ")
-        .title_style(Style::default().fg(MUTED));
+        .title_style(Style::default().fg(theme().muted));
     f.render_widget(
         Paragraph::new(actions).block(actions_block).centered(),
         chunks[2],

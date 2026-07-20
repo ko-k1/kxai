@@ -1,7 +1,7 @@
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::QUOTE_BAR;
+use crate::view::theme::theme;
 
 pub(super) fn wrap_code_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
     let width = width.max(1);
@@ -157,7 +157,7 @@ pub(super) fn quote_prefix(depth: usize) -> Vec<Span<'static>> {
 
     let mut spans = Vec::new();
     for _ in 0..depth {
-        spans.push(Span::styled("┃ ", Style::default().fg(QUOTE_BAR)));
+        spans.push(Span::styled("┃ ", Style::default().fg(theme().quote_bar)));
     }
     spans
 }

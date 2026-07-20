@@ -10,8 +10,8 @@ use crate::view::theme::*;
 
 pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
     let header_style = Style::default()
-        .fg(MUTED)
-        .bg(SURFACE)
+        .fg(theme().muted)
+        .bg(theme().surface)
         .add_modifier(Modifier::BOLD);
 
     let header = ["ID", "Description", "Kind", "State", "Created"]
@@ -22,7 +22,7 @@ pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
 
     let rows = app.tasks.tasks.iter().enumerate().map(|(i, task)| {
         let style = if i == app.tasks.selected {
-            Style::default().bg(SELECTED)
+            Style::default().bg(theme().selected)
         } else {
             Style::default()
         };
@@ -53,9 +53,13 @@ pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
         Block::default()
             .borders(Borders::ALL)
             .border_type(BorderType::Plain)
-            .border_style(Style::default().fg(BORDER))
+            .border_style(Style::default().fg(theme().border))
             .title(" Tasks ")
-            .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+            .title_style(
+                Style::default()
+                    .fg(theme().accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
     );
 
     f.render_widget(table, area);

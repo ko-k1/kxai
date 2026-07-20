@@ -22,6 +22,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/compact", "Compact conversation (keep 5)"),
     slash_command("/cost", "Show token usage"),
     slash_command("/model", "Show project info"),
+    slash_command("/theme", "List, select, or create a color theme"),
     slash_command("/session", "Open session picker"),
     slash_command("/init", "Create ./koteli/ project config"),
 ];

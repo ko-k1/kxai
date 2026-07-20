@@ -9,28 +9,14 @@ use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, T
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
+use crate::view::theme::theme;
+
 use self::code::{code_block_label, code_block_width, code_pane_line, highlight_code_lines};
 use self::sanitize::{strip_emojis, strip_html_tags, strip_terminal_controls};
 use self::table::{fit_table_width, table_border};
 use self::wrap::{
     prefix_width, quote_prefix, spans_text_width, trim_blank_edges, wrap_code_line, wrap_spans,
 };
-
-const CODE_BG: Color = Color::Rgb(33, 37, 45);
-const CODE_BORDER: Color = Color::Rgb(82, 92, 112);
-const CODE_LABEL: Color = Color::Rgb(183, 196, 218);
-const HEADING_1: Color = Color::Rgb(246, 174, 45);
-const HEADING_2: Color = Color::Rgb(230, 184, 92);
-const HEADING_3: Color = Color::Rgb(212, 196, 132);
-const LINK_COLOR: Color = Color::Rgb(88, 166, 255);
-const TEXT: Color = Color::Rgb(230, 237, 243);
-const QUOTE: Color = Color::Rgb(166, 184, 216);
-const QUOTE_BAR: Color = Color::Rgb(88, 166, 255);
-const LIST_MARKER: Color = Color::Rgb(170, 186, 204);
-const TABLE_BORDER: Color = Color::Rgb(100, 110, 126);
-const RULE_FG: Color = Color::Rgb(54, 61, 73);
-const INLINE_CODE_FG: Color = Color::Rgb(121, 192, 255);
-const INLINE_CODE_BG: Color = Color::Rgb(40, 44, 52);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MarkdownRenderMode {
@@ -65,7 +51,11 @@ struct RenderState {
 
 impl RenderState {
     fn style(&self) -> Style {
-        let mut style = Style::default().fg(if self.quote_depth > 0 { QUOTE } else { TEXT });
+        let mut style = Style::default().fg(if self.quote_depth > 0 {
+            theme().quote
+        } else {
+            theme().text
+        });
 
         if let Some(level) = self.heading {
             style = style.fg(heading_color(level)).add_modifier(Modifier::BOLD);
@@ -80,7 +70,7 @@ impl RenderState {
             style = style.add_modifier(Modifier::CROSSED_OUT);
         }
         if self.link {
-            style = style.fg(LINK_COLOR).add_modifier(Modifier::UNDERLINED);
+            style = style.fg(theme().link).add_modifier(Modifier::UNDERLINED);
         }
 
         style
@@ -318,7 +308,9 @@ impl Renderer {
     fn push_inline_code(&mut self, text: &str) {
         let span = Span::styled(
             strip_terminal_controls(text),
-            Style::default().fg(INLINE_CODE_FG).bg(INLINE_CODE_BG),
+            Style::default()
+                .fg(theme().inline_code_fg)
+                .bg(theme().inline_code_bg),
         );
         if self.in_table_cell {
             self.table_cell.push(span);
@@ -356,7 +348,7 @@ impl Renderer {
 
     fn push_task_marker(&mut self, checked: bool) {
         let marker = if checked { "[x] " } else { "[ ] " };
-        let span = Span::styled(marker, Style::default().fg(LIST_MARKER));
+        let span = Span::styled(marker, Style::default().fg(theme().list_marker));
         if self.in_table_cell {
             self.table_cell.push(span);
         } else {
@@ -369,7 +361,7 @@ impl Renderer {
         let width = self.options.max_width.unwrap_or(72).max(1);
         self.lines.push(Line::from(Span::styled(
             "─".repeat(width),
-            Style::default().fg(RULE_FG),
+            Style::default().fg(theme().rule),
         )));
     }
 
@@ -391,7 +383,7 @@ impl Renderer {
         let indent = "  ".repeat(frame.depth);
         self.spans.push(Span::styled(
             format!("{indent}{marker}"),
-            Style::default().fg(LIST_MARKER),
+            Style::default().fg(theme().list_marker),
         ));
     }
 
@@ -434,7 +426,7 @@ impl Renderer {
         let top_fill = width.saturating_sub(label_text.chars().count() + 2);
         self.lines.push(Line::from(Span::styled(
             format!("┌{label_text}{}┐", "─".repeat(top_fill)),
-            Style::default().fg(CODE_BORDER),
+            Style::default().fg(theme().code_border),
         )));
 
         let content_width = width.saturating_sub(4).max(1);
@@ -445,7 +437,7 @@ impl Renderer {
                 .map(|line| {
                     vec![Span::styled(
                         line,
-                        Style::default().fg(CODE_LABEL).bg(CODE_BG),
+                        Style::default().fg(theme().code_label).bg(theme().code_bg),
                     )]
                 })
                 .collect::<Vec<_>>()
@@ -465,7 +457,7 @@ impl Renderer {
 
         self.lines.push(Line::from(Span::styled(
             format!("└{}┘", "─".repeat(width.saturating_sub(2))),
-            Style::default().fg(CODE_BORDER),
+            Style::default().fg(theme().code_border),
         )));
     }
 
@@ -494,7 +486,7 @@ impl Renderer {
         fit_table_width(&mut widths, self.options.max_width.unwrap_or(usize::MAX));
 
         self.lines
-            .push(table_border("┌", "┬", "┐", &widths, TABLE_BORDER));
+            .push(table_border("┌", "┬", "┐", &widths, theme().table_border));
 
         for (row_idx, row) in self.table_rows.iter().enumerate() {
             let cells = (0..cols)
@@ -508,7 +500,10 @@ impl Renderer {
             let height = cells.iter().map(Vec::len).max().unwrap_or(1);
 
             for line_idx in 0..height {
-                let mut spans = vec![Span::styled("│ ", Style::default().fg(TABLE_BORDER))];
+                let mut spans = vec![Span::styled(
+                    "│ ",
+                    Style::default().fg(theme().table_border),
+                )];
                 for col_idx in 0..cols {
                     let line = cells[col_idx]
                         .get(line_idx)
@@ -530,7 +525,10 @@ impl Renderer {
                         spans.push(Span::raw(" ".repeat(widths[col_idx] - content_width)));
                     }
                     let separator = if col_idx + 1 == cols { " │" } else { " │ " };
-                    spans.push(Span::styled(separator, Style::default().fg(TABLE_BORDER)));
+                    spans.push(Span::styled(
+                        separator,
+                        Style::default().fg(theme().table_border),
+                    ));
                 }
                 self.lines.push(Line::from(spans));
             }
@@ -541,17 +539,22 @@ impl Renderer {
                 } else {
                     ("├", "┼", "┤")
                 };
-                self.lines
-                    .push(table_border(left, mid, right, &widths, TABLE_BORDER));
+                self.lines.push(table_border(
+                    left,
+                    mid,
+                    right,
+                    &widths,
+                    theme().table_border,
+                ));
             }
         }
     }
 }
 fn heading_color(level: HeadingLevel) -> Color {
     match level {
-        HeadingLevel::H1 => HEADING_1,
-        HeadingLevel::H2 => HEADING_2,
-        _ => HEADING_3,
+        HeadingLevel::H1 => theme().heading_1,
+        HeadingLevel::H2 => theme().heading_2,
+        _ => theme().heading_3,
     }
 }
 #[cfg(test)]
@@ -678,7 +681,9 @@ mod tests {
         assert!(text.contains("┃ quoted"));
         assert!(text.contains("────────"));
         assert!(lines.iter().any(|line| line.spans.iter().any(|span| {
-            span.content.contains('─') && span.style.fg == Some(RULE_FG) && span.style.bg.is_none()
+            span.content.contains('─')
+                && span.style.fg == Some(theme().rule)
+                && span.style.bg.is_none()
         })));
     }
 

@@ -1,7 +1,17 @@
+use std::time::{Duration, Instant};
+
 use crate::app::App;
 use crate::model::Mode;
+use crate::view::theme;
+
+const THEME_PREVIEW_DELAY: Duration = Duration::from_millis(500);
 
 pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
+    if input == "/theme" || input.starts_with("/theme ") {
+        handle_theme_command(app, input);
+        return false;
+    }
+
     let current_dir = app.current_dir.clone();
 
     if input == "/new" {
@@ -58,6 +68,8 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.show_help = true;
             chat.show_session_picker = false;
             chat.show_agent_picker = false;
+            chat.show_theme_picker = false;
+            chat.theme_picker_items.clear();
             chat.pending_session_delete = None;
             chat.input.clear();
             chat.cursor = 0;
@@ -94,6 +106,8 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.show_agent_picker = true;
             chat.show_session_picker = false;
             chat.show_help = false;
+            chat.show_theme_picker = false;
+            chat.theme_picker_items.clear();
             chat.pending_session_delete = None;
             chat.agent_picker_selection = 0;
             chat.input.clear();
@@ -143,6 +157,164 @@ allow_destructive = true
             chat.cursor = 0;
             false
         }
+    }
+}
+
+fn handle_theme_command(app: &mut App, input: &str) {
+    let parts = input.split_whitespace().collect::<Vec<_>>();
+    if parts.as_slice() == ["/theme"] {
+        let mut names = theme::builtin_theme_names()
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        names.extend(theme::user_theme_names());
+        let items = names
+            .into_iter()
+            .map(|name| {
+                let colors = theme::preview_theme(&name).unwrap_or_else(theme::theme);
+                (name, colors)
+            })
+            .collect::<Vec<_>>();
+        let active = theme::active_theme_name();
+        let selection = items
+            .iter()
+            .position(|(name, _)| name == &active)
+            .unwrap_or(0);
+        let original = (active, theme::theme());
+        if let Some(chat) = app.chat_model_mut() {
+            chat.show_theme_picker = true;
+            chat.theme_picker_selection = selection;
+            chat.theme_picker_items = items;
+            chat.theme_picker_original = Some(original);
+            chat.theme_picker_preview_at = None;
+            chat.show_help = false;
+            chat.show_agent_picker = false;
+            chat.show_session_picker = false;
+            chat.pending_session_delete = None;
+            chat.input.clear();
+            chat.cursor = 0;
+        }
+        return;
+    }
+
+    let result = match parts.as_slice() {
+        ["/theme", "create", name] => theme::create_user_theme(name).map(|path| {
+            format!(
+                "Created {}. Edit it, then run /theme {name}.",
+                path.display()
+            )
+        }),
+        ["/theme", name] => theme::set_theme(name).map(|name| format!("Theme changed to {name}.")),
+        _ => Err("Usage: /theme [name] or /theme create <name>".to_string()),
+    };
+
+    if let Some(chat) = app.chat_model_mut() {
+        match result {
+            Ok(message) => chat.notify_info(message),
+            Err(error) => chat.notify_error(error),
+        }
+        chat.input.clear();
+        chat.cursor = 0;
+    }
+}
+
+pub(super) fn handle_theme_picker_key(
+    app: &mut App,
+    key: &crossterm::event::KeyEvent,
+) -> Option<bool> {
+    use crossterm::event::KeyCode;
+
+    if !app.chat_model().is_some_and(|chat| chat.show_theme_picker) {
+        return None;
+    }
+
+    let len = app
+        .chat_model()
+        .map(|chat| chat.theme_picker_items.len())
+        .unwrap_or(0);
+    match key.code {
+        KeyCode::Esc => {
+            let original = app.chat_model_mut().and_then(|chat| {
+                chat.show_theme_picker = false;
+                chat.theme_picker_items.clear();
+                chat.theme_picker_preview_at = None;
+                chat.theme_picker_original.take()
+            });
+            if let Some((name, colors)) = original {
+                theme::set_theme_preview(&name, colors);
+            }
+        }
+        KeyCode::Up | KeyCode::Char('k') if len > 0 => {
+            if let Some(chat) = app.chat_model_mut() {
+                chat.theme_picker_selection = (chat.theme_picker_selection + len - 1) % len;
+                chat.theme_picker_preview_at = Some(Instant::now() + THEME_PREVIEW_DELAY);
+            }
+        }
+        KeyCode::Down | KeyCode::Char('j') if len > 0 => {
+            if let Some(chat) = app.chat_model_mut() {
+                chat.theme_picker_selection = (chat.theme_picker_selection + 1) % len;
+                chat.theme_picker_preview_at = Some(Instant::now() + THEME_PREVIEW_DELAY);
+            }
+        }
+        KeyCode::Enter => {
+            let selected = app.chat_model().and_then(|chat| {
+                chat.theme_picker_items
+                    .get(chat.theme_picker_selection)
+                    .map(|(name, _)| name.clone())
+            });
+            let original = app
+                .chat_model()
+                .and_then(|chat| chat.theme_picker_original.clone());
+            let result = selected
+                .ok_or_else(|| "No theme selected".to_string())
+                .and_then(|name| theme::set_theme(&name));
+            if result.is_err()
+                && let Some((name, colors)) = original
+            {
+                theme::set_theme_preview(&name, colors);
+            }
+            if let Some(chat) = app.chat_model_mut() {
+                chat.show_theme_picker = false;
+                chat.theme_picker_items.clear();
+                chat.theme_picker_original = None;
+                chat.theme_picker_preview_at = None;
+                match result {
+                    Ok(name) => chat.notify_info(format!("Theme changed to {name}.")),
+                    Err(error) => chat.notify_error(error),
+                }
+            }
+        }
+        _ => {}
+    }
+    Some(false)
+}
+
+pub(super) fn tick_theme_picker(app: &mut App) {
+    tick_theme_picker_at(app, Instant::now());
+}
+
+fn tick_theme_picker_at(app: &mut App, now: Instant) {
+    let preview = {
+        let Some(chat) = app.chat_model_mut() else {
+            return;
+        };
+        if !chat.show_theme_picker {
+            chat.theme_picker_preview_at = None;
+            chat.theme_picker_original.take()
+        } else if chat
+            .theme_picker_preview_at
+            .is_some_and(|preview_at| now >= preview_at)
+        {
+            chat.theme_picker_preview_at = None;
+            chat.theme_picker_items
+                .get(chat.theme_picker_selection)
+                .cloned()
+        } else {
+            None
+        }
+    };
+    if let Some((name, colors)) = preview {
+        theme::set_theme_preview(&name, colors);
     }
 }
 
@@ -468,6 +640,68 @@ mod tests {
         assert!(chat.entries.is_empty());
         assert_eq!(chat.input, "");
         assert_eq!(chat.cursor, 0);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn slash_theme_opens_navigable_picker_pane() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("theme-list");
+        let mut app = test_app(&root);
+        let original = (theme::active_theme_name(), theme::theme());
+        app.chat_model_mut().unwrap().input = "/theme".into();
+
+        assert!(!handle_slash_command(&mut app, "/theme"));
+
+        let chat = app.chat_model().unwrap();
+        assert!(chat.show_theme_picker);
+        for name in [
+            "terminal",
+            "gruvbox",
+            "aura",
+            "catppuccin",
+            "dracula",
+            "monokai",
+            "nord",
+            "kanagawa",
+            "ayu",
+        ] {
+            assert!(chat.theme_picker_items.iter().any(|(item, _)| item == name));
+        }
+        assert!(chat.input.is_empty());
+
+        let initial = chat.theme_picker_selection;
+        assert_eq!(
+            handle_theme_picker_key(&mut app, &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)),
+            Some(false)
+        );
+        let (selected, preview_at) = {
+            let chat = app.chat_model().unwrap();
+            assert_ne!(chat.theme_picker_selection, initial);
+            (
+                chat.theme_picker_items[chat.theme_picker_selection]
+                    .0
+                    .clone(),
+                chat.theme_picker_preview_at.unwrap(),
+            )
+        };
+        tick_theme_picker_at(
+            &mut app,
+            preview_at.checked_sub(Duration::from_millis(1)).unwrap(),
+        );
+        assert_eq!(theme::active_theme_name(), original.0);
+        tick_theme_picker_at(&mut app, preview_at);
+        assert_eq!(theme::active_theme_name(), selected);
+
+        assert_eq!(
+            handle_theme_picker_key(&mut app, &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
+            Some(false)
+        );
+        assert!(!app.chat_model().unwrap().show_theme_picker);
+        assert_eq!(theme::active_theme_name(), original.0);
+        assert_eq!(theme::theme(), original.1);
 
         let _ = std::fs::remove_dir_all(root);
     }

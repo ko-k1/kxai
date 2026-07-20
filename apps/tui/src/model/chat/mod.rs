@@ -26,6 +26,8 @@ use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::view::theme::Theme;
+
 pub struct ChatModel {
     pub input: String,
     pub cursor: usize,
@@ -44,6 +46,11 @@ pub struct ChatModel {
     pub current_agent: AgentType,
     pub agent_picker_selection: usize,
     pub agent_picker_area: Rect,
+    pub show_theme_picker: bool,
+    pub theme_picker_selection: usize,
+    pub theme_picker_items: Vec<(String, Theme)>,
+    pub theme_picker_original: Option<(String, Theme)>,
+    pub theme_picker_preview_at: Option<Instant>,
     pub show_session_picker: bool,
     pub session_picker_split: bool,
     pub session_picker_selection: usize,
@@ -111,6 +118,11 @@ impl ChatModel {
             current_agent: AgentType::Ask,
             agent_picker_selection: 0,
             agent_picker_area: Rect::default(),
+            show_theme_picker: false,
+            theme_picker_selection: 0,
+            theme_picker_items: Vec::new(),
+            theme_picker_original: None,
+            theme_picker_preview_at: None,
             show_session_picker: false,
             session_picker_split: false,
             session_picker_selection: 0,

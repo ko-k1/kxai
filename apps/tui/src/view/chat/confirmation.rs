@@ -1,7 +1,7 @@
 use ratatui::{
     Frame,
     layout::Rect,
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span, Text},
     widgets::{Block, BorderType, Borders, Paragraph},
 };
@@ -41,9 +41,13 @@ pub(super) fn render_confirmation_pane(f: &mut Frame, chat: &ChatModel, area: Re
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(WARN))
+        .border_style(Style::default().fg(theme().warn))
         .title(title)
-        .title_style(Style::default().fg(WARN).add_modifier(Modifier::BOLD));
+        .title_style(
+            Style::default()
+                .fg(theme().warn)
+                .add_modifier(Modifier::BOLD),
+        );
 
     let content_width = area.width.saturating_sub(2).max(1) as usize;
     let content_height = area.height.saturating_sub(2) as usize;
@@ -85,7 +89,7 @@ fn truncated_line_marker(line: Line<'static>, max_width: usize) -> Line<'static>
     };
     spans.push(Span::styled(
         marker.chars().take(marker_width).collect::<String>(),
-        Style::default().fg(MUTED),
+        Style::default().fg(theme().muted),
     ));
     Line::from(spans)
 }
@@ -121,7 +125,7 @@ fn confirmation_help_line(pc: &PendingConfirmation, max_width: usize) -> Line<'s
         "hjkl/Tab · Enter confirm · Esc deny"
     };
     clip_line(
-        Line::from(Span::styled(help, Style::default().fg(MUTED))),
+        Line::from(Span::styled(help, Style::default().fg(theme().muted))),
         max_width,
     )
 }
@@ -130,7 +134,9 @@ fn confirmation_tool_line(pc: &PendingConfirmation, max_width: usize) -> Line<'s
     clip_line(
         Line::from(Span::styled(
             format!("Tool: {}", pc.name),
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
         )),
         max_width,
     )
@@ -150,11 +156,11 @@ fn confirmation_button_line(pc: &PendingConfirmation, max_width: usize) -> Line<
         let is_sel = i == pc.selection;
         let style = if is_sel {
             Style::default()
-                .fg(Color::Black)
-                .bg(ACCENT)
+                .fg(theme().background)
+                .bg(theme().accent)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(ACCENT).bg(Color::Reset)
+            Style::default().fg(theme().accent).bg(theme().background)
         };
         button_line.push(Span::styled(label.to_string(), style));
         if i + 1 < buttons.len() {
@@ -186,21 +192,25 @@ fn confirmation_lines(
         let controls = if max_lines == 1 {
             vec![confirmation_help_line(pc, max_width)]
         } else if max_lines == 2 {
-            let text_line = wrapped_confirmation_text(text, Style::default().fg(TEXT), max_width)
-                .into_iter()
-                .next()
-                .unwrap_or_else(|| Line::from(""));
+            let text_line =
+                wrapped_confirmation_text(text, Style::default().fg(theme().text), max_width)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| Line::from(""));
             vec![text_line, confirmation_help_line(pc, max_width)]
         } else {
-            let text_line = wrapped_confirmation_text(text, Style::default().fg(TEXT), max_width)
-                .into_iter()
-                .next()
-                .unwrap_or_else(|| Line::from(""));
+            let text_line =
+                wrapped_confirmation_text(text, Style::default().fg(theme().text), max_width)
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| Line::from(""));
             vec![
                 clip_line(
                     Line::from(Span::styled(
                         "Ask agent:",
-                        Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+                        Style::default()
+                            .fg(theme().warn)
+                            .add_modifier(Modifier::BOLD),
                     )),
                     max_width,
                 ),
@@ -216,7 +226,11 @@ fn confirmation_lines(
         }
         let details_limit = body_limit.saturating_sub(body.len());
         body.extend(truncate_lines(
-            wrapped_confirmation_text(pc.details.clone(), Style::default().fg(TEXT), max_width),
+            wrapped_confirmation_text(
+                pc.details.clone(),
+                Style::default().fg(theme().text),
+                max_width,
+            ),
             details_limit,
             max_width,
         ));
@@ -240,7 +254,9 @@ fn confirmation_lines(
         lines.push(clip_line(
             Line::from(Span::styled(
                 "Allow destructive tool?",
-                Style::default().fg(WARN).add_modifier(Modifier::BOLD),
+                Style::default()
+                    .fg(theme().warn)
+                    .add_modifier(Modifier::BOLD),
             )),
             max_width,
         ));
@@ -250,7 +266,11 @@ fn confirmation_lines(
     }
     let details_limit = body_limit.saturating_sub(lines.len());
     lines.extend(truncate_lines(
-        wrapped_confirmation_text(pc.details.clone(), Style::default().fg(TEXT), max_width),
+        wrapped_confirmation_text(
+            pc.details.clone(),
+            Style::default().fg(theme().text),
+            max_width,
+        ),
         details_limit,
         max_width,
     ));

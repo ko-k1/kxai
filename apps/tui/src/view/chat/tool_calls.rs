@@ -9,10 +9,7 @@ use crate::view::theme::*;
 
 use super::{messages::render_labeled_plain_entry, pad_line_to_width};
 
-const TOOL_CODE_BG: Color = Color::Rgb(33, 37, 45);
 const TOOL_DIFF_LINE_LIMIT: usize = 160;
-const TOOL_DIFF_ADD_BG: Color = Color::Rgb(25, 62, 38);
-const TOOL_DIFF_REMOVE_BG: Color = Color::Rgb(72, 35, 37);
 
 #[derive(Debug)]
 struct ParsedToolCall<'a> {
@@ -43,7 +40,7 @@ pub(super) fn render_tool_call_entry(
     action: Option<&ToolActionState>,
 ) -> Vec<Line<'static>> {
     let Some(parsed) = parse_tool_call_entry(text) else {
-        return render_labeled_plain_entry("tool", WARN, text, avail);
+        return render_labeled_plain_entry("tool", theme().warn, text, avail);
     };
 
     if parsed.name == "write_file"
@@ -102,7 +99,7 @@ fn render_tool_heading(
             ..
         }) => (
             animation.current(),
-            WARN,
+            theme().warn,
             ChatModel::format_elapsed_short(started_at.elapsed()),
         ),
         Some(ToolActionState::Finished {
@@ -110,10 +107,14 @@ fn render_tool_heading(
             succeeded,
         }) => (
             if *succeeded { "✓" } else { "✗" },
-            if *succeeded { SUCCESS } else { ERROR },
+            if *succeeded {
+                theme().success
+            } else {
+                theme().error
+            },
             ChatModel::format_elapsed(*duration),
         ),
-        None => return render_labeled_plain_entry("tool", WARN, title, avail),
+        None => return render_labeled_plain_entry("tool", theme().warn, title, avail),
     };
     render_labeled_plain_entry(label, color, &format!("{title} · {elapsed}"), avail)
 }
@@ -405,7 +406,7 @@ fn tool_diff_row_line(
     gutter_width: usize,
     syntax_hint: Option<&str>,
 ) -> Line<'static> {
-    let code_style = Style::default().fg(TEXT).bg(TOOL_CODE_BG);
+    let code_style = Style::default().fg(theme().text).bg(theme().code_bg);
     match row {
         ToolDiffRow::Context(text) => tool_full_width_line(
             vec![Span::styled(fit_cell(&text, width), code_style)],
@@ -413,15 +414,15 @@ fn tool_diff_row_line(
             code_style,
         ),
         ToolDiffRow::Added { line, text } => {
-            let fill_style = Style::default().fg(TEXT).bg(TOOL_DIFF_ADD_BG);
+            let fill_style = Style::default().fg(theme().text).bg(theme().diff_add_bg);
             tool_full_width_line(
                 diff_marker_cell_spans(
                     &text,
                     line,
                     width,
                     gutter_width,
-                    SUCCESS,
-                    TOOL_DIFF_ADD_BG,
+                    theme().success,
+                    theme().diff_add_bg,
                     syntax_hint,
                 ),
                 width,
@@ -429,15 +430,15 @@ fn tool_diff_row_line(
             )
         }
         ToolDiffRow::Removed { line, text } => {
-            let fill_style = Style::default().fg(TEXT).bg(TOOL_DIFF_REMOVE_BG);
+            let fill_style = Style::default().fg(theme().text).bg(theme().diff_remove_bg);
             tool_full_width_line(
                 diff_marker_cell_spans(
                     &text,
                     line,
                     width,
                     gutter_width,
-                    ERROR,
-                    TOOL_DIFF_REMOVE_BG,
+                    theme().error,
+                    theme().diff_remove_bg,
                     syntax_hint,
                 ),
                 width,
@@ -458,8 +459,8 @@ fn tool_diff_row_line(
                     removed_line,
                     left_width,
                     gutter_width,
-                    ERROR,
-                    TOOL_DIFF_REMOVE_BG,
+                    theme().error,
+                    theme().diff_remove_bg,
                     syntax_hint,
                 ));
             }
@@ -472,8 +473,8 @@ fn tool_diff_row_line(
                     added_line,
                     right_width,
                     gutter_width,
-                    SUCCESS,
-                    TOOL_DIFF_ADD_BG,
+                    theme().success,
+                    theme().diff_add_bg,
                     syntax_hint,
                 ));
             }
@@ -529,7 +530,7 @@ fn diff_marker_cell_spans(
         };
         return vec![Span::styled(
             fit_cell(&gutter, width),
-            Style::default().fg(MUTED).bg(bg),
+            Style::default().fg(theme().muted).bg(bg),
         )];
     }
 
@@ -538,7 +539,10 @@ fn diff_marker_cell_spans(
         Some(line) => format!("{line:>line_width$} "),
         None => " ".repeat(gutter_width),
     };
-    let mut spans = vec![Span::styled(gutter, Style::default().fg(MUTED).bg(bg))];
+    let mut spans = vec![Span::styled(
+        gutter,
+        Style::default().fg(theme().muted).bg(bg),
+    )];
     spans.extend(marker_text_spans(
         text,
         line,
@@ -563,11 +567,11 @@ fn marker_text_spans(
     let Some(first) = chars.next() else {
         return vec![Span::styled(
             " ".repeat(width),
-            Style::default().fg(TEXT).bg(bg),
+            Style::default().fg(theme().text).bg(bg),
         )];
     };
     let rest: String = chars.collect();
-    let text_style = Style::default().fg(TEXT).bg(bg);
+    let text_style = Style::default().fg(theme().text).bg(bg);
     let marker_style = if first == '+' || first == '-' {
         Style::default().fg(marker_color).bg(bg)
     } else {
@@ -664,7 +668,7 @@ mod tests {
             lines
                 .iter()
                 .flat_map(|line| &line.spans)
-                .any(|span| span.style.bg == Some(TOOL_CODE_BG))
+                .any(|span| span.style.bg == Some(theme().code_bg))
         );
     }
 
@@ -695,16 +699,16 @@ mod tests {
             .iter()
             .find(|line| line_text(line).contains("+fn main() {}"))
             .unwrap();
-        assert_eq!(add_line.style.fg, Some(TEXT));
-        assert_eq!(add_line.style.bg, Some(TOOL_DIFF_ADD_BG));
+        assert_eq!(add_line.style.fg, Some(theme().text));
+        assert_eq!(add_line.style.bg, Some(theme().diff_add_bg));
         assert_eq!(add_line.spans[0].content.as_ref(), "1 ");
-        assert_eq!(add_line.spans[0].style.fg, Some(MUTED));
-        assert_eq!(add_line.spans[0].style.bg, Some(TOOL_DIFF_ADD_BG));
+        assert_eq!(add_line.spans[0].style.fg, Some(theme().muted));
+        assert_eq!(add_line.spans[0].style.bg, Some(theme().diff_add_bg));
         assert_eq!(add_line.spans[1].content.as_ref(), "+");
-        assert_eq!(add_line.spans[1].style.fg, Some(SUCCESS));
-        assert_eq!(add_line.spans[1].style.bg, Some(TOOL_DIFF_ADD_BG));
-        assert_ne!(add_line.spans[2].style.fg, Some(TEXT));
-        assert_eq!(add_line.spans[2].style.bg, Some(TOOL_DIFF_ADD_BG));
+        assert_eq!(add_line.spans[1].style.fg, Some(theme().success));
+        assert_eq!(add_line.spans[1].style.bg, Some(theme().diff_add_bg));
+        assert_ne!(add_line.spans[2].style.fg, Some(theme().text));
+        assert_eq!(add_line.spans[2].style.bg, Some(theme().diff_add_bg));
     }
 
     #[test]
@@ -742,31 +746,31 @@ mod tests {
             })
             .unwrap();
         assert_eq!(changed.spans[0].content.as_ref(), "1 ");
-        assert_eq!(changed.spans[0].style.fg, Some(MUTED));
-        assert_eq!(changed.spans[0].style.bg, Some(TOOL_DIFF_REMOVE_BG));
+        assert_eq!(changed.spans[0].style.fg, Some(theme().muted));
+        assert_eq!(changed.spans[0].style.bg, Some(theme().diff_remove_bg));
         assert_eq!(changed.spans[1].content.as_ref(), "-");
-        assert_eq!(changed.spans[1].style.fg, Some(ERROR));
-        assert_eq!(changed.spans[1].style.bg, Some(TOOL_DIFF_REMOVE_BG));
-        assert_ne!(changed.spans[2].style.fg, Some(TEXT));
-        assert_eq!(changed.spans[2].style.bg, Some(TOOL_DIFF_REMOVE_BG));
+        assert_eq!(changed.spans[1].style.fg, Some(theme().error));
+        assert_eq!(changed.spans[1].style.bg, Some(theme().diff_remove_bg));
+        assert_ne!(changed.spans[2].style.fg, Some(theme().text));
+        assert_eq!(changed.spans[2].style.bg, Some(theme().diff_remove_bg));
         let added_marker = changed
             .spans
             .iter()
             .find(|span| span.content.as_ref() == "+")
             .unwrap();
-        assert_eq!(added_marker.style.fg, Some(SUCCESS));
-        assert_eq!(added_marker.style.bg, Some(TOOL_DIFF_ADD_BG));
+        assert_eq!(added_marker.style.fg, Some(theme().success));
+        assert_eq!(added_marker.style.bg, Some(theme().diff_add_bg));
 
         let added_line = lines
             .iter()
             .find(|line| line_text(line).contains("+added"))
             .unwrap();
-        assert_eq!(added_line.style.fg, Some(TEXT));
-        assert_eq!(added_line.style.bg, Some(TOOL_DIFF_ADD_BG));
+        assert_eq!(added_line.style.fg, Some(theme().text));
+        assert_eq!(added_line.style.bg, Some(theme().diff_add_bg));
         assert_eq!(added_line.spans[0].content.as_ref(), "3 ");
-        assert_eq!(added_line.spans[0].style.fg, Some(MUTED));
+        assert_eq!(added_line.spans[0].style.fg, Some(theme().muted));
         assert_eq!(added_line.spans[1].content.as_ref(), "+");
-        assert_eq!(added_line.spans[1].style.fg, Some(SUCCESS));
-        assert_eq!(added_line.spans[2].style.bg, Some(TOOL_DIFF_ADD_BG));
+        assert_eq!(added_line.spans[1].style.fg, Some(theme().success));
+        assert_eq!(added_line.spans[2].style.bg, Some(theme().diff_add_bg));
     }
 }

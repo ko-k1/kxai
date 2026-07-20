@@ -143,11 +143,11 @@ pub(super) fn render_shell_surfaces(
     let output_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(if muted { MUTED } else { ACCENT }))
+        .border_style(Style::default().fg(if muted { theme().muted } else { theme().accent }))
         .title(title)
         .title_style(
             Style::default()
-                .fg(if muted { MUTED } else { ACCENT })
+                .fg(if muted { theme().muted } else { theme().accent })
                 .add_modifier(Modifier::BOLD),
         );
 
@@ -161,11 +161,11 @@ pub(super) fn render_shell_surfaces(
     let input_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(if muted { MUTED } else { ACCENT }))
+        .border_style(Style::default().fg(if muted { theme().muted } else { theme().accent }))
         .title(input_title)
         .title_style(
             Style::default()
-                .fg(if muted { MUTED } else { ACCENT })
+                .fg(if muted { theme().muted } else { theme().accent })
                 .add_modifier(Modifier::BOLD),
         );
 
@@ -236,7 +236,7 @@ pub(super) fn render_shell_surfaces(
         f.render_widget(
             Paragraph::new(Text::from(vec![Line::from(Span::styled(
                 "Shell output unavailable",
-                Style::default().fg(ERROR),
+                Style::default().fg(theme().error),
             ))]))
             .block(output_block),
             output_area,
@@ -288,7 +288,7 @@ fn render_pending_shell_region(f: &mut Frame, area: Rect, block: Block) {
     f.render_widget(
         Paragraph::new(Text::from(vec![Line::from(Span::styled(
             "Starting shell...",
-            Style::default().fg(MUTED),
+            Style::default().fg(theme().muted),
         ))]))
         .block(block),
         area,
@@ -306,7 +306,7 @@ fn render_muted_shell_region(
         .rows(0, spec.cols)
         .skip(spec.row_offset as usize)
         .take(spec.source_rows as usize)
-        .map(|row| Line::from(Span::styled(row, Style::default().fg(MUTED))))
+        .map(|row| Line::from(Span::styled(row, Style::default().fg(theme().muted))))
         .collect();
     while lines.len() < spec.rows as usize {
         lines.push(Line::from(""));

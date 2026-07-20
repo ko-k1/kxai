@@ -28,6 +28,7 @@ pub(super) fn should_open_shell_from_key(app: &App, key: &crossterm::event::KeyE
             && chat.pending_confirmation.is_none()
             && !chat.show_help
             && !chat.show_agent_picker
+            && !chat.show_theme_picker
             && !chat.show_session_picker
     })
 }
