@@ -42,6 +42,7 @@ fn render_cache_key(text: &str, width: u16, mode: markdown::MarkdownRenderMode) 
     text.hash(&mut hasher);
     width.hash(&mut hasher);
     mode.hash(&mut hasher);
+    theme_revision().hash(&mut hasher);
     hasher.finish()
 }
 
@@ -871,6 +872,18 @@ mod tests {
             text.push('\n');
         }
         text
+    }
+
+    #[test]
+    fn render_cache_key_tracks_theme_changes() {
+        let original = (active_theme_name(), theme());
+        let before = render_cache_key("code", 40, markdown::MarkdownRenderMode::Final);
+
+        set_theme_preview("cache-test", original.1);
+        let after = render_cache_key("code", 40, markdown::MarkdownRenderMode::Final);
+        set_theme_preview(&original.0, original.1);
+
+        assert_ne!(before, after);
     }
 
     #[test]

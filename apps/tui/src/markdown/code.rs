@@ -1,20 +1,138 @@
-use ratatui::style::{Color, Style};
+use std::{str::FromStr, sync::OnceLock};
+
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use syntect::easy::HighlightLines;
+use syntect::highlighting::{
+    Color as SyntaxColor, FontStyle, ScopeSelectors, StyleModifier, Theme as SyntaxTheme,
+    ThemeItem, ThemeSettings,
+};
+use syntect::parsing::{SyntaxReference, SyntaxSet};
 
 use crate::view::theme::theme;
 
 use super::sanitize::strip_terminal_controls;
 use super::wrap::{spans_text_width, wrap_code_spans};
 
+// Syntect assigns category markers; syntax_style maps them to the active RGB or ANSI palette.
+const SYNTAX_TEXT: u8 = 1;
+const SYNTAX_COMMENT: u8 = 2;
+const SYNTAX_STRING: u8 = 3;
+const SYNTAX_CONSTANT: u8 = 4;
+const SYNTAX_KEYWORD: u8 = 5;
+const SYNTAX_FUNCTION: u8 = 6;
+const SYNTAX_ERROR: u8 = 7;
+
+const fn marker(id: u8) -> SyntaxColor {
+    SyntaxColor {
+        r: id,
+        g: 0,
+        b: 0,
+        a: 255,
+    }
+}
+
+fn syntax_set() -> &'static SyntaxSet {
+    static SET: OnceLock<SyntaxSet> = OnceLock::new();
+    SET.get_or_init(SyntaxSet::load_defaults_newlines)
+}
+
+fn syntax_theme() -> &'static SyntaxTheme {
+    static THEME: OnceLock<SyntaxTheme> = OnceLock::new();
+    THEME.get_or_init(|| {
+        let item = |scope: &str, color, font_style| ThemeItem {
+            scope: ScopeSelectors::from_str(scope).expect("valid syntax scope"),
+            style: StyleModifier {
+                foreground: Some(marker(color)),
+                font_style,
+                ..StyleModifier::default()
+            },
+        };
+        SyntaxTheme {
+            settings: ThemeSettings {
+                foreground: Some(marker(SYNTAX_TEXT)),
+                background: Some(marker(SYNTAX_TEXT)),
+                ..ThemeSettings::default()
+            },
+            scopes: vec![
+                item("comment", SYNTAX_COMMENT, Some(FontStyle::ITALIC)),
+                item("string", SYNTAX_STRING, None),
+                item("constant", SYNTAX_CONSTANT, None),
+                item("keyword, storage", SYNTAX_KEYWORD, None),
+                item("variable.language", SYNTAX_KEYWORD, None),
+                item(
+                    "entity.name.function, support.function",
+                    SYNTAX_FUNCTION,
+                    None,
+                ),
+                item(
+                    "entity.name.type, entity.name.class, support.type, support.class",
+                    SYNTAX_CONSTANT,
+                    None,
+                ),
+                item(
+                    "entity.name.tag, entity.other.attribute-name",
+                    SYNTAX_KEYWORD,
+                    None,
+                ),
+                item("markup.inserted", SYNTAX_STRING, None),
+                item("markup.deleted, invalid", SYNTAX_ERROR, None),
+                item("meta.diff.header", SYNTAX_FUNCTION, None),
+            ],
+            ..SyntaxTheme::default()
+        }
+    })
+}
+
+fn find_syntax(lang: Option<&str>) -> &'static SyntaxReference {
+    let set = syntax_set();
+    lang.and_then(|lang| {
+        set.find_syntax_by_token(lang).or_else(|| {
+            std::path::Path::new(lang)
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .and_then(|extension| set.find_syntax_by_extension(extension))
+        })
+    })
+    .unwrap_or_else(|| set.find_syntax_plain_text())
+}
+
+fn syntax_style(style: &syntect::highlighting::Style, bg: Color) -> Style {
+    let colors = theme();
+    let foreground = match style.foreground.r {
+        SYNTAX_COMMENT => colors.muted,
+        SYNTAX_STRING => colors.success,
+        SYNTAX_CONSTANT => colors.warn,
+        SYNTAX_KEYWORD => colors.accent,
+        SYNTAX_FUNCTION => colors.accent_alt,
+        SYNTAX_ERROR => colors.error,
+        _ => colors.code_label,
+    };
+    let mut out = Style::default().fg(foreground).bg(bg);
+    if style.font_style.contains(FontStyle::BOLD) {
+        out = out.add_modifier(Modifier::BOLD);
+    }
+    if style.font_style.contains(FontStyle::ITALIC) {
+        out = out.add_modifier(Modifier::ITALIC);
+    }
+    if style.font_style.contains(FontStyle::UNDERLINE) {
+        out = out.add_modifier(Modifier::UNDERLINED);
+    }
+    out
+}
+
 pub(super) fn highlight_code_lines(
     code: &str,
-    _lang: Option<&str>,
+    lang: Option<&str>,
     content_width: usize,
 ) -> Vec<Vec<Span<'static>>> {
+    let syntax = find_syntax(lang);
+    let mut highlighter = HighlightLines::new(syntax, syntax_theme());
     let mut out = Vec::new();
 
     for raw_line in code.lines() {
-        let spans = highlight_code_line_spans(raw_line, None, theme().code_bg);
+        let raw_line = strip_terminal_controls(raw_line);
+        let spans = highlight_code_line_with(&mut highlighter, &raw_line, theme().code_bg);
         out.extend(wrap_code_spans(spans, content_width));
     }
 
@@ -23,13 +141,25 @@ pub(super) fn highlight_code_lines(
 
 pub(crate) fn highlight_code_line_spans(
     code: &str,
-    _lang: Option<&str>,
+    lang: Option<&str>,
     bg: Color,
 ) -> Vec<Span<'static>> {
-    vec![Span::styled(
-        strip_terminal_controls(code),
-        Style::default().fg(theme().code_label).bg(bg),
-    )]
+    let code = strip_terminal_controls(code);
+    let mut highlighter = HighlightLines::new(find_syntax(lang), syntax_theme());
+    highlight_code_line_with(&mut highlighter, &code, bg)
+}
+
+fn highlight_code_line_with(
+    highlighter: &mut HighlightLines<'_>,
+    code: &str,
+    bg: Color,
+) -> Vec<Span<'static>> {
+    highlighter
+        .highlight_line(code, syntax_set())
+        .unwrap_or_else(|_| vec![(syntect::highlighting::Style::default(), code)])
+        .into_iter()
+        .map(|(style, text)| Span::styled(text.to_string(), syntax_style(&style, bg)))
+        .collect()
 }
 
 pub(super) fn code_block_width(code: &str, label: &str, max_width: usize) -> usize {

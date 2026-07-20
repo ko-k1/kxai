@@ -409,7 +409,15 @@ fn tool_diff_row_line(
     let code_style = Style::default().fg(theme().text).bg(theme().code_bg);
     match row {
         ToolDiffRow::Context(text) => tool_full_width_line(
-            vec![Span::styled(fit_cell(&text, width), code_style)],
+            diff_marker_cell_spans(
+                &text,
+                None,
+                width,
+                gutter_width,
+                theme().code_label,
+                theme().code_bg,
+                syntax_hint,
+            ),
             width,
             code_style,
         ),
@@ -579,7 +587,7 @@ fn marker_text_spans(
     };
 
     let mut spans = vec![Span::styled(first.to_string(), marker_style)];
-    if line.is_some() && (first == '+' || first == '-') {
+    if (line.is_some() && (first == '+' || first == '-')) || first == ' ' {
         spans.extend(markdown::highlight_code_line_spans(&rest, syntax_hint, bg));
     } else {
         spans.push(Span::styled(rest, text_style));
@@ -709,14 +717,26 @@ mod tests {
         assert_eq!(add_line.spans[1].style.bg, Some(theme().diff_add_bg));
         assert_ne!(add_line.spans[2].style.fg, Some(theme().text));
         assert_eq!(add_line.spans[2].style.bg, Some(theme().diff_add_bg));
+        assert!(
+            add_line
+                .spans
+                .iter()
+                .any(|span| span.style.fg == Some(theme().accent))
+        );
+        assert!(
+            add_line
+                .spans
+                .iter()
+                .any(|span| span.style.fg == Some(theme().accent_alt))
+        );
     }
 
     #[test]
     fn write_file_modify_uses_side_by_side_full_line_diff_colors() {
         let args = serde_json::json!({
             "path": "src/lib.rs",
-            "old_content": "let value = 1;\nkeep\n",
-            "content": "let value = 2;\nkeep\nadded\n"
+            "old_content": "let value = 1;\nlet keep = 3;\n",
+            "content": "let value = 2;\nlet keep = 3;\nadded\n"
         });
         let call = format!(
             "[write_file] {}",
@@ -753,6 +773,22 @@ mod tests {
         assert_eq!(changed.spans[1].style.bg, Some(theme().diff_remove_bg));
         assert_ne!(changed.spans[2].style.fg, Some(theme().text));
         assert_eq!(changed.spans[2].style.bg, Some(theme().diff_remove_bg));
+        assert!(
+            changed
+                .spans
+                .iter()
+                .filter(|span| span.style.fg == Some(theme().accent))
+                .count()
+                >= 2
+        );
+        assert!(
+            changed
+                .spans
+                .iter()
+                .filter(|span| span.style.fg == Some(theme().warn))
+                .count()
+                >= 2
+        );
         let added_marker = changed
             .spans
             .iter()
@@ -772,5 +808,22 @@ mod tests {
         assert_eq!(added_line.spans[1].content.as_ref(), "+");
         assert_eq!(added_line.spans[1].style.fg, Some(theme().success));
         assert_eq!(added_line.spans[2].style.bg, Some(theme().diff_add_bg));
+
+        let context = lines
+            .iter()
+            .find(|line| line_text(line).contains(" let keep = 3;"))
+            .unwrap();
+        assert!(
+            context
+                .spans
+                .iter()
+                .any(|span| span.style.fg == Some(theme().accent))
+        );
+        assert!(
+            context
+                .spans
+                .iter()
+                .any(|span| span.style.fg == Some(theme().warn))
+        );
     }
 }

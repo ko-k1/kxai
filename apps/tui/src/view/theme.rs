@@ -270,6 +270,7 @@ const DEFAULT_THEME: Theme = BUILTIN_THEMES[0].colors;
 thread_local! {
     static ACTIVE_THEME: Cell<Theme> = const { Cell::new(DEFAULT_THEME) };
     static ACTIVE_THEME_NAME: RefCell<String> = RefCell::new(DEFAULT_THEME_NAME.to_string());
+    static THEME_REVISION: Cell<u64> = const { Cell::new(0) };
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -332,6 +333,10 @@ pub fn active_theme_name() -> String {
     ACTIVE_THEME_NAME.with(|name| name.borrow().clone())
 }
 
+pub fn theme_revision() -> u64 {
+    THEME_REVISION.get()
+}
+
 pub fn builtin_theme_names() -> Vec<&'static str> {
     BUILTIN_THEMES.iter().map(|theme| theme.name).collect()
 }
@@ -349,6 +354,7 @@ pub fn preview_theme(name: &str) -> Option<Theme> {
 pub fn set_theme_preview(name: &str, colors: Theme) {
     ACTIVE_THEME.set(colors);
     ACTIVE_THEME_NAME.with(|active| *active.borrow_mut() = name.to_string());
+    THEME_REVISION.set(THEME_REVISION.get().wrapping_add(1));
 }
 
 pub fn set_theme(name: &str) -> Result<String, String> {

@@ -619,6 +619,13 @@ mod tests {
         assert!(plain(&streaming).join("\n").contains("rust"));
         assert!(plain(&streaming).join("\n").contains("fn main"));
         assert_eq!(plain(&streaming), plain(&final_lines));
+        let syntax_colors = final_lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .filter(|span| span.style.bg == Some(theme().code_bg))
+            .filter_map(|span| span.style.fg)
+            .collect::<std::collections::HashSet<_>>();
+        assert!(syntax_colors.len() > 1);
     }
 
     #[test]
