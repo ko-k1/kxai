@@ -10,31 +10,63 @@ use crate::app::App;
 use crate::model::ManualConnectField;
 use crate::view::theme::*;
 
-pub(super) fn draw_disconnected(f: &mut Frame, area: Rect) {
-    let text = Text::from(Line::from(vec![
-        Span::styled(
-            "kxai Daemon Not Running\n\n",
-            Style::default().fg(WARN).add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("Start the daemon with: "),
-        Span::styled("kxaid", Style::default().fg(ACCENT)),
-        Span::raw("\n\n"),
-        Span::styled("r", Style::default().fg(ACCENT)),
-        Span::raw("  Retry connection (default port)\n"),
-        Span::styled("m", Style::default().fg(ACCENT)),
-        Span::raw("  Manual connect (port / daemon.json path)\n"),
-        Span::styled("q", Style::default().fg(ERROR)),
-        Span::raw("  Quit"),
-    ]));
+pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
+    let connecting = app.is_user_connecting();
+    let state_color = if connecting { ACCENT } else { WARN };
+    let key_style = Style::default().fg(ACCENT).add_modifier(Modifier::BOLD);
+    let text = Text::from(vec![
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("● ", Style::default().fg(state_color)),
+            Span::styled(
+                if connecting {
+                    "Connecting…"
+                } else {
+                    "Looking for daemon…"
+                },
+                Style::default()
+                    .fg(state_color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(""),
+        Line::from("kxai can't reach kxaid."),
+        Line::from("Start it in another terminal; reconnect is automatic."),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("$ ", Style::default().fg(MUTED)),
+            Span::styled("kxaid", Style::default().fg(SUCCESS)),
+        ]),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("r", key_style),
+            Span::raw(" retry now     "),
+            Span::styled("m", key_style),
+            Span::raw(" connection options"),
+        ]),
+        Line::from(vec![
+            Span::styled("i", key_style),
+            Span::raw(" open chat     "),
+            Span::styled("q", key_style),
+            Span::raw(" quit"),
+        ]),
+    ]);
 
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(WARN))
-        .title(" Disconnected ")
-        .title_style(Style::default().fg(WARN).add_modifier(Modifier::BOLD));
+        .border_style(Style::default().fg(BORDER))
+        .title(" kxai ")
+        .title_style(Style::default().fg(ACCENT).add_modifier(Modifier::BOLD));
 
-    let area = super::centered_rect(area, 60, 30);
+    let width = area.width.min(64);
+    let height = area.height.min(12);
+    let area = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    );
     f.render_widget(Clear, area);
     f.render_widget(Paragraph::new(text).block(block).centered(), area);
 }

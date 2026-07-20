@@ -37,6 +37,7 @@ pub struct App {
     pub daemon: DaemonHandle,
     pub chat_daemon_port: Arc<AtomicU16>,
     connection_rx: Option<tokio::sync::oneshot::Receiver<connection::ConnectionResult>>,
+    initial_connection: bool,
 
     pub current_dir: String,
     pub token_usage: u64,
@@ -70,6 +71,7 @@ impl App {
             daemon: DaemonHandle::disconnected(),
             chat_daemon_port: Arc::new(AtomicU16::new(0)),
             connection_rx: None,
+            initial_connection: true,
             current_dir,
             token_usage: 0,
             max_tokens: 200_000,

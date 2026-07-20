@@ -64,6 +64,24 @@ mod tests {
             let (mut stream, _) = listener.accept().await.unwrap();
             let value = transport::recv_frame(&mut stream).await.unwrap().unwrap();
             let request: RequestEnvelope = serde_json::from_value(value).unwrap();
+            assert_eq!(request.method, "daemon_status");
+            transport::send_frame(
+                &mut stream,
+                &ResponseEnvelope::ok(
+                    request.id,
+                    serde_json::json!({
+                        "running_tasks": 0,
+                        "queued_tasks": 0,
+                        "total_events": 0,
+                        "uptime_secs": 0,
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+
+            let value = transport::recv_frame(&mut stream).await.unwrap().unwrap();
+            let request: RequestEnvelope = serde_json::from_value(value).unwrap();
             assert_eq!(request.method, "chat_completion");
             assert_eq!(request.params["profile_name"], "architect");
             let response = ResponseEnvelope::ok(

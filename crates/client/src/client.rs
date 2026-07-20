@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::protocol::{
@@ -14,6 +15,8 @@ use tokio::net::TcpStream;
 use crate::discovery;
 use crate::error::ClientError;
 use crate::transport;
+
+const DAEMON_HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// Client that talks to the running daemon via TCP (request/response).
 pub struct DaemonClient {
@@ -89,14 +92,20 @@ impl DaemonClient {
     /// Connect to a daemon at a specific address.
     pub async fn connect_to(host: &str, port: u16) -> Result<Self, ClientError> {
         let addr = format!("{host}:{port}");
-        let stream = TcpStream::connect(&addr)
-            .await
-            .map_err(|e| ClientError::ConnectionRefused(format!("{addr}: {e}")))?;
-        Ok(Self {
-            stream,
-            next_id: AtomicU64::new(1),
-            port,
+        tokio::time::timeout(DAEMON_HANDSHAKE_TIMEOUT, async {
+            let stream = TcpStream::connect(&addr)
+                .await
+                .map_err(|e| ClientError::ConnectionRefused(format!("{addr}: {e}")))?;
+            let mut client = Self {
+                stream,
+                next_id: AtomicU64::new(1),
+                port,
+            };
+            client.daemon_status().await?;
+            Ok(client)
         })
+        .await
+        .map_err(|_| ClientError::DaemonNotFound(format!("{addr}: handshake timed out")))?
     }
 
     /// Port the daemon is listening on (for opening additional connections).
@@ -258,7 +267,30 @@ impl DaemonClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kxai_shared::protocol::ResponseEnvelope;
     use tokio::net::TcpListener;
+
+    async fn serve_status(listener: TcpListener) {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let request: RequestEnvelope =
+            serde_json::from_value(transport::recv_frame(&mut stream).await.unwrap().unwrap())
+                .unwrap();
+        assert_eq!(request.method, "daemon_status");
+        transport::send_frame(
+            &mut stream,
+            &ResponseEnvelope::ok(
+                request.id,
+                serde_json::json!({
+                    "running_tasks": 0,
+                    "queued_tasks": 0,
+                    "total_events": 0,
+                    "uptime_secs": 0,
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+    }
 
     #[tokio::test]
     async fn stale_endpoint_falls_through_to_the_next_port() {
@@ -267,11 +299,33 @@ mod tests {
         drop(stale_listener);
         let live_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let live_port = live_listener.local_addr().unwrap().port();
+        let server = tokio::spawn(serve_status(live_listener));
 
         let client = DaemonClient::connect_ports([stale_port, live_port])
             .await
             .unwrap();
 
         assert_eq!(client.port(), live_port);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn tcp_listener_without_daemon_protocol_times_out() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.unwrap();
+            std::future::pending::<()>().await;
+        });
+
+        let error = DaemonClient::connect_to("127.0.0.1", port)
+            .await
+            .err()
+            .unwrap();
+
+        assert!(
+            matches!(error, ClientError::DaemonNotFound(message) if message.contains("handshake timed out"))
+        );
+        server.abort();
     }
 }

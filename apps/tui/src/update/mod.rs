@@ -6,7 +6,11 @@ use crate::app::App;
 
 pub fn tick(app: &mut App) {
     app.poll_connection();
-    app.daemon.poll_events(&mut app.tasks, &mut app.token_usage);
+    let disconnected = app.daemon.poll_events(&mut app.tasks, &mut app.token_usage);
+    if app.connected && disconnected {
+        app.handle_daemon_disconnect();
+    }
+    app.auto_reconnect();
 
     if let Some(workspace) = app.chat_workspace_mut() {
         for tab in workspace.tabs_mut() {

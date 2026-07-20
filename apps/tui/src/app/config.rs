@@ -158,6 +158,8 @@ struct ProjectCfg {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kxai_client::transport;
+    use kxai_shared::protocol::{RequestEnvelope, ResponseEnvelope};
     use tokio::net::TcpListener;
 
     fn test_dir(name: &str) -> PathBuf {
@@ -185,9 +187,29 @@ mod tests {
         std::fs::create_dir_all(&local_root).unwrap();
         std::fs::create_dir_all(&other_root).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client = DaemonClient::connect_to("127.0.0.1", listener.local_addr().unwrap().port())
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request: RequestEnvelope =
+                serde_json::from_value(transport::recv_frame(&mut stream).await.unwrap().unwrap())
+                    .unwrap();
+            assert_eq!(request.method, "daemon_status");
+            transport::send_frame(
+                &mut stream,
+                &ResponseEnvelope::ok(
+                    request.id,
+                    serde_json::json!({
+                        "running_tasks": 0,
+                        "queued_tasks": 0,
+                        "total_events": 0,
+                        "uptime_secs": 0,
+                    }),
+                ),
+            )
             .await
             .unwrap();
+        });
+        let client = DaemonClient::connect_to("127.0.0.1", port).await.unwrap();
         let client = Arc::new(Mutex::new(client));
         let local = local_root.to_string_lossy();
 
@@ -207,7 +229,7 @@ mod tests {
         let same = load_agent_tools(AgentType::Build, &local, Some(client), Some(&local), None);
         assert!(same.iter().any(|tool| tool.def().name == "run_agent_task"));
 
-        drop(listener);
+        server.await.unwrap();
         let _ = std::fs::remove_dir_all(local_root);
         let _ = std::fs::remove_dir_all(other_root);
     }

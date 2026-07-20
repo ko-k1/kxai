@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use kxai_client::{ClientError, DaemonClient, EventStream};
 use kxai_shared::event::Event;
@@ -8,9 +8,17 @@ use crate::model::tasks::TaskListModel;
 
 use super::DaemonHandle;
 
+// ponytail: fixed local retry; add backoff only if daemon discovery becomes remote.
+const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
+
 impl DaemonHandle {
-    pub fn poll_events(&mut self, tasks: &mut TaskListModel, token_usage: &mut u64) {
-        while let Ok(frame) = self.event_rx.try_recv() {
+    pub fn poll_events(&mut self, tasks: &mut TaskListModel, token_usage: &mut u64) -> bool {
+        let disconnected = loop {
+            let frame = match self.event_rx.try_recv() {
+                Ok(frame) => frame,
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break false,
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => break true,
+            };
             match &frame.event.event {
                 Event::TaskCreated(_)
                 | Event::TaskStarted(_)
@@ -64,13 +72,23 @@ impl DaemonHandle {
                     tasks.push_event(&s);
                 }
             }
-        }
+        };
 
         if let Ok(mut pending) = self.pending_tasks.try_lock()
             && let Some(new_tasks) = pending.take()
         {
             tasks.tasks = new_tasks;
         }
+
+        disconnected
+    }
+
+    pub fn reconnect_due(&mut self) -> bool {
+        if self.client.is_some() || self.last_refresh.elapsed() < RECONNECT_INTERVAL {
+            return false;
+        }
+        self.last_refresh = Instant::now();
+        true
     }
 
     pub fn auto_refresh(&mut self) {
@@ -119,5 +137,24 @@ impl DaemonHandle {
                 Err(_) => break,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disconnected_event_stream_and_reconnect_timer_are_reported() {
+        let mut daemon = DaemonHandle::disconnected();
+        let mut tasks = TaskListModel::new();
+        let mut tokens = 0;
+
+        assert!(daemon.poll_events(&mut tasks, &mut tokens));
+        assert!(!daemon.reconnect_due());
+
+        daemon.last_refresh = Instant::now() - RECONNECT_INTERVAL;
+        assert!(daemon.reconnect_due());
+        assert!(!daemon.reconnect_due());
     }
 }

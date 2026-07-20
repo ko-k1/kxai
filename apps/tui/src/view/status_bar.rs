@@ -31,44 +31,58 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
-    let connected_color = if app.connected { SUCCESS } else { ERROR };
-    let task_count = app.tasks.tasks.len();
-    let running = app
-        .tasks
-        .tasks
-        .iter()
-        .filter(|t| t.state == "running" || t.state == "in_progress")
-        .count();
-
-    let mode_hint = match app.mode {
-        Mode::TaskList => {
-            "[j/k] nav  [Enter] detail  [n] new  [g] graph  [c] cancel  [r] refresh  [i] chat  [q] quit"
+    let connected_color = if app.connected { SUCCESS } else { WARN };
+    let mode_hint = if !app.connected && app.mode != Mode::Chat {
+        match app.mode {
+            Mode::ManualConnect => "[Tab] switch  [Enter] port  [p] path  [Esc] back",
+            _ => "[r] retry now  [m] connection  [i] chat  [q] quit",
         }
-        Mode::TaskDetail(_) => "[Esc] back  [g] graph  [c] cancel  [t] retry  [q] quit",
-        Mode::Graph(_) => "[j/k] nav  [Enter] expand  [Esc] back",
-        Mode::Submit => "[Tab] switch  [Enter] submit  [Esc] back",
-        Mode::Chat => chat_mode_hint(app),
-        Mode::ManualConnect => "[Tab] switch  [Enter] port  [p] path  [Esc] back",
+    } else {
+        match app.mode {
+            Mode::TaskList => {
+                "[j/k] nav  [Enter] detail  [n] new  [g] graph  [c] cancel  [r] refresh  [i] chat  [q] quit"
+            }
+            Mode::TaskDetail(_) => "[Esc] back  [g] graph  [c] cancel  [t] retry  [q] quit",
+            Mode::Graph(_) => "[j/k] nav  [Enter] expand  [Esc] back",
+            Mode::Submit => "[Tab] switch  [Enter] submit  [Esc] back",
+            Mode::Chat => chat_mode_hint(app),
+            Mode::ManualConnect => "[Tab] switch  [Enter] port  [p] path  [Esc] back",
+        }
     };
 
     let connection_label = if app.connected {
         "Connected"
+    } else if app.is_user_connecting() {
+        "Connecting"
     } else {
-        "Disconnected"
+        "Looking for daemon"
     };
     let status_message = app.status_message.trim();
     let mut status_spans = vec![
         Span::styled("●", Style::default().fg(connected_color)),
         Span::raw(" "),
         Span::styled(connection_label, Style::default().fg(connected_color)),
-        Span::raw(" | "),
-        Span::styled(format!("Tasks: {task_count}"), Style::default().fg(TEXT)),
-        Span::raw(" | "),
-        Span::styled(format!("Running: {running}"), Style::default().fg(ACCENT)),
+    ];
+    if app.connected {
+        let task_count = app.tasks.tasks.len();
+        let running = app
+            .tasks
+            .tasks
+            .iter()
+            .filter(|t| t.state == "running" || t.state == "in_progress")
+            .count();
+        status_spans.extend([
+            Span::raw(" | "),
+            Span::styled(format!("Tasks: {task_count}"), Style::default().fg(TEXT)),
+            Span::raw(" | "),
+            Span::styled(format!("Running: {running}"), Style::default().fg(ACCENT)),
+        ]);
+    }
+    status_spans.extend([
         Span::raw(" "),
         Span::styled(mode_hint, Style::default().fg(MUTED)),
-    ];
-    if !status_message.is_empty() && status_message != connection_label {
+    ]);
+    if app.connected && !status_message.is_empty() && status_message != connection_label {
         status_spans.push(Span::raw(" "));
         status_spans.push(Span::styled(
             status_message.to_string(),

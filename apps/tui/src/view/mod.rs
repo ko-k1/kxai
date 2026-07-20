@@ -14,6 +14,10 @@ use crate::app::App;
 use crate::model::Mode;
 
 pub fn draw(f: &mut Frame, app: &mut App) {
+    if app.is_starting() {
+        return;
+    }
+
     let area = f.area();
 
     let chunks = Layout::default()
@@ -30,7 +34,7 @@ fn draw_body(f: &mut Frame, area: Rect, app: &mut App) {
         if app.mode == Mode::ManualConnect {
             self::connection::draw_manual_connect(f, area, app);
         } else {
-            self::connection::draw_disconnected(f, area);
+            self::connection::draw_disconnected(f, area, app);
         }
         return;
     }
@@ -63,4 +67,49 @@ fn centered_rect(r: Rect, percent_x: u16, percent_y: u16) -> Rect {
             Constraint::Length((100 - percent_x) / 2 * r.width / 100),
         ])
         .split(popup[1])[1]
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{Terminal, backend::TestBackend};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn disconnected_screen_explains_reconnect_and_only_shows_valid_actions() {
+        let mut app = App::new_disconnected();
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|frame| draw(frame, &mut app)).unwrap();
+
+        let rendered = |terminal: &Terminal<TestBackend>| {
+            let buffer = terminal.backend().buffer();
+            let mut text = String::new();
+            for y in 0..24 {
+                for x in 0..80 {
+                    text.push_str(buffer[(x, y)].symbol());
+                }
+            }
+            text
+        };
+
+        let text = rendered(&terminal);
+        assert!(text.contains("Looking for daemon"));
+        assert!(text.contains("reconnect is automatic"));
+        assert!(text.contains("connection options"));
+        assert!(!text.contains("Reconnecting"));
+        assert!(!text.contains("Waiting"));
+        assert!(!text.contains("Tasks:"));
+        assert!(!text.contains("[j/k] nav"));
+
+        app.retry_connect_with_port(1);
+        terminal
+            .draw(|frame| {
+                let area = frame.area();
+                super::connection::draw_disconnected(frame, area, &app);
+            })
+            .unwrap();
+        let text = rendered(&terminal);
+        assert!(text.contains("Connecting…"));
+        assert!(!text.contains("Looking for daemon…"));
+    }
 }
