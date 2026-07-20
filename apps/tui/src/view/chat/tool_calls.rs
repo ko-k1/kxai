@@ -4,6 +4,7 @@ use ratatui::{
 };
 
 use crate::markdown;
+use crate::model::chat::{ChatModel, ToolActionState};
 use crate::view::theme::*;
 
 use super::{messages::render_labeled_plain_entry, pad_line_to_width};
@@ -36,22 +37,30 @@ fn parse_tool_call_entry(text: &str) -> Option<ParsedToolCall<'_>> {
     })
 }
 
-pub(super) fn render_tool_call_entry(text: &str, avail: usize) -> Vec<Line<'static>> {
+pub(super) fn render_tool_call_entry(
+    text: &str,
+    avail: usize,
+    action: Option<&ToolActionState>,
+) -> Vec<Line<'static>> {
     let Some(parsed) = parse_tool_call_entry(text) else {
         return render_labeled_plain_entry("tool", WARN, text, avail);
     };
 
     if parsed.name == "write_file"
-        && let Some(lines) = render_write_file_tool_call(&parsed, avail)
+        && let Some(lines) = render_write_file_tool_call(&parsed, avail, action)
     {
         return lines;
     }
 
-    render_generic_tool_call(&parsed, avail)
+    render_generic_tool_call(&parsed, avail, action)
 }
 
-fn render_generic_tool_call(parsed: &ParsedToolCall<'_>, avail: usize) -> Vec<Line<'static>> {
-    let mut lines = render_labeled_plain_entry("tool", WARN, parsed.name, avail);
+fn render_generic_tool_call(
+    parsed: &ParsedToolCall<'_>,
+    avail: usize,
+    action: Option<&ToolActionState>,
+) -> Vec<Line<'static>> {
+    let mut lines = render_tool_heading(parsed.name, action, avail);
     let args_text = parsed.args_text.trim();
     if !args_text.is_empty() {
         lines.extend(render_schemed_code_block("json", args_text, avail));
@@ -62,6 +71,7 @@ fn render_generic_tool_call(parsed: &ParsedToolCall<'_>, avail: usize) -> Vec<Li
 fn render_write_file_tool_call(
     parsed: &ParsedToolCall<'_>,
     avail: usize,
+    action_state: Option<&ToolActionState>,
 ) -> Option<Vec<Line<'static>>> {
     let args = parsed.args.as_ref()?;
     let path = args.get("path").and_then(|value| value.as_str())?;
@@ -70,8 +80,7 @@ fn render_write_file_tool_call(
     let is_modify = before.as_deref().is_some_and(|old| old != content);
     let action = if is_modify { "modify" } else { "create" };
 
-    let mut lines =
-        render_labeled_plain_entry("tool", WARN, &format!("{action} file {path}"), avail);
+    let mut lines = render_tool_heading(&format!("{action} file {path}"), action_state, avail);
     let diff_rows = if is_modify {
         build_modify_diff_rows(path, before.as_deref().unwrap_or_default(), content)
     } else {
@@ -79,6 +88,34 @@ fn render_write_file_tool_call(
     };
     lines.extend(render_write_file_diff_block(diff_rows, avail, Some(path)));
     Some(lines)
+}
+
+fn render_tool_heading(
+    title: &str,
+    action: Option<&ToolActionState>,
+    avail: usize,
+) -> Vec<Line<'static>> {
+    let (label, color, elapsed) = match action {
+        Some(ToolActionState::Running {
+            started_at,
+            animation,
+            ..
+        }) => (
+            animation.current(),
+            WARN,
+            ChatModel::format_elapsed_short(started_at.elapsed()),
+        ),
+        Some(ToolActionState::Finished {
+            duration,
+            succeeded,
+        }) => (
+            if *succeeded { "✓" } else { "✗" },
+            if *succeeded { SUCCESS } else { ERROR },
+            ChatModel::format_elapsed(*duration),
+        ),
+        None => return render_labeled_plain_entry("tool", WARN, title, avail),
+    };
+    render_labeled_plain_entry(label, color, &format!("{title} · {elapsed}"), avail)
 }
 
 fn write_file_before_content(args: &serde_json::Value, path: &str) -> Option<String> {
@@ -601,7 +638,7 @@ mod tests {
 
     #[test]
     fn generic_tool_call_uses_bordered_content_width_args() {
-        let lines = render_tool_call_entry("[run_command] {\n  \"command\": \"ls\"\n}", 60);
+        let lines = render_tool_call_entry("[run_command] {\n  \"command\": \"ls\"\n}", 60, None);
         let text = lines_text(&lines);
         let joined = text.join("\n");
 
@@ -641,7 +678,7 @@ mod tests {
             "[write_file] {}",
             serde_json::to_string_pretty(&args).unwrap()
         );
-        let lines = render_tool_call_entry(&call, 44);
+        let lines = render_tool_call_entry(&call, 44, None);
         let text = lines_text(&lines);
         let joined = text.join("\n");
 
@@ -681,7 +718,7 @@ mod tests {
             "[write_file] {}",
             serde_json::to_string_pretty(&args).unwrap()
         );
-        let lines = render_tool_call_entry(&call, 52);
+        let lines = render_tool_call_entry(&call, 52, None);
         let text = lines_text(&lines);
         let joined = text.join("\n");
 

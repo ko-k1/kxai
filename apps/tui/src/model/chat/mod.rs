@@ -7,6 +7,7 @@ mod session;
 mod workspace;
 
 pub use self::agent::AgentType;
+pub(crate) use self::entry::ToolActionState;
 pub use self::entry::{ChatEntry, ChatEntryKind};
 pub use self::events::PendingConfirmation;
 pub use self::input::{SLASH_COMMANDS, displayed_slash_commands, matching_slash_commands};
@@ -315,6 +316,7 @@ mod tests {
         chat.entries.push(ChatEntry {
             kind: ChatEntryKind::UserMessage,
             text: "old message".into(),
+            action: None,
             render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,

@@ -114,6 +114,7 @@ impl ChatModel {
                 ChatRole::User => self.entries.push(ChatEntry {
                     kind: ChatEntryKind::UserMessage,
                     text: message.content.clone(),
+                    action: None,
                     render_key: None,
                     cached_lines: Vec::new(),
                     cached_width: 0,
@@ -123,6 +124,7 @@ impl ChatModel {
                         self.entries.push(ChatEntry {
                             kind: ChatEntryKind::AssistantToken,
                             text: message.content.clone(),
+                            action: None,
                             render_key: None,
                             cached_lines: Vec::new(),
                             cached_width: 0,
@@ -133,6 +135,7 @@ impl ChatModel {
                         self.entries.push(ChatEntry {
                             kind: ChatEntryKind::ToolCall,
                             text: format!("[{}] {args}", call.name),
+                            action: None,
                             render_key: None,
                             cached_lines: Vec::new(),
                             cached_width: 0,
@@ -142,6 +145,7 @@ impl ChatModel {
                 ChatRole::Tool => self.entries.push(ChatEntry {
                     kind: ChatEntryKind::ToolSuccess,
                     text: message.content.clone(),
+                    action: None,
                     render_key: None,
                     cached_lines: Vec::new(),
                     cached_width: 0,

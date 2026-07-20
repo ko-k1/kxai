@@ -9,7 +9,7 @@ use kxai_core::tool::{ChatMessage, Tool};
 use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
 use tokio::sync::mpsc;
 
-use super::{ChatEntry, ChatEntryKind, ChatModel};
+use super::{ChatEntry, ChatEntryKind, ChatModel, ToolActionState};
 
 pub struct PendingConfirmation {
     pub details: String,
@@ -41,6 +41,7 @@ impl ChatModel {
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::Separator,
             text: if sep_is_new { sep_text } else { String::new() },
+            action: None,
             render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
@@ -49,6 +50,7 @@ impl ChatModel {
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::UserMessage,
             text: input.clone(),
+            action: None,
             render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
@@ -93,6 +95,7 @@ impl ChatModel {
         if let Some(handle) = self.task_handle.take() {
             handle.abort();
         }
+        self.fail_active_tool_actions();
         let elapsed = self
             .thinking_started_at
             .map(|t| Self::format_elapsed(t.elapsed()))
@@ -117,6 +120,7 @@ impl ChatModel {
                 model,
                 elapsed,
             ),
+            action: None,
             render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
@@ -203,6 +207,7 @@ impl ChatModel {
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::ResponseFooter,
             text: footer,
+            action: None,
             render_key: None,
             cached_lines: Vec::new(),
             cached_width: 0,
@@ -230,35 +235,41 @@ impl ChatModel {
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::AssistantToken,
                         text,
+                        action: None,
                         render_key: None,
                         cached_lines: Vec::new(),
                         cached_width: 0,
                     });
                     self.scroll_to_end();
                 }
-                ChatEvent::ToolCallMade { name, args, .. } => {
+                ChatEvent::ToolCallMade { id, name, args } => {
                     let args_str = serde_json::to_string_pretty(&args).unwrap_or_default();
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::ToolCall,
                         text: format!("[{name}] {args_str}"),
+                        action: Some(ToolActionState::running(id)),
                         render_key: None,
                         cached_lines: Vec::new(),
                         cached_width: 0,
                     });
                 }
-                ChatEvent::ToolSuccess { summary, .. } => {
+                ChatEvent::ToolSuccess { id, summary } => {
+                    self.finish_tool_action(&id, true);
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::ToolSuccess,
                         text: summary,
+                        action: None,
                         render_key: None,
                         cached_lines: Vec::new(),
                         cached_width: 0,
                     });
                 }
-                ChatEvent::ToolError { name, error, .. } => {
+                ChatEvent::ToolError { id, name, error } => {
+                    self.finish_tool_action(&id, false);
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::ToolError,
                         text: format!("{name}: {error}"),
+                        action: None,
                         render_key: None,
                         cached_lines: Vec::new(),
                         cached_width: 0,
@@ -287,6 +298,7 @@ impl ChatModel {
                     });
                 }
                 ChatEvent::Done => {
+                    self.fail_active_tool_actions();
                     let elapsed = self
                         .thinking_started_at
                         .map(|t| Self::format_elapsed(t.elapsed()))
@@ -305,6 +317,7 @@ impl ChatModel {
                     self.finish_pending_response();
                 }
                 ChatEvent::Error(ref e) => {
+                    self.fail_active_tool_actions();
                     let elapsed = self
                         .thinking_started_at
                         .map(|t| Self::format_elapsed(t.elapsed()))
@@ -365,5 +378,196 @@ impl ChatModel {
         if let Some(ref mut anim) = self.thinking_anim {
             anim.advance();
         }
+        for entry in &mut self.entries {
+            if let Some(ToolActionState::Running { animation, .. }) = &mut entry.action {
+                animation.advance();
+                entry.render_key = None;
+                entry.cached_lines.clear();
+            }
+        }
+    }
+
+    fn finish_tool_action(&mut self, id: &str, succeeded: bool) {
+        let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
+            matches!(
+                &entry.action,
+                Some(ToolActionState::Running { id: action_id, .. }) if action_id == id
+            )
+        }) else {
+            return;
+        };
+        let Some(ToolActionState::Running { started_at, .. }) = &entry.action else {
+            return;
+        };
+        entry.action = Some(ToolActionState::Finished {
+            duration: started_at.elapsed(),
+            succeeded,
+        });
+        entry.render_key = None;
+        entry.cached_lines.clear();
+    }
+
+    fn fail_active_tool_actions(&mut self) {
+        for entry in &mut self.entries {
+            let Some(ToolActionState::Running { started_at, .. }) = &entry.action else {
+                continue;
+            };
+            entry.action = Some(ToolActionState::Finished {
+                duration: started_at.elapsed(),
+                succeeded: false,
+            });
+            entry.render_key = None;
+            entry.cached_lines.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use kxai_core::chat::ChatResponse;
+    use kxai_core::tool::ToolDef;
+    use ratatui::text::Line;
+
+    struct NoopBackend;
+
+    #[async_trait]
+    impl ChatBackend for NoopBackend {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, String> {
+            Ok(ChatResponse {
+                content: String::new(),
+                tool_calls: Vec::new(),
+                token_usage: 0,
+            })
+        }
+    }
+
+    #[test]
+    fn tool_actions_follow_events_and_cleanup_on_interrupt() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::unbounded_channel();
+        chat.event_rx = rx;
+
+        for (id, name) in [("call-a", "run_command"), ("call-b", "read_file")] {
+            tx.send(ChatEvent::ToolCallMade {
+                id: id.into(),
+                name: name.into(),
+                args: serde_json::json!({}),
+            })
+            .unwrap();
+        }
+        chat.poll_events();
+
+        for entry in &mut chat.entries {
+            if let Some(ToolActionState::Running {
+                started_at,
+                animation,
+                ..
+            }) = &mut entry.action
+            {
+                assert_eq!(animation.current(), "⠉");
+                *started_at = Instant::now() - Duration::from_secs(3);
+                entry.render_key = Some(1);
+                entry.cached_lines.push(Line::from("cached"));
+            }
+        }
+        chat.advance_thinking();
+        assert!(chat.entries.iter().filter_map(|entry| entry.action.as_ref()).all(
+            |action| matches!(action, ToolActionState::Running { animation, .. } if animation.current() == "⠛")
+        ));
+        assert!(
+            chat.entries
+                .iter()
+                .filter(|entry| entry.action.is_some())
+                .all(|entry| entry.render_key.is_none() && entry.cached_lines.is_empty())
+        );
+
+        for entry in &mut chat.entries {
+            if entry.action.is_some() {
+                entry.render_key = Some(2);
+                entry.cached_lines.push(Line::from("cached again"));
+            }
+        }
+
+        tx.send(ChatEvent::ToolSuccess {
+            id: "call-b".into(),
+            summary: "read".into(),
+        })
+        .unwrap();
+        tx.send(ChatEvent::ToolError {
+            id: "call-a".into(),
+            name: "run_command".into(),
+            error: "failed".into(),
+        })
+        .unwrap();
+        chat.poll_events();
+
+        let actions: Vec<_> = chat
+            .entries
+            .iter()
+            .filter_map(|entry| entry.action.as_ref())
+            .collect();
+        assert!(
+            chat.entries
+                .iter()
+                .filter(|entry| entry.action.is_some())
+                .all(|entry| entry.render_key.is_none() && entry.cached_lines.is_empty())
+        );
+        assert!(matches!(
+            actions[0],
+            ToolActionState::Finished {
+                duration,
+                succeeded: false
+            } if *duration >= Duration::from_secs(3)
+        ));
+        assert!(matches!(
+            actions[1],
+            ToolActionState::Finished {
+                duration,
+                succeeded: true
+            } if *duration >= Duration::from_secs(3)
+        ));
+        assert_eq!(
+            chat.entries
+                .iter()
+                .filter(|entry| entry.kind == ChatEntryKind::ToolSuccess)
+                .count(),
+            1
+        );
+        assert_eq!(
+            chat.entries
+                .iter()
+                .filter(|entry| entry.kind == ChatEntryKind::ToolError)
+                .count(),
+            1
+        );
+
+        tx.send(ChatEvent::ToolCallMade {
+            id: "call-c".into(),
+            name: "write_file".into(),
+            args: serde_json::json!({}),
+        })
+        .unwrap();
+        chat.poll_events();
+        chat.agent_busy = true;
+        chat.interrupt();
+
+        assert!(matches!(
+            chat.entries
+                .iter()
+                .filter_map(|entry| entry.action.as_ref())
+                .last(),
+            Some(ToolActionState::Finished {
+                succeeded: false,
+                ..
+            })
+        ));
+        assert!(!chat.agent_busy);
     }
 }

@@ -560,7 +560,9 @@ fn draw_chat_pane(
                 ChatEntryKind::AssistantToken => {
                     render_assistant_message(&entry.text, avail, markdown_mode)
                 }
-                ChatEntryKind::ToolCall => render_tool_call_entry(&entry.text, avail),
+                ChatEntryKind::ToolCall => {
+                    render_tool_call_entry(&entry.text, avail, entry.action.as_ref())
+                }
                 ChatEntryKind::ToolSuccess => {
                     render_labeled_plain_entry("ok", SUCCESS, &entry.text, avail)
                 }
@@ -812,7 +814,10 @@ mod tests {
     use kxai_core::tool::{ChatMessage, ToolDef};
     use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
     use uuid::Uuid;
+
+    use crate::model::chat::{ChatEntry, ToolActionState};
 
     struct NoopBackend;
 
@@ -849,6 +854,137 @@ mod tests {
             agent: "Ask".to_string(),
             model: "unit-model".to_string(),
         }
+    }
+
+    fn terminal_text(
+        terminal: &ratatui::Terminal<ratatui::backend::TestBackend>,
+        width: u16,
+        height: u16,
+    ) -> String {
+        let buffer = terminal.backend().buffer();
+        let mut text = String::new();
+        for y in 0..height {
+            for x in 0..width {
+                text.push_str(buffer[(x, y)].symbol());
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    #[test]
+    fn transcript_refreshes_animated_generic_and_write_file_actions() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let root = std::env::temp_dir().join(format!("kxai-action-row-{}", Uuid::now_v7()));
+        let store = SessionStore::new(&root);
+        let mut chat = chat();
+        let running = |id: &str, seconds| ToolActionState::Running {
+            id: id.into(),
+            started_at: Instant::now() - Duration::from_secs(seconds),
+            animation: ThinkingAnimation::new(ThinkingPattern::ToneCycle),
+        };
+        let write_args = serde_json::json!({
+            "path": "src/action.rs",
+            "old_content": "fn main() {}\n",
+            "content": "fn main() {}\n"
+        });
+        chat.entries = vec![
+            ChatEntry {
+                kind: ChatEntryKind::ToolCall,
+                text: "[run_command] {\"command\":\"ls\"}".into(),
+                action: Some(running("generic", 3)),
+                render_key: None,
+                cached_lines: Vec::new(),
+                cached_width: 0,
+            },
+            ChatEntry {
+                kind: ChatEntryKind::ToolCall,
+                text: format!("[write_file] {write_args}"),
+                action: Some(running("write", 4)),
+                render_key: None,
+                cached_lines: Vec::new(),
+                cached_width: 0,
+            },
+        ];
+        let mut shells = HashMap::new();
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+
+        terminal
+            .draw(|frame| {
+                draw_chat_pane(
+                    frame,
+                    Rect::new(0, 0, 100, 24),
+                    &mut chat,
+                    0.0,
+                    &store,
+                    None,
+                    &mut shells,
+                    false,
+                    true,
+                );
+            })
+            .unwrap();
+        let first = terminal_text(&terminal, 100, 24);
+        assert!(first.contains("⠉ run_command · 00:03"));
+        assert!(first.contains("⠉ create file src/action.rs · 00:04"));
+        assert!(chat.entries.iter().all(|entry| entry.render_key.is_some()));
+        let first_heading = chat.entries[0].cached_lines[0].clone();
+
+        chat.advance_thinking();
+        assert!(chat.entries.iter().all(|entry| entry.render_key.is_none()));
+        terminal
+            .draw(|frame| {
+                draw_chat_pane(
+                    frame,
+                    Rect::new(0, 0, 100, 24),
+                    &mut chat,
+                    0.0,
+                    &store,
+                    None,
+                    &mut shells,
+                    false,
+                    true,
+                );
+            })
+            .unwrap();
+        let animated = terminal_text(&terminal, 100, 24);
+        assert!(animated.contains("⠛ run_command · 00:03"));
+        assert_ne!(chat.entries[0].cached_lines[0], first_heading);
+
+        chat.entries[0].action = Some(ToolActionState::Finished {
+            duration: Duration::from_secs(3),
+            succeeded: true,
+        });
+        chat.entries[1].action = Some(ToolActionState::Finished {
+            duration: Duration::from_secs(4),
+            succeeded: false,
+        });
+        for entry in &mut chat.entries {
+            entry.render_key = None;
+            entry.cached_lines.clear();
+        }
+        terminal
+            .draw(|frame| {
+                draw_chat_pane(
+                    frame,
+                    Rect::new(0, 0, 100, 24),
+                    &mut chat,
+                    0.0,
+                    &store,
+                    None,
+                    &mut shells,
+                    false,
+                    true,
+                );
+            })
+            .unwrap();
+        let finished = terminal_text(&terminal, 100, 24);
+        assert!(finished.contains("✓ run_command · 3s"));
+        assert!(finished.contains("✗ create file src/action.rs · 4s"));
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
