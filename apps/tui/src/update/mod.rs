@@ -5,6 +5,7 @@ pub mod tasks;
 use crate::app::App;
 
 pub fn tick(app: &mut App) {
+    app.poll_connection();
     app.daemon.poll_events(&mut app.tasks, &mut app.token_usage);
 
     if let Some(workspace) = app.chat_workspace_mut() {

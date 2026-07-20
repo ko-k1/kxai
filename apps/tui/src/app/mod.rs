@@ -23,7 +23,7 @@ use crate::model::{
 use crate::session::SessionStore;
 use crate::shell::ShellSession;
 
-use self::config::{provider_status_message, resolve_session_kxai_dir};
+use self::config::resolve_session_kxai_dir;
 pub struct App {
     pub mode: Mode,
     pub connected: bool,
@@ -36,6 +36,7 @@ pub struct App {
 
     pub daemon: DaemonHandle,
     pub chat_daemon_port: Arc<AtomicU16>,
+    connection_rx: Option<tokio::sync::oneshot::Receiver<connection::ConnectionResult>>,
 
     pub current_dir: String,
     pub token_usage: u64,
@@ -51,42 +52,6 @@ pub struct App {
 }
 
 impl App {
-    pub async fn new() -> Result<Self, kxai_client::ClientError> {
-        let (daemon, tasks) = DaemonHandle::connect().await?;
-
-        let current_dir = std::env::current_dir()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
-        let session_kxai_dir = resolve_session_kxai_dir(daemon.get_project_root());
-        let status_message = provider_status_message(&daemon).unwrap_or_else(|| "Connected".into());
-        let chat_daemon_port = Arc::new(AtomicU16::new(daemon.port().unwrap_or(0)));
-
-        Ok(Self {
-            mode: Mode::TaskList,
-            connected: true,
-            status_message,
-            thinking_wave_phase: 0.0,
-            tasks: TaskListModel {
-                tasks,
-                ..TaskListModel::new()
-            },
-            submit: SubmitForm::new(),
-            chat_workspace: None,
-            daemon,
-            chat_daemon_port,
-            current_dir,
-            token_usage: 0,
-            max_tokens: 200_000,
-            session_store: SessionStore::from_kxai_dir(&session_kxai_dir),
-            manual_port: String::new(),
-            manual_path: String::new(),
-            manual_focus: ManualConnectField::Port,
-            shell_sessions: HashMap::new(),
-            active_shell_session: None,
-        })
-    }
-
     pub fn new_disconnected() -> Self {
         let current_dir = std::env::current_dir()
             .unwrap_or_default()
@@ -104,6 +69,7 @@ impl App {
             chat_workspace: None,
             daemon: DaemonHandle::disconnected(),
             chat_daemon_port: Arc::new(AtomicU16::new(0)),
+            connection_rx: None,
             current_dir,
             token_usage: 0,
             max_tokens: 200_000,
