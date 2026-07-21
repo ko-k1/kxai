@@ -949,17 +949,18 @@ pub(super) fn render_mention_pane(
         }
     }
 
-    let no_match = total == 0;
-    let mut content = rows;
-    if no_match {
-        content.push(Line::from(Span::styled(
-            "  No mentions found",
-            Style::default().fg(theme().error),
-        )));
-    }
-    let (anchor_x, anchor_y) = mention_anchor(chat, thinking_wave_phase, input_area);
+    let trigger = chat.mention_trigger.unwrap_or(chat.cursor);
+    let token_end = chat.input[trigger..]
+        .char_indices()
+        .skip(1)
+        .find(|(_, character)| character.is_whitespace())
+        .map(|(offset, _)| trigger + offset)
+        .unwrap_or(chat.input.len());
+    let mention_input = &chat.input[trigger..token_end];
+    let mention_cursor = chat.input[trigger..chat.cursor].chars().count();
+    let (anchor_x, _) = mention_anchor(chat, thinking_wave_phase, input_area);
     let minimum_width = input_area.width.min(4);
-    let popup_x = anchor_x.min(
+    let popup_x = anchor_x.saturating_sub(1).max(input_area.x).min(
         input_area
             .x
             .saturating_add(input_area.width.saturating_sub(minimum_width)),
@@ -968,13 +969,36 @@ pub(super) fn render_mention_pane(
         .x
         .saturating_add(input_area.width)
         .saturating_sub(popup_x);
+    let inner_width = rows
+        .iter()
+        .map(Line::width)
+        .max()
+        .unwrap_or(0)
+        .max(Line::from(mention_input).width())
+        .min(available_width.saturating_sub(2) as usize)
+        .max(1);
+    let input_lines = wrap_line_raw(&Line::from(mention_input.to_owned()), inner_width);
+    let no_match = total == 0;
+    let input_start_line = rows.len() + usize::from(no_match) + 1;
+    let mut content = rows;
+    if no_match {
+        content.push(Line::from(Span::styled(
+            "  No mentions found",
+            Style::default().fg(theme().error),
+        )));
+    }
+    content.push(Line::from(Span::raw("─".repeat(inner_width))));
+    content.extend(input_lines.clone());
     let popup_width = ((content.iter().map(Line::width).max().unwrap_or(0) + 4) as u16)
         .min(available_width)
         .max(minimum_width);
-    let popup_height = ((content.len() + 2) as u16).min(anchor_y.max(1));
+    let popup_height = (content.len() + 2) as u16;
     let popup_area = Rect {
         x: popup_x,
-        y: anchor_y.saturating_sub(popup_height),
+        y: input_area
+            .y
+            .saturating_add(input_area.height)
+            .saturating_sub(popup_height),
         width: popup_width,
         height: popup_height,
     };
@@ -984,6 +1008,13 @@ pub(super) fn render_mention_pane(
         .border_style(Style::default().fg(theme().accent));
     clear(f, popup_area);
     f.render_widget(Paragraph::new(Text::from(content)).block(block), popup_area);
+
+    let (cursor_line, cursor_column) = visual_position(&input_lines, mention_cursor);
+    f.set_cursor_position((
+        (popup_area.x + 1 + cursor_column as u16)
+            .min(popup_area.x + popup_area.width.saturating_sub(2)),
+        popup_area.y + 1 + input_start_line as u16 + cursor_line as u16,
+    ));
 }
 
 fn slash_command_window_start(total: usize, selected: usize) -> usize {
@@ -1118,6 +1149,8 @@ mod tests {
 
     #[test]
     fn mention_pane_anchors_to_the_wrapped_at_character() {
+        use ratatui::{Terminal, backend::TestBackend};
+
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         chat.insert_str_at_cursor("123456 ");
         chat.insert_at_cursor('@');
@@ -1127,6 +1160,25 @@ mod tests {
             mention_anchor(&chat, 0.0, Rect::new(10, 20, 10, 4)),
             (11, 22)
         );
+
+        let mut terminal = Terminal::new(TestBackend::new(30, 24)).unwrap();
+        terminal
+            .draw(|frame| {
+                let area = Rect::new(0, 20, 30, 4);
+                render_input_with_focus(frame, &chat, 0.0, area, true);
+                render_mention_pane(frame, &chat, 0.0, area);
+            })
+            .unwrap();
+        let buffer = terminal.backend().buffer();
+        assert_eq!(buffer[(7, 19)].symbol(), "┌");
+        let mut rendered = String::new();
+        for y in 0..24 {
+            for x in 0..30 {
+                rendered.push_str(buffer[(x, y)].symbol());
+            }
+        }
+        assert!(rendered.contains("No mentions found"));
+        assert_eq!(rendered.matches("@x").count(), 1);
     }
 
     #[test]
