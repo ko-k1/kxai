@@ -521,11 +521,17 @@ mod tests {
     }
 
     #[test]
-    fn slash_new_refuses_while_agent_busy() {
+    fn slash_new_preserves_busy_agent_in_background_tab() {
         let root = test_root("busy");
         let mut app = test_app(&root);
         let existing_id = app.session_store.create_session("Ask", "old-model");
         let session_count = app.session_store.sessions.len();
+
+        {
+            let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
+            tab.session_id = Some(existing_id);
+            tab.shell_session_id = Some(existing_id);
+        }
 
         {
             let chat = app.chat_model_mut().unwrap();
@@ -536,22 +542,24 @@ mod tests {
 
         assert!(!handle_slash_command(&mut app, "/new"));
 
-        assert_eq!(app.session_store.current_id, Some(existing_id));
-        assert_eq!(app.chat_workspace().unwrap().tab_count(), 1);
+        assert_eq!(app.session_store.current_id, None);
+        assert_eq!(app.chat_workspace().unwrap().tab_count(), 2);
         assert_eq!(app.session_store.sessions.len(), session_count);
-        assert!(app.session_store.load_messages(existing_id).is_empty());
-        assert!(app.status_message.contains("Agent is busy"));
+        assert_eq!(app.session_store.load_messages(existing_id).len(), 1);
+        assert_eq!(app.status_message, "Started new session.");
 
-        let chat = app.chat_model().unwrap();
-        assert!(chat.agent_busy);
-        assert_eq!(chat.messages.len(), 1);
-        assert_eq!(chat.messages[0].content, "in flight");
-        assert_eq!(chat.token_usage, 55);
-        assert!(
-            chat.notifications
-                .iter()
-                .any(|notice| notice.text.contains("starting a new session"))
-        );
+        let workspace = app.chat_workspace().unwrap();
+        let busy_chat = &workspace
+            .tabs()
+            .iter()
+            .find(|tab| tab.session_id == Some(existing_id))
+            .unwrap()
+            .chat;
+        assert!(busy_chat.agent_busy);
+        assert_eq!(busy_chat.messages[0].content, "in flight");
+        assert_eq!(busy_chat.token_usage, 55);
+        assert!(!workspace.focused_tab().unwrap().chat.agent_busy);
+        assert!(workspace.focused_tab().unwrap().chat.messages.is_empty());
         let _ = std::fs::remove_dir_all(root);
     }
 

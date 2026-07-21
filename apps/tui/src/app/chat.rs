@@ -388,15 +388,6 @@ impl App {
             return;
         }
 
-        if self.chat_model().is_some_and(|chat| chat.agent_busy) {
-            let message = "Agent is busy. Interrupt or wait before starting a new session.";
-            self.status_message = message.into();
-            if let Some(chat) = self.chat_model_mut() {
-                chat.notify_warn(message);
-            }
-            return;
-        }
-
         self.sync_chat_session();
         let Some(new_chat) = self
             .chat_model()

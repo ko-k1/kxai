@@ -130,9 +130,17 @@ impl ChatModel {
 
     pub fn format_elapsed_short(d: Duration) -> String {
         let total_secs = d.as_secs();
-        let minutes = total_secs / 60;
+        let days = total_secs / 86_400;
+        let hours = (total_secs % 86_400) / 3_600;
+        let minutes = (total_secs % 3_600) / 60;
         let seconds = total_secs % 60;
-        format!("{minutes:02}:{seconds:02}")
+        if days > 0 {
+            format!("{days}:{hours:02}:{minutes:02}:{seconds:02}")
+        } else if hours > 0 {
+            format!("{hours}:{minutes:02}:{seconds:02}")
+        } else {
+            format!("{minutes:02}:{seconds:02}")
+        }
     }
 
     pub fn switch_agent(
@@ -435,6 +443,24 @@ mod tests {
                 token_usage: 0,
             })
         }
+    }
+
+    #[test]
+    fn short_elapsed_omits_empty_leading_units() {
+        assert_eq!(
+            ChatModel::format_elapsed_short(Duration::from_secs(4 * 60 + 5)),
+            "04:05"
+        );
+        assert_eq!(
+            ChatModel::format_elapsed_short(Duration::from_secs(3 * 3_600 + 4 * 60 + 5)),
+            "3:04:05"
+        );
+        assert_eq!(
+            ChatModel::format_elapsed_short(Duration::from_secs(
+                2 * 86_400 + 3 * 3_600 + 4 * 60 + 5
+            )),
+            "2:03:04:05"
+        );
     }
 
     #[test]

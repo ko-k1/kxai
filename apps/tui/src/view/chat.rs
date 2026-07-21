@@ -729,7 +729,7 @@ fn draw_chat_pane(
         let elapsed = chat
             .elapsed_while_thinking()
             .map(ChatModel::format_elapsed_short)
-            .unwrap_or_else(|| "00:00".to_string());
+            .unwrap_or_default();
         let left_text = if chat.is_interrupt_armed() {
             let remaining = chat
                 .interrupt_arm_at
