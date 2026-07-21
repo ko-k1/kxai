@@ -957,29 +957,8 @@ pub(super) fn render_mention_pane(
         .map(|(offset, _)| trigger + offset)
         .unwrap_or(chat.input.len());
     let mention_input = &chat.input[trigger..token_end];
-    let mention_cursor = chat.input[trigger..chat.cursor].chars().count();
     let (anchor_x, _) = mention_anchor(chat, thinking_wave_phase, input_area);
-    let minimum_width = input_area.width.min(4);
-    let popup_x = anchor_x.saturating_sub(1).max(input_area.x).min(
-        input_area
-            .x
-            .saturating_add(input_area.width.saturating_sub(minimum_width)),
-    );
-    let available_width = input_area
-        .x
-        .saturating_add(input_area.width)
-        .saturating_sub(popup_x);
-    let inner_width = rows
-        .iter()
-        .map(Line::width)
-        .max()
-        .unwrap_or(0)
-        .max(Line::from(mention_input).width())
-        .min(available_width.saturating_sub(2) as usize)
-        .max(1);
-    let input_lines = wrap_line_raw(&Line::from(mention_input.to_owned()), inner_width);
     let no_match = total == 0;
-    let input_start_line = rows.len() + usize::from(no_match) + 1;
     let mut content = rows;
     if no_match {
         content.push(Line::from(Span::styled(
@@ -987,11 +966,33 @@ pub(super) fn render_mention_pane(
             Style::default().fg(theme().error),
         )));
     }
-    content.push(Line::from(Span::raw("─".repeat(inner_width))));
-    content.extend(input_lines.clone());
-    let popup_width = ((content.iter().map(Line::width).max().unwrap_or(0) + 4) as u16)
-        .min(available_width)
+    let content_width = content
+        .iter()
+        .map(Line::width)
+        .max()
+        .unwrap_or(0)
+        .max(Line::from(mention_input).width())
+        .min(input_area.width.saturating_sub(2) as usize)
+        .max(1);
+    let minimum_width = input_area.width.min(4);
+    let popup_width = ((content_width + 4) as u16)
+        .min(input_area.width)
         .max(minimum_width);
+    let popup_x = anchor_x.saturating_sub(1).max(input_area.x).min(
+        input_area
+            .x
+            .saturating_add(input_area.width)
+            .saturating_sub(popup_width),
+    );
+    let mention_indent = anchor_x.saturating_sub(popup_x.saturating_add(1)) as usize;
+    let mention_cursor = mention_indent + chat.input[trigger..chat.cursor].chars().count();
+    let input_lines = wrap_line_raw(
+        &Line::from(format!("{}{}", " ".repeat(mention_indent), mention_input)),
+        popup_width.saturating_sub(2).max(1) as usize,
+    );
+    let input_start_line = content.len() + 1;
+    content.push(Line::from(Span::raw("─".repeat(content_width))));
+    content.extend(input_lines.clone());
     let popup_height = (content.len() + 2) as u16;
     let popup_area = Rect {
         x: popup_x,
@@ -1161,6 +1162,15 @@ mod tests {
             (11, 22)
         );
 
+        chat.clear_input();
+        chat.insert_str_at_cursor("123456789012345678901234 ");
+        chat.insert_at_cursor('@');
+        chat.insert_at_cursor('x');
+        assert_eq!(
+            mention_anchor(&chat, 0.0, Rect::new(0, 20, 30, 4)),
+            (26, 21)
+        );
+
         let mut terminal = Terminal::new(TestBackend::new(30, 24)).unwrap();
         terminal
             .draw(|frame| {
@@ -1171,6 +1181,7 @@ mod tests {
             .unwrap();
         let buffer = terminal.backend().buffer();
         assert_eq!(buffer[(7, 19)].symbol(), "┌");
+        assert_eq!(buffer[(26, 22)].symbol(), "@");
         let mut rendered = String::new();
         for y in 0..24 {
             for x in 0..30 {
