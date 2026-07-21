@@ -54,7 +54,7 @@ pub enum ChatEvent {
     },
     ToolSuccess {
         id: String,
-        summary: String,
+        output: String,
     },
     ToolError {
         id: String,
@@ -162,18 +162,6 @@ struct ChatLoopObserver {
     starting_token_usage: u64,
 }
 
-fn summarize_tool_result(text: &str) -> String {
-    let char_count = text.chars().count();
-    if char_count > 80 {
-        format!(
-            "{}... ({char_count} chars)",
-            text.chars().take(80).collect::<String>()
-        )
-    } else {
-        text.to_string()
-    }
-}
-
 #[async_trait]
 impl ToolLoopObserver for ChatLoopObserver {
     async fn on_token(&mut self, token: &str) {
@@ -233,7 +221,7 @@ impl ToolLoopObserver for ChatLoopObserver {
             ToolResult::Text(text) => {
                 let _ = self.events.send(ChatEvent::ToolSuccess {
                     id: call.id.clone(),
-                    summary: summarize_tool_result(text),
+                    output: text.clone(),
                 });
             }
             ToolResult::Error(error) => {
@@ -253,17 +241,35 @@ impl ToolLoopObserver for ChatLoopObserver {
 
 #[cfg(test)]
 mod tests {
-    use super::summarize_tool_result;
+    use serde_json::json;
 
-    #[test]
-    fn summarizes_multibyte_tool_results_at_character_boundary() {
-        let eighty = "界".repeat(80);
-        assert_eq!(summarize_tool_result(&eighty), eighty);
+    use super::*;
 
-        let eighty_one = "界".repeat(81);
-        assert_eq!(
-            summarize_tool_result(&eighty_one),
-            format!("{}... (81 chars)", "界".repeat(80))
-        );
+    #[tokio::test]
+    async fn tool_success_event_keeps_the_complete_output() {
+        let (events, mut rx) = mpsc::unbounded_channel();
+        let mut observer = ChatLoopObserver {
+            events,
+            allow_destructive: false,
+            starting_token_usage: 0,
+        };
+        let call = ToolCall {
+            id: "call-1".into(),
+            name: "read_file".into(),
+            args: json!({}),
+        };
+        let output = "界".repeat(200);
+
+        observer
+            .on_tool_result(&call, &ToolResult::Text(output.clone()))
+            .await;
+
+        assert!(matches!(
+            rx.recv().await,
+            Some(ChatEvent::ToolSuccess {
+                id,
+                output: event_output
+            }) if id == "call-1" && event_output == output
+        ));
     }
 }

@@ -1,5 +1,5 @@
 use ratatui::{
-    style::{Color, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
 };
 
@@ -7,9 +7,11 @@ use crate::markdown;
 use crate::model::chat::{ChatModel, ToolActionState};
 use crate::view::theme::*;
 
-use super::{messages::render_labeled_plain_entry, pad_line_to_width};
+use super::{messages::render_labeled_plain_entry, pad_line_to_width, wrap_line, wrap_line_raw};
 
+const TOOL_OUTPUT_PREVIEW_ROWS: usize = 12;
 const TOOL_DIFF_LINE_LIMIT: usize = 160;
+const SIDE_BY_SIDE_DIFF_MIN_WIDTH: usize = 48;
 
 #[derive(Debug)]
 struct ParsedToolCall<'a> {
@@ -40,16 +42,22 @@ pub(super) fn render_tool_call_entry(
     action: Option<&ToolActionState>,
 ) -> Vec<Line<'static>> {
     let Some(parsed) = parse_tool_call_entry(text) else {
-        return render_labeled_plain_entry("tool", theme().warn, text, avail);
+        return render_labeled_plain_entry(
+            "tool",
+            theme().warn,
+            &markdown::strip_terminal_controls(text),
+            avail,
+        );
     };
 
-    if parsed.name == "write_file"
-        && let Some(lines) = render_write_file_tool_call(&parsed, avail, action)
-    {
-        return lines;
-    }
-
-    render_generic_tool_call(&parsed, avail, action)
+    let mut lines = if parsed.name == "write_file" {
+        render_write_file_tool_call(&parsed, avail, action)
+            .unwrap_or_else(|| render_generic_tool_call(&parsed, avail, action))
+    } else {
+        render_generic_tool_call(&parsed, avail, action)
+    };
+    append_tool_output(&mut lines, &parsed, action, avail);
+    lines
 }
 
 fn render_generic_tool_call(
@@ -57,10 +65,14 @@ fn render_generic_tool_call(
     avail: usize,
     action: Option<&ToolActionState>,
 ) -> Vec<Line<'static>> {
-    let mut lines = render_tool_heading(parsed.name, action, avail);
-    let args_text = parsed.args_text.trim();
-    if !args_text.is_empty() {
-        lines.extend(render_schemed_code_block("json", args_text, avail));
+    let (heading, show_args) = semantic_tool_heading(parsed);
+    let mut lines = render_tool_heading(heading, action, avail);
+    if show_args && !parsed.args_text.trim().is_empty() {
+        lines.extend(render_schemed_code_block(
+            "json",
+            parsed.args_text.trim(),
+            avail,
+        ));
     }
     lines
 }
@@ -73,22 +85,30 @@ fn render_write_file_tool_call(
     let args = parsed.args.as_ref()?;
     let path = args.get("path").and_then(|value| value.as_str())?;
     let content = args.get("content").and_then(|value| value.as_str())?;
-    let before = write_file_before_content(args, path);
-    let is_modify = before.as_deref().is_some_and(|old| old != content);
-    let action = if is_modify { "modify" } else { "create" };
+    let historical = matches!(
+        action_state,
+        Some(ToolActionState::Finished { duration: None, .. })
+    );
+    let before = (!historical)
+        .then(|| write_file_before_content(args, path))
+        .flatten();
 
-    let mut lines = render_tool_heading(&format!("{action} file {path}"), action_state, avail);
-    let diff_rows = if is_modify {
-        build_modify_diff_rows(path, before.as_deref().unwrap_or_default(), content)
-    } else {
-        build_create_diff_rows(path, content)
-    };
+    let mut lines = render_tool_heading(
+        vec![verb_span("Write"), Span::raw(" "), path_span(path)],
+        action_state,
+        avail,
+    );
+    let diff_rows = before
+        .as_deref()
+        .filter(|old| *old != content)
+        .map(|old| build_modify_diff_rows(path, old, content))
+        .unwrap_or_else(|| build_create_diff_rows(path, content));
     lines.extend(render_write_file_diff_block(diff_rows, avail, Some(path)));
     Some(lines)
 }
 
 fn render_tool_heading(
-    title: &str,
+    content: Vec<Span<'static>>,
     action: Option<&ToolActionState>,
     avail: usize,
 ) -> Vec<Line<'static>> {
@@ -98,25 +118,449 @@ fn render_tool_heading(
             animation,
             ..
         }) => (
-            animation.current(),
+            animation.current().to_string(),
             theme().warn,
-            ChatModel::format_elapsed_short(started_at.elapsed()),
+            Some(ChatModel::format_elapsed_short(started_at.elapsed())),
         ),
         Some(ToolActionState::Finished {
             duration,
             succeeded,
+            ..
         }) => (
-            if *succeeded { "✓" } else { "✗" },
+            if *succeeded { "✓" } else { "✗" }.to_string(),
             if *succeeded {
                 theme().success
             } else {
                 theme().error
             },
-            ChatModel::format_elapsed(*duration),
+            duration.map(ChatModel::format_elapsed),
         ),
-        None => return render_labeled_plain_entry("tool", theme().warn, title, avail),
+        None => ("tool".to_string(), theme().warn, None),
     };
-    render_labeled_plain_entry(label, color, &format!("{title} · {elapsed}"), avail)
+
+    let prefix_width = label.chars().count() + 1;
+    let content_width = avail.saturating_sub(prefix_width).max(1);
+    let mut content = content;
+    if let Some(elapsed) = elapsed {
+        content.extend([
+            Span::styled(" · ", Style::default().fg(theme().muted)),
+            Span::styled(elapsed, Style::default().fg(theme().muted)),
+        ]);
+    }
+
+    wrap_line(&Line::from(content), content_width)
+        .into_iter()
+        .enumerate()
+        .map(|(idx, line)| {
+            let mut spans = if idx == 0 {
+                vec![
+                    Span::styled(
+                        label.clone(),
+                        Style::default().fg(color).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::raw(" "),
+                ]
+            } else {
+                vec![Span::raw(" ".repeat(prefix_width))]
+            };
+            spans.extend(line.spans);
+            Line::from(spans)
+        })
+        .collect()
+}
+
+fn semantic_tool_heading(parsed: &ParsedToolCall<'_>) -> (Vec<Span<'static>>, bool) {
+    let args = parsed.args.as_ref();
+    let value = |key| {
+        args.and_then(|args| args.get(key))
+            .and_then(|value| value.as_str())
+    };
+
+    match parsed.name {
+        "read_file" => value("path")
+            .map(|path| vec![verb_span("Read"), Span::raw(" "), path_span(path)])
+            .map(|heading| (heading, false)),
+        "run_command" => value("command").map(|command| {
+            let mut heading = vec![verb_span("Run"), Span::raw(" "), command_span(command)];
+            if let Some(workdir) = value("workdir") {
+                heading.extend([
+                    Span::styled(" in ", Style::default().fg(theme().muted)),
+                    path_span(workdir),
+                ]);
+            }
+            (heading, false)
+        }),
+        "grep_code" => value("pattern").map(|pattern| {
+            let mut heading = vec![verb_span("Search"), Span::raw(" "), pattern_span(pattern)];
+            if let Some(path) = value("path_glob") {
+                heading.extend([
+                    Span::styled(" in ", Style::default().fg(theme().muted)),
+                    path_span(path),
+                ]);
+            }
+            (heading, false)
+        }),
+        "search_files" => value("pattern")
+            .map(|pattern| vec![verb_span("Find"), Span::raw(" "), pattern_span(pattern)])
+            .map(|heading| (heading, false)),
+        "run_agent_task" => value("description")
+            .map(|description| {
+                vec![
+                    verb_span("Delegate"),
+                    Span::raw(" "),
+                    primary_span(description),
+                ]
+            })
+            .map(|heading| (heading, false)),
+        "learn_add" => value("content")
+            .map(|content| vec![verb_span("Remember"), Span::raw(" "), primary_span(content)])
+            .map(|heading| (heading, false)),
+        "learn_search" => value("query")
+            .map(|query| vec![verb_span("Recall"), Span::raw(" "), pattern_span(query)])
+            .map(|heading| (heading, false)),
+        "learn_consolidate" => Some((vec![verb_span("Consolidate")], false)),
+        _ => None,
+    }
+    .unwrap_or_else(|| {
+        (
+            vec![verb_span(&humanize_tool_name(parsed.name))],
+            !parsed.args_text.trim().is_empty(),
+        )
+    })
+}
+
+fn verb_span(text: &str) -> Span<'static> {
+    Span::styled(
+        text.to_string(),
+        Style::default()
+            .fg(theme().text)
+            .add_modifier(Modifier::BOLD),
+    )
+}
+
+fn path_span(path: &str) -> Span<'static> {
+    Span::styled(
+        markdown::strip_terminal_controls(path),
+        Style::default().fg(theme().link),
+    )
+}
+
+fn command_span(command: &str) -> Span<'static> {
+    Span::styled(
+        markdown::strip_terminal_controls(command),
+        Style::default()
+            .fg(theme().inline_code_fg)
+            .bg(theme().inline_code_bg),
+    )
+}
+
+fn pattern_span(pattern: &str) -> Span<'static> {
+    Span::styled(
+        markdown::strip_terminal_controls(pattern),
+        Style::default().fg(theme().warn),
+    )
+}
+
+fn primary_span(text: &str) -> Span<'static> {
+    Span::styled(
+        markdown::strip_terminal_controls(text),
+        Style::default().fg(theme().accent_alt),
+    )
+}
+
+fn humanize_tool_name(name: &str) -> String {
+    let words = markdown::strip_terminal_controls(name).replace(['_', '-'], " ");
+    let mut chars = words.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => "Tool".to_string(),
+    }
+}
+
+fn append_tool_output(
+    lines: &mut Vec<Line<'static>>,
+    parsed: &ParsedToolCall<'_>,
+    action: Option<&ToolActionState>,
+    avail: usize,
+) {
+    let Some(ToolActionState::Finished {
+        succeeded,
+        output,
+        expanded,
+        ..
+    }) = action
+    else {
+        return;
+    };
+    if output.is_empty() {
+        return;
+    }
+
+    let clean = markdown::strip_terminal_controls(output);
+    let mut output_lines = if *succeeded {
+        render_success_output(parsed, &clean, avail)
+    } else {
+        render_labeled_plain_entry("error", theme().error, &clean, avail)
+    };
+    if output_lines.len() <= TOOL_OUTPUT_PREVIEW_ROWS {
+        lines.extend(output_lines);
+        return;
+    }
+
+    if *expanded {
+        lines.extend(output_lines);
+        lines.push(tool_toggle_line("show less"));
+    } else {
+        let omitted = output_lines.len() - TOOL_OUTPUT_PREVIEW_ROWS;
+        output_lines.truncate(TOOL_OUTPUT_PREVIEW_ROWS);
+        lines.extend(output_lines);
+        lines.push(tool_toggle_line(&format!(
+            "… {omitted} more lines · show more"
+        )));
+    }
+}
+
+fn render_success_output(
+    parsed: &ParsedToolCall<'_>,
+    output: &str,
+    avail: usize,
+) -> Vec<Line<'static>> {
+    match parsed.name {
+        "read_file" => {
+            if output.trim_start().starts_with("```") {
+                render_markdown_output(output, avail)
+            } else {
+                let path = parsed
+                    .args
+                    .as_ref()
+                    .and_then(|args| args.get("path"))
+                    .and_then(|path| path.as_str())
+                    .unwrap_or("");
+                render_schemed_code_block(path, output, avail)
+            }
+        }
+        "run_command" => render_command_output(output, avail),
+        "grep_code" => render_grep_output(output, avail),
+        "search_files" => render_file_search_output(output, avail),
+        "write_file" => render_semantic_plain_output(output, avail),
+        _ => match serde_json::from_str::<serde_json::Value>(output) {
+            Ok(json) => render_schemed_code_block(
+                "json",
+                &serde_json::to_string_pretty(&json).unwrap_or_else(|_| output.to_string()),
+                avail,
+            ),
+            Err(_) => render_markdown_output(output, avail),
+        },
+    }
+}
+
+fn render_markdown_output(output: &str, avail: usize) -> Vec<Line<'static>> {
+    markdown::render_markdown(
+        output,
+        markdown::MarkdownRenderOptions {
+            max_width: Some(avail),
+            mode: markdown::MarkdownRenderMode::Final,
+        },
+    )
+}
+
+fn render_command_output(output: &str, avail: usize) -> Vec<Line<'static>> {
+    enum Stream {
+        Stdout,
+        Stderr,
+    }
+
+    let mut exit_code = None;
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut stream = None;
+    for line in output.lines() {
+        if let Some(code) = line.strip_prefix("exit code:") {
+            exit_code = Some(code.trim().to_string());
+            stream = None;
+        } else if line == "stdout:" {
+            stream = Some(Stream::Stdout);
+        } else if line == "stderr:" {
+            stream = Some(Stream::Stderr);
+        } else if line.is_empty() && stream.is_none() {
+            continue;
+        } else {
+            match stream {
+                Some(Stream::Stdout) => stdout.push(line),
+                Some(Stream::Stderr) => stderr.push(line),
+                None => stdout.push(line),
+            }
+        }
+    }
+    while stdout.last() == Some(&"") {
+        stdout.pop();
+    }
+    while stderr.last() == Some(&"") {
+        stderr.pop();
+    }
+
+    let mut lines = Vec::new();
+    if let Some(code) = exit_code {
+        let color = if code == "0" {
+            theme().success
+        } else {
+            theme().error
+        };
+        lines.push(Line::from(vec![
+            Span::styled("exit ", Style::default().fg(theme().muted)),
+            Span::styled(
+                code,
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            ),
+        ]));
+    }
+    if !stdout.is_empty() {
+        lines.extend(render_stream_output(
+            "stdout",
+            theme().muted_light,
+            &stdout,
+            avail,
+        ));
+    }
+    if !stderr.is_empty() {
+        lines.extend(render_stream_output(
+            "stderr",
+            theme().error,
+            &stderr,
+            avail,
+        ));
+    }
+    lines
+}
+
+fn render_stream_output(
+    label: &str,
+    color: Color,
+    raw_lines: &[&str],
+    avail: usize,
+) -> Vec<Line<'static>> {
+    let mut lines = vec![Line::from(Span::styled(
+        label.to_string(),
+        Style::default().fg(color).add_modifier(Modifier::BOLD),
+    ))];
+    let pane_style = Style::default().fg(theme().code_label).bg(theme().code_bg);
+    for raw in raw_lines {
+        let spans = semantic_url_spans(raw, pane_style);
+        for mut line in wrap_line_raw(&Line::from(spans).style(pane_style), avail.max(1)) {
+            pad_line_to_width(&mut line, avail, pane_style);
+            lines.push(line);
+        }
+    }
+    lines
+}
+
+fn render_grep_output(output: &str, avail: usize) -> Vec<Line<'static>> {
+    output
+        .lines()
+        .flat_map(|line| {
+            let Some((path, line_number, source)) = split_search_match(line) else {
+                return wrap_line_raw(
+                    &Line::from(semantic_url_spans(
+                        line,
+                        Style::default().fg(theme().muted_light),
+                    )),
+                    avail.max(1),
+                );
+            };
+            let mut spans = vec![
+                path_span(path.trim_start()),
+                Span::styled(":", Style::default().fg(theme().muted)),
+                Span::styled(line_number.to_string(), Style::default().fg(theme().warn)),
+                Span::styled(": ", Style::default().fg(theme().muted)),
+            ];
+            spans.extend(markdown::highlight_code_line_spans(
+                source,
+                Some(path),
+                theme().background,
+            ));
+            wrap_line_raw(&Line::from(spans), avail.max(1))
+        })
+        .collect()
+}
+
+fn split_search_match(line: &str) -> Option<(&str, &str, &str)> {
+    for (start, _) in line.match_indices(':') {
+        let tail = &line[start + 1..];
+        let Some(end) = tail.find(':') else {
+            continue;
+        };
+        let number = &tail[..end];
+        if !number.is_empty() && number.chars().all(|ch| ch.is_ascii_digit()) {
+            return Some((&line[..start], number, tail[end + 1..].trim_start()));
+        }
+    }
+    None
+}
+
+fn render_file_search_output(output: &str, avail: usize) -> Vec<Line<'static>> {
+    output
+        .lines()
+        .flat_map(|line| {
+            let trimmed = line.trim();
+            let styled = if trimmed.is_empty()
+                || trimmed.starts_with("No ")
+                || trimmed.starts_with("...")
+                || trimmed.contains(" matches for ")
+            {
+                semantic_url_spans(line, Style::default().fg(theme().muted_light))
+            } else {
+                vec![path_span(trimmed)]
+            };
+            wrap_line_raw(&Line::from(styled), avail.max(1))
+        })
+        .collect()
+}
+
+fn render_semantic_plain_output(output: &str, avail: usize) -> Vec<Line<'static>> {
+    output
+        .lines()
+        .flat_map(|line| {
+            wrap_line_raw(
+                &Line::from(semantic_url_spans(
+                    line,
+                    Style::default().fg(theme().muted_light),
+                )),
+                avail.max(1),
+            )
+        })
+        .collect()
+}
+
+fn semantic_url_spans(text: &str, base_style: Style) -> Vec<Span<'static>> {
+    text.split_inclusive(char::is_whitespace)
+        .map(|part| {
+            let token = part.trim_end_matches(char::is_whitespace);
+            let style = if token.starts_with("https://") || token.starts_with("http://") {
+                base_style
+                    .fg(theme().link)
+                    .add_modifier(Modifier::UNDERLINED)
+            } else {
+                base_style
+            };
+            Span::styled(part.to_string(), style)
+        })
+        .collect()
+}
+
+fn tool_toggle_line(text: &str) -> Line<'static> {
+    Line::from(Span::styled(
+        text.to_string(),
+        Style::default()
+            .fg(theme().accent)
+            .add_modifier(Modifier::UNDERLINED),
+    ))
+}
+
+pub(super) fn is_tool_toggle_line(line: &Line<'_>) -> bool {
+    line.spans.iter().any(|span| {
+        let text = span.content.as_ref();
+        text == "show less" || text.ends_with("· show more")
+    })
 }
 
 fn write_file_before_content(args: &serde_json::Value, path: &str) -> Option<String> {
@@ -396,7 +840,34 @@ fn render_tool_diff_code_block(
 ) -> Vec<Line<'static>> {
     let gutter_width = diff_line_gutter_width(&rows);
     rows.into_iter()
-        .map(|row| tool_diff_row_line(row, width, gutter_width, syntax_hint))
+        .flat_map(|row| match row {
+            ToolDiffRow::Changed {
+                removed_line,
+                added_line,
+                removed,
+                added,
+            } if width < SIDE_BY_SIDE_DIFF_MIN_WIDTH => vec![
+                tool_diff_row_line(
+                    ToolDiffRow::Removed {
+                        line: removed_line,
+                        text: removed,
+                    },
+                    width,
+                    gutter_width,
+                    syntax_hint,
+                ),
+                tool_diff_row_line(
+                    ToolDiffRow::Added {
+                        line: added_line,
+                        text: added,
+                    },
+                    width,
+                    gutter_width,
+                    syntax_hint,
+                ),
+            ],
+            row => vec![tool_diff_row_line(row, width, gutter_width, syntax_hint)],
+        })
         .collect()
 }
 
@@ -570,7 +1041,7 @@ fn marker_text_spans(
     bg: Color,
     syntax_hint: Option<&str>,
 ) -> Vec<Span<'static>> {
-    let fitted = fit_cell(text, width);
+    let fitted = fit_cell(&markdown::strip_terminal_controls(text), width);
     let mut chars = fitted.chars();
     let Some(first) = chars.next() else {
         return vec![Span::styled(
@@ -648,16 +1119,25 @@ mod tests {
         lines.iter().map(line_text).collect()
     }
 
+    fn finished(output: impl Into<String>, succeeded: bool, expanded: bool) -> ToolActionState {
+        ToolActionState::Finished {
+            duration: None,
+            succeeded,
+            output: output.into(),
+            expanded,
+        }
+    }
+
     #[test]
-    fn generic_tool_call_uses_bordered_content_width_args() {
-        let lines = render_tool_call_entry("[run_command] {\n  \"command\": \"ls\"\n}", 60, None);
+    fn unknown_tool_call_uses_humanized_heading_and_pretty_json() {
+        let lines = render_tool_call_entry("[custom_tool] {\n  \"command\": \"ls\"\n}", 60, None);
         let text = lines_text(&lines);
         let joined = text.join("\n");
 
-        assert!(text[0].starts_with("tool run_command"));
+        assert!(text[0].starts_with("tool Custom tool"));
         assert!(joined.contains("json"));
         assert!(joined.contains("\"command\""));
-        assert!(!joined.contains("[run_command]"));
+        assert!(!joined.contains("[custom_tool]"));
         assert!(joined.contains('┌'));
         assert!(joined.contains('└'));
         assert!(joined.contains('│'));
@@ -681,6 +1161,141 @@ mod tests {
     }
 
     #[test]
+    fn known_tools_use_semantic_headings_and_spans() {
+        let cases = [
+            (
+                r#"[read_file] {"path":"src/lib.rs"}"#,
+                "tool Read src/lib.rs",
+            ),
+            (
+                r#"[run_command] {"command":"cargo test","workdir":"apps/tui"}"#,
+                "tool Run cargo test in apps/tui",
+            ),
+            (
+                r#"[grep_code] {"pattern":"ChatModel","path_glob":"*.rs"}"#,
+                "tool Search ChatModel in *.rs",
+            ),
+            (
+                r#"[search_files] {"pattern":"**/*.rs"}"#,
+                "tool Find **/*.rs",
+            ),
+            (
+                r#"[run_agent_task] {"description":"fix the parser"}"#,
+                "tool Delegate fix the parser",
+            ),
+            (
+                r#"[learn_add] {"content":"prefer stdlib"}"#,
+                "tool Remember prefer stdlib",
+            ),
+            (r#"[learn_search] {"query":"parser"}"#, "tool Recall parser"),
+            (r#"[learn_consolidate] {}"#, "tool Consolidate"),
+        ];
+
+        for (call, expected) in cases {
+            let lines = render_tool_call_entry(call, 80, None);
+            assert_eq!(line_text(&lines[0]), expected);
+            assert!(!lines_text(&lines).join("\n").contains("json"));
+        }
+
+        let run = render_tool_call_entry(
+            r#"[run_command] {"command":"cargo test","workdir":"apps/tui"}"#,
+            80,
+            None,
+        );
+        assert!(run[0].spans.iter().any(|span| {
+            span.content.as_ref() == "cargo test" && span.style.bg == Some(theme().inline_code_bg)
+        }));
+        assert!(run[0].spans.iter().any(|span| {
+            span.content.as_ref() == "apps/tui" && span.style.fg == Some(theme().link)
+        }));
+    }
+
+    #[test]
+    fn tool_output_previews_twelve_rows_and_toggles() {
+        let output = (1..=13)
+            .map(|line| format!("src/file_{line}.rs"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let call = r#"[search_files] {"pattern":"**/*.rs"}"#;
+
+        let short = (1..=12)
+            .map(|line| format!("src/file_{line}.rs"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let short_lines = render_tool_call_entry(call, 80, Some(&finished(short, true, false)));
+        assert!(!short_lines.iter().any(is_tool_toggle_line));
+
+        let collapsed = render_tool_call_entry(call, 80, Some(&finished(&output, true, false)));
+        let collapsed_text = lines_text(&collapsed).join("\n");
+        assert!(collapsed_text.contains("… 1 more lines · show more"));
+        assert!(!collapsed_text.contains("src/file_13.rs"));
+
+        let expanded = render_tool_call_entry(call, 80, Some(&finished(output, true, true)));
+        let expanded_text = lines_text(&expanded).join("\n");
+        assert!(expanded_text.contains("src/file_13.rs"));
+        assert_eq!(line_text(expanded.last().unwrap()), "show less");
+    }
+
+    #[test]
+    fn tool_results_style_search_json_code_errors_urls_and_strip_ansi() {
+        let grep = render_tool_call_entry(
+            r#"[grep_code] {"pattern":"value"}"#,
+            80,
+            Some(&finished("src/lib.rs:12: let value = true;", true, false)),
+        );
+        let match_line = grep
+            .iter()
+            .find(|line| line_text(line).contains("src/lib.rs:12"))
+            .unwrap();
+        assert!(match_line.spans.iter().any(|span| {
+            span.content.as_ref() == "src/lib.rs" && span.style.fg == Some(theme().link)
+        }));
+        assert!(
+            match_line.spans.iter().any(|span| {
+                span.content.as_ref() == "12" && span.style.fg == Some(theme().warn)
+            })
+        );
+
+        let json = render_tool_call_entry(
+            "[custom_tool] {}",
+            40,
+            Some(&finished(r#"{"enabled":true,"count":2}"#, true, false)),
+        );
+        let json_text = lines_text(&json).join("\n");
+        assert!(json_text.contains("\"enabled\""));
+        assert!(json_text.contains("true"));
+        assert!(json.iter().any(|line| line_text(line).contains("┌")));
+
+        let code = render_tool_call_entry(
+            "[custom_tool] {}",
+            40,
+            Some(&finished("```rust\nfn main() {}\n```", true, false)),
+        );
+        assert!(lines_text(&code).join("\n").contains("fn main() {}"));
+
+        let error = render_tool_call_entry(
+            "[custom_tool] {}",
+            12,
+            Some(&finished("\x1b[31m失敗 界\x1b[0m", false, false)),
+        );
+        let error_text = lines_text(&error).join("\n");
+        assert!(error_text.contains("失敗"));
+        assert!(error_text.contains('界'));
+        assert!(!error_text.contains('\x1b'));
+        assert!(error.iter().all(|line| line.width() <= 12));
+
+        let url = render_tool_call_entry(
+            r#"[write_file] {"path":"out.txt","content":"ok"}"#,
+            80,
+            Some(&finished("saved https://example.com/out", true, false)),
+        );
+        assert!(url.iter().flat_map(|line| &line.spans).any(|span| {
+            span.content.as_ref().contains("https://example.com/out")
+                && span.style.fg == Some(theme().link)
+        }));
+    }
+
+    #[test]
     fn write_file_create_uses_borderless_full_width_add_rows() {
         let args = serde_json::json!({
             "path": "target/kxai-tui-create-preview.rs",
@@ -694,7 +1309,7 @@ mod tests {
         let text = lines_text(&lines);
         let joined = text.join("\n");
 
-        assert!(text[0].starts_with("tool create file"));
+        assert!(text[0].starts_with("tool Write target/kxai-tui-create-preview.rs"));
         assert!(joined.contains("+++ target/kxai-tui-create-preview.rs"));
         assert!(joined.contains("+fn main() {}"));
         assert!(!joined.contains("[write_file]"));
@@ -746,7 +1361,7 @@ mod tests {
         let text = lines_text(&lines);
         let joined = text.join("\n");
 
-        assert!(text[0].starts_with("tool modify file src/lib.rs"));
+        assert!(text[0].starts_with("tool Write src/lib.rs"));
         assert!(joined.contains("--- src/lib.rs"));
         assert!(joined.contains("+++ src/lib.rs"));
         assert!(joined.contains("-let value = 1;"));
@@ -824,6 +1439,27 @@ mod tests {
                 .spans
                 .iter()
                 .any(|span| span.style.fg == Some(theme().warn))
+        );
+    }
+
+    #[test]
+    fn write_file_changed_rows_stack_on_narrow_panes() {
+        let call = format!(
+            "[write_file] {}",
+            serde_json::json!({
+                "path": "src/lib.rs",
+                "old_content": "let value = 1;\n",
+                "content": "let value = 2;\n"
+            })
+        );
+        let text = lines_text(&render_tool_call_entry(&call, 32, None));
+
+        assert!(text.iter().any(|line| line.contains("-let value = 1;")));
+        assert!(text.iter().any(|line| line.contains("+let value = 2;")));
+        assert!(
+            !text.iter().any(|line| {
+                line.contains("-let value = 1;") && line.contains("+let value = 2;")
+            })
         );
     }
 }

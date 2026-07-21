@@ -181,8 +181,8 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
                                 }
                             }
                         }
-                        ChatEvent::ToolSuccess { summary, .. } => {
-                            println!("\x1b[32m✓ {summary}\x1b[0m");
+                        ChatEvent::ToolSuccess { output, .. } => {
+                            println!("\x1b[32m✓ {output}\x1b[0m");
                         }
                         ChatEvent::ToolError { error, .. } => {
                             println!("\x1b[31m✗ {error}\x1b[0m");

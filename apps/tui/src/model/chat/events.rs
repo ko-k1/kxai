@@ -27,25 +27,7 @@ impl ChatModel {
             return;
         }
 
-        let now = Local::now();
-        let today = now.format("%m/%d/%Y").to_string();
-        let time = now.format("%H:%M").to_string();
-        let sep_text = if self.last_separator_date.as_deref() != Some(&today) {
-            self.last_separator_date = Some(today.clone());
-            today
-        } else {
-            time
-        };
-        let sep_is_new = self.last_separator_text.as_deref() != Some(&sep_text);
-        self.last_separator_text = Some(sep_text.clone());
-        self.entries.push(ChatEntry {
-            kind: ChatEntryKind::Separator,
-            text: if sep_is_new { sep_text } else { String::new() },
-            action: None,
-            render_key: None,
-            cached_lines: Vec::new(),
-            cached_width: 0,
-        });
+        self.push_prompt_separator(Local::now());
 
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::UserMessage,
@@ -253,27 +235,29 @@ impl ChatModel {
                         cached_width: 0,
                     });
                 }
-                ChatEvent::ToolSuccess { id, summary } => {
-                    self.finish_tool_action(&id, true);
-                    self.entries.push(ChatEntry {
-                        kind: ChatEntryKind::ToolSuccess,
-                        text: summary,
-                        action: None,
-                        render_key: None,
-                        cached_lines: Vec::new(),
-                        cached_width: 0,
-                    });
+                ChatEvent::ToolSuccess { id, output } => {
+                    if !self.finish_tool_action(&id, true, output.clone()) {
+                        self.entries.push(ChatEntry {
+                            kind: ChatEntryKind::ToolSuccess,
+                            text: output,
+                            action: None,
+                            render_key: None,
+                            cached_lines: Vec::new(),
+                            cached_width: 0,
+                        });
+                    }
                 }
                 ChatEvent::ToolError { id, name, error } => {
-                    self.finish_tool_action(&id, false);
-                    self.entries.push(ChatEntry {
-                        kind: ChatEntryKind::ToolError,
-                        text: format!("{name}: {error}"),
-                        action: None,
-                        render_key: None,
-                        cached_lines: Vec::new(),
-                        cached_width: 0,
-                    });
+                    if !self.finish_tool_action(&id, false, error.clone()) {
+                        self.entries.push(ChatEntry {
+                            kind: ChatEntryKind::ToolError,
+                            text: format!("{name}: {error}"),
+                            action: None,
+                            render_key: None,
+                            cached_lines: Vec::new(),
+                            cached_width: 0,
+                        });
+                    }
                 }
                 ChatEvent::TokenUsage(usage) => {
                     let delta = usage.saturating_sub(self.last_seen_token_usage);
@@ -387,24 +371,27 @@ impl ChatModel {
         }
     }
 
-    fn finish_tool_action(&mut self, id: &str, succeeded: bool) {
+    fn finish_tool_action(&mut self, id: &str, succeeded: bool, output: String) -> bool {
         let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
             matches!(
                 &entry.action,
                 Some(ToolActionState::Running { id: action_id, .. }) if action_id == id
             )
         }) else {
-            return;
+            return false;
         };
         let Some(ToolActionState::Running { started_at, .. }) = &entry.action else {
-            return;
+            return false;
         };
         entry.action = Some(ToolActionState::Finished {
-            duration: started_at.elapsed(),
+            duration: Some(started_at.elapsed()),
             succeeded,
+            output,
+            expanded: false,
         });
         entry.render_key = None;
         entry.cached_lines.clear();
+        true
     }
 
     fn fail_active_tool_actions(&mut self) {
@@ -413,8 +400,10 @@ impl ChatModel {
                 continue;
             };
             entry.action = Some(ToolActionState::Finished {
-                duration: started_at.elapsed(),
+                duration: Some(started_at.elapsed()),
                 succeeded: false,
+                output: String::new(),
+                expanded: false,
             });
             entry.render_key = None;
             entry.cached_lines.clear();
@@ -497,7 +486,7 @@ mod tests {
 
         tx.send(ChatEvent::ToolSuccess {
             id: "call-b".into(),
-            summary: "read".into(),
+            output: "read".into(),
         })
         .unwrap();
         tx.send(ChatEvent::ToolError {
@@ -522,30 +511,34 @@ mod tests {
         assert!(matches!(
             actions[0],
             ToolActionState::Finished {
-                duration,
-                succeeded: false
-            } if *duration >= Duration::from_secs(3)
+                duration: Some(duration),
+                succeeded: false,
+                output,
+                ..
+            } if *duration >= Duration::from_secs(3) && output == "failed"
         ));
         assert!(matches!(
             actions[1],
             ToolActionState::Finished {
-                duration,
-                succeeded: true
-            } if *duration >= Duration::from_secs(3)
+                duration: Some(duration),
+                succeeded: true,
+                output,
+                ..
+            } if *duration >= Duration::from_secs(3) && output == "read"
         ));
         assert_eq!(
             chat.entries
                 .iter()
                 .filter(|entry| entry.kind == ChatEntryKind::ToolSuccess)
                 .count(),
-            1
+            0
         );
         assert_eq!(
             chat.entries
                 .iter()
                 .filter(|entry| entry.kind == ChatEntryKind::ToolError)
                 .count(),
-            1
+            0
         );
 
         tx.send(ChatEvent::ToolCallMade {
@@ -562,7 +555,7 @@ mod tests {
             chat.entries
                 .iter()
                 .filter_map(|entry| entry.action.as_ref())
-                .last(),
+                .next_back(),
             Some(ToolActionState::Finished {
                 succeeded: false,
                 ..

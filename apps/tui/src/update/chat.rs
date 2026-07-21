@@ -377,6 +377,17 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         return;
     };
 
+    if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left))
+        && let Some(entry_idx) = chat
+            .tool_toggle_areas
+            .iter()
+            .find(|hit| hit.area.contains(pos))
+            .map(|hit| hit.entry_idx)
+    {
+        chat.toggle_tool_details(entry_idx);
+        return;
+    }
+
     if matches!(ev.kind, MouseEventKind::Down(_) | MouseEventKind::Drag(_))
         && chat.scrollbar_area.contains(pos)
         && chat.max_scroll > 0
@@ -735,7 +746,9 @@ mod tests {
 
     #[test]
     fn mouse_pane_focus_and_scrollbar_route_to_target_pane() {
-        use crate::model::chat::HitArea;
+        use crate::model::chat::{
+            ChatEntry, ChatEntryKind, HitArea, ToolActionState, ToolToggleHitArea,
+        };
         use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
         use ratatui::layout::Rect;
 
@@ -799,6 +812,49 @@ mod tests {
         let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
         assert_eq!(second.chat.scroll, 50);
         assert!(!second.chat.auto_scroll);
+
+        {
+            let second = app
+                .chat_workspace_mut()
+                .unwrap()
+                .tab_mut(second_id)
+                .unwrap();
+            second.chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::ToolCall,
+                text: "[search_files] {}".into(),
+                action: Some(ToolActionState::Finished {
+                    duration: None,
+                    succeeded: true,
+                    output: (1..=13)
+                        .map(|line| format!("file-{line}"))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    expanded: false,
+                }),
+                render_key: Some(7),
+                cached_lines: vec![ratatui::text::Line::from("cached")],
+                cached_width: 40,
+            });
+            second.chat.tool_toggle_areas = vec![ToolToggleHitArea {
+                entry_idx: 0,
+                area: Rect::new(45, 5, 20, 1),
+            }];
+        }
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 50,
+                row: 5,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
+        assert!(matches!(
+            second.chat.entries[0].action,
+            Some(ToolActionState::Finished { expanded: true, .. })
+        ));
+        assert!(second.chat.entries[0].cached_lines.is_empty());
 
         let _ = std::fs::remove_dir_all(root);
     }

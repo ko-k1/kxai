@@ -83,6 +83,12 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.retry_last_input();
             false
         }
+        "/details" => {
+            chat.toggle_all_tool_details();
+            chat.input.clear();
+            chat.cursor = 0;
+            false
+        }
         "/cost" => {
             let usage = chat.token_usage;
             let limit = chat.max_tokens;

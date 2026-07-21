@@ -1,4 +1,4 @@
-use ratatui::text::Line;
+use ratatui::{layout::Rect, text::Line};
 use std::time::{Duration, Instant};
 
 use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
@@ -12,6 +12,12 @@ pub struct ChatEntry {
     pub cached_width: u16,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ToolToggleHitArea {
+    pub entry_idx: usize,
+    pub area: Rect,
+}
+
 pub(crate) enum ToolActionState {
     Running {
         id: String,
@@ -19,8 +25,10 @@ pub(crate) enum ToolActionState {
         animation: ThinkingAnimation,
     },
     Finished {
-        duration: Duration,
+        duration: Option<Duration>,
         succeeded: bool,
+        output: String,
+        expanded: bool,
     },
 }
 

@@ -7,8 +7,8 @@ mod session;
 mod workspace;
 
 pub use self::agent::AgentType;
-pub(crate) use self::entry::ToolActionState;
 pub use self::entry::{ChatEntry, ChatEntryKind};
+pub(crate) use self::entry::{ToolActionState, ToolToggleHitArea};
 pub use self::events::PendingConfirmation;
 pub use self::input::{SLASH_COMMANDS, displayed_slash_commands, matching_slash_commands};
 pub use self::notifications::ChatNotification;
@@ -58,6 +58,7 @@ pub struct ChatModel {
     pub pending_session_delete: Option<uuid::Uuid>,
     pub session_picker_area: Rect,
     pub scrollbar_area: Rect,
+    pub(crate) tool_toggle_areas: Vec<ToolToggleHitArea>,
     pub max_scroll: usize,
 
     pub messages: Vec<ChatMessage>,
@@ -89,6 +90,7 @@ pub struct ChatModel {
     session_synced_len: usize,
     session_synced_token_usage: u64,
     pending_response_footer: Option<String>,
+    pub(crate) pending_tool_viewport_adjustment: Option<(usize, usize)>,
 }
 
 impl ChatModel {
@@ -130,6 +132,7 @@ impl ChatModel {
             pending_session_delete: None,
             session_picker_area: Rect::default(),
             scrollbar_area: Rect::default(),
+            tool_toggle_areas: Vec::new(),
             max_scroll: 0,
             messages: Vec::new(),
             model_name: String::new(),
@@ -155,6 +158,7 @@ impl ChatModel {
             session_synced_len: 0,
             session_synced_token_usage: 0,
             pending_response_footer: None,
+            pending_tool_viewport_adjustment: None,
         };
         chat.notify_info("kxai chat - type a message and press Enter");
         chat
@@ -173,6 +177,58 @@ impl ChatModel {
         chat.mark_session_messages_synced();
         chat.mark_session_token_synced();
         chat
+    }
+
+    pub fn toggle_tool_details(&mut self, entry_idx: usize) -> bool {
+        let Some(entry) = self.entries.get_mut(entry_idx) else {
+            return false;
+        };
+        let Some(ToolActionState::Finished {
+            output, expanded, ..
+        }) = &mut entry.action
+        else {
+            return false;
+        };
+        if output.is_empty() {
+            return false;
+        }
+
+        let old_height = entry.cached_lines.len();
+        *expanded = !*expanded;
+        entry.render_key = None;
+        entry.cached_lines.clear();
+        self.pending_tool_viewport_adjustment = Some((entry_idx, old_height));
+        true
+    }
+
+    pub fn toggle_all_tool_details(&mut self) -> bool {
+        let expand = self.entries.iter().any(|entry| {
+            matches!(
+                &entry.action,
+                Some(ToolActionState::Finished {
+                    output,
+                    expanded: false,
+                    ..
+                }) if !output.is_empty()
+            )
+        });
+        let mut changed = false;
+        for entry in &mut self.entries {
+            let Some(ToolActionState::Finished {
+                output, expanded, ..
+            }) = &mut entry.action
+            else {
+                continue;
+            };
+            if output.is_empty() || *expanded == expand {
+                continue;
+            }
+            *expanded = expand;
+            entry.render_key = None;
+            entry.cached_lines.clear();
+            changed = true;
+        }
+        changed
     }
 }
 
@@ -412,5 +468,51 @@ mod tests {
         assert_eq!(chat.messages[1].content, "u3");
         assert_eq!(chat.messages[2].content, "a3");
         assert_eq!(chat.token_usage, 0);
+    }
+
+    #[test]
+    fn tool_detail_toggles_invalidate_only_changed_cards() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
+        let entry = |id: u64| ChatEntry {
+            kind: ChatEntryKind::ToolCall,
+            text: format!(r#"[search_files] {{"pattern":"{id}"}}"#),
+            action: Some(ToolActionState::Finished {
+                duration: None,
+                succeeded: true,
+                output: (1..=13)
+                    .map(|line| format!("file-{id}-{line}"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                expanded: false,
+            }),
+            render_key: Some(id),
+            cached_lines: vec![ratatui::text::Line::from("cached")],
+            cached_width: 80,
+        };
+        chat.entries = vec![entry(1), entry(2)];
+
+        assert!(chat.toggle_tool_details(0));
+        assert!(matches!(
+            chat.entries[0].action,
+            Some(ToolActionState::Finished { expanded: true, .. })
+        ));
+        assert!(chat.entries[0].cached_lines.is_empty());
+        assert_eq!(chat.entries[1].render_key, Some(2));
+        assert_eq!(chat.pending_tool_viewport_adjustment, Some((0, 1)));
+
+        assert!(chat.toggle_all_tool_details());
+        assert!(chat.entries.iter().all(|entry| matches!(
+            entry.action,
+            Some(ToolActionState::Finished { expanded: true, .. })
+        )));
+        assert!(chat.toggle_all_tool_details());
+        assert!(chat.entries.iter().all(|entry| matches!(
+            entry.action,
+            Some(ToolActionState::Finished {
+                expanded: false,
+                ..
+            })
+        )));
     }
 }

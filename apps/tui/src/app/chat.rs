@@ -201,12 +201,7 @@ impl App {
             system_prompt,
             ..Default::default()
         };
-        let messages: Vec<ChatMessage> = self
-            .session_store
-            .load_messages(session_id)
-            .into_iter()
-            .map(|message| message.message)
-            .collect();
+        let messages = self.session_store.load_messages(session_id);
         let token_usage = info.token_usage;
 
         let mut chat = ChatModel::new(backend, tools, config);

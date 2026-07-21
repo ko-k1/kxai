@@ -19,6 +19,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/unsplit", "Collapse split panes"),
     slash_command("/exit", "Back to task list"),
     slash_command("/retry", "Re-send last message"),
+    slash_command("/details", "Toggle all tool output details"),
     slash_command("/compact", "Compact conversation (keep 5)"),
     slash_command("/cost", "Show token usage"),
     slash_command("/model", "Show project info"),
@@ -267,5 +268,18 @@ mod tests {
         assert!(no_match);
         assert_eq!(commands.len(), 1);
         assert_eq!(commands[0].name, "/help");
+    }
+
+    #[test]
+    fn details_command_is_available_to_autocomplete_and_help() {
+        let commands = matching_slash_commands("/det").collect::<Vec<_>>();
+
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].name, "/details");
+        assert!(
+            SLASH_COMMANDS
+                .iter()
+                .any(|command| command.name == "/details")
+        );
     }
 }

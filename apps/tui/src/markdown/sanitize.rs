@@ -33,7 +33,7 @@ pub(super) fn strip_html_tags(s: &str) -> String {
     collapse_ws(&out)
 }
 
-pub(super) fn strip_terminal_controls(s: &str) -> String {
+pub(crate) fn strip_terminal_controls(s: &str) -> String {
     let cleaned = TERMINAL_ESCAPE_RE.replace_all(s, "");
     let mut out = String::with_capacity(cleaned.len());
     for ch in cleaned.chars() {

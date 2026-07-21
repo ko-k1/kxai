@@ -18,7 +18,9 @@ use std::hash::{Hash, Hasher};
 
 use crate::app::App;
 use crate::markdown;
-use crate::model::chat::{ChatEntryKind, ChatModel, ChatTabId, ChatWorkspace, HitArea, PaneLayout};
+use crate::model::chat::{
+    ChatEntryKind, ChatModel, ChatTabId, ChatWorkspace, HitArea, PaneLayout, ToolToggleHitArea,
+};
 use crate::session::SessionStore;
 use crate::shell::ShellSession;
 use crate::view::theme::*;
@@ -35,7 +37,7 @@ use overlays::{
 use shell_surface::{
     full_shell_layout, render_shell_surfaces, shell_input_height, shell_output_band_height,
 };
-use tool_calls::render_tool_call_entry;
+use tool_calls::{is_tool_toggle_line, render_tool_call_entry};
 
 fn render_cache_key(text: &str, width: u16, mode: markdown::MarkdownRenderMode) -> u64 {
     let mut hasher = DefaultHasher::new();
@@ -59,40 +61,37 @@ fn wrap_line_skip(
     max_width: usize,
     skip_leading_ws: bool,
 ) -> Vec<Line<'static>> {
+    let max_width = max_width.max(1);
     let chars: Vec<(char, Style)> = line
         .spans
         .iter()
         .flat_map(|s| s.content.chars().map(|c| (c, s.style)))
         .collect();
 
-    if chars.len() <= max_width && !chars.iter().any(|(c, _)| *c == '\n') {
+    if line.width() <= max_width && !chars.iter().any(|(c, _)| *c == '\n') {
         return vec![line.clone()];
     }
 
     let mut out = Vec::new();
     let mut start = 0;
     while start < chars.len() {
-        let raw_end = (start + max_width).min(chars.len());
-
+        let mut raw_end = start;
+        let mut width = 0;
         let mut nl_at = None;
-        let end = if raw_end - start <= max_width {
-            // Check for \n before raw_end
-            let mut found = None;
-            for (i, (ch, _)) in chars.iter().enumerate().take(raw_end).skip(start) {
-                if *ch == '\n' {
-                    found = Some(i);
-                    break;
-                }
+        while raw_end < chars.len() {
+            let ch = chars[raw_end].0;
+            if ch == '\n' {
+                nl_at = Some(raw_end);
+                break;
             }
-            if let Some(nl) = found {
-                nl_at = Some(nl);
-                nl
-            } else {
-                raw_end
+            let ch_width = Line::from(ch.to_string()).width();
+            if raw_end > start && width + ch_width > max_width {
+                break;
             }
-        } else {
-            raw_end
-        };
+            width += ch_width;
+            raw_end += 1;
+        }
+        let end = nl_at.unwrap_or(raw_end);
 
         let break_at = if nl_at.is_some() || end >= chars.len() {
             end
@@ -461,6 +460,8 @@ fn draw_chat_pane(
     shell_visible: bool,
     is_focused: bool,
 ) {
+    chat.tool_toggle_areas.clear();
+
     if should_show_new_session_page(chat, shell_visible) {
         let show_slash = is_focused && should_show_slash_pane(chat, shell_visible);
         let input_area = render_new_session_page(f, area, chat, thinking_wave_phase, is_focused);
@@ -537,6 +538,8 @@ fn draw_chat_pane(
 
     let avail = (chat_area.width.saturating_sub(3) as usize).max(1);
     let mut lines: Vec<Line> = Vec::new();
+    let mut tool_toggle_lines = Vec::new();
+    let mut viewport_delta = 0isize;
 
     let agent_busy = chat.agent_busy;
     let last_assistant_idx = chat
@@ -591,13 +594,34 @@ fn draw_chat_pane(
                     }
                 }
             };
+            if chat
+                .pending_tool_viewport_adjustment
+                .is_some_and(|(pending_idx, _)| pending_idx == entry_idx)
+            {
+                let old_height = chat.pending_tool_viewport_adjustment.unwrap().1;
+                viewport_delta = entry_lines.len() as isize - old_height as isize;
+            }
             entry.cached_lines = entry_lines;
             entry.render_key = Some(render_key);
             entry.cached_width = chat_area.width;
         }
 
+        if entry.kind == ChatEntryKind::ToolCall
+            && entry.cached_lines.last().is_some_and(is_tool_toggle_line)
+        {
+            tool_toggle_lines.push((entry_idx, lines.len() + entry.cached_lines.len() - 1));
+        }
         lines.extend(entry.cached_lines.iter().cloned());
     }
+
+    if !chat.auto_scroll {
+        if viewport_delta >= 0 {
+            chat.scroll = chat.scroll.saturating_add(viewport_delta as usize);
+        } else {
+            chat.scroll = chat.scroll.saturating_sub(viewport_delta.unsigned_abs());
+        }
+    }
+    chat.pending_tool_viewport_adjustment = None;
 
     let msg_block = Block::default()
         .borders(Borders::ALL)
@@ -682,6 +706,22 @@ fn draw_chat_pane(
     } else {
         (raw_content_area, None)
     };
+
+    chat.tool_toggle_areas = tool_toggle_lines
+        .into_iter()
+        .filter_map(|(entry_idx, line_idx)| {
+            let visible_row = line_idx.checked_sub(scroll_pos)?;
+            (visible_row < content_area.height as usize).then_some(ToolToggleHitArea {
+                entry_idx,
+                area: Rect {
+                    x: content_area.x,
+                    y: content_area.y + visible_row as u16,
+                    width: content_area.width,
+                    height: 1,
+                },
+            })
+        })
+        .collect();
 
     f.render_widget(Paragraph::new(Text::from(visible_lines)), content_area);
 
@@ -941,8 +981,8 @@ mod tests {
             })
             .unwrap();
         let first = terminal_text(&terminal, 100, 24);
-        assert!(first.contains("⠉ run_command · 00:03"));
-        assert!(first.contains("⠉ create file src/action.rs · 00:04"));
+        assert!(first.contains("⠉ Run ls · 00:03"));
+        assert!(first.contains("⠉ Write src/action.rs · 00:04"));
         assert!(chat.entries.iter().all(|entry| entry.render_key.is_some()));
         let first_heading = chat.entries[0].cached_lines[0].clone();
 
@@ -964,16 +1004,20 @@ mod tests {
             })
             .unwrap();
         let animated = terminal_text(&terminal, 100, 24);
-        assert!(animated.contains("⠛ run_command · 00:03"));
+        assert!(animated.contains("⠛ Run ls · 00:03"));
         assert_ne!(chat.entries[0].cached_lines[0], first_heading);
 
         chat.entries[0].action = Some(ToolActionState::Finished {
-            duration: Duration::from_secs(3),
+            duration: Some(Duration::from_secs(3)),
             succeeded: true,
+            output: String::new(),
+            expanded: false,
         });
         chat.entries[1].action = Some(ToolActionState::Finished {
-            duration: Duration::from_secs(4),
+            duration: Some(Duration::from_secs(4)),
             succeeded: false,
+            output: String::new(),
+            expanded: false,
         });
         for entry in &mut chat.entries {
             entry.render_key = None;
@@ -995,8 +1039,65 @@ mod tests {
             })
             .unwrap();
         let finished = terminal_text(&terminal, 100, 24);
-        assert!(finished.contains("✓ run_command · 3s"));
-        assert!(finished.contains("✗ create file src/action.rs · 4s"));
+        assert!(finished.contains("✓ Run ls · 3s"));
+        assert!(finished.contains("✗ Write src/action.rs · 4s"));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn tool_toggle_hit_area_tracks_scroll_and_preserves_its_viewport_row() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let root = std::env::temp_dir().join(format!("kxai-tool-toggle-{}", Uuid::now_v7()));
+        let store = SessionStore::new(&root);
+        let mut chat = chat();
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::ToolCall,
+            text: r#"[search_files] {"pattern":"**/*.rs"}"#.into(),
+            action: Some(ToolActionState::Finished {
+                duration: None,
+                succeeded: true,
+                output: (1..=13)
+                    .map(|line| format!("src/file_{line}.rs"))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                expanded: false,
+            }),
+            render_key: None,
+            cached_lines: Vec::new(),
+            cached_width: 0,
+        });
+        let mut shells = HashMap::new();
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+        let mut draw = |terminal: &mut Terminal<TestBackend>, chat: &mut ChatModel| {
+            terminal
+                .draw(|frame| {
+                    draw_chat_pane(
+                        frame,
+                        Rect::new(0, 0, 60, 12),
+                        chat,
+                        0.0,
+                        &store,
+                        None,
+                        &mut shells,
+                        false,
+                        true,
+                    );
+                })
+                .unwrap();
+        };
+
+        draw(&mut terminal, &mut chat);
+        let hit_y = chat.tool_toggle_areas[0].area.y;
+        let old_scroll = chat.scroll;
+        chat.auto_scroll = false;
+        assert!(chat.toggle_tool_details(0));
+        draw(&mut terminal, &mut chat);
+
+        assert_eq!(chat.tool_toggle_areas[0].area.y, hit_y);
+        assert_eq!(chat.scroll, old_scroll + 1);
 
         let _ = std::fs::remove_dir_all(root);
     }
