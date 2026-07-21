@@ -1,6 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::context::LlmCallTelemetry;
 use crate::error::SystemError;
 use crate::id::{AgentId, CommitId, EventId, InterfaceId, ResourceId, SnapshotId, TaskId, TraitId};
 
@@ -58,6 +59,11 @@ pub enum Event {
         task_id: TaskId,
         token: String,
     },
+    LLMCallCompleted {
+        agent_id: AgentId,
+        task_id: TaskId,
+        telemetry: LlmCallTelemetry,
+    },
 
     SnapshotCreated(RepoSnapshot),
     ChangeProposed(ChangeProposal),
@@ -102,7 +108,8 @@ impl Event {
             | Event::AgentNodeOutput { task_id, .. }
             | Event::AIThinkStarted { task_id, .. }
             | Event::AIThinkCompleted { task_id, .. }
-            | Event::AIThinkToken { task_id, .. } => Some(*task_id),
+            | Event::AIThinkToken { task_id, .. }
+            | Event::LLMCallCompleted { task_id, .. } => Some(*task_id),
             _ => None,
         }
     }
@@ -119,7 +126,8 @@ impl Event {
             | Event::AgentNodeOutput { id, .. } => Some(*id),
             Event::AIThinkStarted { agent_id, .. }
             | Event::AIThinkCompleted { agent_id, .. }
-            | Event::AIThinkToken { agent_id, .. } => Some(*agent_id),
+            | Event::AIThinkToken { agent_id, .. }
+            | Event::LLMCallCompleted { agent_id, .. } => Some(*agent_id),
             _ => None,
         }
     }
@@ -180,6 +188,11 @@ impl Event {
             } => {
                 format!("💭 {token}")
             }
+            Event::LLMCallCompleted { telemetry, .. } => format!(
+                "LLM call completed ({} tokens, purpose: {})",
+                telemetry.usage.legacy_total(),
+                telemetry.manifest.purpose
+            ),
             Event::SnapshotCreated(snap) => format!("📸 Snapshot: {}", snap.id),
             Event::ChangeProposed(proposal) => {
                 let files: Vec<&str> = proposal.changes.iter().map(|c| c.path.as_str()).collect();

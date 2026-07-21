@@ -153,7 +153,9 @@ impl ChatModel {
         self.backend = backend;
         self.tools = tools;
         self.config = config;
+        self.context_window = self.config.context_window;
         self.model_name = model_name;
+        self.last_chat_manifest = None;
         self.thinking_started_at = None;
         self.interrupt_arm_at = None;
         self.task_handle = None;
@@ -272,6 +274,18 @@ impl ChatModel {
                     self.token_usage = self.token_usage.saturating_add(delta);
                     self.last_seen_token_usage = usage;
                 }
+                ChatEvent::LlmCallCompleted(telemetry) => {
+                    if telemetry.manifest.purpose != "compaction" {
+                        self.last_chat_manifest = Some(telemetry.manifest.clone());
+                    }
+                    self.last_telemetry = Some(telemetry);
+                }
+                ChatEvent::ContextWarning {
+                    estimated_tokens,
+                    percent,
+                } => self.notify_warn(format!(
+                    "Context at {percent}% ({estimated_tokens} estimated tokens); finish or compact before continuing."
+                )),
                 ChatEvent::ConfirmRequest {
                     name,
                     details,
@@ -343,6 +357,7 @@ impl ChatModel {
         let backend = self.backend.clone();
         let tools = self.tools.clone();
         let config = self.config.clone();
+        let previous_manifest = self.last_chat_manifest.clone();
         let (tx, rx) = mpsc::unbounded_channel();
         let (done_tx, done_rx) = tokio::sync::oneshot::channel::<Vec<ChatMessage>>();
 
@@ -358,6 +373,7 @@ impl ChatModel {
         let handle = tokio::spawn(async move {
             let mut agent = ConversationalAgent::new(backend, tools, config);
             agent.conversation.messages = messages;
+            agent.conversation.request_context.previous_manifest = previous_manifest;
             if let Err(e) = agent.process_existing_turn(tx.clone()).await {
                 let _ = tx.send(ChatEvent::Error(e));
             }
@@ -441,6 +457,7 @@ mod tests {
                 content: String::new(),
                 tool_calls: Vec::new(),
                 token_usage: 0,
+                telemetry: None,
             })
         }
     }

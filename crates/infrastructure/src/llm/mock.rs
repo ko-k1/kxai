@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use kxai_shared::context::{LlmUsage, LlmUsageStatus};
 
 use super::{Conversation, Response, SamplingBackend};
 
@@ -18,6 +19,11 @@ impl SamplingBackend for MockBackend {
         Ok(Response {
             content: format!("[mock response to: {}]", last_content),
             token_usage: 10,
+            usage: LlmUsage {
+                status: LlmUsageStatus::Exact,
+                total_tokens: Some(10),
+                ..LlmUsage::default()
+            },
             tool_calls: Vec::new(),
         })
     }

@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use crate::app::App;
 use crate::model::Mode;
+use crate::session::AutoCompactOverride;
 use crate::view::theme;
 
 const THEME_PREVIEW_DELAY: Duration = Duration::from_millis(500);
@@ -16,6 +17,20 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
 
     if input == "/new" {
         app.start_new_chat_session();
+        return false;
+    }
+
+    if input == "/statusbar" {
+        app.statusbar_preferences_open = true;
+        app.statusbar_preferences_selection = 0;
+        if let Some(chat) = app.chat_model_mut() {
+            chat.show_help = false;
+            chat.show_agent_picker = false;
+            chat.show_theme_picker = false;
+            chat.show_session_picker = false;
+            chat.input.clear();
+            chat.cursor = 0;
+        }
         return false;
     }
 
@@ -43,9 +58,103 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
-    if input == "/compact" {
-        app.compact_chat_session();
+    if input == "/compact" || input.starts_with("/compact auto") {
+        if input == "/compact" {
+            app.compact_chat_session();
+        } else {
+            let value = input.split_whitespace().nth(2).unwrap_or_default();
+            let current_threshold = app
+                .chat_model()
+                .map(|chat| chat.effective_auto_compact_threshold())
+                .unwrap_or(80);
+            let setting = match value {
+                "on" => Some(AutoCompactOverride {
+                    enabled: true,
+                    threshold: current_threshold,
+                }),
+                "off" => Some(AutoCompactOverride {
+                    enabled: false,
+                    threshold: current_threshold,
+                }),
+                value => value
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|threshold| (51..=95).contains(threshold))
+                    .map(|threshold| AutoCompactOverride {
+                        enabled: true,
+                        threshold,
+                    }),
+            };
+            if let Some(setting) = setting {
+                app.set_chat_auto_compact(setting);
+            } else if let Some(chat) = app.chat_model_mut() {
+                chat.notify_warn("Usage: /compact auto on|off|<51..95>");
+            }
+        }
         if let Some(chat) = app.chat_model_mut() {
+            chat.input.clear();
+            chat.cursor = 0;
+        }
+        return false;
+    }
+
+    if input == "/context" {
+        let compaction = app
+            .session_store
+            .current_info()
+            .and_then(|session| session.last_compaction.clone());
+        if let Some(chat) = app.chat_model_mut() {
+            let current = chat.estimated_context_tokens();
+            let window = chat
+                .context_window
+                .map(|window| window.to_string())
+                .unwrap_or_else(|| "unknown".into());
+            let mut lines = vec![format!("Current context: ~{current}/{window} tokens")];
+            if let Some(telemetry) = &chat.last_telemetry {
+                let usage = &telemetry.usage;
+                lines.push(format!(
+                    "Last {} request ({}): input {} · output {} · total {}",
+                    match usage.status {
+                        kxai_shared::context::LlmUsageStatus::Exact => "exact",
+                        kxai_shared::context::LlmUsageStatus::Estimated => "estimated",
+                    },
+                    telemetry.manifest.purpose,
+                    usage
+                        .input_tokens
+                        .map_or("?".into(), |value| value.to_string()),
+                    usage
+                        .output_tokens
+                        .map_or("?".into(), |value| value.to_string()),
+                    usage
+                        .total_tokens
+                        .map_or("?".into(), |value| value.to_string()),
+                ));
+                lines.extend(telemetry.manifest.components.iter().map(|component| {
+                    format!(
+                        "- {} · {} · {:?} · {} bytes · ~{} tokens · {}",
+                        component.source_label,
+                        component.role,
+                        component.trust,
+                        component.bytes,
+                        component.estimated_tokens,
+                        component.digest.chars().take(12).collect::<String>()
+                    )
+                }));
+            } else {
+                lines.push("Last provider request: unavailable".into());
+            }
+            if let Some(record) = compaction {
+                let ratio = if record.before_tokens == 0 {
+                    0.0
+                } else {
+                    record.after_tokens as f64 / record.before_tokens as f64 * 100.0
+                };
+                lines.push(format!(
+                    "Last compaction: {} · {} messages · {:.1}% retained",
+                    record.method, record.removed_messages, ratio
+                ));
+            }
+            chat.notify_info(lines.join("\n"));
             chat.input.clear();
             chat.cursor = 0;
         }
@@ -91,13 +200,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         }
         "/cost" => {
             let usage = chat.token_usage;
-            let limit = chat.max_tokens;
-            let pct = if limit > 0 {
-                usage as f64 / limit as f64 * 100.0
-            } else {
-                0.0
-            };
-            chat.notify_info(format!("Token usage: {usage} / {limit} ({pct:.1}%)"));
+            chat.notify_info(format!("Cumulative token spend: {usage}"));
             chat.input.clear();
             chat.cursor = 0;
             false
@@ -129,7 +232,8 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
                     std::fs::write(
                         &toml_path,
                         r#"# Project init config — overrides .kxai/ defaults
-allow_destructive = true
+# Set true to skip confirmation for write_file, run_command, and run_agent_task.
+allow_destructive = false
 "#,
                     )?;
                 }
@@ -369,6 +473,53 @@ mod tests {
     use super::super::test_support::{test_app, test_root};
     use super::*;
     use kxai_core::tool::ChatMessage;
+
+    #[test]
+    fn context_and_cost_commands_report_metadata_and_cumulative_spend() {
+        let root = test_root("context-cost");
+        let mut app = test_app(&root);
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.token_usage = 42;
+            chat.context_window = None;
+            chat.last_telemetry = Some(kxai_shared::context::LlmCallTelemetry {
+                manifest: kxai_shared::context::ContextManifest {
+                    purpose: "chat".into(),
+                    estimated_input_tokens: 5,
+                    components: vec![kxai_shared::context::ContextComponent {
+                        source_label: "message:0:user_request".into(),
+                        role: "user".into(),
+                        trust: kxai_shared::context::ContextTrust::UserInstruction,
+                        bytes: 12,
+                        estimated_tokens: 3,
+                        digest: "abcdef0123456789".into(),
+                    }],
+                    ..Default::default()
+                },
+                usage: kxai_shared::context::LlmUsage {
+                    status: kxai_shared::context::LlmUsageStatus::Exact,
+                    input_tokens: Some(5),
+                    output_tokens: Some(2),
+                    total_tokens: Some(7),
+                    ..Default::default()
+                },
+            });
+        }
+
+        assert!(!handle_slash_command(&mut app, "/context"));
+        let context = &app.chat_model().unwrap().notifications.last().unwrap().text;
+        assert!(context.contains("Current context: ~"));
+        assert!(context.contains("/unknown tokens"));
+        assert!(context.contains("Last exact request (chat)"));
+        assert!(context.contains("message:0:user_request"));
+        assert!(context.contains("abcdef012345"));
+
+        assert!(!handle_slash_command(&mut app, "/cost"));
+        assert_eq!(
+            app.chat_model().unwrap().notifications.last().unwrap().text,
+            "Cumulative token spend: 42"
+        );
+    }
 
     #[test]
     fn slash_new_syncs_focused_tab_and_starts_unsaved_blank_session() {

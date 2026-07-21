@@ -202,6 +202,13 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
                             let _ = response.send(action);
                         }
                         ChatEvent::TokenUsage(_) => {}
+                        ChatEvent::LlmCallCompleted(_) => {}
+                        ChatEvent::ContextWarning {
+                            estimated_tokens,
+                            percent,
+                        } => eprintln!(
+                            "warning: context at {percent}% ({estimated_tokens} estimated tokens)"
+                        ),
                         ChatEvent::Done => {}
                         ChatEvent::Error(e) => {
                             eprintln!("\n\x1b[31mError: {e}\x1b[0m");

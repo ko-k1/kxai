@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use kxai_shared::context::LlmCallTelemetry;
+use kxai_shared::protocol::LlmRequestContext;
 use tokio::sync::mpsc;
 
 use crate::tool::ToolResult;
@@ -23,7 +25,9 @@ pub struct ChatConfig {
     pub allow_destructive: bool,
     pub max_turns: u32,
     pub max_turn_continuations: u32,
-    pub max_tokens: u64,
+    pub context_window: Option<u64>,
+    pub auto_compact: bool,
+    pub auto_compact_threshold: u8,
     pub system_prompt: String,
 }
 
@@ -33,7 +37,9 @@ impl Default for ChatConfig {
             allow_destructive: false,
             max_turns: 50,
             max_turn_continuations: 4,
-            max_tokens: 200_000,
+            context_window: None,
+            auto_compact: true,
+            auto_compact_threshold: 80,
             system_prompt: "\
 You are kxai, a helpful AI assistant integrated with a codebase. \
 You can search files, read and write code, run commands, and spawn coding tasks. \
@@ -68,6 +74,11 @@ pub enum ChatEvent {
         response: tokio::sync::oneshot::Sender<ConfirmationAction>,
     },
     TokenUsage(u64),
+    LlmCallCompleted(LlmCallTelemetry),
+    ContextWarning {
+        estimated_tokens: u64,
+        percent: u8,
+    },
     Done,
     Error(String),
 }
@@ -80,11 +91,22 @@ pub trait ChatBackend: Send + Sync {
         system_prompt: Option<&str>,
         tools: &[ToolDef],
     ) -> Result<ChatResponse, String>;
+
+    async fn chat_with_context(
+        &self,
+        messages: &[ChatMessage],
+        system_prompt: Option<&str>,
+        tools: &[ToolDef],
+        _request_context: &LlmRequestContext,
+    ) -> Result<ChatResponse, String> {
+        self.chat(messages, system_prompt, tools).await
+    }
 }
 
 pub struct Conversation {
     pub system_prompt: Option<String>,
     pub messages: Vec<ChatMessage>,
+    pub request_context: LlmRequestContext,
 }
 
 impl Conversation {
@@ -92,6 +114,7 @@ impl Conversation {
         Self {
             system_prompt,
             messages: Vec::new(),
+            request_context: LlmRequestContext::default(),
         }
     }
 }
@@ -111,11 +134,19 @@ impl ConversationalAgent {
         config: ChatConfig,
     ) -> Self {
         let system_prompt = Some(config.system_prompt.clone());
+        let context_window = config.context_window;
         Self {
             backend,
             tools,
             config,
-            conversation: Conversation::new(system_prompt),
+            conversation: Conversation {
+                request_context: LlmRequestContext {
+                    purpose: "chat".into(),
+                    context_window,
+                    ..LlmRequestContext::default()
+                },
+                ..Conversation::new(system_prompt)
+            },
             token_usage: 0,
         }
     }
@@ -164,6 +195,21 @@ struct ChatLoopObserver {
 
 #[async_trait]
 impl ToolLoopObserver for ChatLoopObserver {
+    async fn on_model_response(&mut self, response: &ChatResponse) {
+        if let Some(telemetry) = &response.telemetry {
+            let _ = self
+                .events
+                .send(ChatEvent::LlmCallCompleted(telemetry.clone()));
+        }
+    }
+
+    async fn on_context_pressure(&mut self, estimated_tokens: u64, percent: u8) {
+        let _ = self.events.send(ChatEvent::ContextWarning {
+            estimated_tokens,
+            percent,
+        });
+    }
+
     async fn on_token(&mut self, token: &str) {
         let _ = self.events.send(ChatEvent::Token(token.to_string()));
     }

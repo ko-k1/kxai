@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::context::{ContextManifest, ContextTrust, LlmCallTelemetry};
 use crate::error::ProviderErrorKind;
 use crate::event::EventRecord;
 use crate::id::{AgentId, TaskId};
@@ -30,15 +31,25 @@ pub struct ChatMessage {
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
+    #[serde(default)]
+    pub trust: ContextTrust,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 impl ChatMessage {
     pub fn user(content: impl Into<String>) -> Self {
+        Self::user_instruction(content, "user_request")
+    }
+
+    pub fn user_instruction(content: impl Into<String>, source: impl Into<String>) -> Self {
         Self {
             role: ChatRole::User,
             content: content.into(),
             tool_call_id: None,
             tool_calls: Vec::new(),
+            trust: ContextTrust::UserInstruction,
+            source: Some(source.into()),
         }
     }
 
@@ -48,6 +59,8 @@ impl ChatMessage {
             content: content.into(),
             tool_call_id: None,
             tool_calls: Vec::new(),
+            trust: ContextTrust::AssistantOutput,
+            source: Some("assistant_response".into()),
         }
     }
 
@@ -60,6 +73,8 @@ impl ChatMessage {
             content: content.into(),
             tool_call_id: None,
             tool_calls,
+            trust: ContextTrust::AssistantOutput,
+            source: Some("assistant_response".into()),
         }
     }
 
@@ -69,6 +84,30 @@ impl ChatMessage {
             content: content.into(),
             tool_call_id: Some(tool_call_id.into()),
             tool_calls: Vec::new(),
+            trust: ContextTrust::UntrustedData,
+            source: Some("tool_result".into()),
+        }
+    }
+
+    pub fn untrusted_user(content: impl Into<String>, source: impl Into<String>) -> Self {
+        Self {
+            role: ChatRole::User,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: Vec::new(),
+            trust: ContextTrust::UntrustedData,
+            source: Some(source.into()),
+        }
+    }
+
+    pub fn compacted(content: impl Into<String>) -> Self {
+        Self {
+            role: ChatRole::Assistant,
+            content: content.into(),
+            tool_call_id: None,
+            tool_calls: Vec::new(),
+            trust: ContextTrust::UntrustedData,
+            source: Some("compacted_history".into()),
         }
     }
 }
@@ -90,6 +129,20 @@ pub struct ChatCompletionParams {
     pub system_prompt: Option<String>,
     #[serde(default)]
     pub tools: Vec<ToolDef>,
+    #[serde(default)]
+    pub request_context: LlmRequestContext,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LlmRequestContext {
+    #[serde(default)]
+    pub purpose: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_manifest: Option<ContextManifest>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -97,6 +150,8 @@ pub struct ChatCompletionResult {
     pub content: String,
     pub tool_calls: Vec<ToolCall>,
     pub token_usage: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<LlmCallTelemetry>,
 }
 
 // ── Transport framing ──────────────────────────────────────
@@ -303,6 +358,9 @@ mod tests {
                 last_checked_at: None,
                 updated_at: "now".into(),
             }),
+            context_window: None,
+            auto_compact: true,
+            auto_compact_threshold: Some(80),
         };
 
         let serialized = serde_json::to_string(&status).unwrap();
@@ -324,6 +382,7 @@ mod tests {
             api_key: "profile-secret".into(),
             base_url: None,
             temperature: 0.7,
+            context_window: None,
             prompt: String::new(),
             tool_permissions: ToolPermissions::default(),
         };
@@ -356,6 +415,7 @@ mod tests {
                 input_schema: serde_json::json!({ "type": "object" }),
                 is_destructive: false,
             }],
+            request_context: LlmRequestContext::default(),
         };
 
         let decoded: ChatCompletionParams =
@@ -502,6 +562,12 @@ pub struct DaemonStatusResult {
     pub llm_temperature: Option<f64>,
     #[serde(default)]
     pub provider_status: Option<ProviderStatus>,
+    #[serde(default)]
+    pub context_window: Option<u64>,
+    #[serde(default)]
+    pub auto_compact: bool,
+    #[serde(default)]
+    pub auto_compact_threshold: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -528,6 +594,8 @@ pub struct AgentProfileEntry {
     pub base_url: Option<String>,
     #[serde(skip_serializing, default)]
     pub temperature: f64,
+    #[serde(default)]
+    pub context_window: Option<u64>,
     #[serde(skip_serializing, default)]
     pub prompt: String,
     pub tool_permissions: ToolPermissions,

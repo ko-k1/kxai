@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use futures::StreamExt;
 use kxai_core::tool::ToolCall;
+use kxai_shared::context::{LlmUsage, LlmUsageStatus};
 use kxai_shared::error::LLMError;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -146,11 +147,48 @@ struct OpenAiFunctionCallRequest {
 #[derive(Deserialize)]
 struct Usage {
     #[serde(default)]
-    total_tokens: u64,
+    total_tokens: Option<u64>,
     #[serde(default)]
-    _prompt_tokens: u64,
+    prompt_tokens: Option<u64>,
     #[serde(default)]
-    _completion_tokens: u64,
+    completion_tokens: Option<u64>,
+    #[serde(default)]
+    prompt_tokens_details: Option<PromptTokenDetails>,
+    #[serde(default)]
+    completion_tokens_details: Option<CompletionTokenDetails>,
+}
+
+#[derive(Deserialize)]
+struct PromptTokenDetails {
+    #[serde(default)]
+    cached_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct CompletionTokenDetails {
+    #[serde(default)]
+    reasoning_tokens: Option<u64>,
+}
+
+impl Usage {
+    fn normalized(self) -> LlmUsage {
+        let total_tokens = self
+            .total_tokens
+            .or_else(|| Some(self.prompt_tokens?.saturating_add(self.completion_tokens?)));
+        LlmUsage {
+            status: LlmUsageStatus::Exact,
+            input_tokens: self.prompt_tokens,
+            output_tokens: self.completion_tokens,
+            cached_input_tokens: self
+                .prompt_tokens_details
+                .and_then(|details| details.cached_tokens),
+            cache_write_tokens: None,
+            reasoning_tokens: self
+                .completion_tokens_details
+                .and_then(|details| details.reasoning_tokens),
+            total_tokens,
+        }
+    }
 }
 
 #[async_trait]
@@ -274,11 +312,16 @@ impl SamplingBackend for OpenAiCompatibleBackend {
             })
             .collect();
 
-        let token_usage = chat_resp.usage.map(|u| u.total_tokens).unwrap_or(0);
+        let usage = chat_resp
+            .usage
+            .map(Usage::normalized)
+            .unwrap_or_else(|| LlmUsage::estimated(0, content.len().div_ceil(4) as u64));
+        let token_usage = usage.legacy_total();
 
         Ok(Response {
             content,
             token_usage,
+            usage,
             tool_calls,
         })
     }
@@ -435,12 +478,46 @@ impl SamplingBackend for OpenAiCompatibleBackend {
             }
         }
 
-        let token_usage = (full_content.len() / 4) as u64;
+        let usage = LlmUsage::estimated(0, full_content.len().div_ceil(4) as u64);
+        let token_usage = usage.legacy_total();
 
         Ok(Response {
             content: full_content,
             token_usage,
+            usage,
             tool_calls: Vec::new(),
         })
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_exact_cached_and_partial_usage() {
+        let usage: Usage = serde_json::from_value(serde_json::json!({
+            "prompt_tokens": 100,
+            "completion_tokens": 20,
+            "total_tokens": 120,
+            "prompt_tokens_details": { "cached_tokens": 75 },
+            "completion_tokens_details": { "reasoning_tokens": 5 }
+        }))
+        .unwrap();
+        let normalized = usage.normalized();
+        assert_eq!(normalized.status, LlmUsageStatus::Exact);
+        assert_eq!(normalized.input_tokens, Some(100));
+        assert_eq!(normalized.cached_input_tokens, Some(75));
+        assert_eq!(normalized.reasoning_tokens, Some(5));
+        assert_eq!(normalized.total_tokens, Some(120));
+
+        let partial: Usage = serde_json::from_value(serde_json::json!({
+            "total_tokens": 9
+        }))
+        .unwrap();
+        let partial = partial.normalized();
+        assert_eq!(partial.total_tokens, Some(9));
+        assert_eq!(partial.input_tokens, None);
+        assert_eq!(partial.cached_input_tokens, None);
     }
 }

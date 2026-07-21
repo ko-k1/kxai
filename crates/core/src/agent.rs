@@ -23,6 +23,8 @@ pub struct AgentProfile {
     pub api_key: String,
     pub base_url: Option<String>,
     pub temperature: f64,
+    #[serde(default)]
+    pub context_window: Option<u64>,
     pub prompt: String,
     pub tool_permissions: ToolPermissions,
 }

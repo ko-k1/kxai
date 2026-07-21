@@ -1,8 +1,10 @@
 use async_trait::async_trait;
 use kxai_core::tool::ToolCall;
+use kxai_shared::context::{ContextTrust, LlmUsage};
 use serde::{Deserialize, Serialize};
 
 pub mod anthropic;
+pub mod context;
 pub mod gemini;
 pub mod http;
 pub mod mock;
@@ -16,7 +18,7 @@ pub use self::mock::MockBackend;
 pub use self::openai_compat::OpenAiCompatibleBackend;
 pub use self::opencode::OpencodeBackend;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum MessageRole {
     User,
     Assistant,
@@ -31,6 +33,8 @@ pub struct Message {
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<kxai_core::tool::ToolCall>,
+    pub trust: ContextTrust,
+    pub source: Option<String>,
 }
 
 impl Message {
@@ -40,6 +44,8 @@ impl Message {
             content: content.into(),
             tool_call_id: None,
             tool_calls: Vec::new(),
+            trust: ContextTrust::UserInstruction,
+            source: Some("user_request".into()),
         }
     }
 
@@ -49,6 +55,8 @@ impl Message {
             content: content.into(),
             tool_call_id: None,
             tool_calls: Vec::new(),
+            trust: ContextTrust::AssistantOutput,
+            source: Some("assistant_response".into()),
         }
     }
 
@@ -58,6 +66,8 @@ impl Message {
             content: content.into(),
             tool_call_id: Some(tool_call_id.into()),
             tool_calls: Vec::new(),
+            trust: ContextTrust::UntrustedData,
+            source: Some("tool_result".into()),
         }
     }
 }
@@ -84,6 +94,7 @@ impl Conversation {
 pub struct Response {
     pub content: String,
     pub token_usage: u64,
+    pub usage: LlmUsage,
     pub tool_calls: Vec<ToolCall>,
 }
 

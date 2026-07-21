@@ -1,9 +1,9 @@
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
-    style::Style,
-    text::{Line, Span},
-    widgets::{Block, Paragraph},
+    style::{Modifier, Style},
+    text::{Line, Span, Text},
+    widgets::{Block, BorderType, Borders, Paragraph},
 };
 
 use crate::app::App;
@@ -12,12 +12,42 @@ use crate::view::theme::*;
 
 fn format_tokens(n: u64) -> String {
     if n >= 1_000_000 {
-        format!("{:.1}M", n as f64 / 1_000_000.0)
-    } else if n >= 1_000 {
-        format!("{:.1}k", n as f64 / 1_000.0)
+        let value = format!("{:.1}", n as f64 / 1_000_000.0);
+        format!("{}M", value.strip_suffix(".0").unwrap_or(&value))
+    } else if n >= 100_000 {
+        format!("{}K", n / 1_000)
+    } else if n >= 10_000 {
+        let value = format!("{:.1}", n as f64 / 1_000.0);
+        format!("{}K", value.strip_suffix(".0").unwrap_or(&value))
     } else {
         n.to_string()
     }
+}
+
+fn token_meter_text(current: u64, window: Option<u64>) -> String {
+    let window = window.map(format_tokens).unwrap_or_else(|| "?".into());
+    format!("{}/{window}", format_tokens(current))
+}
+
+fn token_status_text(
+    current: u64,
+    window: Option<u64>,
+    cache_percent: Option<u8>,
+    spent: u64,
+    show_cache: bool,
+    show_spend: bool,
+) -> String {
+    let mut parts = vec![format!("{} tokens", token_meter_text(current, window))];
+    if show_cache {
+        parts.push(format!(
+            "cache hit {}",
+            cache_percent.map_or_else(|| "?".into(), |percent| format!("{percent}%"))
+        ));
+    }
+    if show_spend {
+        parts.push(format!("spent {}", format_tokens(spent)));
+    }
+    parts.join(" · ")
 }
 
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
@@ -120,20 +150,27 @@ fn chat_mode_hint(app: &App) -> &'static str {
 }
 
 fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
-    let (tokens, max_tokens) = if let Some(chat) = app.chat_model() {
-        (
-            format_tokens(chat.token_usage),
-            format_tokens(chat.max_tokens),
+    let token_text = if let Some(chat) = app.chat_model() {
+        token_status_text(
+            chat.estimated_context_tokens(),
+            chat.context_window,
+            chat.last_cache_percent(),
+            chat.token_usage,
+            app.statusbar_show_cache,
+            app.statusbar_show_spend,
         )
     } else {
-        (
-            format_tokens(app.token_usage),
-            format_tokens(app.max_tokens),
+        token_status_text(
+            app.token_usage,
+            app.daemon.get_context_window(),
+            None,
+            app.token_usage,
+            app.statusbar_show_cache,
+            app.statusbar_show_spend,
         )
     };
 
     let dir = &app.current_dir;
-    let token_text = format!("{tokens} / {max_tokens} tokens");
 
     let left_width = dir.chars().count() as u16;
     let right_width = token_text.chars().count() as u16;
@@ -159,4 +196,73 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
 
     let block = Block::default().style(Style::default().bg(theme().surface).fg(theme().text));
     f.render_widget(Paragraph::new(line).block(block), area);
+}
+
+pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
+    let popup = super::centered_rect(area, 42, 30);
+    let option = |label: &str, enabled: bool, selected: bool| {
+        Line::from(vec![
+            Span::styled(
+                if selected { "  > " } else { "    " },
+                Style::default().fg(theme().accent),
+            ),
+            Span::styled(
+                if enabled { "[x] " } else { "[ ] " },
+                Style::default().fg(theme().accent),
+            ),
+            Span::styled(
+                label.to_string(),
+                Style::default()
+                    .fg(theme().text)
+                    .add_modifier(selected.then_some(Modifier::BOLD).unwrap_or_default()),
+            ),
+        ])
+    };
+    let content = vec![
+        Line::from(""),
+        option(
+            "Cache hit percentage",
+            app.statusbar_show_cache,
+            app.statusbar_preferences_selection == 0,
+        ),
+        option(
+            "Cumulative token spend",
+            app.statusbar_show_spend,
+            app.statusbar_preferences_selection == 1,
+        ),
+        Line::from(""),
+        Line::from(Span::styled(
+            "  ↑/↓ or j/k select · Enter/Space toggle · Esc close",
+            Style::default().fg(theme().muted),
+        )),
+    ];
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(theme().accent))
+        .title(" Status Bar ")
+        .title_style(
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        );
+    clear(f, popup);
+    f.render_widget(Paragraph::new(Text::from(content)).block(block), popup);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn token_meter_matches_compact_display_examples() {
+        assert_eq!(token_meter_text(12_300, Some(256_000)), "12.3K/256K");
+        assert_eq!(token_meter_text(1_234, Some(1_000_000)), "1234/1M");
+        assert_eq!(token_meter_text(123_000, Some(200_000)), "123K/200K");
+        assert_eq!(token_meter_text(1_234, None), "1234/?");
+        assert_eq!(
+            token_status_text(12_300, Some(256_000), Some(75), 123_000, true, true),
+            "12.3K/256K tokens · cache hit 75% · spent 123K"
+        );
+    }
 }

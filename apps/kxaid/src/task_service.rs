@@ -332,6 +332,9 @@ pub async fn daemon_status_snapshot(state: &DaemonState) -> DaemonStatusResult {
         llm_base_url: None,
         llm_temperature: None,
         provider_status: Some(state.provider_health.snapshot().await),
+        context_window: state.context_window,
+        auto_compact: state.auto_compact,
+        auto_compact_threshold: Some(state.auto_compact_threshold),
     }
 }
 
@@ -544,6 +547,9 @@ mod tests {
             project_root: PathBuf::from("/tmp/project"),
             llm_provider: "mock".into(),
             llm_model: Some("mock-backend".into()),
+            context_window: None,
+            auto_compact: true,
+            auto_compact_threshold: 80,
             provider_health,
             behavior_factory,
         };

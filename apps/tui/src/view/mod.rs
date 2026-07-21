@@ -34,6 +34,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     draw_body(f, chunks[0], app);
     self::status_bar::draw(f, chunks[1], app);
+    if app.statusbar_preferences_open {
+        self::status_bar::draw_preferences(f, chunks[0], app);
+    }
 }
 
 fn draw_body(f: &mut Frame, area: Rect, app: &mut App) {

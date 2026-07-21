@@ -68,6 +68,21 @@ impl ToolLoopObserver for WorkerLoopObserver {
     }
 
     async fn on_model_response(&mut self, response: &ChatResponse) {
+        if let Some(telemetry) = &response.telemetry {
+            let _ = self
+                .bus
+                .publish(
+                    Event::LLMCallCompleted {
+                        agent_id: self.agent_id,
+                        task_id: self.task_id,
+                        telemetry: telemetry.clone(),
+                    },
+                    Some(self.agent_id),
+                    None,
+                    None,
+                )
+                .await;
+        }
         let _ = self
             .bus
             .publish(
@@ -81,6 +96,16 @@ impl ToolLoopObserver for WorkerLoopObserver {
                 None,
             )
             .await;
+    }
+
+    async fn on_context_pressure(&mut self, estimated_tokens: u64, percent: u8) {
+        warn!(
+            agent = %self.agent_id,
+            task = %self.task_id,
+            estimated_tokens,
+            percent,
+            "worker context is nearing its configured window"
+        );
     }
 
     async fn on_tool_result(&mut self, call: &ToolCall, result: &ToolResult) {

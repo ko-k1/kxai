@@ -127,7 +127,9 @@ pub fn handle_mouse(ev: MouseEvent, app: &mut App) {
 pub fn handle_paste(text: &str, app: &mut App) {
     match app.mode {
         Mode::Chat => {
-            if app.shell_input_active() {
+            if app.statusbar_preferences_open {
+                // The preference overlay owns input while open.
+            } else if app.shell_input_active() {
                 app.send_shell_paste(text);
             } else if let Some(chat) = app.chat_model_mut() {
                 if let Some(pc) = chat.pending_confirmation.as_mut() {

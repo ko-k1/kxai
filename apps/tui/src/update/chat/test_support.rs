@@ -25,6 +25,7 @@ impl ChatBackend for NoopBackend {
             content: String::new(),
             tool_calls: Vec::new(),
             token_usage: 0,
+            telemetry: None,
         })
     }
 }
@@ -48,7 +49,7 @@ pub(super) fn test_app(root: &Path) -> App {
 
     let backend = Arc::new(NoopBackend);
     let config = ChatConfig {
-        max_tokens: 1234,
+        context_window: Some(1234),
         system_prompt: "test".into(),
         ..Default::default()
     };
@@ -93,5 +94,8 @@ pub(super) fn session_info_for_test(
         message_count: 0,
         agent: agent.to_string(),
         model: model.to_string(),
+        last_telemetry: None,
+        auto_compact_override: None,
+        last_compaction: None,
     }
 }

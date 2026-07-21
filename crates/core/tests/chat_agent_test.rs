@@ -40,12 +40,14 @@ impl ChatBackend for TestBackend {
                     args: json!({"text": "hello world"}),
                 }],
                 token_usage: 0,
+                telemetry: None,
             })
         } else {
             Ok(ChatResponse {
                 content: format!("response to: {last}"),
                 tool_calls: Vec::new(),
                 token_usage: 0,
+                telemetry: None,
             })
         }
     }
@@ -134,6 +136,7 @@ impl ChatBackend for AskAgentOrderingBackend {
                     args: json!({"target": "tmp"}),
                 }],
                 token_usage: 0,
+                telemetry: None,
             }),
             1 => {
                 assert_eq!(messages.len(), 4);
@@ -158,6 +161,7 @@ impl ChatBackend for AskAgentOrderingBackend {
                         .into(),
                     tool_calls: Vec::new(),
                     token_usage: 0,
+                    telemetry: None,
                 })
             }
             call => panic!("unexpected backend call {call}"),
@@ -198,6 +202,7 @@ impl ChatBackend for ContinuationBackend {
                     args: json!({"text": "hello"}),
                 }],
                 token_usage: 0,
+                telemetry: None,
             }),
             1 => {
                 assert!(messages.iter().any(|message| {
@@ -209,6 +214,7 @@ impl ChatBackend for ContinuationBackend {
                     content: "finished after continuation".into(),
                     tool_calls: Vec::new(),
                     token_usage: 0,
+                    telemetry: None,
                 })
             }
             call => panic!("unexpected backend call {call}"),

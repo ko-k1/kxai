@@ -6,7 +6,6 @@ use kxai_core::agent::{AgentBehavior, AgentOutput};
 use kxai_core::chat::Conversation;
 use kxai_core::event::EventBus;
 use kxai_core::message::Mailbox;
-use kxai_core::tool::ChatMessage;
 use kxai_core::tool_loop::{ToolLoopConfig, run_tool_loop};
 use kxai_infrastructure::llm::SamplingBackend;
 use kxai_infrastructure::repository::{Repository, WorkspaceRepository};
@@ -14,6 +13,7 @@ use kxai_infrastructure::repository_tools::worker_repository_tools;
 use kxai_shared::error::AgentError;
 use kxai_shared::event::Event;
 use kxai_shared::id::AgentId;
+use kxai_shared::protocol::LlmRequestContext;
 use kxai_shared::task::Task;
 use tracing::{error, info};
 
@@ -39,6 +39,7 @@ pub struct WorkerAgent {
     repo: Arc<dyn Repository>,
     model_name: String,
     prompt: Option<String>,
+    context_window: Option<u64>,
 }
 
 pub type MockWorkerAgent = WorkerAgent;
@@ -63,7 +64,7 @@ impl WorkerAgent {
         prompt: Option<String>,
     ) -> Result<Self, anyhow::Error> {
         let repo: Arc<dyn Repository> = Arc::new(WorkspaceRepository::new(repo));
-        Self::new_with_prepared_repository(task, agent_id, backend, repo, model_name, prompt)
+        Self::new_with_prepared_repository(task, agent_id, backend, repo, model_name, prompt, None)
     }
 
     pub(crate) fn new_with_prepared_repository(
@@ -73,6 +74,7 @@ impl WorkerAgent {
         repo: Arc<dyn Repository>,
         model_name: String,
         prompt: Option<String>,
+        context_window: Option<u64>,
     ) -> Result<Self, anyhow::Error> {
         if model_name.trim().is_empty() {
             return Err(anyhow::anyhow!("model_name cannot be empty"));
@@ -84,6 +86,7 @@ impl WorkerAgent {
             repo,
             model_name,
             prompt,
+            context_window,
         })
     }
 }
@@ -137,7 +140,7 @@ impl AgentBehavior for WorkerAgent {
             error!(agent = %self.agent_id, task = %self.task.id, "failed to publish AIThinkStarted event: {e}");
         }
 
-        let context = assemble_context(&self.task, self.repo.as_ref()).await;
+        let messages = assemble_context(&self.task, self.repo.as_ref()).await;
         let started = Instant::now();
         let system_prompt = self
             .prompt
@@ -145,7 +148,12 @@ impl AgentBehavior for WorkerAgent {
             .unwrap_or_else(|| build_system_prompt(&target_paths));
         let mut conversation = Conversation {
             system_prompt: Some(system_prompt),
-            messages: vec![ChatMessage::user(context)],
+            messages,
+            request_context: LlmRequestContext {
+                purpose: "worker".into(),
+                context_window: self.context_window,
+                ..LlmRequestContext::default()
+            },
         };
 
         let tools = worker_repository_tools(self.repo.clone(), writable_paths);

@@ -127,7 +127,7 @@ async fn handle_chat_completion(
             return ResponseEnvelope::err(req.id, format!("invalid chat parameters: {error}"));
         }
     };
-    let (backend, _model, profile_prompt) = match behavior_factory
+    let (backend, _model, profile_prompt, context_window) = match behavior_factory
         .resolve_chat_backend(params.profile_name.as_deref())
         .await
     {
@@ -139,8 +139,15 @@ async fn handle_chat_completion(
         .filter(|prompt| !prompt.trim().is_empty())
         .or(params.system_prompt.as_deref());
     let chat_backend = SamplingChatBackend(backend);
+    let mut request_context = params.request_context;
+    request_context.context_window = context_window;
     let result: Result<ChatResponse, String> = chat_backend
-        .chat(&params.messages, system_prompt, &params.tools)
+        .chat_with_context(
+            &params.messages,
+            system_prompt,
+            &params.tools,
+            &request_context,
+        )
         .await;
 
     match result {
@@ -340,6 +347,7 @@ async fn handle_get_agent_profiles(req: &RequestEnvelope, state: &DaemonState) -
                     api_key: String::new(),
                     base_url: ap.base_url.clone(),
                     temperature: ap.temperature,
+                    context_window: ap.context_window,
                     prompt: ap.prompt.clone(),
                     tool_permissions: ap.tool_permissions,
                 },
@@ -387,6 +395,11 @@ mod tests {
             Ok(Response {
                 content: "daemon response".into(),
                 token_usage: 7,
+                usage: kxai_shared::context::LlmUsage {
+                    status: kxai_shared::context::LlmUsageStatus::Exact,
+                    total_tokens: Some(7),
+                    ..Default::default()
+                },
                 tool_calls: Vec::new(),
             })
         }
@@ -403,6 +416,7 @@ mod tests {
             api_key: String::new(),
             base_url: None,
             temperature: 0.7,
+            context_window: Some(100_000),
             prompt: "daemon profile prompt".into(),
             tool_permissions: ToolPermissions::default(),
         };
@@ -419,6 +433,7 @@ mod tests {
             messages: vec![ChatMessage::user("hello")],
             system_prompt: Some("client fallback prompt".into()),
             tools: Vec::new(),
+            request_context: Default::default(),
         };
         let request = RequestEnvelope {
             id: 9,
@@ -432,10 +447,9 @@ mod tests {
 
         assert_eq!(result.content, "daemon response");
         assert_eq!(result.token_usage, 7);
-        assert_eq!(
-            seen_prompt.lock().unwrap().as_deref(),
-            Some("daemon profile prompt")
-        );
+        let prompt = seen_prompt.lock().unwrap().clone().unwrap();
+        assert!(prompt.starts_with("daemon profile prompt\n\n"));
+        assert!(prompt.contains(kxai_infrastructure::llm::context::UNTRUSTED_CONTEXT_RULE));
     }
 
     #[tokio::test]

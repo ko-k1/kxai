@@ -103,3 +103,26 @@ pub fn tools_with_daemon_agent(
     }
     tools
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_capable_tools_are_destructive_by_default() {
+        let (tx, _rx) = mpsc::channel(1);
+        let tools: Vec<Arc<dyn Tool>> = vec![
+            Arc::new(WriteFile::new(".")),
+            Arc::new(RunCommand::new()),
+            Arc::new(RunAgentTask::new(tx, Arc::new(EventBus::new()))),
+        ];
+
+        for definition in tools.iter().map(|tool| tool.def()) {
+            assert!(
+                definition.is_destructive,
+                "{} must require confirmation",
+                definition.name
+            );
+        }
+    }
+}

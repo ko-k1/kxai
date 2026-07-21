@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use kxai_shared::context::{ContextTrust, UNTRUSTED_CONTEXT_RULE, serialize_untrusted_data};
 
 use crate::chat::{ChatBackend, ChatResponse, Conversation};
 use crate::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
@@ -54,6 +55,8 @@ pub trait ToolLoopObserver: Send {
 
     async fn on_token_usage(&mut self, _total: u64) {}
 
+    async fn on_context_pressure(&mut self, _estimated_tokens: u64, _percent: u8) {}
+
     async fn on_tool_call(&mut self, _call: &ToolCall) {}
 
     async fn before_tool_call(&mut self, _call: &ToolCall, _def: &ToolDef) -> ToolDecision {
@@ -96,13 +99,38 @@ pub async fn run_tool_loop(
         normalize_tool_call_messages(&mut conversation.messages);
         observer.before_model_turn(turn).await?;
 
+        if let Some(window) = conversation
+            .request_context
+            .context_window
+            .filter(|window| *window > 0)
+        {
+            let estimated = estimate_conversation_tokens(conversation, &tool_defs);
+            let percent = estimated
+                .saturating_mul(100)
+                .saturating_div(window)
+                .min(100) as u8;
+            if percent >= 95 {
+                return Err(format!(
+                    "context guard stopped the next model request at {percent}% ({estimated}/{window} estimated tokens)"
+                ));
+            }
+            if percent >= 80 {
+                observer.on_context_pressure(estimated, percent).await;
+            }
+        }
+
         let response = backend
-            .chat(
+            .chat_with_context(
                 &conversation.messages,
                 conversation.system_prompt.as_deref(),
                 &tool_defs,
+                &conversation.request_context,
             )
             .await?;
+
+        if let Some(telemetry) = &response.telemetry {
+            conversation.request_context.previous_manifest = Some(telemetry.manifest.clone());
+        }
 
         accumulated_tokens = accumulated_tokens.saturating_add(response.token_usage);
         observer.on_model_response(&response).await;
@@ -175,6 +203,49 @@ pub async fn run_tool_loop(
         turns: total_turn_limit,
         hit_turn_limit: true,
     })
+}
+
+fn estimate_conversation_tokens(conversation: &Conversation, tools: &[ToolDef]) -> u64 {
+    let bytes = conversation
+        .system_prompt
+        .as_ref()
+        .map(|prompt| prompt.len() + 2 + UNTRUSTED_CONTEXT_RULE.len())
+        .unwrap_or(UNTRUSTED_CONTEXT_RULE.len())
+        .saturating_add(
+            conversation
+                .messages
+                .iter()
+                .map(|message| {
+                    let untrusted = message.trust == ContextTrust::UntrustedData
+                        || (message.trust == ContextTrust::Legacy
+                            && message.role == ChatRole::Tool);
+                    let content_bytes = if untrusted {
+                        serialize_untrusted_data(
+                            message.source.as_deref().unwrap_or("untrusted_data"),
+                            &message.content,
+                        )
+                        .len()
+                    } else {
+                        message.content.len()
+                    };
+                    content_bytes
+                        + serde_json::to_vec(&message.tool_calls)
+                            .map(|value| value.len())
+                            .unwrap_or_default()
+                })
+                .sum::<usize>(),
+        )
+        .saturating_add(
+            tools
+                .iter()
+                .map(|tool| {
+                    serde_json::to_vec(tool)
+                        .map(|value| value.len())
+                        .unwrap_or_default()
+                })
+                .sum::<usize>(),
+        );
+    bytes.div_ceil(4) as u64
 }
 
 #[derive(Debug, Clone)]
@@ -312,6 +383,7 @@ mod tests {
             content: content.into(),
             tool_calls,
             token_usage: 1,
+            telemetry: None,
         }
     }
 
@@ -324,6 +396,10 @@ mod tests {
             Self {
                 responses: Mutex::new(responses.into()),
             }
+        }
+
+        fn remaining(&self) -> usize {
+            self.responses.lock().unwrap().len()
         }
     }
 
@@ -489,5 +565,63 @@ mod tests {
         assert_eq!(messages[1].role, ChatRole::User);
         assert_eq!(messages[2].role, ChatRole::Tool);
         assert_eq!(messages[2].tool_call_id.as_deref(), Some("call_1"));
+    }
+
+    struct PressureObserver {
+        warnings: Vec<(u64, u8)>,
+    }
+
+    #[async_trait]
+    impl ToolLoopObserver for PressureObserver {
+        async fn on_context_pressure(&mut self, estimated_tokens: u64, percent: u8) {
+            self.warnings.push((estimated_tokens, percent));
+        }
+    }
+
+    #[tokio::test]
+    async fn warns_at_eighty_percent_and_stops_before_ninety_five() {
+        let backend = ScriptedBackend::new(vec![response("done", Vec::new())]);
+        let mut warning_conversation = Conversation::new(None);
+        warning_conversation
+            .messages
+            .push(ChatMessage::user("x".repeat(32)));
+        let warning_estimate = estimate_conversation_tokens(&warning_conversation, &[]);
+        let warning_window = warning_estimate.saturating_mul(100).saturating_div(90);
+        warning_conversation.request_context.context_window = Some(warning_window);
+        let warning_percent = warning_estimate
+            .saturating_mul(100)
+            .saturating_div(warning_window) as u8;
+        let mut observer = PressureObserver {
+            warnings: Vec::new(),
+        };
+        run_tool_loop(
+            &backend,
+            &[],
+            &mut warning_conversation,
+            ToolLoopConfig::new(1),
+            &mut observer,
+        )
+        .await
+        .unwrap();
+        assert!((80..95).contains(&warning_percent));
+        assert_eq!(observer.warnings, vec![(warning_estimate, warning_percent)]);
+
+        let guarded_backend = ScriptedBackend::new(vec![response("must not run", Vec::new())]);
+        let mut guarded = Conversation::new(None);
+        guarded.messages.push(ChatMessage::user("x".repeat(36)));
+        let guarded_estimate = estimate_conversation_tokens(&guarded, &[]);
+        guarded.request_context.context_window =
+            Some(guarded_estimate.saturating_mul(100).saturating_div(95));
+        let error = run_tool_loop(
+            &guarded_backend,
+            &[],
+            &mut guarded,
+            ToolLoopConfig::new(1),
+            &mut NoopToolLoopObserver,
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("context guard"));
+        assert_eq!(guarded_backend.remaining(), 1);
     }
 }

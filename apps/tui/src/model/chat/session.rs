@@ -3,14 +3,9 @@ use std::collections::{HashMap, HashSet};
 use chrono::{DateTime, Local, Utc};
 use kxai_core::tool::{ChatMessage, ChatRole};
 
-use crate::session::{SessionInfo, StoredMessage};
+use crate::session::{AutoCompactOverride, SessionInfo, StoredMessage};
 
 use super::{ChatEntry, ChatEntryKind, ChatModel, ToolActionState};
-
-pub struct ChatCompaction {
-    pub compacted_messages: Vec<ChatMessage>,
-    pub active_messages: Vec<ChatMessage>,
-}
 
 fn restored_tool_result(content: &str) -> (bool, &str) {
     content
@@ -19,12 +14,25 @@ fn restored_tool_result(content: &str) -> (bool, &str) {
 }
 
 impl ChatModel {
-    pub fn restore_session(&mut self, stored: Vec<StoredMessage>, token_usage: u64) {
+    pub fn restore_session(
+        &mut self,
+        stored: Vec<StoredMessage>,
+        token_usage: u64,
+        last_telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
+        auto_compact_override: Option<AutoCompactOverride>,
+    ) {
         self.messages = stored.iter().map(|stored| stored.message.clone()).collect();
         self.token_usage = token_usage;
         self.last_seen_token_usage = 0;
         self.session_synced_len = self.messages.len();
         self.session_synced_token_usage = token_usage;
+        self.last_chat_manifest = last_telemetry
+            .as_ref()
+            .filter(|telemetry| telemetry.manifest.purpose == "chat")
+            .map(|telemetry| telemetry.manifest.clone());
+        self.last_telemetry = last_telemetry.clone();
+        self.session_synced_telemetry = last_telemetry;
+        self.auto_compact_override = auto_compact_override;
         self.pending_response_footer = None;
         self.input_history = self
             .messages
@@ -81,6 +89,10 @@ impl ChatModel {
         self.last_seen_token_usage = 0;
         self.session_synced_len = 0;
         self.session_synced_token_usage = 0;
+        self.session_synced_telemetry = None;
+        self.last_telemetry = None;
+        self.last_chat_manifest = None;
+        self.auto_compact_override = None;
         self.pending_response_footer = None;
         self.pending_confirmation = None;
         self.pending_session_delete = None;
@@ -108,9 +120,32 @@ impl ChatModel {
         self.session_synced_token_usage = self.token_usage;
     }
 
+    pub fn session_telemetry_needs_sync(&self) -> bool {
+        self.session_synced_telemetry != self.last_telemetry
+    }
+
+    pub fn mark_session_telemetry_synced(&mut self) {
+        self.session_synced_telemetry = self.last_telemetry.clone();
+    }
+
+    pub fn effective_auto_compact(&self) -> bool {
+        self.context_window.is_some()
+            && self
+                .auto_compact_override
+                .map(|setting| setting.enabled)
+                .unwrap_or(self.config.auto_compact)
+    }
+
+    pub fn effective_auto_compact_threshold(&self) -> u8 {
+        self.auto_compact_override
+            .map(|setting| setting.threshold)
+            .unwrap_or(self.config.auto_compact_threshold)
+    }
+
     pub fn reset_session_sync_tracking(&mut self) {
         self.session_synced_len = 0;
         self.session_synced_token_usage = 0;
+        self.session_synced_telemetry = None;
     }
 
     fn rebuild_entries_from_stored_messages(&mut self, stored: &[StoredMessage]) {
@@ -252,62 +287,17 @@ impl ChatModel {
             cached_width: 0,
         });
     }
-    pub fn default_compaction_summary(&self, keep: usize) -> String {
-        let compact_count = self.messages.len().saturating_sub(keep);
-        let mut lines = vec![format!(
-            "Compacted summary of {compact_count} earlier message(s)."
-        )];
-        for (idx, message) in self.messages.iter().take(compact_count).enumerate() {
-            let role = match message.role {
-                ChatRole::User => "User",
-                ChatRole::Assistant => "Assistant",
-                ChatRole::Tool => "Tool",
-            };
-            let snippet = message
-                .content
-                .lines()
-                .next()
-                .unwrap_or_default()
-                .chars()
-                .take(160)
-                .collect::<String>();
-            if !snippet.trim().is_empty() {
-                lines.push(format!("{}. {role}: {snippet}", idx + 1));
-            }
-        }
-        lines.join("\n")
-    }
-
-    pub fn compact_with_summary(&mut self, summary: String, keep: usize) -> Option<ChatCompaction> {
-        if self.agent_busy {
-            return None;
-        }
-        if self.messages.len() <= keep {
-            self.notify_info(format!("Nothing to compact - fewer than {keep} messages"));
-            self.scroll_to_end();
-            return None;
-        }
-
-        let split = self.messages.len().saturating_sub(keep);
-        let compacted_messages = self.messages[..split].to_vec();
-        let kept_messages = self.messages[split..].to_vec();
-        let summary_message = ChatMessage::assistant(summary);
-
+    pub fn apply_persisted_compaction(&mut self, summary: String, kept: Vec<ChatMessage>) {
         self.messages.clear();
-        self.messages.push(summary_message);
-        self.messages.extend(kept_messages);
-        self.token_usage = 0;
+        self.messages.push(ChatMessage::compacted(summary));
+        self.messages.extend(kept);
         self.last_seen_token_usage = 0;
         self.rebuild_entries_from_messages();
-        self.notify_info(format!(
-            "Conversation compacted - showing last {keep} messages"
-        ));
+        self.notify_info("Conversation compacted.");
         self.scroll_to_end();
-
-        Some(ChatCompaction {
-            compacted_messages,
-            active_messages: self.messages.clone(),
-        })
+        self.mark_session_messages_synced();
+        self.mark_session_token_synced();
+        self.mark_session_telemetry_synced();
     }
     pub fn clear_session_search(&mut self) {
         self.session_search.clear();
@@ -406,6 +396,7 @@ mod tests {
                 content: String::new(),
                 tool_calls: Vec::new(),
                 token_usage: 0,
+                telemetry: None,
             })
         }
     }
@@ -466,7 +457,7 @@ mod tests {
         ];
 
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
-        chat.restore_session(records, 42);
+        chat.restore_session(records, 42, None, None);
 
         assert_eq!(chat.messages.len(), 7);
         assert_eq!(chat.token_usage, 42);

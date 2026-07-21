@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use kxai_core::tool::ToolCall;
+use kxai_shared::context::{LlmUsage, LlmUsageStatus};
 use kxai_shared::error::LLMError;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -114,7 +115,7 @@ struct GeminiFunctionDecl {
 #[derive(Deserialize)]
 struct GeminiResponse {
     candidates: Vec<GeminiCandidate>,
-    #[serde(default)]
+    #[serde(default, rename = "usageMetadata")]
     usage_metadata: Option<GeminiUsageMetadata>,
 }
 
@@ -143,9 +144,32 @@ struct GeminiFunctionCallResponse {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct GeminiUsageMetadata {
     #[serde(default)]
-    total_token_count: u64,
+    prompt_token_count: Option<u64>,
+    #[serde(default)]
+    candidates_token_count: Option<u64>,
+    #[serde(default)]
+    thoughts_token_count: Option<u64>,
+    #[serde(default)]
+    cached_content_token_count: Option<u64>,
+    #[serde(default)]
+    total_token_count: Option<u64>,
+}
+
+impl GeminiUsageMetadata {
+    fn normalized(self) -> LlmUsage {
+        LlmUsage {
+            status: LlmUsageStatus::Exact,
+            input_tokens: self.prompt_token_count,
+            output_tokens: self.candidates_token_count,
+            cached_input_tokens: self.cached_content_token_count,
+            cache_write_tokens: None,
+            reasoning_tokens: self.thoughts_token_count,
+            total_tokens: self.total_token_count,
+        }
+    }
 }
 
 #[async_trait]
@@ -261,15 +285,44 @@ impl SamplingBackend for GeminiBackend {
             }
         }
 
-        let token_usage = api_resp
+        let usage = api_resp
             .usage_metadata
-            .map(|u| u.total_token_count)
-            .unwrap_or(0);
+            .map(GeminiUsageMetadata::normalized)
+            .unwrap_or_else(|| LlmUsage::estimated(0, content.len().div_ceil(4) as u64));
+        let token_usage = usage.legacy_total();
 
         Ok(Response {
             content,
             token_usage,
+            usage,
             tool_calls,
         })
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_gemini_usage_metadata() {
+        let response: GeminiResponse = serde_json::from_value(serde_json::json!({
+            "candidates": [{ "content": { "parts": [] } }],
+            "usageMetadata": {
+                "promptTokenCount": 20,
+                "candidatesTokenCount": 6,
+                "thoughtsTokenCount": 2,
+                "cachedContentTokenCount": 10,
+                "totalTokenCount": 28
+            }
+        }))
+        .unwrap();
+        let usage = response.usage_metadata.unwrap().normalized();
+        assert_eq!(usage.status, LlmUsageStatus::Exact);
+        assert_eq!(usage.input_tokens, Some(20));
+        assert_eq!(usage.output_tokens, Some(6));
+        assert_eq!(usage.reasoning_tokens, Some(2));
+        assert_eq!(usage.cached_input_tokens, Some(10));
+        assert_eq!(usage.total_tokens, Some(28));
     }
 }

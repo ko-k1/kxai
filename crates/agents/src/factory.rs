@@ -22,6 +22,7 @@ pub struct AppBehaviorFactory {
     default_model: String,
     default_provider: String,
     default_api_key: Option<String>,
+    default_context_window: Option<u64>,
     repo: Arc<dyn Repository>,
     profiles: HashMap<String, AgentProfile>,
     backend_cache: AsyncMutex<BackendCache>,
@@ -42,6 +43,7 @@ impl AppBehaviorFactory {
             default_model,
             default_provider,
             default_api_key,
+            default_context_window: None,
             repo,
             profiles: HashMap::new(),
             backend_cache: AsyncMutex::new(HashMap::new()),
@@ -63,12 +65,34 @@ impl AppBehaviorFactory {
             default_model,
             default_provider,
             default_api_key,
+            default_context_window: None,
             repo,
             profiles,
             backend_cache: AsyncMutex::new(HashMap::new()),
             cmd_tx: Mutex::new(None),
             event_bus: Mutex::new(None),
         }
+    }
+
+    pub fn with_profiles_and_context(
+        default_backend: Arc<dyn SamplingBackend>,
+        repo: Arc<dyn Repository>,
+        default_model: String,
+        default_provider: String,
+        default_api_key: Option<String>,
+        default_context_window: Option<u64>,
+        profiles: HashMap<String, AgentProfile>,
+    ) -> Self {
+        let mut factory = Self::with_profiles(
+            default_backend,
+            repo,
+            default_model,
+            default_provider,
+            default_api_key,
+            profiles,
+        );
+        factory.default_context_window = default_context_window;
+        factory
     }
 
     /// Set the runtime command sender and event bus so coordinator agents can
@@ -115,7 +139,15 @@ impl AppBehaviorFactory {
     pub async fn resolve_chat_backend(
         &self,
         profile_name: Option<&str>,
-    ) -> Result<(Arc<dyn SamplingBackend>, String, Option<String>), BehaviorCreationError> {
+    ) -> Result<
+        (
+            Arc<dyn SamplingBackend>,
+            String,
+            Option<String>,
+            Option<u64>,
+        ),
+        BehaviorCreationError,
+    > {
         let (backend, model) = match profile_name {
             Some(name) => self.get_or_create_backend(name).await?,
             None => (self.default_backend.clone(), self.default_model.clone()),
@@ -123,7 +155,11 @@ impl AppBehaviorFactory {
         let prompt = profile_name
             .and_then(|name| self.profiles.get(name))
             .map(|profile| profile.prompt.clone());
-        Ok((backend, model, prompt))
+        let context_window = profile_name
+            .and_then(|name| self.profiles.get(name))
+            .and_then(|profile| profile.context_window)
+            .or(self.default_context_window);
+        Ok((backend, model, prompt, context_window))
     }
 
     async fn get_or_create_backend(
@@ -228,7 +264,8 @@ impl BehaviorFactory for AppBehaviorFactory {
         }
 
         let profile_name = task.agent_profile.as_deref();
-        let (backend, model_name, prompt) = self.resolve_chat_backend(profile_name).await?;
+        let (backend, model_name, prompt, context_window) =
+            self.resolve_chat_backend(profile_name).await?;
 
         let tool_perms = task.tool_permissions;
 
@@ -279,6 +316,7 @@ impl BehaviorFactory for AppBehaviorFactory {
             agent_repo,
             model_name.clone(),
             prompt,
+            context_window,
         )
         .map_err(|e| -> BehaviorCreationError { e.into() })?;
         Ok(Box::new(agent))

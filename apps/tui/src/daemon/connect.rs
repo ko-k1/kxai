@@ -59,6 +59,12 @@ impl DaemonHandle {
         let project_root = status.as_ref().and_then(|s| s.project_root.clone());
         let llm_model = status.as_ref().and_then(|s| s.llm_model.clone());
         let provider_status = status.as_ref().and_then(|s| s.provider_status.clone());
+        let context_window = status.as_ref().and_then(|s| s.context_window);
+        let auto_compact = status.as_ref().is_some_and(|s| s.auto_compact);
+        let auto_compact_threshold = status
+            .as_ref()
+            .and_then(|s| s.auto_compact_threshold)
+            .unwrap_or(80);
 
         let agent_profiles = client
             .lock()
@@ -77,6 +83,9 @@ impl DaemonHandle {
                 agent_profiles,
                 llm_model,
                 provider_status,
+                context_window,
+                auto_compact,
+                auto_compact_threshold,
                 port: Some(port),
             },
             tasks,
@@ -94,6 +103,9 @@ impl DaemonHandle {
             agent_profiles: HashMap::new(),
             llm_model: None,
             provider_status: None,
+            context_window: None,
+            auto_compact: true,
+            auto_compact_threshold: 80,
             port: None,
         }
     }

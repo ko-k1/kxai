@@ -54,7 +54,7 @@ pub(super) fn load_agent_backend(
     agent_type: AgentType,
     daemon: &DaemonHandle,
     daemon_port: Arc<AtomicU16>,
-) -> (Arc<dyn ChatBackend>, String, String) {
+) -> (Arc<dyn ChatBackend>, String, String, Option<u64>) {
     let profile_name = agent_type.profile_name();
     let model = daemon
         .get_agent_profiles()
@@ -62,10 +62,16 @@ pub(super) fn load_agent_backend(
         .map(|profile| profile.model.clone())
         .or_else(|| daemon.get_llm_model().map(str::to_owned))
         .unwrap_or_else(|| "daemon".into());
+    let context_window = daemon
+        .get_agent_profiles()
+        .get(profile_name)
+        .and_then(|profile| profile.context_window)
+        .or_else(|| daemon.get_context_window());
     (
         Arc::new(DaemonChatBackend::new(daemon_port, profile_name)),
         model,
         agent_type.system_prompt().to_string(),
+        context_window,
     )
 }
 
@@ -119,7 +125,7 @@ fn read_project_cfg(project_root: &Path) -> Option<ProjectCfg> {
 }
 
 pub(super) fn resolve_allow_destructive(
-    agent_default: bool,
+    _agent_default: bool,
     project_root: Option<&PathBuf>,
 ) -> bool {
     let kxai_val = project_root
@@ -128,7 +134,7 @@ pub(super) fn resolve_allow_destructive(
     let project_val = project_root
         .and_then(|pr| read_project_cfg(pr))
         .and_then(|c| c.allow_destructive);
-    project_val.or(kxai_val).unwrap_or(agent_default)
+    project_val.or(kxai_val).unwrap_or(false)
 }
 
 pub(crate) fn persist_allow_destructive(koteli_path: &Path) {

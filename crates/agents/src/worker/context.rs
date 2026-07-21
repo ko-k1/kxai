@@ -1,25 +1,35 @@
 use std::path::PathBuf;
 
+use kxai_core::tool::ChatMessage;
 use kxai_infrastructure::repository::Repository;
 use kxai_shared::task::Task;
 
 use super::prompt::is_binary_target;
 
-pub async fn assemble_context(task: &Task, repo: &dyn Repository) -> String {
-    let mut context_parts = vec![format!("task: {}", task.description)];
+pub async fn assemble_context(task: &Task, repo: &dyn Repository) -> Vec<ChatMessage> {
+    let mut messages = vec![ChatMessage::user_instruction(
+        format!("task: {}", task.description),
+        "worker_task_description",
+    )];
 
     for path in task.target_paths() {
         match repo.read_file(&path).await {
             Ok(bytes) => {
                 let content = String::from_utf8_lossy(&bytes);
                 if is_binary_target(&path) {
-                    context_parts.push(format!(
-                        "file: {} (binary crate entry point -- requires fn main())\n{}",
-                        path.display(),
-                        content
+                    messages.push(ChatMessage::untrusted_user(
+                        format!(
+                            "file: {} (binary crate entry point -- requires fn main())\n{}",
+                            path.display(),
+                            content
+                        ),
+                        format!("repository_file:{}", path.display()),
                     ));
                 } else {
-                    context_parts.push(format!("file: {}\n{}", path.display(), content));
+                    messages.push(ChatMessage::untrusted_user(
+                        format!("file: {}\n{}", path.display(), content),
+                        format!("repository_file:{}", path.display()),
+                    ));
                 }
             }
             Err(e) => {
@@ -34,7 +44,10 @@ pub async fn assemble_context(task: &Task, repo: &dyn Repository) -> String {
 
     if let Ok(bytes) = repo.read_file(&PathBuf::from("Cargo.toml")).await {
         let content = String::from_utf8_lossy(&bytes);
-        context_parts.push(format!("file: Cargo.toml\n{}", content));
+        messages.push(ChatMessage::untrusted_user(
+            format!("file: Cargo.toml\n{}", content),
+            "repository_file:Cargo.toml",
+        ));
     } else {
         tracing::debug!(
             task = %task.id,
@@ -42,5 +55,5 @@ pub async fn assemble_context(task: &Task, repo: &dyn Repository) -> String {
         );
     }
 
-    context_parts.join("\n\n")
+    messages
 }

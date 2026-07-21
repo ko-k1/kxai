@@ -20,6 +20,7 @@ use slash::{handle_slash_command, handle_theme_picker_key, tick_theme_picker};
 
 pub fn tick(app: &mut App) {
     tick_theme_picker(app);
+    app.poll_chat_compactions();
 }
 
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
@@ -30,6 +31,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     if app.chat_model().is_none() {
         app.mode = Mode::TaskList;
         return false;
+    }
+
+    if let Some(handled) = handle_statusbar_preferences_key(app, key) {
+        return handled;
     }
 
     if let Some(handled) = handle_theme_picker_key(app, key) {
@@ -157,10 +162,8 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                 // chat borrow is dropped — can re-borrow app
                 if is_slash_cmd {
                     handle_slash_command(app, &input_text)
-                } else if let Some(c) = app.chat_model_mut() {
-                    c.send(input_text);
-                    false
                 } else {
+                    app.send_chat_input(input_text);
                     false
                 }
             }
@@ -254,6 +257,32 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     }
 }
 
+fn handle_statusbar_preferences_key(
+    app: &mut App,
+    key: &crossterm::event::KeyEvent,
+) -> Option<bool> {
+    use crossterm::event::KeyCode;
+
+    if !app.statusbar_preferences_open {
+        return None;
+    }
+    match key.code {
+        KeyCode::Esc => app.statusbar_preferences_open = false,
+        KeyCode::Up | KeyCode::Char('k') => {
+            app.statusbar_preferences_selection = (app.statusbar_preferences_selection + 1) % 2;
+        }
+        KeyCode::Down | KeyCode::Char('j') => {
+            app.statusbar_preferences_selection = (app.statusbar_preferences_selection + 1) % 2;
+        }
+        KeyCode::Enter | KeyCode::Char(' ') => match app.statusbar_preferences_selection {
+            0 => app.statusbar_show_cache = !app.statusbar_show_cache,
+            _ => app.statusbar_show_spend = !app.statusbar_show_spend,
+        },
+        _ => {}
+    }
+    Some(false)
+}
+
 fn handle_workspace_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
 
@@ -310,6 +339,10 @@ fn handle_workspace_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool
 
 pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
     use crossterm::event::{KeyModifiers, MouseButton, MouseEventKind};
+
+    if app.statusbar_preferences_open {
+        return;
+    }
 
     let pos = ratatui::layout::Position::new(ev.column, ev.row);
 
@@ -414,6 +447,43 @@ mod tests {
     use super::*;
 
     use kxai_core::chat::ConfirmationAction;
+
+    #[test]
+    fn statusbar_menu_toggles_optional_metrics() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("statusbar-menu");
+        let mut app = test_app(&root);
+
+        assert!(!handle_slash_command(&mut app, "/statusbar"));
+        assert!(app.statusbar_preferences_open);
+        assert!(!app.statusbar_show_cache);
+        assert!(!app.statusbar_show_spend);
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
+        ));
+        assert!(app.statusbar_show_cache);
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)
+        ));
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char(' '), KeyModifiers::NONE)
+        ));
+        assert!(app.statusbar_show_spend);
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
+        ));
+        assert!(!app.statusbar_preferences_open);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn offline_enter_preserves_the_draft() {

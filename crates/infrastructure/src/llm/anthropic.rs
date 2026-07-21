@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use kxai_core::tool::ToolCall;
+use kxai_shared::context::{LlmUsage, LlmUsageStatus};
 use kxai_shared::error::LLMError;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -150,9 +151,36 @@ struct AnthropicContentBlockResponse {
 #[derive(Deserialize)]
 struct AnthropicUsage {
     #[serde(default)]
-    input_tokens: u64,
+    input_tokens: Option<u64>,
     #[serde(default)]
-    output_tokens: u64,
+    output_tokens: Option<u64>,
+    #[serde(default)]
+    cache_creation_input_tokens: Option<u64>,
+    #[serde(default)]
+    cache_read_input_tokens: Option<u64>,
+}
+
+impl AnthropicUsage {
+    fn normalized(self) -> LlmUsage {
+        let total_tokens = match (self.input_tokens, self.output_tokens) {
+            (Some(input), Some(output)) => Some(
+                input
+                    .saturating_add(output)
+                    .saturating_add(self.cache_creation_input_tokens.unwrap_or_default())
+                    .saturating_add(self.cache_read_input_tokens.unwrap_or_default()),
+            ),
+            _ => None,
+        };
+        LlmUsage {
+            status: LlmUsageStatus::Exact,
+            input_tokens: self.input_tokens,
+            output_tokens: self.output_tokens,
+            cached_input_tokens: self.cache_read_input_tokens,
+            cache_write_tokens: self.cache_creation_input_tokens,
+            reasoning_tokens: None,
+            total_tokens,
+        }
+    }
 }
 
 fn convert_messages(msgs: &[super::Message]) -> Vec<AnthropicMessage> {
@@ -285,15 +313,38 @@ impl SamplingBackend for AnthropicBackend {
             }
         }
 
-        let token_usage = api_resp
+        let usage = api_resp
             .usage
-            .map(|u| u.input_tokens + u.output_tokens)
-            .unwrap_or(0);
+            .map(AnthropicUsage::normalized)
+            .unwrap_or_else(|| LlmUsage::estimated(0, content.len().div_ceil(4) as u64));
+        let token_usage = usage.legacy_total();
 
         Ok(Response {
             content,
             token_usage,
+            usage,
             tool_calls,
         })
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_cache_create_and_read_tokens() {
+        let usage: AnthropicUsage = serde_json::from_value(serde_json::json!({
+            "input_tokens": 4,
+            "output_tokens": 3,
+            "cache_creation_input_tokens": 5,
+            "cache_read_input_tokens": 7
+        }))
+        .unwrap();
+        let usage = usage.normalized();
+        assert_eq!(usage.status, LlmUsageStatus::Exact);
+        assert_eq!(usage.cache_write_tokens, Some(5));
+        assert_eq!(usage.cached_input_tokens, Some(7));
+        assert_eq!(usage.total_tokens, Some(19));
     }
 }

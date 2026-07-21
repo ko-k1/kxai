@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::daemon::DaemonHandle;
 use crate::model::{
     ManualConnectField, Mode,
-    chat::{ChatModel, ChatWorkspace},
+    chat::{ChatModel, ChatTabId, ChatWorkspace},
     submit::SubmitForm,
     tasks::TaskListModel,
 };
@@ -41,8 +41,11 @@ pub struct App {
 
     pub current_dir: String,
     pub token_usage: u64,
-    pub max_tokens: u64,
     pub session_store: SessionStore,
+    pub statusbar_show_cache: bool,
+    pub statusbar_show_spend: bool,
+    pub statusbar_preferences_open: bool,
+    pub statusbar_preferences_selection: usize,
 
     pub manual_port: String,
     pub manual_path: String,
@@ -50,6 +53,7 @@ pub struct App {
 
     pub shell_sessions: HashMap<Uuid, ShellSession>,
     pub active_shell_session: Option<Uuid>,
+    pending_compactions: HashMap<ChatTabId, chat::PendingCompaction>,
 }
 
 impl App {
@@ -74,13 +78,17 @@ impl App {
             initial_connection: true,
             current_dir,
             token_usage: 0,
-            max_tokens: 200_000,
             session_store: SessionStore::from_kxai_dir(&session_kxai_dir),
+            statusbar_show_cache: false,
+            statusbar_show_spend: false,
+            statusbar_preferences_open: false,
+            statusbar_preferences_selection: 0,
             manual_port: String::new(),
             manual_path: String::new(),
             manual_focus: ManualConnectField::Port,
             shell_sessions: HashMap::new(),
             active_shell_session: None,
+            pending_compactions: HashMap::new(),
         }
     }
     pub fn chat_model(&self) -> Option<&ChatModel> {

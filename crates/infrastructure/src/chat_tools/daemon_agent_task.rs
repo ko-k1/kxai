@@ -97,7 +97,7 @@ impl Tool for DaemonRunAgentTask {
                 },
                 "required": ["description"]
             }),
-            is_destructive: false,
+            is_destructive: true,
         }
     }
 

@@ -647,6 +647,13 @@ mod tests {
                 Utc.with_ymd_and_hms(2026, 7, 4, 9, 0, 0).unwrap(),
             ),
         ];
+        let background_chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("background tab");
+        app.chat_workspace_mut()
+            .unwrap()
+            .add_tab(Some(older_id), background_chat);
         {
             let chat = app.chat_model_mut().unwrap();
             chat.show_session_picker = true;

@@ -46,11 +46,14 @@ impl SessionStore {
     }
 
     pub(super) fn save_index(&self) {
+        let _ = self.save_index_result();
+    }
+
+    pub(super) fn save_index_result(&self) -> std::io::Result<()> {
         let contents = serde_json::to_string_pretty(&self.sessions).unwrap_or_default();
         let tmp = self.sessions_file.with_extension("json.tmp");
-        if std::fs::write(&tmp, &contents).is_ok() {
-            let _ = std::fs::rename(&tmp, &self.sessions_file);
-        }
+        std::fs::write(&tmp, &contents)?;
+        std::fs::rename(&tmp, &self.sessions_file)
     }
 
     fn prune_placeholder_sessions(&mut self) {
@@ -81,6 +84,9 @@ impl SessionStore {
     fn is_placeholder_session(&self, info: &SessionInfo) -> bool {
         info.title.trim().is_empty()
             && info.message_count == 0
+            && info.auto_compact_override.is_none()
+            && info.last_telemetry.is_none()
+            && info.last_compaction.is_none()
             && std::fs::read_to_string(self.get_messages_path(info.id))
                 .map(|contents| contents.trim().is_empty())
                 .unwrap_or(true)
@@ -99,6 +105,9 @@ impl SessionStore {
             message_count: 0,
             agent: agent.to_string(),
             model: model.to_string(),
+            last_telemetry: None,
+            auto_compact_override: None,
+            last_compaction: None,
         };
         let _ = std::fs::create_dir_all(self.sessions_dir.join(id.to_string()));
         self.sessions.push(info);
@@ -148,6 +157,38 @@ impl SessionStore {
         if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
             s.token_usage = usage;
             s.updated_at = Utc::now();
+            self.save_index();
+        }
+    }
+
+    pub fn update_telemetry(
+        &mut self,
+        session_id: Uuid,
+        telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
+    ) {
+        if let Some(session) = self
+            .sessions
+            .iter_mut()
+            .find(|session| session.id == session_id)
+        {
+            session.last_telemetry = telemetry;
+            session.updated_at = Utc::now();
+            self.save_index();
+        }
+    }
+
+    pub fn update_auto_compact_override(
+        &mut self,
+        session_id: Uuid,
+        setting: Option<super::AutoCompactOverride>,
+    ) {
+        if let Some(session) = self
+            .sessions
+            .iter_mut()
+            .find(|session| session.id == session_id)
+        {
+            session.auto_compact_override = setting;
+            session.updated_at = Utc::now();
             self.save_index();
         }
     }

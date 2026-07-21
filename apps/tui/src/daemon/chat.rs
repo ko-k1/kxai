@@ -6,6 +6,7 @@ use kxai_client::DaemonClient;
 use kxai_core::chat::{ChatBackend, ChatResponse};
 use kxai_core::tool::{ChatMessage, ToolDef};
 use kxai_shared::protocol::ChatCompletionParams;
+use kxai_shared::protocol::LlmRequestContext;
 
 pub struct DaemonChatBackend {
     port: Arc<AtomicU16>,
@@ -29,6 +30,22 @@ impl ChatBackend for DaemonChatBackend {
         system_prompt: Option<&str>,
         tools: &[ToolDef],
     ) -> Result<ChatResponse, String> {
+        self.chat_with_context(
+            messages,
+            system_prompt,
+            tools,
+            &LlmRequestContext::default(),
+        )
+        .await
+    }
+
+    async fn chat_with_context(
+        &self,
+        messages: &[ChatMessage],
+        system_prompt: Option<&str>,
+        tools: &[ToolDef],
+        request_context: &LlmRequestContext,
+    ) -> Result<ChatResponse, String> {
         let port = self.port.load(Ordering::Relaxed);
         if port == 0 {
             return Err("daemon not connected; start kxaid or reconnect from the TUI".into());
@@ -43,6 +60,7 @@ impl ChatBackend for DaemonChatBackend {
                 messages: messages.to_vec(),
                 system_prompt: system_prompt.map(str::to_owned),
                 tools: tools.to_vec(),
+                request_context: request_context.clone(),
             })
             .await
             .map_err(|error| format!("daemon chat failed: {error}"))
@@ -90,6 +108,7 @@ mod tests {
                     content: "remote answer".into(),
                     tool_calls: Vec::new(),
                     token_usage: 3,
+                    telemetry: None,
                 })
                 .unwrap(),
             );

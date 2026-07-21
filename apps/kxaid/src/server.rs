@@ -53,6 +53,9 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         project_root: config.project_root.clone(),
         llm_provider: config.llm_provider.clone(),
         llm_model: config.llm_model.clone(),
+        context_window: config.context_window,
+        auto_compact: config.auto_compact,
+        auto_compact_threshold: config.auto_compact_threshold,
         provider_health: runtime.provider_health,
         behavior_factory: runtime.behavior_factory,
     });

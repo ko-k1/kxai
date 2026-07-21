@@ -6,7 +6,7 @@ use kxai_core::tool::{ChatMessage, ChatRole, ToolCall};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{SessionAction, SessionStore, StoredMessage};
+use super::{CompactionRecord, SessionAction, SessionStore, StoredMessage};
 
 #[derive(Debug, Deserialize)]
 struct LegacyStoredMessage {
@@ -130,6 +130,8 @@ impl SessionStore {
                 content: legacy.content,
                 tool_call_id: legacy.tool_call_id,
                 tool_calls: legacy.tool_calls,
+                trust: Default::default(),
+                source: None,
             },
             agent: legacy.agent.unwrap_or_default(),
             model: legacy.model.unwrap_or_default(),
@@ -141,24 +143,99 @@ impl SessionStore {
         self.load_message_lines(session_id).len()
     }
 
-    pub fn archive_compacted_messages(&self, session_id: Uuid, messages: &[ChatMessage]) {
+    pub fn archive_compacted_messages(
+        &self,
+        session_id: Uuid,
+        messages: &[ChatMessage],
+    ) -> std::io::Result<PathBuf> {
         if messages.is_empty() {
-            return;
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "cannot archive an empty compaction",
+            ));
         }
         let dir = self
             .sessions_dir
             .join(session_id.to_string())
             .join("compactions");
-        let _ = std::fs::create_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
         let path = dir.join(format!(
             "{}-raw.jsonl",
             Self::now_ts().timestamp_nanos_opt().unwrap_or_default()
         ));
         let lines: Vec<String> = messages
             .iter()
-            .filter_map(|m| serde_json::to_string(m).ok())
-            .collect();
-        let _ = std::fs::write(path, lines.join("\n"));
+            .map(serde_json::to_string)
+            .collect::<Result<_, _>>()
+            .map_err(std::io::Error::other)?;
+        let mut file = std::fs::File::create(&path)?;
+        use std::io::Write;
+        file.write_all(lines.join("\n").as_bytes())?;
+        file.sync_all()?;
+        Ok(path)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn persist_compaction(
+        &mut self,
+        session_id: Uuid,
+        raw_message_count: usize,
+        removed: &[ChatMessage],
+        replacement: &[ChatMessage],
+        agent: &str,
+        model: &str,
+        cumulative_usage: u64,
+        telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
+        record: CompactionRecord,
+    ) -> std::io::Result<()> {
+        self.archive_compacted_messages(session_id, removed)?;
+
+        let path = self.get_messages_path(session_id);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)?;
+        for message in replacement {
+            let stored = StoredMessage {
+                timestamp: Self::now_ts(),
+                message: message.clone(),
+                agent: agent.to_string(),
+                model: model.to_string(),
+                token_usage: cumulative_usage,
+            };
+            serde_json::to_writer(&mut file, &stored)?;
+            use std::io::Write;
+            file.write_all(b"\n")?;
+        }
+        use std::io::Write;
+        file.flush()?;
+        file.sync_all()?;
+
+        let index = self
+            .sessions
+            .iter()
+            .position(|session| session.id == session_id)
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "session not found")
+            })?;
+        let previous = self.sessions[index].clone();
+        {
+            let session = &mut self.sessions[index];
+            session.compact_head = raw_message_count;
+            session.message_count = raw_message_count.saturating_add(replacement.len());
+            session.token_usage = cumulative_usage;
+            session.last_telemetry = telemetry;
+            session.last_compaction = Some(record);
+            session.updated_at = Utc::now();
+        }
+        if let Err(error) = self.save_index_result() {
+            self.sessions[index] = previous;
+            return Err(error);
+        }
+        Ok(())
     }
     pub fn handle(&mut self, action: SessionAction, session_id: Option<Uuid>) {
         let sid = match session_id.or(self.current_id) {

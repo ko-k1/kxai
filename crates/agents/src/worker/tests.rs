@@ -52,6 +52,11 @@ fn response(content: &str, token_usage: u64, tool_calls: Vec<ToolCall>) -> Respo
     Response {
         content: content.into(),
         token_usage,
+        usage: kxai_shared::context::LlmUsage {
+            status: kxai_shared::context::LlmUsageStatus::Exact,
+            total_tokens: Some(token_usage),
+            ..Default::default()
+        },
         tool_calls,
     }
 }
@@ -112,12 +117,32 @@ async fn worker_returns_text_response() {
         .unwrap();
     let backend = Arc::new(ScriptedBackend::new(vec![response("done", 7, vec![])]));
 
-    let (output, _) = run_worker(task("src/lib.rs"), backend, repo).await;
+    let (output, bus) = run_worker(task("src/lib.rs"), backend, repo).await;
 
     assert_eq!(output.reasoning, "done");
     assert_eq!(output.token_usage, 7);
     assert!(output.changes.is_empty());
     assert_eq!(output.model, "test-model");
+
+    let events = bus.replay(0).await;
+    let telemetry = events
+        .iter()
+        .find_map(|record| match &record.event {
+            Event::LLMCallCompleted { telemetry, .. } => Some(telemetry),
+            _ => None,
+        })
+        .expect("worker LLM telemetry event");
+    assert_eq!(telemetry.manifest.purpose, "worker");
+    assert!(telemetry.manifest.components.iter().any(|component| {
+        component.source_label == "message:0:worker_task_description"
+            && component.trust == kxai_shared::context::ContextTrust::UserInstruction
+    }));
+    assert!(telemetry.manifest.components.iter().any(|component| {
+        component
+            .source_label
+            .contains("repository_file:src/lib.rs")
+            && component.trust == kxai_shared::context::ContextTrust::UntrustedData
+    }));
 }
 
 #[tokio::test]

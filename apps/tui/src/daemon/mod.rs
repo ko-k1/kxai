@@ -21,6 +21,9 @@ pub struct DaemonHandle {
     agent_profiles: HashMap<String, AgentProfileEntry>,
     llm_model: Option<String>,
     provider_status: Option<ProviderStatus>,
+    context_window: Option<u64>,
+    auto_compact: bool,
+    auto_compact_threshold: u8,
     port: Option<u16>,
 }
 
@@ -39,6 +42,18 @@ impl DaemonHandle {
 
     pub fn get_provider_status(&self) -> Option<&ProviderStatus> {
         self.provider_status.as_ref()
+    }
+
+    pub fn get_context_window(&self) -> Option<u64> {
+        self.context_window
+    }
+
+    pub fn get_auto_compact(&self) -> bool {
+        self.auto_compact
+    }
+
+    pub fn get_auto_compact_threshold(&self) -> u8 {
+        self.auto_compact_threshold
     }
 
     pub fn daemon_client(&self) -> Option<Arc<tokio::sync::Mutex<DaemonClient>>> {

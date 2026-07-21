@@ -875,6 +875,7 @@ mod tests {
                 content: String::new(),
                 tool_calls: Vec::new(),
                 token_usage: 0,
+                telemetry: None,
             })
         }
     }
@@ -895,6 +896,9 @@ mod tests {
             message_count: 1,
             agent: "Ask".to_string(),
             model: "unit-model".to_string(),
+            last_telemetry: None,
+            auto_compact_override: None,
+            last_compaction: None,
         }
     }
 

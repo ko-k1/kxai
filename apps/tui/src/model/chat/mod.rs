@@ -12,8 +12,6 @@ pub(crate) use self::entry::{ToolActionState, ToolToggleHitArea};
 pub use self::events::PendingConfirmation;
 pub use self::input::{SLASH_COMMANDS, displayed_slash_commands, matching_slash_commands};
 pub use self::notifications::ChatNotification;
-#[allow(unused_imports)]
-pub use self::session::ChatCompaction;
 pub use self::workspace::{ChatTabId, ChatWorkspace, HitArea, PaneLayout, SpatialDirection};
 
 use std::sync::Arc;
@@ -22,10 +20,12 @@ use std::time::Instant;
 use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent};
 use kxai_core::tool::{ChatMessage, Tool};
 use kxai_infrastructure::thinking::ThinkingAnimation;
+use kxai_shared::context::{ContextManifest, LlmCallTelemetry};
 use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::session::AutoCompactOverride;
 use crate::view::theme::Theme;
 
 pub struct ChatModel {
@@ -85,15 +85,68 @@ pub struct ChatModel {
     pub pending_confirmation: Option<PendingConfirmation>,
 
     pub token_usage: u64,
-    pub max_tokens: u64,
+    pub context_window: Option<u64>,
+    pub last_telemetry: Option<LlmCallTelemetry>,
+    pub last_chat_manifest: Option<ContextManifest>,
+    pub auto_compact_override: Option<AutoCompactOverride>,
     last_seen_token_usage: u64,
     session_synced_len: usize,
     session_synced_token_usage: u64,
+    session_synced_telemetry: Option<LlmCallTelemetry>,
     pending_response_footer: Option<String>,
     pub(crate) pending_tool_viewport_adjustment: Option<(usize, usize)>,
 }
 
 impl ChatModel {
+    pub fn estimated_context_tokens(&self) -> u64 {
+        if self.messages.is_empty() {
+            return 0;
+        }
+        kxai_infrastructure::llm::context::estimate_request_tokens(
+            Some(&self.config.system_prompt),
+            &self.messages,
+            &self.tools.iter().map(|tool| tool.def()).collect::<Vec<_>>(),
+        )
+    }
+
+    pub fn projected_context_tokens(&self, user_input: &str) -> u64 {
+        let mut messages = self.messages.clone();
+        messages.push(ChatMessage::user(user_input));
+        kxai_infrastructure::llm::context::estimate_request_tokens(
+            Some(&self.config.system_prompt),
+            &messages,
+            &self.tools.iter().map(|tool| tool.def()).collect::<Vec<_>>(),
+        )
+    }
+
+    pub fn compaction_message_target(&self) -> Option<u64> {
+        let window = self.context_window?;
+        let fixed = kxai_infrastructure::llm::context::estimate_request_tokens(
+            Some(&self.config.system_prompt),
+            &[],
+            &self.tools.iter().map(|tool| tool.def()).collect::<Vec<_>>(),
+        );
+        Some((window / 2).saturating_sub(fixed))
+    }
+
+    pub fn should_auto_compact(&self, user_input: &str) -> bool {
+        let Some(window) = self.context_window else {
+            return false;
+        };
+        self.effective_auto_compact()
+            && self
+                .projected_context_tokens(user_input)
+                .saturating_mul(100)
+                >= window.saturating_mul(self.effective_auto_compact_threshold() as u64)
+    }
+
+    pub fn last_cache_percent(&self) -> Option<u8> {
+        let usage = &self.last_telemetry.as_ref()?.usage;
+        let input = usage.input_tokens?;
+        let cached = usage.cached_input_tokens?;
+        (input > 0).then(|| cached.saturating_mul(100).saturating_div(input).min(100) as u8)
+    }
+
     pub fn new(
         backend: Arc<dyn ChatBackend>,
         tools: Vec<Arc<dyn Tool>>,
@@ -138,7 +191,7 @@ impl ChatModel {
             model_name: String::new(),
             backend,
             tools,
-            max_tokens: config.max_tokens,
+            context_window: config.context_window,
             config,
             input_history: Vec::new(),
             history_index: None,
@@ -154,9 +207,13 @@ impl ChatModel {
             last_separator_text: None,
             pending_confirmation: None,
             token_usage: 0,
+            last_telemetry: None,
+            last_chat_manifest: None,
+            auto_compact_override: None,
             last_seen_token_usage: 0,
             session_synced_len: 0,
             session_synced_token_usage: 0,
+            session_synced_telemetry: None,
             pending_response_footer: None,
             pending_tool_viewport_adjustment: None,
         };
@@ -258,6 +315,7 @@ mod tests {
                 content: "ok".into(),
                 tool_calls: Vec::new(),
                 token_usage: 0,
+                telemetry: None,
             })
         }
     }
@@ -279,6 +337,9 @@ mod tests {
             message_count: 0,
             agent: agent.to_string(),
             model: model.to_string(),
+            last_telemetry: None,
+            auto_compact_override: None,
+            last_compaction: None,
         }
     }
 
@@ -326,7 +387,7 @@ mod tests {
     fn switch_agent_preserves_history_token_state_and_notifies() {
         let backend = Arc::new(NoopBackend);
         let config = ChatConfig {
-            max_tokens: 123,
+            context_window: Some(123),
             system_prompt: "old".into(),
             ..Default::default()
         };
@@ -335,7 +396,7 @@ mod tests {
         chat.messages.push(ChatMessage::user("keep me"));
         chat.input_history.push("keep me".into());
         chat.token_usage = 42;
-        chat.max_tokens = 999;
+        chat.context_window = Some(999);
         chat.mark_session_messages_synced();
         chat.mark_session_token_synced();
 
@@ -344,7 +405,7 @@ mod tests {
             backend,
             Vec::new(),
             ChatConfig {
-                max_tokens: 321,
+                context_window: Some(321),
                 system_prompt: "new".into(),
                 ..Default::default()
             },
@@ -355,7 +416,7 @@ mod tests {
         assert_eq!(chat.messages[0].content, "keep me");
         assert_eq!(chat.input_history, vec!["keep me"]);
         assert_eq!(chat.token_usage, 42);
-        assert_eq!(chat.max_tokens, 999);
+        assert_eq!(chat.context_window, Some(321));
         assert!(
             chat.notifications
                 .last()
@@ -444,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn compaction_replaces_old_messages_and_resets_tokens() {
+    fn persisted_compaction_replaces_old_messages_without_resetting_spend() {
         let backend = Arc::new(NoopBackend);
         let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
         chat.messages = vec![
@@ -457,17 +518,57 @@ mod tests {
         ];
         chat.token_usage = 88;
 
-        let compaction = chat
-            .compact_with_summary("summary".into(), 2)
-            .expect("messages should compact");
+        chat.apply_persisted_compaction(
+            "summary".into(),
+            vec![ChatMessage::user("u3"), ChatMessage::assistant("a3")],
+        );
 
-        assert_eq!(compaction.compacted_messages.len(), 4);
         assert_eq!(chat.messages.len(), 3);
         assert_eq!(chat.messages[0].role, ChatRole::Assistant);
         assert_eq!(chat.messages[0].content, "summary");
         assert_eq!(chat.messages[1].content, "u3");
         assert_eq!(chat.messages[2].content, "a3");
-        assert_eq!(chat.token_usage, 0);
+        assert_eq!(chat.token_usage, 88);
+    }
+
+    #[test]
+    fn auto_compaction_requires_a_known_window_and_honors_session_override() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(
+            backend,
+            Vec::new(),
+            ChatConfig {
+                context_window: Some(100),
+                auto_compact_threshold: 80,
+                system_prompt: "short".into(),
+                ..ChatConfig::default()
+            },
+        );
+        assert!(chat.should_auto_compact(&"x".repeat(400)));
+
+        chat.auto_compact_override = Some(crate::session::AutoCompactOverride {
+            enabled: false,
+            threshold: 80,
+        });
+        assert!(!chat.should_auto_compact(&"x".repeat(400)));
+
+        chat.auto_compact_override = None;
+        chat.context_window = None;
+        assert!(!chat.should_auto_compact(&"x".repeat(400)));
+    }
+
+    #[test]
+    fn blank_chat_has_no_used_context_tokens() {
+        let chat = ChatModel::new(
+            Arc::new(NoopBackend),
+            Vec::new(),
+            ChatConfig {
+                system_prompt: "fixed prompt overhead".into(),
+                ..ChatConfig::default()
+            },
+        );
+
+        assert_eq!(chat.estimated_context_tokens(), 0);
     }
 
     #[test]

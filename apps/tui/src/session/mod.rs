@@ -6,8 +6,24 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
 use kxai_core::tool::ChatMessage;
+use kxai_shared::context::LlmCallTelemetry;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoCompactOverride {
+    pub enabled: bool,
+    pub threshold: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompactionRecord {
+    pub timestamp: DateTime<Utc>,
+    pub removed_messages: usize,
+    pub before_tokens: u64,
+    pub after_tokens: u64,
+    pub method: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionInfo {
@@ -20,6 +36,12 @@ pub struct SessionInfo {
     pub message_count: usize,
     pub agent: String,
     pub model: String,
+    #[serde(default)]
+    pub last_telemetry: Option<LlmCallTelemetry>,
+    #[serde(default)]
+    pub auto_compact_override: Option<AutoCompactOverride>,
+    #[serde(default)]
+    pub last_compaction: Option<CompactionRecord>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -85,6 +107,9 @@ mod tests {
             message_count,
             agent: "Ask".to_string(),
             model: "test-model".to_string(),
+            last_telemetry: None,
+            auto_compact_override: None,
+            last_compaction: None,
         }
     }
 
@@ -198,6 +223,95 @@ mod tests {
         assert_eq!(loaded[0].message.content, "old question");
         assert_eq!(loaded[1].message.role, ChatRole::Assistant);
         assert_eq!(loaded[1].token_usage, 9);
+    }
+
+    #[test]
+    fn legacy_session_index_defaults_new_context_fields() {
+        let id = Uuid::now_v7();
+        let now = Utc::now();
+        let value = json!({
+            "id": id,
+            "title": "legacy",
+            "created_at": now,
+            "updated_at": now,
+            "compact_head": 0,
+            "token_usage": 7,
+            "message_count": 1,
+            "agent": "Ask",
+            "model": "legacy-model"
+        });
+
+        let session: SessionInfo = serde_json::from_value(value).unwrap();
+        assert!(session.last_telemetry.is_none());
+        assert!(session.auto_compact_override.is_none());
+        assert!(session.last_compaction.is_none());
+    }
+
+    #[test]
+    fn persisted_compaction_archives_raw_history_before_advancing_head() {
+        let root = test_root();
+        let mut store = SessionStore::new(&root);
+        let sid = store.create_session("Ask", "test-model");
+        let removed = vec![
+            ChatMessage::user("old request"),
+            ChatMessage::assistant("old answer"),
+        ];
+        let kept = ChatMessage::user("current request");
+        for message in removed.iter().cloned().chain([kept.clone()]) {
+            store.append_chat_message(sid, message, "Ask", "test-model", 80);
+        }
+        let replacement = vec![ChatMessage::compacted("summary"), kept];
+        let record = CompactionRecord {
+            timestamp: Utc::now(),
+            removed_messages: removed.len(),
+            before_tokens: 20,
+            after_tokens: 5,
+            method: "llm".into(),
+        };
+
+        store
+            .persist_compaction(
+                sid,
+                3,
+                &removed,
+                &replacement,
+                "Ask",
+                "test-model",
+                88,
+                None,
+                record.clone(),
+            )
+            .unwrap();
+
+        let info = store
+            .sessions
+            .iter()
+            .find(|session| session.id == sid)
+            .unwrap();
+        assert_eq!(info.compact_head, 3);
+        assert_eq!(info.token_usage, 88);
+        assert_eq!(info.last_compaction.as_ref(), Some(&record));
+        let visible: Vec<_> = store
+            .load_messages(sid)
+            .into_iter()
+            .map(|stored| stored.message)
+            .collect();
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[0].content, "summary");
+        assert_eq!(
+            visible[0].trust,
+            kxai_shared::context::ContextTrust::UntrustedData
+        );
+
+        let archive_dir = store
+            .sessions_dir()
+            .join(sid.to_string())
+            .join("compactions");
+        let archives: Vec<_> = std::fs::read_dir(archive_dir).unwrap().collect();
+        assert_eq!(archives.len(), 1);
+        let archived = std::fs::read_to_string(archives[0].as_ref().unwrap().path()).unwrap();
+        assert!(archived.contains("old request"));
+        assert!(archived.contains("old answer"));
     }
 
     #[test]

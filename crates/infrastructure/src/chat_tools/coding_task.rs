@@ -71,7 +71,7 @@ impl Tool for RunAgentTask {
                 },
                 "required": ["description"]
             }),
-            is_destructive: false,
+            is_destructive: true,
         }
     }
 

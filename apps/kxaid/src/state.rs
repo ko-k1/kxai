@@ -24,6 +24,9 @@ pub struct DaemonState {
     pub project_root: PathBuf,
     pub llm_provider: String,
     pub llm_model: Option<String>,
+    pub context_window: Option<u64>,
+    pub auto_compact: bool,
+    pub auto_compact_threshold: u8,
     pub provider_health: Arc<ProviderHealth>,
     pub behavior_factory: Arc<AppBehaviorFactory>,
 }

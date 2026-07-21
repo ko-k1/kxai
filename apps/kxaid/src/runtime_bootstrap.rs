@@ -158,8 +158,11 @@ pub async fn try_bootstrap_runtime(
     let workflow_driver: Arc<dyn WorkflowDriver> =
         Arc::new(MockWorkflowDriver::new(repo.clone(), validation.clone()));
 
-    let agent_profiles =
+    let mut agent_profiles =
         kxai_infrastructure::agent_profiles::load_agent_profiles(&config.project_root);
+    for profile in agent_profiles.values_mut() {
+        profile.context_window = profile.context_window.or(config.context_window);
+    }
     if !agent_profiles.is_empty() {
         info!("loaded {} agent profiles", agent_profiles.len());
     }
@@ -170,6 +173,7 @@ pub async fn try_bootstrap_runtime(
         model_name,
         config.llm_provider.clone(),
         config.llm_api_key.clone(),
+        config.context_window,
         agent_profiles,
     );
 
@@ -206,24 +210,16 @@ fn create_behavior_factory(
     model_name: String,
     default_provider: String,
     default_api_key: Option<String>,
+    default_context_window: Option<u64>,
     agent_profiles: HashMap<String, AgentProfile>,
 ) -> Arc<AppBehaviorFactory> {
-    if agent_profiles.is_empty() {
-        Arc::new(AppBehaviorFactory::new(
-            backend,
-            repo,
-            model_name,
-            default_provider,
-            default_api_key,
-        ))
-    } else {
-        Arc::new(AppBehaviorFactory::with_profiles(
-            backend,
-            repo,
-            model_name,
-            default_provider,
-            default_api_key,
-            agent_profiles,
-        ))
-    }
+    Arc::new(AppBehaviorFactory::with_profiles_and_context(
+        backend,
+        repo,
+        model_name,
+        default_provider,
+        default_api_key,
+        default_context_window,
+        agent_profiles,
+    ))
 }

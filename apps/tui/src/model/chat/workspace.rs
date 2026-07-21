@@ -622,6 +622,7 @@ mod tests {
                 content: String::new(),
                 tool_calls: Vec::new(),
                 token_usage: 0,
+                telemetry: None,
             })
         }
     }

@@ -1,4 +1,5 @@
-use kxai_core::chat::ChatBackend;
+use kxai_core::chat::{ChatBackend, ChatResponse};
+use kxai_shared::protocol::LlmRequestContext;
 
 const COMPACT_SYSTEM_PROMPT: &str = "\
 You are a conversation compaction specialist. Your task is to summarize the provided chat messages into a compact, structured summary that preserves essential information while dramatically reducing token count.
@@ -50,7 +51,7 @@ pub async fn extract_session_summary(
     messages: &[kxai_core::tool::ChatMessage],
     backend: &dyn ChatBackend,
     max_output_tokens: u64,
-) -> Result<String, String> {
+) -> Result<ChatResponse, String> {
     let conversation_text = format_conversation(messages);
 
     let user_prompt = format!(
@@ -58,28 +59,23 @@ pub async fn extract_session_summary(
         conversation_text
     );
 
-    let _ = max_output_tokens;
-
     let response = backend
-        .chat(
-            &[kxai_core::tool::ChatMessage {
-                role: kxai_core::tool::ChatRole::User,
-                content: user_prompt,
-                tool_call_id: None,
-                tool_calls: Vec::new(),
-            }],
+        .chat_with_context(
+            &[kxai_core::tool::ChatMessage::untrusted_user(
+                user_prompt,
+                "compactor_transcript",
+            )],
             Some(COMPACT_SYSTEM_PROMPT),
             &[],
+            &LlmRequestContext {
+                purpose: "compaction".into(),
+                max_output_tokens: Some(max_output_tokens),
+                ..LlmRequestContext::default()
+            },
         )
         .await?;
 
-    let output = response.content;
-
-    if output.is_empty() {
-        return Err("LLM returned empty response".to_string());
-    }
-
-    Ok(output)
+    Ok(response)
 }
 
 fn format_conversation(messages: &[kxai_core::tool::ChatMessage]) -> String {
