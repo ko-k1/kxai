@@ -77,6 +77,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         None => return false,
     };
     let is_slash = chat.input.starts_with('/');
+    let is_mention = chat.mention_picker_active();
 
     // Detect paste: if Enter arrives within 50ms of the previous key event,
     // it's part of a paste — insert newline instead of sending.
@@ -100,6 +101,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.show_help = false;
             false
         }
+        KeyCode::Esc if is_mention => {
+            chat.dismiss_mention_picker();
+            false
+        }
         KeyCode::Esc if is_slash && chat.input.len() > 1 => {
             chat.input.truncate(1);
             chat.cursor = chat.cursor.min(1);
@@ -107,8 +112,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         KeyCode::Esc if is_slash => {
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
             chat.reset_slash_selection();
             false
         }
@@ -132,6 +136,12 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             {
                 chat.insert_at_cursor('\n');
                 false
+            } else if is_mention {
+                if !chat.complete_selected_mention() {
+                    chat.dismiss_mention_picker();
+                }
+                chat.last_key_time = None;
+                false
             } else if rapid_arrival {
                 chat.insert_at_cursor('\n');
                 if is_slash {
@@ -140,7 +150,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                 false
             } else {
                 // Extract input and clear chat, then drop borrow
-                let (input_text, is_slash_cmd) = {
+                let (input_text, is_slash_cmd, mentions) = {
                     let input = chat.input.trim().to_string();
                     if input.is_empty() || (chat.agent_busy && !is_slash) {
                         return false;
@@ -152,18 +162,19 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                         );
                         return false;
                     }
-                    chat.input.clear();
-                    chat.cursor = 0;
+                    let mentions = chat.take_input_mentions();
+                    chat.clear_input();
                     if is_slash {
                         chat.reset_slash_selection();
                     }
-                    (input, is_slash)
+                    (input, is_slash, mentions)
                 };
                 // chat borrow is dropped — can re-borrow app
                 if is_slash_cmd {
                     handle_slash_command(app, &input_text)
                 } else {
-                    app.send_chat_input(input_text);
+                    let turn = app.prepare_chat_turn(input_text, &mentions);
+                    app.send_prepared_chat_turn(turn);
                     false
                 }
             }
@@ -181,6 +192,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         }
         KeyCode::Right => {
             chat.cursor_right();
+            false
+        }
+        KeyCode::Up if is_mention => {
+            chat.mention_selection_up();
             false
         }
         KeyCode::Up if is_slash => {
@@ -201,6 +216,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                     }
                 }
             }
+            false
+        }
+        KeyCode::Down if is_mention => {
+            chat.mention_selection_down();
             false
         }
         KeyCode::Down if is_slash => {
@@ -231,6 +250,11 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.scroll_down();
             false
         }
+        KeyCode::Tab if is_mention => {
+            chat.complete_selected_mention();
+            chat.last_key_time = None;
+            false
+        }
         KeyCode::Tab if is_slash => {
             let matching: Vec<_> = matching_slash_commands(&chat.input).collect();
             if let Some(cmd) =
@@ -247,9 +271,12 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         KeyCode::Char(c) => {
-            chat.insert_at_cursor(c);
+            let opened = chat.insert_at_cursor(c);
             if is_slash {
                 chat.reset_slash_selection();
+            }
+            if opened {
+                app.refresh_chat_mention_candidates();
             }
             false
         }
@@ -1128,6 +1155,71 @@ mod tests {
         assert_eq!(chat.cursor, "/agent".len());
         assert_eq!(chat.current_agent, AgentType::Ask);
 
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn tab_or_enter_completes_a_mention_and_the_next_enter_sends() {
+        use crate::model::chat::{MentionCandidate, MentionKind};
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        for (completion_key, label) in [(KeyCode::Tab, "tab"), (KeyCode::Enter, "enter")] {
+            let root = test_root(&format!("mention-{label}"));
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("note file.txt"), "context").unwrap();
+            let mut app = test_app(&root);
+            app.current_dir = root.to_string_lossy().to_string();
+            app.connected = true;
+            {
+                let chat = app.chat_model_mut().unwrap();
+                chat.insert_at_cursor('@');
+                chat.set_mention_candidates(vec![MentionCandidate {
+                    kind: MentionKind::File,
+                    target: "note file.txt".into(),
+                    description: "file".into(),
+                }]);
+            }
+
+            assert!(!on_key(
+                &mut app,
+                &KeyEvent::new(completion_key, KeyModifiers::NONE)
+            ));
+            assert_eq!(app.chat_model().unwrap().input, "@note file.txt ");
+
+            assert!(!on_key(
+                &mut app,
+                &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
+            ));
+            let chat = app.chat_model().unwrap();
+            assert!(chat.input.is_empty());
+            assert_eq!(chat.messages.len(), 2);
+            assert!(chat.messages[0].is_direct_user_request());
+            assert_eq!(
+                chat.messages[1].source.as_deref(),
+                Some("repository_file:note file.txt")
+            );
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    #[test]
+    fn typing_at_loads_mentions_from_the_chat_working_directory() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("mention-discovery");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("found.rs"), "context").unwrap();
+        let mut app = test_app(&root);
+        app.current_dir = root.to_string_lossy().into_owned();
+
+        on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('@'), KeyModifiers::SHIFT),
+        );
+
+        let chat = app.chat_model().unwrap();
+        assert!(chat.mention_picker_active());
+        assert_eq!(chat.mention_candidate_at(0).unwrap().target, "found.rs");
         let _ = std::fs::remove_dir_all(root);
     }
 

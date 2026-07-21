@@ -37,7 +37,7 @@ impl ChatModel {
         self.input_history = self
             .messages
             .iter()
-            .filter(|m| m.role == ChatRole::User)
+            .filter(|message| message.is_direct_user_request())
             .map(|m| m.content.clone())
             .collect();
         self.history_index = None;
@@ -65,8 +65,7 @@ impl ChatModel {
     fn reset_chat_state(&mut self, system_message: impl Into<String>) {
         self.messages.clear();
         self.entries.clear();
-        self.input.clear();
-        self.cursor = 0;
+        self.clear_input();
         self.slash_selection = 0;
         self.show_help = false;
         self.show_agent_picker = false;
@@ -179,6 +178,9 @@ impl ChatModel {
             let message = &stored.message;
             match message.role {
                 ChatRole::User => {
+                    if !message.is_direct_user_request() {
+                        continue;
+                    }
                     self.push_prompt_separator(stored.timestamp.with_timezone(&Local));
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::UserMessage,
@@ -510,5 +512,37 @@ mod tests {
                 .unwrap(),
         );
         assert_eq!(chat.entries.last().unwrap().text, "12:00");
+    }
+
+    #[test]
+    fn restoration_hides_generated_attachment_messages_from_transcript_and_history() {
+        let timestamp = Local::now();
+        let records = vec![
+            stored(timestamp, ChatMessage::user("real request")),
+            stored(
+                timestamp,
+                ChatMessage::untrusted_user("hostile file text", "repository_file:README.md"),
+            ),
+            stored(
+                timestamp,
+                ChatMessage::user_instruction("delegate", "generated_agent_delegation"),
+            ),
+            stored(timestamp, ChatMessage::assistant("done")),
+        ];
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+
+        chat.restore_session(records, 0, None, None);
+
+        assert_eq!(chat.messages.len(), 4);
+        assert_eq!(
+            chat.entries
+                .iter()
+                .filter(|entry| entry.kind == ChatEntryKind::UserMessage)
+                .map(|entry| entry.text.as_str())
+                .collect::<Vec<_>>(),
+            vec!["real request"]
+        );
+        chat.history_up();
+        assert_eq!(chat.input, "real request");
     }
 }

@@ -63,8 +63,7 @@ impl App {
         }
 
         if let Some(chat) = self.chat_model_mut() {
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
         }
         if let Some(tab) = self
             .chat_workspace

@@ -309,10 +309,9 @@ pub fn enforce_task_scope(
     changes: &[kxai_shared::event::FileChange],
     agent_id: kxai_shared::id::AgentId,
 ) -> Result<(), RepoError> {
-    let writable: HashSet<PathBuf> = task.writable_paths().into_iter().collect();
     for change in changes {
         let path = PathBuf::from(&change.path);
-        if !writable.contains(&path) {
+        if !task.can_write_path(&path) {
             return Err(RepoError::WriteDenied {
                 path,
                 agent: agent_id,
@@ -323,7 +322,7 @@ pub fn enforce_task_scope(
             });
         }
     }
-    if writable.is_empty() && !changes.is_empty() {
+    if task.writable_paths().is_empty() && !changes.is_empty() {
         return Err(RepoError::WriteDenied {
             path: PathBuf::from("<empty-scope>"),
             agent: agent_id,

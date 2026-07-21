@@ -8,7 +8,10 @@ use uuid::Uuid;
 use crate::daemon::DaemonChatBackend;
 use crate::model::{
     Mode,
-    chat::{AgentType, ChatModel, ChatTabId, ChatWorkspace, SpatialDirection},
+    chat::{
+        AgentType, ChatModel, ChatTabId, ChatWorkspace, InputMention, PreparedChatTurn,
+        SpatialDirection, mention_candidates,
+    },
 };
 use crate::session::SessionStore;
 use crate::session::{AutoCompactOverride, CompactionRecord};
@@ -44,7 +47,7 @@ pub(super) struct PendingCompaction {
     kept: Vec<ChatMessage>,
     agent: String,
     model: String,
-    queued_input: Option<String>,
+    queued_turn: Option<PreparedChatTurn>,
     before_tokens: u64,
     base_usage: u64,
     base_telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
@@ -647,8 +650,7 @@ impl App {
             chat.show_agent_picker = false;
             chat.show_theme_picker = false;
             chat.theme_picker_items.clear();
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
         }
     }
 
@@ -804,7 +806,41 @@ impl App {
         self.set_current_session_to_focused();
     }
 
-    pub fn send_chat_input(&mut self, input: String) {
+    fn mention_project_root(&self) -> std::path::PathBuf {
+        resolve_project_root(Path::new(&self.current_dir))
+    }
+
+    pub fn refresh_chat_mention_candidates(&mut self) {
+        let supports_agents = self
+            .chat_model()
+            .is_some_and(|chat| chat.has_tool("run_agent_task"));
+        let agents = supports_agents
+            .then(|| {
+                self.daemon
+                    .get_agent_profiles()
+                    .iter()
+                    .filter(|(name, _)| name.as_str() != "compactor")
+                    .map(|(name, profile)| (name.clone(), profile.description.clone()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        let root = self.mention_project_root();
+        let ignore_set = kxai_infrastructure::chat_tools::load_agentignore(&root.join(".koteli"));
+        let candidates = mention_candidates(&root, &ignore_set, agents);
+        if let Some(chat) = self.chat_model_mut()
+            && chat.mention_picker_active()
+        {
+            chat.set_mention_candidates(candidates);
+        }
+    }
+
+    pub fn prepare_chat_turn(&self, input: String, mentions: &[InputMention]) -> PreparedChatTurn {
+        let root = self.mention_project_root();
+        let ignore_set = kxai_infrastructure::chat_tools::load_agentignore(&root.join(".koteli"));
+        PreparedChatTurn::from_mentions(input, mentions, &root, &ignore_set)
+    }
+
+    pub fn send_prepared_chat_turn(&mut self, mut turn: PreparedChatTurn) {
         let Some(tab_id) = self
             .chat_workspace
             .as_ref()
@@ -813,8 +849,8 @@ impl App {
             return;
         };
         if let Some(pending) = self.pending_compactions.get_mut(&tab_id) {
-            if pending.queued_input.is_none() {
-                pending.queued_input = Some(input);
+            if pending.queued_turn.is_none() {
+                pending.queued_turn = Some(turn);
             }
             if let Some(chat) = self.chat_model_mut() {
                 chat.notify_info("Queued until compaction finishes.");
@@ -824,16 +860,21 @@ impl App {
 
         let should_compact = self
             .chat_model()
-            .is_some_and(|chat| chat.should_auto_compact(&input));
-        if should_compact && self.start_chat_compaction(Some(input.clone()), true) {
+            .is_some_and(|chat| chat.should_auto_compact_turn(&turn.messages));
+        if should_compact && self.start_chat_compaction(Some(turn.clone()), true) {
             return;
         }
         if let Some(chat) = self.chat_model_mut() {
-            chat.send(input);
+            chat.fit_prepared_turn(&mut turn);
+            chat.send_prepared(turn);
         }
     }
 
-    fn start_chat_compaction(&mut self, queued_input: Option<String>, automatic: bool) -> bool {
+    fn start_chat_compaction(
+        &mut self,
+        queued_turn: Option<PreparedChatTurn>,
+        automatic: bool,
+    ) -> bool {
         let Some(tab_id) = self
             .chat_workspace
             .as_ref()
@@ -951,7 +992,7 @@ impl App {
                 kept,
                 agent,
                 model,
-                queued_input,
+                queued_turn,
                 before_tokens,
                 base_usage,
                 base_telemetry,
@@ -1029,8 +1070,9 @@ impl App {
                 .map(|tab| &mut tab.chat)
             {
                 chat.notify_warn(result.error.unwrap_or_else(|| "Compaction failed.".into()));
-                if let Some(input) = pending.queued_input {
-                    chat.send(input);
+                if let Some(mut turn) = pending.queued_turn {
+                    chat.fit_prepared_turn(&mut turn);
+                    chat.send_prepared(turn);
                 }
             }
             return;
@@ -1066,8 +1108,9 @@ impl App {
             (Ok(()), Some(chat)) => {
                 chat.last_telemetry = telemetry;
                 chat.apply_persisted_compaction(summary, pending.kept);
-                if let Some(input) = pending.queued_input {
-                    chat.send(input);
+                if let Some(mut turn) = pending.queued_turn {
+                    chat.fit_prepared_turn(&mut turn);
+                    chat.send_prepared(turn);
                 }
             }
             (Ok(()), None) => {}
@@ -1077,8 +1120,9 @@ impl App {
                 self.session_store
                     .update_telemetry(pending.session_id, telemetry);
                 chat.notify_warn(format!("Compaction persistence failed: {error}"));
-                if let Some(input) = pending.queued_input {
-                    chat.send(input);
+                if let Some(mut turn) = pending.queued_turn {
+                    chat.fit_prepared_turn(&mut turn);
+                    chat.send_prepared(turn);
                 }
             }
             (Err(_), None) => {

@@ -286,6 +286,8 @@ impl BehaviorFactory for AppBehaviorFactory {
                 } else {
                     let resource = if ctx.id == "." {
                         ResourcePattern("**".into())
+                    } else if ctx.id.ends_with(['/', '\\']) {
+                        ResourcePattern(format!("{}*", ctx.id))
                     } else {
                         ResourcePattern(ctx.id.clone())
                     };

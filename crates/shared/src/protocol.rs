@@ -110,6 +110,15 @@ impl ChatMessage {
             source: Some("compacted_history".into()),
         }
     }
+
+    pub fn is_direct_user_request(&self) -> bool {
+        self.role == ChatRole::User
+            && matches!(
+                self.trust,
+                ContextTrust::Legacy | ContextTrust::UserInstruction
+            )
+            && matches!(self.source.as_deref(), None | Some("user_request"))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -424,6 +433,34 @@ mod tests {
         assert_eq!(decoded.profile_name.as_deref(), Some("build"));
         assert_eq!(decoded.messages[0].tool_calls[0].name, "read_file");
         assert_eq!(decoded.tools[0].name, "read_file");
+    }
+
+    #[test]
+    fn direct_user_requests_exclude_generated_user_role_messages() {
+        assert!(ChatMessage::user("request").is_direct_user_request());
+        assert!(
+            ChatMessage {
+                role: ChatRole::User,
+                content: "legacy".into(),
+                tool_call_id: None,
+                tool_calls: Vec::new(),
+                trust: ContextTrust::Legacy,
+                source: None,
+            }
+            .is_direct_user_request()
+        );
+        assert!(
+            !ChatMessage::untrusted_user("file", "repository_file:README.md")
+                .is_direct_user_request()
+        );
+        assert!(
+            !ChatMessage::user_instruction("delegate", "generated_agent_delegation")
+                .is_direct_user_request()
+        );
+        let mut mislabeled = ChatMessage::untrusted_user("file", "user_request");
+        assert!(!mislabeled.is_direct_user_request());
+        mislabeled.trust = ContextTrust::UserInstruction;
+        assert!(mislabeled.is_direct_user_request());
     }
 }
 

@@ -2,7 +2,8 @@ use async_trait::async_trait;
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use kxai_core::tool::{Tool, ToolDef, ToolResult};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 pub struct SearchFiles {
     root_dir: String,
@@ -69,14 +70,15 @@ impl Tool for SearchFiles {
         let root = Path::new(&self.root_dir);
         let mut results = Vec::new();
 
-        match walk_dir(
-            root,
-            root,
-            &globset,
-            max_results,
-            &mut results,
-            &self.ignore_set,
-        ) {
+        match visit_repository(root, root, &self.ignore_set, |rel, is_dir| {
+            if results.len() >= max_results {
+                return false;
+            }
+            if !is_dir && globset.is_match(rel) {
+                results.push(root.join(rel).to_string_lossy().to_string());
+            }
+            results.len() < max_results
+        }) {
             Ok(_) => {
                 if results.is_empty() {
                     ToolResult::Text("No matching files found.".into())
@@ -89,44 +91,82 @@ impl Tool for SearchFiles {
     }
 }
 
-fn walk_dir(
-    dir: &Path,
+pub fn visit_repository(
     root: &Path,
-    globset: &GlobSet,
-    max: usize,
-    results: &mut Vec<String>,
+    start: &Path,
     ignore_set: &Option<GlobSet>,
+    mut visitor: impl FnMut(&Path, bool) -> bool,
 ) -> Result<(), String> {
-    if results.len() >= max {
-        return Ok(());
+    let canonical_root = std::fs::canonicalize(root)
+        .map_err(|error| format!("canonicalize repository root: {error}"))?;
+    let canonical_start = std::fs::canonicalize(start)
+        .map_err(|error| format!("canonicalize repository path: {error}"))?;
+    if !canonical_start.starts_with(&canonical_root) {
+        return Err("repository path escaped its root".into());
     }
-    let entries = std::fs::read_dir(dir).map_err(|e| format!("read_dir error: {e}"))?;
-    for entry in entries {
-        if results.len() >= max {
-            break;
-        }
-        let entry = entry.map_err(|e| format!("entry error: {e}"))?;
-        let path = entry.path();
-        if path.is_dir() {
-            if !is_ignored(&path, root, ignore_set) {
-                walk_dir(&path, root, globset, max, results, ignore_set)?;
-            }
-        } else if !is_ignored(&path, root, ignore_set) {
-            let rel = path.strip_prefix(root).unwrap_or(&path);
-            if globset.is_match(rel) {
-                results.push(path.to_string_lossy().to_string());
-            }
-        }
-    }
+    let mut visited = HashSet::from([canonical_start.clone()]);
+    visit_dir(
+        &canonical_start,
+        &canonical_root,
+        &canonical_root,
+        ignore_set,
+        &mut visited,
+        &mut visitor,
+    )?;
     Ok(())
 }
 
-fn is_ignored(path: &Path, root: &Path, ignore_set: &Option<GlobSet>) -> bool {
-    match ignore_set {
-        Some(set) => {
-            let rel = path.strip_prefix(root).unwrap_or(path);
-            set.is_match(rel)
+fn visit_dir(
+    dir: &Path,
+    root: &Path,
+    canonical_root: &Path,
+    ignore_set: &Option<GlobSet>,
+    visited: &mut HashSet<PathBuf>,
+    visitor: &mut impl FnMut(&Path, bool) -> bool,
+) -> Result<bool, String> {
+    let mut entries = std::fs::read_dir(dir)
+        .map_err(|error| format!("read_dir {}: {error}", dir.display()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("directory entry error: {error}"))?;
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+
+    for entry in entries {
+        let path = entry.path();
+        let rel = path.strip_prefix(root).unwrap_or(&path);
+        if is_ignored(rel, ignore_set) {
+            continue;
         }
-        None => false,
+
+        let canonical = match std::fs::canonicalize(&path) {
+            Ok(path) if path.starts_with(canonical_root) => path,
+            _ => continue,
+        };
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(_) => continue,
+        };
+        let is_dir = metadata.is_dir();
+        if !visitor(rel, is_dir) {
+            return Ok(false);
+        }
+        if is_dir
+            && visited.insert(canonical)
+            && !visit_dir(&path, root, canonical_root, ignore_set, visited, visitor)?
+        {
+            return Ok(false);
+        }
     }
+    Ok(true)
+}
+
+fn is_ignored(rel: &Path, ignore_set: &Option<GlobSet>) -> bool {
+    if rel.starts_with(".git")
+        || rel.starts_with(Path::new(".kxai/store"))
+        || rel.starts_with(Path::new(".kxai/session"))
+    {
+        return true;
+    }
+    ignore_set
+        .as_ref()
+        .is_some_and(|set| set.is_match(rel) || set.is_match(format!("{}/", rel.to_string_lossy())))
 }

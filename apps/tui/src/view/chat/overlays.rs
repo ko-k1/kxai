@@ -14,11 +14,134 @@ use crate::view::theme::*;
 use super::wrap_line_raw;
 
 const SLASH_COMMAND_VISIBLE_ROWS: usize = 10;
+const MENTION_VISIBLE_ROWS: usize = 10;
 
 fn thinking_color(angle: f64) -> Color {
     let shaped = angle + 0.35 * (2.0 * angle).sin();
     let weight = (shaped.sin() + 1.0) * 0.5;
     blend(theme().muted, theme().text, weight)
+}
+
+fn styled_input_line(chat: &ChatModel) -> Line<'static> {
+    let mut spans = Vec::new();
+    let mut cursor = 0;
+    for mention in chat.completed_mentions() {
+        if mention.range.start < cursor
+            || mention.range.end > chat.input.len()
+            || !chat.input.is_char_boundary(mention.range.start)
+            || !chat.input.is_char_boundary(mention.range.end)
+        {
+            continue;
+        }
+        if cursor < mention.range.start {
+            spans.push(Span::raw(
+                chat.input[cursor..mention.range.start].to_string(),
+            ));
+        }
+        spans.push(Span::styled(
+            chat.input[mention.range.clone()].to_string(),
+            Style::default()
+                .fg(theme().link)
+                .add_modifier(Modifier::UNDERLINED),
+        ));
+        cursor = mention.range.end;
+    }
+    if cursor < chat.input.len() {
+        spans.push(Span::raw(chat.input[cursor..].to_string()));
+    }
+    Line::from(spans)
+}
+
+fn chat_input_lines(
+    chat: &ChatModel,
+    thinking_wave_phase: f64,
+    width: usize,
+) -> Vec<Line<'static>> {
+    if !chat.agent_busy {
+        if chat.input.is_empty() {
+            return vec![Line::from("")];
+        }
+        return wrap_line_raw(&styled_input_line(chat), width);
+    }
+    let spinner = chat
+        .thinking_anim
+        .as_ref()
+        .map(|animation| animation.current())
+        .unwrap_or("⠸⠉");
+    let mut spans = spinner
+        .chars()
+        .enumerate()
+        .map(|(index, character)| {
+            Span::styled(
+                character.to_string(),
+                Style::default().fg(thinking_color(thinking_wave_phase + index as f64 * 0.2)),
+            )
+        })
+        .collect::<Vec<_>>();
+    spans.push(Span::raw(" "));
+    if chat.input.is_empty() {
+        spans.extend("Thinking...".chars().enumerate().map(|(index, character)| {
+            Span::styled(
+                character.to_string(),
+                Style::default().fg(thinking_color(
+                    thinking_wave_phase + (spinner.len() + 1 + index) as f64 * 0.2,
+                )),
+            )
+        }));
+    } else {
+        spans.extend(styled_input_line(chat).spans);
+    }
+    wrap_line_raw(&Line::from(spans), width)
+}
+
+fn visual_position(lines: &[Line<'_>], mut offset: usize) -> (usize, usize) {
+    for (line_index, line) in lines.iter().enumerate() {
+        let line_chars = line
+            .spans
+            .iter()
+            .map(|span| span.content.chars().count())
+            .sum::<usize>();
+        if offset < line_chars {
+            let prefix = line
+                .spans
+                .iter()
+                .flat_map(|span| span.content.chars())
+                .take(offset)
+                .collect::<String>();
+            return (line_index, Line::from(prefix).width());
+        }
+        offset = offset.saturating_sub(line_chars);
+    }
+    (
+        lines.len().saturating_sub(1),
+        lines.last().map(Line::width).unwrap_or(0),
+    )
+}
+
+fn mention_anchor(chat: &ChatModel, thinking_wave_phase: f64, input_area: Rect) -> (u16, u16) {
+    let input_lines = chat_input_lines(
+        chat,
+        thinking_wave_phase,
+        input_area.width.saturating_sub(2).max(1) as usize,
+    );
+    let spinner_chars = usize::from(chat.agent_busy)
+        * (chat
+            .thinking_anim
+            .as_ref()
+            .map(|animation| animation.current().chars().count())
+            .unwrap_or(0)
+            + 1);
+    let trigger = chat.mention_trigger.unwrap_or(chat.cursor);
+    let visible_trigger = spinner_chars
+        + chat.input[..trigger]
+            .chars()
+            .filter(|character| *character != '\n')
+            .count();
+    let (line, column) = visual_position(&input_lines, visible_trigger);
+    (
+        (input_area.x + 1 + column as u16).min(input_area.x + input_area.width.saturating_sub(2)),
+        (input_area.y + 1 + line as u16).min(input_area.y + input_area.height.saturating_sub(2)),
+    )
 }
 
 pub(super) fn render_chat_overlays(
@@ -45,11 +168,16 @@ pub(super) fn render_chat_overlays(
 }
 
 pub(super) fn should_show_slash_pane(chat: &ChatModel, shell_visible: bool) -> bool {
-    should_show_slash_pane_for_state(
-        &chat.input,
-        chat.pending_confirmation.is_some(),
-        shell_visible,
-    )
+    !chat.mention_picker_active()
+        && should_show_slash_pane_for_state(
+            &chat.input,
+            chat.pending_confirmation.is_some(),
+            shell_visible,
+        )
+}
+
+pub(super) fn should_show_mention_pane(chat: &ChatModel, shell_visible: bool) -> bool {
+    !shell_visible && chat.pending_confirmation.is_none() && chat.mention_picker_active()
 }
 
 fn should_show_slash_pane_for_state(
@@ -692,46 +820,7 @@ pub(super) fn render_slash_pane(
         .min(input_area.width.saturating_sub(2) as usize)
         .max(1);
 
-    let input_lines = if chat.agent_busy {
-        let spinner = chat
-            .thinking_anim
-            .as_ref()
-            .map(|a| a.current())
-            .unwrap_or("⠸⠉");
-        let phase = thinking_wave_phase;
-        let spinner_spans: Vec<Span> = spinner
-            .chars()
-            .enumerate()
-            .map(|(i, c)| {
-                let angle = phase + i as f64 * 0.2;
-                Span::styled(c.to_string(), Style::default().fg(thinking_color(angle)))
-            })
-            .collect::<Vec<_>>();
-        if chat.input.is_empty() {
-            let text = "Thinking...";
-            let text_spans: Vec<Span> = text
-                .chars()
-                .enumerate()
-                .map(|(i, c)| {
-                    let angle = phase + (spinner.len() + 1 + i) as f64 * 0.2;
-                    Span::styled(c.to_string(), Style::default().fg(thinking_color(angle)))
-                })
-                .collect::<Vec<_>>();
-            let mut spans = spinner_spans;
-            spans.push(Span::raw(" "));
-            spans.extend(text_spans);
-            vec![Line::from(spans)]
-        } else {
-            let mut spans = spinner_spans;
-            spans.push(Span::raw(" "));
-            spans.push(Span::raw(chat.input.clone()));
-            wrap_line_raw(&Line::from(spans), inner_w)
-        }
-    } else if chat.input.is_empty() {
-        vec![Line::from(Span::raw(""))]
-    } else {
-        wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), inner_w)
-    };
+    let input_lines = chat_input_lines(chat, thinking_wave_phase, inner_w);
 
     let sep = Line::from(Span::raw("─".repeat(inner_w)));
 
@@ -784,23 +873,117 @@ pub(super) fn render_slash_pane(
                 .chars()
                 .filter(|&c| c != '\n')
                 .count();
-        let mut cursor_visual_line = input_lines.len().saturating_sub(1);
-        let mut cursor_visual_col = input_lines.last().map(|l| l.width()).unwrap_or(0);
-        let mut char_count = 0;
-        for (i, line) in input_lines.iter().enumerate() {
-            let line_chars: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
-            if char_count + line_chars > visible_cursor {
-                cursor_visual_line = i;
-                cursor_visual_col = visible_cursor - char_count;
-                break;
-            }
-            char_count += line_chars;
-        }
+        let (cursor_visual_line, cursor_visual_col) = visual_position(&input_lines, visible_cursor);
         let cursor_row = popup_area.y + 1 + input_start_line as u16 + cursor_visual_line as u16;
         let cursor_col = (popup_area.x + 1 + cursor_visual_col as u16)
             .min(popup_area.x + popup_area.width.saturating_sub(2));
         f.set_cursor_position((cursor_col, cursor_row));
     }
+}
+
+pub(super) fn render_mention_pane(
+    f: &mut Frame,
+    chat: &ChatModel,
+    thinking_wave_phase: f64,
+    input_area: Rect,
+) {
+    let total = chat.mention_candidate_count();
+    let selected = chat.mention_selection.min(total.saturating_sub(1));
+    let start = slash_command_window_start(total, selected);
+    let mut rows = (start..total.min(start + MENTION_VISIBLE_ROWS))
+        .filter_map(|index| {
+            let candidate = chat.mention_candidate_at(index)?;
+            let is_selected = index == selected;
+            let name_style = if is_selected {
+                Style::default()
+                    .fg(theme().accent)
+                    .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+            } else {
+                Style::default()
+                    .fg(theme().accent)
+                    .add_modifier(Modifier::BOLD)
+            };
+            let detail = if candidate.description.is_empty() {
+                candidate.kind.label()
+            } else {
+                &candidate.description
+            };
+            let detail_style = if is_selected {
+                Style::default()
+                    .fg(theme().muted_light)
+                    .add_modifier(Modifier::ITALIC)
+            } else {
+                Style::default().fg(theme().muted)
+            };
+            let line = Line::from(vec![
+                Span::styled(format!("@{}", candidate.target), name_style),
+                Span::styled(format!("  {detail}"), detail_style),
+            ]);
+            Some(if is_selected {
+                line.style(Style::default().bg(theme().selected))
+            } else {
+                line
+            })
+        })
+        .collect::<Vec<_>>();
+
+    if total > MENTION_VISIBLE_ROWS {
+        let max_width = rows.iter().map(Line::width).max().unwrap_or(0);
+        let thumb_height =
+            (MENTION_VISIBLE_ROWS * MENTION_VISIBLE_ROWS / total).clamp(1, MENTION_VISIBLE_ROWS);
+        let thumb_position =
+            start * (MENTION_VISIBLE_ROWS - thumb_height) / (total - MENTION_VISIBLE_ROWS);
+        for (row, line) in rows.iter_mut().enumerate() {
+            line.spans
+                .push(Span::raw(" ".repeat(max_width - line.width() + 1)));
+            line.spans.push(Span::styled(
+                "█",
+                Style::default().fg(
+                    if row >= thumb_position && row < thumb_position + thumb_height {
+                        theme().accent
+                    } else {
+                        theme().border
+                    },
+                ),
+            ));
+        }
+    }
+
+    let no_match = total == 0;
+    let mut content = rows;
+    if no_match {
+        content.push(Line::from(Span::styled(
+            "  No mentions found",
+            Style::default().fg(theme().error),
+        )));
+    }
+    let (anchor_x, anchor_y) = mention_anchor(chat, thinking_wave_phase, input_area);
+    let minimum_width = input_area.width.min(4);
+    let popup_x = anchor_x.min(
+        input_area
+            .x
+            .saturating_add(input_area.width.saturating_sub(minimum_width)),
+    );
+    let available_width = input_area
+        .x
+        .saturating_add(input_area.width)
+        .saturating_sub(popup_x);
+    let popup_width = ((content.iter().map(Line::width).max().unwrap_or(0) + 4) as u16)
+        .min(available_width)
+        .max(minimum_width);
+    let popup_height = ((content.len() + 2) as u16).min(anchor_y.max(1));
+    let popup_area = Rect {
+        x: popup_x,
+        y: anchor_y.saturating_sub(popup_height),
+        width: popup_width,
+        height: popup_height,
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(theme().accent));
+    clear(f, popup_area);
+    f.render_widget(Paragraph::new(Text::from(content)).block(block), popup_area);
 }
 
 fn slash_command_window_start(total: usize, selected: usize) -> usize {
@@ -841,44 +1024,7 @@ pub(super) fn render_input_with_focus(
             agent_color
         }));
     let input_inner = (area.width.saturating_sub(2) as usize).max(1);
-    let input_lines: Vec<Line> = if chat.agent_busy {
-        let spinner = chat
-            .thinking_anim
-            .as_ref()
-            .map(|a| a.current())
-            .unwrap_or("⠸⠉");
-        let phase = thinking_wave_phase;
-        let spinner_spans: Vec<Span> = spinner
-            .chars()
-            .enumerate()
-            .map(|(i, c)| {
-                let angle = phase + i as f64 * 0.2;
-                Span::styled(c.to_string(), Style::default().fg(thinking_color(angle)))
-            })
-            .collect::<Vec<_>>();
-        if chat.input.is_empty() {
-            let text = "Thinking...";
-            let text_spans: Vec<Span> = text
-                .chars()
-                .enumerate()
-                .map(|(i, c)| {
-                    let angle = phase + (spinner.len() + 1 + i) as f64 * 0.2;
-                    Span::styled(c.to_string(), Style::default().fg(thinking_color(angle)))
-                })
-                .collect::<Vec<_>>();
-            let mut spans = spinner_spans;
-            spans.push(Span::raw(" "));
-            spans.extend(text_spans);
-            vec![Line::from(spans)]
-        } else {
-            let mut spans = spinner_spans;
-            spans.push(Span::raw(" "));
-            spans.push(Span::raw(chat.input.clone()));
-            wrap_line_raw(&Line::from(spans), input_inner)
-        }
-    } else {
-        wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), input_inner)
-    };
+    let input_lines = chat_input_lines(chat, thinking_wave_phase, input_inner);
     f.render_widget(
         Paragraph::new(Text::from(input_lines.clone())).block(input_block),
         area,
@@ -899,18 +1045,7 @@ pub(super) fn render_input_with_focus(
             .filter(|&c| c != '\n')
             .count()
             + prefix_chars;
-        let mut cursor_visual_line = input_lines.len().saturating_sub(1);
-        let mut cursor_visual_col = input_lines.last().map(|l| l.width()).unwrap_or(0);
-        let mut char_count = 0;
-        for (i, line) in input_lines.iter().enumerate() {
-            let line_chars: usize = line.spans.iter().map(|s| s.content.chars().count()).sum();
-            if char_count + line_chars > visible_cursor {
-                cursor_visual_line = i;
-                cursor_visual_col = visible_cursor - char_count;
-                break;
-            }
-            char_count += line_chars;
-        }
+        let (cursor_visual_line, cursor_visual_col) = visual_position(&input_lines, visible_cursor);
         let cursor_col =
             (area.x + 1 + cursor_visual_col as u16).min(area.x + area.width.saturating_sub(2));
         let cursor_row = area.y + 1 + cursor_visual_line as u16;
@@ -921,6 +1056,29 @@ pub(super) fn render_input_with_focus(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use async_trait::async_trait;
+    use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
+    use kxai_core::tool::{ChatMessage, ToolDef};
+    use std::sync::Arc;
+
+    struct NoopBackend;
+
+    #[async_trait]
+    impl ChatBackend for NoopBackend {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, String> {
+            Ok(ChatResponse {
+                content: String::new(),
+                tool_calls: Vec::new(),
+                token_usage: 0,
+                telemetry: None,
+            })
+        }
+    }
 
     #[test]
     fn slash_popup_is_hidden_while_confirmation_is_pending() {
@@ -935,6 +1093,40 @@ mod tests {
         assert_eq!(slash_command_window_start(14, 9), 0);
         assert_eq!(slash_command_window_start(14, 10), 1);
         assert_eq!(slash_command_window_start(14, 13), 4);
+    }
+
+    #[test]
+    fn completed_mentions_use_markdown_link_style() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.input = "see @src/lib.rs now".into();
+        chat.input_mentions.push(crate::model::chat::InputMention {
+            range: 4..15,
+            kind: crate::model::chat::MentionKind::File,
+            target: "src/lib.rs".into(),
+            generated_separator: false,
+        });
+
+        let line = styled_input_line(&chat);
+        let mention = line
+            .spans
+            .iter()
+            .find(|span| span.content == "@src/lib.rs")
+            .unwrap();
+        assert_eq!(mention.style.fg, Some(theme().link));
+        assert!(mention.style.add_modifier.contains(Modifier::UNDERLINED));
+    }
+
+    #[test]
+    fn mention_pane_anchors_to_the_wrapped_at_character() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.insert_str_at_cursor("123456 ");
+        chat.insert_at_cursor('@');
+        chat.insert_at_cursor('x');
+
+        assert_eq!(
+            mention_anchor(&chat, 0.0, Rect::new(10, 20, 10, 4)),
+            (11, 22)
+        );
     }
 
     #[test]

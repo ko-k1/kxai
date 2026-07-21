@@ -535,12 +535,10 @@ pub fn whole_turn_split(
     messages: &[kxai_core::tool::ChatMessage],
     target_tokens: Option<u64>,
 ) -> Option<usize> {
-    use kxai_core::tool::ChatRole;
-
     let user_starts: Vec<usize> = messages
         .iter()
         .enumerate()
-        .filter_map(|(index, message)| (message.role == ChatRole::User).then_some(index))
+        .filter_map(|(index, message)| message.is_direct_user_request().then_some(index))
         .collect();
     if user_starts.len() < 2 {
         return None;
@@ -589,7 +587,7 @@ pub fn local_structured_summary(
         .iter()
         .enumerate()
         .rev()
-        .find(|(_, message)| message.role == ChatRole::User);
+        .find(|(_, message)| message.is_direct_user_request());
     let mut lines = vec!["## Compacted History".to_string()];
     if let Some((index, message)) = latest_user {
         lines.push(format!(
@@ -657,6 +655,23 @@ mod session_tests {
             100,
         );
         assert!(summary.contains("Latest removed user request (3): latest instruction"));
+    }
+
+    #[test]
+    fn attachments_and_delegation_stay_grouped_with_their_direct_request() {
+        let messages = vec![
+            ChatMessage::user("old".repeat(40)),
+            ChatMessage::untrusted_user("large attachment", "repository_file:src/lib.rs"),
+            ChatMessage::user_instruction("delegate", "generated_agent_delegation"),
+            ChatMessage::assistant("done"),
+            ChatMessage::user("new request"),
+            ChatMessage::assistant("answer"),
+        ];
+
+        assert_eq!(whole_turn_split(&messages, Some(10)), Some(4));
+        let summary = local_structured_summary(&messages[..4], 100);
+        assert!(summary.contains("Latest removed user request (1): old"));
+        assert!(!summary.contains("Latest removed user request (3)"));
     }
 
     #[test]

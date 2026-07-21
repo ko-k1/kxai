@@ -219,16 +219,9 @@ impl CommandValidationPipeline {
     }
 
     fn semantic_validation(&self, task: &Task, changes: &[FileChange]) -> ValidationResult {
-        let writable = task.writable_paths();
         for change in changes {
             let path = PathBuf::from(&change.path);
-            let is_writable = writable.iter().any(|allowed| {
-                // Compare path components to handle differences in form (./, ../, separators)
-                let change_components: Vec<_> = path.components().collect();
-                let allowed_components: Vec<_> = allowed.components().collect();
-                change_components == allowed_components
-            });
-            if !is_writable {
+            if !task.can_write_path(&path) {
                 return ValidationResult {
                     check_name: "Semantic".into(),
                     passed: false,

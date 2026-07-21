@@ -34,7 +34,7 @@ impl SessionStore {
         model: &str,
         token_usage: u64,
     ) {
-        let title_candidate = if message.role == ChatRole::User {
+        let title_candidate = if message.is_direct_user_request() {
             Some(message.content.chars().take(60).collect::<String>())
         } else {
             None

@@ -9,7 +9,7 @@ use kxai_core::tool::{ChatMessage, Tool};
 use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
 use tokio::sync::mpsc;
 
-use super::{ChatEntry, ChatEntryKind, ChatModel, ToolActionState};
+use super::{ChatEntry, ChatEntryKind, ChatModel, PreparedChatTurn, ToolActionState};
 
 pub struct PendingConfirmation {
     pub details: String,
@@ -23,9 +23,15 @@ pub struct PendingConfirmation {
 
 impl ChatModel {
     pub fn send(&mut self, input: String) {
-        if input.is_empty() || self.agent_busy {
+        self.send_prepared(PreparedChatTurn::text(input));
+    }
+
+    pub fn send_prepared(&mut self, turn: PreparedChatTurn) {
+        if turn.visible_prompt.is_empty() || self.agent_busy {
             return;
         }
+
+        let input = turn.visible_prompt;
 
         self.push_prompt_separator(Local::now());
 
@@ -38,13 +44,12 @@ impl ChatModel {
             cached_width: 0,
         });
         self.scroll_to_end();
-        self.input.clear();
-        self.cursor = 0;
+        self.clear_input();
         self.input_history.push(input.clone());
         self.history_index = None;
         self.history_saved_input.clear();
 
-        self.messages.push(ChatMessage::user(input.clone()));
+        self.messages.extend(turn.messages);
         self.pending_input = Some(input);
     }
 

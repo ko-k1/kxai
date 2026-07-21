@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use kxai_core::tool::{Tool, ToolDef, ToolResult};
+use kxai_shared::task::target_includes_path;
 use serde_json::{Value, json};
 
 use crate::repository::Repository;
@@ -98,7 +99,11 @@ impl Tool for RepositoryWriteFile {
             return ToolResult::Error("missing 'content' argument".into());
         };
 
-        if !self.writable_paths.iter().any(|writable| writable == &path) {
+        if !self
+            .writable_paths
+            .iter()
+            .any(|writable| target_includes_path(&writable.to_string_lossy(), &path))
+        {
             return ToolResult::Error(format!(
                 "path '{}' is not in the writable scope of this task",
                 path.display()

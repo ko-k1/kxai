@@ -139,4 +139,39 @@ impl Task {
             .map(|ctx| std::path::PathBuf::from(&ctx.id))
             .collect()
     }
+
+    pub fn can_write_path(&self, path: &std::path::Path) -> bool {
+        self.context_refs.iter().any(|ctx| {
+            matches!(ctx.kind, ContextKind::File)
+                && ctx.scope == Scope::ReadWrite
+                && target_includes_path(&ctx.id, path)
+        })
+    }
+}
+
+pub fn target_includes_path(target: &str, path: &std::path::Path) -> bool {
+    target == "."
+        || if target.ends_with(['/', '\\']) {
+            path.starts_with(std::path::Path::new(target))
+        } else {
+            path == std::path::Path::new(target)
+        }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::target_includes_path;
+    use std::path::Path;
+
+    #[test]
+    fn directory_and_repository_targets_include_descendants() {
+        assert!(target_includes_path("src/", Path::new("src/lib.rs")));
+        assert!(!target_includes_path("src/", Path::new("tests/lib.rs")));
+        assert!(!target_includes_path("src/", Path::new("src-other/lib.rs")));
+        assert!(target_includes_path(".", Path::new("any/path.rs")));
+        assert!(!target_includes_path(
+            "src/lib.rs",
+            Path::new("src/other.rs")
+        ));
+    }
 }

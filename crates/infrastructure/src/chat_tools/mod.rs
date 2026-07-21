@@ -11,7 +11,7 @@ pub use daemon_agent_task::DaemonRunAgentTask;
 pub use file_ops::ReadFile;
 pub use grep::GrepCode;
 pub use run_cmd::RunCommand;
-pub use search::SearchFiles;
+pub use search::{SearchFiles, visit_repository};
 pub use write_fs::WriteFile;
 
 use std::path::Path;

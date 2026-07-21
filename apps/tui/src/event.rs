@@ -127,6 +127,7 @@ pub fn handle_mouse(ev: MouseEvent, app: &mut App) {
 pub fn handle_paste(text: &str, app: &mut App) {
     match app.mode {
         Mode::Chat => {
+            let mut refresh_mentions = false;
             if app.statusbar_preferences_open {
                 // The preference overlay owns input while open.
             } else if app.shell_input_active() {
@@ -146,8 +147,11 @@ pub fn handle_paste(text: &str, app: &mut App) {
                 } else if chat.show_agent_picker || chat.show_theme_picker || chat.show_help {
                     // Focused overlays consume paste rather than writing into hidden chat input.
                 } else {
-                    chat.insert_str_at_cursor(text);
+                    refresh_mentions = chat.insert_str_at_cursor(text);
                 }
+            }
+            if refresh_mentions {
+                app.refresh_chat_mention_candidates();
             }
         }
         Mode::Submit => {

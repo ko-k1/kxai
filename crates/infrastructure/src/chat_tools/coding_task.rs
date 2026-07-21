@@ -80,7 +80,7 @@ impl Tool for RunAgentTask {
             .as_str()
             .unwrap_or("untitled task")
             .to_string();
-        let targets: Vec<String> = args["targets"]
+        let mut targets: Vec<String> = args["targets"]
             .as_array()
             .map(|a| {
                 a.iter()
@@ -88,6 +88,9 @@ impl Tool for RunAgentTask {
                     .collect()
             })
             .unwrap_or_default();
+        if targets.is_empty() {
+            targets.push(".".into());
+        }
         let kind = args["kind"].as_str().unwrap_or("implement").to_lowercase();
 
         let profile_override = args["agent"].as_str().map(|s| s.to_string());

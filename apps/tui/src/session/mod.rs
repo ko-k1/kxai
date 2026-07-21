@@ -158,6 +158,30 @@ mod tests {
     }
 
     #[test]
+    fn attachment_messages_do_not_generate_session_titles() {
+        let root = test_root();
+        let mut store = SessionStore::new(&root);
+        let sid = store.create_session("Ask", "test-model");
+        store.append_chat_message(
+            sid,
+            ChatMessage::untrusted_user("file contents", "repository_file:README.md"),
+            "Ask",
+            "test-model",
+            0,
+        );
+        assert!(store.current_info().unwrap().title.is_empty());
+
+        store.append_chat_message(
+            sid,
+            ChatMessage::user("real request"),
+            "Ask",
+            "test-model",
+            0,
+        );
+        assert_eq!(store.current_info().unwrap().title, "real request");
+    }
+
+    #[test]
     fn prunes_only_empty_untitled_placeholder_sessions_on_load() {
         let root = test_root();
         let kxai_dir = root.join(".kxai");

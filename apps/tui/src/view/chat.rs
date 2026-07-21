@@ -32,7 +32,8 @@ use messages::{
     render_response_footer, render_user_message,
 };
 use overlays::{
-    render_chat_overlays, render_input_with_focus, render_slash_pane, should_show_slash_pane,
+    render_chat_overlays, render_input_with_focus, render_mention_pane, render_slash_pane,
+    should_show_mention_pane, should_show_slash_pane,
 };
 use shell_surface::{
     full_shell_layout, render_shell_surfaces, shell_input_height, shell_output_band_height,
@@ -464,9 +465,13 @@ fn draw_chat_pane(
 
     if should_show_new_session_page(chat, shell_visible) {
         let show_slash = is_focused && should_show_slash_pane(chat, shell_visible);
+        let show_mention = is_focused && should_show_mention_pane(chat, shell_visible);
         let input_area = render_new_session_page(f, area, chat, thinking_wave_phase, is_focused);
         if is_focused && show_slash && input_area.width > 0 && input_area.height > 0 {
             render_slash_pane(f, chat, thinking_wave_phase, input_area);
+        }
+        if is_focused && show_mention && input_area.width > 0 && input_area.height > 0 {
+            render_mention_pane(f, chat, thinking_wave_phase, input_area);
         }
         if is_focused {
             render_chat_overlays(f, chat, session_store, area);
@@ -509,6 +514,7 @@ fn draw_chat_pane(
             .max(3) as u16
     };
     let show_slash = is_focused && should_show_slash_pane(chat, shell_visible);
+    let show_mention = is_focused && should_show_mention_pane(chat, shell_visible);
     let confirmation_height = if is_focused {
         confirmation_pane_height(chat, area, input_height)
     } else {
@@ -787,6 +793,9 @@ fn draw_chat_pane(
         render_input_with_focus(f, chat, thinking_wave_phase, input_area, is_focused);
         if is_focused && show_slash {
             render_slash_pane(f, chat, thinking_wave_phase, input_area);
+        }
+        if is_focused && show_mention {
+            render_mention_pane(f, chat, thinking_wave_phase, input_area);
         }
     }
 

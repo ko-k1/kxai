@@ -62,6 +62,20 @@ impl DaemonRunAgentTask {
     }
 }
 
+fn submission_params(
+    description: &str,
+    mut targets: Vec<String>,
+    kind: &str,
+    profile: Option<String>,
+) -> SubmitTaskParams {
+    if targets.is_empty() {
+        targets.push(".".into());
+    }
+    let mut params = SubmitTaskParams::new(description, targets, kind);
+    params.llm_provider = profile;
+    params
+}
+
 #[async_trait]
 impl Tool for DaemonRunAgentTask {
     fn def(&self) -> ToolDef {
@@ -115,7 +129,7 @@ impl Tool for DaemonRunAgentTask {
             })
             .unwrap_or_default();
         let kind = args["kind"].as_str().unwrap_or("implement").to_lowercase();
-        let _profile_override = args["agent"].as_str().map(|s| s.to_string());
+        let profile_override = args["agent"].as_str().map(str::to_owned);
 
         let mut event_stream = {
             let client = self.client.lock().await;
@@ -128,16 +142,10 @@ impl Tool for DaemonRunAgentTask {
             }
         };
 
-        let targets_refs: Vec<&str> = targets.iter().map(|s| s.as_str()).collect();
+        let params = submission_params(&description, targets, &kind, profile_override);
         let task_result = {
             let mut client = self.client.lock().await;
-            client
-                .submit_task(SubmitTaskParams::new(
-                    &description,
-                    targets_refs.iter().copied(),
-                    &kind,
-                ))
-                .await
+            client.submit_task(params).await
         };
 
         let task_id_str = match task_result {
@@ -205,5 +213,18 @@ impl Tool for DaemonRunAgentTask {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::submission_params;
+
+    #[test]
+    fn submission_defaults_to_repository_and_forwards_agent_profile() {
+        let params = submission_params("task", Vec::new(), "implement", Some("planner".into()));
+
+        assert_eq!(params.targets, vec!["."]);
+        assert_eq!(params.llm_provider.as_deref(), Some("planner"));
     }
 }

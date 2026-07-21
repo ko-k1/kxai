@@ -10,7 +10,11 @@ pub use self::agent::AgentType;
 pub use self::entry::{ChatEntry, ChatEntryKind};
 pub(crate) use self::entry::{ToolActionState, ToolToggleHitArea};
 pub use self::events::PendingConfirmation;
-pub use self::input::{SLASH_COMMANDS, displayed_slash_commands, matching_slash_commands};
+#[allow(unused_imports)]
+pub use self::input::{
+    InputMention, MentionCandidate, MentionKind, PreparedChatTurn, SLASH_COMMANDS,
+    displayed_slash_commands, matching_slash_commands, mention_candidates,
+};
 pub use self::notifications::ChatNotification;
 pub use self::workspace::{ChatTabId, ChatWorkspace, HitArea, PaneLayout, SpatialDirection};
 
@@ -40,6 +44,11 @@ pub struct ChatModel {
 
     pub thinking_anim: Option<ThinkingAnimation>,
     pub slash_selection: usize,
+    pub(crate) input_mentions: Vec<InputMention>,
+    mention_candidates: Vec<MentionCandidate>,
+    mention_matches: Vec<usize>,
+    pub mention_selection: usize,
+    pub(crate) mention_trigger: Option<usize>,
     pub show_help: bool,
     pub help_area: Rect,
     pub show_agent_picker: bool,
@@ -109,9 +118,9 @@ impl ChatModel {
         )
     }
 
-    pub fn projected_context_tokens(&self, user_input: &str) -> u64 {
+    pub fn projected_context_tokens_for(&self, turn: &[ChatMessage]) -> u64 {
         let mut messages = self.messages.clone();
-        messages.push(ChatMessage::user(user_input));
+        messages.extend_from_slice(turn);
         kxai_infrastructure::llm::context::estimate_request_tokens(
             Some(&self.config.system_prompt),
             &messages,
@@ -129,15 +138,25 @@ impl ChatModel {
         Some((window / 2).saturating_sub(fixed))
     }
 
-    pub fn should_auto_compact(&self, user_input: &str) -> bool {
+    pub fn should_auto_compact_turn(&self, turn: &[ChatMessage]) -> bool {
         let Some(window) = self.context_window else {
             return false;
         };
         self.effective_auto_compact()
-            && self
-                .projected_context_tokens(user_input)
-                .saturating_mul(100)
+            && self.projected_context_tokens_for(turn).saturating_mul(100)
                 >= window.saturating_mul(self.effective_auto_compact_threshold() as u64)
+    }
+
+    pub fn fit_prepared_turn(&self, turn: &mut PreparedChatTurn) {
+        let Some(window) = self.context_window else {
+            return;
+        };
+        while self
+            .projected_context_tokens_for(&turn.messages)
+            .saturating_mul(100)
+            >= window.saturating_mul(95)
+            && turn.downgrade_largest_attachment()
+        {}
     }
 
     pub fn last_cache_percent(&self) -> Option<u8> {
@@ -167,6 +186,11 @@ impl ChatModel {
 
             thinking_anim: None,
             slash_selection: 0,
+            input_mentions: Vec::new(),
+            mention_candidates: Vec::new(),
+            mention_matches: Vec::new(),
+            mention_selection: 0,
+            mention_trigger: None,
             show_help: false,
             help_area: Rect::default(),
             show_agent_picker: false,
@@ -544,17 +568,18 @@ mod tests {
                 ..ChatConfig::default()
             },
         );
-        assert!(chat.should_auto_compact(&"x".repeat(400)));
+        let turn = [ChatMessage::user("x".repeat(400))];
+        assert!(chat.should_auto_compact_turn(&turn));
 
         chat.auto_compact_override = Some(crate::session::AutoCompactOverride {
             enabled: false,
             threshold: 80,
         });
-        assert!(!chat.should_auto_compact(&"x".repeat(400)));
+        assert!(!chat.should_auto_compact_turn(&turn));
 
         chat.auto_compact_override = None;
         chat.context_window = None;
-        assert!(!chat.should_auto_compact(&"x".repeat(400)));
+        assert!(!chat.should_auto_compact_turn(&turn));
     }
 
     #[test]

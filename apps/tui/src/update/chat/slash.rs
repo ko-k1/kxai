@@ -28,8 +28,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.show_agent_picker = false;
             chat.show_theme_picker = false;
             chat.show_session_picker = false;
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
         }
         return false;
     }
@@ -43,8 +42,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         let summary = live_tab_summary(app);
         if let Some(chat) = app.chat_model_mut() {
             chat.notify_info(summary);
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
         }
         return false;
     }
@@ -52,8 +50,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
     if input == "/unsplit" {
         app.collapse_chat_to_focused_pane();
         if let Some(chat) = app.chat_model_mut() {
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
         }
         return false;
     }
@@ -92,8 +89,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             }
         }
         if let Some(chat) = app.chat_model_mut() {
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
         }
         return false;
     }
@@ -155,8 +151,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
                 ));
             }
             chat.notify_info(lines.join("\n"));
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
         }
         return false;
     }
@@ -180,8 +175,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.show_theme_picker = false;
             chat.theme_picker_items.clear();
             chat.pending_session_delete = None;
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
             false
         }
         "/exit" | "/quit" => {
@@ -194,21 +188,18 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         }
         "/details" => {
             chat.toggle_all_tool_details();
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
             false
         }
         "/cost" => {
             let usage = chat.token_usage;
             chat.notify_info(format!("Cumulative token spend: {usage}"));
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
             false
         }
         "/model" => {
             chat.notify_info(format!("Project: {current_dir}"));
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
             false
         }
         "/agent" => {
@@ -219,8 +210,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.theme_picker_items.clear();
             chat.pending_session_delete = None;
             chat.agent_picker_selection = 0;
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
             false
         }
         "/init" => {
@@ -257,14 +247,12 @@ allow_destructive = false
                 )),
                 Err(e) => chat.notify_error(format!("Failed to create koteli config: {e}")),
             }
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
             false
         }
         _ => {
             chat.notify_warn(format!("Unknown command: {input}. Try /help."));
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
             false
         }
     }
@@ -301,8 +289,7 @@ fn handle_theme_command(app: &mut App, input: &str) {
             chat.show_agent_picker = false;
             chat.show_session_picker = false;
             chat.pending_session_delete = None;
-            chat.input.clear();
-            chat.cursor = 0;
+            chat.clear_input();
         }
         return;
     }
@@ -323,8 +310,7 @@ fn handle_theme_command(app: &mut App, input: &str) {
             Ok(message) => chat.notify_info(message),
             Err(error) => chat.notify_error(error),
         }
-        chat.input.clear();
-        chat.cursor = 0;
+        chat.clear_input();
     }
 }
 
