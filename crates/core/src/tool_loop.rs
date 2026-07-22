@@ -53,6 +53,8 @@ pub trait ToolLoopObserver: Send {
 
     async fn on_token(&mut self, _token: &str) {}
 
+    async fn on_reasoning(&mut self, _delta: &str) {}
+
     async fn on_token_usage(&mut self, _total: u64) {}
 
     async fn on_context_pressure(&mut self, _estimated_tokens: u64, _percent: u8) {}
@@ -119,14 +121,29 @@ pub async fn run_tool_loop(
             }
         }
 
-        let response = backend
-            .chat_with_context(
+        let response = {
+            let (reasoning_tx, mut reasoning_rx) = tokio::sync::mpsc::unbounded_channel();
+            let request = backend.chat_with_context_stream(
                 &conversation.messages,
                 conversation.system_prompt.as_deref(),
                 &tool_defs,
                 &conversation.request_context,
-            )
-            .await?;
+                reasoning_tx,
+            );
+            tokio::pin!(request);
+            loop {
+                tokio::select! {
+                    result = &mut request => {
+                        let response = result?;
+                        while let Ok(delta) = reasoning_rx.try_recv() {
+                            observer.on_reasoning(&delta).await;
+                        }
+                        break response;
+                    }
+                    Some(delta) = reasoning_rx.recv() => observer.on_reasoning(&delta).await,
+                }
+            }
+        };
 
         if let Some(telemetry) = &response.telemetry {
             conversation.request_context.previous_manifest = Some(telemetry.manifest.clone());
@@ -141,9 +158,10 @@ pub async fn run_tool_loop(
         }
 
         if response.tool_calls.is_empty() {
-            conversation
-                .messages
-                .push(ChatMessage::assistant(&response.content));
+            let mut message = ChatMessage::assistant(&response.content);
+            message.reasoning = response.reasoning.clone();
+            message.reasoning_signature = response.reasoning_signature.clone();
+            conversation.messages.push(message);
             return Ok(ToolLoopOutcome {
                 final_content: response.content,
                 token_usage: accumulated_tokens,
@@ -152,12 +170,11 @@ pub async fn run_tool_loop(
             });
         }
 
-        conversation
-            .messages
-            .push(ChatMessage::assistant_with_tool_calls(
-                &response.content,
-                response.tool_calls.clone(),
-            ));
+        let mut message =
+            ChatMessage::assistant_with_tool_calls(&response.content, response.tool_calls.clone());
+        message.reasoning = response.reasoning.clone();
+        message.reasoning_signature = response.reasoning_signature.clone();
+        conversation.messages.push(message);
 
         let mut deferred_user_messages = Vec::new();
         for call in &response.tool_calls {
@@ -229,6 +246,8 @@ fn estimate_conversation_tokens(conversation: &Conversation, tools: &[ToolDef]) 
                         message.content.len()
                     };
                     content_bytes
+                        + message.reasoning.len()
+                        + message.reasoning_signature.as_ref().map_or(0, String::len)
                         + serde_json::to_vec(&message.tool_calls)
                             .map(|value| value.len())
                             .unwrap_or_default()
@@ -381,6 +400,8 @@ mod tests {
     fn response(content: &str, tool_calls: Vec<ToolCall>) -> ChatResponse {
         ChatResponse {
             content: content.into(),
+            reasoning: String::new(),
+            reasoning_signature: None,
             tool_calls,
             token_usage: 1,
             telemetry: None,

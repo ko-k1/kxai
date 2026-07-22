@@ -1,12 +1,15 @@
 use async_trait::async_trait;
+use futures::StreamExt;
 use kxai_shared::context::{LlmUsage, LlmUsageStatus};
 use kxai_shared::error::LLMError;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::time::Duration;
+use tokio::sync::mpsc::UnboundedSender;
 
-use super::http::send_with_retries;
-use super::{Conversation, MessageRole, Response, SamplingBackend};
+use super::http::{classify_reqwest_error, send_with_retries};
+use super::{Conversation, MessageRole, Response, SamplingBackend, SseDecoder};
 
 pub struct OpencodeConfig {
     pub base_url: String,
@@ -129,26 +132,43 @@ impl OpencodeBackend {
             })?;
         let content = msg_resp
             .parts
-            .into_iter()
+            .iter()
             .filter(|part| part.part_type == "text")
-            .filter_map(|part| part.text)
+            .filter_map(|part| part.text.as_deref())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let reasoning = msg_resp
+            .parts
+            .iter()
+            .filter(|part| part.part_type == "reasoning")
+            .filter_map(|part| part.text.as_deref())
             .collect::<Vec<_>>()
             .join("\n");
         let usage = msg_resp.info.tokens.map_or_else(
             || LlmUsage::estimated(0, content.len().div_ceil(4) as u64),
-            |tokens| LlmUsage {
-                status: LlmUsageStatus::Exact,
-                total_tokens: Some(tokens),
-                ..LlmUsage::default()
-            },
+            OpenCodeTokens::normalized,
         );
 
         Ok(Response {
             content,
+            reasoning,
+            reasoning_signature: None,
             token_usage: usage.legacy_total(),
             usage,
             tool_calls: Vec::new(),
         })
+    }
+
+    async fn subscribe_events(&self) -> Result<reqwest::Response, LLMError> {
+        let url = format!("{}/event", self.base_url);
+        send_with_retries("opencode", &self.model, Duration::from_secs(120), || {
+            let mut request = self.client.get(&url);
+            if !self.password.is_empty() {
+                request = request.basic_auth("opencode", Some(&self.password));
+            }
+            request
+        })
+        .await
     }
 }
 
@@ -178,7 +198,57 @@ struct MessageResponse {
 #[derive(Deserialize)]
 struct MessageInfo {
     #[serde(default)]
-    tokens: Option<u64>,
+    tokens: Option<OpenCodeTokens>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OpenCodeTokens {
+    Total(u64),
+    Detailed {
+        input: u64,
+        output: u64,
+        reasoning: u64,
+        cache: OpenCodeCacheTokens,
+    },
+}
+
+#[derive(Deserialize)]
+struct OpenCodeCacheTokens {
+    read: u64,
+    write: u64,
+}
+
+impl OpenCodeTokens {
+    fn normalized(self) -> LlmUsage {
+        match self {
+            Self::Total(total) => LlmUsage {
+                status: LlmUsageStatus::Exact,
+                total_tokens: Some(total),
+                ..LlmUsage::default()
+            },
+            Self::Detailed {
+                input,
+                output,
+                reasoning,
+                cache,
+            } => LlmUsage {
+                status: LlmUsageStatus::Exact,
+                input_tokens: Some(input),
+                output_tokens: Some(output),
+                reasoning_tokens: Some(reasoning),
+                cached_input_tokens: Some(cache.read),
+                cache_write_tokens: Some(cache.write),
+                total_tokens: Some(
+                    input
+                        .saturating_add(output)
+                        .saturating_add(reasoning)
+                        .saturating_add(cache.read)
+                        .saturating_add(cache.write),
+                ),
+            },
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -188,11 +258,96 @@ struct ResponsePart {
     text: Option<String>,
 }
 
+fn reasoning_delta(
+    data: &str,
+    session_id: &str,
+    seen: &mut HashMap<String, String>,
+) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(data).ok()?;
+    let event = value.get("payload").unwrap_or(&value);
+    if event["type"] != "message.part.updated" {
+        return None;
+    }
+    let properties = &event["properties"];
+    let part = &properties["part"];
+    if part["sessionID"] != session_id || part["type"] != "reasoning" {
+        return None;
+    }
+    let id = part["id"].as_str()?.to_string();
+    let text = part["text"].as_str().unwrap_or_default().to_string();
+    let previous = seen.insert(id, text.clone()).unwrap_or_default();
+    properties["delta"]
+        .as_str()
+        .filter(|delta| !delta.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            text.strip_prefix(&previous)
+                .filter(|delta| !delta.is_empty())
+                .map(str::to_owned)
+        })
+}
+
 #[async_trait]
 impl SamplingBackend for OpencodeBackend {
     async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
         let session_id = self.create_session().await?;
         let result = self.call_session(&session_id, conversation).await;
+        self.delete_session(&session_id).await;
+        result
+    }
+
+    async fn think_stream(
+        &self,
+        conversation: Conversation,
+        token_tx: UnboundedSender<String>,
+    ) -> Result<Response, LLMError> {
+        let session_id = self.create_session().await?;
+        let event_response = match self.subscribe_events().await {
+            Ok(response) => response,
+            Err(error) => {
+                tracing::warn!(
+                    "OpenCode event stream unavailable, using buffered response: {error}"
+                );
+                let result = self.call_session(&session_id, conversation).await;
+                if let Ok(response) = &result
+                    && !response.reasoning.is_empty()
+                {
+                    let _ = token_tx.send(response.reasoning.clone());
+                }
+                self.delete_session(&session_id).await;
+                return result;
+            }
+        };
+
+        let request = self.call_session(&session_id, conversation);
+        tokio::pin!(request);
+        let mut events = event_response.bytes_stream();
+        let mut decoder = SseDecoder::default();
+        let mut seen = HashMap::new();
+        let result = loop {
+            tokio::select! {
+                result = &mut request => break result,
+                chunk = events.next() => match chunk {
+                    Some(Ok(chunk)) => {
+                        for data in decoder.push(&chunk) {
+                            if let Some(delta) = reasoning_delta(&data, &session_id, &mut seen) {
+                                let _ = token_tx.send(delta);
+                            }
+                        }
+                    }
+                    Some(Err(error)) => {
+                        tracing::warn!("OpenCode event stream ended early: {}", classify_reqwest_error(
+                            "opencode",
+                            &self.model,
+                            Duration::from_secs(120),
+                            &error,
+                        ).error);
+                        break request.await;
+                    }
+                    None => break request.await,
+                },
+            }
+        };
         self.delete_session(&session_id).await;
         result
     }
@@ -306,5 +461,54 @@ mod tests {
                 ("DELETE".into(), "/session/session-2".into()),
             ]
         );
+    }
+
+    #[test]
+    fn extracts_incremental_reasoning_from_opencode_events() {
+        let mut seen = HashMap::new();
+        let event = |text: &str, delta: Option<&str>| {
+            serde_json::json!({
+                "type": "message.part.updated",
+                "properties": {
+                    "part": {
+                        "id": "part-1",
+                        "sessionID": "session-1",
+                        "type": "reasoning",
+                        "text": text
+                    },
+                    "delta": delta
+                }
+            })
+            .to_string()
+        };
+
+        assert_eq!(
+            reasoning_delta(&event("first", Some("first")), "session-1", &mut seen).as_deref(),
+            Some("first")
+        );
+        assert_eq!(
+            reasoning_delta(&event("first second", None), "session-1", &mut seen).as_deref(),
+            Some(" second")
+        );
+        assert!(reasoning_delta(&event("other", None), "session-2", &mut seen).is_none());
+    }
+
+    #[test]
+    fn accepts_current_opencode_token_breakdown() {
+        let response: MessageResponse = serde_json::from_value(serde_json::json!({
+            "info": {
+                "tokens": {
+                    "input": 10,
+                    "output": 3,
+                    "reasoning": 4,
+                    "cache": { "read": 2, "write": 1 }
+                }
+            },
+            "parts": []
+        }))
+        .unwrap();
+        let usage = response.info.tokens.unwrap().normalized();
+        assert_eq!(usage.reasoning_tokens, Some(4));
+        assert_eq!(usage.total_tokens, Some(20));
     }
 }

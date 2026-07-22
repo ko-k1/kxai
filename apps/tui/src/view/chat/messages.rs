@@ -5,9 +5,10 @@ use ratatui::{
     text::{Line, Span, Text},
     widgets::{Block, BorderType, Borders, Paragraph},
 };
+use std::time::Duration;
 
 use crate::markdown;
-use crate::model::chat::{AgentType, ChatNotification};
+use crate::model::chat::{AgentType, ChatModel, ChatNotification};
 use crate::view::theme::*;
 
 use super::{pad_line_to_width, wrap_line, wrap_line_raw};
@@ -122,6 +123,56 @@ pub(super) fn render_assistant_message(
             }
         })
         .collect()
+}
+
+pub(super) fn render_thought(
+    text: &str,
+    avail: usize,
+    duration: Option<Duration>,
+    expanded: bool,
+) -> Vec<Line<'static>> {
+    let mut heading = vec![
+        Span::styled(
+            if expanded { "▼" } else { "▶" },
+            Style::default().fg(theme().accent),
+        ),
+        Span::styled(
+            " Thought",
+            Style::default()
+                .fg(theme().muted_light)
+                .add_modifier(Modifier::BOLD),
+        ),
+    ];
+    if let Some(duration) = duration {
+        heading.extend([
+            Span::styled(" · ", Style::default().fg(theme().muted)),
+            Span::styled(
+                ChatModel::format_elapsed(duration),
+                Style::default().fg(theme().muted),
+            ),
+        ]);
+    }
+    let mut lines = vec![Line::from(heading)];
+    if expanded {
+        let width = avail.saturating_sub(ASSISTANT_RAIL.chars().count()).max(1);
+        let rail_style = Style::default().fg(theme().muted);
+        lines.extend(
+            markdown::render_markdown(
+                text,
+                markdown::MarkdownRenderOptions {
+                    max_width: Some(width),
+                    mode: if duration.is_none() {
+                        markdown::MarkdownRenderMode::Streaming
+                    } else {
+                        markdown::MarkdownRenderMode::Final
+                    },
+                },
+            )
+            .into_iter()
+            .map(|line| prefix_rich_line(ASSISTANT_RAIL, rail_style, line)),
+        );
+    }
+    lines
 }
 
 pub(super) fn render_labeled_plain_entry(

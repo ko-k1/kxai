@@ -5,11 +5,12 @@ use kxai_shared::context::{LlmUsage, LlmUsageStatus};
 use kxai_shared::error::LLMError;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::http::{classify_http_error, classify_reqwest_error, send_with_retries};
-use super::{Conversation, MessageRole, Response, SamplingBackend};
+use super::{Conversation, MessageRole, Response, SamplingBackend, SseDecoder};
 
 const TIMEOUT_SECS: u64 = 120;
 
@@ -93,6 +94,8 @@ struct Message {
     role: String,
     content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_content: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tool_calls: Vec<OpenAiToolCallRequest>,
@@ -114,7 +117,86 @@ struct Choice {
 struct ChoiceMessage {
     content: Option<String>,
     #[serde(default)]
+    reasoning_content: Option<String>,
+    #[serde(default)]
+    reasoning: Option<String>,
+    #[serde(default)]
     tool_calls: Vec<OpenAiToolCall>,
+}
+
+impl ChoiceMessage {
+    fn into_parts(self) -> (String, String, Vec<ToolCall>) {
+        let visible = self.content.unwrap_or_default();
+        let reasoning = self
+            .reasoning_content
+            .filter(|text| !text.trim().is_empty())
+            .or_else(|| self.reasoning.filter(|text| !text.trim().is_empty()))
+            .unwrap_or_default();
+        let tool_calls = self
+            .tool_calls
+            .into_iter()
+            .map(|call| {
+                let args = serde_json::from_str(&call.function.arguments)
+                    .unwrap_or_else(|_| serde_json::json!({"raw": call.function.arguments}));
+                ToolCall {
+                    id: call.id,
+                    name: call.function.name,
+                    args,
+                }
+            })
+            .collect::<Vec<_>>();
+        (visible, reasoning, tool_calls)
+    }
+}
+
+#[derive(Deserialize)]
+struct StreamResponse {
+    #[serde(default)]
+    choices: Vec<StreamChoice>,
+    #[serde(default)]
+    usage: Option<Usage>,
+}
+
+#[derive(Deserialize)]
+struct StreamChoice {
+    delta: StreamDelta,
+}
+
+#[derive(Default, Deserialize)]
+struct StreamDelta {
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    reasoning_content: Option<String>,
+    #[serde(default)]
+    reasoning: Option<String>,
+    #[serde(default)]
+    tool_calls: Vec<StreamToolCall>,
+}
+
+#[derive(Deserialize)]
+struct StreamToolCall {
+    #[serde(default)]
+    index: usize,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    function: Option<StreamFunctionCall>,
+}
+
+#[derive(Deserialize)]
+struct StreamFunctionCall {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    arguments: Option<String>,
+}
+
+#[derive(Default)]
+struct PendingToolCall {
+    id: String,
+    name: String,
+    arguments: String,
 }
 
 #[derive(Deserialize)]
@@ -201,6 +283,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
             messages.push(Message {
                 role: "system".into(),
                 content: system.clone(),
+                reasoning_content: None,
                 tool_call_id: None,
                 tool_calls: Vec::new(),
             });
@@ -230,6 +313,10 @@ impl SamplingBackend for OpenAiCompatibleBackend {
             messages.push(Message {
                 role: role.to_string(),
                 content: msg.content.clone(),
+                reasoning_content: (msg.role == MessageRole::Assistant
+                    && !msg.tool_calls.is_empty()
+                    && !msg.reasoning.is_empty())
+                .then(|| msg.reasoning.clone()),
                 tool_call_id: msg.tool_call_id.clone(),
                 tool_calls,
             });
@@ -295,22 +382,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                     reason: "no choices in response".into(),
                 })?;
 
-        let content = choice.message.content.unwrap_or_default();
-
-        let tool_calls: Vec<ToolCall> = choice
-            .message
-            .tool_calls
-            .into_iter()
-            .map(|tc| {
-                let args: serde_json::Value = serde_json::from_str(&tc.function.arguments)
-                    .unwrap_or_else(|_| serde_json::json!({"raw": tc.function.arguments}));
-                ToolCall {
-                    id: tc.id,
-                    name: tc.function.name,
-                    args,
-                }
-            })
-            .collect();
+        let (content, reasoning, tool_calls) = choice.message.into_parts();
 
         let usage = chat_resp
             .usage
@@ -320,6 +392,8 @@ impl SamplingBackend for OpenAiCompatibleBackend {
 
         Ok(Response {
             content,
+            reasoning,
+            reasoning_signature: None,
             token_usage,
             usage,
             tool_calls,
@@ -350,6 +424,12 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                 "role": role,
                 "content": msg.content,
             });
+            if msg.role == MessageRole::Assistant
+                && !msg.tool_calls.is_empty()
+                && !msg.reasoning.is_empty()
+            {
+                entry["reasoning_content"] = serde_json::json!(msg.reasoning);
+            }
             if msg.role == MessageRole::Tool
                 && let Some(ref id) = msg.tool_call_id
             {
@@ -435,8 +515,12 @@ impl SamplingBackend for OpenAiCompatibleBackend {
         }
 
         let mut full_content = String::new();
-        let mut buffer = String::new();
+        let mut reasoning = String::new();
+        let mut tool_call_parts = BTreeMap::<usize, PendingToolCall>::new();
+        let mut usage = None;
+        let mut decoder = SseDecoder::default();
         let mut stream = resp.bytes_stream();
+        let mut done = false;
 
         while let Some(chunk_result) = stream.next().await {
             let chunk = chunk_result.map_err(|e| {
@@ -448,44 +532,72 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                 )
                 .error
             })?;
-            let text = String::from_utf8_lossy(&chunk);
-            buffer.push_str(&text);
-
-            while let Some(pos) = buffer.find('\n') {
-                let line = buffer[..pos].trim().to_string();
-                buffer = buffer[pos + 1..].to_string();
-
-                if line.is_empty() {
-                    continue;
+            for data in decoder.push(&chunk) {
+                if data == "[DONE]" {
+                    done = true;
+                    break;
                 }
-
-                if let Some(data) = line.strip_prefix("data: ") {
-                    if data == "[DONE]" {
-                        break;
+                let Ok(chunk) = serde_json::from_str::<StreamResponse>(&data) else {
+                    continue;
+                };
+                if chunk.usage.is_some() {
+                    usage = chunk.usage;
+                }
+                for choice in chunk.choices {
+                    if let Some(content) = choice.delta.content {
+                        full_content.push_str(&content);
                     }
-
-                    if let Ok(delta) = serde_json::from_str::<serde_json::Value>(data)
-                        && let Some(choices) = delta["choices"].as_array()
+                    if let Some(delta) = choice
+                        .delta
+                        .reasoning_content
+                        .or(choice.delta.reasoning)
+                        .filter(|text| !text.is_empty())
                     {
-                        for choice in choices {
-                            if let Some(content) = choice["delta"]["content"].as_str() {
-                                full_content.push_str(content);
-                                let _ = token_tx.send(content.to_string());
+                        reasoning.push_str(&delta);
+                        let _ = token_tx.send(delta);
+                    }
+                    for call in choice.delta.tool_calls {
+                        let pending = tool_call_parts.entry(call.index).or_default();
+                        if let Some(id) = call.id {
+                            pending.id.push_str(&id);
+                        }
+                        if let Some(function) = call.function {
+                            if let Some(name) = function.name {
+                                pending.name.push_str(&name);
+                            }
+                            if let Some(arguments) = function.arguments {
+                                pending.arguments.push_str(&arguments);
                             }
                         }
                     }
                 }
             }
+            if done {
+                break;
+            }
         }
 
-        let usage = LlmUsage::estimated(0, full_content.len().div_ceil(4) as u64);
+        let tool_calls = tool_call_parts
+            .into_values()
+            .map(|call| ToolCall {
+                id: call.id,
+                name: call.name,
+                args: serde_json::from_str(&call.arguments)
+                    .unwrap_or_else(|_| serde_json::json!({ "raw": call.arguments })),
+            })
+            .collect();
+        let usage = usage.map(Usage::normalized).unwrap_or_else(|| {
+            LlmUsage::estimated(0, (full_content.len() + reasoning.len()).div_ceil(4) as u64)
+        });
         let token_usage = usage.legacy_total();
 
         Ok(Response {
             content: full_content,
+            reasoning,
+            reasoning_signature: None,
             token_usage,
             usage,
-            tool_calls: Vec::new(),
+            tool_calls,
         })
     }
 }
@@ -493,6 +605,8 @@ impl SamplingBackend for OpenAiCompatibleBackend {
 #[cfg(test)]
 mod usage_tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     #[test]
     fn normalizes_exact_cached_and_partial_usage() {
@@ -519,5 +633,152 @@ mod usage_tests {
         assert_eq!(partial.total_tokens, Some(9));
         assert_eq!(partial.input_tokens, None);
         assert_eq!(partial.cached_input_tokens, None);
+    }
+
+    #[test]
+    fn separates_openai_compatible_reasoning_from_visible_content() {
+        let parse = |message| {
+            serde_json::from_value::<ChoiceMessage>(message)
+                .unwrap()
+                .into_parts()
+        };
+        let tool_call = serde_json::json!({
+            "id": "call-1",
+            "type": "function",
+            "function": { "name": "read_file", "arguments": "{}" }
+        });
+
+        let (content, reasoning, _) = parse(serde_json::json!({
+            "content": null,
+            "reasoning_content": "I should inspect the file.",
+            "tool_calls": [tool_call.clone()]
+        }));
+        assert!(content.is_empty());
+        assert_eq!(reasoning, "I should inspect the file.");
+
+        let (content, reasoning, _) = parse(serde_json::json!({
+            "content": "I will inspect it.",
+            "reasoning": "The file is relevant.",
+            "tool_calls": [tool_call]
+        }));
+        assert_eq!(content, "I will inspect it.");
+        assert_eq!(reasoning, "The file is relevant.");
+
+        let (content, reasoning, _) = parse(serde_json::json!({
+            "content": "Final answer",
+            "reasoning_content": "Private final reasoning",
+            "tool_calls": []
+        }));
+        assert_eq!(content, "Final answer");
+        assert_eq!(reasoning, "Private final reasoning");
+    }
+
+    #[test]
+    fn parses_stream_reasoning_aliases_and_tool_fragments() {
+        let chunk: StreamResponse = serde_json::from_value(serde_json::json!({
+            "choices": [{
+                "delta": {
+                    "reasoning_content": "checking",
+                    "tool_calls": [{
+                        "index": 0,
+                        "id": "call-1",
+                        "function": { "name": "read", "arguments": "{\"path\":" }
+                    }]
+                }
+            }]
+        }))
+        .unwrap();
+        let delta = &chunk.choices[0].delta;
+        assert_eq!(delta.reasoning_content.as_deref(), Some("checking"));
+        assert_eq!(delta.tool_calls[0].index, 0);
+
+        let alias: StreamResponse = serde_json::from_value(serde_json::json!({
+            "choices": [{ "delta": { "reasoning": "alias" } }]
+        }))
+        .unwrap();
+        assert_eq!(alias.choices[0].delta.reasoning.as_deref(), Some("alias"));
+    }
+
+    #[tokio::test]
+    async fn streams_reasoning_and_reassembles_tool_calls() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut chunk = [0; 4096];
+            loop {
+                let read = stream.read(&mut chunk).await.unwrap();
+                request.extend_from_slice(&chunk[..read]);
+                let Some(headers) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n")
+                else {
+                    continue;
+                };
+                let content_length = String::from_utf8_lossy(&request[..headers])
+                    .lines()
+                    .filter_map(|line| line.split_once(':'))
+                    .find_map(|(name, value)| {
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or_default();
+                if request.len() >= headers + 4 + content_length {
+                    break;
+                }
+            }
+            let events = [
+                serde_json::json!({"choices":[{"delta":{"reasoning_content":"check "}}]}),
+                serde_json::json!({"choices":[{"delta":{
+                    "reasoning":"file",
+                    "tool_calls":[{"index":0,"id":"call-1","function":{
+                        "name":"read_file","arguments":"{\"path\":"
+                    }}]
+                }}]}),
+                serde_json::json!({"choices":[{"delta":{"tool_calls":[{
+                    "index":0,"function":{"arguments":"\"a.rs\"}"}
+                }]}}]}),
+            ]
+            .into_iter()
+            .map(|event| format!("data: {event}\n\n"))
+            .collect::<String>()
+                + "data: [DONE]\n\n";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                events.len(),
+                events
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        let backend = OpenAiCompatibleBackend::new(OpenAiCompatConfig {
+            base_url: format!("http://{address}"),
+            api_key: String::new(),
+            model: "reasoning-model".into(),
+            provider_name: "test".into(),
+            temperature: 0.7,
+        })
+        .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let response = backend
+            .think_stream(
+                Conversation::new(None, vec![crate::llm::Message::user("inspect")], 0),
+                tx,
+            )
+            .await
+            .unwrap();
+        let mut streamed = String::new();
+        while let Some(delta) = rx.recv().await {
+            streamed.push_str(&delta);
+        }
+
+        assert_eq!(streamed, "check file");
+        assert_eq!(response.reasoning, streamed);
+        assert_eq!(response.tool_calls[0].id, "call-1");
+        assert_eq!(
+            response.tool_calls[0].args,
+            serde_json::json!({"path":"a.rs"})
+        );
+        server.await.unwrap();
     }
 }

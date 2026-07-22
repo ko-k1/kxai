@@ -10,7 +10,7 @@ pub(super) fn is_control_c_key(key: &crossterm::event::KeyEvent) -> bool {
 pub(super) fn should_open_shell_from_key(app: &App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
 
-    let KeyCode::Char('$') = key.code else {
+    let KeyCode::Char('!') = key.code else {
         return false;
     };
     let disallowed_modifiers = KeyModifiers::CONTROL
@@ -39,7 +39,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dollar_shell_trigger_is_blocked_by_confirmation() {
+    fn bang_shell_trigger_is_blocked_by_confirmation() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
         let root = test_root("shell-trigger-confirmation");
@@ -48,14 +48,14 @@ mod tests {
 
         assert!(!should_open_shell_from_key(
             &app,
-            &KeyEvent::new(KeyCode::Char('$'), KeyModifiers::SHIFT)
+            &KeyEvent::new(KeyCode::Char('!'), KeyModifiers::SHIFT)
         ));
 
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
-    fn dollar_is_the_only_empty_input_shell_trigger() {
+    fn bang_is_the_only_empty_input_shell_trigger() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
         let root = test_root("shell-trigger");
@@ -63,22 +63,22 @@ mod tests {
 
         assert!(should_open_shell_from_key(
             &app,
+            &KeyEvent::new(KeyCode::Char('!'), KeyModifiers::SHIFT)
+        ));
+        assert!(!should_open_shell_from_key(
+            &app,
             &KeyEvent::new(KeyCode::Char('$'), KeyModifiers::SHIFT)
         ));
         assert!(!should_open_shell_from_key(
             &app,
-            &KeyEvent::new(KeyCode::Char('>'), KeyModifiers::SHIFT)
-        ));
-        assert!(!should_open_shell_from_key(
-            &app,
-            &KeyEvent::new(KeyCode::Char('$'), KeyModifiers::CONTROL)
+            &KeyEvent::new(KeyCode::Char('!'), KeyModifiers::CONTROL)
         ));
 
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
-    fn dollar_shell_trigger_allows_busy_agent() {
+    fn bang_shell_trigger_allows_busy_agent() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
         let root = test_root("shell-trigger-busy");
@@ -87,14 +87,14 @@ mod tests {
 
         assert!(should_open_shell_from_key(
             &app,
-            &KeyEvent::new(KeyCode::Char('$'), KeyModifiers::SHIFT)
+            &KeyEvent::new(KeyCode::Char('!'), KeyModifiers::SHIFT)
         ));
 
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
-    fn dollar_shell_trigger_requires_normal_empty_chat_input() {
+    fn bang_shell_trigger_requires_normal_empty_chat_input() {
         use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
         let root = test_root("shell-trigger-non-empty");
@@ -107,7 +107,7 @@ mod tests {
 
         assert!(!should_open_shell_from_key(
             &app,
-            &KeyEvent::new(KeyCode::Char('$'), KeyModifiers::SHIFT)
+            &KeyEvent::new(KeyCode::Char('!'), KeyModifiers::SHIFT)
         ));
 
         {
@@ -118,7 +118,7 @@ mod tests {
         }
         assert!(!should_open_shell_from_key(
             &app,
-            &KeyEvent::new(KeyCode::Char('$'), KeyModifiers::SHIFT)
+            &KeyEvent::new(KeyCode::Char('!'), KeyModifiers::SHIFT)
         ));
 
         let _ = std::fs::remove_dir_all(root);

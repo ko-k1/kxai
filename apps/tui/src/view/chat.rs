@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use crate::app::App;
 use crate::markdown;
 use crate::model::chat::{
-    ChatEntryKind, ChatModel, ChatTabId, ChatWorkspace, HitArea, PaneLayout, ToolToggleHitArea,
+    ChatEntryKind, ChatModel, ChatTabId, ChatWorkspace, DetailToggleHitArea, HitArea, PaneLayout,
 };
 use crate::session::SessionStore;
 use crate::shell::ShellSession;
@@ -28,7 +28,7 @@ use uuid::Uuid;
 use confirmation::{confirmation_pane_height, render_confirmation_pane};
 use messages::{
     render_assistant_message, render_labeled_plain_entry, render_notification_pane,
-    render_response_footer, render_user_message,
+    render_response_footer, render_thought, render_user_message,
 };
 use overlays::{
     render_chat_overlays, render_input_with_focus, render_mention_pane, render_slash_pane,
@@ -517,7 +517,7 @@ fn draw_chat_pane(
     shell_visible: bool,
     is_focused: bool,
 ) {
-    chat.tool_toggle_areas.clear();
+    chat.detail_toggle_areas.clear();
 
     if should_show_new_session_page(chat, shell_visible) {
         let show_slash = is_focused && should_show_slash_pane(chat, shell_visible);
@@ -600,7 +600,7 @@ fn draw_chat_pane(
 
     let avail = (chat_area.width.saturating_sub(3) as usize).max(1);
     let mut total_lines = 0;
-    let mut tool_toggle_lines = Vec::new();
+    let mut detail_toggle_lines = Vec::new();
     let mut viewport_delta = 0isize;
 
     let agent_busy = chat.agent_busy;
@@ -639,10 +639,13 @@ fn draw_chat_pane(
             entry.render_key = None;
         }
         if entry.render_key != Some(render_key) || entry.cached_width != chat_area.width {
-            let entry_lines = match entry.kind {
+            let entry_lines = match &entry.kind {
                 ChatEntryKind::UserMessage => render_user_message(&entry.text, avail),
                 ChatEntryKind::AssistantToken => {
                     render_assistant_message(&entry.text, avail, markdown_mode)
+                }
+                ChatEntryKind::Thought { duration, expanded } => {
+                    render_thought(&entry.text, avail, *duration, *expanded)
                 }
                 ChatEntryKind::ToolCall => {
                     render_tool_call_entry_cached(&entry.text, avail, entry.action.as_mut())
@@ -674,25 +677,36 @@ fn draw_chat_pane(
                     }
                 }
             };
-            if chat
-                .pending_tool_viewport_adjustment
-                .is_some_and(|(pending_idx, _)| pending_idx == entry_idx)
+            if let Some((pending_idx, old_toggle_line)) = chat.pending_detail_viewport_adjustment
+                && pending_idx == entry_idx
             {
-                let old_height = chat.pending_tool_viewport_adjustment.unwrap().1;
-                viewport_delta = entry_lines.len() as isize - old_height as isize;
+                let new_toggle_line = match &entry.kind {
+                    ChatEntryKind::Thought { .. } => 0,
+                    ChatEntryKind::ToolCall
+                        if entry_lines.last().is_some_and(is_tool_toggle_line) =>
+                    {
+                        entry_lines.len().saturating_sub(1)
+                    }
+                    _ => old_toggle_line,
+                };
+                viewport_delta = new_toggle_line as isize - old_toggle_line as isize;
             }
             entry.cached_lines = entry_lines;
             entry.render_key = Some(render_key);
             entry.cached_width = chat_area.width;
         }
 
-        if entry.kind == ChatEntryKind::ToolCall
-            && entry.cached_lines.last().is_some_and(is_tool_toggle_line)
-        {
-            tool_toggle_lines.push((
-                entry_idx,
-                total_lines + entry.cached_lines.len().saturating_sub(1),
-            ));
+        let toggle_line = match &entry.kind {
+            ChatEntryKind::Thought { .. } if !entry.text.trim().is_empty() => Some(0),
+            ChatEntryKind::ToolCall
+                if entry.cached_lines.last().is_some_and(is_tool_toggle_line) =>
+            {
+                Some(entry.cached_lines.len().saturating_sub(1))
+            }
+            _ => None,
+        };
+        if let Some(toggle_line) = toggle_line {
+            detail_toggle_lines.push((entry_idx, total_lines + toggle_line));
         }
         if visible_idx < pending_history_prepend {
             prepended_history_lines += entry.cached_lines.len();
@@ -713,7 +727,7 @@ fn draw_chat_pane(
                 .saturating_sub(2);
         }
     }
-    chat.pending_tool_viewport_adjustment = None;
+    chat.pending_detail_viewport_adjustment = None;
     chat.pending_history_prepend = 0;
 
     let title = if visible_entry_start > 0 {
@@ -799,11 +813,11 @@ fn draw_chat_pane(
         (raw_content_area, None)
     };
 
-    chat.tool_toggle_areas = tool_toggle_lines
+    chat.detail_toggle_areas = detail_toggle_lines
         .into_iter()
         .filter_map(|(entry_idx, line_idx)| {
             let visible_row = line_idx.checked_sub(scroll_pos)?;
-            (visible_row < content_area.height as usize).then_some(ToolToggleHitArea {
+            (visible_row < content_area.height as usize).then_some(DetailToggleHitArea {
                 entry_idx,
                 area: Rect {
                     x: content_area.x,
@@ -973,6 +987,8 @@ mod tests {
         ) -> Result<ChatResponse, String> {
             Ok(ChatResponse {
                 content: String::new(),
+                reasoning: String::new(),
+                reasoning_signature: None,
                 tool_calls: Vec::new(),
                 token_usage: 0,
                 telemetry: None,
@@ -1240,7 +1256,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_toggle_hit_area_tracks_scroll_and_preserves_its_viewport_row() {
+    fn tool_detail_hit_area_tracks_scroll_and_preserves_its_viewport_row() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
 
@@ -1284,14 +1300,75 @@ mod tests {
         };
 
         draw(&mut terminal, &mut chat);
-        let hit_y = chat.tool_toggle_areas[0].area.y;
+        let hit_y = chat.detail_toggle_areas[0].area.y;
         let old_scroll = chat.scroll;
         chat.auto_scroll = false;
-        assert!(chat.toggle_tool_details(0));
+        assert!(chat.toggle_details(0));
         draw(&mut terminal, &mut chat);
 
-        assert_eq!(chat.tool_toggle_areas[0].area.y, hit_y);
+        assert_eq!(chat.detail_toggle_areas[0].area.y, hit_y);
         assert_eq!(chat.scroll, old_scroll + 1);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn thought_renders_collapsed_and_expands_in_place() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let root = std::env::temp_dir().join(format!("kxai-thought-toggle-{}", Uuid::now_v7()));
+        let store = SessionStore::new(&root);
+        let mut chat = chat();
+        chat.notifications.clear();
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::Thought {
+                duration: Some(Duration::from_secs(3)),
+                expanded: false,
+            },
+            text: "**Inspecting repository**\n\n- first\n- second".into(),
+            action: None,
+            render_key: None,
+            cached_lines: Vec::new(),
+            cached_width: 0,
+        });
+        let mut shells = HashMap::new();
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+        let mut draw = |terminal: &mut Terminal<TestBackend>, chat: &mut ChatModel| {
+            terminal
+                .draw(|frame| {
+                    draw_chat_pane(
+                        frame,
+                        Rect::new(0, 0, 60, 12),
+                        chat,
+                        0.0,
+                        &store,
+                        None,
+                        &mut shells,
+                        false,
+                        true,
+                    );
+                })
+                .unwrap();
+        };
+
+        draw(&mut terminal, &mut chat);
+        let collapsed = terminal_text(&terminal, 60, 12);
+        assert!(collapsed.contains("▶ Thought · 3s"), "{collapsed}");
+        assert_eq!(chat.entries[0].cached_lines.len(), 1);
+        let hit_y = chat.detail_toggle_areas[0].area.y;
+        let old_scroll = chat.scroll;
+        chat.auto_scroll = false;
+
+        assert!(chat.toggle_details(0));
+        draw(&mut terminal, &mut chat);
+
+        let expanded = terminal_text(&terminal, 60, 12);
+        assert!(expanded.contains("▼ Thought · 3s"));
+        assert!(expanded.contains("Inspecting repository"));
+        assert!(expanded.contains("second"));
+        assert_eq!(chat.detail_toggle_areas[0].area.y, hit_y);
+        assert_eq!(chat.scroll, old_scroll);
 
         let _ = std::fs::remove_dir_all(root);
     }

@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::protocol::{
-    AgentProfileEntry, ChatCompletionParams, ChatCompletionResult, DaemonStatusResult, EventFrame,
-    RequestEnvelope, SubmitTaskParams, SubscribeFilter, SubscribeParams, TaskCreatedResult,
-    TaskSummary, UnsubscribeParams,
+    AgentProfileEntry, ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult,
+    DaemonStatusResult, EventFrame, RequestEnvelope, ResponseEnvelope, SubmitTaskParams,
+    SubscribeFilter, SubscribeParams, TaskCreatedResult, TaskSummary, UnsubscribeParams,
 };
 use tokio::net::TcpStream;
 
@@ -206,6 +206,43 @@ impl DaemonClient {
             .call("chat_completion", serde_json::to_value(params)?)
             .await?;
         serde_json::from_value(val).map_err(Into::into)
+    }
+
+    pub async fn chat_completion_stream(
+        &mut self,
+        params: ChatCompletionParams,
+        reasoning_tx: tokio::sync::mpsc::UnboundedSender<String>,
+    ) -> Result<ChatCompletionResult, ClientError> {
+        let id = self.next_id();
+        transport::send_frame(
+            &mut self.stream,
+            &RequestEnvelope {
+                id,
+                method: "chat_completion_stream".into(),
+                params: serde_json::to_value(params)?,
+            },
+        )
+        .await?;
+        loop {
+            let Some(value) = transport::recv_frame(&mut self.stream).await? else {
+                return Err(ClientError::ConnectionClosed);
+            };
+            if let Ok(delta) = serde_json::from_value::<ChatCompletionDelta>(value.clone())
+                && delta.request_id == id
+            {
+                let _ = reasoning_tx.send(delta.reasoning);
+                continue;
+            }
+            let response: ResponseEnvelope = serde_json::from_value(value)?;
+            if response.id != id {
+                continue;
+            }
+            if let Some(error) = response.error {
+                return Err(ClientError::Daemon(error));
+            }
+            return serde_json::from_value(response.result.ok_or(ClientError::UnexpectedResponse)?)
+                .map_err(Into::into);
+        }
     }
 
     // ── Subscribe (dedicated event stream connection) ──

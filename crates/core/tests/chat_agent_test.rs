@@ -6,6 +6,7 @@ use kxai_core::chat::{
     ChatBackend, ChatConfig, ChatEvent, ChatResponse, ConfirmationAction, ConversationalAgent,
 };
 use kxai_core::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
+use kxai_shared::protocol::LlmRequestContext;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -32,19 +33,26 @@ impl ChatBackend for TestBackend {
     ) -> Result<ChatResponse, String> {
         let last = messages.last().map(|m| m.content.as_str()).unwrap_or("");
         if last.contains("tool") {
+            let call_count = if last.contains("two tools") { 2 } else { 1 };
             Ok(ChatResponse {
                 content: "The result was: ".into(),
-                tool_calls: vec![ToolCall {
-                    id: "call_1".into(),
-                    name: self.tool_name.into(),
-                    args: json!({"text": "hello world"}),
-                }],
+                reasoning: String::new(),
+                reasoning_signature: None,
+                tool_calls: (1..=call_count)
+                    .map(|index| ToolCall {
+                        id: format!("call_{index}"),
+                        name: self.tool_name.into(),
+                        args: json!({"text": "hello world"}),
+                    })
+                    .collect(),
                 token_usage: 0,
                 telemetry: None,
             })
         } else {
             Ok(ChatResponse {
                 content: format!("response to: {last}"),
+                reasoning: String::new(),
+                reasoning_signature: None,
                 tool_calls: Vec::new(),
                 token_usage: 0,
                 telemetry: None,
@@ -130,6 +138,8 @@ impl ChatBackend for AskAgentOrderingBackend {
         match self.calls.fetch_add(1, Ordering::SeqCst) {
             0 => Ok(ChatResponse {
                 content: "I need to run destroy".into(),
+                reasoning: String::new(),
+                reasoning_signature: None,
                 tool_calls: vec![ToolCall {
                     id: "call_destroy".into(),
                     name: "destroy".into(),
@@ -159,6 +169,8 @@ impl ChatBackend for AskAgentOrderingBackend {
                 Ok(ChatResponse {
                     content: "The destructive action was not run; here is why I requested it."
                         .into(),
+                    reasoning: String::new(),
+                    reasoning_signature: None,
                     tool_calls: Vec::new(),
                     token_usage: 0,
                     telemetry: None,
@@ -196,6 +208,8 @@ impl ChatBackend for ContinuationBackend {
         match self.calls.fetch_add(1, Ordering::SeqCst) {
             0 => Ok(ChatResponse {
                 content: "using a tool".into(),
+                reasoning: String::new(),
+                reasoning_signature: None,
                 tool_calls: vec![ToolCall {
                     id: "call_continue".into(),
                     name: "echo".into(),
@@ -212,6 +226,8 @@ impl ChatBackend for ContinuationBackend {
                 }));
                 Ok(ChatResponse {
                     content: "finished after continuation".into(),
+                    reasoning: String::new(),
+                    reasoning_signature: None,
                     tool_calls: Vec::new(),
                     token_usage: 0,
                     telemetry: None,
@@ -249,7 +265,7 @@ async fn test_text_only_response() {
 }
 
 #[tokio::test]
-async fn test_tool_call_loop() {
+async fn tool_call_turn_emits_one_thought_before_multiple_calls() {
     let backend = Arc::new(TestBackend::new());
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(EchoTool)];
     let config = ChatConfig {
@@ -260,18 +276,55 @@ async fn test_tool_call_loop() {
     let mut agent = ConversationalAgent::new(backend, tools.clone(), config);
     let (tx, mut rx) = mpsc::unbounded_channel();
 
-    agent.process_turn("use a tool".into(), tx).await.unwrap();
+    agent
+        .process_turn("use two tools".into(), tx)
+        .await
+        .unwrap();
 
     let mut events = Vec::new();
     while let Some(event) = rx.recv().await {
         events.push(event);
     }
 
-    assert!(
+    let thoughts = events
+        .iter()
+        .filter_map(|event| match event {
+            ChatEvent::ThoughtCompleted { text, duration } => Some((text, duration)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(thoughts.len(), 1);
+    assert_eq!(thoughts[0].0, "The result was: ");
+    assert_eq!(
         events
             .iter()
-            .any(|e| matches!(e, ChatEvent::ToolCallMade { name, .. } if name == "echo"))
+            .filter(|event| matches!(event, ChatEvent::ToolCallMade { name, .. } if name == "echo"))
+            .count(),
+        2
     );
+    let thought_index = events
+        .iter()
+        .position(|event| matches!(event, ChatEvent::ThoughtCompleted { .. }))
+        .unwrap();
+    let first_tool_index = events
+        .iter()
+        .position(|event| matches!(event, ChatEvent::ToolCallMade { .. }))
+        .unwrap();
+    assert!(thought_index < first_tool_index);
+    let final_text = events
+        .iter()
+        .filter_map(|event| match event {
+            ChatEvent::Token(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<String>();
+    assert!(final_text.contains("response to: echo: hello world"));
+    assert!(!final_text.contains("The result was:"));
+    assert!(agent.conversation.messages.iter().any(|message| {
+        message.role == ChatRole::Assistant
+            && message.content == "The result was: "
+            && message.tool_calls.len() == 2
+    }));
     assert!(
         events
             .iter()
@@ -428,4 +481,80 @@ async fn test_unknown_tool_error() {
             .iter()
             .any(|e| matches!(e, ChatEvent::ToolError { name, .. } if name == "echo"))
     );
+}
+
+struct StreamingReasoningBackend;
+
+#[async_trait]
+impl ChatBackend for StreamingReasoningBackend {
+    async fn chat(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, String> {
+        unreachable!("streaming path should be used")
+    }
+
+    async fn chat_with_context_stream(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+        _request_context: &LlmRequestContext,
+        reasoning_tx: mpsc::UnboundedSender<String>,
+    ) -> Result<ChatResponse, String> {
+        reasoning_tx.send("checking ".into()).unwrap();
+        tokio::task::yield_now().await;
+        reasoning_tx.send("the code".into()).unwrap();
+        Ok(ChatResponse {
+            content: "done".into(),
+            reasoning: "checking the code".into(),
+            reasoning_signature: None,
+            tool_calls: Vec::new(),
+            token_usage: 2,
+            telemetry: None,
+        })
+    }
+}
+
+#[tokio::test]
+async fn streams_reasoning_before_collapsing_one_completed_thought() {
+    let mut agent = ConversationalAgent::new(
+        Arc::new(StreamingReasoningBackend),
+        Vec::new(),
+        ChatConfig::default(),
+    );
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    agent.process_turn("inspect".into(), tx).await.unwrap();
+    let mut events = Vec::new();
+    while let Some(event) = rx.recv().await {
+        events.push(event);
+    }
+
+    assert_eq!(
+        events
+            .iter()
+            .filter(|event| matches!(event, ChatEvent::ThoughtCompleted { .. }))
+            .count(),
+        1
+    );
+    let deltas = events
+        .iter()
+        .filter_map(|event| match event {
+            ChatEvent::ThoughtDelta(delta) => Some(delta.as_str()),
+            _ => None,
+        })
+        .collect::<String>();
+    assert_eq!(deltas, "checking the code");
+    let completed = events
+        .iter()
+        .position(|event| matches!(event, ChatEvent::ThoughtCompleted { .. }))
+        .unwrap();
+    let answer = events
+        .iter()
+        .position(|event| matches!(event, ChatEvent::Token(text) if text == "done"))
+        .unwrap();
+    assert!(completed < answer);
 }

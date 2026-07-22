@@ -224,7 +224,7 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         k("PgUp / PgDn", "Scroll chat"),
         Line::from(""),
         hdr(" Shell Pane"),
-        k("$", "Open shell from empty input"),
+        k("!", "Open shell from empty input"),
         k("Ctrl+X", "Hide shell pane"),
         Line::from(""),
         hdr(" Slash Commands"),
@@ -1105,6 +1105,8 @@ mod tests {
         ) -> Result<ChatResponse, String> {
             Ok(ChatResponse {
                 content: String::new(),
+                reasoning: String::new(),
+                reasoning_signature: None,
                 tool_calls: Vec::new(),
                 token_usage: 0,
                 telemetry: None,

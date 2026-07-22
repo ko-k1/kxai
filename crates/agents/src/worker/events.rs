@@ -83,13 +83,34 @@ impl ToolLoopObserver for WorkerLoopObserver {
                 )
                 .await;
         }
+        let step = if response.reasoning.is_empty() {
+            response.content.clone()
+        } else {
+            response.reasoning.clone()
+        };
         let _ = self
             .bus
             .publish(
                 Event::AgentNodeThinking {
                     id: self.agent_id,
                     task_id: self.task_id,
-                    step: response.content.clone(),
+                    step,
+                },
+                Some(self.agent_id),
+                None,
+                None,
+            )
+            .await;
+    }
+
+    async fn on_reasoning(&mut self, delta: &str) {
+        let _ = self
+            .bus
+            .publish(
+                Event::AIThinkToken {
+                    agent_id: self.agent_id,
+                    task_id: self.task_id,
+                    token: delta.to_string(),
                 },
                 Some(self.agent_id),
                 None,

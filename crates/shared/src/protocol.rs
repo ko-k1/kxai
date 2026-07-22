@@ -27,6 +27,10 @@ pub struct ToolCall {
 pub struct ChatMessage {
     pub role: ChatRole,
     pub content: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reasoning: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_signature: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -46,6 +50,8 @@ impl ChatMessage {
         Self {
             role: ChatRole::User,
             content: content.into(),
+            reasoning: String::new(),
+            reasoning_signature: None,
             tool_call_id: None,
             tool_calls: Vec::new(),
             trust: ContextTrust::UserInstruction,
@@ -57,6 +63,8 @@ impl ChatMessage {
         Self {
             role: ChatRole::Assistant,
             content: content.into(),
+            reasoning: String::new(),
+            reasoning_signature: None,
             tool_call_id: None,
             tool_calls: Vec::new(),
             trust: ContextTrust::AssistantOutput,
@@ -71,6 +79,8 @@ impl ChatMessage {
         Self {
             role: ChatRole::Assistant,
             content: content.into(),
+            reasoning: String::new(),
+            reasoning_signature: None,
             tool_call_id: None,
             tool_calls,
             trust: ContextTrust::AssistantOutput,
@@ -82,6 +92,8 @@ impl ChatMessage {
         Self {
             role: ChatRole::Tool,
             content: content.into(),
+            reasoning: String::new(),
+            reasoning_signature: None,
             tool_call_id: Some(tool_call_id.into()),
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
@@ -93,6 +105,8 @@ impl ChatMessage {
         Self {
             role: ChatRole::User,
             content: content.into(),
+            reasoning: String::new(),
+            reasoning_signature: None,
             tool_call_id: None,
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
@@ -104,6 +118,8 @@ impl ChatMessage {
         Self {
             role: ChatRole::Assistant,
             content: content.into(),
+            reasoning: String::new(),
+            reasoning_signature: None,
             tool_call_id: None,
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
@@ -157,10 +173,20 @@ pub struct LlmRequestContext {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatCompletionResult {
     pub content: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reasoning: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning_signature: Option<String>,
     pub tool_calls: Vec<ToolCall>,
     pub token_usage: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub telemetry: Option<LlmCallTelemetry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatCompletionDelta {
+    pub request_id: u64,
+    pub reasoning: String,
 }
 
 // ── Transport framing ──────────────────────────────────────
@@ -442,6 +468,8 @@ mod tests {
             ChatMessage {
                 role: ChatRole::User,
                 content: "legacy".into(),
+                reasoning: String::new(),
+                reasoning_signature: None,
                 tool_call_id: None,
                 tool_calls: Vec::new(),
                 trust: ContextTrust::Legacy,

@@ -5,10 +5,11 @@ use kxai_core::chat::{ChatBackend, ChatResponse};
 use kxai_core::tool::{ChatMessage, ChatRole, ToolDef};
 use kxai_infrastructure::llm::context::{complete_estimated_usage, prepare_conversation};
 use kxai_infrastructure::llm::{
-    Conversation as LlmConversation, Message, MessageRole, SamplingBackend,
+    Conversation as LlmConversation, Message, MessageRole, Response, SamplingBackend,
 };
-use kxai_shared::context::LlmCallTelemetry;
+use kxai_shared::context::{ContextManifest, LlmCallTelemetry};
 use kxai_shared::protocol::LlmRequestContext;
+use tokio::sync::mpsc;
 
 pub struct SamplingWorkerBackend {
     backend: Arc<dyn SamplingBackend>,
@@ -20,6 +21,37 @@ impl SamplingWorkerBackend {
         Self {
             backend,
             max_tokens,
+        }
+    }
+
+    fn prepare(
+        &self,
+        messages: &[ChatMessage],
+        system_prompt: Option<&str>,
+        tools: &[ToolDef],
+        request_context: &LlmRequestContext,
+    ) -> (LlmConversation, ContextManifest) {
+        prepare_conversation(
+            LlmConversation {
+                system_prompt: system_prompt.map(str::to_owned),
+                messages: messages.iter().map(to_llm_message).collect(),
+                max_tokens: self.max_tokens,
+                tools: tools.to_vec(),
+            },
+            request_context,
+        )
+    }
+
+    fn finish(response: Response, manifest: ContextManifest) -> ChatResponse {
+        let mut usage = response.usage;
+        complete_estimated_usage(&mut usage, manifest.estimated_input_tokens);
+        ChatResponse {
+            content: response.content,
+            reasoning: response.reasoning,
+            reasoning_signature: response.reasoning_signature,
+            tool_calls: response.tool_calls,
+            token_usage: usage.legacy_total(),
+            telemetry: Some(LlmCallTelemetry { manifest, usage }),
         }
     }
 }
@@ -48,28 +80,32 @@ impl ChatBackend for SamplingWorkerBackend {
         tools: &[ToolDef],
         request_context: &LlmRequestContext,
     ) -> Result<ChatResponse, String> {
-        let messages = messages.iter().map(to_llm_message).collect();
-        let conversation = LlmConversation {
-            system_prompt: system_prompt.map(str::to_string),
-            messages,
-            max_tokens: self.max_tokens,
-            tools: tools.to_vec(),
-        };
-        let (conversation, manifest) = prepare_conversation(conversation, request_context);
+        let (conversation, manifest) =
+            self.prepare(messages, system_prompt, tools, request_context);
         let response = self
             .backend
             .think(conversation)
             .await
             .map_err(|e| e.to_string())?;
-        let mut usage = response.usage;
-        complete_estimated_usage(&mut usage, manifest.estimated_input_tokens);
-        let token_usage = usage.legacy_total();
-        Ok(ChatResponse {
-            content: response.content,
-            tool_calls: response.tool_calls,
-            token_usage,
-            telemetry: Some(LlmCallTelemetry { manifest, usage }),
-        })
+        Ok(Self::finish(response, manifest))
+    }
+
+    async fn chat_with_context_stream(
+        &self,
+        messages: &[ChatMessage],
+        system_prompt: Option<&str>,
+        tools: &[ToolDef],
+        request_context: &LlmRequestContext,
+        reasoning_tx: mpsc::UnboundedSender<String>,
+    ) -> Result<ChatResponse, String> {
+        let (conversation, manifest) =
+            self.prepare(messages, system_prompt, tools, request_context);
+        let response = self
+            .backend
+            .think_stream(conversation, reasoning_tx)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(Self::finish(response, manifest))
     }
 }
 
@@ -82,6 +118,8 @@ fn to_llm_message(message: &ChatMessage) -> Message {
     Message {
         role,
         content: message.content.clone(),
+        reasoning: message.reasoning.clone(),
+        reasoning_signature: message.reasoning_signature.clone(),
         tool_call_id: message.tool_call_id.clone(),
         tool_calls: message.tool_calls.clone(),
         trust: message.trust,

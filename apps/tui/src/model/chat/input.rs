@@ -551,7 +551,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/unsplit", "Collapse split panes"),
     slash_command("/exit", "Back to task list"),
     slash_command("/retry", "Re-send last message"),
-    slash_command("/details", "Toggle all tool output details"),
+    slash_command("/details", "Toggle thoughts and tool details"),
     slash_command("/compact", "Compact conversation or configure auto mode"),
     slash_command("/context", "Show context and cache telemetry"),
     slash_command("/cost", "Show cumulative token spend"),
@@ -1189,6 +1189,8 @@ mod tests {
         ) -> Result<ChatResponse, String> {
             Ok(ChatResponse {
                 content: String::new(),
+                reasoning: String::new(),
+                reasoning_signature: None,
                 tool_calls: Vec::new(),
                 token_usage: 0,
                 telemetry: None,

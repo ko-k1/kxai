@@ -126,6 +126,8 @@ impl SessionStore {
             message: ChatMessage {
                 role,
                 content: legacy.content,
+                reasoning: String::new(),
+                reasoning_signature: None,
                 tool_call_id: legacy.tool_call_id,
                 tool_calls: legacy.tool_calls,
                 trust: Default::default(),

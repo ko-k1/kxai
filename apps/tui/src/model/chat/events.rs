@@ -243,6 +243,70 @@ impl ChatModel {
                     });
                     self.scroll_to_end();
                 }
+                ChatEvent::ThoughtDelta(text) => {
+                    if let Some(last) = self.entries.last_mut()
+                        && matches!(
+                            last.kind,
+                            ChatEntryKind::Thought {
+                                duration: None,
+                                ..
+                            }
+                        )
+                    {
+                        last.text.push_str(&text);
+                        last.render_key = None;
+                        last.cached_lines.clear();
+                        continue;
+                    }
+                    if !text.is_empty() {
+                        self.entries.push(ChatEntry {
+                            kind: ChatEntryKind::Thought {
+                                duration: None,
+                                expanded: true,
+                            },
+                            text,
+                            action: None,
+                            render_key: None,
+                            cached_lines: Vec::new(),
+                            cached_width: 0,
+                        });
+                        self.scroll_to_end();
+                    }
+                }
+                ChatEvent::ThoughtCompleted { text, duration } => {
+                    if !text.trim().is_empty() {
+                        if let Some(last) = self.entries.last_mut()
+                            && matches!(
+                                last.kind,
+                                ChatEntryKind::Thought {
+                                    duration: None,
+                                    ..
+                                }
+                            )
+                        {
+                            last.kind = ChatEntryKind::Thought {
+                                duration: Some(duration),
+                                expanded: false,
+                            };
+                            last.text = text;
+                            last.render_key = None;
+                            last.cached_lines.clear();
+                            continue;
+                        }
+                        self.entries.push(ChatEntry {
+                            kind: ChatEntryKind::Thought {
+                                duration: Some(duration),
+                                expanded: false,
+                            },
+                            text,
+                            action: None,
+                            render_key: None,
+                            cached_lines: Vec::new(),
+                            cached_width: 0,
+                        });
+                        self.scroll_to_end();
+                    }
+                }
                 ChatEvent::ToolCallMade { id, name, args } => {
                     let args_str = serde_json::to_string_pretty(&args).unwrap_or_default();
                     self.entries.push(ChatEntry {
@@ -462,6 +526,8 @@ mod tests {
         ) -> Result<ChatResponse, String> {
             Ok(ChatResponse {
                 content: String::new(),
+                reasoning: String::new(),
+                reasoning_signature: None,
                 tool_calls: Vec::new(),
                 token_usage: 0,
                 telemetry: None,
@@ -485,6 +551,47 @@ mod tests {
             )),
             "2:03:04:05"
         );
+    }
+
+    #[test]
+    fn completed_thought_events_create_collapsed_rows_and_skip_empty_text() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::unbounded_channel();
+        chat.event_rx = rx;
+
+        tx.send(ChatEvent::ThoughtCompleted {
+            text: "   ".into(),
+            duration: Duration::from_secs(1),
+        })
+        .unwrap();
+        tx.send(ChatEvent::ThoughtDelta("**Checking** ".into()))
+            .unwrap();
+        chat.poll_events();
+        chat.auto_scroll = false;
+        assert!(chat.toggle_details(0));
+        tx.send(ChatEvent::ThoughtDelta("the code".into())).unwrap();
+        tx.send(ChatEvent::ThoughtCompleted {
+            text: "**Checking** the code".into(),
+            duration: Duration::from_secs(3),
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(!chat.auto_scroll);
+
+        tx.send(ChatEvent::Token("final answer".into())).unwrap();
+        chat.poll_events();
+
+        assert_eq!(chat.entries.len(), 2);
+        assert!(matches!(
+            chat.entries[0].kind,
+            ChatEntryKind::Thought {
+                duration: Some(duration),
+                expanded: false,
+            } if duration == Duration::from_secs(3)
+        ));
+        assert_eq!(chat.entries[0].text, "**Checking** the code");
+        assert_eq!(chat.entries[1].kind, ChatEntryKind::AssistantToken);
+        assert_eq!(chat.entries[1].text, "final answer");
     }
 
     #[test]

@@ -143,7 +143,7 @@ fn chat_mode_hint(app: &App) -> &'static str {
     });
 
     if landing {
-        "[Enter] send  [Shift+Enter] new line  [Tab] agent  [/] commands  [$] shell  [F1] help  [Esc] back"
+        "[Enter] send  [Shift+Enter] new line  [Tab] agent  [/] commands  [!] shell  [F1] help  [Esc] back"
     } else {
         "[Enter] send  [Esc] back  [/] commands"
     }

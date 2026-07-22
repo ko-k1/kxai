@@ -51,6 +51,8 @@ impl SamplingBackend for ScriptedBackend {
 fn response(content: &str, token_usage: u64, tool_calls: Vec<ToolCall>) -> Response {
     Response {
         content: content.into(),
+        reasoning: String::new(),
+        reasoning_signature: None,
         token_usage,
         usage: kxai_shared::context::LlmUsage {
             status: kxai_shared::context::LlmUsageStatus::Exact,

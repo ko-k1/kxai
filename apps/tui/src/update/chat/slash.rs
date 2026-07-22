@@ -187,7 +187,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             false
         }
         "/details" => {
-            chat.toggle_all_tool_details();
+            chat.toggle_all_details();
             chat.clear_input();
             false
         }
@@ -459,6 +459,55 @@ mod tests {
     use super::super::test_support::{test_app, test_root};
     use super::*;
     use kxai_core::tool::ChatMessage;
+
+    use crate::model::chat::{ChatEntry, ChatEntryKind, ToolActionState};
+
+    #[test]
+    fn details_command_toggles_thoughts_and_tool_output_together() {
+        let root = test_root("details");
+        let mut app = test_app(&root);
+        let chat = app.chat_model_mut().unwrap();
+        chat.entries = vec![
+            ChatEntry {
+                kind: ChatEntryKind::Thought {
+                    duration: None,
+                    expanded: false,
+                },
+                text: "checking".into(),
+                action: None,
+                render_key: None,
+                cached_lines: Vec::new(),
+                cached_width: 0,
+            },
+            ChatEntry {
+                kind: ChatEntryKind::ToolCall,
+                text: "[search_files] {}".into(),
+                action: Some(ToolActionState::Finished {
+                    duration: None,
+                    succeeded: true,
+                    output: "result".into(),
+                    expanded: false,
+                }),
+                render_key: None,
+                cached_lines: Vec::new(),
+                cached_width: 0,
+            },
+        ];
+
+        assert!(!handle_slash_command(&mut app, "/details"));
+
+        let chat = app.chat_model().unwrap();
+        assert!(matches!(
+            chat.entries[0].kind,
+            ChatEntryKind::Thought { expanded: true, .. }
+        ));
+        assert!(matches!(
+            chat.entries[1].action,
+            Some(ToolActionState::Finished { expanded: true, .. })
+        ));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn context_and_cost_commands_report_metadata_and_cumulative_spend() {

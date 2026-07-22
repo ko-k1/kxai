@@ -154,6 +154,7 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
 
         let process = agent.process_turn(input, tx);
         tokio::pin!(process);
+        let mut streamed_reasoning = String::new();
 
         loop {
             tokio::select! {
@@ -169,6 +170,16 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
                     match event {
                         ChatEvent::Token(text) => {
                             print!("{text}");
+                            tokio::io::stdout().flush().await?;
+                        }
+                        ChatEvent::ThoughtDelta(text) => {
+                            streamed_reasoning.push_str(&text);
+                            print!("{text}");
+                            tokio::io::stdout().flush().await?;
+                        }
+                        ChatEvent::ThoughtCompleted { text, .. } => {
+                            print!("{}", text.strip_prefix(&streamed_reasoning).unwrap_or(&text));
+                            streamed_reasoning.clear();
                             tokio::io::stdout().flush().await?;
                         }
                         ChatEvent::ToolCallMade { name, args, .. } => {

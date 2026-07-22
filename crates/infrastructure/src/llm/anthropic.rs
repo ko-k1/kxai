@@ -1,13 +1,16 @@
 use async_trait::async_trait;
+use futures::StreamExt;
 use kxai_core::tool::ToolCall;
 use kxai_shared::context::{LlmUsage, LlmUsageStatus};
 use kxai_shared::error::LLMError;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::time::Duration;
+use tokio::sync::mpsc::UnboundedSender;
 
-use super::http::send_with_retries;
-use super::{Conversation, MessageRole, Response, SamplingBackend};
+use super::http::{classify_reqwest_error, send_with_retries};
+use super::{Conversation, MessageRole, Response, SamplingBackend, SseDecoder};
 
 pub struct AnthropicConfig {
     pub base_url: String,
@@ -84,6 +87,65 @@ impl AnthropicBackend {
     pub fn base_url(&self) -> &str {
         &self.base_url
     }
+
+    fn request(&self, conversation: Conversation, stream: bool) -> AnthropicRequest {
+        let max_tokens = if conversation.max_tokens > 0 {
+            conversation.max_tokens
+        } else {
+            self.max_tokens
+        };
+        let thinking = self.thinking(max_tokens);
+        AnthropicRequest {
+            model: self.model.clone(),
+            max_tokens,
+            messages: convert_messages(&conversation.messages),
+            system: conversation.system_prompt,
+            temperature: thinking.is_none().then_some(self.temperature),
+            tools: (!conversation.tools.is_empty()).then(|| {
+                conversation
+                    .tools
+                    .into_iter()
+                    .map(|tool| AnthropicToolDef {
+                        name: tool.name,
+                        description: tool.description,
+                        input_schema: tool.input_schema,
+                    })
+                    .collect()
+            }),
+            thinking,
+            stream,
+        }
+    }
+
+    fn thinking(&self, max_tokens: u64) -> Option<AnthropicThinking> {
+        let model = self.model.to_ascii_lowercase();
+        if max_tokens <= 1024
+            || !(model.contains("claude-4")
+                || model.contains("sonnet-4")
+                || model.contains("opus-4")
+                || model.contains("haiku-4")
+                || model.contains("claude-5")
+                || model.contains("fable")
+                || model.contains("mythos"))
+        {
+            return None;
+        }
+        let adaptive = ["4-6", "4.6", "4-7", "4.7", "4-8", "4.8", "-5"]
+            .iter()
+            .any(|version| model.contains(version))
+            || model.contains("fable")
+            || model.contains("mythos");
+        if adaptive {
+            Some(AnthropicThinking::Adaptive {
+                display: "summarized",
+            })
+        } else {
+            Some(AnthropicThinking::Enabled {
+                budget_tokens: 1024,
+                display: "summarized",
+            })
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -93,9 +155,26 @@ struct AnthropicRequest {
     messages: Vec<AnthropicMessage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     system: Option<String>,
-    temperature: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<AnthropicToolDef>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thinking: Option<AnthropicThinking>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    stream: bool,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum AnthropicThinking {
+    Enabled {
+        budget_tokens: u64,
+        display: &'static str,
+    },
+    Adaptive {
+        display: &'static str,
+    },
 }
 
 #[derive(Serialize)]
@@ -114,6 +193,11 @@ struct AnthropicMessage {
 #[derive(Serialize)]
 #[serde(untagged)]
 enum AnthropicContentBlock {
+    Thinking {
+        r#type: String,
+        thinking: String,
+        signature: String,
+    },
     Text {
         r#type: String,
         text: String,
@@ -143,12 +227,14 @@ struct AnthropicContentBlockResponse {
     #[serde(rename = "type")]
     block_type: String,
     text: Option<String>,
+    thinking: Option<String>,
+    signature: Option<String>,
     id: Option<String>,
     name: Option<String>,
     input: Option<serde_json::Value>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct AnthropicUsage {
     #[serde(default)]
     input_tokens: Option<u64>,
@@ -181,6 +267,24 @@ impl AnthropicUsage {
             total_tokens,
         }
     }
+
+    fn merge(&mut self, other: Self) {
+        self.input_tokens = other.input_tokens.or(self.input_tokens);
+        self.output_tokens = other.output_tokens.or(self.output_tokens);
+        self.cache_creation_input_tokens = other
+            .cache_creation_input_tokens
+            .or(self.cache_creation_input_tokens);
+        self.cache_read_input_tokens = other
+            .cache_read_input_tokens
+            .or(self.cache_read_input_tokens);
+    }
+}
+
+#[derive(Default)]
+struct PendingAnthropicTool {
+    id: String,
+    name: String,
+    input: String,
 }
 
 fn convert_messages(msgs: &[super::Message]) -> Vec<AnthropicMessage> {
@@ -198,6 +302,15 @@ fn convert_messages(msgs: &[super::Message]) -> Vec<AnthropicMessage> {
             }
             MessageRole::Assistant => {
                 let mut blocks = Vec::new();
+                if !m.reasoning.is_empty()
+                    && let Some(signature) = &m.reasoning_signature
+                {
+                    blocks.push(AnthropicContentBlock::Thinking {
+                        r#type: "thinking".into(),
+                        thinking: m.reasoning.clone(),
+                        signature: signature.clone(),
+                    });
+                }
                 if !m.content.is_empty() {
                     blocks.push(AnthropicContentBlock::Text {
                         r#type: "text".into(),
@@ -245,39 +358,7 @@ fn convert_messages(msgs: &[super::Message]) -> Vec<AnthropicMessage> {
 impl SamplingBackend for AnthropicBackend {
     async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
         let url = format!("{}/v1/messages", self.base_url);
-
-        let messages = convert_messages(&conversation.messages);
-
-        let max_tokens = if conversation.max_tokens > 0 {
-            conversation.max_tokens
-        } else {
-            self.max_tokens
-        };
-
-        let tools = if conversation.tools.is_empty() {
-            None
-        } else {
-            Some(
-                conversation
-                    .tools
-                    .iter()
-                    .map(|t| AnthropicToolDef {
-                        name: t.name.clone(),
-                        description: t.description.clone(),
-                        input_schema: t.input_schema.clone(),
-                    })
-                    .collect(),
-            )
-        };
-
-        let body = AnthropicRequest {
-            model: self.model.clone(),
-            max_tokens,
-            messages,
-            system: conversation.system_prompt,
-            temperature: self.temperature,
-            tools,
-        };
+        let body = self.request(conversation, false);
 
         let resp = send_with_retries("anthropic", &self.model, Duration::from_secs(180), || {
             self.client
@@ -294,6 +375,8 @@ impl SamplingBackend for AnthropicBackend {
             })?;
 
         let mut content = String::new();
+        let mut reasoning = String::new();
+        let mut reasoning_signature = None;
         let mut tool_calls = Vec::new();
 
         for block in api_resp.content {
@@ -301,6 +384,14 @@ impl SamplingBackend for AnthropicBackend {
                 "text" => {
                     if let Some(text) = block.text {
                         content.push_str(&text);
+                    }
+                }
+                "thinking" => {
+                    if let Some(thinking) = block.thinking {
+                        reasoning.push_str(&thinking);
+                    }
+                    if block.signature.is_some() {
+                        reasoning_signature = block.signature;
                     }
                 }
                 "tool_use" => {
@@ -321,7 +412,144 @@ impl SamplingBackend for AnthropicBackend {
 
         Ok(Response {
             content,
+            reasoning,
+            reasoning_signature,
             token_usage,
+            usage,
+            tool_calls,
+        })
+    }
+
+    async fn think_stream(
+        &self,
+        conversation: Conversation,
+        token_tx: UnboundedSender<String>,
+    ) -> Result<Response, LLMError> {
+        let url = format!("{}/v1/messages", self.base_url);
+        let body = self.request(conversation, true);
+        let resp = send_with_retries("anthropic", &self.model, Duration::from_secs(180), || {
+            self.client
+                .post(&url)
+                .header("x-api-key", &self.api_key)
+                .header("anthropic-version", "2023-06-01")
+                .json(&body)
+        })
+        .await?;
+
+        let mut content = String::new();
+        let mut reasoning = String::new();
+        let mut reasoning_signature = None;
+        let mut tools = BTreeMap::<u64, PendingAnthropicTool>::new();
+        let mut usage = AnthropicUsage::default();
+        let mut decoder = SseDecoder::default();
+        let mut stream = resp.bytes_stream();
+
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|error| {
+                classify_reqwest_error("anthropic", &self.model, Duration::from_secs(180), &error)
+                    .error
+            })?;
+            for data in decoder.push(&chunk) {
+                let Ok(event) = serde_json::from_str::<serde_json::Value>(&data) else {
+                    continue;
+                };
+                match event["type"].as_str().unwrap_or_default() {
+                    "message_start" => {
+                        if let Ok(update) =
+                            serde_json::from_value(event["message"]["usage"].clone())
+                        {
+                            usage.merge(update);
+                        }
+                    }
+                    "message_delta" => {
+                        if let Ok(update) = serde_json::from_value(event["usage"].clone()) {
+                            usage.merge(update);
+                        }
+                    }
+                    "content_block_start" => {
+                        let index = event["index"].as_u64().unwrap_or_default();
+                        let block = &event["content_block"];
+                        match block["type"].as_str().unwrap_or_default() {
+                            "text" => content.push_str(block["text"].as_str().unwrap_or_default()),
+                            "thinking" => {
+                                let delta = block["thinking"].as_str().unwrap_or_default();
+                                reasoning.push_str(delta);
+                                if !delta.is_empty() {
+                                    let _ = token_tx.send(delta.to_string());
+                                }
+                            }
+                            "tool_use" => {
+                                tools.insert(
+                                    index,
+                                    PendingAnthropicTool {
+                                        id: block["id"].as_str().unwrap_or_default().into(),
+                                        name: block["name"].as_str().unwrap_or_default().into(),
+                                        input: String::new(),
+                                    },
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                    "content_block_delta" => {
+                        let index = event["index"].as_u64().unwrap_or_default();
+                        let delta = &event["delta"];
+                        match delta["type"].as_str().unwrap_or_default() {
+                            "text_delta" => {
+                                content.push_str(delta["text"].as_str().unwrap_or_default());
+                            }
+                            "thinking_delta" => {
+                                let text = delta["thinking"].as_str().unwrap_or_default();
+                                reasoning.push_str(text);
+                                if !text.is_empty() {
+                                    let _ = token_tx.send(text.to_string());
+                                }
+                            }
+                            "signature_delta" => {
+                                reasoning_signature =
+                                    delta["signature"].as_str().map(str::to_owned);
+                            }
+                            "input_json_delta" => {
+                                if let Some(tool) = tools.get_mut(&index) {
+                                    tool.input.push_str(
+                                        delta["partial_json"].as_str().unwrap_or_default(),
+                                    );
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    "error" => {
+                        return Err(LLMError::InvalidResponse {
+                            reason: event["error"]["message"]
+                                .as_str()
+                                .unwrap_or("Anthropic stream error")
+                                .into(),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        let tool_calls = tools
+            .into_values()
+            .map(|tool| ToolCall {
+                id: tool.id,
+                name: tool.name,
+                args: serde_json::from_str(&tool.input).unwrap_or_else(|_| serde_json::json!({})),
+            })
+            .collect();
+        let usage = if usage.input_tokens.is_some() || usage.output_tokens.is_some() {
+            usage.normalized()
+        } else {
+            LlmUsage::estimated(0, (content.len() + reasoning.len()).div_ceil(4) as u64)
+        };
+        Ok(Response {
+            content,
+            reasoning,
+            reasoning_signature,
+            token_usage: usage.legacy_total(),
             usage,
             tool_calls,
         })
@@ -346,5 +574,31 @@ mod usage_tests {
         assert_eq!(usage.cache_write_tokens, Some(5));
         assert_eq!(usage.cached_input_tokens, Some(7));
         assert_eq!(usage.total_tokens, Some(19));
+    }
+
+    #[test]
+    fn streaming_request_enables_summarized_thinking_and_round_trips_signature() {
+        let backend = AnthropicBackend::new(AnthropicConfig {
+            base_url: "http://localhost".into(),
+            api_key: "test".into(),
+            model: "claude-sonnet-4-20250514".into(),
+            max_tokens: 4000,
+            temperature: 0.7,
+        })
+        .unwrap();
+        let body =
+            serde_json::to_value(backend.request(Conversation::new(None, Vec::new(), 0), true))
+                .unwrap();
+        assert_eq!(body["stream"], true);
+        assert_eq!(body["thinking"]["type"], "enabled");
+        assert_eq!(body["thinking"]["display"], "summarized");
+        assert!(body.get("temperature").is_none());
+
+        let mut message = crate::llm::Message::assistant("");
+        message.reasoning = "summary".into();
+        message.reasoning_signature = Some("signed".into());
+        let messages = serde_json::to_value(convert_messages(&[message])).unwrap();
+        assert_eq!(messages[0]["content"][0]["type"], "thinking");
+        assert_eq!(messages[0]["content"][0]["signature"], "signed");
     }
 }

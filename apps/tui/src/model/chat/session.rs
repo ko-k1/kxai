@@ -85,8 +85,8 @@ impl ChatModel {
         self.scroll = 0;
         self.auto_scroll = true;
         self.max_scroll = 0;
-        self.tool_toggle_areas.clear();
-        self.pending_tool_viewport_adjustment = None;
+        self.detail_toggle_areas.clear();
+        self.pending_detail_viewport_adjustment = None;
         self.pending_history_prepend = 0;
         self.input_history.clear();
         self.history_index = None;
@@ -161,8 +161,8 @@ impl ChatModel {
         self.visible_entry_start = 0;
         self.last_separator_date = None;
         self.last_separator_text = None;
-        self.tool_toggle_areas.clear();
-        self.pending_tool_viewport_adjustment = None;
+        self.detail_toggle_areas.clear();
+        self.pending_detail_viewport_adjustment = None;
         self.pending_history_prepend = 0;
         if stored.is_empty() {
             return;
@@ -203,7 +203,27 @@ impl ChatModel {
                     });
                 }
                 ChatRole::Assistant => {
-                    if !message.content.is_empty() {
+                    let thought = if message.reasoning.trim().is_empty() {
+                        (!message.tool_calls.is_empty()).then(|| message.content.clone())
+                    } else if !message.tool_calls.is_empty() && !message.content.trim().is_empty() {
+                        Some(format!("{}\n\n{}", message.reasoning, message.content))
+                    } else {
+                        Some(message.reasoning.clone())
+                    };
+                    if let Some(thought) = thought.filter(|text| !text.trim().is_empty()) {
+                        self.entries.push(ChatEntry {
+                            kind: ChatEntryKind::Thought {
+                                duration: None,
+                                expanded: false,
+                            },
+                            text: thought,
+                            action: None,
+                            render_key: None,
+                            cached_lines: Vec::new(),
+                            cached_width: 0,
+                        });
+                    }
+                    if message.tool_calls.is_empty() && !message.content.trim().is_empty() {
                         self.entries.push(ChatEntry {
                             kind: ChatEntryKind::AssistantToken,
                             text: message.content.clone(),
@@ -418,6 +438,8 @@ mod tests {
         ) -> Result<ChatResponse, String> {
             Ok(ChatResponse {
                 content: String::new(),
+                reasoning: String::new(),
+                reasoning_signature: None,
                 tool_calls: Vec::new(),
                 token_usage: 0,
                 telemetry: None,
@@ -449,7 +471,7 @@ mod tests {
             .with_ymd_and_hms(2026, 7, 21, 8, 5, 0)
             .single()
             .unwrap();
-        let assistant = ChatMessage::assistant_with_tool_calls(
+        let mut assistant = ChatMessage::assistant_with_tool_calls(
             "checking",
             vec![
                 ToolCall {
@@ -464,6 +486,7 @@ mod tests {
                 },
             ],
         );
+        assistant.reasoning = "planning".into();
         let records = vec![
             stored(day_one_morning, ChatMessage::user("first")),
             stored(day_one_morning, assistant),
@@ -492,6 +515,20 @@ mod tests {
             .map(|entry| entry.text.as_str())
             .collect::<Vec<_>>();
         assert_eq!(separators, vec!["07/20/2026", "11:45", "07/21/2026"]);
+
+        let thought = chat
+            .entries
+            .iter()
+            .find(|entry| matches!(entry.kind, ChatEntryKind::Thought { .. }))
+            .unwrap();
+        assert_eq!(thought.text, "planning\n\nchecking");
+        assert!(matches!(
+            thought.kind,
+            ChatEntryKind::Thought {
+                duration: None,
+                expanded: false,
+            }
+        ));
 
         let actions = chat
             .entries

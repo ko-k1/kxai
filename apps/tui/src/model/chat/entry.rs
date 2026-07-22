@@ -16,7 +16,7 @@ pub struct ChatEntry {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ToolToggleHitArea {
+pub(crate) struct DetailToggleHitArea {
     pub entry_idx: usize,
     pub area: Rect,
 }
@@ -52,10 +52,14 @@ impl ToolActionState {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum ChatEntryKind {
     UserMessage,
     AssistantToken,
+    Thought {
+        duration: Option<Duration>,
+        expanded: bool,
+    },
     ToolCall,
     ToolSuccess,
     ToolError,

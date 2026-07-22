@@ -8,7 +8,7 @@ mod workspace;
 
 pub use self::agent::AgentType;
 pub use self::entry::{ChatEntry, ChatEntryKind};
-pub(crate) use self::entry::{ToolActionState, ToolHeadingCache, ToolToggleHitArea};
+pub(crate) use self::entry::{DetailToggleHitArea, ToolActionState, ToolHeadingCache};
 pub use self::events::PendingConfirmation;
 #[allow(unused_imports)]
 pub use self::input::{
@@ -69,7 +69,7 @@ pub struct ChatModel {
     pub pending_session_delete: Option<uuid::Uuid>,
     pub session_picker_area: Rect,
     pub scrollbar_area: Rect,
-    pub(crate) tool_toggle_areas: Vec<ToolToggleHitArea>,
+    pub(crate) detail_toggle_areas: Vec<DetailToggleHitArea>,
     pub max_scroll: usize,
 
     pub messages: Vec<ChatMessage>,
@@ -106,7 +106,7 @@ pub struct ChatModel {
     session_synced_token_usage: u64,
     session_synced_telemetry: Option<LlmCallTelemetry>,
     pending_response_footer: Option<String>,
-    pub(crate) pending_tool_viewport_adjustment: Option<(usize, usize)>,
+    pub(crate) pending_detail_viewport_adjustment: Option<(usize, usize)>,
     pub(crate) pending_history_prepend: usize,
 }
 
@@ -223,7 +223,7 @@ impl ChatModel {
             pending_session_delete: None,
             session_picker_area: Rect::default(),
             scrollbar_area: Rect::default(),
-            tool_toggle_areas: Vec::new(),
+            detail_toggle_areas: Vec::new(),
             max_scroll: 0,
             messages: Vec::new(),
             estimated_context_tokens_cache: Cell::new(None),
@@ -254,7 +254,7 @@ impl ChatModel {
             session_synced_token_usage: 0,
             session_synced_telemetry: None,
             pending_response_footer: None,
-            pending_tool_viewport_adjustment: None,
+            pending_detail_viewport_adjustment: None,
             pending_history_prepend: 0,
         };
         chat.notify_info("kxai chat - type a message and press Enter");
@@ -276,48 +276,79 @@ impl ChatModel {
         chat
     }
 
-    pub fn toggle_tool_details(&mut self, entry_idx: usize) -> bool {
+    pub fn toggle_details(&mut self, entry_idx: usize) -> bool {
         let Some(entry) = self.entries.get_mut(entry_idx) else {
             return false;
         };
-        let Some(ToolActionState::Finished {
-            output, expanded, ..
-        }) = &mut entry.action
-        else {
-            return false;
+        let thought =
+            matches!(entry.kind, ChatEntryKind::Thought { .. }) && !entry.text.trim().is_empty();
+        let old_toggle_line = if thought {
+            0
+        } else {
+            entry.cached_lines.len().saturating_sub(1)
         };
-        if output.is_empty() {
-            return false;
-        }
+        let expanded = if thought {
+            let ChatEntryKind::Thought { expanded, .. } = &mut entry.kind else {
+                unreachable!();
+            };
+            expanded
+        } else {
+            let Some(ToolActionState::Finished {
+                output, expanded, ..
+            }) = &mut entry.action
+            else {
+                return false;
+            };
+            if output.is_empty() {
+                return false;
+            }
+            expanded
+        };
 
-        let old_height = entry.cached_lines.len();
         *expanded = !*expanded;
         entry.render_key = None;
         entry.cached_lines.clear();
-        self.pending_tool_viewport_adjustment = Some((entry_idx, old_height));
+        self.pending_detail_viewport_adjustment = Some((entry_idx, old_toggle_line));
         true
     }
 
-    pub fn toggle_all_tool_details(&mut self) -> bool {
-        let expand = self.entries.iter().any(|entry| {
-            matches!(
+    pub fn toggle_all_details(&mut self) -> bool {
+        let expand = self.entries.iter().any(|entry| match &entry.kind {
+            ChatEntryKind::Thought {
+                expanded: false, ..
+            } => !entry.text.trim().is_empty(),
+            _ => matches!(
                 &entry.action,
                 Some(ToolActionState::Finished {
                     output,
                     expanded: false,
                     ..
                 }) if !output.is_empty()
-            )
+            ),
         });
         let mut changed = false;
         for entry in &mut self.entries {
-            let Some(ToolActionState::Finished {
-                output, expanded, ..
-            }) = &mut entry.action
-            else {
-                continue;
+            let expanded = if matches!(entry.kind, ChatEntryKind::Thought { .. }) {
+                if entry.text.trim().is_empty() {
+                    continue;
+                }
+                let ChatEntryKind::Thought { expanded, .. } = &mut entry.kind else {
+                    unreachable!();
+                };
+                expanded
+            } else {
+                let Some(ToolActionState::Finished {
+                    output, expanded, ..
+                }) = &mut entry.action
+                else {
+                    continue;
+                };
+                if output.is_empty() {
+                    continue;
+                }
+                expanded
             };
-            if output.is_empty() || *expanded == expand {
+            if *expanded == expand {
                 continue;
             }
             *expanded = expand;
@@ -353,6 +384,8 @@ mod tests {
         ) -> Result<ChatResponse, String> {
             Ok(ChatResponse {
                 content: "ok".into(),
+                reasoning: String::new(),
+                reasoning_signature: None,
                 tool_calls: Vec::new(),
                 token_usage: 0,
                 telemetry: None,
@@ -469,6 +502,7 @@ mod tests {
                 entry.kind,
                 ChatEntryKind::UserMessage
                     | ChatEntryKind::AssistantToken
+                    | ChatEntryKind::Thought { .. }
                     | ChatEntryKind::ToolCall
                     | ChatEntryKind::ToolSuccess
                     | ChatEntryKind::ToolError
@@ -642,7 +676,7 @@ mod tests {
     }
 
     #[test]
-    fn tool_detail_toggles_invalidate_only_changed_cards() {
+    fn detail_toggles_cover_thoughts_and_tools() {
         let backend = Arc::new(NoopBackend);
         let mut chat = ChatModel::new(backend, Vec::new(), ChatConfig::default());
         let entry = |id: u64| ChatEntry {
@@ -661,29 +695,54 @@ mod tests {
             cached_lines: vec![ratatui::text::Line::from("cached")],
             cached_width: 80,
         };
-        chat.entries = vec![entry(1), entry(2)];
+        chat.entries = vec![
+            entry(1),
+            entry(2),
+            ChatEntry {
+                kind: ChatEntryKind::Thought {
+                    duration: None,
+                    expanded: false,
+                },
+                text: "checking".into(),
+                action: None,
+                render_key: Some(3),
+                cached_lines: vec![ratatui::text::Line::from("cached")],
+                cached_width: 80,
+            },
+        ];
 
-        assert!(chat.toggle_tool_details(0));
+        assert!(chat.toggle_details(0));
         assert!(matches!(
             chat.entries[0].action,
             Some(ToolActionState::Finished { expanded: true, .. })
         ));
         assert!(chat.entries[0].cached_lines.is_empty());
         assert_eq!(chat.entries[1].render_key, Some(2));
-        assert_eq!(chat.pending_tool_viewport_adjustment, Some((0, 1)));
+        assert_eq!(chat.pending_detail_viewport_adjustment, Some((0, 0)));
 
-        assert!(chat.toggle_all_tool_details());
-        assert!(chat.entries.iter().all(|entry| matches!(
+        assert!(chat.toggle_all_details());
+        assert!(chat.entries[..2].iter().all(|entry| matches!(
             entry.action,
             Some(ToolActionState::Finished { expanded: true, .. })
         )));
-        assert!(chat.toggle_all_tool_details());
-        assert!(chat.entries.iter().all(|entry| matches!(
+        assert!(matches!(
+            chat.entries[2].kind,
+            ChatEntryKind::Thought { expanded: true, .. }
+        ));
+        assert!(chat.toggle_all_details());
+        assert!(chat.entries[..2].iter().all(|entry| matches!(
             entry.action,
             Some(ToolActionState::Finished {
                 expanded: false,
                 ..
             })
         )));
+        assert!(matches!(
+            chat.entries[2].kind,
+            ChatEntryKind::Thought {
+                expanded: false,
+                ..
+            }
+        ));
     }
 }

@@ -64,6 +64,8 @@ pub fn estimate_request_tokens(
             canonical_json(&serde_json::json!({
                 "role": role,
                 "content": content,
+                "reasoning": message.reasoning,
+                "reasoning_signature": message.reasoning_signature,
                 "tool_call_id": message.tool_call_id,
                 "tool_calls": message.tool_calls,
             }))
@@ -119,6 +121,8 @@ fn build_manifest(conversation: &Conversation, request: &LlmRequestContext) -> C
         let bytes = canonical_json(&serde_json::json!({
             "role": role,
             "content": message.content,
+            "reasoning": message.reasoning,
+            "reasoning_signature": message.reasoning_signature,
             "tool_call_id": message.tool_call_id,
             "tool_calls": message.tool_calls,
         }))
@@ -260,6 +264,8 @@ mod tests {
                 .map(|message| Message {
                     role: to_message_role(message.role),
                     content: message.content,
+                    reasoning: message.reasoning,
+                    reasoning_signature: message.reasoning_signature,
                     tool_call_id: message.tool_call_id,
                     tool_calls: message.tool_calls,
                     trust: message.trust,

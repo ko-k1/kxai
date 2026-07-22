@@ -458,12 +458,12 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
 
     if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left))
         && let Some(entry_idx) = chat
-            .tool_toggle_areas
+            .detail_toggle_areas
             .iter()
             .find(|hit| hit.area.contains(pos))
             .map(|hit| hit.entry_idx)
     {
-        chat.toggle_tool_details(entry_idx);
+        chat.toggle_details(entry_idx);
         return;
     }
 
@@ -883,9 +883,7 @@ mod tests {
 
     #[test]
     fn mouse_pane_focus_and_scrollbar_route_to_target_pane() {
-        use crate::model::chat::{
-            ChatEntry, ChatEntryKind, HitArea, ToolActionState, ToolToggleHitArea,
-        };
+        use crate::model::chat::{ChatEntry, ChatEntryKind, DetailToggleHitArea, HitArea};
         use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
         use ratatui::layout::Rect;
 
@@ -957,22 +955,17 @@ mod tests {
                 .tab_mut(second_id)
                 .unwrap();
             second.chat.entries.push(ChatEntry {
-                kind: ChatEntryKind::ToolCall,
-                text: "[search_files] {}".into(),
-                action: Some(ToolActionState::Finished {
+                kind: ChatEntryKind::Thought {
                     duration: None,
-                    succeeded: true,
-                    output: (1..=13)
-                        .map(|line| format!("file-{line}"))
-                        .collect::<Vec<_>>()
-                        .join("\n"),
                     expanded: false,
-                }),
+                },
+                text: "checking the repository".into(),
+                action: None,
                 render_key: Some(7),
                 cached_lines: vec![ratatui::text::Line::from("cached")],
                 cached_width: 40,
             });
-            second.chat.tool_toggle_areas = vec![ToolToggleHitArea {
+            second.chat.detail_toggle_areas = vec![DetailToggleHitArea {
                 entry_idx: 0,
                 area: Rect::new(45, 5, 20, 1),
             }];
@@ -988,8 +981,8 @@ mod tests {
         );
         let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
         assert!(matches!(
-            second.chat.entries[0].action,
-            Some(ToolActionState::Finished { expanded: true, .. })
+            second.chat.entries[0].kind,
+            ChatEntryKind::Thought { expanded: true, .. }
         ));
         assert!(second.chat.entries[0].cached_lines.is_empty());
 

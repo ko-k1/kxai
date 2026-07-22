@@ -3,14 +3,64 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use kxai_core::chat::{ChatBackend, ChatResponse};
 use kxai_core::tool::{ChatMessage, ToolDef};
-use kxai_shared::context::LlmCallTelemetry;
+use kxai_shared::context::{ContextManifest, LlmCallTelemetry};
 use kxai_shared::protocol::LlmRequestContext;
+use tokio::sync::mpsc;
 
 use crate::llm::SamplingBackend;
 use crate::llm::context::{complete_estimated_usage, prepare_conversation};
-use crate::llm::{Conversation as LlmConversation, Message, MessageRole};
+use crate::llm::{Conversation as LlmConversation, Message, MessageRole, Response};
 
 pub struct SamplingChatBackend(pub Arc<dyn SamplingBackend>);
+
+impl SamplingChatBackend {
+    fn prepare(
+        messages: &[ChatMessage],
+        system_prompt: Option<&str>,
+        tool_defs: &[ToolDef],
+        request_context: &LlmRequestContext,
+    ) -> (LlmConversation, ContextManifest) {
+        let messages = messages
+            .iter()
+            .map(|message| Message {
+                role: match message.role {
+                    kxai_core::tool::ChatRole::User => MessageRole::User,
+                    kxai_core::tool::ChatRole::Assistant => MessageRole::Assistant,
+                    kxai_core::tool::ChatRole::Tool => MessageRole::Tool,
+                },
+                content: message.content.clone(),
+                reasoning: message.reasoning.clone(),
+                reasoning_signature: message.reasoning_signature.clone(),
+                tool_call_id: message.tool_call_id.clone(),
+                tool_calls: message.tool_calls.clone(),
+                trust: message.trust,
+                source: message.source.clone(),
+            })
+            .collect();
+        prepare_conversation(
+            LlmConversation {
+                system_prompt: system_prompt.map(str::to_owned),
+                messages,
+                max_tokens: 0,
+                tools: tool_defs.to_vec(),
+            },
+            request_context,
+        )
+    }
+
+    fn finish(response: Response, manifest: ContextManifest) -> ChatResponse {
+        let mut usage = response.usage;
+        complete_estimated_usage(&mut usage, manifest.estimated_input_tokens);
+        ChatResponse {
+            content: response.content,
+            reasoning: response.reasoning,
+            reasoning_signature: response.reasoning_signature,
+            tool_calls: response.tool_calls,
+            token_usage: usage.legacy_total(),
+            telemetry: Some(LlmCallTelemetry { manifest, usage }),
+        }
+    }
+}
 
 #[async_trait]
 impl ChatBackend for SamplingChatBackend {
@@ -36,32 +86,8 @@ impl ChatBackend for SamplingChatBackend {
         tool_defs: &[ToolDef],
         request_context: &LlmRequestContext,
     ) -> Result<ChatResponse, String> {
-        let llm_messages: Vec<Message> = messages
-            .iter()
-            .map(|m| {
-                let role = match m.role {
-                    kxai_core::tool::ChatRole::User => MessageRole::User,
-                    kxai_core::tool::ChatRole::Assistant => MessageRole::Assistant,
-                    kxai_core::tool::ChatRole::Tool => MessageRole::Tool,
-                };
-                Message {
-                    role,
-                    content: m.content.clone(),
-                    tool_call_id: m.tool_call_id.clone(),
-                    tool_calls: m.tool_calls.clone(),
-                    trust: m.trust,
-                    source: m.source.clone(),
-                }
-            })
-            .collect();
-
-        let conversation = LlmConversation {
-            system_prompt: system_prompt.map(|s| s.to_string()),
-            messages: llm_messages,
-            max_tokens: 0,
-            tools: tool_defs.to_vec(),
-        };
-        let (conversation, manifest) = prepare_conversation(conversation, request_context);
+        let (conversation, manifest) =
+            Self::prepare(messages, system_prompt, tool_defs, request_context);
 
         let response = self
             .0
@@ -69,15 +95,25 @@ impl ChatBackend for SamplingChatBackend {
             .await
             .map_err(|e| e.to_string())?;
 
-        let mut usage = response.usage;
-        complete_estimated_usage(&mut usage, manifest.estimated_input_tokens);
-        let token_usage = usage.legacy_total();
-        Ok(ChatResponse {
-            content: response.content,
-            tool_calls: response.tool_calls,
-            token_usage,
-            telemetry: Some(LlmCallTelemetry { manifest, usage }),
-        })
+        Ok(Self::finish(response, manifest))
+    }
+
+    async fn chat_with_context_stream(
+        &self,
+        messages: &[ChatMessage],
+        system_prompt: Option<&str>,
+        tool_defs: &[ToolDef],
+        request_context: &LlmRequestContext,
+        reasoning_tx: mpsc::UnboundedSender<String>,
+    ) -> Result<ChatResponse, String> {
+        let (conversation, manifest) =
+            Self::prepare(messages, system_prompt, tool_defs, request_context);
+        let response = self
+            .0
+            .think_stream(conversation, reasoning_tx)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(Self::finish(response, manifest))
     }
 }
 
@@ -95,6 +131,8 @@ mod tests {
         async fn think(&self, _conversation: Conversation) -> Result<Response, LLMError> {
             Ok(Response {
                 content: "ok".into(),
+                reasoning: String::new(),
+                reasoning_signature: None,
                 token_usage: 1,
                 usage: LlmUsage::estimated(0, 1),
                 tool_calls: Vec::new(),

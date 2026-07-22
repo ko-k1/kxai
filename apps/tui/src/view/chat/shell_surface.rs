@@ -156,7 +156,7 @@ pub(super) fn render_shell_surfaces(
     } else if shell.is_alive() {
         " Shell | Ctrl+X close "
     } else {
-        " Shell exited | Ctrl+X close, $ restarts "
+        " Shell exited | Ctrl+X close, ! restarts "
     };
     let input_block = Block::default()
         .borders(Borders::ALL)
