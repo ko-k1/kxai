@@ -232,10 +232,24 @@ impl std::fmt::Display for ChatFailure {
 
 impl std::error::Error for ChatFailure {}
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatRetryStatus {
+    pub attempt: usize,
+    pub max_attempts: usize,
+    pub delay_ms: u64,
+    pub kind: ProviderErrorKind,
+    pub message: String,
+    pub reset_partial: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatStreamDelta {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reasoning: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<ChatRetryStatus>,
 }
 
 impl ChatStreamDelta {
@@ -243,6 +257,7 @@ impl ChatStreamDelta {
         Self {
             reasoning: text.into(),
             content: String::new(),
+            retry: None,
         }
     }
 
@@ -250,6 +265,14 @@ impl ChatStreamDelta {
         Self {
             reasoning: String::new(),
             content: text.into(),
+            retry: None,
+        }
+    }
+
+    pub fn retry(status: ChatRetryStatus) -> Self {
+        Self {
+            retry: Some(status),
+            ..Self::default()
         }
     }
 }
@@ -257,9 +280,12 @@ impl ChatStreamDelta {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatCompletionDelta {
     pub request_id: u64,
+    #[serde(default)]
     pub reasoning: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<ChatRetryStatus>,
 }
 
 // ── Transport framing ──────────────────────────────────────
@@ -442,6 +468,7 @@ mod tests {
             request_id: 7,
             reasoning: String::new(),
             content: "answer".into(),
+            retry: None,
         };
         let serialized = serde_json::to_value(delta).unwrap();
         assert_eq!(serialized["reasoning"], "");
@@ -453,6 +480,29 @@ mod tests {
         }))
         .unwrap();
         assert!(old_delta.content.is_empty());
+        assert!(old_delta.retry.is_none());
+
+        let retry = ChatRetryStatus {
+            attempt: 2,
+            max_attempts: 6,
+            delay_ms: 2_000,
+            kind: ProviderErrorKind::Network,
+            message: "network error".into(),
+            reset_partial: true,
+        };
+        let stream: ChatStreamDelta = serde_json::from_value(serde_json::json!({
+            "content": "legacy"
+        }))
+        .unwrap();
+        assert_eq!(stream, ChatStreamDelta::content("legacy"));
+        let encoded = serde_json::to_value(ChatStreamDelta::retry(retry.clone())).unwrap();
+        assert_eq!(encoded["retry"]["attempt"], 2);
+        assert_eq!(
+            serde_json::from_value::<ChatStreamDelta>(encoded)
+                .unwrap()
+                .retry,
+            Some(retry)
+        );
     }
 
     #[test]

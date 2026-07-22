@@ -112,6 +112,8 @@ impl ChatModel {
         self.agent_busy = false;
         self.thinking_anim = None;
         self.thinking_started_at = None;
+        self.retry_status = None;
+        self.stream_attempt_entry_start = None;
         self.interrupt_arm_at = None;
         self.pending_input = None;
         self.pending_turn = None;
@@ -136,6 +138,20 @@ impl ChatModel {
 
     pub fn elapsed_while_thinking(&self) -> Option<Duration> {
         self.thinking_started_at.map(|t| t.elapsed())
+    }
+
+    pub fn retry_status_text(&self) -> Option<String> {
+        let (status, started_at) = self.retry_status.as_ref()?;
+        let elapsed_ms = started_at
+            .elapsed()
+            .as_millis()
+            .try_into()
+            .unwrap_or(u64::MAX);
+        let seconds = status.delay_ms.saturating_sub(elapsed_ms).div_ceil(1000);
+        Some(format!(
+            "retrying {}/{} in {seconds}s · {}",
+            status.attempt, status.max_attempts, status.message
+        ))
     }
 
     pub fn format_elapsed(d: Duration) -> String {
@@ -220,6 +236,8 @@ impl ChatModel {
         self.agent_busy = false;
         self.thinking_anim = None;
         self.thinking_started_at = None;
+        self.retry_status = None;
+        self.stream_attempt_entry_start = None;
         self.interrupt_arm_at = None;
         self.task_handle = None;
         self.pending_input = None;
@@ -246,7 +264,20 @@ impl ChatModel {
 
         while let Ok(event) = self.event_rx.try_recv() {
             match event {
+                ChatEvent::Retry(status) => {
+                    if status.reset_partial
+                        && let Some(start) = self.stream_attempt_entry_start.take()
+                    {
+                        self.entries.truncate(start);
+                    }
+                    self.stream_attempt_entry_start = None;
+                    self.retry_status = Some((status, Instant::now()));
+                    self.scroll_to_end();
+                }
                 ChatEvent::Token(text) => {
+                    self.retry_status = None;
+                    self.stream_attempt_entry_start
+                        .get_or_insert(self.entries.len());
                     if let Some(last) = self.entries.last_mut()
                         && matches!(last.kind, ChatEntryKind::AssistantToken)
                     {
@@ -266,6 +297,9 @@ impl ChatModel {
                     self.scroll_to_end();
                 }
                 ChatEvent::ThoughtDelta(text) => {
+                    self.retry_status = None;
+                    self.stream_attempt_entry_start
+                        .get_or_insert(self.entries.len());
                     if let Some(last) = self.entries.last_mut()
                         && matches!(
                             last.kind,
@@ -330,6 +364,8 @@ impl ChatModel {
                     }
                 }
                 ChatEvent::ToolCallMade { id, name, args } => {
+                    self.retry_status = None;
+                    self.stream_attempt_entry_start = None;
                     self.active_turn_had_tool = true;
                     let args_str = serde_json::to_string_pretty(&args).unwrap_or_default();
                     self.entries.push(ChatEntry {
@@ -400,6 +436,8 @@ impl ChatModel {
                     });
                 }
                 ChatEvent::Done => {
+                    self.retry_status = None;
+                    self.stream_attempt_entry_start = None;
                     self.fail_active_tool_actions();
                     let elapsed = self
                         .thinking_started_at
@@ -419,6 +457,8 @@ impl ChatModel {
                     self.finish_pending_response();
                 }
                 ChatEvent::Error(ref e) => {
+                    self.retry_status = None;
+                    self.stream_attempt_entry_start = None;
                     self.fail_active_tool_actions();
                     let elapsed = self
                         .thinking_started_at
@@ -463,6 +503,8 @@ impl ChatModel {
         self.result_rx = done_rx;
         self.agent_busy = true;
         self.thinking_started_at = Some(Instant::now());
+        self.retry_status = None;
+        self.stream_attempt_entry_start = None;
         self.interrupt_arm_at = None;
         self.thinking_anim = Some(ThinkingAnimation::new(ThinkingPattern::ThinkingSpinner));
         self.last_seen_token_usage = 0;
@@ -554,6 +596,8 @@ mod tests {
     use async_trait::async_trait;
     use kxai_core::chat::ChatResponse;
     use kxai_core::tool::ToolDef;
+    use kxai_shared::error::ProviderErrorKind;
+    use kxai_shared::protocol::ChatRetryStatus;
     use ratatui::text::Line;
 
     struct NoopBackend;
@@ -635,6 +679,40 @@ mod tests {
         assert_eq!(chat.entries[0].text, "**Checking** the code");
         assert_eq!(chat.entries[1].kind, ChatEntryKind::AssistantToken);
         assert_eq!(chat.entries[1].text, "final answer");
+    }
+
+    #[test]
+    fn retry_keeps_chat_busy_and_replaces_only_partial_stream_entries() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::unbounded_channel();
+        chat.event_rx = rx;
+        chat.agent_busy = true;
+
+        tx.send(ChatEvent::Token("discarded".into())).unwrap();
+        chat.poll_events();
+        tx.send(ChatEvent::Retry(ChatRetryStatus {
+            attempt: 2,
+            max_attempts: 6,
+            delay_ms: 2_000,
+            kind: ProviderErrorKind::Network,
+            message: "network error".into(),
+            reset_partial: true,
+        }))
+        .unwrap();
+        chat.poll_events();
+
+        assert!(chat.agent_busy);
+        assert!(chat.entries.is_empty());
+        assert_eq!(
+            chat.retry_status_text().as_deref(),
+            Some("retrying 2/6 in 2s · network error")
+        );
+
+        tx.send(ChatEvent::Token("replacement".into())).unwrap();
+        chat.poll_events();
+        assert!(chat.retry_status_text().is_none());
+        assert_eq!(chat.entries.len(), 1);
+        assert_eq!(chat.entries[0].text, "replacement");
     }
 
     #[test]

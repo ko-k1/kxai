@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use kxai_shared::context::{ContextTrust, UNTRUSTED_CONTEXT_RULE, serialize_untrusted_data};
 use kxai_shared::error::LLMError;
-use kxai_shared::protocol::ChatFailure;
+use kxai_shared::protocol::{ChatFailure, ChatRetryStatus, ChatStreamDelta};
 
 use crate::chat::{ChatBackend, ChatResponse, Conversation};
 use crate::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
@@ -56,6 +56,8 @@ pub trait ToolLoopObserver: Send {
     async fn on_token(&mut self, _token: &str) {}
 
     async fn on_reasoning(&mut self, _delta: &str) {}
+
+    async fn on_retry(&mut self, _status: &ChatRetryStatus) {}
 
     async fn on_token_usage(&mut self, _total: u64) {}
 
@@ -141,24 +143,12 @@ pub async fn run_tool_loop(
                     result = &mut request => {
                         let response = result?;
                         while let Ok(delta) = stream_rx.try_recv() {
-                            if !delta.reasoning.is_empty() {
-                                observer.on_reasoning(&delta.reasoning).await;
-                            }
-                            if !delta.content.is_empty() {
-                                streamed_content.push_str(&delta.content);
-                                observer.on_token(&delta.content).await;
-                            }
+                            forward_stream_delta(delta, observer, &mut streamed_content).await;
                         }
                         break (response, streamed_content);
                     }
                     Some(delta) = stream_rx.recv() => {
-                        if !delta.reasoning.is_empty() {
-                            observer.on_reasoning(&delta.reasoning).await;
-                        }
-                        if !delta.content.is_empty() {
-                            streamed_content.push_str(&delta.content);
-                            observer.on_token(&delta.content).await;
-                        }
+                        forward_stream_delta(delta, observer, &mut streamed_content).await;
                     }
                 }
             }
@@ -256,6 +246,26 @@ pub async fn run_tool_loop(
         turns: total_turn_limit,
         hit_turn_limit: true,
     })
+}
+
+async fn forward_stream_delta(
+    delta: ChatStreamDelta,
+    observer: &mut dyn ToolLoopObserver,
+    streamed_content: &mut String,
+) {
+    if let Some(status) = delta.retry {
+        if status.reset_partial {
+            streamed_content.clear();
+        }
+        observer.on_retry(&status).await;
+    }
+    if !delta.reasoning.is_empty() {
+        observer.on_reasoning(&delta.reasoning).await;
+    }
+    if !delta.content.is_empty() {
+        streamed_content.push_str(&delta.content);
+        observer.on_token(&delta.content).await;
+    }
 }
 
 fn estimate_conversation_tokens(conversation: &Conversation, tools: &[ToolDef]) -> u64 {

@@ -119,7 +119,8 @@ mod tests {
     use super::*;
     use kxai_client::transport;
     use kxai_shared::protocol::{
-        ChatCompletionDelta, ChatCompletionResult, RequestEnvelope, ResponseEnvelope,
+        ChatCompletionDelta, ChatCompletionResult, ChatRetryStatus, RequestEnvelope,
+        ResponseEnvelope,
     };
     use tokio::net::TcpListener;
 
@@ -223,6 +224,25 @@ mod tests {
                     request_id: request.id,
                     reasoning: "live thought".into(),
                     content: String::new(),
+                    retry: None,
+                },
+            )
+            .await
+            .unwrap();
+            transport::send_frame(
+                &mut stream,
+                &ChatCompletionDelta {
+                    request_id: request.id,
+                    reasoning: String::new(),
+                    content: String::new(),
+                    retry: Some(ChatRetryStatus {
+                        attempt: 2,
+                        max_attempts: 6,
+                        delay_ms: 2_000,
+                        kind: ProviderErrorKind::Network,
+                        message: "network error".into(),
+                        reset_partial: true,
+                    }),
                 },
             )
             .await
@@ -233,6 +253,7 @@ mod tests {
                     request_id: request.id,
                     reasoning: String::new(),
                     content: "live answer".into(),
+                    retry: None,
                 },
             )
             .await
@@ -274,6 +295,9 @@ mod tests {
             stream_rx.recv().await,
             Some(ChatStreamDelta::reasoning("live thought"))
         );
+        let retry = stream_rx.recv().await.unwrap().retry.unwrap();
+        assert_eq!(retry.attempt, 2);
+        assert!(retry.reset_partial);
         assert_eq!(
             stream_rx.recv().await,
             Some(ChatStreamDelta::content("live answer"))

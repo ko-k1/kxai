@@ -6,12 +6,13 @@ use kxai_shared::protocol::{ChatStreamDelta, ProviderState};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::http::{
-    STREAM_IDLE_TIMEOUT, classify_reqwest_error, next_with_idle_timeout,
-    read_response_body_with_idle_timeout, request_id, response_attempt_count, send_with_retries,
+    ClassifiedProviderError, STREAM_IDLE_TIMEOUT, classify_llm_error, classify_reqwest_error,
+    classify_stream_error, next_with_idle_timeout, parse_retry_after,
+    read_response_body_with_idle_timeout, request_id, run_with_retries, send_once,
 };
 use super::{Conversation, MessageRole, Response, SamplingBackend, SseDecoder};
 
@@ -210,6 +211,8 @@ struct GeminiResponse {
     usage_metadata: Option<GeminiUsageMetadata>,
     #[serde(default, rename = "promptFeedback")]
     prompt_feedback: Option<serde_json::Value>,
+    #[serde(default)]
+    error: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -353,15 +356,30 @@ fn prompt_block(response: &GeminiResponse) -> Option<String> {
         .map(|reason| format!("Gemini blocked the prompt: {reason}"))
 }
 
+#[derive(Debug)]
+enum GeminiStreamError {
+    Protocol(String),
+    Provider(serde_json::Value),
+}
+
+impl From<String> for GeminiStreamError {
+    fn from(reason: String) -> Self {
+        Self::Protocol(reason)
+    }
+}
+
 fn apply_stream_response(
     response: GeminiResponse,
     parts: &mut GeminiParts,
     usage: &mut Option<GeminiUsageMetadata>,
     terminal: &mut bool,
     stream_tx: &UnboundedSender<ChatStreamDelta>,
-) -> Result<(), String> {
+) -> Result<(), GeminiStreamError> {
+    if let Some(error) = &response.error {
+        return Err(GeminiStreamError::Provider(error.clone()));
+    }
     if let Some(reason) = prompt_block(&response) {
-        return Err(reason);
+        return Err(reason.into());
     }
     if response.usage_metadata.is_some() {
         *usage = response.usage_metadata;
@@ -388,90 +406,121 @@ impl SamplingBackend for GeminiBackend {
 
         let body = self.request(conversation)?;
 
-        let resp = send_with_retries("gemini", &self.model, Duration::from_secs(120), || {
-            self.client
-                .post(&url)
-                .header("x-goog-api-key", &self.api_key)
-                .json(&body)
-        })
-        .await?;
-
-        let response_request_id = request_id(resp.headers());
-        let attempt_count = response_attempt_count(&resp);
-        let response_body =
-            read_response_body_with_idle_timeout(resp, "gemini", &self.model, STREAM_IDLE_TIMEOUT)
-                .await?;
-        let api_resp: GeminiResponse = serde_json::from_slice(&response_body).map_err(|error| {
-            gemini_response_error(
-                &self.model,
-                response_request_id.clone(),
-                attempt_count,
-                format!("failed to parse Gemini response: {error}"),
-            )
-        })?;
-        if let Some(reason) = prompt_block(&api_resp) {
-            return Err(gemini_response_error(
-                &self.model,
-                response_request_id,
-                attempt_count,
-                reason,
-            ));
-        }
-        let candidate = api_resp.candidates.into_iter().next().ok_or_else(|| {
-            gemini_response_error(
-                &self.model,
-                response_request_id.clone(),
-                attempt_count,
-                "no candidates returned from Gemini API",
-            )
-        })?;
-        validate_finish_reason(candidate.finish_reason.as_deref()).map_err(|reason| {
-            gemini_response_error(
-                &self.model,
-                response_request_id.clone(),
-                attempt_count,
-                reason,
-            )
-        })?;
-        let mut parts = GeminiParts::default();
-        for part in candidate.content.parts {
-            parts.push(part, None).map_err(|reason| {
-                gemini_response_error(&self.model, None, attempt_count, reason)
-            })?;
-        }
-        if parts.content.is_empty() && parts.reasoning.is_empty() && parts.tool_calls.is_empty() {
-            return Err(gemini_response_error(
-                &self.model,
-                response_request_id,
-                attempt_count,
-                "Gemini returned a terminal response with no output",
-            ));
-        }
-
-        let usage = api_resp
-            .usage_metadata
-            .map(GeminiUsageMetadata::normalized)
-            .unwrap_or_else(|| {
-                LlmUsage::estimated(
-                    0,
-                    (parts.content.len() + parts.reasoning.len()).div_ceil(4) as u64,
+        run_with_retries("gemini", &self.model, None, |attempt, _attempt_tx| {
+            let body = &body;
+            let url = &url;
+            async move {
+                let resp = send_once(
+                    "gemini",
+                    &self.model,
+                    Duration::from_secs(120),
+                    attempt,
+                    self.client
+                        .post(url)
+                        .header("x-goog-api-key", &self.api_key)
+                        .json(body),
                 )
-            });
-        let token_usage = usage.legacy_total();
-        let provider_state = Some(ProviderState {
-            provider: "gemini".into(),
-            data: serde_json::json!({ "parts": parts.raw }),
-        });
-
-        Ok(Response {
-            content: parts.content,
-            reasoning: parts.reasoning,
-            reasoning_signature: parts.reasoning_signature,
-            provider_state,
-            token_usage,
-            usage,
-            tool_calls: parts.tool_calls,
+                .await?;
+                let response_request_id = request_id(resp.headers());
+                let response_retry_after = parse_retry_after(resp.headers(), SystemTime::now());
+                let response_body = read_response_body_with_idle_timeout(
+                    resp,
+                    "gemini",
+                    &self.model,
+                    STREAM_IDLE_TIMEOUT,
+                )
+                .await
+                .map_err(classify_llm_error)?;
+                let api_resp: GeminiResponse =
+                    serde_json::from_slice(&response_body).map_err(|error| {
+                        ClassifiedProviderError::terminal(gemini_response_error(
+                            &self.model,
+                            response_request_id.clone(),
+                            attempt,
+                            format!("failed to parse Gemini response: {error}"),
+                        ))
+                    })?;
+                if let Some(error) = &api_resp.error {
+                    return Err(classify_stream_error(
+                        "gemini",
+                        &self.model,
+                        response_request_id,
+                        attempt,
+                        response_retry_after,
+                        error,
+                    ));
+                }
+                if let Some(reason) = prompt_block(&api_resp) {
+                    return Err(ClassifiedProviderError::terminal(gemini_response_error(
+                        &self.model,
+                        response_request_id,
+                        attempt,
+                        reason,
+                    )));
+                }
+                let candidate = api_resp.candidates.into_iter().next().ok_or_else(|| {
+                    ClassifiedProviderError::terminal(gemini_response_error(
+                        &self.model,
+                        response_request_id.clone(),
+                        attempt,
+                        "no candidates returned from Gemini API",
+                    ))
+                })?;
+                validate_finish_reason(candidate.finish_reason.as_deref()).map_err(|reason| {
+                    ClassifiedProviderError::terminal(gemini_response_error(
+                        &self.model,
+                        response_request_id.clone(),
+                        attempt,
+                        reason,
+                    ))
+                })?;
+                let mut parts = GeminiParts::default();
+                for part in candidate.content.parts {
+                    parts.push(part, None).map_err(|reason| {
+                        ClassifiedProviderError::terminal(gemini_response_error(
+                            &self.model,
+                            None,
+                            attempt,
+                            reason,
+                        ))
+                    })?;
+                }
+                if parts.content.is_empty()
+                    && parts.reasoning.is_empty()
+                    && parts.tool_calls.is_empty()
+                {
+                    return Err(ClassifiedProviderError::terminal(gemini_response_error(
+                        &self.model,
+                        response_request_id,
+                        attempt,
+                        "Gemini returned a terminal response with no output",
+                    )));
+                }
+                let usage = api_resp
+                    .usage_metadata
+                    .map(GeminiUsageMetadata::normalized)
+                    .unwrap_or_else(|| {
+                        LlmUsage::estimated(
+                            0,
+                            (parts.content.len() + parts.reasoning.len()).div_ceil(4) as u64,
+                        )
+                    });
+                let provider_state = Some(ProviderState {
+                    provider: "gemini".into(),
+                    data: serde_json::json!({ "parts": parts.raw }),
+                });
+                Ok(Response {
+                    content: parts.content,
+                    reasoning: parts.reasoning,
+                    reasoning_signature: parts.reasoning_signature,
+                    provider_state,
+                    token_usage: usage.legacy_total(),
+                    usage,
+                    tool_calls: parts.tool_calls,
+                })
+            }
         })
+        .await
     }
 
     async fn think_stream(
@@ -484,140 +533,213 @@ impl SamplingBackend for GeminiBackend {
             self.base_url, self.model
         );
         let body = self.request(conversation)?;
-        let resp = send_with_retries("gemini", &self.model, Duration::from_secs(120), || {
-            self.client
-                .post(&url)
-                .header("x-goog-api-key", &self.api_key)
-                .json(&body)
-        })
-        .await?;
-
-        let response_request_id = request_id(resp.headers());
-        let attempt_count = response_attempt_count(&resp);
-        let mut parts = GeminiParts::default();
-        let mut usage = None;
-        let mut terminal = false;
-        let mut decoder = SseDecoder::default();
-        let mut stream = resp.bytes_stream();
-        'stream: loop {
-            let next = next_with_idle_timeout(&mut stream, STREAM_IDLE_TIMEOUT)
-                .await
-                .map_err(|_| {
-                    LLMError::provider_error(
+        run_with_retries(
+            "gemini",
+            &self.model,
+            Some(&stream_tx),
+            |attempt, attempt_tx| {
+                let body = &body;
+                let url = &url;
+                async move {
+                    let resp = send_once(
                         "gemini",
-                        ProviderErrorKind::Timeout,
-                        None,
-                        None,
-                        format!("Gemini stream was idle for {STREAM_IDLE_TIMEOUT:?}"),
-                    )
-                    .with_provider_context(
                         &self.model,
-                        response_request_id.clone(),
-                        attempt_count,
+                        Duration::from_secs(120),
+                        attempt,
+                        self.client
+                            .post(url)
+                            .header("x-goog-api-key", &self.api_key)
+                            .json(body),
                     )
-                })?;
-            let Some(chunk) = next else { break };
-            let chunk = chunk.map_err(|error| {
-                classify_reqwest_error("gemini", &self.model, STREAM_IDLE_TIMEOUT, &error)
-                    .error
-                    .with_provider_context(&self.model, response_request_id.clone(), attempt_count)
-            })?;
-            for data in decoder.push(&chunk).map_err(|error| {
-                gemini_response_error(
-                    &self.model,
-                    response_request_id.clone(),
-                    attempt_count,
-                    error.to_string(),
-                )
-            })? {
-                let response = serde_json::from_str::<GeminiResponse>(&data).map_err(|error| {
-                    gemini_response_error(
-                        &self.model,
-                        response_request_id.clone(),
-                        attempt_count,
-                        format!("malformed JSON in Gemini stream: {error}"),
-                    )
-                })?;
-                apply_stream_response(response, &mut parts, &mut usage, &mut terminal, &stream_tx)
-                    .map_err(|reason| {
-                        gemini_response_error(
-                            &self.model,
-                            response_request_id.clone(),
-                            attempt_count,
-                            reason,
-                        )
-                    })?;
-                if terminal {
-                    break 'stream;
-                }
-            }
-        }
-        if !terminal {
-            for data in decoder.finish().map_err(|error| {
-                gemini_response_error(
-                    &self.model,
-                    response_request_id.clone(),
-                    attempt_count,
-                    error.to_string(),
-                )
-            })? {
-                let response = serde_json::from_str::<GeminiResponse>(&data).map_err(|error| {
-                    gemini_response_error(
-                        &self.model,
-                        response_request_id.clone(),
-                        attempt_count,
-                        format!("malformed JSON in Gemini stream: {error}"),
-                    )
-                })?;
-                apply_stream_response(response, &mut parts, &mut usage, &mut terminal, &stream_tx)
-                    .map_err(|reason| {
-                        gemini_response_error(
-                            &self.model,
-                            response_request_id.clone(),
-                            attempt_count,
-                            reason,
-                        )
-                    })?;
-            }
-        }
-        if !terminal {
-            return Err(gemini_response_error(
-                &self.model,
-                response_request_id,
-                attempt_count,
-                "Gemini stream ended before a terminal finishReason",
-            ));
-        }
-        if parts.content.is_empty() && parts.reasoning.is_empty() && parts.tool_calls.is_empty() {
-            return Err(gemini_response_error(
-                &self.model,
-                response_request_id,
-                attempt_count,
-                "Gemini returned a terminal stream with no output",
-            ));
-        }
+                    .await?;
+                    let response_request_id = request_id(resp.headers());
+                    let response_retry_after = parse_retry_after(resp.headers(), SystemTime::now());
+                    let mut parts = GeminiParts::default();
+                    let mut usage = None;
+                    let mut terminal = false;
+                    let mut decoder = SseDecoder::default();
+                    let mut stream = resp.bytes_stream();
 
-        let usage = usage
-            .map(GeminiUsageMetadata::normalized)
-            .unwrap_or_else(|| {
-                LlmUsage::estimated(
-                    0,
-                    (parts.content.len() + parts.reasoning.len()).div_ceil(4) as u64,
-                )
-            });
-        let provider_state = Some(ProviderState {
-            provider: "gemini".into(),
-            data: serde_json::json!({ "parts": parts.raw }),
-        });
-        Ok(Response {
-            content: parts.content,
-            reasoning: parts.reasoning,
-            reasoning_signature: parts.reasoning_signature,
-            provider_state,
-            token_usage: usage.legacy_total(),
-            usage,
-            tool_calls: parts.tool_calls,
-        })
+                    'stream: loop {
+                        let next = next_with_idle_timeout(&mut stream, STREAM_IDLE_TIMEOUT)
+                            .await
+                            .map_err(|_| {
+                                ClassifiedProviderError::retryable(
+                                    LLMError::provider_error(
+                                        "gemini",
+                                        ProviderErrorKind::Timeout,
+                                        None,
+                                        None,
+                                        format!(
+                                            "Gemini stream was idle for {STREAM_IDLE_TIMEOUT:?}"
+                                        ),
+                                    )
+                                    .with_provider_context(
+                                        &self.model,
+                                        response_request_id.clone(),
+                                        attempt,
+                                    ),
+                                )
+                            })?;
+                        let Some(chunk) = next else { break };
+                        let chunk = chunk.map_err(|error| {
+                            let mut classified = classify_reqwest_error(
+                                "gemini",
+                                &self.model,
+                                STREAM_IDLE_TIMEOUT,
+                                &error,
+                            );
+                            classified.error = classified.error.with_provider_context(
+                                &self.model,
+                                response_request_id.clone(),
+                                attempt,
+                            );
+                            classified
+                        })?;
+                        for data in decoder.push(&chunk).map_err(|error| {
+                            ClassifiedProviderError::terminal(gemini_response_error(
+                                &self.model,
+                                response_request_id.clone(),
+                                attempt,
+                                error.to_string(),
+                            ))
+                        })? {
+                            let response =
+                                serde_json::from_str::<GeminiResponse>(&data).map_err(|error| {
+                                    ClassifiedProviderError::terminal(gemini_response_error(
+                                        &self.model,
+                                        response_request_id.clone(),
+                                        attempt,
+                                        format!("malformed JSON in Gemini stream: {error}"),
+                                    ))
+                                })?;
+                            apply_stream_response(
+                                response,
+                                &mut parts,
+                                &mut usage,
+                                &mut terminal,
+                                &attempt_tx,
+                            )
+                            .map_err(|error| match error {
+                                GeminiStreamError::Provider(value) => classify_stream_error(
+                                    "gemini",
+                                    &self.model,
+                                    response_request_id.clone(),
+                                    attempt,
+                                    response_retry_after,
+                                    &value,
+                                ),
+                                GeminiStreamError::Protocol(reason) => {
+                                    ClassifiedProviderError::terminal(gemini_response_error(
+                                        &self.model,
+                                        response_request_id.clone(),
+                                        attempt,
+                                        reason,
+                                    ))
+                                }
+                            })?;
+                            if terminal {
+                                break 'stream;
+                            }
+                        }
+                    }
+                    if !terminal {
+                        for data in decoder.finish().map_err(|error| {
+                            ClassifiedProviderError::terminal(gemini_response_error(
+                                &self.model,
+                                response_request_id.clone(),
+                                attempt,
+                                error.to_string(),
+                            ))
+                        })? {
+                            let response =
+                                serde_json::from_str::<GeminiResponse>(&data).map_err(|error| {
+                                    ClassifiedProviderError::terminal(gemini_response_error(
+                                        &self.model,
+                                        response_request_id.clone(),
+                                        attempt,
+                                        format!("malformed JSON in Gemini stream: {error}"),
+                                    ))
+                                })?;
+                            apply_stream_response(
+                                response,
+                                &mut parts,
+                                &mut usage,
+                                &mut terminal,
+                                &attempt_tx,
+                            )
+                            .map_err(|error| match error {
+                                GeminiStreamError::Provider(value) => classify_stream_error(
+                                    "gemini",
+                                    &self.model,
+                                    response_request_id.clone(),
+                                    attempt,
+                                    response_retry_after,
+                                    &value,
+                                ),
+                                GeminiStreamError::Protocol(reason) => {
+                                    ClassifiedProviderError::terminal(gemini_response_error(
+                                        &self.model,
+                                        response_request_id.clone(),
+                                        attempt,
+                                        reason,
+                                    ))
+                                }
+                            })?;
+                        }
+                    }
+                    if !terminal {
+                        return Err(ClassifiedProviderError::retryable(
+                            LLMError::provider_error(
+                                "gemini",
+                                ProviderErrorKind::Network,
+                                None,
+                                None,
+                                "Gemini stream ended before a terminal finishReason",
+                            )
+                            .with_provider_context(
+                                &self.model,
+                                response_request_id,
+                                attempt,
+                            ),
+                        ));
+                    }
+                    if parts.content.is_empty()
+                        && parts.reasoning.is_empty()
+                        && parts.tool_calls.is_empty()
+                    {
+                        return Err(ClassifiedProviderError::terminal(gemini_response_error(
+                            &self.model,
+                            response_request_id,
+                            attempt,
+                            "Gemini returned a terminal stream with no output",
+                        )));
+                    }
+                    let usage = usage
+                        .map(GeminiUsageMetadata::normalized)
+                        .unwrap_or_else(|| {
+                            LlmUsage::estimated(
+                                0,
+                                (parts.content.len() + parts.reasoning.len()).div_ceil(4) as u64,
+                            )
+                        });
+                    let provider_state = Some(ProviderState {
+                        provider: "gemini".into(),
+                        data: serde_json::json!({ "parts": parts.raw }),
+                    });
+                    Ok(Response {
+                        content: parts.content,
+                        reasoning: parts.reasoning,
+                        reasoning_signature: parts.reasoning_signature,
+                        provider_state,
+                        token_usage: usage.legacy_total(),
+                        usage,
+                        tool_calls: parts.tool_calls,
+                    })
+                }
+            },
+        )
+        .await
     }
 }
 

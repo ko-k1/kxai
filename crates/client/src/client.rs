@@ -237,6 +237,7 @@ impl DaemonClient {
                 let _ = stream_tx.send(ChatStreamDelta {
                     reasoning: delta.reasoning,
                     content: delta.content,
+                    retry: delta.retry,
                 });
                 continue;
             }

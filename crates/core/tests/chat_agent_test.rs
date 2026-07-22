@@ -7,7 +7,8 @@ use kxai_core::chat::{
     ChatBackend, ChatConfig, ChatEvent, ChatResponse, ConfirmationAction, ConversationalAgent,
 };
 use kxai_core::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
-use kxai_shared::protocol::{ChatFailure, ChatStreamDelta, LlmRequestContext};
+use kxai_shared::error::ProviderErrorKind;
+use kxai_shared::protocol::{ChatFailure, ChatRetryStatus, ChatStreamDelta, LlmRequestContext};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -583,6 +584,83 @@ async fn streams_reasoning_and_content_without_replaying_the_answer() {
         .position(|event| matches!(event, ChatEvent::Token(_)))
         .unwrap();
     assert!(completed < first_answer);
+}
+
+struct RetryReplacementBackend;
+
+#[async_trait]
+impl ChatBackend for RetryReplacementBackend {
+    async fn chat(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, ChatFailure> {
+        unreachable!("streaming path should be used")
+    }
+
+    async fn chat_with_context_stream(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+        _request_context: &LlmRequestContext,
+        stream_tx: mpsc::UnboundedSender<ChatStreamDelta>,
+    ) -> Result<ChatResponse, ChatFailure> {
+        stream_tx
+            .send(ChatStreamDelta::content("discarded"))
+            .unwrap();
+        stream_tx
+            .send(ChatStreamDelta::retry(ChatRetryStatus {
+                attempt: 2,
+                max_attempts: 6,
+                delay_ms: 2_000,
+                kind: ProviderErrorKind::Network,
+                message: "network error".into(),
+                reset_partial: true,
+            }))
+            .unwrap();
+        stream_tx
+            .send(ChatStreamDelta::content("replacement"))
+            .unwrap();
+        Ok(ChatResponse {
+            content: "replacement".into(),
+            reasoning: String::new(),
+            reasoning_signature: None,
+            provider_state: None,
+            tool_calls: Vec::new(),
+            token_usage: 1,
+            telemetry: None,
+        })
+    }
+}
+
+#[tokio::test]
+async fn retry_event_replaces_partial_output_without_replaying_success() {
+    let mut agent = ConversationalAgent::new(
+        Arc::new(RetryReplacementBackend),
+        Vec::new(),
+        ChatConfig::default(),
+    );
+    let (tx, mut rx) = mpsc::unbounded_channel();
+
+    agent.process_turn("retry".into(), tx).await.unwrap();
+    let mut visible = String::new();
+    let mut retries = 0;
+    while let Some(event) = rx.recv().await {
+        match event {
+            ChatEvent::Token(text) => visible.push_str(&text),
+            ChatEvent::Retry(status) => {
+                retries += 1;
+                assert!(status.reset_partial);
+                visible.clear();
+            }
+            _ => {}
+        }
+    }
+
+    assert_eq!(retries, 1);
+    assert_eq!(visible, "replacement");
 }
 
 struct FailThenSuccessBackend {

@@ -80,7 +80,10 @@ fn chat_input_lines(
         .collect::<Vec<_>>();
     spans.push(Span::raw(" "));
     if chat.input.is_empty() {
-        spans.extend("Thinking...".chars().enumerate().map(|(index, character)| {
+        let status = chat
+            .retry_status_text()
+            .unwrap_or_else(|| "Thinking...".into());
+        spans.extend(status.chars().enumerate().map(|(index, character)| {
             Span::styled(
                 character.to_string(),
                 Style::default().fg(thinking_color(

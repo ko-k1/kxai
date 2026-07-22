@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use kxai_shared::context::LlmCallTelemetry;
-use kxai_shared::protocol::{ChatStreamDelta, LlmRequestContext};
+use kxai_shared::protocol::{ChatRetryStatus, ChatStreamDelta, LlmRequestContext};
 use tokio::sync::mpsc;
 
 use crate::tool::ToolResult;
@@ -53,6 +53,7 @@ When you use a tool, wait for its result before responding to the user."
 
 #[derive(Debug)]
 pub enum ChatEvent {
+    Retry(ChatRetryStatus),
     Token(String),
     ThoughtDelta(String),
     ThoughtCompleted {
@@ -409,6 +410,16 @@ impl ToolLoopObserver for ChatLoopObserver {
         }
         self.streamed_reasoning.push_str(delta);
         let _ = self.events.send(ChatEvent::ThoughtDelta(delta.to_string()));
+    }
+
+    async fn on_retry(&mut self, status: &ChatRetryStatus) {
+        if status.reset_partial {
+            self.emit_tokens = true;
+            self.content_was_streamed = false;
+            self.streamed_reasoning.clear();
+            self.thought_completed = false;
+        }
+        let _ = self.events.send(ChatEvent::Retry(status.clone()));
     }
 
     async fn on_context_pressure(&mut self, estimated_tokens: u64, percent: u8) {

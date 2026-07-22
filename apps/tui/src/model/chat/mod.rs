@@ -26,6 +26,7 @@ use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, FailedTurn};
 use kxai_core::tool::{ChatMessage, Tool};
 use kxai_infrastructure::thinking::ThinkingAnimation;
 use kxai_shared::context::{ContextManifest, LlmCallTelemetry};
+use kxai_shared::protocol::ChatRetryStatus;
 use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -93,6 +94,8 @@ pub struct ChatModel {
     active_turn_had_tool: bool,
 
     pub thinking_started_at: Option<Instant>,
+    retry_status: Option<(ChatRetryStatus, Instant)>,
+    stream_attempt_entry_start: Option<usize>,
     pub interrupt_arm_at: Option<Instant>,
     task_handle: Option<JoinHandle<()>>,
     pub last_separator_date: Option<String>,
@@ -253,6 +256,8 @@ impl ChatModel {
             active_failed_turn: None,
             active_turn_had_tool: false,
             thinking_started_at: None,
+            retry_status: None,
+            stream_attempt_entry_start: None,
             interrupt_arm_at: None,
             task_handle: None,
             last_separator_date: None,

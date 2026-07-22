@@ -168,6 +168,21 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
                 event = rx.recv() => {
                     let Some(event) = event else { break };
                     match event {
+                        ChatEvent::Retry(status) => {
+                            if status.reset_partial {
+                                eprintln!("\n[discarded partial output]");
+                                streamed_reasoning.clear();
+                            }
+                            let delay = if status.delay_ms % 1000 == 0 {
+                                format!("{}s", status.delay_ms / 1000)
+                            } else {
+                                format!("{}ms", status.delay_ms)
+                            };
+                            eprintln!(
+                                "retrying {}/{} in {delay} · {}",
+                                status.attempt, status.max_attempts, status.message
+                            );
+                        }
                         ChatEvent::Token(text) => {
                             print!("{text}");
                             tokio::io::stdout().flush().await?;

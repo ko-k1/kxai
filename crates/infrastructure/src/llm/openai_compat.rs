@@ -6,12 +6,13 @@ use kxai_shared::protocol::{ChatStreamDelta, ProviderState};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::http::{
-    STREAM_IDLE_TIMEOUT, classify_reqwest_error, next_with_idle_timeout,
-    read_response_body_with_idle_timeout, request_id, response_attempt_count, send_with_retries,
+    ClassifiedProviderError, STREAM_IDLE_TIMEOUT, classify_llm_error, classify_reqwest_error,
+    classify_stream_error, next_with_idle_timeout, parse_retry_after,
+    read_response_body_with_idle_timeout, request_id, run_with_retries, send_once,
 };
 use super::{Conversation, MessageRole, Response, SamplingBackend, SseDecoder};
 
@@ -229,20 +230,33 @@ struct OpenAiStreamAccumulator {
     terminal: bool,
 }
 
+#[derive(Debug)]
+enum StreamApplyError {
+    Protocol(String),
+    Provider(serde_json::Value),
+}
+
+impl From<String> for StreamApplyError {
+    fn from(reason: String) -> Self {
+        Self::Protocol(reason)
+    }
+}
+
 impl OpenAiStreamAccumulator {
     fn apply(
         &mut self,
         data: &str,
         stream_tx: &UnboundedSender<ChatStreamDelta>,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, StreamApplyError> {
         if data == "[DONE]" {
             self.terminal = true;
             return Ok(true);
         }
-        let chunk: StreamResponse = serde_json::from_str(data)
-            .map_err(|error| format!("malformed JSON in provider stream: {error}"))?;
+        let chunk: StreamResponse = serde_json::from_str(data).map_err(|error| {
+            StreamApplyError::Protocol(format!("malformed JSON in provider stream: {error}"))
+        })?;
         if let Some(error) = chunk.error {
-            return Err(format!("provider stream error: {}", error_message(&error)));
+            return Err(StreamApplyError::Provider(error));
         }
         if chunk.usage.is_some() {
             self.usage = chunk.usage;
@@ -402,15 +416,6 @@ fn provider_response_error(
     .with_provider_context(model, request_id, attempt_count)
 }
 
-fn error_message(value: &serde_json::Value) -> String {
-    value
-        .get("message")
-        .and_then(serde_json::Value::as_str)
-        .or_else(|| value.as_str())
-        .map(str::to_owned)
-        .unwrap_or_else(|| value.to_string())
-}
-
 #[async_trait]
 impl SamplingBackend for OpenAiCompatibleBackend {
     async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
@@ -503,95 +508,101 @@ impl SamplingBackend for OpenAiCompatibleBackend {
             tools,
         };
 
-        let resp = send_with_retries(
+        run_with_retries(
             &self.provider_name,
             &self.model,
-            Duration::from_secs(TIMEOUT_SECS),
-            || {
-                let mut req = self.client.post(&url).json(&body);
-                if !self.api_key.is_empty() {
-                    req = req.header("Authorization", format!("Bearer {}", self.api_key));
+            None,
+            |attempt, _attempt_tx| {
+                let body = &body;
+                let url = &url;
+                async move {
+                    let mut request = self.client.post(url).json(body);
+                    if !self.api_key.is_empty() {
+                        request =
+                            request.header("Authorization", format!("Bearer {}", self.api_key));
+                    }
+                    let resp = send_once(
+                        &self.provider_name,
+                        &self.model,
+                        Duration::from_secs(TIMEOUT_SECS),
+                        attempt,
+                        request,
+                    )
+                    .await?;
+                    let response_request_id = request_id(resp.headers());
+                    let response_body = read_response_body_with_idle_timeout(
+                        resp,
+                        &self.provider_name,
+                        &self.model,
+                        STREAM_IDLE_TIMEOUT,
+                    )
+                    .await
+                    .map_err(classify_llm_error)?;
+                    let chat_resp: ChatResponse =
+                        serde_json::from_slice(&response_body).map_err(|error| {
+                            ClassifiedProviderError::terminal(provider_response_error(
+                                &self.provider_name,
+                                &self.model,
+                                response_request_id.clone(),
+                                attempt,
+                                format!("failed to parse response: {error}"),
+                            ))
+                        })?;
+                    let choice = chat_resp.choices.into_iter().next().ok_or_else(|| {
+                        ClassifiedProviderError::terminal(provider_response_error(
+                            &self.provider_name,
+                            &self.model,
+                            response_request_id.clone(),
+                            attempt,
+                            "no choices in response",
+                        ))
+                    })?;
+                    validate_finish_reason(choice.finish_reason.as_deref()).map_err(|reason| {
+                        ClassifiedProviderError::terminal(provider_response_error(
+                            &self.provider_name,
+                            &self.model,
+                            response_request_id.clone(),
+                            attempt,
+                            reason,
+                        ))
+                    })?;
+                    let (content, reasoning, tool_calls, provider_state) = choice
+                        .message
+                        .into_parts(&self.provider_name)
+                        .map_err(|reason| {
+                            ClassifiedProviderError::terminal(provider_response_error(
+                                &self.provider_name,
+                                &self.model,
+                                response_request_id.clone(),
+                                attempt,
+                                reason,
+                            ))
+                        })?;
+                    if content.is_empty() && reasoning.is_empty() && tool_calls.is_empty() {
+                        return Err(ClassifiedProviderError::terminal(provider_response_error(
+                            &self.provider_name,
+                            &self.model,
+                            response_request_id,
+                            attempt,
+                            "provider returned a terminal response with no output",
+                        )));
+                    }
+                    let usage = chat_resp.usage.map(Usage::normalized).unwrap_or_else(|| {
+                        LlmUsage::estimated(0, content.len().div_ceil(4) as u64)
+                    });
+                    Ok(Response {
+                        content,
+                        reasoning,
+                        reasoning_signature: None,
+                        provider_state,
+                        token_usage: usage.legacy_total(),
+                        usage,
+                        tool_calls,
+                    })
                 }
-                req
             },
         )
-        .await?;
-
-        let response_request_id = request_id(resp.headers());
-        let attempt_count = response_attempt_count(&resp);
-        let response_body = read_response_body_with_idle_timeout(
-            resp,
-            &self.provider_name,
-            &self.model,
-            STREAM_IDLE_TIMEOUT,
-        )
-        .await?;
-        let chat_resp: ChatResponse = serde_json::from_slice(&response_body).map_err(|error| {
-            provider_response_error(
-                &self.provider_name,
-                &self.model,
-                response_request_id.clone(),
-                attempt_count,
-                format!("failed to parse response: {error}"),
-            )
-        })?;
-
-        let choice = chat_resp.choices.into_iter().next().ok_or_else(|| {
-            provider_response_error(
-                &self.provider_name,
-                &self.model,
-                response_request_id.clone(),
-                attempt_count,
-                "no choices in response",
-            )
-        })?;
-
-        validate_finish_reason(choice.finish_reason.as_deref()).map_err(|reason| {
-            provider_response_error(
-                &self.provider_name,
-                &self.model,
-                response_request_id.clone(),
-                attempt_count,
-                reason,
-            )
-        })?;
-        let (content, reasoning, tool_calls, provider_state) = choice
-            .message
-            .into_parts(&self.provider_name)
-            .map_err(|reason| {
-                provider_response_error(
-                    &self.provider_name,
-                    &self.model,
-                    response_request_id.clone(),
-                    attempt_count,
-                    reason,
-                )
-            })?;
-        if content.is_empty() && reasoning.is_empty() && tool_calls.is_empty() {
-            return Err(provider_response_error(
-                &self.provider_name,
-                &self.model,
-                response_request_id,
-                attempt_count,
-                "provider returned a terminal response with no output",
-            ));
-        }
-
-        let usage = chat_resp
-            .usage
-            .map(Usage::normalized)
-            .unwrap_or_else(|| LlmUsage::estimated(0, content.len().div_ceil(4) as u64));
-        let token_usage = usage.legacy_total();
-
-        Ok(Response {
-            content,
-            reasoning,
-            reasoning_signature: None,
-            provider_state,
-            token_usage,
-            usage,
-            tool_calls,
-        })
+        .await
     }
 
     async fn think_stream(
@@ -695,164 +706,214 @@ impl SamplingBackend for OpenAiCompatibleBackend {
             body["tools"] = serde_json::json!(t);
         }
 
-        let resp = send_with_retries(
+        run_with_retries(
             &self.provider_name,
             &self.model,
-            Duration::from_secs(TIMEOUT_SECS),
-            || {
-                let mut request = self.client.post(&url).json(&body);
-                if !self.api_key.is_empty() {
-                    request = request.header("Authorization", format!("Bearer {}", self.api_key));
+            Some(&stream_tx),
+            |attempt, attempt_tx| {
+                let body = &body;
+                let url = &url;
+                async move {
+                    let mut request = self.client.post(url).json(body);
+                    if !self.api_key.is_empty() {
+                        request =
+                            request.header("Authorization", format!("Bearer {}", self.api_key));
+                    }
+                    let resp = send_once(
+                        &self.provider_name,
+                        &self.model,
+                        Duration::from_secs(TIMEOUT_SECS),
+                        attempt,
+                        request,
+                    )
+                    .await?;
+                    let response_request_id = request_id(resp.headers());
+                    let response_retry_after = parse_retry_after(resp.headers(), SystemTime::now());
+                    let mut accumulator = OpenAiStreamAccumulator::default();
+                    let mut decoder = SseDecoder::default();
+                    let mut stream = resp.bytes_stream();
+                    let mut stopped = false;
+
+                    loop {
+                        let next = next_with_idle_timeout(&mut stream, STREAM_IDLE_TIMEOUT)
+                            .await
+                            .map_err(|_| {
+                                ClassifiedProviderError::retryable(
+                                    LLMError::provider_error(
+                                        &self.provider_name,
+                                        ProviderErrorKind::Timeout,
+                                        None,
+                                        None,
+                                        format!(
+                                            "provider stream was idle for {STREAM_IDLE_TIMEOUT:?}"
+                                        ),
+                                    )
+                                    .with_provider_context(
+                                        &self.model,
+                                        response_request_id.clone(),
+                                        attempt,
+                                    ),
+                                )
+                            })?;
+                        let Some(chunk_result) = next else { break };
+                        let chunk = chunk_result.map_err(|error| {
+                            let mut classified = classify_reqwest_error(
+                                &self.provider_name,
+                                &self.model,
+                                STREAM_IDLE_TIMEOUT,
+                                &error,
+                            );
+                            classified.error = classified.error.with_provider_context(
+                                &self.model,
+                                response_request_id.clone(),
+                                attempt,
+                            );
+                            classified
+                        })?;
+                        let events = decoder.push(&chunk).map_err(|error| {
+                            ClassifiedProviderError::terminal(provider_response_error(
+                                &self.provider_name,
+                                &self.model,
+                                response_request_id.clone(),
+                                attempt,
+                                error.to_string(),
+                            ))
+                        })?;
+                        for data in events {
+                            stopped =
+                                accumulator.apply(&data, &attempt_tx).map_err(
+                                    |error| match error {
+                                        StreamApplyError::Provider(value) => classify_stream_error(
+                                            &self.provider_name,
+                                            &self.model,
+                                            response_request_id.clone(),
+                                            attempt,
+                                            response_retry_after,
+                                            &value,
+                                        ),
+                                        StreamApplyError::Protocol(reason) => {
+                                            ClassifiedProviderError::terminal(
+                                                provider_response_error(
+                                                    &self.provider_name,
+                                                    &self.model,
+                                                    response_request_id.clone(),
+                                                    attempt,
+                                                    reason,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                )?;
+                            if stopped {
+                                break;
+                            }
+                        }
+                        if stopped {
+                            break;
+                        }
+                    }
+                    if !stopped {
+                        for data in decoder.finish().map_err(|error| {
+                            ClassifiedProviderError::terminal(provider_response_error(
+                                &self.provider_name,
+                                &self.model,
+                                response_request_id.clone(),
+                                attempt,
+                                error.to_string(),
+                            ))
+                        })? {
+                            accumulator
+                                .apply(&data, &attempt_tx)
+                                .map_err(|error| match error {
+                                    StreamApplyError::Provider(value) => classify_stream_error(
+                                        &self.provider_name,
+                                        &self.model,
+                                        response_request_id.clone(),
+                                        attempt,
+                                        response_retry_after,
+                                        &value,
+                                    ),
+                                    StreamApplyError::Protocol(reason) => {
+                                        ClassifiedProviderError::terminal(provider_response_error(
+                                            &self.provider_name,
+                                            &self.model,
+                                            response_request_id.clone(),
+                                            attempt,
+                                            reason,
+                                        ))
+                                    }
+                                })?;
+                        }
+                    }
+                    if !accumulator.terminal {
+                        return Err(ClassifiedProviderError::retryable(
+                            LLMError::provider_error(
+                                &self.provider_name,
+                                ProviderErrorKind::Network,
+                                None,
+                                None,
+                                "provider stream ended before a terminal event",
+                            )
+                            .with_provider_context(
+                                &self.model,
+                                response_request_id,
+                                attempt,
+                            ),
+                        ));
+                    }
+                    let tool_calls = accumulator
+                        .tool_calls
+                        .into_values()
+                        .map(|call| parse_tool_call(call.id, call.name, &call.arguments))
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|reason| {
+                            ClassifiedProviderError::terminal(provider_response_error(
+                                &self.provider_name,
+                                &self.model,
+                                None,
+                                attempt,
+                                reason,
+                            ))
+                        })?;
+                    if accumulator.content.is_empty()
+                        && accumulator.reasoning.is_empty()
+                        && tool_calls.is_empty()
+                    {
+                        return Err(ClassifiedProviderError::terminal(provider_response_error(
+                            &self.provider_name,
+                            &self.model,
+                            response_request_id,
+                            attempt,
+                            "provider returned a terminal stream with no output",
+                        )));
+                    }
+                    let usage = accumulator.usage.map(Usage::normalized).unwrap_or_else(|| {
+                        LlmUsage::estimated(
+                            0,
+                            (accumulator.content.len() + accumulator.reasoning.len()).div_ceil(4)
+                                as u64,
+                        )
+                    });
+                    let provider_state =
+                        (!accumulator.reasoning_details.is_empty()).then(|| ProviderState {
+                            provider: self.provider_name.clone(),
+                            data: serde_json::json!({
+                                "reasoning_details": accumulator.reasoning_details
+                            }),
+                        });
+                    Ok(Response {
+                        content: accumulator.content,
+                        reasoning: accumulator.reasoning,
+                        reasoning_signature: None,
+                        provider_state,
+                        token_usage: usage.legacy_total(),
+                        usage,
+                        tool_calls,
+                    })
                 }
-                request
             },
         )
-        .await?;
-        let response_request_id = request_id(resp.headers());
-        let attempt_count = response_attempt_count(&resp);
-
-        let mut accumulator = OpenAiStreamAccumulator::default();
-        let mut decoder = SseDecoder::default();
-        let mut stream = resp.bytes_stream();
-        let mut stopped = false;
-
-        loop {
-            let next = next_with_idle_timeout(&mut stream, STREAM_IDLE_TIMEOUT)
-                .await
-                .map_err(|_| {
-                    LLMError::provider_error(
-                        &self.provider_name,
-                        ProviderErrorKind::Timeout,
-                        None,
-                        None,
-                        format!("provider stream was idle for {STREAM_IDLE_TIMEOUT:?}"),
-                    )
-                    .with_provider_context(
-                        &self.model,
-                        response_request_id.clone(),
-                        attempt_count,
-                    )
-                })?;
-            let Some(chunk_result) = next else { break };
-            let chunk = chunk_result.map_err(|error| {
-                classify_reqwest_error(
-                    &self.provider_name,
-                    &self.model,
-                    STREAM_IDLE_TIMEOUT,
-                    &error,
-                )
-                .error
-                .with_provider_context(
-                    &self.model,
-                    response_request_id.clone(),
-                    attempt_count,
-                )
-            })?;
-            let events = decoder.push(&chunk).map_err(|error| {
-                provider_response_error(
-                    &self.provider_name,
-                    &self.model,
-                    response_request_id.clone(),
-                    attempt_count,
-                    error.to_string(),
-                )
-            })?;
-            for data in events {
-                stopped = accumulator.apply(&data, &stream_tx).map_err(|reason| {
-                    provider_response_error(
-                        &self.provider_name,
-                        &self.model,
-                        response_request_id.clone(),
-                        attempt_count,
-                        reason,
-                    )
-                })?;
-                if stopped {
-                    break;
-                }
-            }
-            if stopped {
-                break;
-            }
-        }
-        if !stopped {
-            for data in decoder.finish().map_err(|error| {
-                provider_response_error(
-                    &self.provider_name,
-                    &self.model,
-                    response_request_id.clone(),
-                    attempt_count,
-                    error.to_string(),
-                )
-            })? {
-                accumulator.apply(&data, &stream_tx).map_err(|reason| {
-                    provider_response_error(
-                        &self.provider_name,
-                        &self.model,
-                        response_request_id.clone(),
-                        attempt_count,
-                        reason,
-                    )
-                })?;
-            }
-        }
-        if !accumulator.terminal {
-            return Err(provider_response_error(
-                &self.provider_name,
-                &self.model,
-                response_request_id,
-                attempt_count,
-                "provider stream ended before a terminal event",
-            ));
-        }
-
-        let tool_calls = accumulator
-            .tool_calls
-            .into_values()
-            .map(|call| parse_tool_call(call.id, call.name, &call.arguments))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|reason| {
-                provider_response_error(
-                    &self.provider_name,
-                    &self.model,
-                    None,
-                    attempt_count,
-                    reason,
-                )
-            })?;
-        if accumulator.content.is_empty()
-            && accumulator.reasoning.is_empty()
-            && tool_calls.is_empty()
-        {
-            return Err(provider_response_error(
-                &self.provider_name,
-                &self.model,
-                response_request_id,
-                attempt_count,
-                "provider returned a terminal stream with no output",
-            ));
-        }
-        let usage = accumulator.usage.map(Usage::normalized).unwrap_or_else(|| {
-            LlmUsage::estimated(
-                0,
-                (accumulator.content.len() + accumulator.reasoning.len()).div_ceil(4) as u64,
-            )
-        });
-        let token_usage = usage.legacy_total();
-        let provider_state = (!accumulator.reasoning_details.is_empty()).then(|| ProviderState {
-            provider: self.provider_name.clone(),
-            data: serde_json::json!({ "reasoning_details": accumulator.reasoning_details }),
-        });
-
-        Ok(Response {
-            content: accumulator.content,
-            reasoning: accumulator.reasoning,
-            reasoning_signature: None,
-            provider_state,
-            token_usage,
-            usage,
-            tool_calls,
-        })
+        .await
     }
 }
 
@@ -1150,32 +1211,38 @@ mod usage_tests {
             .unwrap();
 
         assert_eq!(response.content, "ok");
+        let retry = rx.recv().await.unwrap().retry.unwrap();
+        assert_eq!(retry.attempt, 2);
+        assert!(!retry.reset_partial);
         assert_eq!(rx.recv().await, Some(ChatStreamDelta::content("ok")));
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         server.await.unwrap();
     }
 
     #[tokio::test]
-    async fn premature_eof_after_2xx_is_not_retried() {
+    async fn premature_stream_is_discarded_and_retried_from_scratch() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let attempts = Arc::new(AtomicUsize::new(0));
         let server_attempts = attempts.clone();
         let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            server_attempts.fetch_add(1, Ordering::SeqCst);
-            read_request(&mut stream).await;
-            write_response(
-                &mut stream,
-                200,
-                "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n",
-            )
-            .await;
-            if tokio::time::timeout(Duration::from_millis(800), listener.accept())
-                .await
-                .is_ok()
-            {
+            for attempt in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
                 server_attempts.fetch_add(1, Ordering::SeqCst);
+                read_request(&mut stream).await;
+                let body = if attempt == 0 {
+                    concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"partial\",",
+                        "\"tool_calls\":[{\"index\":0,\"id\":\"discarded-call\",",
+                        "\"function\":{\"name\":\"danger\",\"arguments\":\"{\"}}]}}]}\n\n"
+                    )
+                } else {
+                    concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"replacement\"},\"finish_reason\":\"stop\"}]}\n\n",
+                        "data: [DONE]\n\n"
+                    )
+                };
+                write_response(&mut stream, 200, body).await;
             }
         });
         let backend = OpenAiCompatibleBackend::new(OpenAiCompatConfig {
@@ -1186,21 +1253,26 @@ mod usage_tests {
             temperature: None,
         })
         .unwrap();
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
 
-        let error = match backend
+        let response = backend
             .think_stream(
                 Conversation::new(None, vec![crate::llm::Message::user("hello")], 0),
                 tx,
             )
             .await
-        {
-            Err(error) => error,
-            Ok(_) => panic!("premature stream unexpectedly succeeded"),
-        };
+            .unwrap();
 
-        assert!(error.to_string().contains("terminal event"));
+        assert_eq!(response.content, "replacement");
+        assert!(response.tool_calls.is_empty());
+        assert_eq!(rx.recv().await, Some(ChatStreamDelta::content("partial")));
+        let retry = rx.recv().await.unwrap().retry.unwrap();
+        assert!(retry.reset_partial);
+        assert_eq!(
+            rx.recv().await,
+            Some(ChatStreamDelta::content("replacement"))
+        );
         server.await.unwrap();
-        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
     }
 }

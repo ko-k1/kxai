@@ -352,6 +352,13 @@ impl LLMError {
         }
     }
 
+    pub fn status_code(&self) -> Option<u16> {
+        match self {
+            Self::ProviderError(details) => details.status_code,
+            _ => None,
+        }
+    }
+
     pub fn provider_kind(&self) -> ProviderErrorKind {
         match self {
             Self::Timeout { .. } => ProviderErrorKind::Timeout,

@@ -6,12 +6,13 @@ use kxai_shared::protocol::{ChatStreamDelta, ProviderState};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::http::{
-    STREAM_IDLE_TIMEOUT, classify_reqwest_error, next_with_idle_timeout,
-    read_response_body_with_idle_timeout, request_id, response_attempt_count, send_with_retries,
+    ClassifiedProviderError, STREAM_IDLE_TIMEOUT, classify_llm_error, classify_reqwest_error,
+    classify_stream_error, next_with_idle_timeout, parse_retry_after,
+    read_response_body_with_idle_timeout, request_id, run_with_retries, send_once,
 };
 use super::{Conversation, MessageRole, Response, SamplingBackend, SseDecoder};
 
@@ -201,14 +202,27 @@ struct AnthropicStreamAccumulator {
     terminal: bool,
 }
 
+#[derive(Debug)]
+enum StreamApplyError {
+    Protocol(String),
+    Provider(serde_json::Value),
+}
+
+impl From<String> for StreamApplyError {
+    fn from(reason: String) -> Self {
+        Self::Protocol(reason)
+    }
+}
+
 impl AnthropicStreamAccumulator {
     fn apply(
         &mut self,
         data: &str,
         stream_tx: &UnboundedSender<ChatStreamDelta>,
-    ) -> Result<(), String> {
-        let event: serde_json::Value = serde_json::from_str(data)
-            .map_err(|error| format!("malformed JSON in Anthropic stream: {error}"))?;
+    ) -> Result<(), StreamApplyError> {
+        let event: serde_json::Value = serde_json::from_str(data).map_err(|error| {
+            StreamApplyError::Protocol(format!("malformed JSON in Anthropic stream: {error}"))
+        })?;
         match event["type"].as_str().unwrap_or_default() {
             "ping" => {}
             "message_start" => {
@@ -267,7 +281,9 @@ impl AnthropicStreamAccumulator {
                         );
                     }
                     "redacted_thinking" => {}
-                    kind => return Err(format!("unknown Anthropic content block type '{kind}'")),
+                    kind => {
+                        return Err(format!("unknown Anthropic content block type '{kind}'").into());
+                    }
                 }
                 self.blocks.insert(index, block);
             }
@@ -315,7 +331,9 @@ impl AnthropicStreamAccumulator {
                             .input
                             .push_str(partial);
                     }
-                    kind => return Err(format!("unknown Anthropic delta type '{kind}'")),
+                    kind => {
+                        return Err(format!("unknown Anthropic delta type '{kind}'").into());
+                    }
                 }
             }
             "content_block_stop" => {
@@ -344,12 +362,9 @@ impl AnthropicStreamAccumulator {
                 }
             }
             "error" => {
-                return Err(event["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Anthropic stream error")
-                    .to_string());
+                return Err(StreamApplyError::Provider(event));
             }
-            kind => return Err(format!("unknown Anthropic stream event '{kind}'")),
+            kind => return Err(format!("unknown Anthropic stream event '{kind}'").into()),
         }
         Ok(())
     }
@@ -470,130 +485,136 @@ impl SamplingBackend for AnthropicBackend {
         let url = format!("{}/v1/messages", self.base_url);
         let body = self.request(conversation, false);
 
-        let resp = send_with_retries("anthropic", &self.model, Duration::from_secs(180), || {
-            self.client
-                .post(&url)
-                .header("x-api-key", &self.api_key)
-                .header("anthropic-version", "2023-06-01")
-                .json(&body)
-        })
-        .await?;
-
-        let response_request_id = request_id(resp.headers());
-        let attempt_count = response_attempt_count(&resp);
-        let response_body = read_response_body_with_idle_timeout(
-            resp,
-            "anthropic",
-            &self.model,
-            STREAM_IDLE_TIMEOUT,
-        )
-        .await?;
-        let api_resp: AnthropicResponse =
-            serde_json::from_slice(&response_body).map_err(|error| {
-                anthropic_response_error(
+        run_with_retries("anthropic", &self.model, None, |attempt, _attempt_tx| {
+            let body = &body;
+            let url = &url;
+            async move {
+                let resp = send_once(
+                    "anthropic",
                     &self.model,
-                    response_request_id.clone(),
-                    attempt_count,
-                    format!("failed to parse Anthropic response: {error}"),
+                    Duration::from_secs(180),
+                    attempt,
+                    self.client
+                        .post(url)
+                        .header("x-api-key", &self.api_key)
+                        .header("anthropic-version", "2023-06-01")
+                        .json(body),
                 )
-            })?;
-        validate_stop_reason(api_resp.stop_reason.as_deref()).map_err(|reason| {
-            anthropic_response_error(
-                &self.model,
-                response_request_id.clone(),
-                attempt_count,
-                reason,
-            )
-        })?;
-
-        let mut content = String::new();
-        let mut reasoning = String::new();
-        let mut reasoning_signature = None;
-        let mut tool_calls = Vec::new();
-
-        for block in &api_resp.content {
-            match block["type"].as_str().unwrap_or_default() {
-                "text" => {
-                    if let Some(text) = block["text"].as_str() {
-                        content.push_str(text);
-                    }
-                }
-                "thinking" => {
-                    if let Some(thinking) = block["thinking"].as_str() {
-                        reasoning.push_str(thinking);
-                    }
-                    if let Some(signature) = block["signature"].as_str() {
-                        reasoning_signature = Some(signature.to_string());
-                    }
-                }
-                "tool_use" => {
-                    let id = block["id"]
-                        .as_str()
-                        .filter(|id| !id.is_empty())
-                        .ok_or_else(|| {
-                            anthropic_response_error(
-                                &self.model,
-                                response_request_id.clone(),
-                                attempt_count,
-                                "Anthropic tool_use block is missing an id",
-                            )
-                        })?;
-                    let name = block["name"]
-                        .as_str()
-                        .filter(|name| !name.is_empty())
-                        .ok_or_else(|| {
-                            anthropic_response_error(
-                                &self.model,
-                                response_request_id.clone(),
-                                attempt_count,
-                                format!("Anthropic tool_use '{id}' is missing a name"),
-                            )
-                        })?;
-                    let args = block.get("input").cloned().ok_or_else(|| {
-                        anthropic_response_error(
+                .await?;
+                let response_request_id = request_id(resp.headers());
+                let response_body = read_response_body_with_idle_timeout(
+                    resp,
+                    "anthropic",
+                    &self.model,
+                    STREAM_IDLE_TIMEOUT,
+                )
+                .await
+                .map_err(classify_llm_error)?;
+                let api_resp: AnthropicResponse =
+                    serde_json::from_slice(&response_body).map_err(|error| {
+                        ClassifiedProviderError::terminal(anthropic_response_error(
                             &self.model,
                             response_request_id.clone(),
-                            attempt_count,
-                            format!("Anthropic tool_use '{id}' is missing input"),
-                        )
+                            attempt,
+                            format!("failed to parse Anthropic response: {error}"),
+                        ))
                     })?;
-                    tool_calls.push(ToolCall {
-                        id: id.to_string(),
-                        name: name.to_string(),
-                        args,
-                    });
+                validate_stop_reason(api_resp.stop_reason.as_deref()).map_err(|reason| {
+                    ClassifiedProviderError::terminal(anthropic_response_error(
+                        &self.model,
+                        response_request_id.clone(),
+                        attempt,
+                        reason,
+                    ))
+                })?;
+
+                let mut content = String::new();
+                let mut reasoning = String::new();
+                let mut reasoning_signature = None;
+                let mut tool_calls = Vec::new();
+                for block in &api_resp.content {
+                    match block["type"].as_str().unwrap_or_default() {
+                        "text" => {
+                            if let Some(text) = block["text"].as_str() {
+                                content.push_str(text);
+                            }
+                        }
+                        "thinking" => {
+                            if let Some(thinking) = block["thinking"].as_str() {
+                                reasoning.push_str(thinking);
+                            }
+                            if let Some(signature) = block["signature"].as_str() {
+                                reasoning_signature = Some(signature.to_string());
+                            }
+                        }
+                        "tool_use" => {
+                            let id = block["id"]
+                                .as_str()
+                                .filter(|id| !id.is_empty())
+                                .ok_or_else(|| {
+                                    ClassifiedProviderError::terminal(anthropic_response_error(
+                                        &self.model,
+                                        response_request_id.clone(),
+                                        attempt,
+                                        "Anthropic tool_use block is missing an id",
+                                    ))
+                                })?;
+                            let name = block["name"]
+                                .as_str()
+                                .filter(|name| !name.is_empty())
+                                .ok_or_else(|| {
+                                    ClassifiedProviderError::terminal(anthropic_response_error(
+                                        &self.model,
+                                        response_request_id.clone(),
+                                        attempt,
+                                        format!("Anthropic tool_use '{id}' is missing a name"),
+                                    ))
+                                })?;
+                            let args = block.get("input").cloned().ok_or_else(|| {
+                                ClassifiedProviderError::terminal(anthropic_response_error(
+                                    &self.model,
+                                    response_request_id.clone(),
+                                    attempt,
+                                    format!("Anthropic tool_use '{id}' is missing input"),
+                                ))
+                            })?;
+                            tool_calls.push(ToolCall {
+                                id: id.to_string(),
+                                name: name.to_string(),
+                                args,
+                            });
+                        }
+                        _ => {}
+                    }
                 }
-                _ => {}
+                if content.is_empty() && reasoning.is_empty() && tool_calls.is_empty() {
+                    return Err(ClassifiedProviderError::terminal(anthropic_response_error(
+                        &self.model,
+                        response_request_id,
+                        attempt,
+                        "Anthropic returned a terminal response with no output",
+                    )));
+                }
+                let provider_state = Some(ProviderState {
+                    provider: "anthropic".into(),
+                    data: serde_json::json!({ "content": api_resp.content }),
+                });
+                let usage = api_resp
+                    .usage
+                    .map(AnthropicUsage::normalized)
+                    .unwrap_or_else(|| LlmUsage::estimated(0, content.len().div_ceil(4) as u64));
+                Ok(Response {
+                    content,
+                    reasoning,
+                    reasoning_signature,
+                    provider_state,
+                    token_usage: usage.legacy_total(),
+                    usage,
+                    tool_calls,
+                })
             }
-        }
-        if content.is_empty() && reasoning.is_empty() && tool_calls.is_empty() {
-            return Err(anthropic_response_error(
-                &self.model,
-                response_request_id,
-                attempt_count,
-                "Anthropic returned a terminal response with no output",
-            ));
-        }
-        let provider_state = Some(ProviderState {
-            provider: "anthropic".into(),
-            data: serde_json::json!({ "content": api_resp.content }),
-        });
-
-        let usage = api_resp
-            .usage
-            .map(AnthropicUsage::normalized)
-            .unwrap_or_else(|| LlmUsage::estimated(0, content.len().div_ceil(4) as u64));
-        let token_usage = usage.legacy_total();
-
-        Ok(Response {
-            content,
-            reasoning,
-            reasoning_signature,
-            provider_state,
-            token_usage,
-            usage,
-            tool_calls,
         })
+        .await
     }
 
     async fn think_stream(
@@ -603,151 +624,209 @@ impl SamplingBackend for AnthropicBackend {
     ) -> Result<Response, LLMError> {
         let url = format!("{}/v1/messages", self.base_url);
         let body = self.request(conversation, true);
-        let resp = send_with_retries("anthropic", &self.model, Duration::from_secs(180), || {
-            self.client
-                .post(&url)
-                .header("x-api-key", &self.api_key)
-                .header("anthropic-version", "2023-06-01")
-                .json(&body)
-        })
-        .await?;
-
-        let response_request_id = request_id(resp.headers());
-        let attempt_count = response_attempt_count(&resp);
-        let mut accumulator = AnthropicStreamAccumulator::default();
-        let mut decoder = SseDecoder::default();
-        let mut stream = resp.bytes_stream();
-
-        'stream: loop {
-            let next = next_with_idle_timeout(&mut stream, STREAM_IDLE_TIMEOUT)
-                .await
-                .map_err(|_| {
-                    LLMError::provider_error(
+        run_with_retries(
+            "anthropic",
+            &self.model,
+            Some(&stream_tx),
+            |attempt, attempt_tx| {
+                let body = &body;
+                let url = &url;
+                async move {
+                    let resp = send_once(
                         "anthropic",
-                        ProviderErrorKind::Timeout,
-                        None,
-                        None,
-                        format!("Anthropic stream was idle for {STREAM_IDLE_TIMEOUT:?}"),
-                    )
-                    .with_provider_context(
                         &self.model,
-                        response_request_id.clone(),
-                        attempt_count,
+                        Duration::from_secs(180),
+                        attempt,
+                        self.client
+                            .post(url)
+                            .header("x-api-key", &self.api_key)
+                            .header("anthropic-version", "2023-06-01")
+                            .json(body),
                     )
-                })?;
-            let Some(chunk) = next else { break };
-            let chunk = chunk.map_err(|error| {
-                classify_reqwest_error("anthropic", &self.model, STREAM_IDLE_TIMEOUT, &error)
-                    .error
-                    .with_provider_context(&self.model, response_request_id.clone(), attempt_count)
-            })?;
-            for data in decoder.push(&chunk).map_err(|error| {
-                anthropic_response_error(
-                    &self.model,
-                    response_request_id.clone(),
-                    attempt_count,
-                    error.to_string(),
-                )
-            })? {
-                accumulator.apply(&data, &stream_tx).map_err(|reason| {
-                    anthropic_response_error(
-                        &self.model,
-                        response_request_id.clone(),
-                        attempt_count,
-                        reason,
-                    )
-                })?;
-                if accumulator.terminal {
-                    break 'stream;
-                }
-            }
-        }
-        if !accumulator.terminal {
-            for data in decoder.finish().map_err(|error| {
-                anthropic_response_error(
-                    &self.model,
-                    response_request_id.clone(),
-                    attempt_count,
-                    error.to_string(),
-                )
-            })? {
-                accumulator.apply(&data, &stream_tx).map_err(|reason| {
-                    anthropic_response_error(
-                        &self.model,
-                        response_request_id.clone(),
-                        attempt_count,
-                        reason,
-                    )
-                })?;
-            }
-        }
-        if !accumulator.terminal {
-            return Err(anthropic_response_error(
-                &self.model,
-                response_request_id,
-                attempt_count,
-                "Anthropic stream ended before message_stop",
-            ));
-        }
+                    .await?;
+                    let response_request_id = request_id(resp.headers());
+                    let response_retry_after = parse_retry_after(resp.headers(), SystemTime::now());
+                    let mut accumulator = AnthropicStreamAccumulator::default();
+                    let mut decoder = SseDecoder::default();
+                    let mut stream = resp.bytes_stream();
 
-        let mut tool_calls = Vec::with_capacity(accumulator.tools.len());
-        for tool in accumulator.tools.into_values() {
-            let args = match serde_json::from_str(&tool.input) {
-                Ok(args) => args,
-                Err(error) => {
-                    return Err(anthropic_response_error(
-                        &self.model,
-                        None,
-                        attempt_count,
-                        format!(
-                            "Anthropic tool_use '{}' has invalid streamed JSON: {error}",
-                            tool.id
-                        ),
-                    ));
+                    'stream: loop {
+                        let next = next_with_idle_timeout(&mut stream, STREAM_IDLE_TIMEOUT)
+                            .await
+                            .map_err(|_| {
+                                ClassifiedProviderError::retryable(
+                                    LLMError::provider_error(
+                                        "anthropic",
+                                        ProviderErrorKind::Timeout,
+                                        None,
+                                        None,
+                                        format!(
+                                            "Anthropic stream was idle for {STREAM_IDLE_TIMEOUT:?}"
+                                        ),
+                                    )
+                                    .with_provider_context(
+                                        &self.model,
+                                        response_request_id.clone(),
+                                        attempt,
+                                    ),
+                                )
+                            })?;
+                        let Some(chunk) = next else { break };
+                        let chunk = chunk.map_err(|error| {
+                            let mut classified = classify_reqwest_error(
+                                "anthropic",
+                                &self.model,
+                                STREAM_IDLE_TIMEOUT,
+                                &error,
+                            );
+                            classified.error = classified.error.with_provider_context(
+                                &self.model,
+                                response_request_id.clone(),
+                                attempt,
+                            );
+                            classified
+                        })?;
+                        for data in decoder.push(&chunk).map_err(|error| {
+                            ClassifiedProviderError::terminal(anthropic_response_error(
+                                &self.model,
+                                response_request_id.clone(),
+                                attempt,
+                                error.to_string(),
+                            ))
+                        })? {
+                            accumulator
+                                .apply(&data, &attempt_tx)
+                                .map_err(|error| match error {
+                                    StreamApplyError::Provider(value) => classify_stream_error(
+                                        "anthropic",
+                                        &self.model,
+                                        response_request_id.clone(),
+                                        attempt,
+                                        response_retry_after,
+                                        &value,
+                                    ),
+                                    StreamApplyError::Protocol(reason) => {
+                                        ClassifiedProviderError::terminal(anthropic_response_error(
+                                            &self.model,
+                                            response_request_id.clone(),
+                                            attempt,
+                                            reason,
+                                        ))
+                                    }
+                                })?;
+                            if accumulator.terminal {
+                                break 'stream;
+                            }
+                        }
+                    }
+                    if !accumulator.terminal {
+                        for data in decoder.finish().map_err(|error| {
+                            ClassifiedProviderError::terminal(anthropic_response_error(
+                                &self.model,
+                                response_request_id.clone(),
+                                attempt,
+                                error.to_string(),
+                            ))
+                        })? {
+                            accumulator
+                                .apply(&data, &attempt_tx)
+                                .map_err(|error| match error {
+                                    StreamApplyError::Provider(value) => classify_stream_error(
+                                        "anthropic",
+                                        &self.model,
+                                        response_request_id.clone(),
+                                        attempt,
+                                        response_retry_after,
+                                        &value,
+                                    ),
+                                    StreamApplyError::Protocol(reason) => {
+                                        ClassifiedProviderError::terminal(anthropic_response_error(
+                                            &self.model,
+                                            response_request_id.clone(),
+                                            attempt,
+                                            reason,
+                                        ))
+                                    }
+                                })?;
+                        }
+                    }
+                    if !accumulator.terminal {
+                        return Err(ClassifiedProviderError::retryable(
+                            LLMError::provider_error(
+                                "anthropic",
+                                ProviderErrorKind::Network,
+                                None,
+                                None,
+                                "Anthropic stream ended before message_stop",
+                            )
+                            .with_provider_context(
+                                &self.model,
+                                response_request_id,
+                                attempt,
+                            ),
+                        ));
+                    }
+
+                    let mut tool_calls = Vec::with_capacity(accumulator.tools.len());
+                    for tool in accumulator.tools.into_values() {
+                        let args = serde_json::from_str(&tool.input).map_err(|error| {
+                            ClassifiedProviderError::terminal(anthropic_response_error(
+                                &self.model,
+                                None,
+                                attempt,
+                                format!(
+                                    "Anthropic tool_use '{}' has invalid streamed JSON: {error}",
+                                    tool.id
+                                ),
+                            ))
+                        })?;
+                        tool_calls.push(ToolCall {
+                            id: tool.id,
+                            name: tool.name,
+                            args,
+                        });
+                    }
+                    if accumulator.content.is_empty()
+                        && accumulator.reasoning.is_empty()
+                        && tool_calls.is_empty()
+                    {
+                        return Err(ClassifiedProviderError::terminal(anthropic_response_error(
+                            &self.model,
+                            response_request_id,
+                            attempt,
+                            "Anthropic returned a terminal stream with no output",
+                        )));
+                    }
+                    let usage = if accumulator.usage.input_tokens.is_some()
+                        || accumulator.usage.output_tokens.is_some()
+                    {
+                        accumulator.usage.normalized()
+                    } else {
+                        LlmUsage::estimated(
+                            0,
+                            (accumulator.content.len() + accumulator.reasoning.len()).div_ceil(4)
+                                as u64,
+                        )
+                    };
+                    let provider_state = Some(ProviderState {
+                        provider: "anthropic".into(),
+                        data: serde_json::json!({
+                            "content": accumulator.blocks.into_values().collect::<Vec<_>>()
+                        }),
+                    });
+                    Ok(Response {
+                        content: accumulator.content,
+                        reasoning: accumulator.reasoning,
+                        reasoning_signature: accumulator.reasoning_signature,
+                        provider_state,
+                        token_usage: usage.legacy_total(),
+                        usage,
+                        tool_calls,
+                    })
                 }
-            };
-            tool_calls.push(ToolCall {
-                id: tool.id,
-                name: tool.name,
-                args,
-            });
-        }
-        if accumulator.content.is_empty()
-            && accumulator.reasoning.is_empty()
-            && tool_calls.is_empty()
-        {
-            return Err(anthropic_response_error(
-                &self.model,
-                response_request_id,
-                attempt_count,
-                "Anthropic returned a terminal stream with no output",
-            ));
-        }
-        let usage = if accumulator.usage.input_tokens.is_some()
-            || accumulator.usage.output_tokens.is_some()
-        {
-            accumulator.usage.normalized()
-        } else {
-            LlmUsage::estimated(
-                0,
-                (accumulator.content.len() + accumulator.reasoning.len()).div_ceil(4) as u64,
-            )
-        };
-        let provider_state = Some(ProviderState {
-            provider: "anthropic".into(),
-            data: serde_json::json!({
-                "content": accumulator.blocks.into_values().collect::<Vec<_>>()
-            }),
-        });
-        Ok(Response {
-            content: accumulator.content,
-            reasoning: accumulator.reasoning,
-            reasoning_signature: accumulator.reasoning_signature,
-            provider_state,
-            token_usage: usage.legacy_total(),
-            usage,
-            tool_calls,
-        })
+            },
+        )
+        .await
     }
 }
 

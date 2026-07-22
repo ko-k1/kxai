@@ -214,6 +214,7 @@ async fn handle_chat_completion_stream(
                     request_id,
                     reasoning: delta.reasoning,
                     content: delta.content,
+                    retry: delta.retry,
                 },
             )
             .await
