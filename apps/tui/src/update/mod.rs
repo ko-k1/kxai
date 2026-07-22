@@ -28,7 +28,9 @@ pub fn tick(app: &mut App) {
     app.tasks.advance_thinking();
     if let Some(workspace) = app.chat_workspace_mut() {
         for tab in workspace.tabs_mut() {
-            tab.chat.advance_thinking();
+            if tab.chat.agent_busy {
+                tab.chat.advance_thinking();
+            }
         }
     }
 

@@ -50,6 +50,7 @@ impl ChatModel {
         self.history_saved_input.clear();
 
         self.messages.extend(turn.messages);
+        self.invalidate_context_token_estimate();
         self.pending_input = Some(input);
     }
 
@@ -158,6 +159,7 @@ impl ChatModel {
         self.backend = backend;
         self.tools = tools;
         self.config = config;
+        self.invalidate_context_token_estimate();
         self.context_window = self.config.context_window;
         self.model_name = model_name;
         self.last_chat_manifest = None;
@@ -174,6 +176,7 @@ impl ChatModel {
     pub fn replace_runtime(&mut self, tools: Vec<Arc<dyn Tool>>, model_name: String) {
         if !self.agent_busy {
             self.tools = tools;
+            self.invalidate_context_token_estimate();
             self.model_name = model_name;
         }
     }
@@ -186,6 +189,7 @@ impl ChatModel {
         match self.result_rx.try_recv() {
             Ok(updated) => {
                 self.messages = updated;
+                self.invalidate_context_token_estimate();
             }
             Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
                 self.pending_response_footer = Some(footer);
@@ -394,8 +398,6 @@ impl ChatModel {
         for entry in &mut self.entries {
             if let Some(ToolActionState::Running { animation, .. }) = &mut entry.action {
                 animation.advance();
-                entry.render_key = None;
-                entry.cached_lines.clear();
             }
         }
     }
@@ -522,7 +524,7 @@ mod tests {
             chat.entries
                 .iter()
                 .filter(|entry| entry.action.is_some())
-                .all(|entry| entry.render_key.is_none() && entry.cached_lines.is_empty())
+                .all(|entry| entry.render_key == Some(1) && entry.cached_lines.len() == 1)
         );
 
         for entry in &mut chat.entries {

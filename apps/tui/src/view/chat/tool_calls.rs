@@ -4,7 +4,7 @@ use ratatui::{
 };
 
 use crate::markdown;
-use crate::model::chat::{ChatModel, ToolActionState};
+use crate::model::chat::{ChatModel, ToolActionState, ToolHeadingCache};
 use crate::view::theme::*;
 
 use super::{messages::render_labeled_plain_entry, pad_line_to_width, wrap_line, wrap_line_raw};
@@ -18,6 +18,11 @@ struct ParsedToolCall<'a> {
     name: &'a str,
     args_text: &'a str,
     args: Option<serde_json::Value>,
+}
+
+struct RenderedToolCall {
+    lines: Vec<Line<'static>>,
+    heading_cache: Option<ToolHeadingCache>,
 }
 
 fn parse_tool_call_entry(text: &str) -> Option<ParsedToolCall<'_>> {
@@ -36,37 +41,96 @@ fn parse_tool_call_entry(text: &str) -> Option<ParsedToolCall<'_>> {
     })
 }
 
+#[cfg(test)]
 pub(super) fn render_tool_call_entry(
     text: &str,
     avail: usize,
     action: Option<&ToolActionState>,
 ) -> Vec<Line<'static>> {
+    render_tool_call(text, avail, action).lines
+}
+
+pub(super) fn render_tool_call_entry_cached(
+    text: &str,
+    avail: usize,
+    action: Option<&mut ToolActionState>,
+) -> Vec<Line<'static>> {
+    let rendered = render_tool_call(text, avail, action.as_deref());
+    if let Some(ToolActionState::Running { heading_cache, .. }) = action {
+        *heading_cache = rendered.heading_cache;
+    }
+    rendered.lines
+}
+
+fn render_tool_call(
+    text: &str,
+    avail: usize,
+    action: Option<&ToolActionState>,
+) -> RenderedToolCall {
     let Some(parsed) = parse_tool_call_entry(text) else {
-        return render_labeled_plain_entry(
-            "tool",
-            theme().warn,
-            &markdown::strip_terminal_controls(text),
-            avail,
-        );
+        return RenderedToolCall {
+            lines: render_labeled_plain_entry(
+                "tool",
+                theme().warn,
+                &markdown::strip_terminal_controls(text),
+                avail,
+            ),
+            heading_cache: None,
+        };
     };
 
-    let mut lines = if parsed.name == "write_file" {
+    let mut rendered = if parsed.name == "write_file" {
         render_write_file_tool_call(&parsed, avail, action)
             .unwrap_or_else(|| render_generic_tool_call(&parsed, avail, action))
     } else {
         render_generic_tool_call(&parsed, avail, action)
     };
-    append_tool_output(&mut lines, &parsed, action, avail);
-    lines
+    append_tool_output(&mut rendered.lines, &parsed, action, avail);
+    rendered
+}
+
+pub(super) fn refresh_running_tool_heading(
+    lines: &mut Vec<Line<'static>>,
+    action: Option<&mut ToolActionState>,
+    avail: usize,
+) -> bool {
+    let Some(action) = action else {
+        return true;
+    };
+    let (content, old_line_count) = match &*action {
+        ToolActionState::Running {
+            heading_cache: Some(cache),
+            ..
+        } => (cache.content.clone(), cache.line_count),
+        ToolActionState::Running { .. } => return false,
+        ToolActionState::Finished { .. } => return true,
+    };
+    if old_line_count > lines.len() {
+        return false;
+    }
+
+    let heading = render_tool_heading(content.clone(), Some(&*action), avail);
+    let line_count = heading.len();
+    lines.splice(..old_line_count, heading);
+    let ToolActionState::Running { heading_cache, .. } = action else {
+        unreachable!();
+    };
+    *heading_cache = Some(ToolHeadingCache {
+        content,
+        line_count,
+    });
+    true
 }
 
 fn render_generic_tool_call(
     parsed: &ParsedToolCall<'_>,
     avail: usize,
     action: Option<&ToolActionState>,
-) -> Vec<Line<'static>> {
+) -> RenderedToolCall {
     let (heading, show_args) = semantic_tool_heading(parsed);
+    let heading_content = heading.clone();
     let mut lines = render_tool_heading(heading, action, avail);
+    let heading_line_count = lines.len();
     if show_args && !parsed.args_text.trim().is_empty() {
         lines.extend(render_schemed_code_block(
             "json",
@@ -74,14 +138,20 @@ fn render_generic_tool_call(
             avail,
         ));
     }
-    lines
+    RenderedToolCall {
+        lines,
+        heading_cache: Some(ToolHeadingCache {
+            content: heading_content,
+            line_count: heading_line_count,
+        }),
+    }
 }
 
 fn render_write_file_tool_call(
     parsed: &ParsedToolCall<'_>,
     avail: usize,
     action_state: Option<&ToolActionState>,
-) -> Option<Vec<Line<'static>>> {
+) -> Option<RenderedToolCall> {
     let args = parsed.args.as_ref()?;
     let path = args.get("path").and_then(|value| value.as_str())?;
     let content = args.get("content").and_then(|value| value.as_str())?;
@@ -93,18 +163,22 @@ fn render_write_file_tool_call(
         .then(|| write_file_before_content(args, path))
         .flatten();
 
-    let mut lines = render_tool_heading(
-        vec![verb_span("Write"), Span::raw(" "), path_span(path)],
-        action_state,
-        avail,
-    );
+    let heading = vec![verb_span("Write"), Span::raw(" "), path_span(path)];
+    let mut lines = render_tool_heading(heading.clone(), action_state, avail);
+    let heading_line_count = lines.len();
     let diff_rows = before
         .as_deref()
         .filter(|old| *old != content)
         .map(|old| build_modify_diff_rows(path, old, content))
         .unwrap_or_else(|| build_create_diff_rows(path, content));
     lines.extend(render_write_file_diff_block(diff_rows, avail, Some(path)));
-    Some(lines)
+    Some(RenderedToolCall {
+        lines,
+        heading_cache: Some(ToolHeadingCache {
+            content: heading,
+            line_count: heading_line_count,
+        }),
+    })
 }
 
 fn render_tool_heading(
@@ -1126,6 +1200,62 @@ mod tests {
             output: output.into(),
             expanded,
         }
+    }
+
+    #[test]
+    fn running_heading_refresh_preserves_static_body_and_handles_wider_elapsed_time() {
+        use std::time::{Duration, Instant};
+
+        let mut action = ToolActionState::running("call".into());
+        let ToolActionState::Running { started_at, .. } = &mut action else {
+            unreachable!();
+        };
+        *started_at = Instant::now() - Duration::from_secs(3_599);
+        let mut lines = render_tool_call_entry_cached(
+            r#"[custom_tool] {"command":"cargo test","path":"src/lib.rs"}"#,
+            28,
+            Some(&mut action),
+        );
+        let heading_lines = match &action {
+            ToolActionState::Running {
+                heading_cache: Some(cache),
+                ..
+            } => cache.line_count,
+            _ => panic!("running action should cache its heading"),
+        };
+        let body = lines[heading_lines..].to_vec();
+
+        let ToolActionState::Running { started_at, .. } = &mut action else {
+            unreachable!();
+        };
+        *started_at = Instant::now() - Duration::from_secs(3_600);
+        assert!(refresh_running_tool_heading(
+            &mut lines,
+            Some(&mut action),
+            28
+        ));
+        let heading_lines = match &action {
+            ToolActionState::Running {
+                heading_cache: Some(cache),
+                ..
+            } => cache.line_count,
+            _ => unreachable!(),
+        };
+        assert!(
+            lines_text(&lines[..heading_lines])
+                .join(" ")
+                .contains("1:00:00")
+        );
+        assert_eq!(&lines[heading_lines..], body);
+
+        let mut uncached = ToolActionState::running("missing".into());
+        let mut sentinel = vec![Line::from("body")];
+        assert!(!refresh_running_tool_heading(
+            &mut sentinel,
+            Some(&mut uncached),
+            28
+        ));
+        assert_eq!(lines_text(&sentinel), ["body"]);
     }
 
     #[test]

@@ -7,6 +7,8 @@ use crate::session::{AutoCompactOverride, SessionInfo, StoredMessage};
 
 use super::{ChatEntry, ChatEntryKind, ChatModel, ToolActionState};
 
+const RESTORED_TRANSCRIPT_BATCH_SIZE: usize = 8;
+
 fn restored_tool_result(content: &str) -> (bool, &str) {
     content
         .strip_prefix("error: ")
@@ -21,7 +23,14 @@ impl ChatModel {
         last_telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
         auto_compact_override: Option<AutoCompactOverride>,
     ) {
-        self.messages = stored.iter().map(|stored| stored.message.clone()).collect();
+        self.input_history = stored
+            .iter()
+            .filter(|stored| stored.message.is_direct_user_request())
+            .map(|stored| stored.message.content.clone())
+            .collect();
+        self.rebuild_entries_from_stored_messages(&stored);
+        self.messages = stored.into_iter().map(|stored| stored.message).collect();
+        self.invalidate_context_token_estimate();
         self.token_usage = token_usage;
         self.last_seen_token_usage = 0;
         self.session_synced_len = self.messages.len();
@@ -34,16 +43,13 @@ impl ChatModel {
         self.session_synced_telemetry = last_telemetry;
         self.auto_compact_override = auto_compact_override;
         self.pending_response_footer = None;
-        self.input_history = self
-            .messages
-            .iter()
-            .filter(|message| message.is_direct_user_request())
-            .map(|m| m.content.clone())
-            .collect();
         self.history_index = None;
         self.history_saved_input.clear();
         self.pending_session_delete = None;
-        self.rebuild_entries_from_stored_messages(&stored);
+        self.visible_entry_start = self
+            .entries
+            .len()
+            .saturating_sub(RESTORED_TRANSCRIPT_BATCH_SIZE);
     }
 
     #[cfg(test)]
@@ -64,7 +70,9 @@ impl ChatModel {
 
     fn reset_chat_state(&mut self, system_message: impl Into<String>) {
         self.messages.clear();
+        self.invalidate_context_token_estimate();
         self.entries.clear();
+        self.visible_entry_start = 0;
         self.clear_input();
         self.slash_selection = 0;
         self.show_help = false;
@@ -79,6 +87,7 @@ impl ChatModel {
         self.max_scroll = 0;
         self.tool_toggle_areas.clear();
         self.pending_tool_viewport_adjustment = None;
+        self.pending_history_prepend = 0;
         self.input_history.clear();
         self.history_index = None;
         self.history_saved_input.clear();
@@ -149,10 +158,12 @@ impl ChatModel {
 
     fn rebuild_entries_from_stored_messages(&mut self, stored: &[StoredMessage]) {
         self.entries.clear();
+        self.visible_entry_start = 0;
         self.last_separator_date = None;
         self.last_separator_text = None;
         self.tool_toggle_areas.clear();
         self.pending_tool_viewport_adjustment = None;
+        self.pending_history_prepend = 0;
         if stored.is_empty() {
             return;
         }
@@ -249,6 +260,16 @@ impl ChatModel {
         self.scroll_to_end();
     }
 
+    pub(crate) fn reveal_older_transcript_entries(&mut self) -> bool {
+        if self.visible_entry_start == 0 {
+            return false;
+        }
+        let previous_start = self.visible_entry_start;
+        self.visible_entry_start = previous_start.saturating_sub(RESTORED_TRANSCRIPT_BATCH_SIZE);
+        self.pending_history_prepend += previous_start - self.visible_entry_start;
+        true
+    }
+
     fn rebuild_entries_from_messages(&mut self) {
         let timestamp = Utc::now();
         let stored = self
@@ -293,6 +314,7 @@ impl ChatModel {
         self.messages.clear();
         self.messages.push(ChatMessage::compacted(summary));
         self.messages.extend(kept);
+        self.invalidate_context_token_estimate();
         self.last_seen_token_usage = 0;
         self.rebuild_entries_from_messages();
         self.notify_info("Conversation compacted.");
@@ -544,5 +566,34 @@ mod tests {
         );
         chat.history_up();
         assert_eq!(chat.input, "real request");
+    }
+
+    #[test]
+    fn restoration_defers_older_transcript_entries_until_scroll_reaches_top() {
+        let timestamp = Local::now();
+        let records = (0..100)
+            .map(|index| stored(timestamp, ChatMessage::assistant(format!("reply {index}"))))
+            .collect::<Vec<_>>();
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+
+        chat.restore_session(records, 0, None, None);
+
+        assert_eq!(chat.messages.len(), 100);
+        assert_eq!(chat.entries.len(), 100);
+        assert_eq!(
+            chat.visible_entry_start,
+            100 - RESTORED_TRANSCRIPT_BATCH_SIZE
+        );
+        assert_eq!(chat.pending_history_prepend, 0);
+
+        chat.scroll = 0;
+        chat.scroll_up();
+
+        assert_eq!(
+            chat.visible_entry_start,
+            100 - RESTORED_TRANSCRIPT_BATCH_SIZE * 2
+        );
+        assert_eq!(chat.pending_history_prepend, RESTORED_TRANSCRIPT_BATCH_SIZE);
+        assert!(!chat.auto_scroll);
     }
 }

@@ -8,7 +8,7 @@ mod workspace;
 
 pub use self::agent::AgentType;
 pub use self::entry::{ChatEntry, ChatEntryKind};
-pub(crate) use self::entry::{ToolActionState, ToolToggleHitArea};
+pub(crate) use self::entry::{ToolActionState, ToolHeadingCache, ToolToggleHitArea};
 pub use self::events::PendingConfirmation;
 #[allow(unused_imports)]
 pub use self::input::{
@@ -18,6 +18,7 @@ pub use self::input::{
 pub use self::notifications::ChatNotification;
 pub use self::workspace::{ChatTabId, ChatWorkspace, HitArea, PaneLayout, SpatialDirection};
 
+use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -37,6 +38,7 @@ pub struct ChatModel {
     pub cursor: usize,
     pub last_input_width: usize,
     pub entries: Vec<ChatEntry>,
+    pub(crate) visible_entry_start: usize,
     pub notifications: Vec<ChatNotification>,
     pub scroll: usize,
     pub auto_scroll: bool,
@@ -71,6 +73,7 @@ pub struct ChatModel {
     pub max_scroll: usize,
 
     pub messages: Vec<ChatMessage>,
+    estimated_context_tokens_cache: Cell<Option<u64>>,
     pub model_name: String,
     backend: Arc<dyn ChatBackend>,
     tools: Vec<Arc<dyn Tool>>,
@@ -104,6 +107,7 @@ pub struct ChatModel {
     session_synced_telemetry: Option<LlmCallTelemetry>,
     pending_response_footer: Option<String>,
     pub(crate) pending_tool_viewport_adjustment: Option<(usize, usize)>,
+    pub(crate) pending_history_prepend: usize,
 }
 
 impl ChatModel {
@@ -111,11 +115,20 @@ impl ChatModel {
         if self.messages.is_empty() {
             return 0;
         }
-        kxai_infrastructure::llm::context::estimate_request_tokens(
+        if let Some(tokens) = self.estimated_context_tokens_cache.get() {
+            return tokens;
+        }
+        let tokens = kxai_infrastructure::llm::context::estimate_request_tokens(
             Some(&self.config.system_prompt),
             &self.messages,
             &self.tools.iter().map(|tool| tool.def()).collect::<Vec<_>>(),
-        )
+        );
+        self.estimated_context_tokens_cache.set(Some(tokens));
+        tokens
+    }
+
+    fn invalidate_context_token_estimate(&self) {
+        self.estimated_context_tokens_cache.set(None);
     }
 
     pub fn projected_context_tokens_for(&self, turn: &[ChatMessage]) -> u64 {
@@ -179,6 +192,7 @@ impl ChatModel {
             cursor: 0,
             last_input_width: 80,
             entries: Vec::new(),
+            visible_entry_start: 0,
             notifications: Vec::new(),
             scroll: 0,
             auto_scroll: true,
@@ -212,6 +226,7 @@ impl ChatModel {
             tool_toggle_areas: Vec::new(),
             max_scroll: 0,
             messages: Vec::new(),
+            estimated_context_tokens_cache: Cell::new(None),
             model_name: String::new(),
             backend,
             tools,
@@ -240,6 +255,7 @@ impl ChatModel {
             session_synced_telemetry: None,
             pending_response_footer: None,
             pending_tool_viewport_adjustment: None,
+            pending_history_prepend: 0,
         };
         chat.notify_info("kxai chat - type a message and press Enter");
         chat
@@ -593,6 +609,35 @@ mod tests {
             },
         );
 
+        assert_eq!(chat.estimated_context_tokens(), 0);
+    }
+
+    #[test]
+    fn context_token_estimate_cache_tracks_context_changes() {
+        let backend = Arc::new(NoopBackend);
+        let mut chat = ChatModel::new(backend.clone(), Vec::new(), ChatConfig::default());
+
+        chat.send("short".into());
+        let first = chat.estimated_context_tokens();
+        assert_eq!(chat.estimated_context_tokens_cache.get(), Some(first));
+
+        chat.send("a much longer second message".repeat(20));
+        assert_eq!(chat.estimated_context_tokens_cache.get(), None);
+        assert!(chat.estimated_context_tokens() > first);
+
+        chat.switch_agent(
+            backend,
+            Vec::new(),
+            ChatConfig {
+                system_prompt: "changed system prompt".repeat(20),
+                ..ChatConfig::default()
+            },
+            "test-model".into(),
+        );
+        assert_eq!(chat.estimated_context_tokens_cache.get(), None);
+
+        chat.start_new_session();
+        assert_eq!(chat.estimated_context_tokens_cache.get(), None);
         assert_eq!(chat.estimated_context_tokens(), 0);
     }
 

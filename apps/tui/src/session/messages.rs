@@ -86,27 +86,25 @@ impl SessionStore {
             .map(|s| s.compact_head)
             .unwrap_or(0);
 
-        self.load_message_lines(session_id)
-            .into_iter()
+        let contents = self.load_message_contents(session_id);
+        contents
+            .lines()
             .skip(compact_head)
-            .filter_map(|line| Self::parse_stored_message(&line))
+            .filter_map(Self::parse_stored_message)
             .collect()
     }
 
     pub fn load_all_messages(&self, session_id: Uuid) -> Vec<StoredMessage> {
-        self.load_message_lines(session_id)
-            .into_iter()
-            .filter_map(|line| Self::parse_stored_message(&line))
+        let contents = self.load_message_contents(session_id);
+        contents
+            .lines()
+            .filter_map(Self::parse_stored_message)
             .collect()
     }
 
-    fn load_message_lines(&self, session_id: Uuid) -> Vec<String> {
+    fn load_message_contents(&self, session_id: Uuid) -> String {
         let path = self.get_messages_path(session_id);
-        let contents = match std::fs::read_to_string(&path) {
-            Ok(c) => c,
-            Err(_) => return Vec::new(),
-        };
-        contents.lines().map(ToOwned::to_owned).collect()
+        std::fs::read_to_string(path).unwrap_or_default()
     }
 
     fn parse_stored_message(line: &str) -> Option<StoredMessage> {
@@ -140,7 +138,7 @@ impl SessionStore {
     }
 
     pub fn raw_message_count(&self, session_id: Uuid) -> usize {
-        self.load_message_lines(session_id).len()
+        self.load_message_contents(session_id).lines().count()
     }
 
     pub fn archive_compacted_messages(

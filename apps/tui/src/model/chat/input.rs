@@ -1103,6 +1103,9 @@ impl ChatModel {
 
     pub fn scroll_up(&mut self) {
         self.auto_scroll = false;
+        if self.scroll == 0 && self.reveal_older_transcript_entries() {
+            return;
+        }
         self.scroll = self.scroll.saturating_sub(2);
     }
 

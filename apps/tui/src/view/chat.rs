@@ -13,8 +13,7 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Paragraph},
 };
 
-use std::collections::{HashMap, hash_map::DefaultHasher};
-use std::hash::{Hash, Hasher};
+use std::collections::HashMap;
 
 use crate::app::App;
 use crate::markdown;
@@ -38,15 +37,48 @@ use overlays::{
 use shell_surface::{
     full_shell_layout, render_shell_surfaces, shell_input_height, shell_output_band_height,
 };
-use tool_calls::{is_tool_toggle_line, render_tool_call_entry};
+use tool_calls::{
+    is_tool_toggle_line, refresh_running_tool_heading, render_tool_call_entry_cached,
+};
 
-fn render_cache_key(text: &str, width: u16, mode: markdown::MarkdownRenderMode) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    width.hash(&mut hasher);
-    mode.hash(&mut hasher);
-    theme_revision().hash(&mut hasher);
-    hasher.finish()
+fn render_cache_key(mode: markdown::MarkdownRenderMode) -> u64 {
+    theme_revision().wrapping_mul(2) + u64::from(mode == markdown::MarkdownRenderMode::Streaming)
+}
+
+fn render_transcript(
+    f: &mut Frame,
+    area: Rect,
+    entries: &[crate::model::chat::ChatEntry],
+    scroll: usize,
+) {
+    if area.is_empty() {
+        return;
+    }
+
+    f.buffer_mut().set_style(area, Style::default());
+    let visible_end = scroll.saturating_add(area.height as usize);
+    let mut offset = 0;
+    let mut y = area.y;
+    for entry in entries {
+        let entry_end = offset + entry.cached_lines.len();
+        if entry_end <= scroll {
+            offset = entry_end;
+            continue;
+        }
+        if offset >= visible_end {
+            break;
+        }
+
+        let start = scroll.saturating_sub(offset);
+        let end = visible_end
+            .saturating_sub(offset)
+            .min(entry.cached_lines.len());
+        for line in &entry.cached_lines[start..end] {
+            f.buffer_mut().set_line(area.x, y, line, area.width);
+            y += 1;
+        }
+        offset = entry_end;
+    }
 }
 
 fn wrap_line(line: &Line<'static>, max_width: usize) -> Vec<Line<'static>> {
@@ -543,17 +575,28 @@ fn draw_chat_pane(
     let input_area = chunks[chunks.len().saturating_sub(1)];
 
     let avail = (chat_area.width.saturating_sub(3) as usize).max(1);
-    let mut lines: Vec<Line> = Vec::new();
+    let mut total_lines = 0;
     let mut tool_toggle_lines = Vec::new();
     let mut viewport_delta = 0isize;
 
     let agent_busy = chat.agent_busy;
+    let visible_entry_start = chat.visible_entry_start.min(chat.entries.len());
+    let pending_history_prepend = chat
+        .pending_history_prepend
+        .min(chat.entries.len().saturating_sub(visible_entry_start));
+    let mut prepended_history_lines = 0;
     let last_assistant_idx = chat
         .entries
         .iter()
         .rposition(|entry| entry.kind == ChatEntryKind::AssistantToken);
 
-    for (entry_idx, entry) in chat.entries.iter_mut().enumerate() {
+    for (visible_idx, (entry_idx, entry)) in chat
+        .entries
+        .iter_mut()
+        .enumerate()
+        .skip(visible_entry_start)
+        .enumerate()
+    {
         let markdown_mode = if entry.kind == ChatEntryKind::AssistantToken
             && agent_busy
             && Some(entry_idx) == last_assistant_idx
@@ -562,8 +605,15 @@ fn draw_chat_pane(
         } else {
             markdown::MarkdownRenderMode::Final
         };
-        let render_key = render_cache_key(&entry.text, chat_area.width, markdown_mode);
+        let render_key = render_cache_key(markdown_mode);
 
+        if entry.render_key == Some(render_key)
+            && entry.cached_width == chat_area.width
+            && entry.kind == ChatEntryKind::ToolCall
+            && !refresh_running_tool_heading(&mut entry.cached_lines, entry.action.as_mut(), avail)
+        {
+            entry.render_key = None;
+        }
         if entry.render_key != Some(render_key) || entry.cached_width != chat_area.width {
             let entry_lines = match entry.kind {
                 ChatEntryKind::UserMessage => render_user_message(&entry.text, avail),
@@ -571,7 +621,7 @@ fn draw_chat_pane(
                     render_assistant_message(&entry.text, avail, markdown_mode)
                 }
                 ChatEntryKind::ToolCall => {
-                    render_tool_call_entry(&entry.text, avail, entry.action.as_ref())
+                    render_tool_call_entry_cached(&entry.text, avail, entry.action.as_mut())
                 }
                 ChatEntryKind::ToolSuccess => {
                     render_labeled_plain_entry("ok", theme().success, &entry.text, avail)
@@ -615,9 +665,15 @@ fn draw_chat_pane(
         if entry.kind == ChatEntryKind::ToolCall
             && entry.cached_lines.last().is_some_and(is_tool_toggle_line)
         {
-            tool_toggle_lines.push((entry_idx, lines.len() + entry.cached_lines.len() - 1));
+            tool_toggle_lines.push((
+                entry_idx,
+                total_lines + entry.cached_lines.len().saturating_sub(1),
+            ));
         }
-        lines.extend(entry.cached_lines.iter().cloned());
+        if visible_idx < pending_history_prepend {
+            prepended_history_lines += entry.cached_lines.len();
+        }
+        total_lines += entry.cached_lines.len();
     }
 
     if !chat.auto_scroll {
@@ -626,14 +682,26 @@ fn draw_chat_pane(
         } else {
             chat.scroll = chat.scroll.saturating_sub(viewport_delta.unsigned_abs());
         }
+        if pending_history_prepend > 0 {
+            chat.scroll = chat
+                .scroll
+                .saturating_add(prepended_history_lines)
+                .saturating_sub(2);
+        }
     }
     chat.pending_tool_viewport_adjustment = None;
+    chat.pending_history_prepend = 0;
 
+    let title = if visible_entry_start > 0 {
+        " Chat · ↑ older "
+    } else {
+        " Chat "
+    };
     let msg_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(theme().border))
-        .title(" Chat ")
+        .title(title)
         .title_style(
             Style::default()
                 .fg(theme().accent)
@@ -672,7 +740,7 @@ fn draw_chat_pane(
     let status_h: u16 = if chat.agent_busy { 1 } else { 0 };
     let transcript_height = transcript_outer_area.height.saturating_sub(status_h);
     let widget_lines = transcript_height as usize;
-    let max_scroll = lines.len().saturating_sub(widget_lines);
+    let max_scroll = total_lines.saturating_sub(widget_lines);
     if chat.auto_scroll {
         chat.scroll = max_scroll;
     } else {
@@ -682,12 +750,6 @@ fn draw_chat_pane(
         chat.auto_scroll = true;
     }
     let scroll_pos = chat.scroll;
-    let visible_lines: Vec<Line> = lines
-        .into_iter()
-        .skip(scroll_pos)
-        .take(widget_lines)
-        .collect();
-
     chat.max_scroll = max_scroll;
     let has_scrollbar = max_scroll > 0;
     let inner_chunks = Layout::default()
@@ -729,7 +791,12 @@ fn draw_chat_pane(
         })
         .collect();
 
-    f.render_widget(Paragraph::new(Text::from(visible_lines)), content_area);
+    render_transcript(
+        f,
+        content_area,
+        &chat.entries[visible_entry_start..],
+        scroll_pos,
+    );
 
     if let Some(status_rect) = status_area {
         let elapsed = chat
@@ -930,13 +997,85 @@ mod tests {
     #[test]
     fn render_cache_key_tracks_theme_changes() {
         let original = (active_theme_name(), theme());
-        let before = render_cache_key("code", 40, markdown::MarkdownRenderMode::Final);
+        let before = render_cache_key(markdown::MarkdownRenderMode::Final);
 
         set_theme_preview("cache-test", original.1);
-        let after = render_cache_key("code", 40, markdown::MarkdownRenderMode::Final);
+        let after = render_cache_key(markdown::MarkdownRenderMode::Final);
         set_theme_preview(&original.0, original.1);
 
         assert_ne!(before, after);
+    }
+
+    #[test]
+    fn restored_transcript_renders_recent_entries_and_prepends_older_entries_on_scroll() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let root = std::env::temp_dir().join(format!("kxai-lazy-transcript-{}", Uuid::now_v7()));
+        let store = SessionStore::new(&root);
+        let mut chat = chat();
+        chat.entries = (0..40)
+            .map(|index| ChatEntry {
+                kind: ChatEntryKind::AssistantToken,
+                text: format!("reply {index}"),
+                action: None,
+                render_key: None,
+                cached_lines: Vec::new(),
+                cached_width: 0,
+            })
+            .collect();
+        chat.visible_entry_start = 8;
+        let mut shells = HashMap::new();
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+        let mut draw = |terminal: &mut Terminal<TestBackend>, chat: &mut ChatModel| {
+            terminal
+                .draw(|frame| {
+                    draw_chat_pane(
+                        frame,
+                        Rect::new(0, 0, 60, 12),
+                        chat,
+                        0.0,
+                        &store,
+                        None,
+                        &mut shells,
+                        false,
+                        true,
+                    );
+                })
+                .unwrap();
+        };
+
+        draw(&mut terminal, &mut chat);
+
+        assert!(terminal_text(&terminal, 60, 12).contains("↑ older"));
+        assert!(
+            chat.entries[..8]
+                .iter()
+                .all(|entry| entry.render_key.is_none())
+        );
+        assert!(
+            chat.entries[8..]
+                .iter()
+                .all(|entry| entry.render_key.is_some())
+        );
+
+        chat.auto_scroll = false;
+        chat.scroll = 0;
+        chat.scroll_up();
+        assert_eq!(chat.visible_entry_start, 0);
+        assert_eq!(chat.pending_history_prepend, 8);
+
+        draw(&mut terminal, &mut chat);
+
+        let prepended_lines = chat.entries[..8]
+            .iter()
+            .map(|entry| entry.cached_lines.len())
+            .sum::<usize>();
+        assert_eq!(chat.scroll, prepended_lines.saturating_sub(2));
+        assert_eq!(chat.pending_history_prepend, 0);
+        assert!(chat.entries.iter().all(|entry| entry.render_key.is_some()));
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -951,6 +1090,7 @@ mod tests {
             id: id.into(),
             started_at: Instant::now() - Duration::from_secs(seconds),
             animation: ThinkingAnimation::new(ThinkingPattern::ToneCycle),
+            heading_cache: None,
         };
         let write_args = serde_json::json!({
             "path": "src/action.rs",
@@ -998,9 +1138,16 @@ mod tests {
         assert!(first.contains("⠉ Write src/action.rs · 00:04"));
         assert!(chat.entries.iter().all(|entry| entry.render_key.is_some()));
         let first_heading = chat.entries[0].cached_lines[0].clone();
+        let write_body = match chat.entries[1].action.as_ref() {
+            Some(ToolActionState::Running {
+                heading_cache: Some(cache),
+                ..
+            }) => chat.entries[1].cached_lines[cache.line_count..].to_vec(),
+            _ => panic!("running write action should cache its heading"),
+        };
 
         chat.advance_thinking();
-        assert!(chat.entries.iter().all(|entry| entry.render_key.is_none()));
+        assert!(chat.entries.iter().all(|entry| entry.render_key.is_some()));
         terminal
             .draw(|frame| {
                 draw_chat_pane(
@@ -1019,6 +1166,16 @@ mod tests {
         let animated = terminal_text(&terminal, 100, 24);
         assert!(animated.contains("⠛ Run ls · 00:03"));
         assert_ne!(chat.entries[0].cached_lines[0], first_heading);
+        match chat.entries[1].action.as_ref() {
+            Some(ToolActionState::Running {
+                heading_cache: Some(cache),
+                ..
+            }) => assert_eq!(
+                &chat.entries[1].cached_lines[cache.line_count..],
+                write_body
+            ),
+            _ => panic!("running write action should retain its heading cache"),
+        }
 
         chat.entries[0].action = Some(ToolActionState::Finished {
             duration: Some(Duration::from_secs(3)),

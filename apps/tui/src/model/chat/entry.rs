@@ -1,4 +1,7 @@
-use ratatui::{layout::Rect, text::Line};
+use ratatui::{
+    layout::Rect,
+    text::{Line, Span},
+};
 use std::time::{Duration, Instant};
 
 use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
@@ -23,6 +26,7 @@ pub(crate) enum ToolActionState {
         id: String,
         started_at: Instant,
         animation: ThinkingAnimation,
+        heading_cache: Option<ToolHeadingCache>,
     },
     Finished {
         duration: Option<Duration>,
@@ -32,12 +36,18 @@ pub(crate) enum ToolActionState {
     },
 }
 
+pub(crate) struct ToolHeadingCache {
+    pub content: Vec<Span<'static>>,
+    pub line_count: usize,
+}
+
 impl ToolActionState {
     pub(crate) fn running(id: String) -> Self {
         Self::Running {
             id,
             started_at: Instant::now(),
             animation: ThinkingAnimation::new(ThinkingPattern::ToneCycle),
+            heading_cache: None,
         }
     }
 }
