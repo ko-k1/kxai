@@ -352,6 +352,13 @@ pub(super) fn handle_theme_picker_key(
                 chat.theme_picker_preview_at = Some(Instant::now() + THEME_PREVIEW_DELAY);
             }
         }
+        KeyCode::Char(' ') => {
+            if let Err(error) = theme::set_shell_theme_colors(!theme::shell_theme_colors())
+                && let Some(chat) = app.chat_model_mut()
+            {
+                chat.notify_error(error);
+            }
+        }
         KeyCode::Enter => {
             let selected = app.chat_model().and_then(|chat| {
                 chat.theme_picker_items

@@ -404,7 +404,7 @@ fn render_theme_picker(f: &mut Frame, chat: &ChatModel, area: Rect) {
     let selected = chat
         .theme_picker_selection
         .min(chat.theme_picker_items.len().saturating_sub(1));
-    let visible_rows = area.height.saturating_sub(9).max(1) as usize;
+    let visible_rows = area.height.saturating_sub(11).max(1) as usize;
     let start = centered_window_start(chat.theme_picker_items.len(), selected, visible_rows);
     let end = (start + visible_rows).min(chat.theme_picker_items.len());
     let active = chat
@@ -434,15 +434,29 @@ fn render_theme_picker(f: &mut Frame, chat: &ChatModel, area: Rect) {
         ));
     }
     content.push(Line::from(""));
+    content.push(Line::from(vec![
+        Span::raw("  ["),
+        Span::styled(
+            if shell_theme_colors() { "x" } else { " " },
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("] Apply theme colors to shell"),
+    ]));
+    content.push(Line::from(Span::styled(
+        "      Off uses native terminal colors",
+        Style::default().fg(theme().muted),
+    )));
     content.push(Line::from(Span::styled(
         if chat.theme_picker_items.len() > visible_rows {
             format!(
-                "  ↑/↓ j/k · Enter apply · Esc restore  {}/{}",
+                "  ↑/↓ j/k · Enter apply · Space toggle · Esc restores theme preview only  {}/{}",
                 selected.saturating_add(1),
                 chat.theme_picker_items.len()
             )
         } else {
-            "  ↑/↓ j/k · Enter apply · Esc restore".to_string()
+            "  ↑/↓ j/k · Enter apply · Space toggle · Esc restores theme preview only".to_string()
         },
         Style::default().fg(theme().muted),
     )));
@@ -1220,5 +1234,42 @@ mod tests {
         assert!(line.width() <= 36);
         assert!(long_line.width() <= 36);
         assert_eq!(long_line.spans[2].content, "theme-name-th…");
+    }
+
+    #[test]
+    fn theme_picker_renders_shell_color_preference_and_explicit_escape_hint() {
+        use ratatui::{Terminal, backend::TestBackend};
+
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let colors = preview_theme("ayu").unwrap();
+        chat.theme_picker_items.push(("ayu".into(), colors));
+        chat.theme_picker_original = Some(("ayu".into(), colors));
+
+        let render = |enabled| {
+            set_shell_theme_colors_for_test(enabled);
+            let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            terminal
+                .draw(|frame| render_theme_picker(frame, &chat, frame.area()))
+                .unwrap();
+            let buffer = terminal.backend().buffer();
+            let mut rendered = String::new();
+            for y in 0..30 {
+                for x in 0..100 {
+                    rendered.push_str(buffer[(x, y)].symbol());
+                }
+                rendered.push('\n');
+            }
+            rendered
+        };
+
+        let checked = render(true);
+        assert!(checked.contains("[x] Apply theme colors to shell"));
+        assert!(checked.contains("Off uses native terminal colors"));
+        assert!(checked.contains("Space toggle"));
+        assert!(checked.contains("Esc restores theme preview only"));
+
+        let unchecked = render(false);
+        assert!(unchecked.contains("[ ] Apply theme colors to shell"));
+        set_shell_theme_colors_for_test(true);
     }
 }

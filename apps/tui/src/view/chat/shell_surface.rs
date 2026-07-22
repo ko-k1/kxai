@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use ratatui::{
     Frame,
+    buffer::Cell as BufferCell,
     layout::Rect,
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span, Text},
     widgets::{Block, BorderType, Borders, Paragraph},
 };
@@ -143,6 +144,7 @@ pub(super) fn render_shell_surfaces(
     let output_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
+        .style(Style::default().bg(theme().background))
         .border_style(Style::default().fg(if muted { theme().muted } else { theme().accent }))
         .title(title)
         .title_style(
@@ -161,6 +163,7 @@ pub(super) fn render_shell_surfaces(
     let input_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
+        .style(Style::default().bg(theme().background))
         .border_style(Style::default().fg(if muted { theme().muted } else { theme().accent }))
         .title(input_title)
         .title_style(
@@ -223,14 +226,8 @@ pub(super) fn render_shell_surfaces(
                 cols: inner_cols,
                 show_cursor: true,
             };
-            f.render_widget(
-                PseudoTerminal::new(&output_region).block(output_block),
-                output_area,
-            );
-            f.render_widget(
-                PseudoTerminal::new(&input_region).block(input_block),
-                input_area,
-            );
+            render_live_shell_region(f, &output_region, output_area, output_block);
+            render_live_shell_region(f, &input_region, input_area, input_block);
         }
     } else {
         f.render_widget(
@@ -245,6 +242,79 @@ pub(super) fn render_shell_surfaces(
             Paragraph::new(Text::from(vec![Line::from("")])).block(input_block),
             input_area,
         );
+    }
+}
+
+fn render_live_shell_region(f: &mut Frame, screen: &ScreenRegion<'_>, area: Rect, block: Block) {
+    let inner = block.inner(area);
+    f.render_widget(PseudoTerminal::new(screen).block(block), area);
+    remap_shell_area(f, inner);
+}
+
+fn remap_shell_area(f: &mut Frame, area: Rect) {
+    let enabled = shell_theme_colors();
+    if !enabled {
+        return;
+    }
+    let colors = theme();
+    for y in area.y..area.y.saturating_add(area.height) {
+        for x in area.x..area.x.saturating_add(area.width) {
+            if let Some(cell) = f.buffer_mut().cell_mut((x, y)) {
+                remap_shell_cell(cell, colors, enabled);
+            }
+        }
+    }
+}
+
+fn remap_shell_cell(cell: &mut BufferCell, colors: Theme, enabled: bool) {
+    if !enabled {
+        return;
+    }
+    cell.fg = remap_shell_color(cell.fg, colors.text, colors);
+    cell.bg = remap_shell_color(cell.bg, colors.background, colors);
+}
+
+fn remap_shell_color(color: Color, default: Color, colors: Theme) -> Color {
+    match color {
+        Color::Reset => default,
+        Color::Indexed(index @ 0..=7) => shell_ansi_color(index, colors),
+        Color::Indexed(index @ 8..=15) => {
+            bright_shell_color(shell_ansi_color(index - 8, colors), colors)
+        }
+        _ => color,
+    }
+}
+
+fn shell_ansi_color(index: u8, colors: Theme) -> Color {
+    match index {
+        0 => colors.background,
+        1 => colors.error,
+        2 => colors.success,
+        3 => colors.warn,
+        4 => colors.accent,
+        5 => colors.accent_alt,
+        6 => match (colors.accent_alt, colors.success) {
+            (Color::Rgb(..), Color::Rgb(..)) => blend(colors.accent_alt, colors.success, 0.5),
+            _ => Color::Cyan,
+        },
+        _ => colors.muted,
+    }
+}
+
+fn bright_shell_color(color: Color, colors: Theme) -> Color {
+    match color {
+        Color::Reset => colors.muted,
+        Color::Black => Color::DarkGray,
+        Color::Red => Color::LightRed,
+        Color::Green => Color::LightGreen,
+        Color::Yellow => Color::LightYellow,
+        Color::Blue => Color::LightBlue,
+        Color::Magenta => Color::LightMagenta,
+        Color::Cyan => Color::LightCyan,
+        Color::Gray => Color::White,
+        Color::DarkGray => Color::Gray,
+        Color::Rgb(..) => blend(color, colors.text, 0.3),
+        _ => color,
     }
 }
 
@@ -479,5 +549,68 @@ mod tests {
         assert!(output_region.hide_cursor());
         assert!(!input_region.hide_cursor());
         assert_eq!(input_region.cursor_position(), (0, 0));
+    }
+
+    #[test]
+    fn shell_theme_colors_remap_defaults_and_ansi_palette() {
+        let colors = preview_theme("gruvbox").unwrap();
+        let mut cell = BufferCell::default();
+        cell.modifier = Modifier::BOLD | Modifier::ITALIC | Modifier::UNDERLINED;
+
+        remap_shell_cell(&mut cell, colors, true);
+        assert_eq!(cell.fg, colors.text);
+        assert_eq!(cell.bg, colors.background);
+        assert_eq!(
+            cell.modifier,
+            Modifier::BOLD | Modifier::ITALIC | Modifier::UNDERLINED
+        );
+
+        let normal = [
+            colors.background,
+            colors.error,
+            colors.success,
+            colors.warn,
+            colors.accent,
+            colors.accent_alt,
+            blend(colors.accent_alt, colors.success, 0.5),
+            colors.muted,
+        ];
+        for (index, expected) in normal.into_iter().enumerate() {
+            cell.fg = Color::Indexed(index as u8);
+            cell.bg = Color::Indexed(index as u8);
+            remap_shell_cell(&mut cell, colors, true);
+            assert_eq!(cell.fg, expected);
+            assert_eq!(cell.bg, expected);
+
+            cell.fg = Color::Indexed(index as u8 + 8);
+            cell.bg = Color::Indexed(index as u8 + 8);
+            remap_shell_cell(&mut cell, colors, true);
+            let expected = blend(expected, colors.text, 0.3);
+            assert_eq!(cell.fg, expected);
+            assert_eq!(cell.bg, expected);
+        }
+
+        for preserved in [Color::Indexed(16), Color::Indexed(255), Color::Rgb(1, 2, 3)] {
+            cell.fg = preserved;
+            cell.bg = preserved;
+            remap_shell_cell(&mut cell, colors, true);
+            assert_eq!(cell.fg, preserved);
+            assert_eq!(cell.bg, preserved);
+        }
+    }
+
+    #[test]
+    fn disabled_shell_theme_colors_leave_cells_exactly_unchanged() {
+        let colors = preview_theme("gruvbox").unwrap();
+        let mut cell = BufferCell::default();
+        cell.set_symbol("x");
+        cell.fg = Color::Indexed(2);
+        cell.bg = Color::Rgb(1, 2, 3);
+        cell.modifier = Modifier::BOLD | Modifier::REVERSED | Modifier::DIM;
+        let original = cell.clone();
+
+        remap_shell_cell(&mut cell, colors, false);
+
+        assert_eq!(cell, original);
     }
 }

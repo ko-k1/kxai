@@ -271,6 +271,7 @@ thread_local! {
     static ACTIVE_THEME: Cell<Theme> = const { Cell::new(DEFAULT_THEME) };
     static ACTIVE_THEME_NAME: RefCell<String> = RefCell::new(DEFAULT_THEME_NAME.to_string());
     static THEME_REVISION: Cell<u64> = const { Cell::new(0) };
+    static SHELL_THEME_COLORS: Cell<bool> = const { Cell::new(true) };
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -337,6 +338,19 @@ pub fn theme_revision() -> u64 {
     THEME_REVISION.get()
 }
 
+pub(crate) fn shell_theme_colors() -> bool {
+    SHELL_THEME_COLORS.get()
+}
+
+pub(crate) fn set_shell_theme_colors(enabled: bool) -> Result<(), String> {
+    save_shell_theme_colors_to(&shell_theme_colors_path(), enabled)
+}
+
+#[cfg(test)]
+pub(crate) fn set_shell_theme_colors_for_test(enabled: bool) {
+    SHELL_THEME_COLORS.set(enabled);
+}
+
 pub fn builtin_theme_names() -> Vec<&'static str> {
     BUILTIN_THEMES.iter().map(|theme| theme.name).collect()
 }
@@ -375,6 +389,7 @@ pub fn set_theme(name: &str) -> Result<String, String> {
 }
 
 pub fn load_saved_theme() {
+    load_shell_theme_colors_from(&shell_theme_colors_path());
     let Ok(name) = fs::read_to_string(selection_path()) else {
         return;
     };
@@ -504,6 +519,29 @@ fn selection_path() -> PathBuf {
     config_root().join("theme")
 }
 
+fn shell_theme_colors_path() -> PathBuf {
+    config_root().join("shell-theme-colors")
+}
+
+fn load_shell_theme_colors_from(path: &Path) {
+    let enabled = fs::read_to_string(path)
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap_or(true);
+    SHELL_THEME_COLORS.set(enabled);
+}
+
+fn save_shell_theme_colors_to(path: &Path, enabled: bool) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("could not create config directory: {error}"))?;
+    }
+    fs::write(path, enabled.to_string())
+        .map_err(|error| format!("could not save {}: {error}", path.display()))?;
+    SHELL_THEME_COLORS.set(enabled);
+    Ok(())
+}
+
 fn config_root() -> PathBuf {
     if cfg!(windows) {
         if let Some(base) = std::env::var_os("APPDATA").or_else(|| std::env::var_os("LOCALAPPDATA"))
@@ -608,6 +646,17 @@ const fn mix_channel(start: u8, end: u8, end_percent: u32) -> u8 {
 mod tests {
     use super::*;
 
+    fn temp_path(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "kxai-{name}-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ))
+    }
+
     #[test]
     fn builtins_and_custom_toml_switch_the_complete_palette() {
         for expected in [
@@ -624,14 +673,7 @@ mod tests {
             assert!(builtin_theme_names().contains(&expected));
         }
 
-        let dir = std::env::temp_dir().join(format!(
-            "kxai-theme-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
+        let dir = temp_path("theme");
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("custom.toml"),
@@ -663,6 +705,40 @@ error = "#B10203"
 
         apply_theme_from(&dir, DEFAULT_THEME_NAME).unwrap();
         assert_eq!(theme().background, Color::Reset);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn shell_theme_color_preference_defaults_and_round_trips() {
+        let dir = temp_path("shell-theme-colors");
+        let path = dir.join("shell-theme-colors");
+
+        set_shell_theme_colors_for_test(false);
+        load_shell_theme_colors_from(&path);
+        assert!(shell_theme_colors());
+
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, "invalid").unwrap();
+        set_shell_theme_colors_for_test(false);
+        load_shell_theme_colors_from(&path);
+        assert!(shell_theme_colors());
+
+        save_shell_theme_colors_to(&path, false).unwrap();
+        assert!(!shell_theme_colors());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "false");
+        set_shell_theme_colors_for_test(true);
+        load_shell_theme_colors_from(&path);
+        assert!(!shell_theme_colors());
+
+        save_shell_theme_colors_to(&path, true).unwrap();
+        assert!(shell_theme_colors());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "true");
+
+        let not_a_dir = dir.join("file");
+        fs::write(&not_a_dir, "").unwrap();
+        assert!(save_shell_theme_colors_to(&not_a_dir.join("preference"), false).is_err());
+        assert!(shell_theme_colors());
+
         let _ = fs::remove_dir_all(dir);
     }
 }
