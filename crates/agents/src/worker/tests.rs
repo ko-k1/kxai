@@ -53,6 +53,7 @@ fn response(content: &str, token_usage: u64, tool_calls: Vec<ToolCall>) -> Respo
         content: content.into(),
         reasoning: String::new(),
         reasoning_signature: None,
+        provider_state: None,
         token_usage,
         usage: kxai_shared::context::LlmUsage {
             status: kxai_shared::context::LlmUsageStatus::Exact,

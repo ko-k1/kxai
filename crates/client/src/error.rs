@@ -1,3 +1,4 @@
+use kxai_shared::protocol::ChatFailure;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -17,6 +18,9 @@ pub enum ClientError {
     #[error("daemon error: {0}")]
     Daemon(String),
 
+    #[error("daemon chat error: {0}")]
+    Chat(Box<ChatFailure>),
+
     #[error("frame too large: {len} bytes exceeds {max}")]
     FrameTooLarge { len: usize, max: usize },
 
@@ -25,4 +29,10 @@ pub enum ClientError {
 
     #[error("connection closed")]
     ConnectionClosed,
+}
+
+impl From<ChatFailure> for ClientError {
+    fn from(failure: ChatFailure) -> Self {
+        Self::Chat(Box::new(failure))
+    }
 }

@@ -1,15 +1,13 @@
 use super::anthropic::AnthropicConfig;
 use super::gemini::GeminiConfig;
 use super::openai_compat::OpenAiCompatConfig;
-use super::opencode::OpencodeConfig;
 use super::{
-    AnthropicBackend, GeminiBackend, MockBackend, OpenAiCompatibleBackend, OpencodeBackend,
-    SamplingBackend,
+    AnthropicBackend, GeminiBackend, MockBackend, OpenAiCompatibleBackend, SamplingBackend,
 };
 
 pub struct ProviderDefaults {
     pub base_url: &'static str,
-    pub model: &'static str,
+    pub model: Option<&'static str>,
     pub needs_key: bool,
 }
 
@@ -18,7 +16,7 @@ pub const PROVIDER_PRESETS: &[(&str, ProviderDefaults)] = &[
         "openai",
         ProviderDefaults {
             base_url: "https://api.openai.com/v1",
-            model: "gpt-4o",
+            model: None,
             needs_key: true,
         },
     ),
@@ -26,7 +24,7 @@ pub const PROVIDER_PRESETS: &[(&str, ProviderDefaults)] = &[
         "anthropic",
         ProviderDefaults {
             base_url: "https://api.anthropic.com",
-            model: "claude-sonnet-4-20250514",
+            model: None,
             needs_key: true,
         },
     ),
@@ -34,7 +32,7 @@ pub const PROVIDER_PRESETS: &[(&str, ProviderDefaults)] = &[
         "gemini",
         ProviderDefaults {
             base_url: "https://generativelanguage.googleapis.com",
-            model: "gemini-2.5-flash",
+            model: None,
             needs_key: true,
         },
     ),
@@ -42,7 +40,7 @@ pub const PROVIDER_PRESETS: &[(&str, ProviderDefaults)] = &[
         "deepseek",
         ProviderDefaults {
             base_url: "https://api.deepseek.com/v1",
-            model: "deepseek-chat",
+            model: Some("deepseek-chat"),
             needs_key: true,
         },
     ),
@@ -50,7 +48,7 @@ pub const PROVIDER_PRESETS: &[(&str, ProviderDefaults)] = &[
         "groq",
         ProviderDefaults {
             base_url: "https://api.groq.com/openai/v1",
-            model: "mixtral-8x7b-32768",
+            model: None,
             needs_key: true,
         },
     ),
@@ -58,15 +56,15 @@ pub const PROVIDER_PRESETS: &[(&str, ProviderDefaults)] = &[
         "lm-studio",
         ProviderDefaults {
             base_url: "http://localhost:1234/v1",
-            model: "local-model",
-            needs_key: true,
+            model: None,
+            needs_key: false,
         },
     ),
     (
         "ollama",
         ProviderDefaults {
             base_url: "http://localhost:11434/v1",
-            model: "llama3.2",
+            model: None,
             needs_key: false,
         },
     ),
@@ -74,15 +72,15 @@ pub const PROVIDER_PRESETS: &[(&str, ProviderDefaults)] = &[
         "openrouter",
         ProviderDefaults {
             base_url: "https://openrouter.ai/api/v1",
-            model: "auto",
+            model: Some("auto"),
             needs_key: true,
         },
     ),
     (
         "z-ai",
         ProviderDefaults {
-            base_url: "https://api.z.ai/v1",
-            model: "default",
+            base_url: "https://api.z.ai/api/paas/v4/",
+            model: None,
             needs_key: true,
         },
     ),
@@ -90,7 +88,7 @@ pub const PROVIDER_PRESETS: &[(&str, ProviderDefaults)] = &[
         "302-ai",
         ProviderDefaults {
             base_url: "https://api.302.ai/v1",
-            model: "default",
+            model: None,
             needs_key: true,
         },
     ),
@@ -98,7 +96,7 @@ pub const PROVIDER_PRESETS: &[(&str, ProviderDefaults)] = &[
         "opencode-proxy",
         ProviderDefaults {
             base_url: "http://localhost:18080/v1",
-            model: "default",
+            model: None,
             needs_key: true,
         },
     ),
@@ -106,7 +104,7 @@ pub const PROVIDER_PRESETS: &[(&str, ProviderDefaults)] = &[
         "opencode-zen",
         ProviderDefaults {
             base_url: "https://opencode.ai/zen/v1",
-            model: "big-pickle",
+            model: Some("big-pickle"),
             needs_key: true,
         },
     ),
@@ -120,25 +118,16 @@ pub fn provider_defaults(provider: &str) -> Option<&'static ProviderDefaults> {
 }
 
 pub fn provider_default_base_url(provider: &str) -> Option<&'static str> {
-    if provider == "opencode" {
-        return Some("http://localhost:4096");
-    }
     provider_defaults(provider).map(|defaults| defaults.base_url)
 }
 
 pub fn provider_default_model(provider: &str) -> Option<&'static str> {
-    if provider == "opencode" {
-        return Some("default");
-    }
-    provider_defaults(provider).map(|defaults| defaults.model)
+    provider_defaults(provider).and_then(|defaults| defaults.model)
 }
 
 pub fn provider_needs_api_key(provider: &str) -> bool {
     if provider == "mock" {
         return false;
-    }
-    if provider == "opencode" {
-        return true;
     }
     provider_defaults(provider)
         .map(|defaults| defaults.needs_key)
@@ -219,34 +208,23 @@ pub fn create_backend(
     api_key: Option<String>,
     model: Option<&str>,
     base_url: Option<&str>,
-    temperature: f64,
+    temperature: Option<f64>,
 ) -> anyhow::Result<(Box<dyn SamplingBackend>, String)> {
     if provider == "mock" {
         return Ok((Box::new(MockBackend), "mock-backend".into()));
     }
 
     if provider == "opencode" {
-        let password = resolve_api_key("opencode", api_key).ok_or_else(|| {
-            anyhow::anyhow!("API key required for 'opencode'. Provide --llm-api-key, set OPENCODE_API_KEY, or set KXAI_LLM_API_KEY")
-        })?;
-        let model = model.unwrap_or("default").to_string();
-        return Ok((
-            Box::new(OpencodeBackend::new(OpencodeConfig {
-                base_url: base_url.unwrap_or("http://localhost:4096").to_string(),
-                password,
-                model: model.clone(),
-                max_tokens: 4000,
-                temperature,
-            })),
-            model,
-        ));
+        anyhow::bail!(
+            "provider 'opencode' is disabled: its server API is an agent endpoint, not a sampling backend; use 'opencode-zen' with model 'big-pickle'"
+        );
     }
 
     if provider == "anthropic" {
         let key = resolve_api_key("anthropic", api_key).ok_or_else(|| {
             anyhow::anyhow!("API key required for 'anthropic'. Provide --llm-api-key, set ANTHROPIC_API_KEY, or set KXAI_LLM_API_KEY")
         })?;
-        let model = model.unwrap_or("claude-sonnet-4-20250514").to_string();
+        let model = required_model(provider, model, None)?.to_string();
         let resolved_base_url = base_url.unwrap_or("https://api.anthropic.com").to_string();
         return Ok((
             Box::new(AnthropicBackend::new(AnthropicConfig {
@@ -264,7 +242,7 @@ pub fn create_backend(
         let key = resolve_api_key("gemini", api_key).ok_or_else(|| {
             anyhow::anyhow!("API key required for 'gemini'. Provide --llm-api-key, set GEMINI_API_KEY, or set KXAI_LLM_API_KEY")
         })?;
-        let model = model.unwrap_or("gemini-2.5-flash").to_string();
+        let model = required_model(provider, model, None)?.to_string();
         let resolved_base_url = base_url
             .unwrap_or("https://generativelanguage.googleapis.com")
             .to_string();
@@ -285,13 +263,19 @@ pub fn create_backend(
         .find(|(name, _)| *name == provider)
         .map(|(_, defaults)| defaults);
 
-    let preset_base_url = preset
-        .map(|p| p.base_url)
-        .unwrap_or("https://api.openai.com/v1");
-    let preset_model = preset.map(|p| p.model).unwrap_or("gpt-4o");
-
-    let resolved_model = model.unwrap_or(preset_model).to_string();
-    let resolved_base_url = base_url.unwrap_or(preset_base_url).to_string();
+    if preset.is_none() && base_url.is_none() {
+        anyhow::bail!("unknown provider '{provider}' requires an explicit base URL and model");
+    }
+    let resolved_model = required_model(provider, model, preset.and_then(|p| p.model))?.to_string();
+    if provider == "opencode-zen" && resolved_model != "big-pickle" {
+        anyhow::bail!(
+            "opencode-zen currently supports only model 'big-pickle'; other Zen models require different provider protocols"
+        );
+    }
+    let resolved_base_url = base_url
+        .or_else(|| preset.map(|p| p.base_url))
+        .ok_or_else(|| anyhow::anyhow!("provider '{provider}' requires an explicit base URL"))?
+        .to_string();
     let needs_key = preset.map(|p| p.needs_key).unwrap_or(true);
     let resolved_key = if needs_key {
         resolve_api_key(provider, api_key).ok_or_else(|| {
@@ -312,6 +296,17 @@ pub fn create_backend(
         })?),
         resolved_model,
     ))
+}
+
+fn required_model<'a>(
+    provider: &str,
+    configured: Option<&'a str>,
+    stable_alias: Option<&'a str>,
+) -> anyhow::Result<&'a str> {
+    configured
+        .filter(|model| !model.trim().is_empty())
+        .or(stable_alias)
+        .ok_or_else(|| anyhow::anyhow!("provider '{provider}' requires an explicit model"))
 }
 
 #[cfg(test)]
@@ -346,21 +341,20 @@ mod tests {
 
     #[test]
     fn missing_key_fails_for_remote_providers() {
-        for provider in [
-            "openai",
-            "anthropic",
-            "gemini",
-            "deepseek",
-            "groq",
-            "openrouter",
-            "z-ai",
-            "302-ai",
-            "opencode",
-            "opencode-proxy",
-            "opencode-zen",
+        for (provider, model) in [
+            ("openai", Some("gpt-test")),
+            ("anthropic", Some("claude-test")),
+            ("gemini", Some("gemini-test")),
+            ("deepseek", None),
+            ("groq", Some("groq-test")),
+            ("openrouter", None),
+            ("z-ai", Some("glm-test")),
+            ("302-ai", Some("test")),
+            ("opencode-proxy", Some("test")),
+            ("opencode-zen", None),
         ] {
             without_provider_env(provider, || {
-                let err = match create_backend(provider, None, None, None, 0.7) {
+                let err = match create_backend(provider, None, model, None, Some(0.7)) {
                     Ok(_) => panic!("{provider} should require an API key"),
                     Err(err) => err,
                 };
@@ -375,7 +369,7 @@ mod tests {
     #[test]
     fn ollama_accepts_empty_key() {
         without_provider_env("ollama", || {
-            create_backend("ollama", None, None, None, 0.7)
+            create_backend("ollama", None, Some("llama-test"), None, None)
                 .expect("ollama should not require an API key");
         });
     }
@@ -390,17 +384,14 @@ mod tests {
             provider_default_base_url("gemini"),
             Some("https://generativelanguage.googleapis.com")
         );
-        assert_eq!(
-            provider_default_base_url("opencode"),
-            Some("http://localhost:4096")
-        );
+        assert_eq!(provider_default_base_url("opencode"), None);
 
         let openai = OpenAiCompatibleBackend::new(OpenAiCompatConfig {
             base_url: "http://mock-openai/v1".into(),
             api_key: "key".into(),
             model: "model".into(),
             provider_name: "openai".into(),
-            temperature: 0.7,
+            temperature: Some(0.7),
         })
         .unwrap();
         assert_eq!(openai.base_url(), "http://mock-openai/v1");
@@ -410,7 +401,7 @@ mod tests {
             api_key: "key".into(),
             model: "claude-sonnet-4-20250514".into(),
             max_tokens: 1024,
-            temperature: 0.7,
+            temperature: Some(0.7),
         })
         .unwrap();
         assert_eq!(anthropic.base_url(), "http://mock-anthropic");
@@ -420,19 +411,53 @@ mod tests {
             api_key: "key".into(),
             model: "gemini-2.5-flash".into(),
             max_tokens: 1024,
-            temperature: 0.7,
+            temperature: Some(0.7),
         })
         .unwrap();
         assert_eq!(gemini.base_url(), "http://mock-gemini");
+    }
 
-        let opencode = OpencodeBackend::new(OpencodeConfig {
-            base_url: "http://mock-opencode/".into(),
-            password: "key".into(),
-            model: "default".into(),
-            max_tokens: 1024,
-            temperature: 0.7,
-        });
-        assert_eq!(opencode.base_url(), "http://mock-opencode");
+    #[test]
+    fn explicit_models_custom_urls_and_zen_protocol_are_enforced() {
+        assert!(
+            create_backend("openai", Some("key".into()), None, None, None)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("explicit model")
+        );
+        assert!(
+            create_backend("custom", Some("key".into()), Some("model"), None, None)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("explicit base URL")
+        );
+        assert!(
+            create_backend(
+                "opencode-zen",
+                Some("key".into()),
+                Some("gpt-5"),
+                None,
+                None,
+            )
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("only model 'big-pickle'")
+        );
+        assert!(
+            create_backend("opencode", Some("key".into()), None, None, None)
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("use 'opencode-zen'")
+        );
+        assert_eq!(
+            provider_default_base_url("z-ai"),
+            Some("https://api.z.ai/api/paas/v4/")
+        );
+        assert!(!provider_needs_api_key("lm-studio"));
     }
 
     fn without_provider_env(provider: &str, f: impl FnOnce()) {

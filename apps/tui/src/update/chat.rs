@@ -1106,7 +1106,8 @@ mod tests {
 
         app.chat_model_mut()
             .unwrap()
-            .send("first saved message".into());
+            .messages
+            .push(kxai_core::tool::ChatMessage::user("first saved message"));
         app.sync_chat_session();
 
         let session_id = app
@@ -1225,10 +1226,12 @@ mod tests {
             ));
             let chat = app.chat_model().unwrap();
             assert!(chat.input.is_empty());
-            assert_eq!(chat.messages.len(), 2);
-            assert!(chat.messages[0].is_direct_user_request());
+            assert!(chat.messages.is_empty());
+            let pending = chat.pending_model_messages();
+            assert_eq!(pending.len(), 2);
+            assert!(pending[0].is_direct_user_request());
             assert_eq!(
-                chat.messages[1].source.as_deref(),
+                pending[1].source.as_deref(),
                 Some("repository_file:note file.txt")
             );
             let _ = std::fs::remove_dir_all(root);

@@ -92,9 +92,8 @@ The repository is optionally wrapped in a `CapabilityEnforcer` that checks `Reso
 | AnthropicBackend | infrastructure | Claude models, native `tool_use` |
 | GeminiBackend | infrastructure | Google models, native `functionCall` |
 | OpenAiCompatibleBackend | infrastructure | OpenAI, DeepSeek, Groq, LM Studio, Ollama, OpenRouter, etc. |
-| OpencodeBackend | infrastructure | kxai's opencode provider |
 
-Provider presets define per-provider defaults (base URL, model name, env var for API key). Task execution uses the configured `SamplingBackend` through `WorkerAgent`; `MockBackend` remains the default offline provider when mock is selected.
+Provider presets define base URLs, API-key environment variables, and only documented stable model aliases. Task execution uses the configured `SamplingBackend` through `WorkerAgent`; `MockBackend` remains the default offline provider when mock is selected.
 
 ### Conversational Agent
 

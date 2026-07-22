@@ -1,15 +1,18 @@
 use async_trait::async_trait;
-use futures::StreamExt;
 use kxai_core::tool::ToolCall;
 use kxai_shared::context::{LlmUsage, LlmUsageStatus};
-use kxai_shared::error::LLMError;
+use kxai_shared::error::{LLMError, ProviderErrorKind};
+use kxai_shared::protocol::{ChatStreamDelta, ProviderState};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::http::{classify_http_error, classify_reqwest_error, send_with_retries};
+use super::http::{
+    STREAM_IDLE_TIMEOUT, classify_reqwest_error, next_with_idle_timeout,
+    read_response_body_with_idle_timeout, request_id, response_attempt_count, send_with_retries,
+};
 use super::{Conversation, MessageRole, Response, SamplingBackend, SseDecoder};
 
 const TIMEOUT_SECS: u64 = 120;
@@ -19,15 +22,18 @@ pub struct OpenAiCompatConfig {
     pub api_key: String,
     pub model: String,
     pub provider_name: String,
-    pub temperature: f64,
+    pub temperature: Option<f64>,
 }
 
 impl OpenAiCompatConfig {
     pub fn validate(&self) -> Result<(), anyhow::Error> {
-        if !(0.0..=2.0).contains(&self.temperature) {
+        if self
+            .temperature
+            .is_some_and(|temperature| !(0.0..=2.0).contains(&temperature))
+        {
             return Err(anyhow::anyhow!(
                 "temperature must be between 0.0 and 2.0, got {}",
-                self.temperature
+                self.temperature.unwrap_or_default()
             ));
         }
         Ok(())
@@ -40,14 +46,14 @@ pub struct OpenAiCompatibleBackend {
     api_key: String,
     model: String,
     provider_name: String,
-    temperature: f64,
+    temperature: Option<f64>,
 }
 
 impl OpenAiCompatibleBackend {
     pub fn new(config: OpenAiCompatConfig) -> Result<Self, anyhow::Error> {
         config.validate()?;
         let client = Client::builder()
-            .timeout(Duration::from_secs(TIMEOUT_SECS))
+            .connect_timeout(Duration::from_secs(10))
             .build()
             .map_err(|e| anyhow::anyhow!("failed to create HTTP client: {e}"))?;
         Ok(Self {
@@ -71,7 +77,8 @@ struct ChatRequest {
     messages: Vec<Message>,
     #[serde(skip_serializing_if = "Option::is_none")]
     max_tokens: Option<u64>,
-    temperature: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<OpenAiToolDef>>,
 }
@@ -96,6 +103,8 @@ struct Message {
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_content: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_details: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     tool_calls: Vec<OpenAiToolCallRequest>,
@@ -111,6 +120,8 @@ struct ChatResponse {
 #[derive(Deserialize)]
 struct Choice {
     message: ChoiceMessage,
+    #[serde(default)]
+    finish_reason: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -121,11 +132,16 @@ struct ChoiceMessage {
     #[serde(default)]
     reasoning: Option<String>,
     #[serde(default)]
+    reasoning_details: Option<serde_json::Value>,
+    #[serde(default)]
     tool_calls: Vec<OpenAiToolCall>,
 }
 
 impl ChoiceMessage {
-    fn into_parts(self) -> (String, String, Vec<ToolCall>) {
+    fn into_parts(
+        self,
+        provider: &str,
+    ) -> Result<(String, String, Vec<ToolCall>, Option<ProviderState>), String> {
         let visible = self.content.unwrap_or_default();
         let reasoning = self
             .reasoning_content
@@ -135,17 +151,15 @@ impl ChoiceMessage {
         let tool_calls = self
             .tool_calls
             .into_iter()
-            .map(|call| {
-                let args = serde_json::from_str(&call.function.arguments)
-                    .unwrap_or_else(|_| serde_json::json!({"raw": call.function.arguments}));
-                ToolCall {
-                    id: call.id,
-                    name: call.function.name,
-                    args,
-                }
-            })
-            .collect::<Vec<_>>();
-        (visible, reasoning, tool_calls)
+            .map(|call| parse_tool_call(call.id, call.function.name, &call.function.arguments))
+            .collect::<Result<Vec<_>, _>>()?;
+        let provider_state = self
+            .reasoning_details
+            .map(|reasoning_details| ProviderState {
+                provider: provider.to_string(),
+                data: serde_json::json!({ "reasoning_details": reasoning_details }),
+            });
+        Ok((visible, reasoning, tool_calls, provider_state))
     }
 }
 
@@ -155,11 +169,15 @@ struct StreamResponse {
     choices: Vec<StreamChoice>,
     #[serde(default)]
     usage: Option<Usage>,
+    #[serde(default)]
+    error: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
 struct StreamChoice {
     delta: StreamDelta,
+    #[serde(default)]
+    finish_reason: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -170,6 +188,8 @@ struct StreamDelta {
     reasoning_content: Option<String>,
     #[serde(default)]
     reasoning: Option<String>,
+    #[serde(default)]
+    reasoning_details: Option<serde_json::Value>,
     #[serde(default)]
     tool_calls: Vec<StreamToolCall>,
 }
@@ -197,6 +217,77 @@ struct PendingToolCall {
     id: String,
     name: String,
     arguments: String,
+}
+
+#[derive(Default)]
+struct OpenAiStreamAccumulator {
+    content: String,
+    reasoning: String,
+    tool_calls: BTreeMap<usize, PendingToolCall>,
+    reasoning_details: Vec<serde_json::Value>,
+    usage: Option<Usage>,
+    terminal: bool,
+}
+
+impl OpenAiStreamAccumulator {
+    fn apply(
+        &mut self,
+        data: &str,
+        stream_tx: &UnboundedSender<ChatStreamDelta>,
+    ) -> Result<bool, String> {
+        if data == "[DONE]" {
+            self.terminal = true;
+            return Ok(true);
+        }
+        let chunk: StreamResponse = serde_json::from_str(data)
+            .map_err(|error| format!("malformed JSON in provider stream: {error}"))?;
+        if let Some(error) = chunk.error {
+            return Err(format!("provider stream error: {}", error_message(&error)));
+        }
+        if chunk.usage.is_some() {
+            self.usage = chunk.usage;
+        }
+        for choice in chunk.choices {
+            if let Some(reason) = choice.finish_reason.as_deref() {
+                validate_finish_reason(Some(reason))?;
+                self.terminal = true;
+            }
+            if let Some(content) = choice.delta.content {
+                self.content.push_str(&content);
+                let _ = stream_tx.send(ChatStreamDelta::content(content));
+            }
+            if let Some(delta) = choice
+                .delta
+                .reasoning_content
+                .or(choice.delta.reasoning)
+                .filter(|text| !text.is_empty())
+            {
+                self.reasoning.push_str(&delta);
+                let _ = stream_tx.send(ChatStreamDelta::reasoning(delta));
+            }
+            if let Some(details) = choice.delta.reasoning_details {
+                match details {
+                    serde_json::Value::Array(items) => self.reasoning_details.extend(items),
+                    detail => self.reasoning_details.push(detail),
+                }
+            }
+            for call in choice.delta.tool_calls {
+                let pending = self.tool_calls.entry(call.index).or_default();
+                if let Some(id) = call.id {
+                    pending.id.push_str(&id);
+                }
+                if let Some(function) = call.function {
+                    if let Some(name) = function.name {
+                        pending.name.push_str(&name);
+                    }
+                    if let Some(arguments) = function.arguments {
+                        pending.arguments.push_str(&arguments);
+                    }
+                }
+            }
+        }
+        Ok(self.terminal)
+    }
 }
 
 #[derive(Deserialize)]
@@ -273,6 +364,53 @@ impl Usage {
     }
 }
 
+fn parse_tool_call(id: String, name: String, arguments: &str) -> Result<ToolCall, String> {
+    if id.trim().is_empty() {
+        return Err("tool call is missing an id".into());
+    }
+    if name.trim().is_empty() {
+        return Err(format!("tool call '{id}' is missing a function name"));
+    }
+    let args = serde_json::from_str(arguments)
+        .map_err(|error| format!("tool call '{id}' has invalid JSON arguments: {error}"))?;
+    Ok(ToolCall { id, name, args })
+}
+
+fn validate_finish_reason(reason: Option<&str>) -> Result<(), String> {
+    match reason {
+        None => Err("response did not include a terminal finish reason".into()),
+        Some("length" | "max_tokens") => Err("provider truncated the response".into()),
+        Some("content_filter" | "safety") => Err("provider blocked the response for safety".into()),
+        Some(_) => Ok(()),
+    }
+}
+
+fn provider_response_error(
+    provider: &str,
+    model: &str,
+    request_id: Option<String>,
+    attempt_count: usize,
+    reason: impl Into<String>,
+) -> LLMError {
+    LLMError::provider_error(
+        provider,
+        ProviderErrorKind::InvalidResponse,
+        None,
+        None,
+        reason,
+    )
+    .with_provider_context(model, request_id, attempt_count)
+}
+
+fn error_message(value: &serde_json::Value) -> String {
+    value
+        .get("message")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| value.as_str())
+        .map(str::to_owned)
+        .unwrap_or_else(|| value.to_string())
+}
+
 #[async_trait]
 impl SamplingBackend for OpenAiCompatibleBackend {
     async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
@@ -284,6 +422,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                 role: "system".into(),
                 content: system.clone(),
                 reasoning_content: None,
+                reasoning_details: None,
                 tool_call_id: None,
                 tool_calls: Vec::new(),
             });
@@ -317,6 +456,15 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                     && !msg.tool_calls.is_empty()
                     && !msg.reasoning.is_empty())
                 .then(|| msg.reasoning.clone()),
+                reasoning_details: (msg.role == MessageRole::Assistant)
+                    .then(|| {
+                        msg.provider_state
+                            .as_ref()
+                            .filter(|state| state.provider == self.provider_name)
+                            .and_then(|state| state.data.get("reasoning_details"))
+                            .cloned()
+                    })
+                    .flatten(),
                 tool_call_id: msg.tool_call_id.clone(),
                 tool_calls,
             });
@@ -369,20 +517,65 @@ impl SamplingBackend for OpenAiCompatibleBackend {
         )
         .await?;
 
-        let chat_resp: ChatResponse = resp.json().await.map_err(|e| LLMError::InvalidResponse {
-            reason: format!("failed to parse response: {e}"),
+        let response_request_id = request_id(resp.headers());
+        let attempt_count = response_attempt_count(&resp);
+        let response_body = read_response_body_with_idle_timeout(
+            resp,
+            &self.provider_name,
+            &self.model,
+            STREAM_IDLE_TIMEOUT,
+        )
+        .await?;
+        let chat_resp: ChatResponse = serde_json::from_slice(&response_body).map_err(|error| {
+            provider_response_error(
+                &self.provider_name,
+                &self.model,
+                response_request_id.clone(),
+                attempt_count,
+                format!("failed to parse response: {error}"),
+            )
         })?;
 
-        let choice =
-            chat_resp
-                .choices
-                .into_iter()
-                .next()
-                .ok_or_else(|| LLMError::InvalidResponse {
-                    reason: "no choices in response".into(),
-                })?;
+        let choice = chat_resp.choices.into_iter().next().ok_or_else(|| {
+            provider_response_error(
+                &self.provider_name,
+                &self.model,
+                response_request_id.clone(),
+                attempt_count,
+                "no choices in response",
+            )
+        })?;
 
-        let (content, reasoning, tool_calls) = choice.message.into_parts();
+        validate_finish_reason(choice.finish_reason.as_deref()).map_err(|reason| {
+            provider_response_error(
+                &self.provider_name,
+                &self.model,
+                response_request_id.clone(),
+                attempt_count,
+                reason,
+            )
+        })?;
+        let (content, reasoning, tool_calls, provider_state) = choice
+            .message
+            .into_parts(&self.provider_name)
+            .map_err(|reason| {
+                provider_response_error(
+                    &self.provider_name,
+                    &self.model,
+                    response_request_id.clone(),
+                    attempt_count,
+                    reason,
+                )
+            })?;
+        if content.is_empty() && reasoning.is_empty() && tool_calls.is_empty() {
+            return Err(provider_response_error(
+                &self.provider_name,
+                &self.model,
+                response_request_id,
+                attempt_count,
+                "provider returned a terminal response with no output",
+            ));
+        }
 
         let usage = chat_resp
             .usage
@@ -394,6 +587,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
             content,
             reasoning,
             reasoning_signature: None,
+            provider_state,
             token_usage,
             usage,
             tool_calls,
@@ -403,7 +597,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
     async fn think_stream(
         &self,
         conversation: Conversation,
-        token_tx: UnboundedSender<String>,
+        stream_tx: UnboundedSender<ChatStreamDelta>,
     ) -> Result<Response, LLMError> {
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
 
@@ -429,6 +623,15 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                 && !msg.reasoning.is_empty()
             {
                 entry["reasoning_content"] = serde_json::json!(msg.reasoning);
+            }
+            if msg.role == MessageRole::Assistant
+                && let Some(reasoning_details) = msg
+                    .provider_state
+                    .as_ref()
+                    .filter(|state| state.provider == self.provider_name)
+                    .and_then(|state| state.data.get("reasoning_details"))
+            {
+                entry["reasoning_details"] = reasoning_details.clone();
             }
             if msg.role == MessageRole::Tool
                 && let Some(ref id) = msg.tool_call_id
@@ -480,9 +683,11 @@ impl SamplingBackend for OpenAiCompatibleBackend {
         let mut body = serde_json::json!({
             "model": self.model,
             "messages": messages,
-            "temperature": self.temperature,
             "stream": true,
         });
+        if let Some(temperature) = self.temperature {
+            body["temperature"] = serde_json::json!(temperature);
+        }
         if conversation.max_tokens > 0 {
             body["max_tokens"] = serde_json::json!(conversation.max_tokens);
         }
@@ -490,111 +695,160 @@ impl SamplingBackend for OpenAiCompatibleBackend {
             body["tools"] = serde_json::json!(t);
         }
 
-        let mut req = self.client.post(&url).json(&body);
-        if !self.api_key.is_empty() {
-            req = req.header("Authorization", format!("Bearer {}", self.api_key));
-        }
+        let resp = send_with_retries(
+            &self.provider_name,
+            &self.model,
+            Duration::from_secs(TIMEOUT_SECS),
+            || {
+                let mut request = self.client.post(&url).json(&body);
+                if !self.api_key.is_empty() {
+                    request = request.header("Authorization", format!("Bearer {}", self.api_key));
+                }
+                request
+            },
+        )
+        .await?;
+        let response_request_id = request_id(resp.headers());
+        let attempt_count = response_attempt_count(&resp);
 
-        let resp = req.send().await.map_err(|e| {
-            classify_reqwest_error(
-                &self.provider_name,
-                &self.model,
-                Duration::from_secs(TIMEOUT_SECS),
-                &e,
-            )
-            .error
-        })?;
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let headers = resp.headers().clone();
-            let body_text = resp.text().await.unwrap_or_else(|_| "no body".into());
-            return Err(
-                classify_http_error(&self.provider_name, status, &headers, &body_text).error,
-            );
-        }
-
-        let mut full_content = String::new();
-        let mut reasoning = String::new();
-        let mut tool_call_parts = BTreeMap::<usize, PendingToolCall>::new();
-        let mut usage = None;
+        let mut accumulator = OpenAiStreamAccumulator::default();
         let mut decoder = SseDecoder::default();
         let mut stream = resp.bytes_stream();
-        let mut done = false;
+        let mut stopped = false;
 
-        while let Some(chunk_result) = stream.next().await {
-            let chunk = chunk_result.map_err(|e| {
+        loop {
+            let next = next_with_idle_timeout(&mut stream, STREAM_IDLE_TIMEOUT)
+                .await
+                .map_err(|_| {
+                    LLMError::provider_error(
+                        &self.provider_name,
+                        ProviderErrorKind::Timeout,
+                        None,
+                        None,
+                        format!("provider stream was idle for {STREAM_IDLE_TIMEOUT:?}"),
+                    )
+                    .with_provider_context(
+                        &self.model,
+                        response_request_id.clone(),
+                        attempt_count,
+                    )
+                })?;
+            let Some(chunk_result) = next else { break };
+            let chunk = chunk_result.map_err(|error| {
                 classify_reqwest_error(
                     &self.provider_name,
                     &self.model,
-                    Duration::from_secs(TIMEOUT_SECS),
-                    &e,
+                    STREAM_IDLE_TIMEOUT,
+                    &error,
                 )
                 .error
+                .with_provider_context(
+                    &self.model,
+                    response_request_id.clone(),
+                    attempt_count,
+                )
             })?;
-            for data in decoder.push(&chunk) {
-                if data == "[DONE]" {
-                    done = true;
+            let events = decoder.push(&chunk).map_err(|error| {
+                provider_response_error(
+                    &self.provider_name,
+                    &self.model,
+                    response_request_id.clone(),
+                    attempt_count,
+                    error.to_string(),
+                )
+            })?;
+            for data in events {
+                stopped = accumulator.apply(&data, &stream_tx).map_err(|reason| {
+                    provider_response_error(
+                        &self.provider_name,
+                        &self.model,
+                        response_request_id.clone(),
+                        attempt_count,
+                        reason,
+                    )
+                })?;
+                if stopped {
                     break;
                 }
-                let Ok(chunk) = serde_json::from_str::<StreamResponse>(&data) else {
-                    continue;
-                };
-                if chunk.usage.is_some() {
-                    usage = chunk.usage;
-                }
-                for choice in chunk.choices {
-                    if let Some(content) = choice.delta.content {
-                        full_content.push_str(&content);
-                    }
-                    if let Some(delta) = choice
-                        .delta
-                        .reasoning_content
-                        .or(choice.delta.reasoning)
-                        .filter(|text| !text.is_empty())
-                    {
-                        reasoning.push_str(&delta);
-                        let _ = token_tx.send(delta);
-                    }
-                    for call in choice.delta.tool_calls {
-                        let pending = tool_call_parts.entry(call.index).or_default();
-                        if let Some(id) = call.id {
-                            pending.id.push_str(&id);
-                        }
-                        if let Some(function) = call.function {
-                            if let Some(name) = function.name {
-                                pending.name.push_str(&name);
-                            }
-                            if let Some(arguments) = function.arguments {
-                                pending.arguments.push_str(&arguments);
-                            }
-                        }
-                    }
-                }
             }
-            if done {
+            if stopped {
                 break;
             }
         }
+        if !stopped {
+            for data in decoder.finish().map_err(|error| {
+                provider_response_error(
+                    &self.provider_name,
+                    &self.model,
+                    response_request_id.clone(),
+                    attempt_count,
+                    error.to_string(),
+                )
+            })? {
+                accumulator.apply(&data, &stream_tx).map_err(|reason| {
+                    provider_response_error(
+                        &self.provider_name,
+                        &self.model,
+                        response_request_id.clone(),
+                        attempt_count,
+                        reason,
+                    )
+                })?;
+            }
+        }
+        if !accumulator.terminal {
+            return Err(provider_response_error(
+                &self.provider_name,
+                &self.model,
+                response_request_id,
+                attempt_count,
+                "provider stream ended before a terminal event",
+            ));
+        }
 
-        let tool_calls = tool_call_parts
+        let tool_calls = accumulator
+            .tool_calls
             .into_values()
-            .map(|call| ToolCall {
-                id: call.id,
-                name: call.name,
-                args: serde_json::from_str(&call.arguments)
-                    .unwrap_or_else(|_| serde_json::json!({ "raw": call.arguments })),
-            })
-            .collect();
-        let usage = usage.map(Usage::normalized).unwrap_or_else(|| {
-            LlmUsage::estimated(0, (full_content.len() + reasoning.len()).div_ceil(4) as u64)
+            .map(|call| parse_tool_call(call.id, call.name, &call.arguments))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|reason| {
+                provider_response_error(
+                    &self.provider_name,
+                    &self.model,
+                    None,
+                    attempt_count,
+                    reason,
+                )
+            })?;
+        if accumulator.content.is_empty()
+            && accumulator.reasoning.is_empty()
+            && tool_calls.is_empty()
+        {
+            return Err(provider_response_error(
+                &self.provider_name,
+                &self.model,
+                response_request_id,
+                attempt_count,
+                "provider returned a terminal stream with no output",
+            ));
+        }
+        let usage = accumulator.usage.map(Usage::normalized).unwrap_or_else(|| {
+            LlmUsage::estimated(
+                0,
+                (accumulator.content.len() + accumulator.reasoning.len()).div_ceil(4) as u64,
+            )
         });
         let token_usage = usage.legacy_total();
+        let provider_state = (!accumulator.reasoning_details.is_empty()).then(|| ProviderState {
+            provider: self.provider_name.clone(),
+            data: serde_json::json!({ "reasoning_details": accumulator.reasoning_details }),
+        });
 
         Ok(Response {
-            content: full_content,
-            reasoning,
+            content: accumulator.content,
+            reasoning: accumulator.reasoning,
             reasoning_signature: None,
+            provider_state,
             token_usage,
             usage,
             tool_calls,
@@ -605,8 +859,42 @@ impl SamplingBackend for OpenAiCompatibleBackend {
 #[cfg(test)]
 mod usage_tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    async fn read_request(stream: &mut tokio::net::TcpStream) {
+        let mut request = Vec::new();
+        let mut chunk = [0; 4096];
+        loop {
+            let read = stream.read(&mut chunk).await.unwrap();
+            request.extend_from_slice(&chunk[..read]);
+            let Some(headers) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") else {
+                continue;
+            };
+            let content_length = String::from_utf8_lossy(&request[..headers])
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find_map(|(name, value)| {
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or_default();
+            if request.len() >= headers + 4 + content_length {
+                return;
+            }
+        }
+    }
+
+    async fn write_response(stream: &mut tokio::net::TcpStream, status: u16, body: &str) {
+        let response = format!(
+            "HTTP/1.1 {status} test\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\nx-request-id: stream-request\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+    }
 
     #[test]
     fn normalizes_exact_cached_and_partial_usage() {
@@ -640,7 +928,8 @@ mod usage_tests {
         let parse = |message| {
             serde_json::from_value::<ChoiceMessage>(message)
                 .unwrap()
-                .into_parts()
+                .into_parts("test")
+                .unwrap()
         };
         let tool_call = serde_json::json!({
             "id": "call-1",
@@ -648,7 +937,7 @@ mod usage_tests {
             "function": { "name": "read_file", "arguments": "{}" }
         });
 
-        let (content, reasoning, _) = parse(serde_json::json!({
+        let (content, reasoning, _, _) = parse(serde_json::json!({
             "content": null,
             "reasoning_content": "I should inspect the file.",
             "tool_calls": [tool_call.clone()]
@@ -656,7 +945,7 @@ mod usage_tests {
         assert!(content.is_empty());
         assert_eq!(reasoning, "I should inspect the file.");
 
-        let (content, reasoning, _) = parse(serde_json::json!({
+        let (content, reasoning, _, _) = parse(serde_json::json!({
             "content": "I will inspect it.",
             "reasoning": "The file is relevant.",
             "tool_calls": [tool_call]
@@ -664,7 +953,7 @@ mod usage_tests {
         assert_eq!(content, "I will inspect it.");
         assert_eq!(reasoning, "The file is relevant.");
 
-        let (content, reasoning, _) = parse(serde_json::json!({
+        let (content, reasoning, _, _) = parse(serde_json::json!({
             "content": "Final answer",
             "reasoning_content": "Private final reasoning",
             "tool_calls": []
@@ -697,6 +986,44 @@ mod usage_tests {
         }))
         .unwrap();
         assert_eq!(alias.choices[0].delta.reasoning.as_deref(), Some("alias"));
+
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut accumulator = OpenAiStreamAccumulator::default();
+        assert!(
+            accumulator
+                .apply(
+                    r#"{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}"#,
+                    &tx,
+                )
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn preserves_reasoning_details_and_rejects_malformed_stream_frames() {
+        let encrypted = serde_json::json!([
+            {"type":"reasoning.encrypted","data":"opaque"},
+            {"type":"reasoning.text","text":"summary"}
+        ]);
+        let message: ChoiceMessage = serde_json::from_value(serde_json::json!({
+            "content": null,
+            "reasoning_details": encrypted.clone(),
+            "tool_calls": []
+        }))
+        .unwrap();
+        let (_, _, _, state) = message.into_parts("openrouter").unwrap();
+        assert_eq!(state.unwrap().data["reasoning_details"], encrypted);
+
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut accumulator = OpenAiStreamAccumulator::default();
+        assert!(accumulator.apply("not json", &tx).is_err());
+        assert!(
+            accumulator
+                .apply(r#"{"error":{"message":"failed in band"}}"#, &tx)
+                .is_err()
+        );
+        assert!(parse_tool_call(String::new(), "tool".into(), "{}").is_err());
+        assert!(parse_tool_call("id".into(), "tool".into(), "{").is_err());
     }
 
     #[tokio::test]
@@ -755,7 +1082,7 @@ mod usage_tests {
             api_key: String::new(),
             model: "reasoning-model".into(),
             provider_name: "test".into(),
-            temperature: 0.7,
+            temperature: Some(0.7),
         })
         .unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -769,7 +1096,7 @@ mod usage_tests {
             .unwrap();
         let mut streamed = String::new();
         while let Some(delta) = rx.recv().await {
-            streamed.push_str(&delta);
+            streamed.push_str(&delta.reasoning);
         }
 
         assert_eq!(streamed, "check file");
@@ -780,5 +1107,100 @@ mod usage_tests {
             serde_json::json!({"path":"a.rs"})
         );
         server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn streaming_setup_retries_transient_500_then_succeeds() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let server_attempts = attempts.clone();
+        let server = tokio::spawn(async move {
+            for attempt in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                server_attempts.fetch_add(1, Ordering::SeqCst);
+                read_request(&mut stream).await;
+                if attempt == 0 {
+                    write_response(&mut stream, 500, "temporary").await;
+                } else {
+                    let body = concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n",
+                        "data: [DONE]\n\n"
+                    );
+                    write_response(&mut stream, 200, body).await;
+                }
+            }
+        });
+        let backend = OpenAiCompatibleBackend::new(OpenAiCompatConfig {
+            base_url: format!("http://{address}"),
+            api_key: String::new(),
+            model: "test-model".into(),
+            provider_name: "test".into(),
+            temperature: None,
+        })
+        .unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let response = backend
+            .think_stream(
+                Conversation::new(None, vec![crate::llm::Message::user("hello")], 0),
+                tx,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.content, "ok");
+        assert_eq!(rx.recv().await, Some(ChatStreamDelta::content("ok")));
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn premature_eof_after_2xx_is_not_retried() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let server_attempts = attempts.clone();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            server_attempts.fetch_add(1, Ordering::SeqCst);
+            read_request(&mut stream).await;
+            write_response(
+                &mut stream,
+                200,
+                "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n",
+            )
+            .await;
+            if tokio::time::timeout(Duration::from_millis(800), listener.accept())
+                .await
+                .is_ok()
+            {
+                server_attempts.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let backend = OpenAiCompatibleBackend::new(OpenAiCompatConfig {
+            base_url: format!("http://{address}"),
+            api_key: String::new(),
+            model: "test-model".into(),
+            provider_name: "test".into(),
+            temperature: None,
+        })
+        .unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+
+        let error = match backend
+            .think_stream(
+                Conversation::new(None, vec![crate::llm::Message::user("hello")], 0),
+                tx,
+            )
+            .await
+        {
+            Err(error) => error,
+            Ok(_) => panic!("premature stream unexpectedly succeeded"),
+        };
+
+        assert!(error.to_string().contains("terminal event"));
+        server.await.unwrap();
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
 }

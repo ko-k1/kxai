@@ -104,18 +104,10 @@ pub fn load_agent_profiles(project_root: &Path) -> HashMap<String, AgentProfile>
     };
 
     let default_provider = raw.default.as_ref().and_then(|d| d.provider.as_deref());
-    let default_model = raw
-        .default
-        .as_ref()
-        .and_then(|d| d.model.as_deref())
-        .unwrap_or("local-model");
+    let default_model = raw.default.as_ref().and_then(|d| d.model.as_deref());
     let default_api_key = raw.default.as_ref().and_then(|d| d.api_key.as_deref());
     let default_base_url = raw.default.as_ref().and_then(|d| d.base_url.as_deref());
-    let default_temperature = raw
-        .default
-        .as_ref()
-        .and_then(|d| d.temperature)
-        .unwrap_or(0.7);
+    let default_temperature = raw.default.as_ref().and_then(|d| d.temperature);
     let default_context_window = raw.default.as_ref().and_then(|d| d.context_window);
 
     let agents = match &raw.agent {
@@ -132,7 +124,12 @@ pub fn load_agent_profiles(project_root: &Path) -> HashMap<String, AgentProfile>
             .or(default_provider)
             .unwrap_or("")
             .to_string();
-        let model = entry.model.as_deref().unwrap_or(default_model).to_string();
+        let model = entry
+            .model
+            .as_deref()
+            .or(default_model)
+            .unwrap_or_default()
+            .to_string();
         let api_key = match &entry.api_key {
             Some(key) => resolve_env_var(key),
             None => default_api_key.map(resolve_env_var).unwrap_or_default(),
@@ -142,7 +139,7 @@ pub fn load_agent_profiles(project_root: &Path) -> HashMap<String, AgentProfile>
             .as_deref()
             .or(default_base_url)
             .map(|s| s.to_string());
-        let temperature = entry.temperature.unwrap_or(default_temperature);
+        let temperature = entry.temperature.or(default_temperature);
         let context_window = entry.context_window.or(default_context_window);
         let description = entry
             .description
@@ -193,20 +190,20 @@ pub fn generate_config_template(project_root: &std::path::Path) -> std::io::Resu
     let template_path = kxai_dir.join("kxai.toml");
     if !template_path.exists() {
         let contents = r#"# LLM provider: openai, anthropic, gemini, deepseek, groq,
-#   lm-studio, ollama, openrouter, z-ai, 302-ai, opencode, opencode-proxy, opencode-zen
+#   lm-studio, ollama, openrouter, z-ai, 302-ai, opencode-proxy, opencode-zen
 # llm_provider = "anthropic"
 
 # API key — can also be set via {PROVIDER}_API_KEY or KXAI_LLM_API_KEY.
-# Note: newer LM Studio versions require an API token (set in LM Studio settings).
+# LM Studio authentication is optional unless enabled in LM Studio settings.
 # llm_api_key = "sk-..."
 
-# Model name override (provider-dependent default)
+# Model name (required except deepseek-chat, OpenRouter auto, and Zen big-pickle)
 # llm_model = "claude-sonnet-4-20250514"
 
 # Base URL override (provider-dependent default)
 # llm_base_url = "https://api.anthropic.com"
 
-# Temperature (0.0–1.0, default 0.7)
+# Optional temperature (omitted unless configured)
 # llm_temperature = 0.7
 
 # Provider context window in tokens. Leave unset when unknown.
@@ -249,7 +246,7 @@ auto_compact_threshold = 80
 # If absent, the single-backend from kxai.toml is used (backward compatible).
 #
 # Supported providers: openai, anthropic, gemini, deepseek, groq,
-#   lm-studio, ollama, openrouter, opencode, opencode-zen, z-ai, 302-ai
+#   lm-studio, ollama, openrouter, opencode-zen, z-ai, 302-ai
 #
 # API keys via environment variables ($env:VAR_NAME):
 #   $env:ANTHROPIC_API_KEY   $env:OPENAI_API_KEY   $env:GEMINI_API_KEY

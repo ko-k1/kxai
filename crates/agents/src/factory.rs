@@ -10,9 +10,11 @@ use kxai_infrastructure::llm::SamplingBackend;
 use kxai_infrastructure::llm::provider;
 use kxai_infrastructure::repository::{Repository, WorkspaceRepository};
 use kxai_shared::capability::{Action, Capability, ResourcePattern};
+use kxai_shared::error::{LLMError, ProviderErrorKind};
 use kxai_shared::id::AgentId;
+use kxai_shared::protocol::{ChatStreamDelta, ProviderReadinessState, ProviderStatus};
 use kxai_shared::task::{ContextKind, Scope, Task};
-use tokio::sync::Mutex as AsyncMutex;
+use tokio::sync::{Mutex as AsyncMutex, RwLock, mpsc::UnboundedSender};
 
 type CachedBackend = (Arc<dyn SamplingBackend>, String);
 type BackendCache = HashMap<String, CachedBackend>;
@@ -26,6 +28,7 @@ pub struct AppBehaviorFactory {
     repo: Arc<dyn Repository>,
     profiles: HashMap<String, AgentProfile>,
     backend_cache: AsyncMutex<BackendCache>,
+    profile_health: Arc<RwLock<HashMap<String, ProviderStatus>>>,
     cmd_tx: Mutex<Option<tokio::sync::mpsc::Sender<RuntimeCommand>>>,
     event_bus: Mutex<Option<Arc<EventBus>>>,
 }
@@ -47,6 +50,7 @@ impl AppBehaviorFactory {
             repo,
             profiles: HashMap::new(),
             backend_cache: AsyncMutex::new(HashMap::new()),
+            profile_health: Arc::new(RwLock::new(HashMap::new())),
             cmd_tx: Mutex::new(None),
             event_bus: Mutex::new(None),
         }
@@ -60,6 +64,10 @@ impl AppBehaviorFactory {
         default_api_key: Option<String>,
         profiles: HashMap<String, AgentProfile>,
     ) -> Self {
+        let profile_health = profiles
+            .iter()
+            .map(|(name, profile)| (name.clone(), configured_profile_status(profile)))
+            .collect();
         Self {
             default_backend,
             default_model,
@@ -69,6 +77,7 @@ impl AppBehaviorFactory {
             repo,
             profiles,
             backend_cache: AsyncMutex::new(HashMap::new()),
+            profile_health: Arc::new(RwLock::new(profile_health)),
             cmd_tx: Mutex::new(None),
             event_bus: Mutex::new(None),
         }
@@ -114,6 +123,10 @@ impl AppBehaviorFactory {
 
     pub fn profiles(&self) -> &HashMap<String, AgentProfile> {
         &self.profiles
+    }
+
+    pub async fn profile_statuses(&self) -> HashMap<String, ProviderStatus> {
+        self.profile_health.read().await.clone()
     }
 
     pub fn cmd_tx(&self) -> Option<tokio::sync::mpsc::Sender<RuntimeCommand>> {
@@ -214,6 +227,8 @@ impl AppBehaviorFactory {
         } else {
             Some(resolved_key)
         };
+        let missing_api_key =
+            provider::provider_needs_api_key(&profile.provider) && api_key.is_none();
 
         match provider::create_backend(
             &profile.provider,
@@ -223,20 +238,123 @@ impl AppBehaviorFactory {
             profile.temperature,
         ) {
             Ok((backend, model)) => {
-                let backend: Arc<dyn SamplingBackend> = Arc::from(backend);
+                let backend: Arc<dyn SamplingBackend> = Arc::new(ProfileHealthBackend {
+                    inner: Arc::from(backend),
+                    profile_name: profile_name.to_string(),
+                    statuses: self.profile_health.clone(),
+                });
                 let mut cache = self.backend_cache.lock().await;
                 cache.insert(profile_name.to_string(), (backend.clone(), model.clone()));
                 Ok((backend, model))
             }
             Err(e) => {
-                tracing::debug!(
-                    "profile '{profile_name}' backend creation failed: {e}, \
-                     falling back to daemon's default backend"
-                );
-                Ok((self.default_backend.clone(), self.default_model.clone()))
+                let message = format!("profile '{profile_name}' backend creation failed: {e}");
+                if let Some(status) = self.profile_health.write().await.get_mut(profile_name) {
+                    status.state = if missing_api_key {
+                        ProviderReadinessState::MissingApiKey
+                    } else {
+                        ProviderReadinessState::InvalidConfig
+                    };
+                    status.last_error_kind = Some(if missing_api_key {
+                        ProviderErrorKind::Auth
+                    } else {
+                        ProviderErrorKind::InvalidRequest
+                    });
+                    status.last_error_message = Some(message.clone());
+                    status.updated_at = now_rfc3339();
+                }
+                Err(message.into())
             }
         }
     }
+}
+
+struct ProfileHealthBackend {
+    inner: Arc<dyn SamplingBackend>,
+    profile_name: String,
+    statuses: Arc<RwLock<HashMap<String, ProviderStatus>>>,
+}
+
+impl ProfileHealthBackend {
+    async fn record(&self, result: &Result<kxai_infrastructure::llm::Response, LLMError>) {
+        let mut statuses = self.statuses.write().await;
+        let Some(status) = statuses.get_mut(&self.profile_name) else {
+            return;
+        };
+        match result {
+            Ok(_) => {
+                status.state = ProviderReadinessState::Ready;
+                status.last_error_kind = None;
+                status.last_error_message = None;
+                status.retry_after = None;
+            }
+            Err(error)
+                if matches!(
+                    error,
+                    LLMError::TokenLimit { .. } | LLMError::ContextOverflow { .. }
+                ) || error.provider_kind() == ProviderErrorKind::InvalidRequest =>
+            {
+                return;
+            }
+            Err(error) => {
+                let kind = error.provider_kind();
+                status.state = match kind {
+                    ProviderErrorKind::RateLimit => ProviderReadinessState::RateLimited,
+                    ProviderErrorKind::Network
+                    | ProviderErrorKind::Timeout
+                    | ProviderErrorKind::Server
+                    | ProviderErrorKind::InvalidResponse => ProviderReadinessState::Degraded,
+                    _ => ProviderReadinessState::NotReady,
+                };
+                status.last_error_kind = Some(kind);
+                status.last_error_message = Some(error.to_string());
+                status.retry_after = error.retry_after();
+            }
+        }
+        let now = now_rfc3339();
+        status.last_checked_at = Some(now.clone());
+        status.updated_at = now;
+    }
+}
+
+#[async_trait]
+impl SamplingBackend for ProfileHealthBackend {
+    async fn think(
+        &self,
+        conversation: kxai_infrastructure::llm::Conversation,
+    ) -> Result<kxai_infrastructure::llm::Response, LLMError> {
+        let result = self.inner.think(conversation).await;
+        self.record(&result).await;
+        result
+    }
+
+    async fn think_stream(
+        &self,
+        conversation: kxai_infrastructure::llm::Conversation,
+        stream_tx: UnboundedSender<ChatStreamDelta>,
+    ) -> Result<kxai_infrastructure::llm::Response, LLMError> {
+        let result = self.inner.think_stream(conversation, stream_tx).await;
+        self.record(&result).await;
+        result
+    }
+}
+
+fn configured_profile_status(profile: &AgentProfile) -> ProviderStatus {
+    ProviderStatus {
+        provider: profile.provider.clone(),
+        model: (!profile.model.is_empty()).then(|| profile.model.clone()),
+        base_url: profile.base_url.clone(),
+        state: ProviderReadinessState::Configured,
+        last_error_kind: None,
+        last_error_message: None,
+        retry_after: None,
+        last_checked_at: None,
+        updated_at: now_rfc3339(),
+    }
+}
+
+fn now_rfc3339() -> String {
+    chrono::Utc::now().to_rfc3339()
 }
 
 #[async_trait]
@@ -322,5 +440,63 @@ impl BehaviorFactory for AppBehaviorFactory {
         )
         .map_err(|e| -> BehaviorCreationError { e.into() })?;
         Ok(Box::new(agent))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kxai_infrastructure::llm::Conversation;
+    use kxai_infrastructure::repository::MockRepository;
+    use kxai_shared::task::ToolPermissions;
+
+    fn profile(provider: &str, model: &str) -> AgentProfile {
+        AgentProfile {
+            name: "test".into(),
+            description: String::new(),
+            provider: provider.into(),
+            model: model.into(),
+            api_key: String::new(),
+            base_url: None,
+            temperature: None,
+            context_window: None,
+            prompt: String::new(),
+            tool_permissions: ToolPermissions::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn profile_health_is_independent_and_updates_after_use() {
+        let mut broken = profile("unknown", "model");
+        broken.api_key = "key".into();
+        let factory = AppBehaviorFactory::with_profiles(
+            Arc::new(kxai_infrastructure::llm::MockBackend),
+            Arc::new(MockRepository::new()),
+            "default".into(),
+            "mock".into(),
+            None,
+            HashMap::from([
+                ("working".into(), profile("mock", "mock-backend")),
+                ("broken".into(), broken),
+            ]),
+        );
+
+        let (backend, _, _, _) = factory.resolve_chat_backend(Some("working")).await.unwrap();
+        backend
+            .think(Conversation::new(None, Vec::new(), 0))
+            .await
+            .unwrap();
+        assert_eq!(
+            factory.profile_statuses().await["working"].state,
+            ProviderReadinessState::Ready
+        );
+
+        assert!(factory.resolve_chat_backend(Some("broken")).await.is_err());
+        let statuses = factory.profile_statuses().await;
+        assert_eq!(
+            statuses["broken"].state,
+            ProviderReadinessState::InvalidConfig
+        );
+        assert_eq!(statuses["working"].state, ProviderReadinessState::Ready);
     }
 }

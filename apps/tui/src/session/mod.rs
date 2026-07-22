@@ -62,18 +62,6 @@ pub struct LearningEntry {
     pub strength: u32,
 }
 
-#[derive(Debug)]
-pub enum SessionAction {
-    SaveMessage {
-        message: ChatMessage,
-        agent: String,
-        model: String,
-        token_usage: u64,
-    },
-    CompactHeadDelta(usize),
-    UpdateTokenUsage(u64),
-}
-
 pub struct SessionStore {
     kxai_dir: PathBuf,
     sessions_dir: PathBuf,
@@ -143,8 +131,12 @@ mod tests {
         );
         let tool = ChatMessage::tool("call_1", "found matches");
 
-        store.append_chat_message(sid, assistant.clone(), "Build", "test-model", 12);
-        store.append_chat_message(sid, tool.clone(), "Build", "test-model", 12);
+        store
+            .append_chat_message(sid, assistant.clone(), "Build", "test-model", 12)
+            .unwrap();
+        store
+            .append_chat_message(sid, tool.clone(), "Build", "test-model", 12)
+            .unwrap();
 
         let loaded: Vec<ChatMessage> = store
             .load_messages(sid)
@@ -162,22 +154,26 @@ mod tests {
         let root = test_root();
         let mut store = SessionStore::new(&root);
         let sid = store.create_session("Ask", "test-model");
-        store.append_chat_message(
-            sid,
-            ChatMessage::untrusted_user("file contents", "repository_file:README.md"),
-            "Ask",
-            "test-model",
-            0,
-        );
+        store
+            .append_chat_message(
+                sid,
+                ChatMessage::untrusted_user("file contents", "repository_file:README.md"),
+                "Ask",
+                "test-model",
+                0,
+            )
+            .unwrap();
         assert!(store.current_info().unwrap().title.is_empty());
 
-        store.append_chat_message(
-            sid,
-            ChatMessage::user("real request"),
-            "Ask",
-            "test-model",
-            0,
-        );
+        store
+            .append_chat_message(
+                sid,
+                ChatMessage::user("real request"),
+                "Ask",
+                "test-model",
+                0,
+            )
+            .unwrap();
         assert_eq!(store.current_info().unwrap().title, "real request");
     }
 
@@ -282,7 +278,9 @@ mod tests {
         ];
         let kept = ChatMessage::user("current request");
         for message in removed.iter().cloned().chain([kept.clone()]) {
-            store.append_chat_message(sid, message, "Ask", "test-model", 80);
+            store
+                .append_chat_message(sid, message, "Ask", "test-model", 80)
+                .unwrap();
         }
         let replacement = vec![ChatMessage::compacted("summary"), kept];
         let record = CompactionRecord {
@@ -339,17 +337,84 @@ mod tests {
     }
 
     #[test]
+    fn legacy_orphaned_users_are_archived_and_latest_group_is_retryable() {
+        let root = test_root();
+        let mut store = SessionStore::new(&root);
+        let sid = store.create_session("Ask", "test-model");
+        for message in [
+            ChatMessage::user("completed request"),
+            ChatMessage::assistant("completed answer"),
+            ChatMessage::user("first failed request"),
+            ChatMessage::untrusted_user("first attachment", "repository_file:first"),
+            ChatMessage::user("latest failed request"),
+            ChatMessage::untrusted_user("latest attachment", "repository_file:latest"),
+        ] {
+            store
+                .append_chat_message(sid, message, "Ask", "test-model", 0)
+                .unwrap();
+        }
+
+        let prepared = store.recover_legacy_orphaned_turn(sid).unwrap().unwrap();
+        assert_eq!(prepared.len(), 2);
+        assert_eq!(prepared[0].content, "latest failed request");
+        assert_eq!(prepared[1].content, "latest attachment");
+        let visible = store.load_messages(sid);
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[1].message.content, "completed answer");
+
+        let archive_dir = store
+            .sessions_dir()
+            .join(sid.to_string())
+            .join("compactions");
+        let archive = std::fs::read_to_string(
+            std::fs::read_dir(archive_dir)
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .path(),
+        )
+        .unwrap();
+        assert!(archive.contains("first failed request"));
+        assert!(archive.contains("latest failed request"));
+    }
+
+    #[test]
+    fn failed_message_write_does_not_advance_session_index() {
+        let root = test_root();
+        let mut store = SessionStore::new(&root);
+        let sid = store.create_session("Ask", "test-model");
+        store.sessions_file = root.join("missing").join("sessions.json");
+
+        let error = store
+            .append_chat_message(
+                sid,
+                ChatMessage::user("must remain dirty"),
+                "Ask",
+                "test-model",
+                0,
+            )
+            .unwrap_err();
+
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(store.current_info().unwrap().message_count, 0);
+        assert!(store.load_all_messages(sid).is_empty());
+    }
+
+    #[test]
     fn delete_session_removes_index_dir_and_current_id() {
         let root = test_root();
         let mut store = SessionStore::new(&root);
         let sid = store.create_session("Ask", "delete-model");
-        store.append_chat_message(
-            sid,
-            ChatMessage::user("remove me"),
-            "Ask",
-            "delete-model",
-            4,
-        );
+        store
+            .append_chat_message(
+                sid,
+                ChatMessage::user("remove me"),
+                "Ask",
+                "delete-model",
+                4,
+            )
+            .unwrap();
         let session_dir = store.sessions_dir().join(sid.to_string());
 
         assert!(session_dir.exists());

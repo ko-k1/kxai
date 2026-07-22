@@ -6,7 +6,7 @@ use kxai_core::tool::{ChatMessage, ChatRole, ToolCall};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::{CompactionRecord, SessionAction, SessionStore, StoredMessage};
+use super::{CompactionRecord, SessionStore, StoredMessage};
 
 #[derive(Debug, Deserialize)]
 struct LegacyStoredMessage {
@@ -33,7 +33,7 @@ impl SessionStore {
         agent: &str,
         model: &str,
         token_usage: u64,
-    ) {
+    ) -> std::io::Result<()> {
         let title_candidate = if message.is_direct_user_request() {
             Some(message.content.chars().take(60).collect::<String>())
         } else {
@@ -46,36 +46,51 @@ impl SessionStore {
             model: model.to_string(),
             token_usage,
         };
-        self.append_message(session_id, &msg);
-        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
-            s.message_count = s.message_count.saturating_add(1);
-            s.agent = agent.to_string();
-            s.model = model.to_string();
-            s.updated_at = Utc::now();
-            if s.title.is_empty()
+        let index = self
+            .sessions
+            .iter()
+            .position(|session| session.id == session_id)
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "session not found")
+            })?;
+        let previous = self.sessions[index].clone();
+        {
+            let session = &mut self.sessions[index];
+            session.message_count = session.message_count.saturating_add(1);
+            session.agent = agent.to_string();
+            session.model = model.to_string();
+            session.updated_at = Utc::now();
+            if session.title.is_empty()
                 && let Some(title) = title_candidate
                 && !title.trim().is_empty()
             {
-                s.title = title;
+                session.title = title;
             }
         }
-        self.save_index();
+        if let Err(error) = self.save_index_result() {
+            self.sessions[index] = previous;
+            return Err(error);
+        }
+        if let Err(error) = self.append_message(session_id, &msg) {
+            self.sessions[index] = previous;
+            let _ = self.save_index_result();
+            return Err(error);
+        }
+        Ok(())
     }
 
-    pub fn append_message(&self, session_id: Uuid, msg: &StoredMessage) {
+    pub fn append_message(&self, session_id: Uuid, msg: &StoredMessage) -> std::io::Result<()> {
         let dir = self.sessions_dir.join(session_id.to_string());
-        let _ = std::fs::create_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
         let path = dir.join("messages.jsonl");
-        if let Ok(line) = serde_json::to_string(msg) {
-            let _ = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-                .and_then(|mut f| {
-                    use std::io::Write;
-                    writeln!(&mut f, "{line}")
-                });
-        }
+        let line = serde_json::to_string(msg).map_err(std::io::Error::other)?;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)?;
+        use std::io::Write;
+        writeln!(&mut file, "{line}")?;
+        file.flush()
     }
 
     pub fn load_messages(&self, session_id: Uuid) -> Vec<StoredMessage> {
@@ -128,6 +143,7 @@ impl SessionStore {
                 content: legacy.content,
                 reasoning: String::new(),
                 reasoning_signature: None,
+                provider_state: None,
                 tool_call_id: legacy.tool_call_id,
                 tool_calls: legacy.tool_calls,
                 trust: Default::default(),
@@ -141,6 +157,58 @@ impl SessionStore {
 
     pub fn raw_message_count(&self, session_id: Uuid) -> usize {
         self.load_message_contents(session_id).lines().count()
+    }
+
+    pub fn recover_legacy_orphaned_turn(
+        &mut self,
+        session_id: Uuid,
+    ) -> std::io::Result<Option<Vec<ChatMessage>>> {
+        let stored = self.load_messages(session_id);
+        let messages = stored
+            .iter()
+            .map(|stored| stored.message.clone())
+            .collect::<Vec<_>>();
+        let turn_start = messages
+            .iter()
+            .rposition(|message| {
+                message.role == ChatRole::Assistant && message.tool_calls.is_empty()
+            })
+            .map_or(0, |index| index + 1);
+        let tail = &messages[turn_start..];
+        if tail.is_empty() || tail.iter().any(|message| message.role != ChatRole::User) {
+            return Ok(None);
+        }
+        let Some(latest_start) = tail.iter().rposition(ChatMessage::is_direct_user_request) else {
+            return Ok(None);
+        };
+        let prepared = tail[latest_start..].to_vec();
+        let valid = messages[..turn_start].to_vec();
+        let info = self
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .cloned()
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "session not found")
+            })?;
+        self.persist_compaction(
+            session_id,
+            self.raw_message_count(session_id),
+            &messages,
+            &valid,
+            &info.agent,
+            &info.model,
+            info.token_usage,
+            info.last_telemetry,
+            CompactionRecord {
+                timestamp: Utc::now(),
+                removed_messages: tail.len(),
+                before_tokens: 0,
+                after_tokens: 0,
+                method: "legacy_turn_recovery".into(),
+            },
+        )?;
+        Ok(Some(prepared))
     }
 
     pub fn archive_compacted_messages(
@@ -237,34 +305,6 @@ impl SessionStore {
         }
         Ok(())
     }
-    pub fn handle(&mut self, action: SessionAction, session_id: Option<Uuid>) {
-        let sid = match session_id.or(self.current_id) {
-            Some(id) => id,
-            None => return,
-        };
-        match action {
-            SessionAction::SaveMessage {
-                message,
-                agent,
-                model,
-                token_usage,
-            } => {
-                self.append_chat_message(sid, message, &agent, &model, token_usage);
-            }
-            SessionAction::CompactHeadDelta(delta) => {
-                if let Some(s) = self.sessions.iter_mut().find(|s| s.id == sid) {
-                    let new_head = s.compact_head.saturating_add(delta);
-                    s.compact_head = new_head;
-                    s.updated_at = Utc::now();
-                    self.save_index();
-                }
-            }
-            SessionAction::UpdateTokenUsage(usage) => {
-                self.update_token_usage(sid, usage);
-            }
-        }
-    }
-
     pub fn get_messages_path(&self, session_id: Uuid) -> PathBuf {
         self.sessions_dir
             .join(session_id.to_string())

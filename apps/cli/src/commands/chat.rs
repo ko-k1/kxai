@@ -29,8 +29,8 @@ pub struct ChatCommand {
     pub base_url: Option<String>,
 
     /// Temperature (0.0 - 2.0)
-    #[arg(long, default_value = "0.7")]
-    pub temperature: f64,
+    #[arg(long)]
+    pub temperature: Option<f64>,
 
     /// Skip confirmation prompts for destructive operations
     #[arg(long)]
@@ -86,7 +86,7 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
         llm_api_key: cmd.api_key.clone(),
         llm_model: cmd.model.clone(),
         llm_base_url: cmd.base_url.clone(),
-        llm_temperature: Some(cmd.temperature),
+        llm_temperature: cmd.temperature,
         repo_path: cmd.repo_path.clone(),
         workers: cmd.workers,
         timeout: None,

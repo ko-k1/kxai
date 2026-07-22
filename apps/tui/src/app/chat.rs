@@ -236,6 +236,11 @@ impl App {
             auto_compact_threshold: self.daemon.get_auto_compact_threshold(),
             ..Default::default()
         };
+        let (recovered_turn, recovery_error) =
+            match self.session_store.recover_legacy_orphaned_turn(session_id) {
+                Ok(turn) => (turn, None),
+                Err(error) => (None, Some(error.to_string())),
+            };
         let messages = self.session_store.load_messages(session_id);
         let token_usage = info.token_usage;
 
@@ -248,6 +253,12 @@ impl App {
             info.last_telemetry.clone(),
             info.auto_compact_override,
         );
+        if let Some(prepared) = recovered_turn {
+            chat.restore_retryable_turn(prepared);
+        }
+        if let Some(error) = recovery_error {
+            chat.notify_error(format!("Session recovery failed: {error}"));
+        }
         chat.show_session_picker = false;
         chat.session_picker_split = false;
         chat.session_search.clear();
@@ -307,47 +318,92 @@ impl App {
         for job in jobs {
             let session_id = match job.session_id {
                 Some(session_id) => session_id,
-                None => self.session_store.create_session(&job.agent, &job.model),
+                None => match self
+                    .session_store
+                    .try_create_session(&job.agent, &job.model)
+                {
+                    Ok(session_id) => session_id,
+                    Err(error) => {
+                        synced.push((job.tab_id, None, 0, false, false, Some(error.to_string())));
+                        continue;
+                    }
+                },
             };
+            let pending_len = job.pending.len();
+            let mut written = 0;
+            let mut write_error = None;
             for message in job.pending {
-                self.session_store.append_chat_message(
+                match self.session_store.append_chat_message(
                     session_id,
                     message,
                     &job.agent,
                     &job.model,
                     job.token_usage,
-                );
+                ) {
+                    Ok(()) => written += 1,
+                    Err(error) => {
+                        write_error = Some(error.to_string());
+                        break;
+                    }
+                }
             }
-            if job.has_token_update {
-                self.session_store
-                    .update_token_usage(session_id, job.token_usage);
-            }
-            if job.has_telemetry_update {
-                self.session_store
-                    .update_telemetry(session_id, job.telemetry.clone());
-            }
+            let messages_complete = written == pending_len;
+            let token_synced = job.has_token_update
+                && messages_complete
+                && match self
+                    .session_store
+                    .update_token_usage(session_id, job.token_usage)
+                {
+                    Ok(()) => true,
+                    Err(error) => {
+                        write_error.get_or_insert_with(|| error.to_string());
+                        false
+                    }
+                };
+            let telemetry_synced = job.has_telemetry_update
+                && messages_complete
+                && match self
+                    .session_store
+                    .update_telemetry(session_id, job.telemetry.clone())
+                {
+                    Ok(()) => true,
+                    Err(error) => {
+                        write_error.get_or_insert_with(|| error.to_string());
+                        false
+                    }
+                };
             synced.push((
                 job.tab_id,
-                session_id,
-                job.has_token_update,
-                job.has_telemetry_update,
+                Some(session_id),
+                written,
+                token_synced,
+                telemetry_synced,
+                write_error,
             ));
         }
 
-        for (tab_id, session_id, has_token_update, has_telemetry_update) in synced {
-            self.rebind_tab_shell_to_session(tab_id, session_id);
+        for (tab_id, session_id, written, token_synced, telemetry_synced, error) in synced {
+            if let Some(session_id) = session_id {
+                self.rebind_tab_shell_to_session(tab_id, session_id);
+            }
             if let Some(tab) = self
                 .chat_workspace
                 .as_mut()
                 .and_then(|workspace| workspace.tab_mut(tab_id))
             {
-                tab.session_id = Some(session_id);
-                tab.chat.mark_session_messages_synced();
-                if has_token_update {
+                if let Some(session_id) = session_id {
+                    tab.session_id = Some(session_id);
+                }
+                tab.chat.mark_session_messages_synced_count(written);
+                if token_synced {
                     tab.chat.mark_session_token_synced();
                 }
-                if has_telemetry_update {
+                if telemetry_synced {
                     tab.chat.mark_session_telemetry_synced();
+                }
+                if let Some(error) = error {
+                    tab.chat
+                        .notify_error(format!("Session write failed: {error}"));
                 }
             }
         }
@@ -956,7 +1012,7 @@ impl App {
                     None,
                     0,
                     "local_fallback".to_string(),
-                    Some(reason),
+                    Some(reason.to_string()),
                 ),
             };
             let summary = if crate::compaction::accepts_summary(&candidate, removed_tokens) {
@@ -1059,10 +1115,15 @@ impl App {
         }
 
         let Some(summary) = result.summary else {
-            self.session_store
-                .update_token_usage(pending.session_id, cumulative_usage);
-            self.session_store
-                .update_telemetry(pending.session_id, telemetry);
+            let metadata_error = self
+                .session_store
+                .update_token_usage(pending.session_id, cumulative_usage)
+                .err()
+                .or_else(|| {
+                    self.session_store
+                        .update_telemetry(pending.session_id, telemetry)
+                        .err()
+                });
             if let Some(chat) = self
                 .chat_workspace
                 .as_mut()
@@ -1070,6 +1131,9 @@ impl App {
                 .map(|tab| &mut tab.chat)
             {
                 chat.notify_warn(result.error.unwrap_or_else(|| "Compaction failed.".into()));
+                if let Some(error) = metadata_error {
+                    chat.notify_error(format!("Session write failed: {error}"));
+                }
                 if let Some(mut turn) = pending.queued_turn {
                     chat.fit_prepared_turn(&mut turn);
                     chat.send_prepared(turn);
@@ -1115,9 +1179,11 @@ impl App {
             }
             (Ok(()), None) => {}
             (Err(error), Some(chat)) => {
-                self.session_store
+                let _ = self
+                    .session_store
                     .update_token_usage(pending.session_id, cumulative_usage);
-                self.session_store
+                let _ = self
+                    .session_store
                     .update_telemetry(pending.session_id, telemetry);
                 chat.notify_warn(format!("Compaction persistence failed: {error}"));
                 if let Some(mut turn) = pending.queued_turn {
@@ -1126,9 +1192,11 @@ impl App {
                 }
             }
             (Err(_), None) => {
-                self.session_store
+                let _ = self
+                    .session_store
                     .update_token_usage(pending.session_id, cumulative_usage);
-                self.session_store
+                let _ = self
+                    .session_store
                     .update_telemetry(pending.session_id, telemetry);
             }
         }

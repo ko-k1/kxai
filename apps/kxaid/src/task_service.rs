@@ -318,6 +318,10 @@ pub async fn daemon_status_snapshot(state: &DaemonState) -> DaemonStatusResult {
     let uptime = state.start_time.elapsed().as_secs();
     let subscriber_count = state.subs.subscriber_count().await;
 
+    let default_status = state.provider_health.snapshot().await;
+    let mut provider_statuses = state.behavior_factory.profile_statuses().await;
+    provider_statuses.insert("default".into(), default_status.clone());
+
     DaemonStatusResult {
         running_tasks: running,
         queued_tasks: queued,
@@ -331,7 +335,8 @@ pub async fn daemon_status_snapshot(state: &DaemonState) -> DaemonStatusResult {
         llm_model: state.llm_model.clone(),
         llm_base_url: None,
         llm_temperature: None,
-        provider_status: Some(state.provider_health.snapshot().await),
+        provider_status: Some(default_status),
+        provider_statuses,
         context_window: state.context_window,
         auto_compact: state.auto_compact,
         auto_compact_threshold: Some(state.auto_compact_threshold),
@@ -349,6 +354,7 @@ pub async fn http_status_snapshot(state: &DaemonState) -> serde_json::Value {
         "uptime_secs": status.uptime_secs,
         "subscriber_count": status.subscriber_count,
         "provider_status": status.provider_status,
+        "provider_statuses": status.provider_statuses,
     })
 }
 

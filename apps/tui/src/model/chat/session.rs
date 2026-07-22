@@ -43,6 +43,10 @@ impl ChatModel {
         self.session_synced_telemetry = last_telemetry;
         self.auto_compact_override = auto_compact_override;
         self.pending_response_footer = None;
+        self.pending_turn = None;
+        self.failed_turn = trailing_tool_checkpoint(&self.messages);
+        self.active_failed_turn = None;
+        self.active_turn_had_tool = false;
         self.history_index = None;
         self.history_saved_input.clear();
         self.pending_session_delete = None;
@@ -50,6 +54,33 @@ impl ChatModel {
             .entries
             .len()
             .saturating_sub(RESTORED_TRANSCRIPT_BATCH_SIZE);
+    }
+
+    pub fn restore_retryable_turn(&mut self, prepared: Vec<ChatMessage>) {
+        if prepared.is_empty() {
+            return;
+        }
+        if let Some(prompt) = prepared
+            .iter()
+            .find(|message| message.is_direct_user_request())
+        {
+            self.push_prompt_separator(Local::now());
+            self.entries.push(ChatEntry {
+                kind: ChatEntryKind::UserMessage,
+                text: prompt.content.clone(),
+                action: None,
+                render_key: None,
+                cached_lines: Vec::new(),
+                cached_width: 0,
+            });
+            self.input_history.push(prompt.content.clone());
+        }
+        self.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+            prepared,
+            self.messages.len(),
+        ));
+        self.notify_warn("Recovered an incomplete turn; use /retry to send it once.");
+        self.scroll_to_end();
     }
 
     #[cfg(test)]
@@ -102,6 +133,11 @@ impl ChatModel {
         self.last_chat_manifest = None;
         self.auto_compact_override = None;
         self.pending_response_footer = None;
+        self.pending_input = None;
+        self.pending_turn = None;
+        self.failed_turn = None;
+        self.active_failed_turn = None;
+        self.active_turn_had_tool = false;
         self.pending_confirmation = None;
         self.pending_session_delete = None;
         self.notify_info(system_message);
@@ -118,6 +154,13 @@ impl ChatModel {
 
     pub fn mark_session_messages_synced(&mut self) {
         self.session_synced_len = self.messages.len();
+    }
+
+    pub fn mark_session_messages_synced_count(&mut self, count: usize) {
+        self.session_synced_len = self
+            .session_synced_len
+            .saturating_add(count)
+            .min(self.messages.len());
     }
 
     pub fn session_token_needs_sync(&self) -> bool {
@@ -414,6 +457,24 @@ impl ChatModel {
     }
 }
 
+fn trailing_tool_checkpoint(messages: &[ChatMessage]) -> Option<kxai_core::chat::FailedTurn> {
+    let start = messages
+        .iter()
+        .rposition(|message| message.role == ChatRole::Assistant && message.tool_calls.is_empty())
+        .map_or(0, |index| index + 1);
+    let tail = &messages[start..];
+    let complete = tail.iter().enumerate().any(|(index, message)| {
+        !message.tool_calls.is_empty()
+            && message.tool_calls.iter().all(|call| {
+                tail[index + 1..].iter().any(|candidate| {
+                    candidate.role == ChatRole::Tool
+                        && candidate.tool_call_id.as_deref() == Some(call.id.as_str())
+                })
+            })
+    });
+    complete.then(|| kxai_core::chat::FailedTurn::checkpoint(start, messages.len()))
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -435,11 +496,12 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, String> {
+        ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
             Ok(ChatResponse {
                 content: String::new(),
                 reasoning: String::new(),
                 reasoning_signature: None,
+                provider_state: None,
                 tool_calls: Vec::new(),
                 token_usage: 0,
                 telemetry: None,

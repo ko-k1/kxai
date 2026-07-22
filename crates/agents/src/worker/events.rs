@@ -8,6 +8,7 @@ use kxai_core::tool_loop::{ToolDecision, ToolLoopObserver, tool_result_message};
 use kxai_shared::event::Event;
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::message::Message as MailboxMessage;
+use kxai_shared::protocol::ChatFailure;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
@@ -45,7 +46,7 @@ impl WorkerLoopObserver {
 
 #[async_trait]
 impl ToolLoopObserver for WorkerLoopObserver {
-    async fn before_model_turn(&mut self, turn: u32) -> Result<(), String> {
+    async fn before_model_turn(&mut self, turn: u32) -> Result<(), ChatFailure> {
         if let Some(rx) = self.mailbox_rx.as_mut() {
             while let Ok(message) = rx.try_recv() {
                 if matches!(message, MailboxMessage::Shutdown) {
@@ -54,7 +55,7 @@ impl ToolLoopObserver for WorkerLoopObserver {
                         task = %self.task_id,
                         "shutdown received, aborting tool loop"
                     );
-                    return Err("agent cancelled via shutdown message".into());
+                    return Err(ChatFailure::invalid("agent cancelled via shutdown message"));
                 }
             }
         }

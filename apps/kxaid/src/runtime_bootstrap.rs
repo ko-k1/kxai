@@ -62,11 +62,10 @@ pub async fn try_bootstrap_runtime(
         .clone()
         .or_else(|| provider::provider_default_base_url(&config.llm_provider).map(str::to_string));
     let missing_api_key = provider::provider_needs_api_key(&config.llm_provider)
-        && config
-            .llm_api_key
-            .as_deref()
-            .map(str::trim)
-            .filter(|key| !key.is_empty())
+        && provider::resolve_api_key(&config.llm_provider, config.llm_api_key.clone()).is_none()
+        && std::env::var("KXAI_LLM_API_KEY")
+            .ok()
+            .filter(|key| !key.trim().is_empty())
             .is_none();
     let provider_health = Arc::new(ProviderHealth::new(initial_status(
         config.llm_provider.clone(),
@@ -105,7 +104,7 @@ pub async fn try_bootstrap_runtime(
         }
         Err(err) => {
             let message = err.to_string();
-            let state = if missing_api_key || message.contains("API key required") {
+            let state = if missing_api_key {
                 ProviderReadinessState::MissingApiKey
             } else {
                 ProviderReadinessState::InvalidConfig

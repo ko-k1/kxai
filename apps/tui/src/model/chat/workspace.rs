@@ -635,11 +635,12 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, String> {
+        ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
             Ok(ChatResponse {
                 content: String::new(),
                 reasoning: String::new(),
                 reasoning_signature: None,
+                provider_state: None,
                 tool_calls: Vec::new(),
                 token_usage: 0,
                 telemetry: None,

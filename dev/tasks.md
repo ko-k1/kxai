@@ -192,7 +192,7 @@ last_updated: 2026-05-16
 - **Desc**: Added `tools: Vec<ToolDef>` field to `Conversation`. Added
   `tool_calls: Vec<ToolCall>` field to `Response`. Provider backends
   render tools in native format and parse tool calls from responses.
-- **Acceptance**: All 5 backends (mock, anthropic, gemini, openai-compat, opencode)
+- **Acceptance**: All 4 backends (mock, anthropic, gemini, openai-compat)
   compile and populate tool_calls correctly.
 
 ### T-021: Non-destructive tools

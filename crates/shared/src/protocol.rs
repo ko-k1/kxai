@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::context::{ContextManifest, ContextTrust, LlmCallTelemetry};
-use crate::error::ProviderErrorKind;
+use crate::error::{LLMError, ProviderErrorKind};
 use crate::event::EventRecord;
 use crate::id::{AgentId, TaskId};
 use crate::task::ToolPermissions;
@@ -23,6 +23,12 @@ pub struct ToolCall {
     pub args: serde_json::Value,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderState {
+    pub provider: String,
+    pub data: serde_json::Value,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub role: ChatRole,
@@ -31,6 +37,8 @@ pub struct ChatMessage {
     pub reasoning: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_state: Option<ProviderState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -52,6 +60,7 @@ impl ChatMessage {
             content: content.into(),
             reasoning: String::new(),
             reasoning_signature: None,
+            provider_state: None,
             tool_call_id: None,
             tool_calls: Vec::new(),
             trust: ContextTrust::UserInstruction,
@@ -65,6 +74,7 @@ impl ChatMessage {
             content: content.into(),
             reasoning: String::new(),
             reasoning_signature: None,
+            provider_state: None,
             tool_call_id: None,
             tool_calls: Vec::new(),
             trust: ContextTrust::AssistantOutput,
@@ -81,6 +91,7 @@ impl ChatMessage {
             content: content.into(),
             reasoning: String::new(),
             reasoning_signature: None,
+            provider_state: None,
             tool_call_id: None,
             tool_calls,
             trust: ContextTrust::AssistantOutput,
@@ -94,6 +105,7 @@ impl ChatMessage {
             content: content.into(),
             reasoning: String::new(),
             reasoning_signature: None,
+            provider_state: None,
             tool_call_id: Some(tool_call_id.into()),
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
@@ -107,6 +119,7 @@ impl ChatMessage {
             content: content.into(),
             reasoning: String::new(),
             reasoning_signature: None,
+            provider_state: None,
             tool_call_id: None,
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
@@ -120,6 +133,7 @@ impl ChatMessage {
             content: content.into(),
             reasoning: String::new(),
             reasoning_signature: None,
+            provider_state: None,
             tool_call_id: None,
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
@@ -177,6 +191,8 @@ pub struct ChatCompletionResult {
     pub reasoning: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_state: Option<ProviderState>,
     pub tool_calls: Vec<ToolCall>,
     pub token_usage: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,9 +200,66 @@ pub struct ChatCompletionResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatFailure {
+    pub error: LLMError,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<ContextManifest>,
+}
+
+impl ChatFailure {
+    pub fn new(error: LLMError, manifest: Option<ContextManifest>) -> Self {
+        Self { error, manifest }
+    }
+
+    pub fn invalid(reason: impl Into<String>) -> Self {
+        Self::from(LLMError::InvalidResponse {
+            reason: reason.into(),
+        })
+    }
+}
+
+impl From<LLMError> for ChatFailure {
+    fn from(error: LLMError) -> Self {
+        Self::new(error, None)
+    }
+}
+
+impl std::fmt::Display for ChatFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl std::error::Error for ChatFailure {}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChatStreamDelta {
+    pub reasoning: String,
+    pub content: String,
+}
+
+impl ChatStreamDelta {
+    pub fn reasoning(text: impl Into<String>) -> Self {
+        Self {
+            reasoning: text.into(),
+            content: String::new(),
+        }
+    }
+
+    pub fn content(text: impl Into<String>) -> Self {
+        Self {
+            reasoning: String::new(),
+            content: text.into(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatCompletionDelta {
     pub request_id: u64,
     pub reasoning: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub content: String,
 }
 
 // ── Transport framing ──────────────────────────────────────
@@ -207,6 +280,8 @@ pub struct ResponseEnvelope {
     pub result: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error_details: Option<ChatFailure>,
 }
 
 impl ResponseEnvelope {
@@ -215,6 +290,7 @@ impl ResponseEnvelope {
             id,
             result: Some(result),
             error: None,
+            error_details: None,
         }
     }
 
@@ -223,6 +299,16 @@ impl ResponseEnvelope {
             id,
             result: None,
             error: Some(error.into()),
+            error_details: None,
+        }
+    }
+
+    pub fn chat_err(id: u64, failure: ChatFailure) -> Self {
+        Self {
+            id,
+            result: None,
+            error: Some(failure.to_string()),
+            error_details: Some(failure),
         }
     }
 }
@@ -351,6 +437,25 @@ mod tests {
     }
 
     #[test]
+    fn chat_content_delta_remains_compatible_with_old_clients() {
+        let delta = ChatCompletionDelta {
+            request_id: 7,
+            reasoning: String::new(),
+            content: "answer".into(),
+        };
+        let serialized = serde_json::to_value(delta).unwrap();
+        assert_eq!(serialized["reasoning"], "");
+        assert_eq!(serialized["content"], "answer");
+
+        let old_delta: ChatCompletionDelta = serde_json::from_value(serde_json::json!({
+            "request_id": 7,
+            "reasoning": "thought"
+        }))
+        .unwrap();
+        assert!(old_delta.content.is_empty());
+    }
+
+    #[test]
     fn subscription_filter_validation_rejects_unknown_and_malformed_filters() {
         assert!(SubscribeFilter::all().validate().is_ok());
         assert!(
@@ -393,6 +498,7 @@ mod tests {
                 last_checked_at: None,
                 updated_at: "now".into(),
             }),
+            provider_statuses: Default::default(),
             context_window: None,
             auto_compact: true,
             auto_compact_threshold: Some(80),
@@ -416,7 +522,7 @@ mod tests {
             model: "test".into(),
             api_key: "profile-secret".into(),
             base_url: None,
-            temperature: 0.7,
+            temperature: Some(0.7),
             context_window: None,
             prompt: String::new(),
             tool_permissions: ToolPermissions::default(),
@@ -470,6 +576,7 @@ mod tests {
                 content: "legacy".into(),
                 reasoning: String::new(),
                 reasoning_signature: None,
+                provider_state: None,
                 tool_call_id: None,
                 tool_calls: Vec::new(),
                 trust: ContextTrust::Legacy,
@@ -554,7 +661,7 @@ pub struct TaskSummary {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderReadinessState {
     Configured,
@@ -628,6 +735,8 @@ pub struct DaemonStatusResult {
     #[serde(default)]
     pub provider_status: Option<ProviderStatus>,
     #[serde(default)]
+    pub provider_statuses: std::collections::HashMap<String, ProviderStatus>,
+    #[serde(default)]
     pub context_window: Option<u64>,
     #[serde(default)]
     pub auto_compact: bool,
@@ -658,7 +767,7 @@ pub struct AgentProfileEntry {
     #[serde(skip_serializing, default)]
     pub base_url: Option<String>,
     #[serde(skip_serializing, default)]
-    pub temperature: f64,
+    pub temperature: Option<f64>,
     #[serde(default)]
     pub context_window: Option<u64>,
     #[serde(skip_serializing, default)]

@@ -5,8 +5,9 @@ use async_trait::async_trait;
 use kxai_client::DaemonClient;
 use kxai_core::chat::{ChatBackend, ChatResponse};
 use kxai_core::tool::{ChatMessage, ToolDef};
+use kxai_shared::error::{LLMError, ProviderErrorKind};
 use kxai_shared::protocol::ChatCompletionParams;
-use kxai_shared::protocol::LlmRequestContext;
+use kxai_shared::protocol::{ChatFailure, ChatStreamDelta, LlmRequestContext};
 use tokio::sync::mpsc;
 
 pub struct DaemonChatBackend {
@@ -30,7 +31,7 @@ impl ChatBackend for DaemonChatBackend {
         messages: &[ChatMessage],
         system_prompt: Option<&str>,
         tools: &[ToolDef],
-    ) -> Result<ChatResponse, String> {
+    ) -> Result<ChatResponse, ChatFailure> {
         self.chat_with_context(
             messages,
             system_prompt,
@@ -46,15 +47,17 @@ impl ChatBackend for DaemonChatBackend {
         system_prompt: Option<&str>,
         tools: &[ToolDef],
         request_context: &LlmRequestContext,
-    ) -> Result<ChatResponse, String> {
+    ) -> Result<ChatResponse, ChatFailure> {
         let port = self.port.load(Ordering::Relaxed);
         if port == 0 {
-            return Err("daemon not connected; start kxaid or reconnect from the TUI".into());
+            return Err(daemon_failure(
+                "daemon not connected; start kxaid or reconnect from the TUI",
+            ));
         }
 
         let mut client = DaemonClient::connect_to("127.0.0.1", port)
             .await
-            .map_err(|error| format!("daemon connection failed: {error}"))?;
+            .map_err(client_failure)?;
         client
             .chat_completion(ChatCompletionParams {
                 profile_name: Some(self.profile_name.clone()),
@@ -64,7 +67,7 @@ impl ChatBackend for DaemonChatBackend {
                 request_context: request_context.clone(),
             })
             .await
-            .map_err(|error| format!("daemon chat failed: {error}"))
+            .map_err(client_failure)
     }
 
     async fn chat_with_context_stream(
@@ -73,15 +76,17 @@ impl ChatBackend for DaemonChatBackend {
         system_prompt: Option<&str>,
         tools: &[ToolDef],
         request_context: &LlmRequestContext,
-        reasoning_tx: mpsc::UnboundedSender<String>,
-    ) -> Result<ChatResponse, String> {
+        stream_tx: mpsc::UnboundedSender<ChatStreamDelta>,
+    ) -> Result<ChatResponse, ChatFailure> {
         let port = self.port.load(Ordering::Relaxed);
         if port == 0 {
-            return Err("daemon not connected; start kxaid or reconnect from the TUI".into());
+            return Err(daemon_failure(
+                "daemon not connected; start kxaid or reconnect from the TUI",
+            ));
         }
         let mut client = DaemonClient::connect_to("127.0.0.1", port)
             .await
-            .map_err(|error| format!("daemon connection failed: {error}"))?;
+            .map_err(client_failure)?;
         client
             .chat_completion_stream(
                 ChatCompletionParams {
@@ -91,11 +96,22 @@ impl ChatBackend for DaemonChatBackend {
                     tools: tools.to_vec(),
                     request_context: request_context.clone(),
                 },
-                reasoning_tx,
+                stream_tx,
             )
             .await
-            .map_err(|error| format!("daemon chat failed: {error}"))
+            .map_err(client_failure)
     }
+}
+
+fn client_failure(error: kxai_client::ClientError) -> ChatFailure {
+    match error {
+        kxai_client::ClientError::Chat(failure) => *failure,
+        error => daemon_failure(error.to_string()),
+    }
+}
+
+fn daemon_failure(message: impl Into<String>) -> ChatFailure {
+    LLMError::provider_error("kxaid", ProviderErrorKind::Network, None, None, message).into()
 }
 
 #[cfg(test)]
@@ -141,6 +157,7 @@ mod tests {
                     content: "remote answer".into(),
                     reasoning: String::new(),
                     reasoning_signature: None,
+                    provider_state: None,
                     tool_calls: Vec::new(),
                     token_usage: 3,
                     telemetry: None,
@@ -170,7 +187,7 @@ mod tests {
             .await
             .unwrap_err();
 
-        assert!(error.contains("daemon not connected"));
+        assert!(error.to_string().contains("daemon not connected"));
     }
 
     #[tokio::test]
@@ -205,6 +222,17 @@ mod tests {
                 &ChatCompletionDelta {
                     request_id: request.id,
                     reasoning: "live thought".into(),
+                    content: String::new(),
+                },
+            )
+            .await
+            .unwrap();
+            transport::send_frame(
+                &mut stream,
+                &ChatCompletionDelta {
+                    request_id: request.id,
+                    reasoning: String::new(),
+                    content: "live answer".into(),
                 },
             )
             .await
@@ -217,6 +245,7 @@ mod tests {
                         content: "answer".into(),
                         reasoning: "live thought".into(),
                         reasoning_signature: None,
+                        provider_state: None,
                         tool_calls: Vec::new(),
                         token_usage: 4,
                         telemetry: None,
@@ -228,7 +257,7 @@ mod tests {
             .unwrap();
         });
         let backend = DaemonChatBackend::new(Arc::new(AtomicU16::new(port)), "architect");
-        let (reasoning_tx, mut reasoning_rx) = mpsc::unbounded_channel();
+        let (stream_tx, mut stream_rx) = mpsc::unbounded_channel();
 
         let response = backend
             .chat_with_context_stream(
@@ -236,12 +265,19 @@ mod tests {
                 None,
                 &[],
                 &LlmRequestContext::default(),
-                reasoning_tx,
+                stream_tx,
             )
             .await
             .unwrap();
 
-        assert_eq!(reasoning_rx.recv().await.as_deref(), Some("live thought"));
+        assert_eq!(
+            stream_rx.recv().await,
+            Some(ChatStreamDelta::reasoning("live thought"))
+        );
+        assert_eq!(
+            stream_rx.recv().await,
+            Some(ChatStreamDelta::content("live answer"))
+        );
         assert_eq!(response.content, "answer");
         server.await.unwrap();
     }

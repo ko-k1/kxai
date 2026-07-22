@@ -1,12 +1,15 @@
 use std::time::{Duration, SystemTime};
 
+use futures::{Stream, StreamExt};
 use kxai_shared::error::{LLMError, ProviderErrorKind};
 use reqwest::header::HeaderMap;
 use reqwest::{RequestBuilder, Response, StatusCode};
 
 pub const MAX_ATTEMPTS: usize = 4;
+pub const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 const RETRY_AFTER_SLEEP_LIMIT: Duration = Duration::from_secs(30);
+const MAX_RESPONSE_BODY_BYTES: usize = 32 * 1024 * 1024;
 const BACKOFFS: [Duration; MAX_ATTEMPTS - 1] = [
     Duration::from_millis(500),
     Duration::from_secs(1),
@@ -17,6 +20,11 @@ const BACKOFFS: [Duration; MAX_ATTEMPTS - 1] = [
 pub struct ClassifiedProviderError {
     pub error: LLMError,
     pub retryable: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct AttemptMetadata {
+    pub count: usize,
 }
 
 impl ClassifiedProviderError {
@@ -35,23 +43,90 @@ where
     F: FnMut() -> RequestBuilder,
 {
     for attempt in 0..MAX_ATTEMPTS {
-        match build_request().send().await {
-            Ok(resp) if resp.status().is_success() => return Ok(resp),
-            Ok(resp) => {
+        let sent = tokio::time::timeout(timeout, build_request().send()).await;
+        match sent {
+            Ok(Ok(mut resp)) if resp.status().is_success() => {
+                resp.extensions_mut()
+                    .insert(AttemptMetadata { count: attempt + 1 });
+                return Ok(resp);
+            }
+            Ok(Ok(mut resp)) => {
                 let status = resp.status();
                 let headers = resp.headers().clone();
-                let body = resp.text().await.unwrap_or_else(|_| "no body".into());
-                let classified = classify_http_error(provider, status, &headers, &body);
+                resp.extensions_mut()
+                    .insert(AttemptMetadata { count: attempt + 1 });
+                let body = read_response_body_with_idle_timeout(
+                    resp,
+                    provider,
+                    model,
+                    STREAM_IDLE_TIMEOUT,
+                )
+                .await
+                .map(|body| String::from_utf8_lossy(&body).into_owned())
+                .unwrap_or_else(|error| format!("failed to read error response: {error}"));
+                let mut classified = classify_http_error(provider, status, &headers, &body);
+                classified.error = classified.error.with_provider_context(
+                    model,
+                    request_id(&headers),
+                    attempt + 1,
+                );
                 if should_retry(&classified, attempt) {
-                    tokio::time::sleep(retry_delay(attempt, classified.retry_after())).await;
+                    let delay = retry_delay(attempt, classified.retry_after());
+                    tracing::warn!(
+                        provider,
+                        model,
+                        attempt = attempt + 1,
+                        status = status.as_u16(),
+                        request_id = classified.error.request_id(),
+                        retry_ms = delay.as_millis(),
+                        "retrying provider request"
+                    );
+                    tokio::time::sleep(delay).await;
                     continue;
                 }
                 return Err(classified.error);
             }
-            Err(error) => {
-                let classified = classify_reqwest_error(provider, model, timeout, &error);
+            Ok(Err(error)) => {
+                let mut classified = classify_reqwest_error(provider, model, timeout, &error);
+                classified.error = classified
+                    .error
+                    .with_provider_context(model, None, attempt + 1);
                 if should_retry(&classified, attempt) {
-                    tokio::time::sleep(retry_delay(attempt, None)).await;
+                    let delay = retry_delay(attempt, None);
+                    tracing::warn!(
+                        provider,
+                        model,
+                        attempt = attempt + 1,
+                        retry_ms = delay.as_millis(),
+                        "retrying provider connection"
+                    );
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+                return Err(classified.error);
+            }
+            Err(_) => {
+                let classified = ClassifiedProviderError {
+                    error: LLMError::provider_error(
+                        provider,
+                        ProviderErrorKind::Timeout,
+                        None,
+                        None,
+                        format!("request for model '{model}' timed out waiting for response headers after {timeout:?}"),
+                    )
+                    .with_provider_context(model, None, attempt + 1),
+                    retryable: true,
+                };
+                if should_retry(&classified, attempt) {
+                    let delay = retry_delay(attempt, None);
+                    tracing::warn!(
+                        provider,
+                        model,
+                        attempt = attempt + 1,
+                        retry_ms = delay.as_millis(),
+                        "retrying provider header timeout"
+                    );
+                    tokio::time::sleep(delay).await;
                     continue;
                 }
                 return Err(classified.error);
@@ -146,9 +221,7 @@ pub fn classify_http_error(
     } else {
         body_text.to_string()
     };
-    let body_lower = message.to_ascii_lowercase();
-
-    let kind = if body_lower.contains("insufficient_quota") || body_lower.contains("quota") {
+    let kind = if status_code == 402 || has_quota_code(body_text) {
         ProviderErrorKind::Quota
     } else {
         match status_code {
@@ -157,21 +230,120 @@ pub fn classify_http_error(
             408 => ProviderErrorKind::Timeout,
             409 | 425 => ProviderErrorKind::NotReady,
             429 => ProviderErrorKind::RateLimit,
-            500 | 502 | 503 | 504 => ProviderErrorKind::Server,
-            402 => ProviderErrorKind::Quota,
-            405..=499 => ProviderErrorKind::InvalidRequest,
             500..=599 => ProviderErrorKind::Server,
+            405..=499 => ProviderErrorKind::InvalidRequest,
             _ => ProviderErrorKind::Server,
         }
     };
 
-    let retryable = matches!(status_code, 408 | 409 | 425 | 429 | 500 | 502 | 503 | 504)
+    let retryable = (matches!(status_code, 408 | 409 | 425 | 429) || status.is_server_error())
         && kind != ProviderErrorKind::Quota;
 
     ClassifiedProviderError {
         error: LLMError::provider_error(provider, kind, Some(status_code), retry_after, message),
         retryable,
     }
+}
+
+fn has_quota_code(body: &str) -> bool {
+    const QUOTA_CODES: &[&str] = &[
+        "insufficient_quota",
+        "quota_exceeded",
+        "billing_hard_limit_reached",
+        "billing_not_active",
+    ];
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    let code = value
+        .pointer("/error/code")
+        .or_else(|| value.get("code"))
+        .and_then(serde_json::Value::as_str);
+    code.is_some_and(|code| QUOTA_CODES.contains(&code))
+}
+
+pub fn request_id(headers: &HeaderMap) -> Option<String> {
+    [
+        "x-request-id",
+        "request-id",
+        "openai-request-id",
+        "anthropic-request-id",
+        "x-goog-request-id",
+        "x-amzn-requestid",
+    ]
+    .into_iter()
+    .find_map(|name| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_owned)
+    })
+}
+
+pub fn response_attempt_count(response: &Response) -> usize {
+    response
+        .extensions()
+        .get::<AttemptMetadata>()
+        .map_or(1, |metadata| metadata.count)
+}
+
+pub async fn next_with_idle_timeout<S>(
+    stream: &mut S,
+    idle_timeout: Duration,
+) -> Result<Option<S::Item>, tokio::time::error::Elapsed>
+where
+    S: Stream + Unpin,
+{
+    tokio::time::timeout(idle_timeout, stream.next()).await
+}
+
+pub async fn read_response_body_with_idle_timeout(
+    response: Response,
+    provider: &str,
+    model: &str,
+    idle_timeout: Duration,
+) -> Result<Vec<u8>, LLMError> {
+    let response_request_id = request_id(response.headers());
+    let attempt_count = response_attempt_count(&response);
+    let mut stream = response.bytes_stream();
+    let mut body = Vec::new();
+    loop {
+        let next = next_with_idle_timeout(&mut stream, idle_timeout)
+            .await
+            .map_err(|_| {
+                LLMError::provider_error(
+                    provider,
+                    ProviderErrorKind::Timeout,
+                    None,
+                    None,
+                    format!("provider response body was idle for {idle_timeout:?}"),
+                )
+                .with_provider_context(
+                    model,
+                    response_request_id.clone(),
+                    attempt_count,
+                )
+            })?;
+        let Some(chunk) = next else { break };
+        let chunk = chunk.map_err(|error| {
+            classify_reqwest_error(provider, model, idle_timeout, &error)
+                .error
+                .with_provider_context(model, response_request_id.clone(), attempt_count)
+        })?;
+        if body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BODY_BYTES {
+            return Err(LLMError::provider_error(
+                provider,
+                ProviderErrorKind::InvalidResponse,
+                None,
+                None,
+                format!("provider response exceeds {MAX_RESPONSE_BODY_BYTES} bytes"),
+            )
+            .with_provider_context(model, response_request_id, attempt_count));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 pub fn parse_retry_after(headers: &HeaderMap, now: SystemTime) -> Option<Duration> {
@@ -197,12 +369,13 @@ fn should_retry(classified: &ClassifiedProviderError, attempt: usize) -> bool {
 
 fn retry_delay(attempt: usize, retry_after: Option<Duration>) -> Duration {
     let backoff = BACKOFFS[attempt.min(BACKOFFS.len() - 1)];
-    retry_after.map_or(backoff, |delay| delay.min(backoff))
+    retry_after.map_or(backoff, |delay| delay.max(backoff))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::channel::mpsc;
     use reqwest::header::HeaderValue;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -259,11 +432,13 @@ mod tests {
             StatusCode::REQUEST_TIMEOUT,
             StatusCode::CONFLICT,
             StatusCode::TOO_EARLY,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            StatusCode::BAD_GATEWAY,
-            StatusCode::SERVICE_UNAVAILABLE,
-            StatusCode::GATEWAY_TIMEOUT,
+            StatusCode::TOO_MANY_REQUESTS,
         ] {
+            let classified = classify_http_error("openai", status, &HeaderMap::new(), "transient");
+            assert!(classified.retryable, "{status}");
+        }
+        for code in 500..=599 {
+            let status = StatusCode::from_u16(code).unwrap();
             let classified = classify_http_error("openai", status, &HeaderMap::new(), "transient");
             assert!(classified.retryable, "{status}");
         }
@@ -276,6 +451,40 @@ mod tests {
             );
             assert!(!classified.retryable);
         }
+    }
+
+    #[test]
+    fn quota_requires_http_402_or_an_exact_machine_code() {
+        let prose = classify_http_error(
+            "openai",
+            StatusCode::BAD_REQUEST,
+            &HeaderMap::new(),
+            r#"{"error":{"message":"quota is mentioned in prose","code":"invalid"}}"#,
+        );
+        assert_eq!(
+            prose.error.provider_kind(),
+            ProviderErrorKind::InvalidRequest
+        );
+
+        let exact = classify_http_error(
+            "openai",
+            StatusCode::BAD_REQUEST,
+            &HeaderMap::new(),
+            r#"{"error":{"code":"insufficient_quota"}}"#,
+        );
+        assert_eq!(exact.error.provider_kind(), ProviderErrorKind::Quota);
+    }
+
+    #[test]
+    fn retry_after_never_shortens_backoff() {
+        assert_eq!(
+            retry_delay(0, Some(Duration::from_secs(2))),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            retry_delay(2, Some(Duration::from_millis(10))),
+            Duration::from_secs(2)
+        );
     }
 
     #[tokio::test]
@@ -317,6 +526,73 @@ mod tests {
 
         assert_eq!(err.provider_kind(), ProviderErrorKind::RateLimit);
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn exhausted_retries_report_attempts_and_request_id() {
+        let responses = (0..MAX_ATTEMPTS)
+            .map(|_| MockResponse::new(500, "x-request-id: request-final\r\n", "failed"))
+            .collect();
+        let (url, attempts) = spawn_status_server(responses).await;
+        let client = reqwest::Client::new();
+
+        let error = send_with_retries("openai", "test-model", Duration::from_secs(1), || {
+            client.post(&url)
+        })
+        .await
+        .unwrap_err();
+
+        assert_eq!(error.attempt_count(), MAX_ATTEMPTS);
+        assert_eq!(error.request_id(), Some("request-final"));
+        assert_eq!(attempts.load(Ordering::SeqCst), MAX_ATTEMPTS);
+    }
+
+    #[tokio::test]
+    async fn connection_failures_are_retried_and_typed() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let client = reqwest::Client::new();
+
+        let error = send_with_retries("openai", "test-model", Duration::from_millis(100), || {
+            client.post(format!("http://{address}/test"))
+        })
+        .await
+        .unwrap_err();
+
+        assert_eq!(error.provider_kind(), ProviderErrorKind::Network);
+        assert_eq!(error.attempt_count(), MAX_ATTEMPTS);
+    }
+
+    #[tokio::test]
+    async fn stream_timeout_measures_idle_time_not_total_thinking_time() {
+        let idle = Duration::from_millis(100);
+        let (sender, mut chunks) = mpsc::unbounded();
+        tokio::spawn(async move {
+            for chunk in ["reasoning", "context", "tool", "result"] {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                sender.unbounded_send(chunk).unwrap();
+            }
+        });
+        let started = std::time::Instant::now();
+        let mut received = Vec::new();
+
+        while let Some(chunk) = next_with_idle_timeout(&mut chunks, idle).await.unwrap() {
+            received.push(chunk);
+        }
+
+        assert!(started.elapsed() > idle);
+        assert_eq!(received, ["reasoning", "context", "tool", "result"]);
+    }
+
+    #[tokio::test]
+    async fn stream_timeout_fires_when_no_chunk_arrives() {
+        let (_sender, mut chunks) = mpsc::unbounded::<&str>();
+        assert!(
+            next_with_idle_timeout(&mut chunks, Duration::from_millis(10))
+                .await
+                .is_err()
+        );
     }
 
     #[derive(Clone)]

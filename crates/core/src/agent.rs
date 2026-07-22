@@ -22,7 +22,8 @@ pub struct AgentProfile {
     #[serde(skip_serializing, default = "String::new")]
     pub api_key: String,
     pub base_url: Option<String>,
-    pub temperature: f64,
+    #[serde(default)]
+    pub temperature: Option<f64>,
     #[serde(default)]
     pub context_window: Option<u64>,
     pub prompt: String,

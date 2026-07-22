@@ -93,6 +93,11 @@ impl SessionStore {
     }
 
     pub fn create_session(&mut self, agent: &str, model: &str) -> Uuid {
+        self.try_create_session(agent, model)
+            .expect("failed to create chat session")
+    }
+
+    pub fn try_create_session(&mut self, agent: &str, model: &str) -> std::io::Result<Uuid> {
         let id = Uuid::now_v7();
         let now = Utc::now();
         let info = SessionInfo {
@@ -109,11 +114,15 @@ impl SessionStore {
             auto_compact_override: None,
             last_compaction: None,
         };
-        let _ = std::fs::create_dir_all(self.sessions_dir.join(id.to_string()));
+        std::fs::create_dir_all(self.sessions_dir.join(id.to_string()))?;
         self.sessions.push(info);
         self.current_id = Some(id);
-        self.save_index();
-        id
+        if let Err(error) = self.save_index_result() {
+            self.sessions.pop();
+            self.current_id = None;
+            return Err(error);
+        }
+        Ok(id)
     }
 
     pub fn resume_latest(&mut self) -> Option<Uuid> {
@@ -153,28 +162,38 @@ impl SessionStore {
         }
     }
 
-    pub fn update_token_usage(&mut self, session_id: Uuid, usage: u64) {
-        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
-            s.token_usage = usage;
-            s.updated_at = Utc::now();
-            self.save_index();
-        }
+    pub fn update_token_usage(&mut self, session_id: Uuid, usage: u64) -> std::io::Result<()> {
+        self.update_session(session_id, |session| session.token_usage = usage)
     }
 
     pub fn update_telemetry(
         &mut self,
         session_id: Uuid,
         telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
-    ) {
-        if let Some(session) = self
+    ) -> std::io::Result<()> {
+        self.update_session(session_id, |session| session.last_telemetry = telemetry)
+    }
+
+    fn update_session(
+        &mut self,
+        session_id: Uuid,
+        update: impl FnOnce(&mut SessionInfo),
+    ) -> std::io::Result<()> {
+        let index = self
             .sessions
-            .iter_mut()
-            .find(|session| session.id == session_id)
-        {
-            session.last_telemetry = telemetry;
-            session.updated_at = Utc::now();
-            self.save_index();
+            .iter()
+            .position(|session| session.id == session_id)
+            .ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "session not found")
+            })?;
+        let previous = self.sessions[index].clone();
+        update(&mut self.sessions[index]);
+        self.sessions[index].updated_at = Utc::now();
+        if let Err(error) = self.save_index_result() {
+            self.sessions[index] = previous;
+            return Err(error);
         }
+        Ok(())
     }
 
     pub fn update_auto_compact_override(

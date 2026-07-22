@@ -21,6 +21,7 @@ pub struct DaemonHandle {
     agent_profiles: HashMap<String, AgentProfileEntry>,
     llm_model: Option<String>,
     provider_status: Option<ProviderStatus>,
+    provider_statuses: HashMap<String, ProviderStatus>,
     context_window: Option<u64>,
     auto_compact: bool,
     auto_compact_threshold: u8,
@@ -42,6 +43,10 @@ impl DaemonHandle {
 
     pub fn get_provider_status(&self) -> Option<&ProviderStatus> {
         self.provider_status.as_ref()
+    }
+
+    pub fn get_profile_provider_status(&self, profile: &str) -> Option<&ProviderStatus> {
+        self.provider_statuses.get(profile)
     }
 
     pub fn get_context_window(&self) -> Option<u64> {

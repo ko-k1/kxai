@@ -263,16 +263,8 @@ pub enum LLMError {
     #[error("Token limit: requested {requested}, max {max}")]
     TokenLimit { requested: u64, max: u64 },
 
-    #[error("Provider error: {provider} - {status_code:?} - {kind} - {message}")]
-    ProviderError {
-        provider: String,
-        #[serde(default)]
-        kind: ProviderErrorKind,
-        status_code: Option<u16>,
-        #[serde(default)]
-        retry_after: Option<Duration>,
-        message: String,
-    },
+    #[error("Provider error: {0}")]
+    ProviderError(Box<ProviderErrorDetails>),
 
     #[error("Invalid response: {reason}")]
     InvalidResponse { reason: String },
@@ -284,6 +276,34 @@ pub enum LLMError {
     RateLimited { retry_after: Duration },
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderErrorDetails {
+    pub provider: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub kind: ProviderErrorKind,
+    #[serde(default)]
+    pub status_code: Option<u16>,
+    #[serde(default)]
+    pub retry_after: Option<Duration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
+    #[serde(default)]
+    pub attempt_count: usize,
+    pub message: String,
+}
+
+impl std::fmt::Display for ProviderErrorDetails {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} - {:?} - {} - {}",
+            self.provider, self.status_code, self.kind, self.message
+        )
+    }
+}
+
 impl LLMError {
     pub fn provider_error(
         provider: impl Into<String>,
@@ -292,19 +312,50 @@ impl LLMError {
         retry_after: Option<Duration>,
         message: impl Into<String>,
     ) -> Self {
-        Self::ProviderError {
+        Self::ProviderError(Box::new(ProviderErrorDetails {
             provider: provider.into(),
+            model: None,
             kind,
             status_code,
             retry_after,
+            request_id: None,
+            attempt_count: 0,
             message: message.into(),
+        }))
+    }
+
+    pub fn with_provider_context(
+        mut self,
+        model: impl Into<String>,
+        request_id: Option<String>,
+        attempt_count: usize,
+    ) -> Self {
+        if let Self::ProviderError(details) = &mut self {
+            details.model = Some(model.into());
+            details.request_id = request_id;
+            details.attempt_count = attempt_count;
+        }
+        self
+    }
+
+    pub fn attempt_count(&self) -> usize {
+        match self {
+            Self::ProviderError(details) => details.attempt_count,
+            _ => 0,
+        }
+    }
+
+    pub fn request_id(&self) -> Option<&str> {
+        match self {
+            Self::ProviderError(details) => details.request_id.as_deref(),
+            _ => None,
         }
     }
 
     pub fn provider_kind(&self) -> ProviderErrorKind {
         match self {
             Self::Timeout { .. } => ProviderErrorKind::Timeout,
-            Self::ProviderError { kind, .. } => *kind,
+            Self::ProviderError(details) => details.kind,
             Self::InvalidResponse { .. } => ProviderErrorKind::InvalidResponse,
             Self::RateLimited { .. } => ProviderErrorKind::RateLimit,
             Self::TokenLimit { .. } | Self::ContextOverflow { .. } => {
@@ -315,7 +366,7 @@ impl LLMError {
 
     pub fn retry_after(&self) -> Option<Duration> {
         match self {
-            Self::ProviderError { retry_after, .. } => *retry_after,
+            Self::ProviderError(details) => details.retry_after,
             Self::RateLimited { retry_after } => Some(*retry_after),
             _ => None,
         }
@@ -388,4 +439,29 @@ pub enum ResourceError {
 
     #[error("Memory quota exceeded for {agent}: quota {quota}")]
     MemoryQuotaExceeded { agent: AgentId, quota: u64 },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provider_error_keeps_legacy_wire_shape_with_new_fields_defaulted() {
+        let legacy = serde_json::json!({
+            "ProviderError": {
+                "provider": "test",
+                "kind": "server",
+                "status_code": 500,
+                "retry_after": null,
+                "message": "failed"
+            }
+        });
+
+        let error: LLMError = serde_json::from_value(legacy).unwrap();
+        assert_eq!(error.attempt_count(), 0);
+        assert_eq!(error.request_id(), None);
+        let encoded = serde_json::to_value(error).unwrap();
+        assert_eq!(encoded["ProviderError"]["provider"], "test");
+        assert_eq!(encoded["ProviderError"]["status_code"], 500);
+    }
 }

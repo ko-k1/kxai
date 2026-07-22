@@ -22,7 +22,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Instant;
 
-use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent};
+use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, FailedTurn};
 use kxai_core::tool::{ChatMessage, Tool};
 use kxai_infrastructure::thinking::ThinkingAnimation;
 use kxai_shared::context::{ContextManifest, LlmCallTelemetry};
@@ -85,8 +85,12 @@ pub struct ChatModel {
     pub last_key_time: Option<Instant>,
 
     event_rx: mpsc::UnboundedReceiver<ChatEvent>,
-    result_rx: tokio::sync::oneshot::Receiver<Vec<ChatMessage>>,
+    result_rx: tokio::sync::oneshot::Receiver<AgentTurnResult>,
     pending_input: Option<String>,
+    pending_turn: Option<Vec<ChatMessage>>,
+    failed_turn: Option<FailedTurn>,
+    active_failed_turn: Option<FailedTurn>,
+    active_turn_had_tool: bool,
 
     pub thinking_started_at: Option<Instant>,
     pub interrupt_arm_at: Option<Instant>,
@@ -108,6 +112,11 @@ pub struct ChatModel {
     pending_response_footer: Option<String>,
     pub(crate) pending_detail_viewport_adjustment: Option<(usize, usize)>,
     pub(crate) pending_history_prepend: usize,
+}
+
+struct AgentTurnResult {
+    messages: Vec<ChatMessage>,
+    failed_turn: Option<FailedTurn>,
 }
 
 impl ChatModel {
@@ -185,7 +194,7 @@ impl ChatModel {
         config: ChatConfig,
     ) -> Self {
         let (_tx, rx) = mpsc::unbounded_channel();
-        let (_done_tx, done_rx) = tokio::sync::oneshot::channel::<Vec<ChatMessage>>();
+        let (_done_tx, done_rx) = tokio::sync::oneshot::channel::<AgentTurnResult>();
 
         let mut chat = Self {
             input: String::new(),
@@ -239,6 +248,10 @@ impl ChatModel {
             event_rx: rx,
             result_rx: done_rx,
             pending_input: None,
+            pending_turn: None,
+            failed_turn: None,
+            active_failed_turn: None,
+            active_turn_had_tool: false,
             thinking_started_at: None,
             interrupt_arm_at: None,
             task_handle: None,
@@ -381,11 +394,12 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, String> {
+        ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
             Ok(ChatResponse {
                 content: "ok".into(),
                 reasoning: String::new(),
                 reasoning_signature: None,
+                provider_state: None,
                 tool_calls: Vec::new(),
                 token_usage: 0,
                 telemetry: None,
@@ -651,11 +665,14 @@ mod tests {
         let backend = Arc::new(NoopBackend);
         let mut chat = ChatModel::new(backend.clone(), Vec::new(), ChatConfig::default());
 
-        chat.send("short".into());
+        chat.messages.push(ChatMessage::user("short"));
+        chat.invalidate_context_token_estimate();
         let first = chat.estimated_context_tokens();
         assert_eq!(chat.estimated_context_tokens_cache.get(), Some(first));
 
-        chat.send("a much longer second message".repeat(20));
+        chat.messages
+            .push(ChatMessage::user("a much longer second message".repeat(20)));
+        chat.invalidate_context_token_estimate();
         assert_eq!(chat.estimated_context_tokens_cache.get(), None);
         assert!(chat.estimated_context_tokens() > first);
 

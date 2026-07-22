@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
@@ -6,7 +7,7 @@ use kxai_core::chat::{
     ChatBackend, ChatConfig, ChatEvent, ChatResponse, ConfirmationAction, ConversationalAgent,
 };
 use kxai_core::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
-use kxai_shared::protocol::LlmRequestContext;
+use kxai_shared::protocol::{ChatFailure, ChatStreamDelta, LlmRequestContext};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -30,7 +31,7 @@ impl ChatBackend for TestBackend {
         messages: &[ChatMessage],
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
-    ) -> Result<ChatResponse, String> {
+    ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
         let last = messages.last().map(|m| m.content.as_str()).unwrap_or("");
         if last.contains("tool") {
             let call_count = if last.contains("two tools") { 2 } else { 1 };
@@ -38,6 +39,7 @@ impl ChatBackend for TestBackend {
                 content: "The result was: ".into(),
                 reasoning: String::new(),
                 reasoning_signature: None,
+                provider_state: None,
                 tool_calls: (1..=call_count)
                     .map(|index| ToolCall {
                         id: format!("call_{index}"),
@@ -53,6 +55,7 @@ impl ChatBackend for TestBackend {
                 content: format!("response to: {last}"),
                 reasoning: String::new(),
                 reasoning_signature: None,
+                provider_state: None,
                 tool_calls: Vec::new(),
                 token_usage: 0,
                 telemetry: None,
@@ -134,12 +137,13 @@ impl ChatBackend for AskAgentOrderingBackend {
         messages: &[ChatMessage],
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
-    ) -> Result<ChatResponse, String> {
+    ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
         match self.calls.fetch_add(1, Ordering::SeqCst) {
             0 => Ok(ChatResponse {
                 content: "I need to run destroy".into(),
                 reasoning: String::new(),
                 reasoning_signature: None,
+                provider_state: None,
                 tool_calls: vec![ToolCall {
                     id: "call_destroy".into(),
                     name: "destroy".into(),
@@ -171,6 +175,7 @@ impl ChatBackend for AskAgentOrderingBackend {
                         .into(),
                     reasoning: String::new(),
                     reasoning_signature: None,
+                    provider_state: None,
                     tool_calls: Vec::new(),
                     token_usage: 0,
                     telemetry: None,
@@ -204,12 +209,13 @@ impl ChatBackend for ContinuationBackend {
         messages: &[ChatMessage],
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
-    ) -> Result<ChatResponse, String> {
+    ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
         match self.calls.fetch_add(1, Ordering::SeqCst) {
             0 => Ok(ChatResponse {
                 content: "using a tool".into(),
                 reasoning: String::new(),
                 reasoning_signature: None,
+                provider_state: None,
                 tool_calls: vec![ToolCall {
                     id: "call_continue".into(),
                     name: "echo".into(),
@@ -228,6 +234,7 @@ impl ChatBackend for ContinuationBackend {
                     content: "finished after continuation".into(),
                     reasoning: String::new(),
                     reasoning_signature: None,
+                    provider_state: None,
                     tool_calls: Vec::new(),
                     token_usage: 0,
                     telemetry: None,
@@ -492,7 +499,7 @@ impl ChatBackend for StreamingReasoningBackend {
         _messages: &[ChatMessage],
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
-    ) -> Result<ChatResponse, String> {
+    ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
         unreachable!("streaming path should be used")
     }
 
@@ -502,15 +509,23 @@ impl ChatBackend for StreamingReasoningBackend {
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
         _request_context: &LlmRequestContext,
-        reasoning_tx: mpsc::UnboundedSender<String>,
-    ) -> Result<ChatResponse, String> {
-        reasoning_tx.send("checking ".into()).unwrap();
+        stream_tx: mpsc::UnboundedSender<ChatStreamDelta>,
+    ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
+        stream_tx
+            .send(ChatStreamDelta::reasoning("checking "))
+            .unwrap();
         tokio::task::yield_now().await;
-        reasoning_tx.send("the code".into()).unwrap();
+        stream_tx
+            .send(ChatStreamDelta::reasoning("the code"))
+            .unwrap();
+        stream_tx.send(ChatStreamDelta::content("do")).unwrap();
+        stream_tx.send(ChatStreamDelta::reasoning(" late")).unwrap();
+        stream_tx.send(ChatStreamDelta::content("ne")).unwrap();
         Ok(ChatResponse {
             content: "done".into(),
-            reasoning: "checking the code".into(),
+            reasoning: "checking the code late".into(),
             reasoning_signature: None,
+            provider_state: None,
             tool_calls: Vec::new(),
             token_usage: 2,
             telemetry: None,
@@ -519,7 +534,7 @@ impl ChatBackend for StreamingReasoningBackend {
 }
 
 #[tokio::test]
-async fn streams_reasoning_before_collapsing_one_completed_thought() {
+async fn streams_reasoning_and_content_without_replaying_the_answer() {
     let mut agent = ConversationalAgent::new(
         Arc::new(StreamingReasoningBackend),
         Vec::new(),
@@ -548,13 +563,176 @@ async fn streams_reasoning_before_collapsing_one_completed_thought() {
         })
         .collect::<String>();
     assert_eq!(deltas, "checking the code");
+    assert!(events.iter().any(|event| {
+        matches!(event, ChatEvent::ThoughtCompleted { text, .. } if text == "checking the code")
+    }));
     let completed = events
         .iter()
         .position(|event| matches!(event, ChatEvent::ThoughtCompleted { .. }))
         .unwrap();
     let answer = events
         .iter()
-        .position(|event| matches!(event, ChatEvent::Token(text) if text == "done"))
+        .filter_map(|event| match event {
+            ChatEvent::Token(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect::<String>();
+    assert_eq!(answer, "done");
+    let first_answer = events
+        .iter()
+        .position(|event| matches!(event, ChatEvent::Token(_)))
         .unwrap();
-    assert!(completed < answer);
+    assert!(completed < first_answer);
+}
+
+struct FailThenSuccessBackend {
+    calls: AtomicUsize,
+    requests: Mutex<Vec<Vec<ChatMessage>>>,
+}
+
+#[async_trait]
+impl ChatBackend for FailThenSuccessBackend {
+    async fn chat(
+        &self,
+        messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, ChatFailure> {
+        self.requests.lock().unwrap().push(messages.to_vec());
+        if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+            return Err(ChatFailure::invalid("temporary failure"));
+        }
+        Ok(ChatResponse {
+            content: "recovered".into(),
+            reasoning: String::new(),
+            reasoning_signature: None,
+            provider_state: None,
+            tool_calls: Vec::new(),
+            token_usage: 0,
+            telemetry: None,
+        })
+    }
+}
+
+#[tokio::test]
+async fn failed_turn_rolls_back_and_retry_sends_prepared_messages_once() {
+    let backend = Arc::new(FailThenSuccessBackend {
+        calls: AtomicUsize::new(0),
+        requests: Mutex::new(Vec::new()),
+    });
+    let mut agent = ConversationalAgent::new(backend.clone(), Vec::new(), ChatConfig::default());
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    assert!(agent.process_turn("hello".into(), tx).await.is_err());
+    assert!(agent.conversation.messages.is_empty());
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    agent.retry_failed_turn(tx).await.unwrap();
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].len(), 1);
+    assert_eq!(requests[1][0].content, "hello");
+    assert_eq!(agent.conversation.messages.len(), 2);
+}
+
+struct ToolCheckpointBackend(AtomicUsize);
+
+#[async_trait]
+impl ChatBackend for ToolCheckpointBackend {
+    async fn chat(
+        &self,
+        messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, ChatFailure> {
+        match self.0.fetch_add(1, Ordering::SeqCst) {
+            0 => Ok(ChatResponse {
+                content: String::new(),
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                tool_calls: vec![ToolCall {
+                    id: "once".into(),
+                    name: "count".into(),
+                    args: json!({}),
+                }],
+                token_usage: 0,
+                telemetry: None,
+            }),
+            1 => Err(ChatFailure::invalid("failed after tool")),
+            2 => {
+                assert_eq!(
+                    messages
+                        .iter()
+                        .filter(|message| message.role == ChatRole::Tool)
+                        .count(),
+                    1
+                );
+                Ok(ChatResponse {
+                    content: "done".into(),
+                    reasoning: String::new(),
+                    reasoning_signature: None,
+                    provider_state: None,
+                    tool_calls: Vec::new(),
+                    token_usage: 0,
+                    telemetry: None,
+                })
+            }
+            call => panic!("unexpected backend call {call}"),
+        }
+    }
+}
+
+struct CountingTool(Arc<AtomicUsize>);
+
+#[async_trait]
+impl Tool for CountingTool {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "count".into(),
+            description: "counts executions".into(),
+            input_schema: json!({"type":"object"}),
+            is_destructive: false,
+        }
+    }
+
+    async fn call(&self, _args: Value) -> ToolResult {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        ToolResult::Text("counted".into())
+    }
+}
+
+#[tokio::test]
+async fn retry_after_completed_tool_does_not_execute_tool_twice() {
+    let executions = Arc::new(AtomicUsize::new(0));
+    let mut agent = ConversationalAgent::new(
+        Arc::new(ToolCheckpointBackend(AtomicUsize::new(0))),
+        vec![Arc::new(CountingTool(executions.clone()))],
+        ChatConfig::default(),
+    );
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    assert!(agent.process_turn("run it".into(), tx).await.is_err());
+    assert_eq!(executions.load(Ordering::SeqCst), 1);
+    assert_eq!(agent.conversation.messages.len(), 3);
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    agent.retry_failed_turn(tx).await.unwrap();
+    assert_eq!(executions.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn uncertain_interruption_disables_retry() {
+    let backend = Arc::new(TestBackend::new());
+    let mut agent = ConversationalAgent::new(backend, Vec::new(), ChatConfig::default());
+    agent.restore_failed_turn(kxai_core::chat::FailedTurn::prepared(
+        vec![ChatMessage::user("possibly ran a tool")],
+        0,
+    ));
+    agent.mark_retry_uncertain();
+
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let error = agent.retry_failed_turn(tx).await.unwrap_err();
+    assert!(error.to_string().contains("side effects"));
+    assert!(agent.conversation.messages.is_empty());
 }

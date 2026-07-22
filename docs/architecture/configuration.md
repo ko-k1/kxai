@@ -29,19 +29,19 @@ Located at project root in `.kxai/`. A commented-out template is auto-generated 
 
 ```toml
 # LLM provider: mock, openai, anthropic, gemini, deepseek, groq,
-#   lm-studio, ollama, openrouter, z-ai, 302-ai, opencode, opencode-proxy, opencode-zen
+#   lm-studio, ollama, openrouter, z-ai, 302-ai, opencode-proxy, opencode-zen
 # llm_provider = "mock"
 
 # API key — can also be set via {PROVIDER}_API_KEY or KXAI_LLM_API_KEY env var.
 # llm_api_key = "sk-..."
 
-# Model name override (provider-dependent default)
+# Model name (required except deepseek-chat, OpenRouter auto, and Zen big-pickle)
 # llm_model = "claude-sonnet-4-20250514"
 
 # Base URL override (provider-dependent default)
 # llm_base_url = "https://api.anthropic.com"
 
-# Temperature (0.0–1.0, default 0.7)
+# Optional temperature (omitted unless configured)
 # llm_temperature = 0.7
 
 # TCP port (default 42137)
@@ -96,7 +96,7 @@ Options:
       --repo-path <REPO_PATH>        Repository path (default: in-memory mock)
       --llm-provider <LLM_PROVIDER>  LLM provider: mock, openai, anthropic,
                                      gemini, deepseek, groq, lm-studio, ollama,
-                                     openrouter, z-ai, 302-ai, opencode,
+                                     openrouter, z-ai, 302-ai,
                                      opencode-proxy, opencode-zen
       --llm-api-key <LLM_API_KEY>    LLM API key (env: KXAI_LLM_API_KEY)
       --llm-model <LLM_MODEL>        Model name override

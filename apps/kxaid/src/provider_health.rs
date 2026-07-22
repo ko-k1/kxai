@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use kxai_infrastructure::llm::{Conversation, Response, SamplingBackend};
 use kxai_shared::error::{LLMError, ProviderErrorKind};
-use kxai_shared::protocol::{ProviderReadinessState, ProviderStatus};
+use kxai_shared::protocol::{ChatStreamDelta, ProviderReadinessState, ProviderStatus};
 use tokio::sync::{RwLock, mpsc::UnboundedSender};
 
 pub struct ProviderHealth {
@@ -49,6 +49,13 @@ impl ProviderHealth {
     }
 
     async fn mark_error(&self, error: &LLMError) {
+        if matches!(
+            error,
+            LLMError::TokenLimit { .. } | LLMError::ContextOverflow { .. }
+        ) || error.provider_kind() == ProviderErrorKind::InvalidRequest
+        {
+            return;
+        }
         let now = now_rfc3339();
         let kind = error.provider_kind();
         let state = match kind {
@@ -98,9 +105,9 @@ impl SamplingBackend for HealthTrackingBackend {
     async fn think_stream(
         &self,
         conversation: Conversation,
-        token_tx: UnboundedSender<String>,
+        stream_tx: UnboundedSender<ChatStreamDelta>,
     ) -> Result<Response, LLMError> {
-        let result = self.inner.think_stream(conversation, token_tx).await;
+        let result = self.inner.think_stream(conversation, stream_tx).await;
         match &result {
             Ok(_) => self.health.mark_success().await,
             Err(error) => self.health.mark_error(error).await,
@@ -159,4 +166,43 @@ pub fn initial_status(
 
 fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn request_scoped_failures_do_not_poison_provider_health() {
+        let health = ProviderHealth::new(initial_status(
+            "test".into(),
+            Some("model".into()),
+            None,
+            ProviderReadinessState::Ready,
+            None,
+            None,
+        ));
+
+        health
+            .mark_error(&LLMError::ContextOverflow {
+                tokens: 101,
+                limit: 100,
+            })
+            .await;
+        assert_eq!(health.snapshot().await.state, ProviderReadinessState::Ready);
+
+        health
+            .mark_error(&LLMError::provider_error(
+                "test",
+                ProviderErrorKind::Server,
+                Some(500),
+                None,
+                "upstream failed",
+            ))
+            .await;
+        assert_eq!(
+            health.snapshot().await.state,
+            ProviderReadinessState::Degraded
+        );
+    }
 }

@@ -15,7 +15,11 @@ pub(super) type ConnectionResult = Result<(DaemonHandle, Vec<TaskSummary>), Clie
 impl App {
     fn apply_daemon_connection(&mut self, daemon: DaemonHandle, tasks: Vec<TaskSummary>) {
         let return_to_chat = self.mode == Mode::Chat;
-        let status_message = provider_status_message(&daemon).unwrap_or_else(|| "Connected".into());
+        let active_profile = self
+            .chat_model()
+            .map(|chat| chat.current_agent.profile_name());
+        let status_message =
+            provider_status_message(&daemon, active_profile).unwrap_or_else(|| "Connected".into());
         self.chat_daemon_port
             .store(daemon.port().unwrap_or(0), Ordering::Relaxed);
         self.daemon = daemon;

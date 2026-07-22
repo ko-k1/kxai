@@ -1,4 +1,5 @@
 use kxai_core::chat::{ChatBackend, ChatResponse};
+use kxai_shared::protocol::ChatFailure;
 use kxai_shared::protocol::LlmRequestContext;
 
 const COMPACT_SYSTEM_PROMPT: &str = "\
@@ -51,7 +52,7 @@ pub async fn extract_session_summary(
     messages: &[kxai_core::tool::ChatMessage],
     backend: &dyn ChatBackend,
     max_output_tokens: u64,
-) -> Result<ChatResponse, String> {
+) -> Result<ChatResponse, ChatFailure> {
     let conversation_text = format_conversation(messages);
 
     let user_prompt = format!(

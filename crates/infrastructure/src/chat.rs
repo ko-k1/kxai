@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use kxai_core::chat::{ChatBackend, ChatResponse};
 use kxai_core::tool::{ChatMessage, ToolDef};
 use kxai_shared::context::{ContextManifest, LlmCallTelemetry};
-use kxai_shared::protocol::LlmRequestContext;
+use kxai_shared::protocol::{ChatFailure, ChatStreamDelta, LlmRequestContext};
 use tokio::sync::mpsc;
 
 use crate::llm::SamplingBackend;
@@ -31,6 +31,7 @@ impl SamplingChatBackend {
                 content: message.content.clone(),
                 reasoning: message.reasoning.clone(),
                 reasoning_signature: message.reasoning_signature.clone(),
+                provider_state: message.provider_state.clone(),
                 tool_call_id: message.tool_call_id.clone(),
                 tool_calls: message.tool_calls.clone(),
                 trust: message.trust,
@@ -55,6 +56,7 @@ impl SamplingChatBackend {
             content: response.content,
             reasoning: response.reasoning,
             reasoning_signature: response.reasoning_signature,
+            provider_state: response.provider_state,
             tool_calls: response.tool_calls,
             token_usage: usage.legacy_total(),
             telemetry: Some(LlmCallTelemetry { manifest, usage }),
@@ -69,7 +71,7 @@ impl ChatBackend for SamplingChatBackend {
         messages: &[ChatMessage],
         system_prompt: Option<&str>,
         tool_defs: &[ToolDef],
-    ) -> Result<ChatResponse, String> {
+    ) -> Result<ChatResponse, ChatFailure> {
         self.chat_with_context(
             messages,
             system_prompt,
@@ -85,7 +87,7 @@ impl ChatBackend for SamplingChatBackend {
         system_prompt: Option<&str>,
         tool_defs: &[ToolDef],
         request_context: &LlmRequestContext,
-    ) -> Result<ChatResponse, String> {
+    ) -> Result<ChatResponse, ChatFailure> {
         let (conversation, manifest) =
             Self::prepare(messages, system_prompt, tool_defs, request_context);
 
@@ -93,7 +95,7 @@ impl ChatBackend for SamplingChatBackend {
             .0
             .think(conversation)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| ChatFailure::new(error, Some(manifest.clone())))?;
 
         Ok(Self::finish(response, manifest))
     }
@@ -104,15 +106,15 @@ impl ChatBackend for SamplingChatBackend {
         system_prompt: Option<&str>,
         tool_defs: &[ToolDef],
         request_context: &LlmRequestContext,
-        reasoning_tx: mpsc::UnboundedSender<String>,
-    ) -> Result<ChatResponse, String> {
+        stream_tx: mpsc::UnboundedSender<ChatStreamDelta>,
+    ) -> Result<ChatResponse, ChatFailure> {
         let (conversation, manifest) =
             Self::prepare(messages, system_prompt, tool_defs, request_context);
         let response = self
             .0
-            .think_stream(conversation, reasoning_tx)
+            .think_stream(conversation, stream_tx)
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| ChatFailure::new(error, Some(manifest.clone())))?;
         Ok(Self::finish(response, manifest))
     }
 }
@@ -133,6 +135,7 @@ mod tests {
                 content: "ok".into(),
                 reasoning: String::new(),
                 reasoning_signature: None,
+                provider_state: None,
                 token_usage: 1,
                 usage: LlmUsage::estimated(0, 1),
                 tool_calls: Vec::new(),

@@ -114,7 +114,7 @@ pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeCont
             api_key,
             config.llm_model.as_deref(),
             config.llm_base_url.as_deref(),
-            config.llm_temperature.unwrap_or(0.7),
+            config.llm_temperature,
         )?;
         backend = Arc::from(b);
         model_name = m;

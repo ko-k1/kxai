@@ -257,9 +257,9 @@ USAGE:
 
 OPTIONS:
     -p, --provider <PROVIDER>    LLM provider [default: mock]
-    -m, --model <MODEL>          Model name [default: provider default]
+    -m, --model <MODEL>          Model name (required for most remote providers)
     -s, --system <PROMPT>        System prompt
-    -t, --temperature <TEMP>     Temperature [default: 0.7]
+    -t, --temperature <TEMP>     Optional temperature
     --allow-destructive          Skip confirmation prompts
     --api-key <KEY>              API key
     --base-url <URL>             Base URL for provider
@@ -309,7 +309,6 @@ Same layout as TUI but with gpui widgets. Lower priority — implement after CLI
 | `crates/infrastructure/src/llm/mock.rs` | Implement (regex-based tool call extraction) |
 | `crates/infrastructure/src/llm/anthropic.rs` | Implement native `tool_use` |
 | `crates/infrastructure/src/llm/gemini.rs` | Implement native `functionCall` |
-| `crates/infrastructure/src/llm/opencode.rs` | Implement native tool format |
 | `crates/infrastructure/src/llm/openai_compat.rs` | Implement native `tool_calls` |
 | `apps/cli/src/commands/mod.rs` | Add `pub mod chat;` |
 | `apps/cli/src/main.rs` | Add `Chat` subcommand |

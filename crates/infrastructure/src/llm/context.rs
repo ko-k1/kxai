@@ -266,6 +266,7 @@ mod tests {
                     content: message.content,
                     reasoning: message.reasoning,
                     reasoning_signature: message.reasoning_signature,
+                    provider_state: message.provider_state,
                     tool_call_id: message.tool_call_id,
                     tool_calls: message.tool_calls,
                     trust: message.trust,

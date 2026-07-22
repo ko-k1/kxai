@@ -59,6 +59,10 @@ impl DaemonHandle {
         let project_root = status.as_ref().and_then(|s| s.project_root.clone());
         let llm_model = status.as_ref().and_then(|s| s.llm_model.clone());
         let provider_status = status.as_ref().and_then(|s| s.provider_status.clone());
+        let provider_statuses = status
+            .as_ref()
+            .map(|status| status.provider_statuses.clone())
+            .unwrap_or_default();
         let context_window = status.as_ref().and_then(|s| s.context_window);
         let auto_compact = status.as_ref().is_some_and(|s| s.auto_compact);
         let auto_compact_threshold = status
@@ -83,6 +87,7 @@ impl DaemonHandle {
                 agent_profiles,
                 llm_model,
                 provider_status,
+                provider_statuses,
                 context_window,
                 auto_compact,
                 auto_compact_threshold,
@@ -103,6 +108,7 @@ impl DaemonHandle {
             agent_profiles: HashMap::new(),
             llm_model: None,
             provider_status: None,
+            provider_statuses: HashMap::new(),
             context_window: None,
             auto_compact: true,
             auto_compact_threshold: 80,

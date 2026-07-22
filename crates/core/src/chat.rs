@@ -3,14 +3,14 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use kxai_shared::context::LlmCallTelemetry;
-use kxai_shared::protocol::LlmRequestContext;
+use kxai_shared::protocol::{ChatStreamDelta, LlmRequestContext};
 use tokio::sync::mpsc;
 
 use crate::tool::ToolResult;
 use crate::tool::{ChatMessage, Tool, ToolCall, ToolDef};
 use crate::tool_loop::{ToolDecision, ToolLoopConfig, ToolLoopObserver, run_tool_loop};
 
-pub use kxai_shared::protocol::ChatCompletionResult as ChatResponse;
+pub use kxai_shared::protocol::{ChatCompletionResult as ChatResponse, ChatFailure};
 
 #[derive(Debug)]
 pub enum ConfirmationAction {
@@ -86,7 +86,7 @@ pub enum ChatEvent {
         percent: u8,
     },
     Done,
-    Error(String),
+    Error(ChatFailure),
 }
 
 #[async_trait]
@@ -96,7 +96,7 @@ pub trait ChatBackend: Send + Sync {
         messages: &[ChatMessage],
         system_prompt: Option<&str>,
         tools: &[ToolDef],
-    ) -> Result<ChatResponse, String>;
+    ) -> Result<ChatResponse, ChatFailure>;
 
     async fn chat_with_context(
         &self,
@@ -104,7 +104,7 @@ pub trait ChatBackend: Send + Sync {
         system_prompt: Option<&str>,
         tools: &[ToolDef],
         _request_context: &LlmRequestContext,
-    ) -> Result<ChatResponse, String> {
+    ) -> Result<ChatResponse, ChatFailure> {
         self.chat(messages, system_prompt, tools).await
     }
 
@@ -114,13 +114,13 @@ pub trait ChatBackend: Send + Sync {
         system_prompt: Option<&str>,
         tools: &[ToolDef],
         request_context: &LlmRequestContext,
-        reasoning_tx: mpsc::UnboundedSender<String>,
-    ) -> Result<ChatResponse, String> {
+        stream_tx: mpsc::UnboundedSender<ChatStreamDelta>,
+    ) -> Result<ChatResponse, ChatFailure> {
         let response = self
             .chat_with_context(messages, system_prompt, tools, request_context)
             .await?;
         if !response.reasoning.is_empty() {
-            let _ = reasoning_tx.send(response.reasoning.clone());
+            let _ = stream_tx.send(ChatStreamDelta::reasoning(response.reasoning.clone()));
         }
         Ok(response)
     }
@@ -148,6 +148,35 @@ pub struct ConversationalAgent {
     pub config: ChatConfig,
     pub conversation: Conversation,
     pub token_usage: u64,
+    failed_turn: Option<FailedTurn>,
+}
+
+#[derive(Debug, Clone)]
+pub struct FailedTurn {
+    pub prepared: Vec<ChatMessage>,
+    pub turn_start: usize,
+    pub checkpoint_len: usize,
+    pub retry_allowed: bool,
+}
+
+impl FailedTurn {
+    pub fn prepared(messages: Vec<ChatMessage>, turn_start: usize) -> Self {
+        Self {
+            prepared: messages,
+            turn_start,
+            checkpoint_len: turn_start,
+            retry_allowed: true,
+        }
+    }
+
+    pub fn checkpoint(turn_start: usize, checkpoint_len: usize) -> Self {
+        Self {
+            prepared: Vec::new(),
+            turn_start,
+            checkpoint_len,
+            retry_allowed: true,
+        }
+    }
 }
 
 impl ConversationalAgent {
@@ -171,6 +200,25 @@ impl ConversationalAgent {
                 ..Conversation::new(system_prompt)
             },
             token_usage: 0,
+            failed_turn: None,
+        }
+    }
+
+    pub fn failed_turn(&self) -> Option<&FailedTurn> {
+        self.failed_turn.as_ref()
+    }
+
+    pub fn take_failed_turn(&mut self) -> Option<FailedTurn> {
+        self.failed_turn.take()
+    }
+
+    pub fn restore_failed_turn(&mut self, failed_turn: FailedTurn) {
+        self.failed_turn = Some(failed_turn);
+    }
+
+    pub fn mark_retry_uncertain(&mut self) {
+        if let Some(failed) = &mut self.failed_turn {
+            failed.retry_allowed = false;
         }
     }
 
@@ -178,25 +226,70 @@ impl ConversationalAgent {
         &mut self,
         user_input: String,
         events: mpsc::UnboundedSender<ChatEvent>,
-    ) -> Result<(), String> {
-        self.conversation
-            .messages
-            .push(ChatMessage::user(&user_input));
-        self.process_existing_turn(events).await
+    ) -> Result<(), ChatFailure> {
+        self.process_prepared_turn(vec![ChatMessage::user(&user_input)], events)
+            .await
+    }
+
+    pub async fn process_prepared_turn(
+        &mut self,
+        prepared: Vec<ChatMessage>,
+        events: mpsc::UnboundedSender<ChatEvent>,
+    ) -> Result<(), ChatFailure> {
+        let turn_start = self.conversation.messages.len();
+        self.conversation.messages.extend(prepared.clone());
+        self.failed_turn = None;
+        self.process_transaction(turn_start, prepared, events).await
     }
 
     pub async fn process_existing_turn(
         &mut self,
         events: mpsc::UnboundedSender<ChatEvent>,
-    ) -> Result<(), String> {
+    ) -> Result<(), ChatFailure> {
+        let turn_start = active_turn_start(&self.conversation.messages);
+        let prepared = self.conversation.messages[turn_start..].to_vec();
+        self.failed_turn = None;
+        self.process_transaction(turn_start, prepared, events).await
+    }
+
+    pub async fn retry_failed_turn(
+        &mut self,
+        events: mpsc::UnboundedSender<ChatEvent>,
+    ) -> Result<(), ChatFailure> {
+        let failed = self
+            .failed_turn
+            .take()
+            .ok_or_else(|| ChatFailure::invalid("nothing to retry"))?;
+        if !failed.retry_allowed {
+            self.failed_turn = Some(failed);
+            return Err(ChatFailure::invalid(
+                "retry disabled because an interrupted tool may have produced side effects",
+            ));
+        }
+        if failed.checkpoint_len == failed.turn_start {
+            self.conversation.messages.extend(failed.prepared.clone());
+        }
+        self.process_transaction(failed.turn_start, failed.prepared, events)
+            .await
+    }
+
+    async fn process_transaction(
+        &mut self,
+        turn_start: usize,
+        prepared: Vec<ChatMessage>,
+        events: mpsc::UnboundedSender<ChatEvent>,
+    ) -> Result<(), ChatFailure> {
         let mut observer = ChatLoopObserver {
             events: events.clone(),
             allow_destructive: self.config.allow_destructive,
             starting_token_usage: self.token_usage,
             model_turn_started_at: None,
             emit_tokens: true,
+            content_was_streamed: false,
+            streamed_reasoning: String::new(),
+            thought_completed: false,
         };
-        let outcome = run_tool_loop(
+        let result = run_tool_loop(
             self.backend.as_ref(),
             &self.tools,
             &mut self.conversation,
@@ -204,12 +297,53 @@ impl ConversationalAgent {
                 .with_max_continuations(self.config.max_turn_continuations),
             &mut observer,
         )
-        .await?;
+        .await;
         self.config.allow_destructive = observer.allow_destructive;
+        let outcome = match result {
+            Ok(outcome) => outcome,
+            Err(failure) => {
+                let checkpoint_len =
+                    if has_completed_tool_batch(&self.conversation.messages[turn_start..]) {
+                        self.conversation.messages.len()
+                    } else {
+                        self.conversation.messages.truncate(turn_start);
+                        turn_start
+                    };
+                self.failed_turn = Some(FailedTurn {
+                    prepared,
+                    turn_start,
+                    checkpoint_len,
+                    retry_allowed: true,
+                });
+                return Err(failure);
+            }
+        };
+        self.failed_turn = None;
         self.token_usage = self.token_usage.saturating_add(outcome.token_usage);
         let _ = events.send(ChatEvent::Done);
         Ok(())
     }
+}
+
+fn active_turn_start(messages: &[ChatMessage]) -> usize {
+    messages
+        .iter()
+        .rposition(|message| {
+            message.role == crate::tool::ChatRole::Assistant && message.tool_calls.is_empty()
+        })
+        .map_or(0, |index| index + 1)
+}
+
+fn has_completed_tool_batch(messages: &[ChatMessage]) -> bool {
+    messages.iter().enumerate().any(|(index, message)| {
+        !message.tool_calls.is_empty()
+            && message.tool_calls.iter().all(|call| {
+                messages[index + 1..].iter().any(|candidate| {
+                    candidate.role == crate::tool::ChatRole::Tool
+                        && candidate.tool_call_id.as_deref() == Some(call.id.as_str())
+                })
+            })
+    })
 }
 
 struct ChatLoopObserver {
@@ -218,22 +352,40 @@ struct ChatLoopObserver {
     starting_token_usage: u64,
     model_turn_started_at: Option<Instant>,
     emit_tokens: bool,
+    content_was_streamed: bool,
+    streamed_reasoning: String,
+    thought_completed: bool,
 }
 
-#[async_trait]
-impl ToolLoopObserver for ChatLoopObserver {
-    async fn before_model_turn(&mut self, _turn: u32) -> Result<(), String> {
-        self.model_turn_started_at = Some(Instant::now());
-        self.emit_tokens = true;
-        Ok(())
-    }
-
-    async fn on_model_response(&mut self, response: &ChatResponse) {
+impl ChatLoopObserver {
+    fn complete_thought(&mut self, text: String) {
+        if self.thought_completed || text.trim().is_empty() {
+            return;
+        }
         let duration = self
             .model_turn_started_at
             .take()
             .map(|started| started.elapsed())
             .unwrap_or_default();
+        let _ = self
+            .events
+            .send(ChatEvent::ThoughtCompleted { text, duration });
+        self.thought_completed = true;
+    }
+}
+
+#[async_trait]
+impl ToolLoopObserver for ChatLoopObserver {
+    async fn before_model_turn(&mut self, _turn: u32) -> Result<(), ChatFailure> {
+        self.model_turn_started_at = Some(Instant::now());
+        self.emit_tokens = true;
+        self.content_was_streamed = false;
+        self.streamed_reasoning.clear();
+        self.thought_completed = false;
+        Ok(())
+    }
+
+    async fn on_model_response(&mut self, response: &ChatResponse) {
         if let Some(telemetry) = &response.telemetry {
             let _ = self
                 .events
@@ -241,21 +393,21 @@ impl ToolLoopObserver for ChatLoopObserver {
         }
         self.emit_tokens = response.tool_calls.is_empty();
         let mut thought = response.reasoning.clone();
-        if !self.emit_tokens && !response.content.trim().is_empty() {
+        if !self.emit_tokens && !self.content_was_streamed && !response.content.trim().is_empty() {
             if !thought.is_empty() {
                 thought.push_str("\n\n");
             }
             thought.push_str(&response.content);
         }
-        if !thought.trim().is_empty() {
-            let _ = self.events.send(ChatEvent::ThoughtCompleted {
-                text: thought,
-                duration,
-            });
-        }
+        self.complete_thought(thought);
+        self.model_turn_started_at = None;
     }
 
     async fn on_reasoning(&mut self, delta: &str) {
+        if self.thought_completed {
+            return;
+        }
+        self.streamed_reasoning.push_str(delta);
         let _ = self.events.send(ChatEvent::ThoughtDelta(delta.to_string()));
     }
 
@@ -267,6 +419,9 @@ impl ToolLoopObserver for ChatLoopObserver {
     }
 
     async fn on_token(&mut self, token: &str) {
+        let reasoning = std::mem::take(&mut self.streamed_reasoning);
+        self.complete_thought(reasoning);
+        self.content_was_streamed = true;
         if self.emit_tokens {
             let _ = self.events.send(ChatEvent::Token(token.to_string()));
         }
@@ -358,6 +513,9 @@ mod tests {
             starting_token_usage: 0,
             model_turn_started_at: None,
             emit_tokens: true,
+            content_was_streamed: false,
+            streamed_reasoning: String::new(),
+            thought_completed: false,
         };
         let call = ToolCall {
             id: "call-1".into(),

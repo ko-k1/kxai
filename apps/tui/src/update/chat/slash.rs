@@ -624,7 +624,8 @@ mod tests {
 
         app.chat_model_mut()
             .unwrap()
-            .send("first saved message".into());
+            .messages
+            .push(kxai_core::tool::ChatMessage::user("first saved message"));
         app.sync_chat_session();
 
         let new_id = app

@@ -38,7 +38,7 @@ The system is built on a core principle: **deterministic parts belong to the sys
 
 - **Core Runtime**: Rust, Tokio, Serde
 - **Agent Model**: Actor-based via Tokio channels
-- **LLM Integration**: OpenAI-compatible, Anthropic/Claude, Google Gemini, opencode, and other presets (pluggable and optional — defaults to `MockBackend`)
+- **LLM Integration**: OpenAI-compatible, Anthropic/Claude, Google Gemini, OpenCode Zen, and other presets (pluggable and optional — defaults to `MockBackend`)
 - **Storage**: Content-addressed blob store (blake3) or in-memory
 
 ## Self-Contained

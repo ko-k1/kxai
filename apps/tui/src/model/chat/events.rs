@@ -5,11 +5,15 @@ use chrono::Local;
 use kxai_core::chat::{
     ChatBackend, ChatConfig, ChatEvent, ConfirmationAction, ConversationalAgent,
 };
-use kxai_core::tool::{ChatMessage, Tool};
+#[cfg(test)]
+use kxai_core::tool::ChatMessage;
+use kxai_core::tool::Tool;
 use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
 use tokio::sync::mpsc;
 
-use super::{ChatEntry, ChatEntryKind, ChatModel, PreparedChatTurn, ToolActionState};
+use super::{
+    AgentTurnResult, ChatEntry, ChatEntryKind, ChatModel, PreparedChatTurn, ToolActionState,
+};
 
 pub struct PendingConfirmation {
     pub details: String,
@@ -22,8 +26,14 @@ pub struct PendingConfirmation {
 }
 
 impl ChatModel {
+    #[cfg(test)]
     pub fn send(&mut self, input: String) {
         self.send_prepared(PreparedChatTurn::text(input));
+    }
+
+    #[cfg(test)]
+    pub fn pending_model_messages(&self) -> &[ChatMessage] {
+        self.pending_turn.as_deref().unwrap_or_default()
     }
 
     pub fn send_prepared(&mut self, turn: PreparedChatTurn) {
@@ -49,8 +59,8 @@ impl ChatModel {
         self.history_index = None;
         self.history_saved_input.clear();
 
-        self.messages.extend(turn.messages);
-        self.invalidate_context_token_estimate();
+        self.failed_turn = None;
+        self.pending_turn = Some(turn.messages);
         self.pending_input = Some(input);
     }
 
@@ -58,11 +68,11 @@ impl ChatModel {
         if self.agent_busy {
             return;
         }
-        let last = match self.input_history.last() {
-            Some(s) => s.clone(),
-            None => return,
-        };
-        self.send(last);
+        if self.failed_turn.is_none() {
+            self.notify_warn("Nothing to retry.");
+            return;
+        }
+        self.pending_input = Some("retry".into());
     }
 
     pub fn arm_interrupt(&mut self) {
@@ -83,6 +93,12 @@ impl ChatModel {
         if let Some(handle) = self.task_handle.take() {
             handle.abort();
         }
+        if let Some(mut failed) = self.active_failed_turn.take() {
+            if self.active_turn_had_tool {
+                failed.retry_allowed = false;
+            }
+            self.failed_turn = Some(failed);
+        }
         self.fail_active_tool_actions();
         let elapsed = self
             .thinking_started_at
@@ -98,6 +114,8 @@ impl ChatModel {
         self.thinking_started_at = None;
         self.interrupt_arm_at = None;
         self.pending_input = None;
+        self.pending_turn = None;
+        self.active_turn_had_tool = false;
         self.pending_response_footer = None;
         self.pending_confirmation = None;
         self.entries.push(ChatEntry {
@@ -188,7 +206,8 @@ impl ChatModel {
 
         match self.result_rx.try_recv() {
             Ok(updated) => {
-                self.messages = updated;
+                self.messages = updated.messages;
+                self.failed_turn = updated.failed_turn;
                 self.invalidate_context_token_estimate();
             }
             Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
@@ -204,6 +223,9 @@ impl ChatModel {
         self.interrupt_arm_at = None;
         self.task_handle = None;
         self.pending_input = None;
+        self.pending_turn = None;
+        self.active_failed_turn = None;
+        self.active_turn_had_tool = false;
         self.pending_confirmation = None;
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::ResponseFooter,
@@ -275,22 +297,22 @@ impl ChatModel {
                 }
                 ChatEvent::ThoughtCompleted { text, duration } => {
                     if !text.trim().is_empty() {
-                        if let Some(last) = self.entries.last_mut()
-                            && matches!(
-                                last.kind,
+                        if let Some(thought) = self.entries.iter_mut().rev().find(|entry| {
+                            matches!(
+                                entry.kind,
                                 ChatEntryKind::Thought {
                                     duration: None,
                                     ..
                                 }
                             )
-                        {
-                            last.kind = ChatEntryKind::Thought {
+                        }) {
+                            thought.kind = ChatEntryKind::Thought {
                                 duration: Some(duration),
                                 expanded: false,
                             };
-                            last.text = text;
-                            last.render_key = None;
-                            last.cached_lines.clear();
+                            thought.text = text;
+                            thought.render_key = None;
+                            thought.cached_lines.clear();
                             continue;
                         }
                         self.entries.push(ChatEntry {
@@ -308,6 +330,7 @@ impl ChatModel {
                     }
                 }
                 ChatEvent::ToolCallMade { id, name, args } => {
+                    self.active_turn_had_tool = true;
                     let args_str = serde_json::to_string_pretty(&args).unwrap_or_default();
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::ToolCall,
@@ -427,12 +450,14 @@ impl ChatModel {
         };
 
         let messages = self.messages.clone();
+        let prepared = self.pending_turn.take().unwrap_or_default();
+        let retry = self.failed_turn.take();
         let backend = self.backend.clone();
         let tools = self.tools.clone();
         let config = self.config.clone();
         let previous_manifest = self.last_chat_manifest.clone();
         let (tx, rx) = mpsc::unbounded_channel();
-        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<Vec<ChatMessage>>();
+        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<AgentTurnResult>();
 
         self.event_rx = rx;
         self.result_rx = done_rx;
@@ -442,15 +467,32 @@ impl ChatModel {
         self.thinking_anim = Some(ThinkingAnimation::new(ThinkingPattern::ThinkingSpinner));
         self.last_seen_token_usage = 0;
         self.pending_response_footer = None;
+        self.active_failed_turn = retry.clone().or_else(|| {
+            Some(kxai_core::chat::FailedTurn::prepared(
+                prepared.clone(),
+                messages.len(),
+            ))
+        });
+        self.active_turn_had_tool = false;
 
         let handle = tokio::spawn(async move {
             let mut agent = ConversationalAgent::new(backend, tools, config);
             agent.conversation.messages = messages;
             agent.conversation.request_context.previous_manifest = previous_manifest;
-            if let Err(e) = agent.process_existing_turn(tx.clone()).await {
+            let result = if let Some(failed) = retry {
+                agent.restore_failed_turn(failed);
+                agent.retry_failed_turn(tx.clone()).await
+            } else {
+                agent.process_prepared_turn(prepared, tx.clone()).await
+            };
+            if let Err(e) = result {
                 let _ = tx.send(ChatEvent::Error(e));
             }
-            let _ = done_tx.send(agent.conversation.messages);
+            let failed_turn = agent.take_failed_turn();
+            let _ = done_tx.send(AgentTurnResult {
+                messages: agent.conversation.messages,
+                failed_turn,
+            });
         });
         self.task_handle = Some(handle);
     }
@@ -523,11 +565,12 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, String> {
+        ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
             Ok(ChatResponse {
                 content: String::new(),
                 reasoning: String::new(),
                 reasoning_signature: None,
+                provider_state: None,
                 tool_calls: Vec::new(),
                 token_usage: 0,
                 telemetry: None,
@@ -570,14 +613,14 @@ mod tests {
         chat.auto_scroll = false;
         assert!(chat.toggle_details(0));
         tx.send(ChatEvent::ThoughtDelta("the code".into())).unwrap();
+        chat.poll_events();
+        assert!(!chat.auto_scroll);
+
         tx.send(ChatEvent::ThoughtCompleted {
             text: "**Checking** the code".into(),
             duration: Duration::from_secs(3),
         })
         .unwrap();
-        chat.poll_events();
-        assert!(!chat.auto_scroll);
-
         tx.send(ChatEvent::Token("final answer".into())).unwrap();
         chat.poll_events();
 

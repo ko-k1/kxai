@@ -8,7 +8,7 @@ use kxai_infrastructure::llm::{
     Conversation as LlmConversation, Message, MessageRole, Response, SamplingBackend,
 };
 use kxai_shared::context::{ContextManifest, LlmCallTelemetry};
-use kxai_shared::protocol::LlmRequestContext;
+use kxai_shared::protocol::{ChatFailure, ChatStreamDelta, LlmRequestContext};
 use tokio::sync::mpsc;
 
 pub struct SamplingWorkerBackend {
@@ -49,6 +49,7 @@ impl SamplingWorkerBackend {
             content: response.content,
             reasoning: response.reasoning,
             reasoning_signature: response.reasoning_signature,
+            provider_state: response.provider_state,
             tool_calls: response.tool_calls,
             token_usage: usage.legacy_total(),
             telemetry: Some(LlmCallTelemetry { manifest, usage }),
@@ -63,7 +64,7 @@ impl ChatBackend for SamplingWorkerBackend {
         messages: &[ChatMessage],
         system_prompt: Option<&str>,
         tools: &[ToolDef],
-    ) -> Result<ChatResponse, String> {
+    ) -> Result<ChatResponse, ChatFailure> {
         self.chat_with_context(
             messages,
             system_prompt,
@@ -79,14 +80,14 @@ impl ChatBackend for SamplingWorkerBackend {
         system_prompt: Option<&str>,
         tools: &[ToolDef],
         request_context: &LlmRequestContext,
-    ) -> Result<ChatResponse, String> {
+    ) -> Result<ChatResponse, ChatFailure> {
         let (conversation, manifest) =
             self.prepare(messages, system_prompt, tools, request_context);
         let response = self
             .backend
             .think(conversation)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| ChatFailure::new(error, Some(manifest.clone())))?;
         Ok(Self::finish(response, manifest))
     }
 
@@ -96,15 +97,15 @@ impl ChatBackend for SamplingWorkerBackend {
         system_prompt: Option<&str>,
         tools: &[ToolDef],
         request_context: &LlmRequestContext,
-        reasoning_tx: mpsc::UnboundedSender<String>,
-    ) -> Result<ChatResponse, String> {
+        stream_tx: mpsc::UnboundedSender<ChatStreamDelta>,
+    ) -> Result<ChatResponse, ChatFailure> {
         let (conversation, manifest) =
             self.prepare(messages, system_prompt, tools, request_context);
         let response = self
             .backend
-            .think_stream(conversation, reasoning_tx)
+            .think_stream(conversation, stream_tx)
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| ChatFailure::new(error, Some(manifest.clone())))?;
         Ok(Self::finish(response, manifest))
     }
 }
@@ -120,6 +121,7 @@ fn to_llm_message(message: &ChatMessage) -> Message {
         content: message.content.clone(),
         reasoning: message.reasoning.clone(),
         reasoning_signature: message.reasoning_signature.clone(),
+        provider_state: message.provider_state.clone(),
         tool_call_id: message.tool_call_id.clone(),
         tool_calls: message.tool_calls.clone(),
         trust: message.trust,

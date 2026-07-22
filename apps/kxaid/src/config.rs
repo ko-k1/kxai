@@ -9,7 +9,6 @@ use serde::Deserialize;
 pub const DEFAULT_PORT: u16 = 42137;
 pub const DEFAULT_WORKERS: usize = 5;
 pub const DEFAULT_HTTP_PORT: u16 = 42138;
-pub const DEFAULT_LLM_TEMPERATURE: f64 = 0.7;
 pub const DEFAULT_AUTO_COMPACT_THRESHOLD: u8 = 80;
 
 #[derive(Debug, Clone, Default)]
@@ -44,7 +43,7 @@ struct RawCli {
 
     #[arg(
         long,
-        help = "LLM provider (openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, openrouter, z-ai, 302-ai, opencode, opencode-proxy, opencode-zen)"
+        help = "LLM provider (openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, openrouter, z-ai, 302-ai, opencode-proxy, opencode-zen)"
     )]
     llm_provider: Option<String>,
 
@@ -57,8 +56,8 @@ struct RawCli {
     #[arg(long)]
     llm_base_url: Option<String>,
 
-    #[arg(long, default_value_t = DEFAULT_LLM_TEMPERATURE)]
-    llm_temperature: f64,
+    #[arg(long)]
+    llm_temperature: Option<f64>,
 
     #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
     context_window: Option<u64>,
@@ -102,7 +101,7 @@ impl Cli {
             llm_api_key: raw.llm_api_key,
             llm_model: raw.llm_model,
             llm_base_url: raw.llm_base_url,
-            llm_temperature: command_line_value(matches, "llm_temperature", raw.llm_temperature),
+            llm_temperature: raw.llm_temperature,
             context_window: raw.context_window,
             http_port: raw.http_port,
         }
@@ -126,7 +125,7 @@ pub struct ResolvedDaemonConfig {
     pub llm_api_key: Option<String>,
     pub llm_model: Option<String>,
     pub llm_base_url: Option<String>,
-    pub llm_temperature: f64,
+    pub llm_temperature: Option<f64>,
     pub context_window: Option<u64>,
     pub auto_compact: bool,
     pub auto_compact_threshold: u8,
@@ -205,10 +204,7 @@ impl ResolvedDaemonConfig {
             });
         let llm_model = cli.llm_model.or(file_config.llm_model);
         let llm_base_url = cli.llm_base_url.or(file_config.llm_base_url);
-        let llm_temperature = cli
-            .llm_temperature
-            .or(file_config.llm_temperature)
-            .unwrap_or(DEFAULT_LLM_TEMPERATURE);
+        let llm_temperature = cli.llm_temperature.or(file_config.llm_temperature);
         let context_window = cli.context_window.or(file_config.context_window);
         let auto_compact = file_config.auto_compact.unwrap_or(true);
         let auto_compact_threshold = file_config
@@ -302,7 +298,7 @@ mod tests {
         assert_eq!(resolved.port, DEFAULT_PORT);
         assert_eq!(resolved.workers, DEFAULT_WORKERS);
         assert_eq!(resolved.http_port, DEFAULT_HTTP_PORT);
-        assert_eq!(resolved.llm_temperature, DEFAULT_LLM_TEMPERATURE);
+        assert_eq!(resolved.llm_temperature, None);
         assert_eq!(resolved.context_window, None);
         assert!(resolved.auto_compact);
         assert_eq!(resolved.auto_compact_threshold, 80);
@@ -339,7 +335,7 @@ mod tests {
         assert_eq!(resolved.llm_provider, "mock");
         assert_eq!(resolved.llm_model.as_deref(), Some("file-model"));
         assert_eq!(resolved.llm_base_url.as_deref(), Some("http://file"));
-        assert_eq!(resolved.llm_temperature, 0.2);
+        assert_eq!(resolved.llm_temperature, Some(0.2));
         assert_eq!(
             resolved.repo_path.as_deref(),
             Some(Path::new("repo-from-file"))
@@ -389,7 +385,7 @@ mod tests {
         assert_eq!(resolved.llm_api_key.as_deref(), Some("cli-key"));
         assert_eq!(resolved.llm_model.as_deref(), Some("cli-model"));
         assert_eq!(resolved.llm_base_url.as_deref(), Some("http://cli"));
-        assert_eq!(resolved.llm_temperature, 0.9);
+        assert_eq!(resolved.llm_temperature, Some(0.9));
         assert_eq!(resolved.context_window, Some(64_000));
         assert_eq!(
             resolved.repo_path.as_deref(),

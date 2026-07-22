@@ -20,6 +20,7 @@ impl SamplingBackend for MockBackend {
             content: format!("[mock response to: {}]", last_content),
             reasoning: String::new(),
             reasoning_signature: None,
+            provider_state: None,
             token_usage: 10,
             usage: LlmUsage {
                 status: LlmUsageStatus::Exact,

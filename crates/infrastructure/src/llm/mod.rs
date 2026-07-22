@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use kxai_core::tool::ToolCall;
 use kxai_shared::context::{ContextTrust, LlmUsage};
+use kxai_shared::protocol::{ChatStreamDelta, ProviderState};
 use serde::{Deserialize, Serialize};
 
 pub mod anthropic;
@@ -9,14 +10,12 @@ pub mod gemini;
 pub mod http;
 pub mod mock;
 pub mod openai_compat;
-pub mod opencode;
 pub mod provider;
 
 pub use self::anthropic::AnthropicBackend;
 pub use self::gemini::GeminiBackend;
 pub use self::mock::MockBackend;
 pub use self::openai_compat::OpenAiCompatibleBackend;
-pub use self::opencode::OpencodeBackend;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum MessageRole {
@@ -33,6 +32,8 @@ pub struct Message {
     pub reasoning: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_state: Option<ProviderState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -48,6 +49,7 @@ impl Message {
             content: content.into(),
             reasoning: String::new(),
             reasoning_signature: None,
+            provider_state: None,
             tool_call_id: None,
             tool_calls: Vec::new(),
             trust: ContextTrust::UserInstruction,
@@ -61,6 +63,7 @@ impl Message {
             content: content.into(),
             reasoning: String::new(),
             reasoning_signature: None,
+            provider_state: None,
             tool_call_id: None,
             tool_calls: Vec::new(),
             trust: ContextTrust::AssistantOutput,
@@ -74,6 +77,7 @@ impl Message {
             content: content.into(),
             reasoning: String::new(),
             reasoning_signature: None,
+            provider_state: None,
             tool_call_id: Some(tool_call_id.into()),
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
@@ -105,6 +109,7 @@ pub struct Response {
     pub content: String,
     pub reasoning: String,
     pub reasoning_signature: Option<String>,
+    pub provider_state: Option<ProviderState>,
     pub token_usage: u64,
     pub usage: LlmUsage,
     pub tool_calls: Vec<ToolCall>,
@@ -120,24 +125,32 @@ pub trait SamplingBackend: Send + Sync {
     async fn think_stream(
         &self,
         conversation: Conversation,
-        token_tx: tokio::sync::mpsc::UnboundedSender<String>,
+        stream_tx: tokio::sync::mpsc::UnboundedSender<ChatStreamDelta>,
     ) -> Result<Response, kxai_shared::error::LLMError> {
         let response = self.think(conversation).await?;
         if !response.reasoning.is_empty() {
-            let _ = token_tx.send(response.reasoning.clone());
+            let _ = stream_tx.send(ChatStreamDelta::reasoning(response.reasoning.clone()));
         }
         Ok(response)
     }
 }
 
+const MAX_SSE_EVENT_BYTES: usize = 1024 * 1024;
+
 #[derive(Default)]
 pub(crate) struct SseDecoder {
     buffer: Vec<u8>,
+    data_lines: Vec<String>,
+    data_bytes: usize,
 }
 
 impl SseDecoder {
-    pub(crate) fn push(&mut self, chunk: &[u8]) -> Vec<String> {
+    pub(crate) fn push(
+        &mut self,
+        chunk: &[u8],
+    ) -> Result<Vec<String>, kxai_shared::error::LLMError> {
         self.buffer.extend_from_slice(chunk);
+        self.check_size()?;
         let mut data = Vec::new();
         while let Some(end) = self.buffer.iter().position(|byte| *byte == b'\n') {
             let mut line = self.buffer.drain(..=end).collect::<Vec<_>>();
@@ -145,21 +158,70 @@ impl SseDecoder {
             if line.last() == Some(&b'\r') {
                 line.pop();
             }
-            let Some(value) = line.strip_prefix(b"data:") else {
-                continue;
-            };
-            let value = value.strip_prefix(b" ").unwrap_or(value);
-            if let Ok(value) = String::from_utf8(value.to_vec()) {
-                data.push(value);
+            if let Some(event) = self.consume_line(line)? {
+                data.push(event);
             }
         }
-        data
+        Ok(data)
+    }
+
+    pub(crate) fn finish(&mut self) -> Result<Vec<String>, kxai_shared::error::LLMError> {
+        let mut events = Vec::new();
+        if !self.buffer.is_empty() {
+            let mut line = std::mem::take(&mut self.buffer);
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            if let Some(event) = self.consume_line(line)? {
+                events.push(event);
+            }
+        }
+        if !self.data_lines.is_empty() {
+            events.push(self.take_event());
+        }
+        Ok(events)
+    }
+
+    fn consume_line(
+        &mut self,
+        line: Vec<u8>,
+    ) -> Result<Option<String>, kxai_shared::error::LLMError> {
+        if line.is_empty() {
+            return Ok((!self.data_lines.is_empty()).then(|| self.take_event()));
+        }
+        let line = String::from_utf8(line).map_err(|error| {
+            kxai_shared::error::LLMError::InvalidResponse {
+                reason: format!("SSE event was not valid UTF-8: {error}"),
+            }
+        })?;
+        let Some(value) = line.strip_prefix("data:") else {
+            return Ok(None);
+        };
+        let value = value.strip_prefix(' ').unwrap_or(value).to_string();
+        self.data_bytes = self.data_bytes.saturating_add(value.len());
+        self.data_lines.push(value);
+        self.check_size()?;
+        Ok(None)
+    }
+
+    fn take_event(&mut self) -> String {
+        self.data_bytes = 0;
+        std::mem::take(&mut self.data_lines).join("\n")
+    }
+
+    fn check_size(&self) -> Result<(), kxai_shared::error::LLMError> {
+        if self.buffer.len().saturating_add(self.data_bytes) > MAX_SSE_EVENT_BYTES {
+            return Err(kxai_shared::error::LLMError::InvalidResponse {
+                reason: format!("SSE event exceeds {MAX_SSE_EVENT_BYTES} bytes"),
+            });
+        }
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod sse_tests {
-    use super::SseDecoder;
+    use super::{MAX_SSE_EVENT_BYTES, SseDecoder};
 
     #[test]
     fn decodes_data_lines_split_across_utf8_chunks() {
@@ -167,11 +229,33 @@ mod sse_tests {
         assert!(
             decoder
                 .push(b"event: message\ndata: {\"text\":\"")
+                .unwrap()
                 .is_empty()
         );
         assert_eq!(
-            decoder.push("界\"}\n\n".as_bytes()),
+            decoder.push("界\"}\n\n".as_bytes()).unwrap(),
             vec![r#"{"text":"界"}"#]
         );
+    }
+
+    #[test]
+    fn combines_multiline_crlf_and_flushes_unterminated_events() {
+        let mut decoder = SseDecoder::default();
+        assert_eq!(
+            decoder
+                .push(b"data: first\r\ndata: second\r\n\r\ndata: last")
+                .unwrap(),
+            vec!["first\nsecond"]
+        );
+        assert_eq!(decoder.finish().unwrap(), vec!["last"]);
+    }
+
+    #[test]
+    fn rejects_oversized_incomplete_events() {
+        let mut decoder = SseDecoder::default();
+        let error = decoder
+            .push(&vec![b'x'; MAX_SSE_EVENT_BYTES + 1])
+            .unwrap_err();
+        assert!(error.to_string().contains("exceeds"));
     }
 }

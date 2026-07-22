@@ -5,10 +5,11 @@ use kxai_client::transport;
 use kxai_core::chat::{ChatBackend, ChatResponse};
 use kxai_core::runtime::RuntimeCommand;
 use kxai_infrastructure::chat::SamplingChatBackend;
+use kxai_shared::error::LLMError;
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::protocol::{
-    AgentProfileEntry, ChatCompletionDelta, ChatCompletionParams, EventFrame, RequestEnvelope,
-    ResponseEnvelope, SubscribeFilter,
+    AgentProfileEntry, ChatCompletionDelta, ChatCompletionParams, ChatFailure, ChatStreamDelta,
+    EventFrame, RequestEnvelope, ResponseEnvelope, SubscribeFilter,
 };
 use tokio::io::BufReader;
 use tokio::net::TcpStream;
@@ -137,25 +138,33 @@ async fn handle_chat_completion(
         Ok(response) => {
             ResponseEnvelope::ok(req.id, serde_json::to_value(response).unwrap_or_default())
         }
-        Err(error) => ResponseEnvelope::err(req.id, error),
+        Err(error) => ResponseEnvelope::chat_err(req.id, error),
     }
 }
 
 async fn run_chat_completion(
     req: &RequestEnvelope,
     behavior_factory: &kxai_agents::factory::AppBehaviorFactory,
-    reasoning_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
-) -> Result<ChatResponse, String> {
+    stream_tx: Option<tokio::sync::mpsc::UnboundedSender<ChatStreamDelta>>,
+) -> Result<ChatResponse, ChatFailure> {
     let params: ChatCompletionParams = match serde_json::from_value(req.params.clone()) {
         Ok(params) => params,
-        Err(error) => return Err(format!("invalid chat parameters: {error}")),
+        Err(error) => {
+            return Err(ChatFailure::invalid(format!(
+                "invalid chat parameters: {error}"
+            )));
+        }
     };
     let (backend, _model, profile_prompt, context_window) = match behavior_factory
         .resolve_chat_backend(params.profile_name.as_deref())
         .await
     {
         Ok(resolved) => resolved,
-        Err(error) => return Err(error.to_string()),
+        Err(error) => {
+            return Err(ChatFailure::from(LLMError::InvalidResponse {
+                reason: error.to_string(),
+            }));
+        }
     };
     let system_prompt = profile_prompt
         .as_deref()
@@ -164,15 +173,15 @@ async fn run_chat_completion(
     let chat_backend = SamplingChatBackend(backend);
     let mut request_context = params.request_context;
     request_context.context_window = context_window;
-    match reasoning_tx {
-        Some(reasoning_tx) => {
+    match stream_tx {
+        Some(stream_tx) => {
             chat_backend
                 .chat_with_context_stream(
                     &params.messages,
                     system_prompt,
                     &params.tools,
                     &request_context,
-                    reasoning_tx,
+                    stream_tx,
                 )
                 .await
         }
@@ -194,16 +203,17 @@ async fn handle_chat_completion_stream(
     behavior_factory: &kxai_agents::factory::AppBehaviorFactory,
     writer: Arc<Mutex<tokio::io::WriteHalf<TcpStream>>>,
 ) -> ResponseEnvelope {
-    let (reasoning_tx, mut reasoning_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (stream_tx, mut stream_rx) = tokio::sync::mpsc::unbounded_channel::<ChatStreamDelta>();
     let request_id = req.id;
     let forwarder = tokio::spawn(async move {
-        while let Some(reasoning) = reasoning_rx.recv().await {
+        while let Some(delta) = stream_rx.recv().await {
             let mut writer = writer.lock().await;
             if transport::send_frame_raw(
                 &mut *writer,
                 &ChatCompletionDelta {
                     request_id,
-                    reasoning,
+                    reasoning: delta.reasoning,
+                    content: delta.content,
                 },
             )
             .await
@@ -213,13 +223,13 @@ async fn handle_chat_completion_stream(
             }
         }
     });
-    let result = run_chat_completion(req, behavior_factory, Some(reasoning_tx)).await;
+    let result = run_chat_completion(req, behavior_factory, Some(stream_tx)).await;
     let _ = forwarder.await;
     match result {
         Ok(response) => {
             ResponseEnvelope::ok(req.id, serde_json::to_value(response).unwrap_or_default())
         }
-        Err(error) => ResponseEnvelope::err(req.id, error),
+        Err(error) => ResponseEnvelope::chat_err(req.id, error),
     }
 }
 
@@ -437,8 +447,8 @@ mod tests {
     use kxai_infrastructure::repository::MockRepository;
     use kxai_shared::event::Event;
     use kxai_shared::protocol::{
-        ChatCompletionParams, ChatCompletionResult, ChatMessage, EventFrame, RequestEnvelope,
-        ResponseEnvelope, SubscribeFilter,
+        ChatCompletionParams, ChatMessage, EventFrame, RequestEnvelope, ResponseEnvelope,
+        SubscribeFilter,
     };
     use kxai_shared::task::ToolPermissions;
     use tokio::io::BufReader;
@@ -461,6 +471,7 @@ mod tests {
                 content: "daemon response".into(),
                 reasoning: String::new(),
                 reasoning_signature: None,
+                provider_state: None,
                 token_usage: 7,
                 usage: kxai_shared::context::LlmUsage {
                     status: kxai_shared::context::LlmUsageStatus::Exact,
@@ -473,7 +484,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn chat_completion_uses_daemon_profile_prompt_and_backend() {
+    async fn chat_completion_fails_closed_for_invalid_profile_backend() {
         let seen_prompt = Arc::new(StdMutex::new(None));
         let profile = AgentProfile {
             name: "build".into(),
@@ -482,7 +493,7 @@ mod tests {
             model: "configured-model".into(),
             api_key: String::new(),
             base_url: None,
-            temperature: 0.7,
+            temperature: Some(0.7),
             context_window: Some(100_000),
             prompt: "daemon profile prompt".into(),
             tool_permissions: ToolPermissions::default(),
@@ -509,14 +520,16 @@ mod tests {
         };
 
         let response = handle_chat_completion(&request, &factory).await;
-        let result: ChatCompletionResult =
-            serde_json::from_value(response.result.unwrap()).unwrap();
-
-        assert_eq!(result.content, "daemon response");
-        assert_eq!(result.token_usage, 7);
-        let prompt = seen_prompt.lock().unwrap().clone().unwrap();
-        assert!(prompt.starts_with("daemon profile prompt\n\n"));
-        assert!(prompt.contains(kxai_infrastructure::llm::context::UNTRUSTED_CONTEXT_RULE));
+        assert!(response.result.is_none());
+        assert!(
+            response
+                .error
+                .as_deref()
+                .unwrap_or_default()
+                .contains("backend creation failed")
+        );
+        assert!(response.error_details.is_some());
+        assert!(seen_prompt.lock().unwrap().is_none());
     }
 
     #[tokio::test]

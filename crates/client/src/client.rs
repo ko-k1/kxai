@@ -7,8 +7,9 @@ use std::time::Duration;
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::protocol::{
     AgentProfileEntry, ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult,
-    DaemonStatusResult, EventFrame, RequestEnvelope, ResponseEnvelope, SubmitTaskParams,
-    SubscribeFilter, SubscribeParams, TaskCreatedResult, TaskSummary, UnsubscribeParams,
+    ChatStreamDelta, DaemonStatusResult, EventFrame, RequestEnvelope, ResponseEnvelope,
+    SubmitTaskParams, SubscribeFilter, SubscribeParams, TaskCreatedResult, TaskSummary,
+    UnsubscribeParams,
 };
 use tokio::net::TcpStream;
 
@@ -129,6 +130,9 @@ impl DaemonClient {
             params,
         };
         let resp = transport::request(&mut self.stream, &req).await?;
+        if let Some(details) = resp.error_details {
+            return Err(ClientError::from(details));
+        }
         match resp.error {
             Some(err) => Err(ClientError::Daemon(err)),
             None => resp.result.ok_or(ClientError::UnexpectedResponse),
@@ -211,7 +215,7 @@ impl DaemonClient {
     pub async fn chat_completion_stream(
         &mut self,
         params: ChatCompletionParams,
-        reasoning_tx: tokio::sync::mpsc::UnboundedSender<String>,
+        stream_tx: tokio::sync::mpsc::UnboundedSender<ChatStreamDelta>,
     ) -> Result<ChatCompletionResult, ClientError> {
         let id = self.next_id();
         transport::send_frame(
@@ -230,12 +234,18 @@ impl DaemonClient {
             if let Ok(delta) = serde_json::from_value::<ChatCompletionDelta>(value.clone())
                 && delta.request_id == id
             {
-                let _ = reasoning_tx.send(delta.reasoning);
+                let _ = stream_tx.send(ChatStreamDelta {
+                    reasoning: delta.reasoning,
+                    content: delta.content,
+                });
                 continue;
             }
             let response: ResponseEnvelope = serde_json::from_value(value)?;
             if response.id != id {
                 continue;
+            }
+            if let Some(details) = response.error_details {
+                return Err(ClientError::from(details));
             }
             if let Some(error) = response.error {
                 return Err(ClientError::Daemon(error));

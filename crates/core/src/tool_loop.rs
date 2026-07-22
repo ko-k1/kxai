@@ -2,6 +2,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use kxai_shared::context::{ContextTrust, UNTRUSTED_CONTEXT_RULE, serialize_untrusted_data};
+use kxai_shared::error::LLMError;
+use kxai_shared::protocol::ChatFailure;
 
 use crate::chat::{ChatBackend, ChatResponse, Conversation};
 use crate::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
@@ -45,7 +47,7 @@ pub enum ToolDecision {
 
 #[async_trait]
 pub trait ToolLoopObserver: Send {
-    async fn before_model_turn(&mut self, _turn: u32) -> Result<(), String> {
+    async fn before_model_turn(&mut self, _turn: u32) -> Result<(), ChatFailure> {
         Ok(())
     }
 
@@ -90,7 +92,7 @@ pub async fn run_tool_loop(
     conversation: &mut Conversation,
     config: ToolLoopConfig,
     observer: &mut dyn ToolLoopObserver,
-) -> Result<ToolLoopOutcome, String> {
+) -> Result<ToolLoopOutcome, ChatFailure> {
     let tool_defs: Vec<ToolDef> = tools.iter().map(|t| t.def()).collect();
     let mut accumulated_tokens = 0u64;
     let total_turn_limit = config
@@ -112,35 +114,52 @@ pub async fn run_tool_loop(
                 .saturating_div(window)
                 .min(100) as u8;
             if percent >= 95 {
-                return Err(format!(
-                    "context guard stopped the next model request at {percent}% ({estimated}/{window} estimated tokens)"
-                ));
+                return Err(LLMError::ContextOverflow {
+                    tokens: estimated,
+                    limit: window,
+                }
+                .into());
             }
             if percent >= 80 {
                 observer.on_context_pressure(estimated, percent).await;
             }
         }
 
-        let response = {
-            let (reasoning_tx, mut reasoning_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (response, streamed_content) = {
+            let (stream_tx, mut stream_rx) = tokio::sync::mpsc::unbounded_channel();
+            let mut streamed_content = String::new();
             let request = backend.chat_with_context_stream(
                 &conversation.messages,
                 conversation.system_prompt.as_deref(),
                 &tool_defs,
                 &conversation.request_context,
-                reasoning_tx,
+                stream_tx,
             );
             tokio::pin!(request);
             loop {
                 tokio::select! {
                     result = &mut request => {
                         let response = result?;
-                        while let Ok(delta) = reasoning_rx.try_recv() {
-                            observer.on_reasoning(&delta).await;
+                        while let Ok(delta) = stream_rx.try_recv() {
+                            if !delta.reasoning.is_empty() {
+                                observer.on_reasoning(&delta.reasoning).await;
+                            }
+                            if !delta.content.is_empty() {
+                                streamed_content.push_str(&delta.content);
+                                observer.on_token(&delta.content).await;
+                            }
                         }
-                        break response;
+                        break (response, streamed_content);
                     }
-                    Some(delta) = reasoning_rx.recv() => observer.on_reasoning(&delta).await,
+                    Some(delta) = stream_rx.recv() => {
+                        if !delta.reasoning.is_empty() {
+                            observer.on_reasoning(&delta.reasoning).await;
+                        }
+                        if !delta.content.is_empty() {
+                            streamed_content.push_str(&delta.content);
+                            observer.on_token(&delta.content).await;
+                        }
+                    }
                 }
             }
         };
@@ -150,17 +169,33 @@ pub async fn run_tool_loop(
         }
 
         accumulated_tokens = accumulated_tokens.saturating_add(response.token_usage);
+        if !streamed_content.is_empty() {
+            if let Some(remaining) = response.content.strip_prefix(&streamed_content) {
+                if !remaining.is_empty() {
+                    observer.on_token(remaining).await;
+                }
+            } else {
+                tracing::warn!(
+                    streamed_bytes = streamed_content.len(),
+                    final_bytes = response.content.len(),
+                    "streamed content did not match the final provider response"
+                );
+            }
+        }
         observer.on_model_response(&response).await;
         observer.on_token_usage(accumulated_tokens).await;
 
-        for token in response.content.split_inclusive(' ') {
-            observer.on_token(token).await;
+        if streamed_content.is_empty() {
+            for token in response.content.split_inclusive(' ') {
+                observer.on_token(token).await;
+            }
         }
 
         if response.tool_calls.is_empty() {
             let mut message = ChatMessage::assistant(&response.content);
             message.reasoning = response.reasoning.clone();
             message.reasoning_signature = response.reasoning_signature.clone();
+            message.provider_state = response.provider_state.clone();
             conversation.messages.push(message);
             return Ok(ToolLoopOutcome {
                 final_content: response.content,
@@ -174,6 +209,7 @@ pub async fn run_tool_loop(
             ChatMessage::assistant_with_tool_calls(&response.content, response.tool_calls.clone());
         message.reasoning = response.reasoning.clone();
         message.reasoning_signature = response.reasoning_signature.clone();
+        message.provider_state = response.provider_state.clone();
         conversation.messages.push(message);
 
         let mut deferred_user_messages = Vec::new();
@@ -402,6 +438,7 @@ mod tests {
             content: content.into(),
             reasoning: String::new(),
             reasoning_signature: None,
+            provider_state: None,
             tool_calls,
             token_usage: 1,
             telemetry: None,
@@ -431,12 +468,12 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, String> {
+        ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
             self.responses
                 .lock()
                 .unwrap()
                 .pop_front()
-                .ok_or_else(|| "no scripted response".to_string())
+                .ok_or_else(|| ChatFailure::invalid("no scripted response"))
         }
     }
 
@@ -642,7 +679,7 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(error.contains("context guard"));
+        assert!(error.to_string().contains("Context overflow"));
         assert_eq!(guarded_backend.remaining(), 1);
     }
 }

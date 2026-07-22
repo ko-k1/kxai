@@ -55,7 +55,6 @@ kxai/
 │   │       │   ├── openai_compat.rs
 │   │       │   ├── anthropic.rs
 │   │       │   ├── gemini.rs
-│   │       │   └── opencode.rs
 │   │       ├── validation.rs   # Command validation pipeline
 │   │       └── workflow.rs     # Workflow driver impls
 │   │
@@ -212,7 +211,6 @@ queue-nats = ["dep:nats"]
 llm-openai = ["dep:async-openai"]
 llm-anthropic = ["dep:anthropic-sdk-rust"]
 llm-gemini = ["dep:reqwest"]
-llm-opencode = ["dep:reqwest"]
 sandbox-container = ["dep:bollard"]
 ```
 

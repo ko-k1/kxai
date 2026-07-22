@@ -19,8 +19,13 @@ pub(super) fn resolve_session_kxai_dir(daemon_project_root: Option<&str>) -> Pat
         .unwrap_or_else(user_session_kxai_dir)
 }
 
-pub(super) fn provider_status_message(daemon: &DaemonHandle) -> Option<String> {
-    let status = daemon.get_provider_status()?;
+pub(super) fn provider_status_message(
+    daemon: &DaemonHandle,
+    active_profile: Option<&str>,
+) -> Option<String> {
+    let status = active_profile
+        .and_then(|profile| daemon.get_profile_provider_status(profile))
+        .or_else(|| daemon.get_provider_status())?;
     if let Some(message) = &status.last_error_message {
         return Some(format!("LLM {}: {message}", status.state));
     }
