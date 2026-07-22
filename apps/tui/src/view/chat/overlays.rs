@@ -13,8 +13,8 @@ use crate::view::theme::*;
 
 use super::wrap_line_raw;
 
-const SLASH_COMMAND_VISIBLE_ROWS: usize = 10;
-const MENTION_VISIBLE_ROWS: usize = 10;
+const SLASH_COMMAND_VISIBLE_ROWS: usize = 11;
+const MENTION_VISIBLE_ROWS: usize = 11;
 
 fn thinking_color(angle: f64) -> Color {
     let shaped = angle + 0.35 * (2.0 * angle).sin();
@@ -405,9 +405,7 @@ fn render_theme_picker(f: &mut Frame, chat: &ChatModel, area: Rect) {
         .theme_picker_selection
         .min(chat.theme_picker_items.len().saturating_sub(1));
     let visible_rows = area.height.saturating_sub(9).max(1) as usize;
-    let start = selected
-        .saturating_sub(visible_rows - 1)
-        .min(chat.theme_picker_items.len().saturating_sub(visible_rows));
+    let start = centered_window_start(chat.theme_picker_items.len(), selected, visible_rows);
     let end = (start + visible_rows).min(chat.theme_picker_items.len());
     let active = chat
         .theme_picker_original
@@ -530,11 +528,7 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
         let selected = chat.session_picker_selection;
 
         let list_height = popup_area.height.saturating_sub(12).max(1) as usize;
-        let half = list_height / 2;
-        let mut start = selected.saturating_sub(half);
-        if start + list_height > sessions.len() {
-            start = sessions.len().saturating_sub(list_height);
-        }
+        let start = centered_window_start(sessions.len(), selected, list_height);
         let end = (start + list_height).min(sessions.len());
 
         for (idx, info) in sessions[start..end].iter().enumerate() {
@@ -755,7 +749,7 @@ pub(super) fn render_slash_pane(
 ) {
     let (display, no_match) = displayed_slash_commands(&chat.input);
     let sel = chat.slash_selection.min(display.len().saturating_sub(1));
-    let cmd_start = slash_command_window_start(display.len(), sel);
+    let cmd_start = centered_window_start(display.len(), sel, SLASH_COMMAND_VISIBLE_ROWS);
     let mut cmd_lines: Vec<Line> = display
         .iter()
         .enumerate()
@@ -892,7 +886,7 @@ pub(super) fn render_mention_pane(
 ) {
     let total = chat.mention_candidate_count();
     let selected = chat.mention_selection.min(total.saturating_sub(1));
-    let start = slash_command_window_start(total, selected);
+    let start = centered_window_start(total, selected, MENTION_VISIBLE_ROWS);
     let mut rows = (start..total.min(start + MENTION_VISIBLE_ROWS))
         .filter_map(|index| {
             let candidate = chat.mention_candidate_at(index)?;
@@ -1021,10 +1015,10 @@ pub(super) fn render_mention_pane(
     ));
 }
 
-fn slash_command_window_start(total: usize, selected: usize) -> usize {
+fn centered_window_start(total: usize, selected: usize, visible_rows: usize) -> usize {
     selected
-        .saturating_sub(SLASH_COMMAND_VISIBLE_ROWS - 1)
-        .min(total.saturating_sub(SLASH_COMMAND_VISIBLE_ROWS))
+        .saturating_sub(visible_rows / 2)
+        .min(total.saturating_sub(visible_rows))
 }
 
 pub(super) fn render_input_with_focus(
@@ -1126,11 +1120,19 @@ mod tests {
     }
 
     #[test]
-    fn slash_command_window_keeps_selection_in_ten_row_view() {
-        assert_eq!(slash_command_window_start(14, 0), 0);
-        assert_eq!(slash_command_window_start(14, 9), 0);
-        assert_eq!(slash_command_window_start(14, 10), 1);
-        assert_eq!(slash_command_window_start(14, 13), 4);
+    fn centered_window_clamps_in_both_directions_and_for_short_lists() {
+        assert_eq!(
+            [0, 5, 6, 10, 14, 15, 20].map(|selected| centered_window_start(21, selected, 11)),
+            [0, 0, 1, 5, 9, 10, 10]
+        );
+        assert_eq!(
+            [20, 15, 14, 10, 6, 5, 0].map(|selected| centered_window_start(21, selected, 11)),
+            [10, 10, 9, 5, 1, 0, 0]
+        );
+        assert_eq!(
+            [0, 2, 4].map(|selected| centered_window_start(5, selected, 11)),
+            [0, 0, 0]
+        );
     }
 
     #[test]
