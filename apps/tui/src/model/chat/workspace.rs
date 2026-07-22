@@ -92,6 +92,7 @@ pub struct ChatWorkspace {
     full_view_tree: PaneTree,
     split_groups: Vec<SplitGroup>,
     active_group: Option<usize>,
+    pub hovered_tab: Option<ChatTabId>,
     pub tab_hit_areas: Vec<HitArea>,
     pub pane_hit_areas: Vec<HitArea>,
 }
@@ -113,6 +114,7 @@ impl ChatWorkspace {
             full_view_tree: PaneTree::Leaf(tab_id),
             split_groups: Vec::new(),
             active_group: None,
+            hovered_tab: None,
             tab_hit_areas: Vec::new(),
             pane_hit_areas: Vec::new(),
         }
@@ -329,6 +331,7 @@ impl ChatWorkspace {
             self.full_view_tree = PaneTree::Leaf(tab.id);
             self.split_groups.clear();
             self.active_group = None;
+            self.hovered_tab = None;
             self.tab_hit_areas.clear();
             self.pane_hit_areas.clear();
             return None;
@@ -368,6 +371,7 @@ impl ChatWorkspace {
         } else {
             self.focus_tab(fallback_id);
         }
+        self.hovered_tab = None;
         self.tab_hit_areas.clear();
         self.pane_hit_areas.clear();
         Some(closed)
@@ -421,6 +425,19 @@ impl ChatWorkspace {
             .map(|hit| hit.id)
     }
 
+    pub fn close_tab_at(&self, pos: Position) -> Option<ChatTabId> {
+        let tab_id = self.hovered_tab?;
+        let tab = self.tab(tab_id)?;
+        let hit = self.tab_hit_areas.iter().find(|hit| hit.id == tab_id)?;
+        (tab.session_id.is_some()
+            && !tab.chat.agent_busy
+            && tab.chat.pending_confirmation.is_none()
+            && hit.area.contains(pos)
+            && hit.area.width > 0
+            && pos.x == hit.area.right().saturating_sub(1))
+        .then_some(tab_id)
+    }
+
     pub fn pane_at(&self, pos: Position) -> Option<ChatTabId> {
         self.pane_hit_areas
             .iter()
@@ -435,6 +452,7 @@ impl ChatWorkspace {
         self.split_groups.remove(group_index);
         self.full_view_tree = PaneTree::Leaf(self.focused_pane);
         self.focused_tab = self.focused_pane;
+        self.hovered_tab = None;
         self.tab_hit_areas.clear();
         self.pane_hit_areas.clear();
     }

@@ -373,7 +373,26 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
 
     let pos = ratatui::layout::Position::new(ev.column, ev.row);
 
+    if matches!(ev.kind, MouseEventKind::Moved) {
+        let hovered_tab = app
+            .chat_workspace()
+            .and_then(|workspace| workspace.tab_at(pos));
+        if let Some(workspace) = app.chat_workspace_mut() {
+            workspace.hovered_tab = hovered_tab;
+        }
+        return;
+    }
+
     if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left)) {
+        let close_tab_id = app
+            .chat_workspace()
+            .and_then(|workspace| workspace.close_tab_at(pos));
+        if let Some(tab_id) = close_tab_id {
+            app.focus_chat_tab(tab_id);
+            app.close_focused_chat_tab();
+            return;
+        }
+
         let tab_id = app
             .chat_workspace()
             .and_then(|workspace| workspace.tab_at(pos));
@@ -794,7 +813,7 @@ mod tests {
     }
 
     #[test]
-    fn mouse_ctrl_click_from_blank_new_session_page_focuses_without_split() {
+    fn mouse_saved_tab_focus_and_hover_close() {
         use crate::model::chat::HitArea;
         use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
         use ratatui::layout::Rect;
@@ -837,6 +856,27 @@ mod tests {
         assert_eq!(workspace.focused_tab_id(), saved_tab_id);
         assert_eq!(workspace.visible_pane_count(), 1);
         assert_eq!(app.session_store.current_id, Some(session_id));
+
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: 7,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 7,
+                row: 0,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        assert!(app.chat_workspace().unwrap().tab(saved_tab_id).is_none());
+        assert_eq!(app.chat_workspace().unwrap().focused_tab_id(), blank_tab_id);
 
         let _ = std::fs::remove_dir_all(root);
     }

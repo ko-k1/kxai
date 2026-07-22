@@ -241,6 +241,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         render_tab_bar(f, chunks[0], workspace, &app.session_store);
         chunks[1]
     } else {
+        workspace.hovered_tab = None;
         workspace.tab_hit_areas.clear();
         area
     };
@@ -323,6 +324,29 @@ fn render_tab_bar(f: &mut Frame, area: Rect, workspace: &mut ChatWorkspace, stor
     }
     let line = Line::from(spans).style(Style::default().bg(theme().surface));
     f.render_widget(Paragraph::new(Text::from(vec![line])), area);
+
+    if let Some(tab_id) = workspace.hovered_tab
+        && let Some(tab) = workspace.tab(tab_id)
+        && !tab.chat.agent_busy
+        && tab.chat.pending_confirmation.is_none()
+        && let Some(hit) = workspace
+            .tab_hit_areas
+            .iter()
+            .find(|hit| hit.id == tab_id && hit.area.width > 0)
+    {
+        f.buffer_mut().set_line(
+            hit.area.right() - 1,
+            hit.area.y,
+            &Line::from(Span::styled(
+                "×",
+                Style::default()
+                    .fg(theme().error)
+                    .bg(theme().surface)
+                    .add_modifier(Modifier::BOLD),
+            )),
+            1,
+        );
+    }
 }
 
 fn push_tab_bar_gap(spans: &mut Vec<Span<'static>>, x: &mut u16) {
@@ -1371,6 +1395,7 @@ mod tests {
         assert!(workspace.focus_tab(busy_tab));
         assert!(workspace.split_focused_with_tab(confirm_tab, Rect::new(0, 0, 120, 30)));
         assert!(workspace.split_focused_with_tab(ask_tab, Rect::new(0, 0, 120, 30)));
+        workspace.hovered_tab = Some(busy_tab);
 
         let backend = TestBackend::new(80, 1);
         let mut terminal = Terminal::new(backend).unwrap();
@@ -1403,6 +1428,10 @@ mod tests {
             text
         });
         assert_eq!(rendered, " 1 ⠸⠉ Busy D  2 ? Confirm  3 ? Ask ");
+        assert_eq!(
+            workspace.close_tab_at(ratatui::layout::Position::new(12, 0)),
+            None
+        );
         assert!(!rendered.contains("Busy B"));
         assert!(!rendered.contains("Confirm ?"));
         assert!(!rendered.contains("Ask ?"));
@@ -1450,6 +1479,7 @@ mod tests {
         workspace.focus_tab(first_tab);
         assert!(workspace.split_focused_with_tab(third_tab, Rect::new(0, 0, 120, 30)));
         assert!(workspace.focus_tab(hidden_tab));
+        workspace.hovered_tab = Some(first_tab);
         assert_eq!(workspace.visible_pane_count(), 1);
         assert_eq!(
             workspace.split_tab_groups(),
@@ -1480,6 +1510,11 @@ mod tests {
         assert_eq!(buffer[(7, 0)].bg, theme().surface);
         assert_eq!(buffer[(16, 0)].symbol(), " ");
         assert_eq!(buffer[(16, 0)].bg, theme().background);
+        assert_eq!(buffer[(6, 0)].symbol(), "×");
+        assert_eq!(
+            workspace.close_tab_at(ratatui::layout::Position::new(6, 0)),
+            Some(first_tab)
+        );
         assert_eq!(buffer[(6, 0)].bg, theme().surface);
         assert_eq!(buffer[(17, 0)].bg, theme().surface);
 
