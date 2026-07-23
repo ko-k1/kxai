@@ -419,10 +419,12 @@ impl App {
             let has_pending_messages = !tab.chat.pending_session_messages().is_empty();
             let has_token_update = tab.chat.session_token_needs_sync();
             let has_telemetry_update = tab.chat.session_telemetry_needs_sync();
-            if !has_pending_messages && !has_token_update && !has_telemetry_update {
+            let needs_session = tab.session_id.is_none() && tab.chat.has_queued_turn();
+            if !has_pending_messages && !has_token_update && !has_telemetry_update && !needs_session
+            {
                 continue;
             }
-            if tab.session_id.is_none() && !has_pending_messages {
+            if tab.session_id.is_none() && !has_pending_messages && !needs_session {
                 tab.chat.mark_session_token_synced();
                 tab.chat.mark_session_telemetry_synced();
                 continue;
@@ -920,9 +922,14 @@ impl App {
         if should_compact && self.start_chat_compaction(Some(turn.clone()), true) {
             return;
         }
-        if let Some(chat) = self.chat_model_mut() {
+        let sent = if let Some(chat) = self.chat_model_mut() {
             chat.fit_prepared_turn(&mut turn);
-            chat.send_prepared(turn);
+            chat.send_prepared(turn)
+        } else {
+            false
+        };
+        if sent {
+            self.sync_chat_session();
         }
     }
 

@@ -560,6 +560,38 @@ mod tests {
     }
 
     #[test]
+    fn first_message_creates_session_immediately() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("session-on-first-send");
+        let mut app = test_app(&root);
+        app.connected = true;
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.input = "first question".into();
+            chat.cursor = chat.input.len();
+        }
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
+        ));
+
+        let tab = app.chat_workspace().unwrap().focused_tab().unwrap();
+        let session_id = tab
+            .session_id
+            .expect("accepted first message should create a session");
+        assert_eq!(app.session_store.current_id, Some(session_id));
+        assert_eq!(app.session_store.sessions.len(), 1);
+        assert_eq!(app.session_store.sessions[0].id, session_id);
+        assert_eq!(app.session_store.sessions[0].message_count, 0);
+        assert_eq!(tab.chat.pending_model_messages().len(), 1);
+        assert!(!tab.chat.agent_busy);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn sync_chat_session_persists_inactive_live_tabs() {
         use kxai_core::tool::ChatMessage;
 

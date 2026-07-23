@@ -36,9 +36,13 @@ impl ChatModel {
         self.pending_turn.as_deref().unwrap_or_default()
     }
 
-    pub fn send_prepared(&mut self, turn: PreparedChatTurn) {
+    pub(crate) fn has_queued_turn(&self) -> bool {
+        self.pending_input.is_some()
+    }
+
+    pub fn send_prepared(&mut self, turn: PreparedChatTurn) -> bool {
         if turn.visible_prompt.is_empty() || self.agent_busy {
-            return;
+            return false;
         }
 
         let input = turn.visible_prompt;
@@ -62,6 +66,7 @@ impl ChatModel {
         self.failed_turn = None;
         self.pending_turn = Some(turn.messages);
         self.pending_input = Some(input);
+        true
     }
 
     pub fn retry_last_input(&mut self) {
