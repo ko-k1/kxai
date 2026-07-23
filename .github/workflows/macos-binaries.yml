@@ -1,0 +1,32 @@
+name: macOS binaries
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build
+        run: cargo build --release --locked --workspace --exclude kxai-gui --target ${{ matrix.target }}
+      - name: Package
+        run: tar -czf "$GITHUB_WORKSPACE/kxai-${{ matrix.target }}.tar.gz" -C "target/${{ matrix.target }}/release" kxai-cli kxaid kxai-tui
+      - uses: actions/upload-artifact@v7
+        with:
+          path: kxai-${{ matrix.target }}.tar.gz
+          archive: false
