@@ -646,6 +646,31 @@ mod tests {
     }
 
     #[test]
+    fn streaming_entries_follow_only_when_view_is_at_bottom() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::unbounded_channel();
+        chat.event_rx = rx;
+        chat.agent_busy = true;
+        chat.max_scroll = 12;
+        chat.scroll = 4;
+        chat.auto_scroll = false;
+
+        tx.send(ChatEvent::Token("first streamed row".into()))
+            .unwrap();
+        chat.poll_events();
+
+        assert_eq!(chat.scroll, 4);
+        assert!(!chat.auto_scroll);
+
+        chat.scroll = chat.max_scroll;
+        tx.send(ChatEvent::ThoughtDelta("next streamed row".into()))
+            .unwrap();
+        chat.poll_events();
+
+        assert!(chat.auto_scroll);
+    }
+
+    #[test]
     fn completed_thought_events_create_collapsed_rows_and_skip_empty_text() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         let (tx, rx) = mpsc::unbounded_channel();

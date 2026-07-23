@@ -203,17 +203,13 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         KeyCode::Up => {
-            if chat.input.is_empty() {
-                chat.scroll_up();
-            } else {
-                let prev = chat.cursor;
-                chat.cursor_up();
-                if chat.cursor == prev {
-                    if chat.cursor == 0 {
-                        chat.history_up();
-                    } else {
-                        chat.cursor = 0;
-                    }
+            let prev = chat.cursor;
+            chat.cursor_up();
+            if chat.cursor == prev {
+                if chat.cursor == 0 {
+                    chat.history_up();
+                } else {
+                    chat.cursor = 0;
                 }
             }
             false
@@ -227,17 +223,13 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         KeyCode::Down => {
-            if chat.input.is_empty() {
-                chat.scroll_down();
-            } else {
-                let prev = chat.cursor;
-                chat.cursor_down();
-                if chat.cursor == prev {
-                    if chat.cursor == chat.input.len() {
-                        chat.history_down();
-                    } else {
-                        chat.cursor = chat.input.len();
-                    }
+            let prev = chat.cursor;
+            chat.cursor_down();
+            if chat.cursor == prev {
+                if chat.cursor == chat.input.len() {
+                    chat.history_down();
+                } else {
+                    chat.cursor = chat.input.len();
                 }
             }
             false
@@ -556,6 +548,55 @@ mod tests {
                 .text
                 .contains("draft preserved")
         );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn arrow_keys_browse_input_history_without_scrolling_transcript() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("input-history-arrows");
+        let mut app = test_app(&root);
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.send("previous prompt".into());
+            chat.scroll = 8;
+        }
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)
+        ));
+        {
+            let chat = app.chat_model().unwrap();
+            assert_eq!(chat.input, "previous prompt");
+            assert_eq!(chat.scroll, 8);
+            assert_eq!(chat.history_index, Some(0));
+        }
+
+        app.chat_model_mut().unwrap().cursor = "previous prompt".len();
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)
+        ));
+        {
+            let chat = app.chat_model().unwrap();
+            assert!(chat.input.is_empty());
+            assert_eq!(chat.scroll, 8);
+            assert_eq!(chat.history_index, None);
+        }
+
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE)
+        ));
+        assert_eq!(app.chat_model().unwrap().scroll, 6);
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)
+        ));
+        assert_eq!(app.chat_model().unwrap().scroll, 8);
+
         let _ = std::fs::remove_dir_all(root);
     }
 

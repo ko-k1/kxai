@@ -1115,7 +1115,9 @@ impl ChatModel {
     }
 
     pub fn scroll_to_end(&mut self) {
-        self.auto_scroll = true;
+        if self.auto_scroll || self.scroll >= self.max_scroll {
+            self.auto_scroll = true;
+        }
     }
 
     pub fn history_up(&mut self) {
