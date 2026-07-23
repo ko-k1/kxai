@@ -489,7 +489,15 @@ impl Renderer {
         self.lines
             .push(table_border("┌", "┬", "┐", &widths, theme().table_border));
 
+        let mut body_row_idx = 0usize;
         for (row_idx, row) in self.table_rows.iter().enumerate() {
+            let row_background = if row.is_head {
+                None
+            } else {
+                let background = (body_row_idx % 2 == 1).then_some(theme().surface);
+                body_row_idx += 1;
+                background
+            };
             let cells = (0..cols)
                 .map(|idx| {
                     row.cells
@@ -501,10 +509,10 @@ impl Renderer {
             let height = cells.iter().map(Vec::len).max().unwrap_or(1);
 
             for line_idx in 0..height {
-                let mut spans = vec![Span::styled(
-                    "│ ",
-                    Style::default().fg(theme().table_border),
-                )];
+                let mut spans = vec![
+                    Span::styled("│", Style::default().fg(theme().table_border)),
+                    Span::styled(" ", table_row_style(Style::default(), row_background)),
+                ];
                 for col_idx in 0..cols {
                     let line = cells[col_idx]
                         .get(line_idx)
@@ -512,24 +520,37 @@ impl Renderer {
                         .unwrap_or_else(|| Line::from(""));
                     let content_width = line.width();
                     for span in line.spans {
-                        let span = if row.is_head {
-                            Span::styled(
-                                span.content.into_owned(),
-                                span.style.add_modifier(Modifier::BOLD),
-                            )
+                        let style = if row.is_head {
+                            span.style.add_modifier(Modifier::BOLD)
                         } else {
-                            span
+                            span.style
                         };
-                        spans.push(span);
+                        spans.push(Span::styled(
+                            span.content.into_owned(),
+                            table_row_style(style, row_background),
+                        ));
                     }
                     if widths[col_idx] > content_width {
-                        spans.push(Span::raw(" ".repeat(widths[col_idx] - content_width)));
+                        spans.push(Span::styled(
+                            " ".repeat(widths[col_idx] - content_width),
+                            table_row_style(Style::default(), row_background),
+                        ));
                     }
-                    let separator = if col_idx + 1 == cols { " │" } else { " │ " };
-                    spans.push(Span::styled(
-                        separator,
-                        Style::default().fg(theme().table_border),
-                    ));
+                    if col_idx + 1 == cols {
+                        spans.push(Span::styled(
+                            " ",
+                            table_row_style(Style::default(), row_background),
+                        ));
+                        spans.push(Span::styled("│", Style::default().fg(theme().table_border)));
+                    } else {
+                        spans.push(Span::styled(
+                            " │ ",
+                            table_row_style(
+                                Style::default().fg(theme().table_border),
+                                row_background,
+                            ),
+                        ));
+                    }
                 }
                 self.lines.push(Line::from(spans));
             }
@@ -551,6 +572,14 @@ impl Renderer {
         }
     }
 }
+
+fn table_row_style(style: Style, background: Option<Color>) -> Style {
+    match background {
+        Some(background) if style.bg.is_none() => style.bg(background),
+        _ => style,
+    }
+}
+
 fn heading_color(level: HeadingLevel) -> Color {
     match level {
         HeadingLevel::H1 => theme().heading_1,
@@ -703,6 +732,136 @@ mod tests {
 
         assert!(plain(&wide).join("\n").contains("Name"));
         assert!(plain(&narrow).iter().all(|line| line.chars().count() <= 24));
+    }
+
+    #[test]
+    fn stripes_every_second_table_body_row() {
+        let lines = render(
+            "| Header |\n| --- |\n| first |\n| second |\n| third |\n| fourth |",
+            80,
+        );
+
+        for (text, expected_background) in [
+            ("Header", None),
+            ("first", None),
+            ("second", Some(theme().surface)),
+            ("third", None),
+            ("fourth", Some(theme().surface)),
+        ] {
+            let line = lines
+                .iter()
+                .find(|line| line.spans.iter().any(|span| span.content.contains(text)))
+                .unwrap_or_else(|| panic!("missing rendered table row: {text}"));
+
+            if let Some(background) = expected_background {
+                assert_eq!(
+                    line.spans.first().map(|span| span.content.as_ref()),
+                    Some("│")
+                );
+                assert_eq!(line.spans.first().and_then(|span| span.style.bg), None);
+                assert_eq!(
+                    line.spans.last().map(|span| span.content.as_ref()),
+                    Some("│")
+                );
+                assert_eq!(line.spans.last().and_then(|span| span.style.bg), None);
+                assert!(
+                    line.spans[1..line.spans.len() - 1]
+                        .iter()
+                        .all(|span| span.style.bg == Some(background)),
+                    "unexpected inner background in rendered table row: {text}"
+                );
+            } else {
+                assert!(
+                    line.spans.iter().all(|span| span.style.bg.is_none()),
+                    "unexpected background in rendered table row: {text}"
+                );
+            }
+        }
+
+        assert!(
+            lines
+                .iter()
+                .filter(|line| line.spans.iter().any(|span| span.content.contains('─')))
+                .all(|line| line.spans.iter().all(|span| span.style.bg.is_none()))
+        );
+    }
+
+    #[test]
+    fn striped_table_rows_fill_every_wrapped_visual_line() {
+        let lines = render(
+            "| Value |\n| --- |\n| first |\n| a striped row with enough words to wrap |",
+            16,
+        );
+        let striped_lines = lines
+            .iter()
+            .filter(|line| {
+                line.spans
+                    .iter()
+                    .any(|span| span.style.bg == Some(theme().surface))
+            })
+            .collect::<Vec<_>>();
+
+        assert!(
+            striped_lines.len() > 1,
+            "the striped logical row should wrap onto multiple visual lines"
+        );
+        for line in striped_lines {
+            assert_eq!(
+                line.spans.first().map(|span| span.content.as_ref()),
+                Some("│")
+            );
+            assert_eq!(line.spans.first().and_then(|span| span.style.bg), None);
+            assert_eq!(
+                line.spans.last().map(|span| span.content.as_ref()),
+                Some("│")
+            );
+            assert_eq!(line.spans.last().and_then(|span| span.style.bg), None);
+            assert!(
+                line.spans[1..line.spans.len() - 1]
+                    .iter()
+                    .all(|span| span.style.bg == Some(theme().surface))
+            );
+        }
+    }
+
+    #[test]
+    fn striped_table_rows_preserve_inline_code_backgrounds() {
+        let lines = render("| Value |\n| --- |\n| first |\n| before `code` after |", 80);
+        let striped_line = lines
+            .iter()
+            .find(|line| line.spans.iter().any(|span| span.content.contains("code")))
+            .expect("missing striped row with inline code");
+
+        assert!(striped_line.spans.iter().any(|span| {
+            span.content.contains("code") && span.style.bg == Some(theme().inline_code_bg)
+        }));
+        assert_eq!(
+            striped_line.spans.first().map(|span| span.content.as_ref()),
+            Some("│")
+        );
+        assert_eq!(
+            striped_line.spans.first().and_then(|span| span.style.bg),
+            None
+        );
+        assert_eq!(
+            striped_line.spans.last().map(|span| span.content.as_ref()),
+            Some("│")
+        );
+        assert_eq!(
+            striped_line.spans.last().and_then(|span| span.style.bg),
+            None
+        );
+        assert!(
+            striped_line.spans[1..striped_line.spans.len() - 1]
+                .iter()
+                .all(|span| {
+                    if span.content.contains("code") {
+                        span.style.bg == Some(theme().inline_code_bg)
+                    } else {
+                        span.style.bg == Some(theme().surface)
+                    }
+                })
+        );
     }
 
     #[test]

@@ -8,6 +8,7 @@ use syntect::highlighting::{
     ThemeItem, ThemeSettings,
 };
 use syntect::parsing::{SyntaxReference, SyntaxSet};
+use syntect::util::LinesWithEndings;
 
 use crate::view::theme::theme;
 
@@ -130,7 +131,7 @@ pub(super) fn highlight_code_lines(
     let mut highlighter = HighlightLines::new(syntax, syntax_theme());
     let mut out = Vec::new();
 
-    for raw_line in code.lines() {
+    for raw_line in LinesWithEndings::from(code) {
         let raw_line = strip_terminal_controls(raw_line);
         let spans = highlight_code_line_with(&mut highlighter, &raw_line, theme().code_bg);
         out.extend(wrap_code_spans(spans, content_width));
@@ -158,7 +159,12 @@ fn highlight_code_line_with(
         .highlight_line(code, syntax_set())
         .unwrap_or_else(|_| vec![(syntect::highlighting::Style::default(), code)])
         .into_iter()
-        .map(|(style, text)| Span::styled(text.to_string(), syntax_style(&style, bg)))
+        .map(|(style, text)| {
+            Span::styled(
+                text.strip_suffix('\n').unwrap_or(text).to_string(),
+                syntax_style(&style, bg),
+            )
+        })
         .collect()
 }
 
@@ -204,4 +210,59 @@ pub(super) fn code_pane_line(content: Vec<Span<'static>>, width: usize) -> Line<
     ]);
 
     Line::from(spans)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn foreground_for(lines: &[Vec<Span<'static>>], text: &str) -> Option<Color> {
+        lines
+            .iter()
+            .flatten()
+            .find(|span| span.content.contains(text))
+            .and_then(|span| span.style.fg)
+    }
+
+    #[test]
+    fn line_comments_do_not_color_following_lines() {
+        for (language, code, next_line_text) in [
+            ("rust", "// one-line comment\nlet value = 1;\n", "let"),
+            (
+                "javascript",
+                "// one-line comment\nconst value = 1;\n",
+                "const",
+            ),
+            ("python", "# one-line comment\ndef value():\n", "def"),
+            ("sql", "-- one-line comment\nSELECT 1;\n", "SELECT"),
+            ("bash", "# one-line comment\nif true; then\n", "if"),
+            ("yaml", "# one-line comment\nkey: value\n", "key"),
+            ("c", "// one-line comment\nint value;\n", "int"),
+        ] {
+            let lines = highlight_code_lines(code, Some(language), 80);
+
+            assert_eq!(
+                foreground_for(&lines, "comment"),
+                Some(theme().muted),
+                "comment was not highlighted for {language}"
+            );
+            assert_ne!(
+                foreground_for(&lines, next_line_text),
+                Some(theme().muted),
+                "comment color leaked into the next {language} line"
+            );
+        }
+    }
+
+    #[test]
+    fn multiline_comments_remain_colored_until_they_close() {
+        let lines = highlight_code_lines(
+            "/* opening comment\ncontinued */\nlet value = 1;\n",
+            Some("rust"),
+            80,
+        );
+
+        assert_eq!(foreground_for(&lines, "continued"), Some(theme().muted));
+        assert_eq!(foreground_for(&lines, "let"), Some(theme().accent));
+    }
 }
