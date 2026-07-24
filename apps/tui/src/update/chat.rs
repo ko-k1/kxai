@@ -955,6 +955,146 @@ mod tests {
     }
 
     #[test]
+    fn wheel_over_transcript_and_input_scrolls_without_browsing_history() {
+        use crate::model::chat::HitArea;
+        use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+        use ratatui::layout::Rect;
+
+        let root = test_root("mouse-wheel-chat-rows");
+        let mut app = test_app(&root);
+        let tab_id = app.chat_workspace().unwrap().focused_tab_id();
+        {
+            let workspace = app.chat_workspace_mut().unwrap();
+            workspace.pane_hit_areas = vec![HitArea {
+                id: tab_id,
+                area: Rect::new(0, 1, 80, 20),
+            }];
+            let chat = &mut workspace.tab_mut(tab_id).unwrap().chat;
+            chat.send("previous prompt".into());
+            chat.history_up();
+            chat.scroll = 10;
+            chat.max_scroll = 20;
+        }
+
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::ScrollUp,
+                column: 20,
+                row: 5,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        {
+            let chat = app.chat_model().unwrap();
+            assert_eq!(chat.scroll, 8);
+            assert_eq!(chat.input, "previous prompt");
+            assert_eq!(chat.history_index, Some(0));
+        }
+
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::ScrollDown,
+                column: 20,
+                row: 19,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        {
+            let chat = app.chat_model().unwrap();
+            assert_eq!(chat.scroll, 10);
+            assert_eq!(chat.input, "previous prompt");
+            assert_eq!(chat.history_index, Some(0));
+        }
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn wheel_in_split_pane_routes_both_chat_rows_without_touching_input_history() {
+        use crate::model::chat::HitArea;
+        use crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+        use ratatui::layout::Rect;
+
+        let root = test_root("mouse-wheel-split-chat-rows");
+        let mut app = test_app(&root);
+        let first_id = app.chat_workspace().unwrap().focused_tab_id();
+        let second_chat = app
+            .chat_model()
+            .unwrap()
+            .blank_with_current_defaults("second tab");
+        let second_id = app.chat_workspace_mut().unwrap().add_tab(None, second_chat);
+        assert!(
+            app.chat_workspace_mut()
+                .unwrap()
+                .split_focused_with_tab(second_id, Rect::new(0, 1, 80, 20))
+        );
+        app.focus_chat_pane(first_id);
+
+        {
+            let workspace = app.chat_workspace_mut().unwrap();
+            workspace.pane_hit_areas = vec![
+                HitArea {
+                    id: first_id,
+                    area: Rect::new(0, 1, 40, 20),
+                },
+                HitArea {
+                    id: second_id,
+                    area: Rect::new(40, 1, 40, 20),
+                },
+            ];
+            workspace.tab_mut(first_id).unwrap().chat.scroll = 6;
+            let second = &mut workspace.tab_mut(second_id).unwrap().chat;
+            second.send("second pane prompt".into());
+            second.history_up();
+            second.scroll = 10;
+            second.max_scroll = 20;
+        }
+
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::ScrollUp,
+                column: 50,
+                row: 5,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        {
+            let workspace = app.chat_workspace().unwrap();
+            let first = workspace.tab(first_id).unwrap();
+            let second = workspace.tab(second_id).unwrap();
+            assert_eq!(first.chat.scroll, 6);
+            assert_eq!(second.chat.scroll, 8);
+            assert_eq!(second.chat.input, "second pane prompt");
+            assert_eq!(second.chat.history_index, Some(0));
+            assert_eq!(workspace.focused_pane_tab_id(), first_id);
+        }
+
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::ScrollDown,
+                column: 50,
+                row: 19,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+
+        let workspace = app.chat_workspace().unwrap();
+        let first = workspace.tab(first_id).unwrap();
+        let second = workspace.tab(second_id).unwrap();
+        assert_eq!(first.chat.scroll, 6);
+        assert_eq!(second.chat.scroll, 10);
+        assert_eq!(second.chat.input, "second pane prompt");
+        assert_eq!(second.chat.history_index, Some(0));
+        assert_eq!(workspace.focused_pane_tab_id(), first_id);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn mouse_pane_focus_and_scrollbar_route_to_target_pane() {
         use crate::model::chat::{ChatEntry, ChatEntryKind, DetailToggleHitArea, HitArea};
         use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
