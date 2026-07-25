@@ -1,7 +1,19 @@
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthChar;
 
 use crate::view::theme::theme;
+
+/// Return the terminal display width of a character.
+/// Emoji and full-width CJK chars → 2, normal ASCII → 1, zero-width → 0.
+pub(super) fn char_width(ch: char) -> usize {
+    ch.width().unwrap_or(0)
+}
+
+/// Return the terminal display width of a string slice.
+pub(super) fn str_display_width(s: &str) -> usize {
+    s.chars().map(char_width).sum()
+}
 
 pub(super) fn wrap_code_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
     let width = width.max(1);
@@ -19,7 +31,7 @@ pub(super) fn wrap_code_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Ve
             }
 
             current.push((ch, style));
-            current_width += 1;
+            current_width += char_width(ch);
             if current_width >= width {
                 out.push(chars_to_spans(std::mem::take(&mut current)));
                 current_width = 0;
@@ -68,7 +80,7 @@ pub(super) fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'s
         }
 
         current.push((ch, style));
-        current_width += 1;
+        current_width += char_width(ch);
         if ch.is_whitespace() {
             last_space = Some(current.len() - 1);
         }
@@ -81,7 +93,7 @@ pub(super) fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'s
             lines.push(chars_to_line(line_chars));
             current = rest;
             trim_leading_ws(&mut current);
-            current_width = current.len();
+            current_width = current.iter().map(|(ch, _)| char_width(*ch)).sum();
             last_space = current
                 .iter()
                 .enumerate()
@@ -106,10 +118,13 @@ pub(super) fn wrap_code_line(line: &str, width: usize) -> Vec<String> {
 
     let mut out = Vec::new();
     let mut current = String::new();
+    let mut current_width = 0usize;
     for ch in line.chars() {
         current.push(ch);
-        if current.chars().count() >= width {
+        current_width += char_width(ch);
+        if current_width >= width {
             out.push(std::mem::take(&mut current));
+            current_width = 0;
         }
     }
     if !current.is_empty() {
@@ -163,7 +178,11 @@ pub(super) fn quote_prefix(depth: usize) -> Vec<Span<'static>> {
 }
 
 pub(super) fn prefix_width(spans: &[Span<'static>]) -> usize {
-    spans.iter().map(|span| span.content.chars().count()).sum()
+    spans
+        .iter()
+        .flat_map(|span| span.content.chars())
+        .map(char_width)
+        .sum()
 }
 
 pub(super) fn spans_text_width(spans: &[Span<'static>]) -> usize {
@@ -171,7 +190,8 @@ pub(super) fn spans_text_width(spans: &[Span<'static>]) -> usize {
         .iter()
         .flat_map(|span| span.content.chars())
         .filter(|ch| *ch != '\n')
-        .count()
+        .map(char_width)
+        .sum()
 }
 pub(super) fn trim_blank_edges(lines: &mut Vec<Line<'static>>) {
     while lines.first().is_some_and(|line| line.width() == 0) {

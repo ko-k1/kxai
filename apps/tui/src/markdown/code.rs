@@ -13,7 +13,7 @@ use syntect::util::LinesWithEndings;
 use crate::view::theme::theme;
 
 use super::sanitize::strip_terminal_controls;
-use super::wrap::{spans_text_width, wrap_code_spans};
+use super::wrap::{char_width, spans_text_width, wrap_code_spans};
 
 // Syntect assigns category markers; syntax_style maps them to the active RGB or ANSI palette.
 const SYNTAX_TEXT: u8 = 1;
@@ -171,23 +171,38 @@ fn highlight_code_line_with(
 pub(super) fn code_block_width(code: &str, label: &str, max_width: usize) -> usize {
     let longest_code_line = code
         .lines()
-        .map(|line| line.chars().count())
+        .map(|line| line.chars().map(char_width).sum::<usize>())
         .max()
         .unwrap_or(0);
     let content_width = longest_code_line + 4;
-    let label_width = format!("─ {label} ").chars().count() + 2;
+    let label_width = format!("─ {label} ").chars().map(char_width).sum::<usize>() + 2;
 
     content_width.max(label_width).max(8).min(max_width.max(4))
 }
 
 pub(super) fn code_block_label(label: &str, width: usize) -> String {
-    let max_chars = width.saturating_sub(2);
+    // The label consists of ASCII box-drawing chars and the language tag.
+    // We measure by display width for correctness, then truncate.
     let label_text = format!("─ {label} ");
-    if label_text.chars().count() <= max_chars {
+    let label_display_width: usize = label_text.chars().map(char_width).sum();
+    let max_display_width = width.saturating_sub(2);
+
+    if label_display_width <= max_display_width {
         return label_text;
     }
 
-    label_text.chars().take(max_chars).collect()
+    // Truncate to fit within max_display_width display columns.
+    let mut used = 0usize;
+    let mut result = String::new();
+    for ch in label_text.chars() {
+        let w = char_width(ch);
+        if used + w > max_display_width {
+            break;
+        }
+        result.push(ch);
+        used += w;
+    }
+    result
 }
 
 pub(super) fn code_pane_line(content: Vec<Span<'static>>, width: usize) -> Line<'static> {

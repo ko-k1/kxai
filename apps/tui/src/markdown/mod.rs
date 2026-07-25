@@ -16,7 +16,8 @@ use self::code::{code_block_label, code_block_width, code_pane_line, highlight_c
 use self::sanitize::{strip_emojis, strip_html_tags};
 use self::table::{fit_table_width, table_border};
 use self::wrap::{
-    prefix_width, quote_prefix, spans_text_width, trim_blank_edges, wrap_code_line, wrap_spans,
+    prefix_width, quote_prefix, spans_text_width, str_display_width, trim_blank_edges,
+    wrap_code_line, wrap_spans,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -424,7 +425,7 @@ impl Renderer {
         let label = lang.unwrap_or("code");
         let width = code_block_width(code, label, max_width);
         let label_text = code_block_label(label, width);
-        let top_fill = width.saturating_sub(label_text.chars().count() + 2);
+        let top_fill = width.saturating_sub(str_display_width(&label_text) + 2);
         self.lines.push(Line::from(Span::styled(
             format!("┌{label_text}{}┐", "─".repeat(top_fill)),
             Style::default().fg(theme().code_border),
@@ -490,7 +491,7 @@ impl Renderer {
             .push(table_border("┌", "┬", "┐", &widths, theme().table_border));
 
         let mut body_row_idx = 0usize;
-        for (row_idx, row) in self.table_rows.iter().enumerate() {
+        for row in &self.table_rows {
             let row_background = if row.is_head {
                 None
             } else {
@@ -498,6 +499,7 @@ impl Renderer {
                 body_row_idx += 1;
                 background
             };
+
             let cells = (0..cols)
                 .map(|idx| {
                     row.cells
@@ -511,7 +513,7 @@ impl Renderer {
             for line_idx in 0..height {
                 let mut spans = vec![
                     Span::styled("│", Style::default().fg(theme().table_border)),
-                    Span::styled(" ", table_row_style(Style::default(), row_background)),
+                    Span::styled(" ", row_bg_style(row_background)),
                 ];
                 for col_idx in 0..cols {
                     let line = cells[col_idx]
@@ -527,25 +529,22 @@ impl Renderer {
                         };
                         spans.push(Span::styled(
                             span.content.into_owned(),
-                            table_row_style(style, row_background),
+                            row_bg_style_applied(style, row_background),
                         ));
                     }
                     if widths[col_idx] > content_width {
                         spans.push(Span::styled(
                             " ".repeat(widths[col_idx] - content_width),
-                            table_row_style(Style::default(), row_background),
+                            row_bg_style(row_background),
                         ));
                     }
                     if col_idx + 1 == cols {
-                        spans.push(Span::styled(
-                            " ",
-                            table_row_style(Style::default(), row_background),
-                        ));
+                        spans.push(Span::styled(" ", row_bg_style(row_background)));
                         spans.push(Span::styled("│", Style::default().fg(theme().table_border)));
                     } else {
                         spans.push(Span::styled(
                             " │ ",
-                            table_row_style(
+                            row_bg_style_applied(
                                 Style::default().fg(theme().table_border),
                                 row_background,
                             ),
@@ -555,47 +554,52 @@ impl Renderer {
                 self.lines.push(Line::from(spans));
             }
 
-            if row.is_head || row_idx + 1 == self.table_rows.len() {
-                let (left, mid, right) = if row_idx + 1 == self.table_rows.len() {
-                    ("└", "┴", "┘")
-                } else {
-                    ("├", "┼", "┤")
-                };
-                self.lines.push(table_border(
-                    left,
-                    mid,
-                    right,
-                    &widths,
-                    theme().table_border,
-                ));
+            if row.is_head {
+                self.lines
+                    .push(table_border("├", "┼", "┤", &widths, theme().table_border));
             }
         }
+
+        self.lines
+            .push(table_border("└", "┴", "┘", &widths, theme().table_border));
     }
 }
 
-fn table_row_style(style: Style, background: Option<Color>) -> Style {
+fn row_bg_style(background: Option<Color>) -> Style {
     match background {
-        Some(background) if style.bg.is_none() => style.bg(background),
+        Some(bg) => Style::default().bg(bg),
+        None => Style::default(),
+    }
+}
+
+fn row_bg_style_applied(style: Style, background: Option<Color>) -> Style {
+    match background {
+        Some(bg) if style.bg.is_none() => style.bg(bg),
         _ => style,
     }
 }
 
 fn heading_color(level: HeadingLevel) -> Color {
+    let colors = theme();
     match level {
-        HeadingLevel::H1 => theme().heading_1,
-        HeadingLevel::H2 => theme().heading_2,
-        _ => theme().heading_3,
+        HeadingLevel::H1 => colors.heading_1,
+        HeadingLevel::H2 => colors.heading_2,
+        HeadingLevel::H3 => colors.heading_3,
+        HeadingLevel::H4 => colors.heading_3,
+        HeadingLevel::H5 => colors.muted,
+        HeadingLevel::H6 => colors.muted,
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn render(text: &str, width: usize) -> Vec<Line<'static>> {
+    fn render(text: &str, max_width: usize) -> Vec<Line<'static>> {
         render_markdown(
             text,
             MarkdownRenderOptions {
-                max_width: Some(width),
+                max_width: Some(max_width),
                 mode: MarkdownRenderMode::Final,
             },
         )
@@ -613,6 +617,32 @@ mod tests {
             .collect()
     }
 
+    /// Extract code-block lines (those containing ┌ or ┘, but not ┬┼┴).
+    fn code_block_lines<'a>(lines: &'a [Line<'static>]) -> Vec<&'a Line<'static>> {
+        lines
+            .iter()
+            .filter(|l| {
+                l.spans.iter().any(|s| {
+                    s.content.contains('┌') || s.content.contains('┘')
+                }) && !l.spans.iter().any(|s| {
+                    s.content.contains('┬') || s.content.contains('┼') || s.content.contains('┴')
+                })
+            })
+            .collect()
+    }
+
+    fn assert_no_terminal_controls(lines: &[Line<'static>]) {
+        assert!(
+            !lines
+                .iter()
+                .flat_map(|line| line.spans.iter())
+                .flat_map(|span| span.content.chars())
+                .any(char::is_control)
+        );
+    }
+
+    // ── inline rendering ─────────────────────────────────────────
+
     #[test]
     fn renders_heading_emphasis_inline_code_links_and_strike() {
         let lines = render(
@@ -629,78 +659,13 @@ mod tests {
     }
 
     #[test]
-    fn renders_code_blocks_differently_for_streaming_and_final() {
-        let source = "```rust\nfn main() {}\n```";
-        let streaming = render_markdown(
-            source,
-            MarkdownRenderOptions {
-                max_width: Some(40),
-                mode: MarkdownRenderMode::Streaming,
-            },
-        );
-        let final_lines = render_markdown(
-            source,
-            MarkdownRenderOptions {
-                max_width: Some(40),
-                mode: MarkdownRenderMode::Final,
-            },
-        );
-
-        assert!(plain(&streaming).join("\n").contains("rust"));
-        assert!(plain(&streaming).join("\n").contains("fn main"));
-        assert_eq!(plain(&streaming), plain(&final_lines));
-        let syntax_colors = final_lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .filter(|span| span.style.bg == Some(theme().code_bg))
-            .filter_map(|span| span.style.fg)
-            .collect::<std::collections::HashSet<_>>();
-        assert!(syntax_colors.len() > 1);
+    fn wraps_long_paragraphs() {
+        let lines = render("alpha beta gamma delta epsilon", 12);
+        assert!(lines.len() > 1);
+        assert!(plain(&lines).iter().all(|line| line.chars().count() <= 12));
     }
 
-    #[test]
-    fn code_blocks_fill_width_and_preserve_wrapped_indentation() {
-        let source = "```text\n    abcdefghijklmnopqrstuvwxyz\n```";
-        let lines = render_markdown(
-            source,
-            MarkdownRenderOptions {
-                max_width: Some(16),
-                mode: MarkdownRenderMode::Final,
-            },
-        );
-        let text = plain(&lines);
-
-        assert!(text.iter().all(|line| line.chars().count() == 16));
-        assert!(text.first().is_some_and(|line| line.starts_with('┌')));
-        assert!(text.last().is_some_and(|line| line.starts_with('└')));
-        assert!(text.iter().any(|line| line.ends_with('│')));
-        assert!(text.iter().any(|line| line.contains("    abcdefgh")));
-    }
-
-    #[test]
-    fn code_blocks_fit_content_while_rules_use_full_requested_width() {
-        let lines = render_markdown(
-            "```text\nwide\n```\n\n---",
-            MarkdownRenderOptions {
-                max_width: Some(140),
-                mode: MarkdownRenderMode::Final,
-            },
-        );
-        let text = plain(&lines);
-
-        assert!(
-            text.iter()
-                .any(|line| line.starts_with('┌') && line.chars().count() == 9)
-        );
-        assert!(
-            text.iter()
-                .any(|line| line.starts_with('└') && line.chars().count() == 9)
-        );
-        assert!(
-            text.iter()
-                .any(|line| { line.chars().all(|ch| ch == '─') && line.chars().count() == 140 })
-        );
-    }
+    // ── lists & blockquotes ─────────────────────────────────────
 
     #[test]
     fn renders_task_and_nested_lists() {
@@ -724,14 +689,230 @@ mod tests {
         })));
     }
 
+    // ── HTML & terminal sanitization ────────────────────────────
+
+    #[test]
+    fn strips_html_tags() {
+        let lines = render("a <span>hidden</span><br>b", 80);
+        let text = plain(&lines).join(" ");
+        assert!(!text.contains("<span>"));
+        assert!(text.contains("a hidden b"));
+    }
+
+    #[test]
+    fn strips_terminal_controls_from_markdown_output() {
+        let lines = render(
+            "\x1b]52;c;secret\x07plain `co\x1b[31mde`\n\n```ru\x1b[31mst\nfn\x1b[2J main() {}\n```\n<span>x\x1b[2Jy</span>",
+            80,
+        );
+        assert_no_terminal_controls(&lines);
+        let text = plain(&lines).join("\n");
+        assert!(text.contains("plain"));
+        assert!(text.contains("code"));
+        assert!(text.contains("fn main"));
+    }
+
+    #[test]
+    fn markdown_fuzz_cases_do_not_emit_terminal_controls() {
+        for case in [
+            "\0\x1b[31mred",
+            "<a\x1b[1m>text</a>",
+            "```text\n\x1b]0;title\x07body\n```",
+            "| a |\n| - |\n| \x1b[2J |",
+            "> quote\x08\n- item\x1f",
+        ] {
+            assert_no_terminal_controls(&render(case, 24));
+        }
+    }
+
+    // ── code blocks ─────────────────────────────────────────────
+
+    #[test]
+    fn renders_code_blocks_differently_for_streaming_and_final() {
+        let source = "```rust\nfn main() {}\n```";
+        let streaming = render_markdown(
+            source,
+            MarkdownRenderOptions {
+                max_width: Some(40),
+                mode: MarkdownRenderMode::Streaming,
+            },
+        );
+        let final_lines = render_markdown(
+            source,
+            MarkdownRenderOptions {
+                max_width: Some(40),
+                mode: MarkdownRenderMode::Final,
+            },
+        );
+        assert!(plain(&streaming).join("\n").contains("rust"));
+        assert!(plain(&streaming).join("\n").contains("fn main"));
+        assert_eq!(plain(&streaming), plain(&final_lines));
+        let syntax_colors = final_lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .filter(|span| span.style.bg == Some(theme().code_bg))
+            .filter_map(|span| span.style.fg)
+            .collect::<std::collections::HashSet<_>>();
+        assert!(syntax_colors.len() > 1);
+    }
+
+    #[test]
+    fn code_blocks_fill_width_and_preserve_wrapped_indentation() {
+        let source = "```text\n    abcdefghijklmnopqrstuvwxyz\n```";
+        let lines = render_markdown(
+            source,
+            MarkdownRenderOptions {
+                max_width: Some(16),
+                mode: MarkdownRenderMode::Final,
+            },
+        );
+        let text = plain(&lines);
+        assert!(text.iter().all(|line| line.chars().count() == 16));
+        assert!(text.first().is_some_and(|line| line.starts_with('┌')));
+        assert!(text.last().is_some_and(|line| line.starts_with('└')));
+        assert!(text.iter().any(|line| line.ends_with('│')));
+        assert!(text.iter().any(|line| line.contains("    abcdefgh")));
+    }
+
+    #[test]
+    fn code_blocks_fit_content_while_rules_use_full_requested_width() {
+        let lines = render_markdown(
+            "```text\nwide\n```\n\n---",
+            MarkdownRenderOptions {
+                max_width: Some(140),
+                mode: MarkdownRenderMode::Final,
+            },
+        );
+        let text = plain(&lines);
+        assert!(
+            text.iter()
+                .any(|line| line.starts_with('┌') && line.chars().count() == 9)
+        );
+        assert!(
+            text.iter()
+                .any(|line| line.starts_with('└') && line.chars().count() == 9)
+        );
+        assert!(
+            text.iter()
+                .any(|line| { line.chars().all(|ch| ch == '─') && line.chars().count() == 140 })
+        );
+    }
+
+    // ── code block width uniformity (CJK / emoji) ───────────────
+
+    #[test]
+    fn code_block_emoji_borders_are_uniform_width() {
+        let lines = render("```text\nhello 👋\n```", 80);
+        let cb = code_block_lines(&lines);
+        assert!(!cb.is_empty(), "should have code block lines");
+        let widths: Vec<usize> = cb.iter().map(|l| l.width()).collect();
+        assert!(
+            widths.iter().all(|&w| w == widths[0]),
+            "code block lines must all have same display width, got: {widths:?}"
+        );
+    }
+
+    #[test]
+    fn code_block_cjk_borders_are_uniform_width() {
+        let lines = render("```text\n你好世界\n```", 80);
+        let cb = code_block_lines(&lines);
+        assert!(!cb.is_empty());
+        let widths: Vec<usize> = cb.iter().map(|l| l.width()).collect();
+        assert!(
+            widths.iter().all(|&w| w == widths[0]),
+            "CJK code block lines must all have same display width, got: {widths:?}"
+        );
+    }
+
+    #[test]
+    fn code_block_mixed_emoji_cjk_borders_are_uniform_width() {
+        let lines = render("```rust\n// 注释 👋\nlet x = 1;\n```", 80);
+        let cb = code_block_lines(&lines);
+        assert!(!cb.is_empty());
+        let widths: Vec<usize> = cb.iter().map(|l| l.width()).collect();
+        assert!(
+            widths.iter().all(|&w| w == widths[0]),
+            "mixed code block lines must all have same display width, got: {widths:?}"
+        );
+    }
+
+    #[test]
+    fn code_block_emoji_wrapping_stays_within_bounds() {
+        let lines = render("```text\nabcdefghij 👋 klmnopqrst\n```", 20);
+        let cb = code_block_lines(&lines);
+        assert!(!cb.is_empty());
+        let widths: Vec<usize> = cb.iter().map(|l| l.width()).collect();
+        assert!(
+            widths.iter().all(|&w| w == widths[0]),
+            "wrapped emoji code block lines must all have same display width, got: {widths:?}"
+        );
+    }
+
+    #[test]
+    fn code_block_fullwidth_emoji_borders_are_uniform_width() {
+        let lines = render("```text\na🎉b\n```", 80);
+        let cb = code_block_lines(&lines);
+        assert!(!cb.is_empty());
+        let widths: Vec<usize> = cb.iter().map(|l| l.width()).collect();
+        assert!(
+            widths.iter().all(|&w| w == widths[0]),
+            "fullwidth emoji code block lines must all have same display width, got: {widths:?}"
+        );
+    }
+
+    // ── tables ──────────────────────────────────────────────────
+
     #[test]
     fn renders_tables_at_wide_and_narrow_widths() {
         let table = "| Name | Notes |\n| --- | --- |\n| alpha | a long note with words |";
         let wide = render(table, 80);
         let narrow = render(table, 24);
-
         assert!(plain(&wide).join("\n").contains("Name"));
         assert!(plain(&narrow).iter().all(|line| line.chars().count() <= 24));
+    }
+
+    #[test]
+    fn table_all_lines_have_uniform_width() {
+        let lines = render("| Name | Value |\n| --- | --- |\n| foo | 42 |", 80);
+        assert!(!lines.is_empty());
+        let widths: Vec<usize> = lines.iter().map(|l| l.width()).collect();
+        assert!(
+            widths.iter().all(|&w| w == widths[0]),
+            "table lines must all have same display width, got: {widths:?}"
+        );
+    }
+
+    #[test]
+    fn table_cjk_cells_borders_are_uniform_width() {
+        let lines = render("| 名前 | 値 |\n| --- | --- |\n| 你好 | 42 |", 80);
+        assert!(!lines.is_empty());
+        let widths: Vec<usize> = lines.iter().map(|l| l.width()).collect();
+        assert!(
+            widths.iter().all(|&w| w == widths[0]),
+            "CJK table lines must all have same display width, got: {widths:?}"
+        );
+    }
+
+    #[test]
+    fn table_emoji_cells_borders_are_uniform_width() {
+        let lines = render("| Status | Note |\n| --- | --- |\n| 👍 ok | done |\n| 👎 fail | err |", 80);
+        assert!(!lines.is_empty());
+        let widths: Vec<usize> = lines.iter().map(|l| l.width()).collect();
+        assert!(
+            widths.iter().all(|&w| w == widths[0]),
+            "emoji table lines must all have same display width, got: {widths:?}"
+        );
+    }
+
+    #[test]
+    fn table_mixed_cjk_emoji_borders_are_uniform_width() {
+        let lines = render("| 項目 📋 | 状態 |\n| --- | --- |\n| 你好 👋 | ok |", 80);
+        assert!(!lines.is_empty());
+        let widths: Vec<usize> = lines.iter().map(|l| l.width()).collect();
+        assert!(
+            widths.iter().all(|&w| w == widths[0]),
+            "mixed table lines must all have same display width, got: {widths:?}"
+        );
     }
 
     #[test]
@@ -864,55 +1045,27 @@ mod tests {
         );
     }
 
-    #[test]
-    fn wraps_long_paragraphs() {
-        let lines = render("alpha beta gamma delta epsilon", 12);
-        assert!(lines.len() > 1);
-        assert!(plain(&lines).iter().all(|line| line.chars().count() <= 12));
-    }
+    // ── blockquote width uniformity ──────────────────────────────
 
     #[test]
-    fn strips_html_tags() {
-        let lines = render("a <span>hidden</span><br>b", 80);
-        let text = plain(&lines).join(" ");
-        assert!(!text.contains("<span>"));
-        assert!(text.contains("a hidden b"));
-    }
-
-    #[test]
-    fn strips_terminal_controls_from_markdown_output() {
-        let lines = render(
-            "\x1b]52;c;secret\x07plain `co\x1b[31mde`\n\n```ru\x1b[31mst\nfn\x1b[2J main() {}\n```\n<span>x\x1b[2Jy</span>",
-            80,
-        );
-
-        assert_no_terminal_controls(&lines);
-        let text = plain(&lines).join("\n");
-        assert!(text.contains("plain"));
-        assert!(text.contains("code"));
-        assert!(text.contains("fn main"));
-    }
-
-    #[test]
-    fn markdown_fuzz_cases_do_not_emit_terminal_controls() {
-        for case in [
-            "\0\x1b[31mred",
-            "<a\x1b[1m>text</a>",
-            "```text\n\x1b]0;title\x07body\n```",
-            "| a |\n| - |\n| \x1b[2J |",
-            "> quote\x08\n- item\x1f",
-        ] {
-            assert_no_terminal_controls(&render(case, 24));
-        }
-    }
-
-    fn assert_no_terminal_controls(lines: &[Line<'static>]) {
+    fn blockquote_emoji_bars_are_uniform_width() {
+        let lines = render("> hello 👋 world", 40);
+        assert!(!lines.is_empty());
+        let widths: Vec<usize> = lines.iter().map(|l| l.width()).collect();
         assert!(
-            !lines
-                .iter()
-                .flat_map(|line| line.spans.iter())
-                .flat_map(|span| span.content.chars())
-                .any(char::is_control)
+            widths.iter().all(|&w| w == widths[0]),
+            "blockquote lines must all have same display width, got: {widths:?}"
+        );
+    }
+
+    #[test]
+    fn blockquote_cjk_bars_are_uniform_width() {
+        let lines = render("> 你好世界 test", 40);
+        assert!(!lines.is_empty());
+        let widths: Vec<usize> = lines.iter().map(|l| l.width()).collect();
+        assert!(
+            widths.iter().all(|&w| w == widths[0]),
+            "CJK blockquote lines must all have same display width, got: {widths:?}"
         );
     }
 }
