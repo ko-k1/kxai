@@ -1,0 +1,10 @@
+{
+  "id": 8,
+  "method": "daemon_status",
+  "params": null,
+  "protocol_version": 1,
+  "future_trace_id": "trace-123",
+  "future_options": {
+    "resumable": true
+  }
+}

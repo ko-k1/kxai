@@ -1,6 +1,6 @@
 ---
 title: Project Progress
-last_updated: 2026-07-16
+last_updated: 2026-07-25
 ---
 
 # Project Progress
@@ -22,27 +22,30 @@ The project has shifted from "AI-assisted software development" to **general-pur
 |-----------|--------|-------|
 | `kxai-shared` — protocol, types, IDs | ✅ done | TaskKind replaced with String |
 | `kxai-core` — EventBus, Runtime, Scheduler | ✅ done | Task lifecycle, command dispatch, event sourcing |
+| `kxai-protocol` — versioned daemon contract | ✅ done | Focused DTO modules, typed methods, bounded neutral framing, compatibility fixtures |
 | `kxai-client` — DaemonClient, EventStream | ✅ done | transport, discovery, all RPC methods |
-| `kxai-agents` — WorkerAgent | ✅ done | Shared tool-loop with private write overlay; compatibility alias remains for `MockWorkerAgent` |
+| `kxai-agents` — code worker/coordinator | ✅ done | `CodeWorkerAgent` consumes a validated immutable context; `CoordinatorAgent` reconciles child runtime snapshots |
+| `kxai-application` — composition | ✅ done | Profiles/providers, repository scope, behavior routing, daemon config/bootstrap, and typed daemon services |
 | `crates/semantic` - tree-sitter stubs | parked | Stub source kept for future semantic work; not a workspace member |
-| `kxai-infrastructure` — LLM adapters, repo | ✅ done | Transactional filesystem repository, verified content-addressed stores, capability enforcement, and provider adapters. 50 tests |
+| `kxai-infrastructure` — model/repository/process adapters | ✅ done | Transactional filesystem repository, verified content-addressed stores, capability enforcement, bounded provider/process adapters, and focused fault suites |
 
-### Daemon — kxaid (60%)
+### Daemon — kxaid (80%)
 
 | Component | Status | Notes |
 |-----------|--------|-------|
-| TCP listener + connection handler | ✅ done | Split-stream, dispatch by method name |
+| TCP listener + connection handler | ✅ done | Split-stream lifecycle with typed `RpcMethod` dispatch over `DaemonApplication` |
 | Task submission via RPC | ✅ done | Creates Task, sends SubmitTask command |
-| Task list / status / agent list RPCs | ✅ done | Reads from scheduler + tasks map |
-| SubscriberRegistry | ✅ done | Wired to EventBus and fans records out to TCP subscribers |
-| Event filtering | ✅ done | Applies task/agent filters before forwarding events |
+| Task list / status / agent list RPCs | ✅ done | Shared typed application services and coherent runtime snapshot |
+| Cursor subscriptions | ✅ done | Connection-owned streams replay retained history and emit explicit terminal gaps |
+| Event filtering | ✅ done | Application converts all/task/agent protocol filters once |
 | Cancel/retry via TCP | ✅ done | Sends real CancelTask / re-submit |
 | Cancel/retry via HTTP | ✅ done | Sends real CancelTask / re-submit |
-| SSE event stream | ✅ done | Bridges EventBus broadcast channel |
+| SSE event stream | ✅ done | Global cursor IDs, replay, `Last-Event-ID`, and explicit gap/resync |
 | SPA dashboard | ✅ done | Dark theme, task list + detail + submit |
-| Real LLM agent execution | ✅ done | WorkerAgent uses configured `SamplingBackend`; `MockBackend` remains the default offline provider |
-| Config loading | ✅ done | `.kxai/kxai.toml` + CLI overrides |
-| Port file discovery | ✅ done | `.kxai/daemon.json` write/read/remove |
+| Real LLM agent execution | ✅ done | `CodeWorkerAgent` receives the profile-resolved `SamplingBackend`; the `mock` selector uses `OfflineBackend` |
+| Config loading | ✅ done | Application-owned strict TOML, CLI precedence, `.env`, offline `mock` default |
+| Port file discovery | ✅ done | Conditional project/user endpoint cleanup |
+| Shutdown ownership | ✅ done | TCP/HTTP/runtime tasks have graceful and abort-and-join deadlines |
 
 ### CLI — kxai (55%)
 
@@ -102,9 +105,13 @@ See [docs/vision/roadmap.md](docs/vision/roadmap.md) for the new phased plan.
 > See [`gaps.md`](gaps.md) for a comprehensive analysis of all gaps between
 > aspirational docs and current implementation.
 
-1. **GUI needs GPU deps** — compiles on macOS/Linux with Metal/X11 but not Windows
+1. **GUI behavior isolation/tests pending** — the package compiles in the
+   workspace gate, but Phase 11 pure-model/gateway coverage is not implemented
 2. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
 3. **Chat agent missing `run_agent_task`** — sub-agent spawning not yet wired
-4. **No node graph visualization** — Phase 2, TUI-first
+4. **Node graph visualization partial** — the TUI renderer exists; web and GUI
+   graph views remain pending
 5. **No undo system** — `/undo` command in chat not yet built
-6. **Agent generalization** — system prompts still code-centric
+6. **General-purpose worker absent** — the implemented `CodeWorkerAgent` is
+   intentionally file-scoped; non-code worker behavior remains future product
+   work

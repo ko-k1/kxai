@@ -501,6 +501,7 @@ checksum = "31b698c5f9a010f6573133b09e0de5408834d0c82f8d7475a89fc1867a71cd90"
 dependencies = [
  "axum-core",
  "bytes",
+ "form_urlencoded",
  "futures-util",
  "http",
  "http-body",
@@ -516,6 +517,7 @@ dependencies = [
  "serde_core",
  "serde_json",
  "serde_path_to_error",
+ "serde_urlencoded",
  "sync_wrapper",
  "tokio",
  "tower",
@@ -2949,13 +2951,36 @@ dependencies = [
  "anyhow",
  "async-trait",
  "chrono",
+ "globset",
  "kxai-core",
- "kxai-infrastructure",
  "kxai-shared",
  "regex",
  "serde",
  "serde_json",
+ "thiserror 2.0.19",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "kxai-application"
+version = "0.0.10"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "dotenvy",
+ "globset",
+ "kxai-agents",
+ "kxai-client",
+ "kxai-core",
+ "kxai-infrastructure",
+ "kxai-protocol",
+ "kxai-shared",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
+ "tokio",
+ "toml 0.8.23",
  "tracing",
 ]
 
@@ -2968,10 +2993,11 @@ dependencies = [
  "chrono",
  "clap",
  "dotenvy",
- "kxai-agents",
+ "kxai-application",
  "kxai-client",
  "kxai-core",
  "kxai-infrastructure",
+ "kxai-protocol",
  "kxai-shared",
  "serde",
  "serde_json",
@@ -2985,9 +3011,11 @@ dependencies = [
 name = "kxai-client"
 version = "0.0.10"
 dependencies = [
+ "kxai-protocol",
  "kxai-shared",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.19",
  "tokio",
  "tracing",
@@ -2998,7 +3026,9 @@ name = "kxai-core"
 version = "0.0.10"
 dependencies = [
  "async-trait",
+ "blake3",
  "chrono",
+ "globset",
  "kxai-shared",
  "serde",
  "serde_json",
@@ -3014,6 +3044,7 @@ dependencies = [
  "clap",
  "gpui",
  "kxai-client",
+ "kxai-protocol",
  "kxai-shared",
  "tokio",
  "tracing",
@@ -3031,7 +3062,6 @@ dependencies = [
  "futures",
  "globset",
  "httpdate",
- "kxai-client",
  "kxai-core",
  "kxai-shared",
  "regex",
@@ -3043,6 +3073,17 @@ dependencies = [
  "tokio",
  "toml 0.8.23",
  "tracing",
+]
+
+[[package]]
+name = "kxai-protocol"
+version = "0.0.10"
+dependencies = [
+ "kxai-shared",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.19",
+ "tokio",
 ]
 
 [[package]]
@@ -3066,9 +3107,11 @@ dependencies = [
  "chrono",
  "crossterm",
  "globset",
+ "kxai-application",
  "kxai-client",
  "kxai-core",
  "kxai-infrastructure",
+ "kxai-protocol",
  "kxai-shared",
  "portable-pty",
  "pulldown-cmark",
@@ -3092,21 +3135,16 @@ name = "kxaid"
 version = "0.0.10"
 dependencies = [
  "anyhow",
- "async-trait",
  "axum",
- "chrono",
  "clap",
- "dotenvy",
  "futures",
- "kxai-agents",
+ "kxai-application",
  "kxai-client",
- "kxai-core",
- "kxai-infrastructure",
+ "kxai-protocol",
  "kxai-shared",
  "serde",
  "serde_json",
  "tokio",
- "toml 0.8.23",
  "tower-http",
  "tracing",
  "tracing-subscriber",

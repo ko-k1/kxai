@@ -1,0 +1,28 @@
+//! Transport-neutral daemon protocol contracts.
+//!
+//! DTO definitions remain compatibility-backed by `kxai-shared` during the
+//! base-type migration, but this crate is the canonical transport-facing API.
+//! Framing and method ownership are native here.
+
+pub mod agent;
+pub mod chat;
+pub mod envelope;
+pub mod error;
+pub mod frame;
+pub mod method;
+pub mod profile;
+pub mod provider;
+pub mod status;
+pub mod subscription;
+pub mod task;
+
+pub use agent::*;
+pub use chat::*;
+pub use envelope::*;
+pub use error::ProtocolError;
+pub use method::{RpcMethod, UnknownRpcMethod};
+pub use profile::*;
+pub use provider::*;
+pub use status::*;
+pub use subscription::*;
+pub use task::*;

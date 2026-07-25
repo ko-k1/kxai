@@ -1,20 +1,240 @@
-use std::path::PathBuf;
+//! Validated, immutable inputs for one file-scoped code worker.
 
-use kxai_core::tool::ChatMessage;
-use kxai_infrastructure::repository::Repository;
-use kxai_shared::task::Task;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use kxai_core::chat::LlmRequestContext;
+use kxai_core::model::SamplingBackend;
+use kxai_core::repository::{Repository, validate_workspace_path};
+use kxai_core::tool::{ChatMessage, Tool};
+use kxai_core::tool_loop::ToolLoopConfig;
+use kxai_shared::error::RepoError;
+use kxai_shared::id::AgentId;
+use kxai_shared::task::{ContextKind, Scope, Task};
+
+use super::clock::WorkerClock;
 use super::prompt::is_binary_target;
 
-pub async fn assemble_context(task: &Task, repo: &dyn Repository) -> Vec<ChatMessage> {
+const MAX_TOOL_TURNS: u32 = 25;
+const MAX_TOOL_TURN_CONTINUATIONS: u32 = 7;
+const MAX_CONTEXT_FILE_BYTES: usize = 1024 * 1024;
+const MAX_CONTEXT_TOTAL_BYTES: usize = 4 * MAX_CONTEXT_FILE_BYTES;
+
+/// Provider-neutral model binding used by one code worker.
+pub struct CodeModelContext {
+    backend: Arc<dyn SamplingBackend>,
+    model_name: String,
+    system_prompt: String,
+    context_window: Option<u64>,
+}
+
+impl CodeModelContext {
+    pub fn new(
+        backend: Arc<dyn SamplingBackend>,
+        model_name: String,
+        system_prompt: String,
+        context_window: Option<u64>,
+    ) -> Self {
+        Self {
+            backend,
+            model_name,
+            system_prompt,
+            context_window,
+        }
+    }
+}
+
+/// Complete application-composed input for a code worker.
+pub struct CodeWorkerInput {
+    task: Task,
+    agent_id: AgentId,
+    repository: Arc<dyn Repository>,
+    tools: Vec<Arc<dyn Tool>>,
+    model: CodeModelContext,
+}
+
+impl CodeWorkerInput {
+    pub fn new(
+        task: Task,
+        agent_id: AgentId,
+        repository: Arc<dyn Repository>,
+        tools: Vec<Arc<dyn Tool>>,
+        model: CodeModelContext,
+    ) -> Self {
+        Self {
+            task,
+            agent_id,
+            repository,
+            tools,
+            model,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CodeWorkerBuildError {
+    #[error("code worker requires a non-empty task description")]
+    EmptyDescription,
+    #[error("code worker requires at least one file context")]
+    MissingFileScope,
+    #[error("code worker does not support {kind:?} context {id:?}")]
+    UnsupportedContextKind { kind: ContextKind, id: String },
+    #[error("code worker received {count} writable file contexts; use a coordinator")]
+    MultipleWritableTargets { count: usize },
+    #[error("code worker model name cannot be empty")]
+    EmptyModel,
+    #[error("code worker system prompt cannot be empty")]
+    EmptySystemPrompt,
+    #[error("code worker token budget must be greater than zero")]
+    ZeroTokenBudget,
+    #[error("code worker context path {path} is invalid: {source}")]
+    InvalidContextPath {
+        path: PathBuf,
+        #[source]
+        source: Box<RepoError>,
+    },
+    #[error("code worker context file {path} is {size} bytes; limit is {limit} bytes")]
+    ContextFileTooLarge {
+        path: PathBuf,
+        size: usize,
+        limit: usize,
+    },
+    #[error("code worker context is {size} bytes; aggregate limit is {limit} bytes")]
+    ContextTotalTooLarge { size: usize, limit: usize },
+    #[error("failed to assemble code context from {path}: {source}")]
+    ContextRead {
+        path: PathBuf,
+        #[source]
+        source: Box<RepoError>,
+    },
+}
+
+/// Immutable context consumed by [`super::CodeWorkerAgent`].
+pub struct WorkerContext {
+    pub(super) task: Task,
+    pub(super) agent_id: AgentId,
+    pub(super) backend: Arc<dyn SamplingBackend>,
+    pub(super) repository: Arc<dyn Repository>,
+    pub(super) tools: Arc<[Arc<dyn Tool>]>,
+    pub(super) model_name: String,
+    pub(super) system_prompt: String,
+    pub(super) messages: Arc<[ChatMessage]>,
+    pub(super) request_context: LlmRequestContext,
+    pub(super) loop_config: ToolLoopConfig,
+    pub(super) clock: Arc<dyn WorkerClock>,
+}
+
+impl WorkerContext {
+    pub(super) async fn build(
+        input: CodeWorkerInput,
+        clock: Arc<dyn WorkerClock>,
+    ) -> Result<Self, CodeWorkerBuildError> {
+        validate_task_shape(&input.task)?;
+        if input.model.model_name.trim().is_empty() {
+            return Err(CodeWorkerBuildError::EmptyModel);
+        }
+        if input.model.system_prompt.trim().is_empty() {
+            return Err(CodeWorkerBuildError::EmptySystemPrompt);
+        }
+        if input.task.budget.max_tokens == 0 {
+            return Err(CodeWorkerBuildError::ZeroTokenBudget);
+        }
+
+        let messages = assemble_context(&input.task, input.repository.as_ref()).await?;
+        let max_tokens = input.task.budget.max_tokens;
+        Ok(Self {
+            task: input.task,
+            agent_id: input.agent_id,
+            backend: input.model.backend,
+            repository: input.repository,
+            tools: input.tools.into(),
+            model_name: input.model.model_name,
+            system_prompt: input.model.system_prompt,
+            messages: messages.into(),
+            request_context: LlmRequestContext {
+                purpose: "worker".into(),
+                context_window: input.model.context_window,
+                ..LlmRequestContext::default()
+            },
+            loop_config: ToolLoopConfig::new(MAX_TOOL_TURNS)
+                .with_max_continuations(MAX_TOOL_TURN_CONTINUATIONS)
+                .with_max_total_tokens(max_tokens),
+            clock,
+        })
+    }
+}
+
+fn validate_task_shape(task: &Task) -> Result<(), CodeWorkerBuildError> {
+    if task.description.trim().is_empty() {
+        return Err(CodeWorkerBuildError::EmptyDescription);
+    }
+    if let Some(context) = task
+        .context_refs
+        .iter()
+        .find(|context| !matches!(context.kind, ContextKind::File))
+    {
+        return Err(CodeWorkerBuildError::UnsupportedContextKind {
+            kind: context.kind.clone(),
+            id: context.id.clone(),
+        });
+    }
+    for context in &task.context_refs {
+        if context.id == "." {
+            continue;
+        }
+        let path = PathBuf::from(&context.id);
+        validate_workspace_path(&path).map_err(|source| {
+            CodeWorkerBuildError::InvalidContextPath {
+                path,
+                source: Box::new(source),
+            }
+        })?;
+    }
+    if task.target_paths().is_empty() {
+        return Err(CodeWorkerBuildError::MissingFileScope);
+    }
+    let writable_count = task.writable_paths().len();
+    if writable_count > 1 {
+        return Err(CodeWorkerBuildError::MultipleWritableTargets {
+            count: writable_count,
+        });
+    }
+    Ok(())
+}
+
+async fn assemble_context(
+    task: &Task,
+    repo: &dyn Repository,
+) -> Result<Vec<ChatMessage>, CodeWorkerBuildError> {
     let mut messages = vec![ChatMessage::user_instruction(
         format!("task: {}", task.description),
         "worker_task_description",
     )];
+    let mut total_context_bytes = 0;
 
-    for path in task.target_paths() {
+    for context in &task.context_refs {
+        let path = PathBuf::from(&context.id);
+        if is_directory_scope(&context.id) {
+            messages.push(ChatMessage::untrusted_user(
+                format!("repository scope: {}", path.display()),
+                format!("worker_repository_scope:{}", path.display()),
+            ));
+            continue;
+        }
+        if !task.tool_permissions.read {
+            messages.push(ChatMessage::untrusted_user(
+                format!(
+                    "file: {} (content omitted because this task has no read permission)",
+                    path.display()
+                ),
+                format!("repository_file:{}", path.display()),
+            ));
+            continue;
+        }
+
         match repo.read_file(&path).await {
             Ok(bytes) => {
+                track_context_bytes(&path, bytes.len(), &mut total_context_bytes)?;
                 let content = String::from_utf8_lossy(&bytes);
                 if is_binary_target(&path) {
                     messages.push(ChatMessage::untrusted_user(
@@ -32,28 +252,68 @@ pub async fn assemble_context(task: &Task, repo: &dyn Repository) -> Vec<ChatMes
                     ));
                 }
             }
-            Err(e) => {
-                tracing::warn!(
-                    task = %task.id,
-                    path = %path.display(),
-                    "failed to read target file, skipping: {e} (target may be a directory or missing)"
-                );
+            Err(RepoError::FileNotFound(_)) if context.scope == Scope::ReadWrite => {
+                messages.push(ChatMessage::untrusted_user(
+                    format!(
+                        "file: {} (does not exist yet; this task may create it)",
+                        path.display()
+                    ),
+                    format!("repository_file:{}", path.display()),
+                ));
+            }
+            Err(source) => {
+                return Err(CodeWorkerBuildError::ContextRead {
+                    path,
+                    source: Box::new(source),
+                });
             }
         }
     }
 
-    if let Ok(bytes) = repo.read_file(&PathBuf::from("Cargo.toml")).await {
+    if task.tool_permissions.read
+        && !task
+            .target_paths()
+            .iter()
+            .any(|path| path == Path::new("Cargo.toml"))
+        && let Ok(bytes) = repo.read_file(Path::new("Cargo.toml")).await
+    {
+        track_context_bytes(
+            Path::new("Cargo.toml"),
+            bytes.len(),
+            &mut total_context_bytes,
+        )?;
         let content = String::from_utf8_lossy(&bytes);
         messages.push(ChatMessage::untrusted_user(
             format!("file: Cargo.toml\n{}", content),
             "repository_file:Cargo.toml",
         ));
-    } else {
-        tracing::debug!(
-            task = %task.id,
-            "no Cargo.toml found, agent may be working in a non-Rust project"
-        );
     }
 
-    messages
+    Ok(messages)
+}
+
+fn is_directory_scope(id: &str) -> bool {
+    id == "." || id.ends_with(['/', '\\'])
+}
+
+fn track_context_bytes(
+    path: &Path,
+    size: usize,
+    total: &mut usize,
+) -> Result<(), CodeWorkerBuildError> {
+    if size > MAX_CONTEXT_FILE_BYTES {
+        return Err(CodeWorkerBuildError::ContextFileTooLarge {
+            path: path.to_path_buf(),
+            size,
+            limit: MAX_CONTEXT_FILE_BYTES,
+        });
+    }
+    *total = total.saturating_add(size);
+    if *total > MAX_CONTEXT_TOTAL_BYTES {
+        return Err(CodeWorkerBuildError::ContextTotalTooLarge {
+            size: *total,
+            limit: MAX_CONTEXT_TOTAL_BYTES,
+        });
+    }
+    Ok(())
 }

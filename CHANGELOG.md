@@ -1,30 +1,229 @@
 # Changelog
 
-## [Unreleased] — 2026-07-16
+## [Unreleased] — 2026-07-25
 
 ### Added
+- **Phase 7 daemon application services**
+  (`crates/application/src/daemon/`): Added application-owned configuration,
+  runtime bootstrap, provider health, and typed task/agent/chat/event/status
+  services behind one immutable `DaemonApplication`.
+- **Cursor-recoverable daemon subscriptions**
+  (`crates/core/src/event.rs`, `crates/application/src/daemon/events.rs`,
+  `crates/protocol`, `crates/client`): Added bounded journal cursors,
+  subscribe-before-replay de-duplication, retained-history lag recovery,
+  explicit terminal gap frames, resumable client subscriptions, and
+  `ClientError::EventGap`.
+- **Phase 7 controller and shutdown coverage** (`apps/kxaid/src/`): Added
+  TCP/HTTP typed-use-case conformance, acknowledgement ordering, stable error
+  mapping, and open TCP/SSE connection shutdown tests.
+- **Phase 7 migration documentation**
+  (`docs/migrations/phase-7-daemon-application.md`): Documented removed
+  daemon-local APIs, HTTP/SSE changes, cursor/gap resynchronization,
+  configuration precedence/defaults, and lifecycle ownership.
+- **Phase 7 verification**: Dependency/source rules, formatting, workspace
+  all-target compilation, strict Clippy, 504 workspace tests, 55 focused
+  application/daemon/client tests, the separate `kxai-gui` check, and diff
+  hygiene pass on the current Windows toolchain.
+- **Phase 6 validated agent behavior construction**
+  (`crates/agents/src/worker/`, `crates/application/src/agent/`):
+  Added agent-owned `CodeBehaviorFactory`, immutable `WorkerContext`,
+  explicit `CodeWorkerInput`/`CodeModelContext`, application-owned profile
+  resolution, backend registry/health tracking, repository scoping, and
+  one-shot runtime installation.
+- **Reliable coordinator child lifecycle** (`crates/agents/src/coordinator.rs`,
+  `crates/core/src/runtime.rs`, `crates/core/src/scheduler.rs`):
+  Added owner-validated child submission, runtime-snapshot reconciliation,
+  fail-fast sibling cancellation, cleanup for partial/query/shutdown failures,
+  and scheduler-capacity yielding while a coordinator waits.
+- **Phase 6 migration documentation**
+  (`docs/migrations/phase-6-agent-behaviors.md`): Documented the removed
+  worker/factory APIs, typed replacement inputs and errors, coordinator
+  semantics, resource bounds, and unchanged wire/provider/tool contracts.
+- **Phase 6 verification**: Dependency/source rules, formatting, workspace
+  all-target compilation, strict Clippy, 488 workspace tests, the separate
+  `kxai-gui` check, and diff hygiene pass on the current Windows toolchain.
+- **Phase 5 cohesive infrastructure adapters**
+  (`crates/infrastructure/src/{model,repository,tools,test_support}`):
+  Reorganized model/provider, repository/store, project tool, and test-fake
+  code by responsibility; provider wire DTOs are private and test fakes are
+  compiled only for tests.
+- **Bounded adapter resources** (`crates/infrastructure/src/process.rs`,
+  `crates/infrastructure/src/model/`): Subprocess stdout/stderr, provider
+  bodies, accumulated streams, and SSE events now have explicit limits with
+  typed overflow/timeout behavior.
+- **Secret-safe debug formatting** (`crates/core/src/agent.rs`,
+  `crates/infrastructure/src/model/secret.rs`): Provider backend secrets and
+  process-local agent profile API keys are redacted from debug/display output.
+- **Phase 5 migration documentation**
+  (`docs/migrations/phase-5-infrastructure-adapters.md`): Documented removed
+  Rust paths, production type renames, retained serialized/provider selector
+  spellings, validation status changes, limits, and fault coverage.
+- **Phase 4 versioned protocol contracts** (`crates/protocol`,
+  `crates/shared/src/protocol/`): Split the public contract into focused DTO
+  modules, added envelope versions and stable response error codes, checked-in
+  legacy/current compatibility fixtures, and enforced typed RPC method usage.
+- **Explicit chat boundary conversion**
+  (`crates/application/src/protocol_conversion.rs`): Added lossless conversion
+  between daemon wire chat DTOs and the single core-owned conversation model.
+- **Phase 4 migration documentation**
+  (`docs/migrations/phase-4-protocol-decomposition.md`): Documented version
+  negotiation, Rust path changes, removed secret-bearing fields, compatibility
+  reads, and fixture coverage.
+- **Phase 3 package skeleton** (`crates/protocol`, `crates/application`):
+  Added a neutral daemon frame codec and typed `RpcMethod`, plus an
+  application-composition crate for provider/agent/tool assembly.
+- **Enforced dependency boundaries**
+  (`scripts/check_dependency_boundaries.py`, `.github/workflows/rust.yml`):
+  CI now derives reusable-crate edges from `cargo metadata` and checks the
+  symbol-level daemon framing, agent/infrastructure, client/protocol, and TUI
+  presentation boundaries.
+- **Phase 3 migration and current package documentation**
+  (`docs/migrations/phase-3-package-skeleton.md`,
+  `docs/architecture/project-structure.md`): Documented changed Rust paths,
+  compatibility bridges, the checked-in dependency graph, and remaining
+  Phase 4/6 decomposition work.
+- **Exact workspace validation contract** (`crates/core/src/validation.rs`,
+  `crates/infrastructure/src/validation.rs`): Added `WorkspaceView`,
+  `ValidationStatus::{Passed, Failed, Skipped}`, isolated overlay
+  materialization, required original hashes, and validated-byte hash binding.
+- **Shared project path and process boundaries**
+  (`crates/infrastructure/src/project_path.rs`,
+  `crates/infrastructure/src/process.rs`): Added canonical project resolution,
+  portable logical path validation, link/reparse and internal-store rejection,
+  structured process calls, explicit `CommandPolicy`, timeout caps, and
+  path-bearing argument checks.
+- **Phase 2 migration and current-state security documentation**
+  (`docs/migrations/phase-2-workspace-security.md`, `docs/core/`,
+  `docs/agents/conversational-agent.md`): Documented API moves, behavior
+  breaks, transaction recovery, and the absence of an OS sandbox.
+- **Reliable runtime outcome path** (`crates/core/src/runtime.rs`): Worker
+  completion now reaches the runtime over a reliable internal channel; event
+  broadcast remains observational and cannot determine task correctness.
 - **Isolated worker repositories** (`crates/infrastructure/src/repository.rs`, `crates/agents/src/`): Worker writes now stay in a per-worker overlay until the validation/workflow pipeline commits the resulting changes. Modified files carry their original content hash for optimistic conflict detection.
 - **Fallible repository/runtime initialization** (`crates/infrastructure/src/fs_repo/`, `apps/kxaid/`): Added `try_new`, `try_create`, and `try_bootstrap_runtime` paths so application startup reports typed initialization errors while retaining the existing constructors for API compatibility.
 - **Repository security regression coverage**: Added tests for path traversal, forged rollback snapshots, scoped rollback, internal-store exclusion, transactional preflight, worker isolation, capability enforcement, bounded subscribers, malformed task input, and credential redaction.
 - **TUI session deletion control** (`apps/tui/src/update/chat/session_picker.rs`): The session picker now supports `d` on the selected session, followed by a `y`/`n` confirmation dialog. Deleting the active session clears the chat into a blank unsaved state.
-- **WorkerAgent refactor design doc** (`docs/agents/worker-agent.md`): Documents the target split between shared tool-loop control, repository-backed worker tools, worker prompt/context assembly, runtime event reporting, and output/change tracking.
+- **Code-worker refactor design doc** (`docs/agents/worker-agent.md`): Documents the split between shared tool-loop control, repository-backed worker tools, validated immutable context assembly, runtime event reporting, and deterministic output/change tracking.
 - **Shared tool loop** (`crates/core/src/tool_loop.rs`): Added reusable turn control for `ChatBackend` + `Tool` execution, including token accounting, assistant tool-call messages, unknown-tool handling, max-turn handling, and observer hooks.
-- **Repository-backed worker tools** (`crates/infrastructure/src/repository_tools.rs`): Added reusable `read_file`, `write_file`, `search_files`, and `grep_code` tools backed by the `Repository` trait and task writable paths.
-- **WorkerAgent tests** (`crates/agents/src/worker/tests.rs`): Added coverage for text responses, tool calls, write-scope denial, unknown tools, and output change tracking.
+- **Repository-backed worker tools** (`crates/agents/src/repository_tools.rs`): Added reusable `read_file`, `write_file`, `search_files`, and `grep_code` tools backed by the `Repository` trait and task writable paths.
+- **Code-worker tests** (`crates/agents/src/worker/tests.rs`): Added coverage for validated task shapes, text responses, tool calls, permission-specific context/catalogs, write-scope denial, unknown tools, provider failures, resource limits, deterministic latency, and output change tracking.
 
 ### Changed
+- **Thin daemon transports and owned lifecycle** (`apps/kxaid/src/`): Replaced
+  exposed runtime/config/provider/subscriber state with
+  `Arc<DaemonApplication>`, split TCP responsibilities into focused modules,
+  made HTTP return the same task/status DTOs, and supervise every
+  listener/connection/runtime task with graceful and abort-and-join deadlines.
+- **Daemon configuration behavior** (`crates/application/src/daemon/config.rs`,
+  `apps/kxaid/src/config.rs`): The provider now defaults to offline `mock`;
+  malformed or unknown TOML is a startup error; CLI/file/environment
+  precedence and loopback HTTP-always-on behavior are explicit.
+- **HTTP event contract** (`apps/kxaid/src/http.rs`,
+  `apps/kxaid/web/index.html`): SSE IDs now use journal cursors, event data is a
+  protocol `EventFrame`, and terminal gaps trigger snapshot refresh and cursor
+  resubscription.
+- Agent behavior and application composition now have separate contracts:
+  `CodeWorkerAgent` consumes only a complete immutable context, while
+  `ApplicationBehaviorFactory` owns profile/provider resolution, backend
+  caching/health, concrete repository capability composition, and coordinator
+  routing.
+- Coordinator correctness now uses runtime task snapshots rather than
+  observation-event delivery. Multi-file tasks remain visible as running
+  while yielding their execution slot to one-writable-path children.
+- Production implementations are named by behavior:
+  `InMemoryRepository`, `BaselineValidationPipeline`,
+  `TransactionalWorkflowDriver`, and `OfflineBackend`. The compatible provider
+  selector string remains `mock`.
+- Historical infrastructure paths `llm`, `chat`, `chat_tools`, `fs_repo`,
+  `sandbox`, and the standalone `capability` module are replaced by `model`,
+  `tools`, and the cohesive `repository` hierarchy. `SandboxConfig` is now
+  `RepositoryStoreConfig`; the TOML section remains `[sandbox]`.
+- `BaselineValidationPipeline` binds proposed hashes but reports unavailable
+  external checks as `Skipped` instead of claiming they passed.
+- Transport consumers now import DTOs through `kxai-protocol`; core, agents,
+  infrastructure, application internals, and executable adapters no longer
+  import `kxai_shared::protocol` directly.
+- `ProviderStatus`, `DaemonStatusResult`, and `AgentProfileEntry` no longer
+  represent provider endpoints, credentials, sampling temperature, or private
+  prompt text. Legacy JSON keys are discarded on read and cannot be re-encoded.
+- Provider-neutral sampling conversations, responses, context preparation, and
+  token estimation are canonically owned by `kxai-core`; infrastructure
+  exposes them only through its `model` adapter surface while provider JSON
+  stays private.
+- Application behavior composition, chat tool-catalog composition, and
+  local/daemon child task tools moved to `kxai-application`. `kxai-agents`
+  now depends only on core/shared ports, and infrastructure no longer depends
+  on the client.
+- Client and daemon framing now share `kxai-protocol` independently. Existing
+  client transport helpers delegate to the neutral codec.
+- TUI repository mention traversal/attachment reads moved from chat model code
+  to application composition, and CLI/TUI terminal animations are now
+  executable-local presentation state rather than infrastructure.
+- Repository, validation, and workflow ports are now owned by `kxai-core`;
+  infrastructure retains compatibility re-exports while concrete adapters stay
+  in infrastructure.
+- `ToolPermissions` adds `execute` with a backward-compatible serialized
+  default of `false`.
+- `run_command` now accepts `{ program, args, workdir, timeout_secs }` and an
+  explicit `CommandPolicy`; shell command strings and the boolean constructor
+  are removed.
+- Search and grep results are project-relative rather than absolute.
+- Filesystem proposals are normalized and validated when proposed, before any
+  commit preflight or mutation.
 - **Repository transactions and storage integrity** (`crates/infrastructure/src/fs_repo/`, `crates/infrastructure/src/sandbox/`): Commits, snapshot application, and rollback now stage changes before mutation, preserve recoverable backups, serialize conflicting filesystem operations, and recover originals when installation or commit logging fails. Content-addressed blob/tree IDs and loaded hashes are validated, and store writes use unique atomic temporary files.
 - **Cancellation and subscriber backpressure** (`crates/core/src/`, `crates/shared/src/task.rs`, `apps/kxaid/`): Explicit cancellation is accepted from every non-final task state, removes queued work, sends shutdown to running/coordinator agents, cascades to coordinator-owned sub-tasks, and is serialized against the commit boundary. Slow or disconnected event subscribers are removed instead of accumulating dropped events, and malformed subscription filters are rejected.
 - **Task request validation** (`apps/kxaid/src/task_service.rs`): Task parameters now reject malformed, oversized, escaping, or internal-store targets instead of silently filtering values; `retry_limit` is applied to the task budget and task listings are deterministic.
-- **Development tracking** (`dev/tasks.md`, `dev/progress.md`, `dev/status.md`, `docs/INDEX.md`): Added T-027 for the WorkerAgent refactor and recorded the non-GUI workspace test gate.
-- **Worker agent implementation** (`crates/agents/src/worker/`): Replaced the large `MockWorkerAgent` module with `WorkerAgent` split into prompt/context assembly, `SamplingBackend` adapter, event observer, and change tracking modules. A `MockWorkerAgent` alias remains for compatibility.
+- **Development tracking** (`dev/tasks.md`, `dev/progress.md`, `dev/status.md`, `docs/INDEX.md`): Updated T-027 and current package documentation for the file-scoped `CodeWorkerAgent` contract and Phase 6 verification gate.
+- **Code-worker implementation** (`crates/agents/src/worker/`): Replaced the large legacy mock-worker module with `CodeWorkerAgent`, split into validated context assembly, an injected backend adapter, event observer, clock, repository tools, and deterministic change tracking. No generic worker compatibility alias remains.
 - **Conversational agent loop** (`crates/core/src/chat.rs`): Migrated chat processing onto the shared tool loop while preserving chat events and destructive-tool confirmation behavior.
 
 ### Fixed
+- **Coordinator hangs and orphaned child work**: Child completion no longer
+  depends on lossless broadcast events. Failed children cancel unfinished
+  siblings; partial submission, missing/incomplete snapshots, query errors,
+  and parent shutdown cancel every submitted child; a concurrency limit of
+  one no longer deadlocks multi-file execution.
+- **Silent profile fallback and incomplete worker inputs**: Unknown named
+  profiles now return `ProfileResolutionError::UnknownProfile`, and malformed
+  code-worker task shapes fail with `CodeWorkerBuildError` before any provider
+  call.
+- **Truncated protocol headers and response serialization**: A partial frame
+  length prefix is now a protocol I/O failure rather than clean EOF. Daemon
+  response serialization failures produce an explicit internal error response
+  instead of plausible JSON `null`, and stream/forwarder shutdown results are
+  observed and logged.
+- **Validation of the wrong checkout**: Cargo checks now run against a
+  materialized create/modify/delete overlay, and workflow refuses to commit
+  bytes that differ from the validated hashes.
+- **Interactive I/O capability escapes**: Chat/TUI/repository/search/grep,
+  prompt/ignore-file, snapshot/tree, and process-workdir paths now share the
+  canonical project boundary. Read-only/no-execute profiles no longer receive
+  write, child-task, or process tools.
+- **Multi-file partial installation**: Filesystem commit/rollback preserves all
+  affected originals and restores them after an ordinary mid-install failure.
+  Repository startup reports and retains interrupted transaction residue.
+- **Misleading validation success without Cargo**: Required unavailable checks
+  fail closed; optional unavailable or disabled checks are explicitly
+  `Skipped`.
 - **Repository boundary escapes and destructive rollback**: Repository paths now reject absolute paths, parent traversal, symbolic-link traversal, root-as-file access, and `.kxai/store`; full snapshots exclude the internal store. Rollback trusts repository-owned snapshot metadata and only removes newly introduced files inside the original snapshot scope.
-- **Capability deny-default bypass** (`crates/agents/src/factory.rs`, `crates/infrastructure/src/capability.rs`): Empty capability sets no longer unwrap to unrestricted repository access. Change proposals are checked per action and can only be committed by the enforcer that authorized them.
+- **Capability deny-default bypass** (`crates/application/src/agent/repository_scope.rs`, `crates/infrastructure/src/repository/capability.rs`): Empty capability sets no longer unwrap to unrestricted repository access. Change proposals are checked per action and can only be committed by the enforcer that authorized them.
 - **Credential exposure over daemon RPC** (`crates/shared/src/protocol.rs`, `apps/kxaid/`, `apps/tui/`): Resolved daemon/profile API keys are no longer serialized to clients; local TUI provider setup resolves credentials from local configuration or environment variables.
-- **Daemon/runtime cleanup and response consistency**: Task detail kinds no longer contain debug quotes, missing task cancellation returns a not-found error, agent mailboxes no longer leak after task completion/cancellation, connection-owned subscriptions are unregistered on disconnect, lagged fan-out continues, and response write failures close the connection cleanly.
+- **Daemon/runtime cleanup and response consistency**: Task detail kinds no longer contain debug quotes, missing task cancellation returns a not-found error, agent mailboxes no longer leak after task completion/cancellation, connection-owned subscriptions are unregistered on disconnect, retained-history lag is recovered or reported explicitly, and response write failures close the connection cleanly.
+
+### Removed
+- Removed daemon-local `task_service`, `provider_health`,
+  `runtime_bootstrap`, and `subscriber` modules. Their responsibilities now
+  belong to `kxai-application::daemon`; see the Phase 7 migration guide.
+- Removed the misleading `kxai_agents::WorkerAgent` and
+  `kxai_application::AppBehaviorFactory` APIs, the
+  `WorkerAgent::new_with_prepared_repository` constructor, and the mutable
+  `set_runtime(runtime, event_bus)` replacement path. See the Phase 6
+  migration guide for the breaking Rust API mapping.
+- Removed the unused `kxai_agents::MockWorkerAgent` compatibility alias and the
+  misplaced public `kxai_infrastructure::thinking` presentation module.
+- Removed tracked but uncompiled `learn_add`, `learn_search`, and
+  `learn_consolidate` tool implementations. Historical TUI rendering for those
+  persisted tool names remains.
 
 ## [0.0.10] — 2026-05-16
 

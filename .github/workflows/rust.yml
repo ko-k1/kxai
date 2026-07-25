@@ -16,6 +16,8 @@ jobs:
 
     steps:
     - uses: actions/checkout@v4
+    - name: Check package dependency boundaries
+      run: python3 scripts/check_dependency_boundaries.py
     - name: Build
       run: cargo build --verbose --workspace --exclude kxai-gui
     - name: Run tests

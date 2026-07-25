@@ -1,0 +1,81 @@
+//! Project-scoped tool adapters.
+
+mod file_ops;
+mod grep;
+mod run_cmd;
+mod search;
+mod write_fs;
+
+pub use file_ops::ReadFile;
+pub use grep::GrepCode;
+pub use run_cmd::RunCommand;
+pub use search::{SearchFiles, visit_repository};
+pub use write_fs::WriteFile;
+
+use std::path::Path;
+
+use globset::{Glob, GlobSet, GlobSetBuilder};
+
+use crate::project_path::ProjectPathResolver;
+
+const MAX_AGENTIGNORE_BYTES: u64 = 256 * 1024;
+
+pub fn load_agentignore(project_root: &Path) -> Option<GlobSet> {
+    let resolver = ProjectPathResolver::new(project_root).ok()?;
+    let path = resolver.resolve_file(".koteli/.agentignore").ok()?;
+    resolver
+        .enforce_file_size(&path, MAX_AGENTIGNORE_BYTES)
+        .ok()?;
+    let contents = std::fs::read_to_string(path).ok()?;
+    let mut builder = GlobSetBuilder::new();
+    for line in contents.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Ok(glob) = Glob::new(line) {
+            builder.add(glob);
+        }
+    }
+    builder.build().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn agentignore_loader_does_not_follow_escaping_links() {
+        use std::os::unix::fs::symlink;
+
+        let project = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join(".agentignore"), "*").unwrap();
+        symlink(outside.path(), project.path().join(".koteli")).unwrap();
+
+        assert!(load_agentignore(project.path()).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn agentignore_loader_does_not_follow_escaping_reparse_points_when_supported() {
+        use std::io::ErrorKind;
+        use std::os::windows::fs::symlink_dir;
+
+        let project = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join(".agentignore"), "*").unwrap();
+        if let Err(error) = symlink_dir(outside.path(), project.path().join(".koteli")) {
+            if matches!(
+                error.kind(),
+                ErrorKind::PermissionDenied | ErrorKind::Unsupported
+            ) {
+                return;
+            }
+            panic!("failed to create test directory link: {error}");
+        }
+
+        assert!(load_agentignore(project.path()).is_none());
+    }
+}

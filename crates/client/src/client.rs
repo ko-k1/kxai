@@ -1,215 +1,227 @@
 use std::collections::HashMap;
-use std::collections::HashSet;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use kxai_shared::id::{AgentId, TaskId};
-use kxai_shared::protocol::{
-    AgentProfileEntry, ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult,
-    ChatStreamDelta, DaemonStatusResult, EventFrame, RequestEnvelope, ResponseEnvelope,
-    SubmitTaskParams, SubscribeFilter, SubscribeParams, TaskCreatedResult, TaskSummary,
-    UnsubscribeParams,
+use kxai_protocol::{
+    AgentIdParams, AgentKilledResult, AgentProfileEntry, ChatCompletionDelta, ChatCompletionParams,
+    ChatCompletionResult, ChatStreamDelta, DaemonEndpoint, DaemonStatusResult, RequestEnvelope,
+    RpcMethod, SubmitTaskParams, SubscribeFilter, SubscribeParams, SubscribeResult,
+    TaskCancelledResult, TaskCreatedResult, TaskIdParams, TaskRetriedResult, TaskSummary,
 };
+use kxai_shared::id::{AgentId, TaskId};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tokio::net::TcpStream;
 
-use crate::discovery;
-use crate::error::ClientError;
-use crate::transport;
+use crate::connection;
+use crate::discovery::{self, DaemonDiscovery, DiscoveredDaemon, DiscoveryReport};
+use crate::error::{ClientError, ProtocolViolation};
+use crate::subscription::{EventStream, SubscriptionCheckpoint};
 
 const DAEMON_HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(250);
 
-/// Client that talks to the running daemon via TCP (request/response).
+/// Single-flight request client for one fully identified daemon endpoint.
 pub struct DaemonClient {
     stream: TcpStream,
     next_id: AtomicU64,
-    port: u16,
-}
-
-/// A dedicated event subscription stream (uses its own TCP connection).
-pub struct EventStream {
-    stream: TcpStream,
-    pub subscription_id: u64,
-}
-
-impl EventStream {
-    /// Read the next event frame from this subscription.
-    pub async fn recv(&mut self) -> Result<Option<EventFrame>, ClientError> {
-        let frame = transport::recv_frame(&mut self.stream).await?;
-        match frame {
-            Some(val) => match serde_json::from_value::<EventFrame>(val) {
-                Ok(ev) => Ok(Some(ev)),
-                Err(_) => Err(ClientError::UnexpectedResponse),
-            },
-            None => Ok(None),
-        }
-    }
-
-    /// Close the subscription on the daemon.
-    pub async fn close(&mut self) -> Result<(), ClientError> {
-        let req = RequestEnvelope {
-            id: 0,
-            method: "unsubscribe".into(),
-            params: serde_json::json!({ "subscription_id": self.subscription_id }),
-        };
-        transport::send_frame(&mut self.stream, &req).await?;
-        Ok(())
-    }
+    endpoint: DaemonEndpoint,
 }
 
 impl DaemonClient {
-    /// Connect to the nearest project daemon, then the user-wide daemon, then
-    /// the default port. Stale endpoint files are skipped.
+    /// Connect using project, user-wide, then default discovery precedence.
     pub async fn connect(start_dir: &Path) -> Result<Self, ClientError> {
-        let mut ports = Vec::new();
-        if let Some(info) = discovery::find_daemon(start_dir) {
-            ports.push(info.port);
-        }
-        if let Some(info) = discovery::find_user_daemon() {
-            ports.push(info.port);
-        }
-        ports.push(discovery::DEFAULT_DAEMON_PORT);
-
-        Self::connect_ports(ports).await
+        Self::connect_with_discovery(start_dir, &DaemonDiscovery::system()).await
     }
 
-    async fn connect_ports(ports: impl IntoIterator<Item = u16>) -> Result<Self, ClientError> {
-        let mut seen = HashSet::new();
-        let mut last_error = None;
-        for port in ports {
-            if !seen.insert(port) {
-                continue;
+    /// Connect with an explicit discovery policy.
+    pub async fn connect_with_discovery(
+        start_dir: &Path,
+        discovery: &DaemonDiscovery,
+    ) -> Result<Self, ClientError> {
+        Self::connect_report(discovery.discover(start_dir)).await
+    }
+
+    async fn connect_report(report: DiscoveryReport) -> Result<Self, ClientError> {
+        let issues = report.issues;
+        match Self::connect_candidates(report.candidates).await {
+            Ok(client) => Ok(client),
+            Err(ClientError::DaemonNotFound(mut message)) => {
+                if !issues.is_empty() {
+                    message.push_str("; skipped endpoint files: ");
+                    message.push_str(
+                        &issues
+                            .into_iter()
+                            .map(|issue| format!("{}: {}", issue.source, issue.reason))
+                            .collect::<Vec<_>>()
+                            .join("; "),
+                    );
+                }
+                Err(ClientError::DaemonNotFound(message))
             }
-            match Self::connect_to("127.0.0.1", port).await {
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn connect_candidates(
+        candidates: impl IntoIterator<Item = DiscoveredDaemon>,
+    ) -> Result<Self, ClientError> {
+        let mut failures = Vec::new();
+        for candidate in candidates {
+            let authority = candidate.endpoint.authority();
+            match Self::connect_endpoint(candidate.endpoint).await {
                 Ok(client) => return Ok(client),
-                Err(error) => last_error = Some(error),
+                Err(error) => {
+                    failures.push(format!("{} ({authority}): {error}", candidate.source));
+                }
             }
         }
-        Err(last_error.unwrap_or_else(|| {
-            ClientError::ConnectionRefused("no daemon endpoint available".into())
-        }))
+
+        let message = if failures.is_empty() {
+            "no daemon endpoint candidates were available".to_owned()
+        } else {
+            format!("no daemon endpoint was reachable; {}", failures.join("; "))
+        };
+        Err(ClientError::DaemonNotFound(message))
     }
 
-    /// Connect to a daemon at a specific address.
+    /// Connect to a daemon at a specific host and port.
     pub async fn connect_to(host: &str, port: u16) -> Result<Self, ClientError> {
-        let addr = format!("{host}:{port}");
-        tokio::time::timeout(DAEMON_HANDSHAKE_TIMEOUT, async {
-            let stream = TcpStream::connect(&addr)
-                .await
-                .map_err(|e| ClientError::ConnectionRefused(format!("{addr}: {e}")))?;
+        Self::connect_endpoint(DaemonEndpoint::new(host, port)).await
+    }
+
+    /// Connect to a complete endpoint and retain it for every extra stream.
+    pub async fn connect_endpoint(endpoint: DaemonEndpoint) -> Result<Self, ClientError> {
+        discovery::validate_endpoint(&endpoint)?;
+        let authority = endpoint.authority();
+        let connect = async {
+            let stream = open_socket(&endpoint).await?;
             let mut client = Self {
                 stream,
                 next_id: AtomicU64::new(1),
-                port,
+                endpoint,
             };
             client.daemon_status().await?;
             Ok(client)
-        })
-        .await
-        .map_err(|_| ClientError::DaemonNotFound(format!("{addr}: handshake timed out")))?
+        };
+
+        tokio::time::timeout(DAEMON_HANDSHAKE_TIMEOUT, connect)
+            .await
+            .map_err(|_| ClientError::DaemonNotFound(format!("{authority}: handshake timed out")))?
     }
 
-    /// Port the daemon is listening on (for opening additional connections).
+    /// Complete endpoint used by requests, chat, and subscriptions.
+    pub fn endpoint(&self) -> &DaemonEndpoint {
+        &self.endpoint
+    }
+
+    /// Compatibility accessor for callers that only render the port.
     pub fn port(&self) -> u16 {
-        self.port
+        self.endpoint.port
     }
 
     fn next_id(&self) -> u64 {
         self.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
-    async fn call(
-        &mut self,
-        method: &str,
-        params: serde_json::Value,
-    ) -> Result<serde_json::Value, ClientError> {
-        let id = self.next_id();
-        let req = RequestEnvelope {
-            id,
-            method: method.to_string(),
-            params,
-        };
-        let resp = transport::request(&mut self.stream, &req).await?;
-        if let Some(details) = resp.error_details {
-            return Err(ClientError::from(details));
-        }
-        match resp.error {
-            Some(err) => Err(ClientError::Daemon(err)),
-            None => resp.result.ok_or(ClientError::UnexpectedResponse),
-        }
+    async fn call<P, R>(&mut self, method: RpcMethod, params: P) -> Result<R, ClientError>
+    where
+        P: Serialize,
+        R: DeserializeOwned,
+    {
+        let request = RequestEnvelope::new(
+            self.next_id(),
+            method.to_string(),
+            serde_json::to_value(params)?,
+        );
+        let response = connection::request(&mut self.stream, &request).await?;
+        connection::response_result(response, method)
     }
 
-    // ── Task operations ──
+    // Task operations
 
     pub async fn submit_task(
         &mut self,
         params: SubmitTaskParams,
     ) -> Result<TaskCreatedResult, ClientError> {
-        let params = serde_json::to_value(params)?;
-        let val = self.call("submit_task", params).await?;
-        serde_json::from_value(val).map_err(Into::into)
+        self.call(RpcMethod::SubmitTask, params).await
     }
 
     pub async fn list_tasks(&mut self) -> Result<Vec<TaskSummary>, ClientError> {
-        let val = self.call("list_tasks", serde_json::Value::Null).await?;
-        serde_json::from_value(val).map_err(Into::into)
+        self.call(RpcMethod::ListTasks, ()).await
     }
 
     pub async fn get_task(&mut self, task_id: &TaskId) -> Result<TaskSummary, ClientError> {
-        let params = serde_json::json!({ "task_id": task_id });
-        let val = self.call("get_task", params).await?;
-        serde_json::from_value(val).map_err(Into::into)
+        self.call(
+            RpcMethod::GetTask,
+            TaskIdParams {
+                task_id: task_id.to_string(),
+            },
+        )
+        .await
     }
 
     pub async fn cancel_task(&mut self, task_id: &TaskId) -> Result<(), ClientError> {
-        let params = serde_json::json!({ "task_id": task_id });
-        self.call("cancel_task", params).await?;
+        let _: TaskCancelledResult = self
+            .call(
+                RpcMethod::CancelTask,
+                TaskIdParams {
+                    task_id: task_id.to_string(),
+                },
+            )
+            .await?;
         Ok(())
     }
 
     pub async fn retry_task(&mut self, task_id: &TaskId) -> Result<(), ClientError> {
-        let params = serde_json::json!({ "task_id": task_id });
-        self.call("retry_task", params).await?;
+        let _: TaskRetriedResult = self
+            .call(
+                RpcMethod::RetryTask,
+                TaskIdParams {
+                    task_id: task_id.to_string(),
+                },
+            )
+            .await?;
         Ok(())
     }
 
-    // ── Agent operations ──
+    // Agent operations
 
     pub async fn list_agents(&mut self) -> Result<Vec<String>, ClientError> {
-        let val = self.call("list_agents", serde_json::Value::Null).await?;
-        serde_json::from_value(val).map_err(Into::into)
+        self.call(RpcMethod::ListAgents, ()).await
     }
 
     pub async fn kill_agent(&mut self, agent_id: &AgentId) -> Result<(), ClientError> {
-        let params = serde_json::json!({ "agent_id": agent_id });
-        self.call("kill_agent", params).await?;
+        let _: AgentKilledResult = self
+            .call(
+                RpcMethod::KillAgent,
+                AgentIdParams {
+                    agent_id: agent_id.to_string(),
+                },
+            )
+            .await?;
         Ok(())
     }
 
-    // ── Status ──
+    // Daemon operations
 
     pub async fn daemon_status(&mut self) -> Result<DaemonStatusResult, ClientError> {
-        let val = self.call("daemon_status", serde_json::Value::Null).await?;
-        serde_json::from_value(val).map_err(Into::into)
+        self.call(RpcMethod::DaemonStatus, ()).await
     }
 
     pub async fn get_agent_profiles(
         &mut self,
     ) -> Result<HashMap<String, AgentProfileEntry>, ClientError> {
-        let val = self
-            .call("get_agent_profiles", serde_json::Value::Null)
-            .await?;
-        serde_json::from_value(val).map_err(Into::into)
+        self.call(RpcMethod::GetAgentProfiles, ()).await
     }
+
+    // Chat operations
 
     pub async fn chat_completion(
         &mut self,
         params: ChatCompletionParams,
     ) -> Result<ChatCompletionResult, ClientError> {
-        let val = self
-            .call("chat_completion", serde_json::to_value(params)?)
-            .await?;
-        serde_json::from_value(val).map_err(Into::into)
+        self.call(RpcMethod::ChatCompletion, params).await
     }
 
     pub async fn chat_completion_stream(
@@ -217,23 +229,34 @@ impl DaemonClient {
         params: ChatCompletionParams,
         stream_tx: tokio::sync::mpsc::UnboundedSender<ChatStreamDelta>,
     ) -> Result<ChatCompletionResult, ClientError> {
-        let id = self.next_id();
-        transport::send_frame(
-            &mut self.stream,
-            &RequestEnvelope {
-                id,
-                method: "chat_completion_stream".into(),
-                params: serde_json::to_value(params)?,
-            },
-        )
-        .await?;
+        let request_id = self.next_id();
+        let request = RequestEnvelope::new(
+            request_id,
+            RpcMethod::ChatCompletionStream.to_string(),
+            serde_json::to_value(params)?,
+        );
+        connection::send_frame(&mut self.stream, &request).await?;
+
         loop {
-            let Some(value) = transport::recv_frame(&mut self.stream).await? else {
+            let Some(value) = connection::recv_frame(&mut self.stream).await? else {
                 return Err(ClientError::ConnectionClosed);
             };
-            if let Ok(delta) = serde_json::from_value::<ChatCompletionDelta>(value.clone())
-                && delta.request_id == id
-            {
+
+            if value.get("request_id").is_some() {
+                let delta = serde_json::from_value::<ChatCompletionDelta>(value).map_err(|_| {
+                    ProtocolViolation::UnexpectedFrame {
+                        expected: "chat delta or final response",
+                    }
+                })?;
+                if delta.request_id != request_id {
+                    return Err(ProtocolViolation::ChatDeltaIdMismatch {
+                        expected: request_id,
+                        received: delta.request_id,
+                    }
+                    .into());
+                }
+                // A closed presentation receiver does not change the RPC
+                // result; continue draining the connection to its final frame.
                 let _ = stream_tx.send(ChatStreamDelta {
                     reasoning: delta.reasoning,
                     content: delta.content,
@@ -241,139 +264,313 @@ impl DaemonClient {
                 });
                 continue;
             }
-            let response: ResponseEnvelope = serde_json::from_value(value)?;
-            if response.id != id {
-                continue;
-            }
-            if let Some(details) = response.error_details {
-                return Err(ClientError::from(details));
-            }
-            if let Some(error) = response.error {
-                return Err(ClientError::Daemon(error));
-            }
-            return serde_json::from_value(response.result.ok_or(ClientError::UnexpectedResponse)?)
-                .map_err(Into::into);
+
+            let response = connection::decode_response(value, request_id)?;
+            return connection::response_result(response, RpcMethod::ChatCompletionStream);
         }
     }
 
-    // ── Subscribe (dedicated event stream connection) ──
+    // Event subscriptions
 
-    /// Open a new TCP connection to the daemon and subscribe to events.
-    /// Returns an `EventStream` that reads events on its own connection.
+    /// Subscribe to live events on a dedicated connection.
     pub async fn subscribe_events(
         &self,
         filter: SubscribeFilter,
     ) -> Result<EventStream, ClientError> {
-        let mut stream = TcpStream::connect(format!("127.0.0.1:{}", self.port))
-            .await
-            .map_err(|e| ClientError::ConnectionRefused(format!("127.0.0.1:{}: {e}", self.port)))?;
-
-        let params = SubscribeParams { filter };
-        let req = RequestEnvelope {
-            id: 1,
-            method: "subscribe".into(),
-            params: serde_json::to_value(&params)?,
-        };
-        transport::send_frame(&mut stream, &req).await?;
-
-        // Read the subscribe response
-        loop {
-            let frame = transport::recv_frame(&mut stream).await?;
-            match frame {
-                Some(val) => {
-                    if let Ok(resp) = serde_json::from_value::<serde_json::Value>(val.clone()) {
-                        if let Some(sub_id) = resp
-                            .get("result")
-                            .and_then(|r| r.get("subscription_id"))
-                            .and_then(|v| v.as_u64())
-                        {
-                            return Ok(EventStream {
-                                stream,
-                                subscription_id: sub_id,
-                            });
-                        }
-                        if let Some(err) = resp.get("error").and_then(|v| v.as_str()) {
-                            return Err(ClientError::Daemon(err.to_string()));
-                        }
-                    }
-                }
-                None => return Err(ClientError::ConnectionClosed),
-            }
-        }
+        self.subscribe_events_from(filter, None).await
     }
 
-    pub async fn unsubscribe(&mut self, subscription_id: u64) -> Result<(), ClientError> {
-        self.call(
-            "unsubscribe",
-            serde_json::to_value(&UnsubscribeParams::Id { subscription_id })?,
+    /// Subscribe from the cursor of the next event the caller needs.
+    pub async fn subscribe_events_from(
+        &self,
+        filter: SubscribeFilter,
+        cursor: Option<u64>,
+    ) -> Result<EventStream, ClientError> {
+        Self::open_subscription(&self.endpoint, filter, cursor).await
+    }
+
+    /// Resume an ordinary disconnected stream or a post-resynchronization
+    /// checkpoint on this client's endpoint.
+    pub async fn resume_events(
+        &self,
+        checkpoint: SubscriptionCheckpoint,
+    ) -> Result<EventStream, ClientError> {
+        Self::open_subscription(
+            &self.endpoint,
+            checkpoint.filter,
+            Some(checkpoint.next_cursor),
         )
-        .await?;
-        Ok(())
+        .await
     }
+
+    pub(crate) async fn open_subscription(
+        endpoint: &DaemonEndpoint,
+        filter: SubscribeFilter,
+        cursor: Option<u64>,
+    ) -> Result<EventStream, ClientError> {
+        discovery::validate_endpoint(endpoint)?;
+        let authority = endpoint.authority();
+        let handshake = async {
+            let mut stream = open_socket(endpoint).await?;
+            let mut params = SubscribeParams::new(filter.clone());
+            params.cursor = cursor;
+            let request = RequestEnvelope::new(
+                1,
+                RpcMethod::Subscribe.to_string(),
+                serde_json::to_value(params)?,
+            );
+            let response = connection::request(&mut stream, &request).await?;
+            let result: SubscribeResult =
+                connection::response_result(response, RpcMethod::Subscribe)?;
+            Ok(EventStream::new(
+                stream,
+                result.subscription_id,
+                result.start_cursor,
+                filter,
+                endpoint.clone(),
+            ))
+        };
+
+        tokio::time::timeout(DAEMON_HANDSHAKE_TIMEOUT, handshake)
+            .await
+            .map_err(|_| {
+                ClientError::DaemonNotFound(format!(
+                    "{authority}: subscription handshake timed out"
+                ))
+            })?
+    }
+}
+
+async fn open_socket(endpoint: &DaemonEndpoint) -> Result<TcpStream, ClientError> {
+    let authority = endpoint.authority();
+    TcpStream::connect(&authority)
+        .await
+        .map_err(|error| ClientError::ConnectionRefused(format!("{authority}: {error}")))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use kxai_shared::protocol::ResponseEnvelope;
+    use std::fs;
+    use std::path::PathBuf;
+
+    use kxai_protocol::{
+        ChatCompletionParams, ChatStreamDelta, LlmRequestContext, ResponseEnvelope,
+        SubscribeParams, SubscribeResult,
+    };
     use tokio::net::TcpListener;
 
-    async fn serve_status(listener: TcpListener) {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let request: RequestEnvelope =
-            serde_json::from_value(transport::recv_frame(&mut stream).await.unwrap().unwrap())
-                .unwrap();
-        assert_eq!(request.method, "daemon_status");
-        transport::send_frame(
-            &mut stream,
-            &ResponseEnvelope::ok(
-                request.id,
-                serde_json::json!({
-                    "running_tasks": 0,
-                    "queued_tasks": 0,
-                    "total_events": 0,
-                    "uptime_secs": 0,
-                }),
-            ),
-        )
-        .await
-        .unwrap();
+    use super::*;
+
+    fn test_dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "kxai-client-{name}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ))
+    }
+
+    fn status_result() -> serde_json::Value {
+        serde_json::json!({
+            "running_tasks": 0,
+            "queued_tasks": 0,
+            "total_events": 0,
+            "uptime_secs": 0
+        })
+    }
+
+    fn persisted_endpoint(host: &str, port: u16, instance_id: &str) -> DaemonEndpoint {
+        let mut endpoint = DaemonEndpoint::new(host, port);
+        endpoint.pid = u32::from(port);
+        endpoint.version = "test".into();
+        endpoint.instance_id = Some(instance_id.into());
+        endpoint.started_at_unix_ms = Some(u64::from(port));
+        endpoint
+    }
+
+    async fn receive_request(stream: &mut TcpStream) -> RequestEnvelope {
+        serde_json::from_value(connection::recv_frame(stream).await.unwrap().unwrap()).unwrap()
+    }
+
+    async fn send_status(stream: &mut TcpStream) {
+        let request = receive_request(stream).await;
+        assert_eq!(request.method, RpcMethod::DaemonStatus.as_str());
+        connection::send_frame(stream, &ResponseEnvelope::ok(request.id, status_result()))
+            .await
+            .unwrap();
+    }
+
+    async fn closed_port(host: &str) -> u16 {
+        let listener = TcpListener::bind((host, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        port
     }
 
     #[tokio::test]
-    async fn stale_endpoint_falls_through_to_the_next_port() {
-        let stale_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let stale_port = stale_listener.local_addr().unwrap().port();
-        drop(stale_listener);
-        let live_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let live_port = live_listener.local_addr().unwrap().port();
-        let server = tokio::spawn(serve_status(live_listener));
+    async fn stale_project_and_user_endpoints_fall_through_to_default() {
+        let root = test_dir("stale-fallback");
+        let user_path = root.join("user").join("daemon.json");
+        let project_endpoint =
+            persisted_endpoint("127.0.0.1", closed_port("127.0.0.1").await, "project");
+        let user_endpoint = persisted_endpoint("127.0.0.1", closed_port("127.0.0.1").await, "user");
+        discovery::write_endpoint_file(&root, &project_endpoint).unwrap();
+        fs::create_dir_all(user_path.parent().unwrap()).unwrap();
+        fs::write(
+            &user_path,
+            serde_json::to_vec_pretty(&user_endpoint).unwrap(),
+        )
+        .unwrap();
 
-        let client = DaemonClient::connect_ports([stale_port, live_port])
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let live_endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            send_status(&mut stream).await;
+        });
+        let discovery = DaemonDiscovery::new(Some(user_path), live_endpoint.clone());
+
+        let client = DaemonClient::connect_with_discovery(&root, &discovery)
             .await
             .unwrap();
 
-        assert_eq!(client.port(), live_port);
+        assert_eq!(client.endpoint(), &live_endpoint);
         server.await.unwrap();
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn failed_discovery_reports_malformed_endpoint_files() {
+        let root = test_dir("malformed-report");
+        let path = discovery::daemon_endpoint_path(&root);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "{not-json").unwrap();
+        let fallback = DaemonEndpoint::loopback(closed_port("127.0.0.1").await);
+        let discovery = DaemonDiscovery::new(None, fallback);
+
+        let error = match DaemonClient::connect_with_discovery(&root, &discovery).await {
+            Ok(_) => panic!("a closed fallback must not connect"),
+            Err(error) => error,
+        };
+
+        assert!(matches!(
+            error,
+            ClientError::DaemonNotFound(message)
+                if message.contains("skipped endpoint files")
+                    && message.contains(&path.display().to_string())
+        ));
+        let _ = fs::remove_dir_all(root);
     }
 
     #[tokio::test]
     async fn tcp_listener_without_daemon_protocol_times_out() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
         let server = tokio::spawn(async move {
             let (_stream, _) = listener.accept().await.unwrap();
             std::future::pending::<()>().await;
         });
 
-        let error = DaemonClient::connect_to("127.0.0.1", port)
+        let error = match DaemonClient::connect_endpoint(endpoint).await {
+            Ok(_) => panic!("listener without a daemon response must time out"),
+            Err(error) => error,
+        };
+
+        assert!(matches!(
+            error,
+            ClientError::DaemonNotFound(message)
+                if message.contains("handshake timed out")
+        ));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn subscription_uses_the_connected_nondefault_host_and_cursor() {
+        let listener = TcpListener::bind("127.0.0.2:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.2", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut request_stream, _) = listener.accept().await.unwrap();
+            send_status(&mut request_stream).await;
+
+            let (mut subscription_stream, _) = listener.accept().await.unwrap();
+            let request = receive_request(&mut subscription_stream).await;
+            assert_eq!(request.method, RpcMethod::Subscribe.as_str());
+            let params: SubscribeParams = serde_json::from_value(request.params).unwrap();
+            assert_eq!(params.cursor, Some(12));
+            connection::send_frame(
+                &mut subscription_stream,
+                &ResponseEnvelope::ok(
+                    request.id,
+                    serde_json::to_value(SubscribeResult {
+                        subscription_id: 9,
+                        start_cursor: 12,
+                    })
+                    .unwrap(),
+                ),
+            )
             .await
-            .err()
+            .unwrap();
+        });
+
+        let client = DaemonClient::connect_endpoint(endpoint.clone())
+            .await
+            .unwrap();
+        let stream = client
+            .subscribe_events_from(SubscribeFilter::all(), Some(12))
+            .await
             .unwrap();
 
-        assert!(
-            matches!(error, ClientError::DaemonNotFound(message) if message.contains("handshake timed out"))
-        );
-        server.abort();
+        assert_eq!(client.endpoint(), &endpoint);
+        assert_eq!(stream.endpoint(), &endpoint);
+        assert_eq!(stream.subscription_id, 9);
+        assert_eq!(stream.start_cursor, 12);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn chat_delta_with_another_request_id_is_not_discarded() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            send_status(&mut stream).await;
+            let request = receive_request(&mut stream).await;
+            assert_eq!(request.method, RpcMethod::ChatCompletionStream.as_str());
+            connection::send_frame(
+                &mut stream,
+                &ChatCompletionDelta {
+                    request_id: request.id + 1,
+                    reasoning: "wrong request".to_owned(),
+                    content: String::new(),
+                    retry: None,
+                },
+            )
+            .await
+            .unwrap();
+        });
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        let (stream_tx, _stream_rx) = tokio::sync::mpsc::unbounded_channel::<ChatStreamDelta>();
+
+        let error = client
+            .chat_completion_stream(
+                ChatCompletionParams {
+                    profile_name: None,
+                    messages: Vec::new(),
+                    system_prompt: None,
+                    tools: Vec::new(),
+                    request_context: LlmRequestContext::default(),
+                },
+                stream_tx,
+            )
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            ClientError::ProtocolViolation(ProtocolViolation::ChatDeltaIdMismatch { .. })
+        ));
+        server.await.unwrap();
     }
 }

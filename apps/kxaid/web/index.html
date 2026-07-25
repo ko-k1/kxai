@@ -411,19 +411,30 @@ function updateTaskMetadata(task) {
 
 // SSE connection
 let eventSource = null;
-function connectSSE() {
+function connectSSE(cursor = null) {
   if (eventSource) eventSource.close();
-  eventSource = new EventSource('/api/events');
+  const url = cursor === null ? '/api/events' : `/api/events?cursor=${encodeURIComponent(cursor)}`;
+  eventSource = new EventSource(url);
   eventSource.addEventListener('event', (e) => {
     try {
-      const ev = JSON.parse(e.data);
-      handleEvent(ev);
+      const frame = JSON.parse(e.data);
+      if (frame && frame.event && frame.event.event) {
+        handleEvent(frame.event.event);
+      }
     } catch (err) {
       // ignore parse errors
     }
   });
-  eventSource.addEventListener('lag', (e) => {
-    console.warn('SSE lag:', e.data);
+  eventSource.addEventListener('gap', async (e) => {
+    try {
+      const gap = JSON.parse(e.data);
+      console.warn('SSE history gap; refreshing snapshot', gap);
+      await refreshTasks();
+      eventSource.close();
+      setTimeout(() => connectSSE(gap.next_cursor), 250);
+    } catch (err) {
+      console.warn('Invalid SSE gap frame:', e.data);
+    }
   });
   eventSource.onopen = () => {
     document.getElementById('conn-dot').className = 'dot online';

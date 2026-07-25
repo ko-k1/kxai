@@ -3,14 +3,14 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use kxai_shared::context::LlmCallTelemetry;
-use kxai_shared::protocol::{ChatRetryStatus, ChatStreamDelta, LlmRequestContext};
 use tokio::sync::mpsc;
 
+pub use crate::model::{
+    ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, LlmRequestContext,
+};
 use crate::tool::ToolResult;
 use crate::tool::{ChatMessage, Tool, ToolCall, ToolDef};
 use crate::tool_loop::{ToolDecision, ToolLoopConfig, ToolLoopObserver, run_tool_loop};
-
-pub use kxai_shared::protocol::{ChatCompletionResult as ChatResponse, ChatFailure};
 
 #[derive(Debug)]
 pub enum ConfirmationAction {
@@ -43,7 +43,7 @@ impl Default for ChatConfig {
             auto_compact_threshold: 80,
             system_prompt: "\
 You are kxai, a helpful AI assistant integrated with a codebase. \
-You can search files, read and write code, run commands, and spawn coding tasks. \
+Use only the tools exposed in the current session, and do not claim capabilities that are absent. \
 Always explain what you are doing. \
 When you use a tool, wait for its result before responding to the user."
                 .into(),

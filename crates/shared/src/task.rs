@@ -7,6 +7,8 @@ use crate::id::TaskId;
 pub struct ToolPermissions {
     pub write: bool,
     pub read: bool,
+    #[serde(default)]
+    pub execute: bool,
 }
 
 impl Default for ToolPermissions {
@@ -14,6 +16,7 @@ impl Default for ToolPermissions {
         Self {
             write: true,
             read: true,
+            execute: false,
         }
     }
 }
@@ -33,8 +36,27 @@ pub enum TaskState {
 }
 
 impl TaskState {
+    pub const ALL: [Self; 10] = [
+        Self::Pending,
+        Self::Queued,
+        Self::Running,
+        Self::Passed,
+        Self::Failed,
+        Self::Retry,
+        Self::RetryExhausted,
+        Self::Suspended,
+        Self::Cancelled,
+        Self::Merged,
+    ];
+
     pub fn is_terminal(&self) -> bool {
-        matches!(self, TaskState::Merged | TaskState::Cancelled)
+        matches!(
+            self,
+            TaskState::Failed
+                | TaskState::RetryExhausted
+                | TaskState::Cancelled
+                | TaskState::Merged
+        )
     }
 
     pub fn can_transition_to(&self, next: TaskState) -> bool {
@@ -55,9 +77,7 @@ impl TaskState {
                 | (TaskState::Queued, TaskState::Cancelled)
                 | (TaskState::Running, TaskState::Cancelled)
                 | (TaskState::Passed, TaskState::Cancelled)
-                | (TaskState::Failed, TaskState::Cancelled)
                 | (TaskState::Retry, TaskState::Cancelled)
-                | (TaskState::RetryExhausted, TaskState::Cancelled)
                 | (TaskState::Suspended, TaskState::Cancelled)
         )
     }
@@ -68,7 +88,6 @@ pub struct TaskBudget {
     pub max_tokens: u64,
     pub max_duration_secs: u64,
     pub max_retries: u8,
-    pub complexity_limit: u8,
 }
 
 impl Default for TaskBudget {
@@ -77,7 +96,6 @@ impl Default for TaskBudget {
             max_tokens: 4000,
             max_duration_secs: 120,
             max_retries: 3,
-            complexity_limit: 10,
         }
     }
 }
@@ -160,7 +178,7 @@ pub fn target_includes_path(target: &str, path: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::target_includes_path;
+    use super::{ToolPermissions, target_includes_path};
     use std::path::Path;
 
     #[test]
@@ -173,5 +191,15 @@ mod tests {
             "src/lib.rs",
             Path::new("src/other.rs")
         ));
+    }
+
+    #[test]
+    fn legacy_tool_permissions_default_execute_to_false() {
+        let permissions: ToolPermissions =
+            serde_json::from_str(r#"{"read":true,"write":true}"#).unwrap();
+
+        assert!(permissions.read);
+        assert!(permissions.write);
+        assert!(!permissions.execute);
     }
 }

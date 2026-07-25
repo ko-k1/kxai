@@ -2,23 +2,24 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use kxai_agents::factory::AppBehaviorFactory;
+use kxai_application::ApplicationBehaviorFactory;
 use kxai_client::discovery;
 use kxai_core::event::EventBus;
-use kxai_core::runtime::{Runtime, RuntimeCommand};
+use kxai_core::repository::Repository;
+use kxai_core::runtime::{Runtime, RuntimeHandle};
 use kxai_core::scheduler::Scheduler;
 use kxai_core::validation::ValidationPipeline;
 use kxai_core::workflow::WorkflowDriver;
-use kxai_infrastructure::fs_repo::FilesystemRepository;
-use kxai_infrastructure::llm::provider;
-use kxai_infrastructure::repository::{MockRepository, Repository};
-use kxai_infrastructure::validation::{
-    CommandValidationPipeline, MockValidationPipeline, ValidationConfig,
+use kxai_infrastructure::model::provider;
+use kxai_infrastructure::repository::{
+    FilesystemRepository, InMemoryRepository, RepositoryStoreConfig,
 };
-use kxai_infrastructure::workflow::MockWorkflowDriver;
+use kxai_infrastructure::validation::{
+    BaselineValidationPipeline, CommandValidationPipeline, ValidationConfig,
+};
+use kxai_infrastructure::workflow::TransactionalWorkflowDriver;
 use serde::Deserialize;
 use tokio::sync::RwLock;
-use tokio::sync::mpsc;
 use tracing::info;
 
 pub struct CliConfig {
@@ -30,7 +31,7 @@ pub struct CliConfig {
     pub repo_path: Option<PathBuf>,
     pub workers: Option<usize>,
     pub timeout: Option<u64>,
-    pub sandbox: Option<kxai_infrastructure::sandbox::SandboxConfig>,
+    pub sandbox: Option<RepositoryStoreConfig>,
 }
 
 /// Flat kxai.toml config file at .kxai/ (project root).
@@ -45,7 +46,7 @@ struct FileConfig {
     repo_path: Option<PathBuf>,
     workers: Option<usize>,
     timeout: Option<u64>,
-    sandbox: Option<kxai_infrastructure::sandbox::SandboxConfig>,
+    sandbox: Option<RepositoryStoreConfig>,
 }
 
 impl FileConfig {
@@ -78,10 +79,9 @@ fn resolve_config(config: CliConfig) -> CliConfig {
 }
 
 pub struct RuntimeContext {
-    pub cmd_tx: mpsc::Sender<RuntimeCommand>,
+    pub runtime: RuntimeHandle,
     pub event_bus: Arc<EventBus>,
-    pub scheduler: Arc<RwLock<Scheduler>>,
-    pub runtime_handle: tokio::task::JoinHandle<()>,
+    pub runtime_task: tokio::task::JoinHandle<()>,
 }
 
 // ── Runtime initialization ──────────────────────────────────────────
@@ -97,7 +97,7 @@ pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeCont
     let agent_profiles = kxai_infrastructure::agent_profiles::load_agent_profiles(&project_root);
     let scheduler = Arc::new(RwLock::new(Scheduler::new(config.workers.unwrap_or(5))));
 
-    let backend: Arc<dyn kxai_infrastructure::llm::SamplingBackend>;
+    let backend: Arc<dyn kxai_core::model::SamplingBackend>;
     let model_name: String;
     let default_provider: String;
     {
@@ -135,8 +135,8 @@ pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeCont
             )?)
         }
         None => {
-            info!("using in-memory mock repository");
-            Arc::new(MockRepository::new())
+            info!("using in-memory repository");
+            Arc::new(InMemoryRepository::new())
         }
     };
     let validation: Arc<dyn ValidationPipeline> = match &config.repo_path {
@@ -147,13 +147,15 @@ pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeCont
                 ..ValidationConfig::default()
             },
         )),
-        None => Arc::new(MockValidationPipeline),
+        None => Arc::new(BaselineValidationPipeline),
     };
-    let workflow_driver: Arc<dyn WorkflowDriver> =
-        Arc::new(MockWorkflowDriver::new(repo.clone(), validation.clone()));
+    let workflow_driver: Arc<dyn WorkflowDriver> = Arc::new(TransactionalWorkflowDriver::new(
+        repo.clone(),
+        validation.clone(),
+    ));
 
     let behavior_factory = if agent_profiles.is_empty() {
-        Arc::new(AppBehaviorFactory::new(
+        Arc::new(ApplicationBehaviorFactory::new(
             backend.clone(),
             repo.clone(),
             model_name,
@@ -162,7 +164,7 @@ pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeCont
         ))
     } else {
         info!("loaded {} agent profiles", agent_profiles.len());
-        Arc::new(AppBehaviorFactory::with_profiles(
+        Arc::new(ApplicationBehaviorFactory::with_profiles(
             backend.clone(),
             repo.clone(),
             model_name,
@@ -178,17 +180,16 @@ pub async fn initialize_runtime(config: CliConfig) -> anyhow::Result<RuntimeCont
         workflow_driver.clone(),
         behavior_factory.clone(),
     );
-    let cmd_tx = runtime.command_sender();
-    behavior_factory.set_runtime_channel(cmd_tx.clone(), event_bus.clone());
+    let runtime_api = runtime.handle();
+    behavior_factory.install_runtime(runtime_api.clone())?;
 
-    let runtime_handle = tokio::spawn(async move {
+    let runtime_task = tokio::spawn(async move {
         runtime.run().await;
     });
 
     Ok(RuntimeContext {
-        cmd_tx,
+        runtime: runtime_api,
         event_bus,
-        scheduler,
-        runtime_handle,
+        runtime_task,
     })
 }

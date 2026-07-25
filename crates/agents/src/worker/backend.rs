@@ -1,14 +1,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_core::chat::{ChatBackend, ChatResponse};
-use kxai_core::tool::{ChatMessage, ChatRole, ToolDef};
-use kxai_infrastructure::llm::context::{complete_estimated_usage, prepare_conversation};
-use kxai_infrastructure::llm::{
-    Conversation as LlmConversation, Message, MessageRole, Response, SamplingBackend,
-};
+use kxai_core::chat::{ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta, LlmRequestContext};
+use kxai_core::model::context::{complete_estimated_usage, prepare_conversation};
+use kxai_core::model::{Conversation as LlmConversation, Response, SamplingBackend};
+use kxai_core::tool::{ChatMessage, ToolDef};
 use kxai_shared::context::{ContextManifest, LlmCallTelemetry};
-use kxai_shared::protocol::{ChatFailure, ChatStreamDelta, LlmRequestContext};
 use tokio::sync::mpsc;
 
 pub struct SamplingWorkerBackend {
@@ -34,7 +31,7 @@ impl SamplingWorkerBackend {
         prepare_conversation(
             LlmConversation {
                 system_prompt: system_prompt.map(str::to_owned),
-                messages: messages.iter().map(to_llm_message).collect(),
+                messages: messages.to_vec(),
                 max_tokens: self.max_tokens,
                 tools: tools.to_vec(),
             },
@@ -107,24 +104,5 @@ impl ChatBackend for SamplingWorkerBackend {
             .await
             .map_err(|error| ChatFailure::new(error, Some(manifest.clone())))?;
         Ok(Self::finish(response, manifest))
-    }
-}
-
-fn to_llm_message(message: &ChatMessage) -> Message {
-    let role = match message.role {
-        ChatRole::User => MessageRole::User,
-        ChatRole::Assistant => MessageRole::Assistant,
-        ChatRole::Tool => MessageRole::Tool,
-    };
-    Message {
-        role,
-        content: message.content.clone(),
-        reasoning: message.reasoning.clone(),
-        reasoning_signature: message.reasoning_signature.clone(),
-        provider_state: message.provider_state.clone(),
-        tool_call_id: message.tool_call_id.clone(),
-        tool_calls: message.tool_calls.clone(),
-        trust: message.trust,
-        source: message.source.clone(),
     }
 }

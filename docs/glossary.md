@@ -23,15 +23,20 @@ reading_order: 0
 
 **Agent Explosion** — A failure mode where the coordinator spawns too many agents simultaneously, overwhelming system resources.
 
-**Agent Hierarchy** — *(Design / partially implemented)* Planned 3-tier structure: Root Coordinator → Domain Lead → Worker. Current architecture uses a single daemon with `CoordinatorAgent` for multi-file task delegation and `WorkerAgent` for single-file execution.
+**Agent Hierarchy** — *(Design / partially implemented)* Planned 3-tier structure: Root Coordinator → Domain Lead → Worker. Current architecture has no domain leads; `CoordinatorAgent` decomposes multi-file code tasks and `CodeWorkerAgent` executes one-writable-file child tasks.
 
 **Agent Runtime** — The core runtime component that manages agent lifecycle (spawn, execute, suspend, destroy).
+
+**Application Layer** — The `kxai-application` crate, which composes agents,
+provider backends, repositories, clients, and interactive tool catalogs. It is
+the permitted convergence point for lower-layer dependencies and contains no
+transport controller or UI rendering.
 
 **Append-Only Log** — The event store where all system events are recorded in order. Enables replay, rollback, and audit.
 
 ## B
 
-**Brain** — *(Legacy term)* The original trait that abstracted LLM invocation. Superseded by **SamplingBackend** which maps to the MCP `sampling/createMessage` protocol. Implementations remain the same: OpenAI, Anthropic, mock, and local models.
+**Brain** — *(Legacy term)* The original trait that abstracted model invocation. Superseded by the core-owned **SamplingBackend**. Infrastructure adapters include OpenAI-compatible, Anthropic, Gemini, and deterministic offline operation.
 
 **Budget** — Resource limits assigned per task: token budget, time budget, retry budget.
 
@@ -59,6 +64,12 @@ reading_order: 0
 
 **Code Graph** — *(Design / not yet implemented)* The semantic index's graph of code relationships. `kxai-semantic` crate has parser stubs only.
 
+**CodeWorkerAgent** — The concrete `kxai-agents` behavior for a validated
+file-scoped code task. It consumes an immutable `WorkerContext`, runs the
+shared model/tool loop against a capability-scoped repository, and returns
+deterministically ordered file changes. It is intentionally not a
+general-purpose knowledge worker.
+
 **Commit** — The act of merging a validated change proposal into the main codebase.
 
 **Complexity Score** — A deterministic score (0.0–1.0) measuring task complexity, used for model routing and priority.
@@ -77,7 +88,7 @@ reading_order: 0
 
 **Conversation Turn** — A single user message and the resulting assistant response in a chat session. May involve multiple tool call/result round-trips within one turn.
 
-**Coordinator** — *(Design / not yet implemented)* Planned root agent for task decomposition and agent spawning. Currently task execution is handled by `MockWorkflowDriver`.
+**Coordinator** — The `kxai-agents` behavior that decomposes a multi-file task into child tasks and observes their outcomes. Validation and commit are separate responsibilities of `TransactionalWorkflowDriver`.
 
 **CRDT (Conflict-Free Replicated Data Type)** — A data structure that allows concurrent edits that mathematically guarantee convergence without coordination.
 
@@ -187,6 +198,10 @@ reading_order: 0
 
 **Priority** — A numeric value (0–255) determining task ordering in the queue.
 
+**Protocol Crate** — The `kxai-protocol` crate. It owns canonical daemon RPC
+method identifiers and the bounded length-prefixed JSON frame codec shared by
+client and server. It is distinct from the future MCP design documents.
+
 **Prompt Injection** — A security attack where user content in the prompt subverts system instructions.
 
 ## Q
@@ -207,7 +222,7 @@ reading_order: 0
 
 **Sampling** — MCP protocol method (sampling/createMessage) for requesting LLM inference from an LLM-enabled node. The SamplingBackend trait serves these requests. Enables dynamic model routing across the cluster.
 
-**SamplingBackend** — The trait that abstracts LLM invocation, mapping to the MCP `sampling/createMessage` protocol method. `async fn think(&self, input: Conversation) -> Response;` plus `think_stream` for streaming. Implementations: AnthropicBackend, GeminiBackend, OpencodeBackend, OpenAiCompatibleBackend, MockBackend. Supersedes the legacy **Brain** trait.
+**SamplingBackend** — The core-owned provider-neutral trait that abstracts model invocation. `think` returns a typed `Result<Response, LLMError>` and `think_stream` forwards typed deltas. Infrastructure supplies Anthropic, Gemini, OpenAI-compatible, and `OfflineBackend` adapters behind `model::provider`. Supersedes the legacy **Brain** trait; future MCP sampling may adapt to it but is not the current daemon protocol.
 
 **Sandbox** — The isolation mechanism for worker execution (tempdir, worktree, container, microVM).
 
@@ -245,7 +260,7 @@ reading_order: 0
 
 **Token Budget** — A limit on the number of LLM tokens a task can consume. Prevents token runaway.
 
-**Tool** — An executable capability registered with the ConversationalAgent. Defined by a `ToolDef` (name, description, JSON Schema for args) and an async `call` method. Tools include `search_files`, `grep_code`, `read_file`, `write_file`, `run_command`, `ask_llm`, and `run_coding_task`.
+**Tool** — An executable capability registered with the ConversationalAgent. Defined by a `ToolDef` (name, description, JSON Schema for args) and an async `call` method. Current catalogs may include `search_files`, `grep_code`, `read_file`, `write_file`, structured `run_command`, and `run_agent_task`; profile permissions determine which are present.
 
 **ToolCall** — A structured request from the LLM to invoke a tool. Contains `id` (correlation), `name`, and `args` matching the tool's JSON Schema. The `ConversationalAgent` routes `ToolCall`s to the matching `Tool` and returns the `ToolResult` back to the LLM.
 
@@ -267,6 +282,12 @@ reading_order: 0
 
 **WAL (Write-Ahead Log)** — The appendix-only reasoning log, analogous to database WALs. Enables rollback and replay.
 
-**Worker** — An ephemeral agent that executes a single task and is then destroyed.
+**Worker** — The conceptual ephemeral agent role. The implemented concrete
+behavior is `CodeWorkerAgent`, which accepts one writable file scope.
+
+**WorkerContext** — The immutable, validated execution context consumed by
+`CodeWorkerAgent`; it contains the task, scoped repository, backend, tool
+catalog, model context, prompt, budget, clock, and event sink assembled before
+execution.
 
 **Working Memory** — The current task's active reasoning state. Ephemeral and task-scoped.

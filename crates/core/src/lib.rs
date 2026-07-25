@@ -3,6 +3,8 @@ pub mod chat;
 pub mod event;
 pub mod memory;
 pub mod message;
+pub mod model;
+pub mod repository;
 pub mod runtime;
 pub mod scheduler;
 pub mod task;

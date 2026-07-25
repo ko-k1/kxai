@@ -6,9 +6,9 @@ use async_trait::async_trait;
 use kxai_core::chat::{
     ChatBackend, ChatConfig, ChatEvent, ChatResponse, ConfirmationAction, ConversationalAgent,
 };
+use kxai_core::chat::{ChatFailure, ChatRetryStatus, ChatStreamDelta, LlmRequestContext};
 use kxai_core::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
 use kxai_shared::error::ProviderErrorKind;
-use kxai_shared::protocol::{ChatFailure, ChatRetryStatus, ChatStreamDelta, LlmRequestContext};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -32,7 +32,7 @@ impl ChatBackend for TestBackend {
         messages: &[ChatMessage],
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
-    ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
+    ) -> Result<ChatResponse, ChatFailure> {
         let last = messages.last().map(|m| m.content.as_str()).unwrap_or("");
         if last.contains("tool") {
             let call_count = if last.contains("two tools") { 2 } else { 1 };
@@ -138,7 +138,7 @@ impl ChatBackend for AskAgentOrderingBackend {
         messages: &[ChatMessage],
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
-    ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
+    ) -> Result<ChatResponse, ChatFailure> {
         match self.calls.fetch_add(1, Ordering::SeqCst) {
             0 => Ok(ChatResponse {
                 content: "I need to run destroy".into(),
@@ -210,7 +210,7 @@ impl ChatBackend for ContinuationBackend {
         messages: &[ChatMessage],
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
-    ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
+    ) -> Result<ChatResponse, ChatFailure> {
         match self.calls.fetch_add(1, Ordering::SeqCst) {
             0 => Ok(ChatResponse {
                 content: "using a tool".into(),
@@ -500,7 +500,7 @@ impl ChatBackend for StreamingReasoningBackend {
         _messages: &[ChatMessage],
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
-    ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
+    ) -> Result<ChatResponse, ChatFailure> {
         unreachable!("streaming path should be used")
     }
 
@@ -511,7 +511,7 @@ impl ChatBackend for StreamingReasoningBackend {
         _tools: &[ToolDef],
         _request_context: &LlmRequestContext,
         stream_tx: mpsc::UnboundedSender<ChatStreamDelta>,
-    ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
+    ) -> Result<ChatResponse, ChatFailure> {
         stream_tx
             .send(ChatStreamDelta::reasoning("checking "))
             .unwrap();

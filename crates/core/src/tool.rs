@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use serde_json::Value;
 
-pub use kxai_shared::protocol::{ChatMessage, ChatRole, ToolCall, ToolDef};
+pub use crate::model::{Message as ChatMessage, MessageRole as ChatRole, ToolCall, ToolDef};
 
 #[derive(Debug, Clone)]
 pub enum ToolResult {

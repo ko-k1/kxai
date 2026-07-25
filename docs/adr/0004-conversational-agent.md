@@ -12,6 +12,14 @@ reading_order: 4
 **Status:** Accepted (Phase 2)
 **Date:** 2026-05-17
 
+> Implementation note (2026-07-25): the provider-neutral tool-loop decision
+> remains active, but the tool names and safety details below are historical.
+> The current contract is documented in
+> [`../agents/conversational-agent.md`](../agents/conversational-agent.md).
+> There is no general chat undo store; child tasks use an overlay plus
+> materialized validation, not an OS sandbox; and authorization/tool omission
+> occurs before confirmation.
+
 ## Context
 
 The original kxai design is a batch-task system: user describes a coding task, scheduler spawns an agent, agent produces file changes, validation pipeline approves or rejects. The user has no interactive access to the LLM — only task submission and status polling.
@@ -47,11 +55,15 @@ Build a **conversational agent** that runs an interactive LLM-powered loop with 
 - `write_file` and `run_command` are flagged as destructive
 - Unless `allow_destructive: true`, the agent emits `ConfirmRequest` and pauses
 - User can accept, deny, or set `--allow-destructive` to skip prompts
-- `/undo` command reverts the last destructive operation from backup files
+- No general chat undo store is implemented; repository child-task commits use
+  their own transaction/rollback boundary
 
-**4. Coding tasks remain sandboxed**
-- When the user asks to implement a feature, the conversational agent spawns a child `WorkerAgent` through the existing task pipeline
-- The child operates in its own sandbox (snapshot → changes → validation)
+**4. Coding tasks remain isolated from direct conversational writes**
+- The accepted design routes an implementation request through the task
+  pipeline to a file-scoped `CodeWorkerAgent`; interactive chat-to-child
+  submission is not yet wired in every UI
+- The child writes to its own in-memory overlay, then validates a materialized
+  temporary workspace before repository commit
 - Changes are not mingled with the conversational agent's state
 - The existing validation pipeline (6 stages) still applies
 
@@ -59,8 +71,10 @@ Build a **conversational agent** that runs an interactive LLM-powered loop with 
 
 - **Full provider compatibility**: Tool-use works identically across Anthropic, OpenAI, Gemini, and local models — no provider lock-in
 - **Progressive disclosure**: Simple questions get direct answers. Complex tasks trigger tools. The user sees tool calls but doesn't need to understand them
-- **Safety without friction**: Default confirm mode protects beginners. Power users use `--allow-destructive`. Undo provides a safety net
-- **Reuses existing infrastructure**: `SamplingBackend`, `Repository`, `Scheduler`, `WorkerAgent` — no new fundamental components
+- **Safety without friction**: Tool permissions decide availability; default
+  confirm mode protects destructive operations that are present
+- **Reuses existing infrastructure**: `SamplingBackend`, `Repository`,
+  `Scheduler`, and `CodeWorkerAgent` — no new fundamental components
 - **Future-proof**: Tools map directly to MCP protocol methods (planned M10). The `Tool` trait abstraction means adding MCP transport later changes nothing at the agent level
 
 ## Consequences
@@ -101,5 +115,5 @@ See [`../agents/conversational-agent.md`](../agents/conversational-agent.md) for
 
 - [`../agents/conversational-agent.md`](../agents/conversational-agent.md) — Full architecture document
 - [`../agents/agent-model.md`](../agents/agent-model.md) — Base agent model
-- [`../core/workflow.md`](../core/workflow.md) — Task pipeline (used by `run_coding_task`)
+- [`../core/workflow.md`](../core/workflow.md) — Task pipeline used by `run_agent_task`
 - [`../mcp/architecture.md`](../mcp/architecture.md) — Future MCP tool protocol

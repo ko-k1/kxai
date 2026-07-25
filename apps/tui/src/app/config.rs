@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::AtomicU16;
 
 use kxai_client::DaemonClient;
 use kxai_core::chat::ChatBackend;
+use kxai_shared::task::ToolPermissions;
 use tokio::sync::Mutex;
 
-use crate::daemon::{DaemonChatBackend, DaemonHandle};
+use crate::daemon::{DaemonChatBackend, DaemonHandle, SharedDaemonEndpoint};
 use crate::model::chat::AgentType;
 
 pub(super) fn resolve_project_root(current_dir: &Path) -> PathBuf {
@@ -58,24 +58,22 @@ fn user_session_kxai_dir() -> PathBuf {
 pub(super) fn load_agent_backend(
     agent_type: AgentType,
     daemon: &DaemonHandle,
-    daemon_port: Arc<AtomicU16>,
+    daemon_endpoint: SharedDaemonEndpoint,
 ) -> (Arc<dyn ChatBackend>, String, String, Option<u64>) {
     let profile_name = agent_type.profile_name();
-    let model = daemon
-        .get_agent_profiles()
-        .get(profile_name)
+    let profile = daemon.get_agent_profiles().get(profile_name);
+    let model = profile
         .map(|profile| profile.model.clone())
         .or_else(|| daemon.get_llm_model().map(str::to_owned))
         .unwrap_or_else(|| "daemon".into());
-    let context_window = daemon
-        .get_agent_profiles()
-        .get(profile_name)
+    let context_window = profile
         .and_then(|profile| profile.context_window)
         .or_else(|| daemon.get_context_window());
+    let system_prompt = agent_type.system_prompt().to_string();
     (
-        Arc::new(DaemonChatBackend::new(daemon_port, profile_name)),
+        Arc::new(DaemonChatBackend::new(daemon_endpoint, profile_name)),
         model,
-        agent_type.system_prompt().to_string(),
+        system_prompt,
         context_window,
     )
 }
@@ -85,25 +83,26 @@ pub(super) fn load_agent_tools(
     root_dir: &str,
     daemon_client: Option<Arc<Mutex<DaemonClient>>>,
     daemon_project_root: Option<&str>,
+    profile_permissions: Option<ToolPermissions>,
     ignore_set: Option<globset::GlobSet>,
 ) -> Vec<Arc<dyn kxai_core::tool::Tool>> {
+    let permissions = profile_permissions.unwrap_or(ToolPermissions {
+        read: true,
+        write: agent_type.allows_write(),
+        execute: false,
+    });
     if let Some(client) = daemon_client.filter(|_| {
         daemon_project_root
             .is_some_and(|daemon_root| same_directory(Path::new(root_dir), Path::new(daemon_root)))
     }) {
-        kxai_infrastructure::chat_tools::tools_with_daemon_agent(
+        kxai_application::chat_tools::tools_with_daemon_agent(
             root_dir,
-            agent_type.allows_write(),
+            permissions,
             client,
             ignore_set,
         )
     } else {
-        kxai_infrastructure::chat_tools::per_agent_tools(
-            root_dir,
-            agent_type.allows_write(),
-            agent_type.allows_command(),
-            ignore_set,
-        )
+        kxai_application::chat_tools::per_agent_tools(root_dir, permissions, ignore_set)
     }
 }
 
@@ -169,8 +168,8 @@ struct ProjectCfg {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kxai_client::transport;
-    use kxai_shared::protocol::{RequestEnvelope, ResponseEnvelope};
+    use kxai_protocol::frame as transport;
+    use kxai_protocol::{DaemonEndpoint, RequestEnvelope, ResponseEnvelope, RpcMethod};
     use tokio::net::TcpListener;
 
     fn test_dir(name: &str) -> PathBuf {
@@ -191,6 +190,30 @@ mod tests {
         assert_eq!(resolve_session_kxai_dir(root.to_str()), root.join(".kxai"));
     }
 
+    #[test]
+    fn profile_without_execute_permission_omits_run_command() {
+        let root = test_dir("no-execute");
+        std::fs::create_dir_all(&root).unwrap();
+        let tools = load_agent_tools(
+            AgentType::Build,
+            &root.to_string_lossy(),
+            None,
+            None,
+            Some(ToolPermissions {
+                read: true,
+                write: true,
+                execute: false,
+            }),
+            None,
+        );
+
+        assert!(tools.iter().all(|tool| tool.def().name != "run_command"));
+        assert!(tools.iter().any(|tool| tool.def().name == "read_file"));
+        assert!(tools.iter().any(|tool| tool.def().name == "write_file"));
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[tokio::test]
     async fn daemon_task_tool_is_only_added_for_the_same_root() {
         let local_root = test_dir("local");
@@ -204,7 +227,7 @@ mod tests {
             let request: RequestEnvelope =
                 serde_json::from_value(transport::recv_frame(&mut stream).await.unwrap().unwrap())
                     .unwrap();
-            assert_eq!(request.method, "daemon_status");
+            assert_eq!(request.method, RpcMethod::DaemonStatus.as_str());
             transport::send_frame(
                 &mut stream,
                 &ResponseEnvelope::ok(
@@ -220,7 +243,9 @@ mod tests {
             .await
             .unwrap();
         });
-        let client = DaemonClient::connect_to("127.0.0.1", port).await.unwrap();
+        let client = DaemonClient::connect_endpoint(DaemonEndpoint::loopback(port))
+            .await
+            .unwrap();
         let client = Arc::new(Mutex::new(client));
         let local = local_root.to_string_lossy();
 
@@ -230,6 +255,7 @@ mod tests {
             Some(client.clone()),
             Some(&other_root.to_string_lossy()),
             None,
+            None,
         );
         assert!(
             different
@@ -237,8 +263,33 @@ mod tests {
                 .all(|tool| tool.def().name != "run_agent_task")
         );
 
-        let same = load_agent_tools(AgentType::Build, &local, Some(client), Some(&local), None);
+        let same = load_agent_tools(
+            AgentType::Build,
+            &local,
+            Some(client.clone()),
+            Some(&local),
+            None,
+            None,
+        );
         assert!(same.iter().any(|tool| tool.def().name == "run_agent_task"));
+
+        let read_only = load_agent_tools(
+            AgentType::Build,
+            &local,
+            Some(client),
+            Some(&local),
+            Some(ToolPermissions {
+                read: true,
+                write: false,
+                execute: false,
+            }),
+            None,
+        );
+        assert!(
+            read_only
+                .iter()
+                .all(|tool| tool.def().name != "run_agent_task")
+        );
 
         server.await.unwrap();
         let _ = std::fs::remove_dir_all(local_root);

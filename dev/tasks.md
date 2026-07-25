@@ -1,23 +1,25 @@
 ---
 title: Project Tasks
-last_updated: 2026-05-16
+last_updated: 2026-07-25
 ---
 
 # Project Tasks
 
 ## Active
 
-### T-027: WorkerAgent refactor — shared tool loop and repository tools
+### T-027: CodeWorkerAgent refactor — validated behavior and repository tools
 - **Status**: ✅ done | **Priority**: high | **Area**: agents
 - **Depends on**: T-019, T-020, T-021, T-024
-- **Desc**: Replaced the mixed-responsibility `MockWorkerAgent` module with a
-  maintainable `WorkerAgent` pipeline. Extracted common tool-loop behavior into
-  `kxai-core`, added repository-backed tools for worker execution, kept task
-  write-scope enforcement, and updated docs to match the implementation.
-- **Acceptance**: Worker behavior has tests for text responses, tool calls,
-  write-scope denial, unknown tools, and output change tracking. Chat and
-  worker execution both use the shared loop. `cargo test --workspace --exclude kxai-gui`
-  passes.
+- **Desc**: Replaced the mixed-responsibility legacy mock worker with
+  `CodeWorkerAgent`, an agent-owned `CodeBehaviorFactory`, and immutable
+  validated `WorkerContext`. Provider/profile/cache/health and capability
+  composition live in `kxai-application`; the shared loop remains in
+  `kxai-core`.
+- **Acceptance**: Direct tests cover task-shape validation, permission-specific
+  context/tools, text and tool turns, provider failure, resource limits,
+  deterministic telemetry/changes, and reliable multi-file child cleanup.
+  Chat and worker execution both use the shared loop, and the full workspace
+  phase gate passes.
 
 ### T-001: Wire SubscriberRegistry to EventBus
 - **Status**: ✅ done | **Priority**: high | **Area**: daemon
@@ -27,13 +29,16 @@ last_updated: 2026-05-16
   subscribes to `subscribe_records()` and forwards all events to TCP subscriber channels.
 - **Acceptance**: Opening a subscribe connection on a dedicated TCP
   socket yields events in real-time as tasks are submitted.
+- **Phase 7 note**: This was the original implementation. It has been replaced
+  by application-owned cursor streams that recover lag from retained history;
+  `SubscriberRegistry`, `record_tx`, and `subscribe_records()` no longer exist.
 
 ### T-002: Implement real cancel/retry in TCP handler
 - **Status**: ✅ done | **Priority**: high | **Area**: daemon
 - **Depends on**: —
-- **Desc**: `handle_cancel_task` parses task_id, sends `CancelTask` via
-  `cmd_tx`. `handle_retry_task` looks up original task in `state.tasks`,
-  clones it with fresh ID + `Pending` state, submits via `SubmitTask`.
+- **Desc**: TCP and HTTP parse typed task IDs and call the shared application
+  `TaskService`; retry creates a fresh pending identity from the original
+  execution contract.
 - **Acceptance**: `cancel_task` RPC sends `RuntimeCommand::CancelTask`
   and updates task state. `retry_task` clones the original task and
   re-submits with a fresh ID.
@@ -47,15 +52,15 @@ last_updated: 2026-05-16
   only events matching their filter.
 - **Acceptance**: A subscriber with `SubscribeFilter { kind: "task", value: task_id }`
   receives only events related to that specific task.
+- **Phase 7 note**: Filtering now converts once to application
+  `EventStreamFilter`; connection-owned streams replaced the registry.
 
 ### T-004: GUI build (gpui desktop app)
-- **Status**: blocked | **Priority**: medium | **Area**: gui
-- **Depends on**: macOS or Linux desktop with X11/Wayland + GPU drivers
-- **Desc**: `apps/gui/` is written and compiles conceptually per gpui 0.2
-  API docs but cannot build on WSL. Blocked on environment.
-  Needs macOS (Xcode + Metal) or Linux desktop (g++, freetype, fontconfig,
-  wayland/xkbcommon).
-- **Acceptance**: `cargo build -p kxai-gui` succeeds and launches a window.
+- **Status**: compile gate done; behavior tests pending | **Priority**: medium | **Area**: gui
+- **Desc**: `cargo check -p kxai-gui` passes on the current Windows toolchain.
+  Pure model/gateway tests and broader platform smoke coverage remain Phase 11.
+- **Acceptance**: The current compile gate passes; launch and behavior
+  acceptance remain open.
 
 ### T-005: CLI command stubs → real implementations
 - **Status**: ✅ done | **Priority**: medium | **Area**: cli
@@ -89,20 +94,18 @@ last_updated: 2026-05-16
 ### T-008: HTTP-TCP parity for daemon features
 - **Status**: ✅ done | **Priority**: medium | **Area**: daemon
 - **Depends on**: T-002
-- **Desc**: TCP handlers now implement `cancel_task` (sends `RuntimeCommand::CancelTask`)
-  and `retry_task` (looks up original task, clones with fresh ID + Pending state,
-  submits via `RuntimeCommand::SubmitTask`). Both return structured JSON responses.
-  HTTP retains SSE, CORS, and the SPA dashboard as additional features.
+- **Desc**: TCP and HTTP now call the same typed task/status services and return
+  protocol DTOs. HTTP retains SSE, CORS, and the SPA dashboard as additional
+  surfaces.
 - **Acceptance**: Both TCP and HTTP paths produce identical behavior for
   `cancel_task`, `retry_task`, and `list_tasks`.
 
 ### T-009: Scheduler — track running + completed tasks
 - **Status**: ✅ done | **Priority**: low | **Area**: core
 - **Depends on**: —
-- **Desc**: `DaemonState.tasks` (an `Arc<RwLock<HashMap<TaskId, Task>>>`) exposes all
-  tasks across all states to both TCP handler `list_tasks` / `get_task` and HTTP
-  `GET /api/tasks`. This bypasses the scheduler's queue-only view. Scheduler
-  still tracks `running_tasks` / `completed_tasks` internally for DAG resolution.
+- **Desc**: `RuntimeHandle::snapshot()` returns an immutable coherent view of
+  tasks and running agents. `DaemonApplication` exposes typed task/status
+  services; controllers no longer receive task maps or scheduler locks.
 - **Acceptance**: A `list_tasks` RPC returns all tasks across all states,
   not just queued ones.
 
@@ -145,7 +148,8 @@ last_updated: 2026-05-16
 - **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-014
 - **Desc**: `CapabilityEnforcer` wraps a `Repository`. Checks `ResourcePattern` + `Action` on every
-  read/write/delete before delegating. Wired into `MockWorkflowDriver::complete_task`.
+  read/write/delete before delegating. Wired into
+  `TransactionalWorkflowDriver::complete_task`.
 - **Acceptance**: Agent without `Write` on `src/**` is denied. Violations logged with agent+path.
 
 ### T-016: Sandbox integration test
@@ -213,7 +217,7 @@ last_updated: 2026-05-16
 - **Status**: partial | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-022
 - **Desc**: `write_file` (with is_destructive flag, create_parents support), `run_command` (with timeout).
-  `run_coding_task` deferred (requires child WorkerAgent spawning). Undo system not yet built.
+  `run_coding_task` deferred (requires chat-to-`CodeWorkerAgent` child submission). Undo system not yet built.
 - **Acceptance**: write_file writes content. run_command executes with timeout. Both marked is_destructive.
 
 ### T-024: Full provider tool calling

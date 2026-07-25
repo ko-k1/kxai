@@ -1,14 +1,14 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use kxai_infrastructure::repository::{Repository, content_hash};
-use kxai_shared::event::{ChangeType, FileChange};
+use kxai_core::repository::{Repository, content_hash};
+use kxai_shared::event::{ChangeType, FileChange, RepoSnapshot};
 
 pub struct ChangeTracker {
     repo: Arc<dyn Repository>,
-    baselines: HashMap<PathBuf, Option<String>>,
-    writes: HashMap<PathBuf, PendingWrite>,
+    baselines: BTreeMap<PathBuf, Option<String>>,
+    writes: BTreeMap<PathBuf, PendingWrite>,
 }
 
 struct PendingWrite {
@@ -17,11 +17,15 @@ struct PendingWrite {
 }
 
 impl ChangeTracker {
-    pub fn new(repo: Arc<dyn Repository>) -> Self {
+    pub fn new(repo: Arc<dyn Repository>, snapshot: &RepoSnapshot) -> Self {
         Self {
             repo,
-            baselines: HashMap::new(),
-            writes: HashMap::new(),
+            baselines: snapshot
+                .files
+                .iter()
+                .map(|(path, entry)| (PathBuf::from(path), Some(entry.hash.clone())))
+                .collect(),
+            writes: BTreeMap::new(),
         }
     }
 

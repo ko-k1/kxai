@@ -3,15 +3,17 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use kxai_shared::context::{ContextTrust, UNTRUSTED_CONTEXT_RULE, serialize_untrusted_data};
 use kxai_shared::error::LLMError;
-use kxai_shared::protocol::{ChatFailure, ChatRetryStatus, ChatStreamDelta};
 
-use crate::chat::{ChatBackend, ChatResponse, Conversation};
+use crate::chat::{
+    ChatBackend, ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, Conversation,
+};
 use crate::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
 
 #[derive(Debug, Clone)]
 pub struct ToolLoopConfig {
     pub max_turns: u32,
     pub max_continuations: u32,
+    pub max_total_tokens: Option<u64>,
     pub max_turn_message: String,
 }
 
@@ -20,12 +22,18 @@ impl ToolLoopConfig {
         Self {
             max_turns,
             max_continuations: 0,
+            max_total_tokens: None,
             max_turn_message: "Reached maximum turn limit.".into(),
         }
     }
 
     pub fn with_max_continuations(mut self, max_continuations: u32) -> Self {
         self.max_continuations = max_continuations;
+        self
+    }
+
+    pub fn with_max_total_tokens(mut self, max_total_tokens: u64) -> Self {
+        self.max_total_tokens = Some(max_total_tokens);
         self
     }
 }
@@ -159,6 +167,15 @@ pub async fn run_tool_loop(
         }
 
         accumulated_tokens = accumulated_tokens.saturating_add(response.token_usage);
+        if let Some(limit) = config.max_total_tokens
+            && accumulated_tokens > limit
+        {
+            return Err(LLMError::TokenLimit {
+                requested: accumulated_tokens,
+                max: limit,
+            }
+            .into());
+        }
         if !streamed_content.is_empty() {
             if let Some(remaining) = response.content.strip_prefix(&streamed_content) {
                 if !remaining.is_empty() {
@@ -478,7 +495,7 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
+        ) -> Result<ChatResponse, ChatFailure> {
             self.responses
                 .lock()
                 .unwrap()
@@ -571,6 +588,36 @@ mod tests {
                 .map(|message| message.content.as_str()),
             Some("Reached maximum turn limit.")
         );
+    }
+
+    #[tokio::test]
+    async fn rejects_model_output_that_exceeds_total_token_budget() {
+        let mut first = response("searching", vec![tool_call("call_1")]);
+        first.token_usage = 3;
+        let mut second = response("finished", vec![]);
+        second.token_usage = 3;
+        let backend = ScriptedBackend::new(vec![first, second]);
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(SearchTool)];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("use tools"));
+
+        let failure = run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(2).with_max_total_tokens(5),
+            &mut NoopToolLoopObserver,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(matches!(
+            failure.error,
+            LLMError::TokenLimit {
+                requested: 6,
+                max: 5
+            }
+        ));
     }
 
     #[test]

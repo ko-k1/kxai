@@ -1,83 +1,149 @@
 ---
 title: Workflow
-tags: [execution, pipeline, validation, merge, human-checkpoint]
-related: [../vision/vision.md, ../architecture/architecture.md, ../agents/agent-model.md, ../core/task-system.md, ../quality/testing-strategy.md]
-glossary: [Validation Pipeline, Commit Proposal, Human Checkpoint, AI Invocation as Exception Handling, Observability]
+tags: [execution, pipeline, validation, commit]
+related: [../architecture/architecture.md, ../agents/agent-model.md, task-system.md, repository-model.md, ../quality/testing-strategy.md]
+glossary: [Validation Pipeline, Change Proposal, Workspace View, Observability]
 priority: required
 reading_order: 3
 ---
 
 # Workflow
 
-## End-to-End Execution Flow
+## Current execution path
 
-Task Created → Scheduler → Worker Spawn → Repository Snapshot → AI Think (if needed) → Validation → Commit Proposal → Merge/Reject.
+```text
+submit task
+  → runtime validates and schedules task
+  → behavior factory creates worker/coordinator
+  → worker snapshots its file scope
+  → model uses repository-backed tools against a private write overlay
+  → change tracker creates hashed FileChange values
+  → workflow validates an isolated materialized WorkspaceView
+  → repository optimistic preflight and multi-file commit
+  → runtime records the reliable worker outcome and publishes observation events
+```
 
-## Detailed Step Breakdown
+The runtime is the authoritative writer of task/scheduler state. Broadcast
+events are for observation; task completion does not depend on a subscriber
+receiving every event.
 
-### 1. Task Creation
-- **Human input** — Direct command or IDE integration
-- **Agent decomposition** — Planner agent splits large tasks
-- **System event** — Build/test failure triggers fix task
+## Worker workspace
 
-### 2. Scheduling
-Topological sort of task DAG, identify parallelization opportunities, assign priority, check resource availability, queue or dispatch.
+`CodeWorkerAgent` handles file-scoped code tasks from an immutable validated
+context. Its repository is a `WorkspaceRepository` overlay wrapped by
+application-composed capabilities. Repository read/search/grep tools see
+overlay writes; write tools modify only the overlay.
 
-### 3. Worker Spawn
-Select agent type by task kind, assign capabilities by task scope, inject context from memory hierarchy, open mailbox, set task budget.
+The initial repository snapshot seeds `ChangeTracker` with base Blake3 hashes.
+This preserves conflict detection even when a write-only task is not permitted
+to receive base file content. A successful write becomes:
 
-### 4. Repository Snapshot
-Isolated workspace created for the worker. Isolation methods (by strength): temp dir with file copies, git worktree, container sandbox. Worker operates on this snapshot exclusively — no other agent touches it.
+- `Create` when no base content existed;
+- `Modify` with a required `old_hash` when base content existed.
 
-### 5. AI Think (Conditional)
-AI invoked only for **semantic reasoning** (code gen, RCA, refactoring, review). Deterministic tasks (cargo check, format, known fix patterns) skip AI. Called through the `SamplingBackend` trait (see `crates/infrastructure/src/llm/mod.rs`). Enables mock LLM for testing, model routing, offline fallback, A/B comparison.
+The current worker tool catalog does not expose deletion or rename. The core
+`WorkspaceView` and filesystem repository support validated delete changes;
+rename is explicitly unsupported.
 
-### 6. Validation Pipeline
-Every change passes all deterministic checks before merge:
+For more than one distinct writable path, `CoordinatorAgent` creates one
+writable child per path and waits on reliable runtime snapshots. The parent
+yields scheduler execution capacity while waiting, so its children can run at
+a concurrency limit of one. Failed children cancel unfinished siblings; an
+incomplete outcome snapshot cannot be treated as success.
 
-1. AST Validation — syntax correctness
-2. Type Check — cargo check / tsc
-3. Lint — clippy / eslint
-4. Security Policy — no forbidden patterns
-5. Existing Tests — no regressions
-6. Semantic Check — no broken interfaces (tree-sitter)
+## Validation workspace
 
-Validation is always deterministic, runs on the system side, never through AI.
+`ValidationPipeline` is a core port. The filesystem implementation receives a
+`WorkspaceView`, not a base path plus an unbound list of changes.
 
-### 7. Commit Proposal
-If validation passes, changes are packaged as a `CommitProposal` (see `crates/shared/src/event.rs`) with task_id, agent_id, changes, before/after snapshot IDs, reasoning, and validation results.
+`WorkspaceView` validates and normalizes the change set:
 
-### 8. Merge or Reject
-**On success:** conflict detection (semantic + syntactic) → auto-merge if clean → auto-resolve if conflict → reject with explanation if unresolvable. Publishes CommitAccepted / CommitRejected.
+- unique portable project-relative paths;
+- no repository-internal `.kxai/store` path;
+- no old hash on create;
+- required old hash on modify/delete;
+- no replacement bytes on delete;
+- no rename operation.
 
-**On failure:** check retry count → re-queue if remaining → escalate to human if exhausted. Publishes TaskFailed.
+`CommandValidationPipeline` copies the repository to a temporary directory,
+excluding `.git`, `target`, and `.kxai/store`, refuses links/reparse points,
+checks each modify/delete original hash, and applies the proposed bytes there.
+Cargo commands use that temporary directory and a temporary target directory.
+The base checkout is not the command working directory.
 
-## AI Invocation as Exception Handling
+## Current checks
 
-The core pattern: deterministic pipeline runs normally. On failure or ambiguity, AI is invoked like catching an exception — it resolves the issue, then deterministic flow resumes.
+| Check | Current behavior | Default hardness |
+|---|---|---|
+| `UTF-8` | Modified/created Rust source must be UTF-8 | hard |
+| `TypeCheck` | `cargo check --quiet` | hard |
+| `Lint` | `cargo clippy --quiet --no-deps -- -D warnings` | soft |
+| `SourcePolicy` | Rejects configured secret-key marker strings in proposed bytes | hard |
+| `Tests` | `cargo test --quiet` | soft |
+| `Semantic` | Confirms every proposed path is writable in the task scope | hard |
 
-- AI does **not** drive the workflow
-- AI is called **only** when deterministic logic can't proceed
-- System never blocks waiting for AI
-- Multiple AI calls in-flight simultaneously
+The names describe current behavior: `UTF-8` is not a parser, `SourcePolicy`
+is not a vulnerability scanner, and `Semantic` is not tree-sitter interface
+analysis.
 
-## Human Checkpoints
+Every result is `Passed`, `Failed`, or `Skipped`. Disabled checks are skipped.
+If Cargo is unavailable, required Cargo checks fail and optional checks skip.
+Any failed result rejects commit; `is_hard` determines whether the resulting
+`WorkflowResult::ValidationFailed` is marked fatal for retry policy.
 
-Require human approval: architecture changes, public API breaking changes, security-sensitive modifications, major dependency updates, changes exceeding impact threshold.
+## Exact-byte binding
+
+After checks run, the materialized proposed files are hashed. Workflow accepts
+the report only when that map exactly equals the hashes computed from the
+`WorkspaceView` bytes. It then submits those same changes to the repository.
+
+The repository rechecks every original hash under its mutation lock before
+changing a file. Therefore:
+
+- a broken overlay cannot pass by validating the unchanged base;
+- a validator cannot silently replace a proposed file and commit different
+  bytes;
+- concurrent base changes cause an optimistic conflict;
+- validation failure or hash drift leaves the base unchanged.
+
+This binding is an application invariant, not an OS sandbox around Cargo or
+build scripts. See the [security model](security-model.md).
+
+## Commit and failure handling
+
+The workflow creates a `ChangeProposal` only after scope and validation pass.
+Filesystem commit stages all new bytes and backs up every affected original
+before installation. Ordinary mid-commit failures restore all changed files.
+
+An interruption may leave `.kxai/store/transactions/<id>`. Repository startup
+then returns `RepoError::InterruptedTransaction` and preserves the residue
+instead of claiming a healthy tree. Automatic crash replay is not implemented.
+
+## Runtime outcome and retry
+
+Worker success/failure is returned over the runtime's reliable internal
+outcome channel. The runtime applies the terminal transition once, releases
+dependents or propagates terminal dependency failure, and then publishes
+observation events. Retry creates a fresh schedulable attempt while preserving
+the task graph and retry feedback according to the runtime state-machine
+contract.
+
+There is no implemented universal human-approval engine for architectural or
+API changes. Interactive destructive chat tools use confirmation; batch task
+workflow authorization comes from task scope, tool permissions, capabilities,
+validation, and repository preflight.
 
 ## Observability
 
-Every workflow step is recorded with agent ID, duration, token usage, and result. Enables real-time tracking, failure RCA, bottleneck detection, cost auditing, and replay for debugging.
+Runtime and worker events expose task state, agent/tool activity, model
+telemetry, validation failure, and terminal outcomes. The in-memory event
+journal and broadcast streams are operational observability, not a durable
+tamper-evident audit log.
 
----
+## Related documents
 
-## Related Documents
-
-| Document | Relationship |
-|----------|-------------|
-| [Vision](../vision/vision.md) | The "AI as exception handler" philosophy this implements |
-| [Architecture](../architecture/architecture.md) | The runtime structure that executes this workflow |
-| [Agent Model](../agents/agent-model.md) | Agent lifecycle within the workflow |
-| [Task System](../core/task-system.md) | Task state machine driven by this workflow |
-| [Testing Strategy](../quality/testing-strategy.md) | How to test this workflow end-to-end |
-| [Glossary](glossary.md) | Workflow-related terminology |
+- [Repository model](repository-model.md)
+- [Security model](security-model.md)
+- [Task system](task-system.md)
+- [Agent model](../agents/agent-model.md)
+- [Phase 2 migration guide](../migrations/phase-2-workspace-security.md)

@@ -1,198 +1,176 @@
 ---
 title: Repository Model
-tags: [repository, git, snapshot, source-control, abstraction]
-related: [../core/consistency-model.md, ../core/security-model.md, ../architecture/project-structure.md]
-glossary: [Repository, Snapshot, Change Proposal, Repository Trait, Merge Strategy]
+tags: [repository, snapshot, proposal, transaction, rollback]
+related: [workflow.md, security-model.md, ../architecture/architecture.md]
+glossary: [Repository, Snapshot, Change Proposal, Commit, Rollback]
 priority: required
 reading_order: 6
 ---
 
 # Repository Model
 
-## Design Principle
+## Ownership
 
-The repository layer abstracts source control behind a deterministic interface. No agent (or component) touches git directly. This decouples the system from any specific version control implementation.
-
-## Repository Trait
+The repository port is defined in `crates/core/src/repository.rs`. Concrete
+filesystem and in-memory adapters live in `kxai-infrastructure`.
 
 ```rust
-trait Repository {
-    /// Read a file at the current snapshot
-    async fn read_file(&self, path: &Path) -> Result<FileContent>;
-
-    /// Write a file in the working context
-    async fn write_file(&self, path: &Path, content: &[u8]) -> Result<()>;
-
-    /// Create an isolated snapshot for a worker
-    async fn snapshot(&self, scope: &Scope) -> Result<RepoSnapshot>;
-
-    /// Propose a set of changes for review
-    async fn propose_change(&self, proposal: ChangeProposal) -> Result<ProposalId>;
-
-    /// Commit an approved proposal
-    async fn commit(&self, proposal_id: ProposalId) -> Result<CommitId>;
-
-    /// Rollback to a previous snapshot
-    async fn rollback(&self, snapshot: RepoSnapshot) -> Result<()>;
-
-    /// Check if a path is within the repository
-    async fn exists(&self, path: &Path) -> Result<bool>;
-
-    /// List files matching a pattern
-    async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>>;
-
-    /// Get diff between two snapshots
-    async fn diff(&self, from: &SnapshotId, to: &SnapshotId) -> Result<Vec<FileDiff>>;
+#[async_trait]
+pub trait Repository: Send + Sync {
+    async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError>;
+    async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError>;
+    async fn snapshot(&self, scope: &[PathBuf]) -> Result<RepoSnapshot, RepoError>;
+    async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError>;
+    async fn commit(&self, proposal_id: ProposalId) -> Result<CommitId, RepoError>;
+    async fn rollback(&self, snapshot: RepoSnapshot) -> Result<(), RepoError>;
+    async fn exists(&self, path: &Path) -> Result<bool, RepoError>;
+    async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, RepoError>;
+    async fn diff(
+        &self,
+        from: &SnapshotId,
+        to: &SnapshotId,
+    ) -> Result<Vec<FileChange>, RepoError>;
 }
 ```
 
-This abstraction allows the underlying storage to be swapped:
+There is no repository `delete_file`, `apply`, or `list_files` method. Deletion
+is represented by a `FileChange` in a proposal.
 
-```rust
-// Phase 1: In-memory for testing
-impl Repository for MockRepository { ... }
+## Logical path contract
 
-// Phase 2: Git-based
-impl Repository for GitRepository { ... }
+Every repository path is a portable, project-relative logical path. The shared
+validator rejects:
 
-// Phase 3: Virtual/distributed
-impl Repository for VirtualRepository { ... }
-```
+- empty, absolute, prefixed, or parent-relative paths;
+- `.kxai/store` with ASCII case-insensitive matching;
+- non-Unicode components;
+- Windows device/alternate-stream names and other non-portable components.
 
-## Snapshot Model
+`FilesystemRepository` additionally resolves paths below one canonical root
+and rejects symbolic links and Windows reparse points for repository
+operations. Stored tree paths are revalidated when written and loaded, and
+duplicate normalized entries make a tree corrupt rather than silently
+overwriting one entry.
 
-A snapshot is an isolated, immutable view of the repository at a point in time.
+## Implementations
 
-```rust
-struct RepoSnapshot {
-    id: SnapshotId,
-    parent: Option<SnapshotId>,
-    files: HashMap<PathBuf, FileEntry>,
-    metadata: SnapshotMetadata,
-}
-```
+### `WorkspaceRepository`
 
-### Snapshot Isolation Strategies
+`WorkspaceRepository` is a per-worker in-memory write overlay around another
+`Repository`. Reads fall through to the base and writes remain private. Its
+glob combines matching overlay paths with base paths.
 
-| Strategy | Isolation | Performance | Complexity |
-|----------|-----------|-------------|------------|
-| Temp directory | Medium | High | Low |
-| Git worktree | High | Medium | Medium |
-| Container sandbox | Very high | Low | High |
-| Virtual FS (FUSE) | High | High | Very high |
+Snapshot, proposal, commit, rollback, and diff currently delegate to the base.
+The worker creates its snapshot before tool writes, and `ChangeTracker`
+converts successful overlay writes into create/modify changes with original
+content hashes. The current worker write tool does not expose deletion.
 
-**Phase 1 recommendation:** Temp directory with file copies for relevant scope.
+### `InMemoryRepository`
 
-### Snapshot Lifecycle
+`InMemoryRepository` is the volatile adapter used by offline/self-contained paths
+and tests. It implements:
 
-```
-1. Snapshot created (copy-on-write from main)
-2. Worker operates on snapshot exclusively
-3. Worker proposes changes against snapshot
-4. System validates changes
-5. On approval:
-   a. Snapshot diff applied to main
-   b. Snapshot discarded
-6. On rejection:
-   a. Snapshot discarded (changes lost)
-   b. Worker may retry with new snapshot
-7. On rollback:
-   a. Main reverted to snapshot state
-```
+- canonical path validation;
+- Blake3 snapshot/file hashes;
+- scoped snapshot and rollback;
+- deterministic glob and snapshot diff;
+- duplicate/rename proposal rejection;
+- create/modify/delete preflight;
+- optimistic original-hash conflict detection;
+- atomic mutation after complete preflight.
 
-## Change Proposal
+It is volatile and is not a durability substitute for the filesystem adapter.
 
-All changes go through a proposal pipeline before being applied.
+### `FilesystemRepository`
 
-```rust
-struct ChangeProposal {
-    id: ProposalId,
-    task_id: TaskId,
-    agent_id: AgentId,
-    based_on_snapshot: SnapshotId,
-    changes: Vec<FileChange>,
-    reasoning: String,
+`FilesystemRepository` stores project files at the configured root and keeps
+content-addressed blobs, trees, commit records, and transaction staging below
+`.kxai/store`.
 
-    // Auto-populated by validation pipeline
-    validation: Option<ValidationReport>,
-    semantic_impact: Option<SemanticImpact>,
-}
+- Blob and tree IDs are 64-character hexadecimal Blake3 hashes.
+- Loaded blob bytes and tree JSON are verified against their IDs.
+- Repository traversal excludes the internal store and refuses link/reparse
+  aliases.
+- Glob and diff return repository-relative paths.
+- Snapshot scope may contain files or directories; an empty scope or `.` means
+  the complete visible repository tree.
 
-struct FileChange {
-    path: PathBuf,
-    old_hash: Option<Hash>,   // None for new files
-    new_content: Vec<u8>,
-    change_type: ChangeType,  // Create, Modify, Delete, Rename
-}
-```
+Snapshot lookup metadata is currently process-local. Content/tree objects and
+the commit JSONL are persisted, but reopening a repository does not reconstruct
+all prior `RepoSnapshot` handles for rollback.
 
-## Merge Strategy
+## Change proposal contract
 
-```
-On receiving a ChangeProposal:
+All concrete adapters validate proposals through `WorkspaceView` before
+storing them:
 
-1. Check snapshot freshness
-   ── Is the base snapshot still current?
-   ── If stale → rebase proposal on latest
+- each normalized path may occur once;
+- create must not have an original hash;
+- modify and delete require an original hash;
+- delete must have empty replacement content;
+- rename is unsupported;
+- new create/modify bytes receive an expected Blake3 hash.
 
-2. Semantic conflict detection
-   ── Compare symbol graphs (before vs after)
-   ── Check trait/interface modifications
-   ── Detect cross-domain ownership violations
+Commit repeats filesystem preflight under the repository mutation lock:
 
-3. Syntactic conflict detection
-   ── Line-level overlapping changes
-   ── Auto-merge if no overlapping hunks
+- create fails if its target exists;
+- modify/delete fail if the target is missing;
+- original bytes must match `old_hash`;
+- every new blob must satisfy the content-store limit before any project file
+  changes.
 
-4. Apply or reject
-   ── If clean → fast-forward merge
-   ── If conflicts → attempt auto-resolve
-   ── If unresolvable → reject with conflict report
-```
+A validation report is accepted only when its proposed-file hash map equals
+the `WorkspaceView` hash map. This binds the bytes passed to commit to the
+bytes materialized for validation.
 
-## Git Integration (Phase 2)
+## Multi-file transaction behavior
 
-When backed by git, the repository layer maps to:
+For a filesystem commit:
 
-```rust
-impl Repository for GitRepository {
-    // Uses gitoxide or libgit2
-    fn snapshot(scope)  → git worktree or sparse checkout
-    fn propose_change() → git diff → patch file
-    fn commit()        → git commit on feature branch
-    fn rollback()      → git reset --hard
-}
-```
+1. validate all paths, operation types, original hashes, and blob limits;
+2. stage all new file bytes under `.kxai/store/transactions/<id>`;
+3. move every modified/deleted original into that transaction directory;
+4. install every staged file;
+5. snapshot and record the resulting tree;
+6. remove the transaction directory.
 
-The git backend is **never exposed to agents** directly. All git operations happen through the Repository trait.
+If an ordinary stage, backup, directory-create, install, or snapshot step
+fails, installed files are removed and originals are restored in reverse
+order. Fault-injection tests cover failure after one file has already been
+installed.
 
-## File System Abstraction
+This is failure-atomic during a running process, not crash-atomic across a
+process or machine interruption. Any non-empty transaction directory causes
+repository construction to return `RepoError::InterruptedTransaction`, and
+the residue is retained for inspection. Automatic recovery/replay is not
+implemented.
 
-For semantic analysis, the system also maintains:
-- **Symbol index** — Maps symbols to file locations
-- **Dependency graph** — Module import relationships
-- **Ownership map** — Which domain owns which files
+## Snapshot and rollback
 
-These are maintained by the semantic layer and updated on every commit. They enable:
-- Fast context assembly (which files are relevant?)
-- Impact analysis (what breaks if this file changes?)
-- Ownership enforcement (is this agent allowed to touch this?)
+`RepoSnapshot` records file entries and hashes for a scope. Rollback:
 
-## Virtual Repository (Future)
+- accepts only a snapshot known to that repository instance;
+- loads and hash-verifies every required blob before mutation;
+- limits deletion/restoration to the recorded scope;
+- preserves every affected current file before installing restored bytes;
+- restores the pre-rollback state if an ordinary installation step fails.
 
-A fully virtual repository backed by the semantic layer would allow:
-- Symbol-level diffs instead of line-level
-- Interface-contract verification before merge
-- Automatic dependency update propagation
-- Intelligent merge that understands code semantics
+Unrelated files outside a scoped snapshot are left unchanged. Empty-directory
+shape is not a first-class snapshot value; snapshots and diffs model files.
 
----
+## Capability wrapper
 
-## Related Documents
+`CapabilityEnforcer` wraps a `Repository` for agent-facing access. It checks
+read/write/exists, filters glob output, checks every proposal operation, and
+allows commit only for a proposal authorized through that wrapper.
 
-| Document | Relationship |
-|----------|-------------|
-| [Consistency Model](../core/consistency-model.md) | Transaction semantics for snapshots and merge |
-| [Security Model](../core/security-model.md) | Capability enforcement on repository operations |
-| [Project Structure](../architecture/project-structure.md) | Implementation via gitoxide/libgit2 |
-| [Glossary](glossary.md) | Repository-related terminology |
+Snapshot, rollback, and diff remain workflow/system operations rather than
+independently scoped agent operations. See the
+[security model](security-model.md) for this boundary and its limitations.
+
+## Related documents
+
+- [Workflow](workflow.md)
+- [Security model](security-model.md)
+- [Conversational agent](../agents/conversational-agent.md)
+- [Phase 2 migration guide](../migrations/phase-2-workspace-security.md)

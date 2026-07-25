@@ -1,19 +1,18 @@
 mod chat;
 mod config;
 mod connection;
+mod project_context;
 mod shell;
 
 pub(crate) use self::config::persist_allow_destructive;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::AtomicU16;
 
 use kxai_shared::id::TaskId;
 use uuid::Uuid;
 
-use crate::daemon::DaemonHandle;
+use crate::daemon::{DaemonHandle, SharedDaemonEndpoint};
 use crate::model::{
     ManualConnectField, Mode,
     chat::{ChatModel, ChatTabId, ChatWorkspace},
@@ -35,7 +34,7 @@ pub struct App {
     pub chat_workspace: Option<ChatWorkspace>,
 
     pub daemon: DaemonHandle,
-    pub chat_daemon_port: Arc<AtomicU16>,
+    pub chat_daemon_endpoint: SharedDaemonEndpoint,
     connection_rx: Option<tokio::sync::oneshot::Receiver<connection::ConnectionResult>>,
     initial_connection: bool,
 
@@ -73,7 +72,7 @@ impl App {
             submit: SubmitForm::new(),
             chat_workspace: None,
             daemon: DaemonHandle::disconnected(),
-            chat_daemon_port: Arc::new(AtomicU16::new(0)),
+            chat_daemon_endpoint: SharedDaemonEndpoint::default(),
             connection_rx: None,
             initial_connection: true,
             current_dir,

@@ -11,11 +11,18 @@ reading_order: 7
 
 ## Design Principle
 
-An AI orchestration system is tested at two levels:
-1. **Deterministic core** — The runtime, scheduler, event bus, validation pipeline. Tested like any other software (unit + integration).
-2. **AI integration** — The LLM interaction layer. Tested with mocks and confidence scoring, not deterministic assertions.
+The current repository is tested at two levels:
 
-The key insight: **build and test the entire runtime with mock LLM responses before ever connecting a real model.** This ensures the system is stable and testable independently of AI behavior.
+1. **Deterministic core and adapters** — Runtime, scheduler, repositories,
+   validation, process policy, protocol, and controllers use unit/integration
+   tests with exact assertions.
+2. **Model integration** — Provider wire behavior is tested with local HTTP
+   fixtures and test-only sampling fakes. Real-provider output quality is not a
+   deterministic CI assertion.
+
+Production `OfflineBackend` supports deterministic offline operation. More
+specialized scripted/error-producing fakes belong below `#[cfg(test)]` or in a
+`test_support` module and cannot be selected by production composition.
 
 ## Testing Levels
 
@@ -26,38 +33,51 @@ Every deterministic component is unit-tested with standard methodology.
 | Component | What to Test |
 |-----------|-------------|
 | Task system | State transitions, dependency resolution, priority ordering |
-| Event bus | Publish/subscribe, delivery guarantees, ordering |
+| Event bus | Cursor ordering, bounded retention, replay races, recoverable lag, terminal gaps |
 | Agent runtime | Lifecycle (spawn → ready → complete → destroy), mailbox delivery |
+| Code worker | Context validation, permission-specific tools/context, limits, cancellation, provider failure, deterministic changes |
+| Coordinator | Multi-file decomposition, child ownership/outcomes, sibling cleanup, parent shutdown, capacity yielding |
 | Repository | Read/write/snapshot/commit/rollback correctness, isolation |
 | Scheduler | Topological sort, resource allocation, deadlock detection |
 | Validation pipeline | Each check in isolation, pass/fail logic |
-| Model router | Model selection logic, escalation chain |
 | Capability enforcement | Allow/deny for various resource patterns |
-| Semantic index | Symbol resolution, graph construction, impact analysis |
+| Protocol | Versioned fixtures, frame limits, typed methods, coded errors |
+| Provider adapters | Wire variants, retry metadata, idle/size limits, redaction |
+| Daemon controllers | TCP/HTTP conformance, stable error mapping, SSE/TCP cursors, shutdown ownership |
 
-### Level 2: Integration Tests (Mock LLM)
+### Level 2: Integration Tests (Test-Only Sampling Fakes)
 
-The system is tested end-to-end with a mock LLM that returns deterministic responses.
+Tests inject a core `SamplingBackend` implementation. Programmable fakes are
+named for their behavior and remain test-only:
 
 ```rust
-/// Mock LLM that returns predefined responses based on input patterns
-struct MockBrain {
-    responses: HashMap<String, MockResponse>,
-    default: MockResponse,
+#[cfg(test)]
+struct ScriptedBackend {
+    responses: std::sync::Mutex<std::collections::VecDeque<
+        Result<Response, LLMError>,
+    >>,
 }
 
-impl SamplingBackend for MockBackend {
-    async fn think(&self, input: Context) -> Response {
-        // Match input pattern to predefined response
-        for (pattern, response) in &self.responses {
-            if input.contains(pattern) {
-                return response.clone();
-            }
-        }
-        self.default.clone()
+#[async_trait::async_trait]
+impl SamplingBackend for ScriptedBackend {
+    async fn think(&self, _conversation: Conversation) -> Result<Response, LLMError> {
+        self.responses.lock().unwrap().pop_front().unwrap()
     }
 }
 ```
+
+Agent integration tests construct complete `CodeWorkerInput` values through
+`CodeBehaviorFactory`; malformed task shapes are tested as construction
+failures rather than by creating partially valid agents. Coordinator tests use
+runtime query snapshots for correctness and deliberately omit observation
+events to prove that broadcast loss cannot strand a parent.
+
+Daemon integration tests bootstrap the offline application runtime, run the
+TCP and HTTP adapters against the same facade, compare typed task/status
+results, force broadcast lag beyond journal retention, and keep TCP/SSE
+connections open during shutdown. These tests assert that subscription counts
+return to zero and every supervised server/runtime task terminates within its
+deadline.
 
 #### Test Scenarios
 
@@ -98,9 +118,11 @@ impl SamplingBackend for MockBackend {
 └─────────────────────────────────────┘
 ```
 
-### Level 3: AI Quality Tests (Real LLM)
+### Level 3: AI Quality Evaluation (Manual / Not in CI)
 
-Once the system works with mocks, test with real LLM integration.
+Real-provider quality evaluation is a future/manual activity. It is not
+currently a checked-in automated suite and must not be cited as release
+evidence.
 
 These tests are **not pass/fail** — they measure **confidence scores** against quality criteria:
 
@@ -123,22 +145,22 @@ Quality tests focus on:
 - **Token efficiency** — How many tokens per valid line of code?
 - **Regression rate** — Does the change introduce new bugs?
 
-## Phase-Based Testing
+## Change-Based Coverage Policy
 
-| Phase | Testing Focus | Coverage Target |
-|-------|---------------|-----------------|
-| 1 (Runtime Skeleton) | Unit tests for all deterministic components. Integration test with mock LLM. | 90%+ line coverage |
-| 2 (Single Agent) | End-to-end with mock and real LLM. Validation pipeline correctness. | 85%+ line coverage |
-| 3 (Semantic Indexing) | Symbol resolution accuracy vs compiler output. Graph correctness. | 90%+ line coverage |
-| 4 (Multi-Agent) | Parallel execution tests. Conflict detection. Deadlock recovery. | 80%+ line coverage |
-| 5 (Distributed) | Network partition tolerance. Message delivery guarantees. | 75%+ line coverage |
+- Every behavior change needs a direct success or failure assertion.
+- State transitions, project paths, protocol compatibility, and persisted
+  schema migrations use exhaustive or table-driven coverage.
+- Coverage reports may guide investigation, but the project does not claim an
+  unmeasured global percentage.
+- GUI, CLI, and the experimental semantic crate may not remain at zero
+  meaningful tests by the end of the refactor.
 
-## Mock-First Development Workflow
+## Deterministic-First Development Workflow
 
 ```
-1. Write test with mock LLM
+1. Write a regression test with a test-only sampling fake or local fixture
 2. Implement the deterministic component
-3. Test passes with mock
+3. Test passes without a remote provider
 4. Wire up real LLM
 5. Verify end-to-end with real LLM
 6. Add regression tests for any failures discovered
@@ -161,13 +183,11 @@ Don't write deterministic tests for:
 ```
 CI Pipeline (per commit):
   1. cargo build (or equivalent)
-  2. cargo test (unit + integration with mock LLM)
-  3. cargo clippy (or equivalent linter)
-  4. cargo tarpaulin (coverage check)
-
-Weekly Pipeline:
-  1. Full AI quality test suite (real LLM)
-  2. Benchmark comparison (regression check)
-  3. Token cost report
-  4. Failure mode audit
+  2. cargo test (unit + integration, excluding GUI on Linux CI)
+  3. dependency/source boundary check
 ```
+
+The refactoring phase gate additionally runs formatting, workspace all-target
+checking, strict Clippy, all workspace tests, and a separate `kxai-gui` check.
+Automated coverage thresholds, scheduled real-provider evaluation, and the
+Phase 0 benchmark baseline are not currently configured.

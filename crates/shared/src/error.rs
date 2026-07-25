@@ -140,6 +140,11 @@ pub enum RepoError {
         reason: String,
     },
 
+    #[error(
+        "Repository contains interrupted transaction state at {path}; inspect or recover it before reopening"
+    )]
+    InterruptedTransaction { path: PathBuf },
+
     #[error("Write denied: {path} by {agent} - {capability:?}")]
     WriteDenied {
         path: PathBuf,

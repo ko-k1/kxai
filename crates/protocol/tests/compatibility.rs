@@ -1,0 +1,118 @@
+use kxai_protocol::{
+    CURRENT_ENDPOINT_VERSION, CURRENT_PROTOCOL_VERSION, DaemonEndpoint, LEGACY_ENDPOINT_VERSION,
+    LEGACY_PROTOCOL_VERSION, ProtocolErrorCode, RequestEnvelope, ResponseEnvelope, RpcMethod,
+};
+use serde::Deserialize;
+
+const LEGACY_REQUEST: &str = include_str!("fixtures/legacy-request.json");
+const LEGACY_RESPONSE: &str = include_str!("fixtures/legacy-response.json");
+const UNKNOWN_OPTIONAL_FIELDS: &str = include_str!("fixtures/unknown-optional-fields.json");
+const CURRENT_ERROR_RESPONSE: &str = include_str!("fixtures/current-error-response.json");
+const LEGACY_DAEMON_ENDPOINT: &str = include_str!("fixtures/legacy-daemon-endpoint.json");
+const CURRENT_DAEMON_ENDPOINT: &str = include_str!("fixtures/current-daemon-endpoint.json");
+
+#[derive(Debug, Deserialize)]
+struct LegacyRequest {
+    id: u64,
+    method: String,
+    params: serde_json::Value,
+}
+
+#[derive(Debug, Deserialize)]
+struct LegacyResponse {
+    id: u64,
+    result: Option<serde_json::Value>,
+    error: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct LegacyDaemonEndpoint {
+    pid: u32,
+    port: u16,
+    version: String,
+}
+
+#[test]
+fn legacy_request_fixture_decodes_as_version_zero() {
+    let request: RequestEnvelope = serde_json::from_str(LEGACY_REQUEST).unwrap();
+
+    assert_eq!(request.id, 7);
+    assert_eq!(request.method, RpcMethod::DaemonStatus.as_str());
+    assert!(request.params.is_null());
+    assert_eq!(request.protocol_version, LEGACY_PROTOCOL_VERSION);
+    assert!(request.is_supported());
+}
+
+#[test]
+fn legacy_response_fixture_decodes_without_new_metadata() {
+    let response: ResponseEnvelope = serde_json::from_str(LEGACY_RESPONSE).unwrap();
+
+    assert_eq!(response.id, 7);
+    assert!(response.result.is_some());
+    assert!(response.error.is_none());
+    assert_eq!(response.protocol_version, LEGACY_PROTOCOL_VERSION);
+    assert!(response.error_code.is_none());
+}
+
+#[test]
+fn current_decoder_ignores_unknown_optional_request_fields() {
+    let request: RequestEnvelope = serde_json::from_str(UNKNOWN_OPTIONAL_FIELDS).unwrap();
+
+    assert_eq!(request.id, 8);
+    assert_eq!(request.method, RpcMethod::DaemonStatus.as_str());
+    assert_eq!(request.protocol_version, CURRENT_PROTOCOL_VERSION);
+    assert!(request.is_supported());
+}
+
+#[test]
+fn legacy_shape_ignores_current_envelope_metadata() {
+    let response: ResponseEnvelope = serde_json::from_str(CURRENT_ERROR_RESPONSE).unwrap();
+    assert_eq!(response.error_code, Some(ProtocolErrorCode::MethodNotFound));
+    assert_eq!(response.protocol_version, CURRENT_PROTOCOL_VERSION);
+
+    let legacy: LegacyResponse = serde_json::from_str(CURRENT_ERROR_RESPONSE).unwrap();
+    assert_eq!(legacy.id, response.id);
+    assert!(legacy.result.is_none());
+    assert_eq!(legacy.error, response.error);
+
+    let current_request = RequestEnvelope::new(
+        10,
+        RpcMethod::ListTasks.to_string(),
+        serde_json::Value::Null,
+    );
+    let legacy_request: LegacyRequest =
+        serde_json::from_value(serde_json::to_value(current_request).unwrap()).unwrap();
+    assert_eq!(legacy_request.id, 10);
+    assert_eq!(legacy_request.method, RpcMethod::ListTasks.as_str());
+    assert!(legacy_request.params.is_null());
+}
+
+#[test]
+fn legacy_daemon_endpoint_defaults_new_identity_fields() {
+    let endpoint: DaemonEndpoint = serde_json::from_str(LEGACY_DAEMON_ENDPOINT).unwrap();
+
+    assert_eq!(endpoint.host, "127.0.0.1");
+    assert_eq!(endpoint.port, 42137);
+    assert_eq!(endpoint.pid, 1234);
+    assert_eq!(endpoint.version, "0.1.0");
+    assert_eq!(endpoint.endpoint_version, LEGACY_ENDPOINT_VERSION);
+    assert!(endpoint.instance_id.is_none());
+    assert!(endpoint.started_at_unix_ms.is_none());
+    assert!(endpoint.project_root.is_none());
+}
+
+#[test]
+fn current_daemon_endpoint_retains_legacy_reader_fields() {
+    let endpoint: DaemonEndpoint = serde_json::from_str(CURRENT_DAEMON_ENDPOINT).unwrap();
+    let legacy: LegacyDaemonEndpoint = serde_json::from_str(CURRENT_DAEMON_ENDPOINT).unwrap();
+
+    assert_eq!(endpoint.endpoint_version, CURRENT_ENDPOINT_VERSION);
+    assert_eq!(
+        endpoint.instance_id.as_deref(),
+        Some("01984a8d-7e00-7000-8000-000000000001")
+    );
+    assert_eq!(endpoint.project_root.as_deref(), Some("/workspace/project"));
+    assert_eq!(legacy.pid, endpoint.pid);
+    assert_eq!(legacy.port, endpoint.port);
+    assert_eq!(legacy.version, endpoint.version);
+}

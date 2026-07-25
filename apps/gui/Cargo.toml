@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 kxai-shared = { path = "../../crates/shared" }
+kxai-protocol = { path = "../../crates/protocol" }
 kxai-client = { path = "../../crates/client" }
 gpui = { version = "0.2", default-features = false }
 tokio.workspace = true

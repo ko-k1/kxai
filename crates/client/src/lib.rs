@@ -1,8 +1,11 @@
+mod connection;
+
 pub mod client;
 pub mod discovery;
 pub mod error;
-pub mod transport;
+pub mod subscription;
 
-pub use client::{DaemonClient, EventStream};
-pub use error::ClientError;
-pub use kxai_shared::protocol::DaemonInfo;
+pub use client::DaemonClient;
+pub use error::{ClientError, ProtocolViolation};
+pub use kxai_protocol::DaemonEndpoint;
+pub use subscription::{EventStream, SubscriptionCheckpoint};

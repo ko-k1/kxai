@@ -10,7 +10,7 @@ The system is built on a core principle: **deterministic parts belong to the sys
 
 ```
                     ┌──────────────┐
-                    │   kxaid      │  ← TCP listener (:42137) + optional HTTP server
+                    │   kxaid      │  ← TCP listener (:42137) + loopback HTTP server
                     │  (daemon)    │
                     └──────┬───────┘
                            │ TCP (length-prefixed JSON frames)
@@ -31,19 +31,25 @@ The system is built on a core principle: **deterministic parts belong to the sys
 - **Event-driven actor model** — Agents are stateful actors communicating via message passing over an event bus.
 - **Live orchestration visualization** — Agent node events expose thinking, tool calls, and output. The TUI renders these as a live graph; browser and GUI graph views are future work.
 - **Any knowledge work** — Not just code. Research, OSINT, writing, analysis, design — any task AI can help with.
-- **Capability security** — Every agent has scoped permissions. No agent can touch what it doesn't own.
+- **Capability security** — Agent-facing tools and repository operations use scoped application permissions; process execution is not an OS sandbox.
 - **Failure-premise design** — Timeouts, retries, rollbacks, and validation gates are built in from day one.
 
 ## Stack
 
 - **Core Runtime**: Rust, Tokio, Serde
 - **Agent Model**: Actor-based via Tokio channels
-- **LLM Integration**: OpenAI-compatible, Anthropic/Claude, Google Gemini, OpenCode Zen, and other presets (pluggable and optional — defaults to `MockBackend`)
+- **Package boundaries**: provider-neutral ports in `kxai-core`, daemon framing
+  in `kxai-protocol`, concrete adapters in `kxai-infrastructure`, and
+  cross-layer composition in `kxai-application`
+- **LLM Integration**: OpenAI-compatible, Anthropic/Claude, Google Gemini, OpenCode Zen, and other presets (pluggable and optional — the `mock` selector uses deterministic `OfflineBackend`)
 - **Storage**: Content-addressed blob store (blake3) or in-memory
 
 ## Self-Contained
 
-kxai is a **zero-external-dependency** application. It does not require any other services, databases, native libraries, or environment variables to build, test, and run:
+kxai can run **offline without an external service** when the mock provider and
+in-memory repository are selected. Remote providers require their network
+endpoint and credentials; authorized command tools also rely on host
+executables such as Cargo, Git, or rustc.
 
 | Requirement | Status |
 |-------------|--------|
@@ -51,10 +57,10 @@ kxai is a **zero-external-dependency** application. It does not require any othe
 | Native libraries | None linked — the entire workspace is pure Rust |
 | External databases | None — runtime state is in-memory or on-filesystem (`.kxai/store/`) |
 | External message queues | None — event bus uses in-process Tokio broadcast channels |
-| External LLM APIs | Optional — `MockBrain` is the default; real providers are pluggable |
-| Runtime `cargo` dependency | Optional — `CommandValidationPipeline` skips cargo checks gracefully when absent |
-| Config file | Optional — `.kxai/kxai.toml` at project root, defaults if missing |
-| Platform support | Cross-platform (Windows, macOS, Linux) — no `#[cfg]` platform guards |
+| External LLM APIs | Optional in mock mode; real providers are pluggable |
+| Runtime `cargo` dependency | Required for enabled hard Cargo validation checks on a filesystem repository |
+| Config file | Optional for offline defaults; provider/profile settings use `.kxai/kxai.toml` and `.kxai/agents.toml` |
+| Platform support | Core/CLI/TUI are cross-platform; the current GUI path is Windows-focused |
 
 All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, no network — `cargo test` is fully isolated.
 
@@ -88,6 +94,11 @@ All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, n
 | [Testing Strategy](docs/quality/testing-strategy.md) | Mock-first, multi-level testing |
 | [Interaction Model](docs/agents/interaction-model.md) | CLI, TUI, GUI, web dashboard, TCP/HTTP API |
 | [Project Structure](docs/architecture/project-structure.md) | Crate layout and dependency rules |
+| [Phase 3 Package Migration](docs/migrations/phase-3-package-skeleton.md) | New protocol/application crates and changed Rust paths |
+| [Phase 4 Protocol Migration](docs/migrations/phase-4-protocol-decomposition.md) | Versioned envelopes, DTO paths, privacy breaks, and compatibility |
+| [Phase 5 Infrastructure Migration](docs/migrations/phase-5-infrastructure-adapters.md) | Adapter paths, production type renames, resource limits, and validation semantics |
+| [Phase 6 Agent Migration](docs/migrations/phase-6-agent-behaviors.md) | Code-worker construction, application composition, coordinator lifecycle, and removed Rust APIs |
+| [Phase 7 Daemon Migration](docs/migrations/phase-7-daemon-application.md) | Application services, cursor/gap subscriptions, config defaults, and owned shutdown |
 | [Self-Contained](docs/operations/self-contained.md) | Zero-external-dependency design, build/runtime/platform isolation |
 | [Future Directions](docs/vision/future-directions.md) | Self-improving scheduler, negotiation protocol, CRDT, recursive agents |
 
@@ -105,7 +116,7 @@ All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, n
 # Build everything except the GUI
 cargo build --workspace --exclude kxai-gui
 
-# Run the daemon with HTTP dashboard
+# Run the daemon; HTTP is always on loopback (override its default port here)
 cargo run -p kxaid -- --http-port 8080
 
 # Start a chat session (default entry point)

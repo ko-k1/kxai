@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use async_trait::async_trait;
+use kxai_core::chat::ChatFailure;
 use kxai_core::chat::ChatResponse;
 use kxai_core::event::EventBus;
 use kxai_core::tool::{ToolCall, ToolDef, ToolResult};
@@ -8,7 +9,6 @@ use kxai_core::tool_loop::{ToolDecision, ToolLoopObserver, tool_result_message};
 use kxai_shared::event::Event;
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::message::Message as MailboxMessage;
-use kxai_shared::protocol::ChatFailure;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 

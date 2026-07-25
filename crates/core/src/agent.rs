@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use kxai_shared::capability::Capability;
-use kxai_shared::error::AgentError;
+use kxai_shared::error::{AgentError, SystemError};
 use kxai_shared::event::FileChange;
 use kxai_shared::id::AgentId;
 use kxai_shared::id::TaskId;
@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use crate::event::EventBus;
 use crate::message::Mailbox;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct AgentProfile {
     pub name: String,
     pub description: String,
@@ -28,6 +28,24 @@ pub struct AgentProfile {
     pub context_window: Option<u64>,
     pub prompt: String,
     pub tool_permissions: ToolPermissions,
+}
+
+impl std::fmt::Debug for AgentProfile {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AgentProfile")
+            .field("name", &self.name)
+            .field("description", &self.description)
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("api_key", &"[REDACTED]")
+            .field("base_url", &self.base_url)
+            .field("temperature", &self.temperature)
+            .field("context_window", &self.context_window)
+            .field("prompt", &self.prompt)
+            .field("tool_permissions", &self.tool_permissions)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +111,7 @@ pub trait AgentBehavior: Send + Sync {
         &self,
         mailbox: &mut Mailbox,
         bus: &EventBus,
-    ) -> Result<AgentOutput, AgentError>;
+    ) -> Result<AgentOutput, SystemError>;
 }
 
 pub type BehaviorCreationError = Box<dyn Error + Send + Sync>;
@@ -158,5 +176,31 @@ impl Agent {
 
     pub fn sender(&self) -> mpsc::Sender<Message> {
         self.mailbox.sender()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AgentProfile;
+    use kxai_shared::task::ToolPermissions;
+
+    #[test]
+    fn agent_profile_debug_redacts_api_key() {
+        let profile = AgentProfile {
+            name: "reviewer".into(),
+            description: "review".into(),
+            provider: "test".into(),
+            model: "test-model".into(),
+            api_key: "provider-secret".into(),
+            base_url: None,
+            temperature: None,
+            context_window: None,
+            prompt: "review carefully".into(),
+            tool_permissions: ToolPermissions::default(),
+        };
+
+        let formatted = format!("{profile:?}");
+        assert!(formatted.contains("[REDACTED]"));
+        assert!(!formatted.contains("provider-secret"));
     }
 }

@@ -11,8 +11,10 @@ reading_order: 3
 
 > **⚠️ Aspirational design document.** The full agent hierarchy (Coordinator, Domain Lead),
 > lifecycle FSM with 8 states, and suspension mechanism described here are **not yet implemented**.
-> Current reality: `WorkerAgent` executes single-file tasks through the configured
-> `SamplingBackend`, while multi-file tasks are delegated through `CoordinatorAgent`.
+> Current reality: `CodeWorkerAgent` executes validated one-writable-file code
+> tasks through an injected `SamplingBackend`, while `CoordinatorAgent`
+> decomposes multi-file code tasks and reconciles children from runtime
+> snapshots. Neither behavior implements the planned general hierarchy.
 > See [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
 
 ## Core Definition

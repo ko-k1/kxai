@@ -1,7 +1,7 @@
 ---
 title: Implementation Gaps
 subtitle: What the docs describe vs. what actually exists
-last_updated: 2026-07-16
+last_updated: 2026-07-25
 ---
 
 # Implementation Gaps
@@ -24,7 +24,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 |-----------|--------|---------|
 | Root Coordinator agent | ⚪ Design | No coordinator agent exists. Task dispatch is direct via `Runtime::spawn_agent`. |
 | Domain Lead agent | ⚪ Design | Only one agent role (`AgentRole::Worker`) exists. No domain ownership model. |
-| Worker agent | 🟢 Done | `WorkerAgent` executes single-file tasks through the configured `SamplingBackend`, uses shared tool-loop control, and reports scoped repository changes. `MockWorkerAgent` is only a compatibility alias. |
+| Code worker agent | 🟢 Done | `CodeWorkerAgent` executes validated one-writable-file tasks through an injected `SamplingBackend`, uses the shared tool loop and a capability-scoped repository, and reports deterministic changes. No generic/mock worker alias remains. |
 | Reviewer / Planner / Tester agents | ⚪ Design | Not implemented in any form. |
 | Agent lifecycle FSM (8 states) | ⚪ Design | Real state is `TaskState` (9 states: Pending→Cancelled). No `AgentState` FSM exists. Agent lifecycle is: spawn → execute → complete/fail → destroy. |
 | Suspension mechanism | ⚪ Design | No agent suspension exists. Cancellation sends shutdown message; no resume/pause. |
@@ -88,7 +88,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 |-----------|--------|---------|
 | Task creation + scheduling | 🟢 Done | Full lifecycle: create → queue → dispatch → spawn → execute → complete/fail. |
 | Repository snapshot | 🟢 Done | `FilesystemRepository::snapshot()` works. |
-| LLM-based AI Think | 🟢 Done | Task execution uses the configured `SamplingBackend`; `MockBackend` remains the offline default provider. |
+| LLM-based AI Think | 🟢 Done | Task execution uses the configured `SamplingBackend`; the `mock` selector uses deterministic `OfflineBackend`. |
 | Validation pipeline (6 stages) | 🔴 Stub | `ValidationPipeline` struct defined in `kxai-infrastructure` but most checks are no-ops. |
 | Commit proposal + merge | 🟡 Partial | `WorkflowDriver` completes tasks. `CommitProposal`/`CommitAccepted` events fire. No real merge conflict resolution. |
 | Rollback | 🟢 Done | `RollbackInitiated` event exists. Rollback path works via snapshot restore. |
@@ -121,11 +121,11 @@ implemented. This document lists every feature that is **not yet built**, groupe
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| EventBus (in-process broadcast) | 🟢 Done | Working with subscribe/publish/log. |
+| EventBus (in-process broadcast) | 🟢 Done | Bounded cursor journal plus observational broadcasts. |
 | EventRecord with timestamp + reasoning | 🟢 Done | Full event sourcing model. |
-| TCP/SSE event streaming | 🟢 Done | Frame-based TCP IPC + HTTP SSE bridge. |
-| SubscriberRegistry | 🟢 Done | Wired to EventBus and forwards filtered TCP subscriptions. |
-| Agent subscription patterns | 🟡 Partial | `EventPattern` enum defined and parsed but not used by any agent. |
+| TCP/SSE event streaming | 🟢 Done | Cursor frames, retained replay, explicit gaps, and snapshot-resync contract. |
+| Application event service | 🟢 Done | Connection-owned filtered subscriptions; no global socket fan-out registry. |
+| In-process event filters | 🟢 Done | Exact/task/agent/failure filters are observational; runtime correctness uses reliable outcomes. |
 | Distributed event bus (NATS/Redis) | ⚪ Design | Not implemented. |
 
 ## Repository (aspirational: docs/core/repository-model.md)
@@ -133,7 +133,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | Component | Status | Reality |
 |-----------|--------|---------|
 | `FilesystemRepository` | 🟢 Done | Working with read/write/snapshot/rollback. |
-| `MockRepository` | 🟢 Done | Used in tests. |
+| `InMemoryRepository` | 🟢 Done | Used by volatile self-contained paths and tests. |
 | Per-worker write overlay | 🟢 Done | `WorkspaceRepository` keeps tool writes private until validation and workflow commit. |
 | `GitRepository` (gitoxide/libgit2) | ⚪ Design | Not implemented. |
 | `VirtualRepository` | ⚪ Design | Not implemented. |
@@ -156,7 +156,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| Tool permissions (read/write) | 🟢 Done | `ToolPermissions` on Task, enforced by factory capability wrapping and worker repository tools. |
+| Tool permissions (read/write) | 🟢 Done | `ToolPermissions` on `Task`, enforced by application-owned capability wrapping, permission-specific worker context/tools, and repository checks. |
 | Sandbox isolation (temp dir) | 🟡 Partial | Workers use an in-memory write overlay with file/capability scope enforcement; this is not OS-, temp-directory-, worktree-, or container-level isolation. |
 | Sandbox (git worktree) | ⚪ Design | Not implemented. |
 | Sandbox (container) | ⚪ Design | Not implemented. |
@@ -181,16 +181,16 @@ implemented. This document lists every feature that is **not yet built**, groupe
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| TCP listener + connection handler | 🟢 Done | Split-stream dispatch by method name. |
+| TCP listener + connection handler | 🟢 Done | Focused connection/dispatch/chat/subscription/response adapters. |
 | Task submission via RPC | 🟢 Done | Creates Task, dispatches to Runtime. |
-| Task/agent listing RPCs | 🟢 Done | Reads from scheduler + agent map. |
+| Task/agent listing RPCs | 🟢 Done | Calls immutable application services. |
 | Cancel/retry (TCP + HTTP) | 🟢 Done | Sends real CancelTask / re-submit. |
-| SSE event stream | 🟢 Done | Bridges EventBus broadcast. |
-| SubscriberRegistry | 🟢 Done | Wired to EventBus and forwards filtered TCP subscriptions. |
-| Event filtering | 🟢 Done | Task and agent filters apply before forwarding events. |
-| Real LLM agent execution | 🟢 Done | Uses the configured `SamplingBackend`; `MockBackend` completes instantly when the mock provider is selected. |
-| Config loading | 🟢 Done | `.kxai/kxai.toml` + CLI overrides. |
-| Port file discovery | 🟢 Done | `.kxai/daemon.json` write/read/remove. |
+| SSE event stream | 🟢 Done | Cursor replay, Last-Event-ID, and explicit resync gaps. |
+| Event subscriptions | 🟢 Done | Connection-owned streams; no global SubscriberRegistry. |
+| Event filtering | 🟢 Done | Application-owned all/task/agent filters. |
+| Real LLM agent execution | 🟢 Done | Uses the configured `SamplingBackend`; `OfflineBackend` completes locally when the `mock` provider is selected. |
+| Config loading | 🟢 Done | Strict application resolver, offline mock default, CLI/file/env precedence. |
+| Port file discovery | 🟢 Done | Conditional project/user endpoint write/remove. |
 | Rate limiting | ❌ Not started | No request throttling on TCP or HTTP. |
 
 ## CLI (kxai)

@@ -1,7 +1,7 @@
 ---
 title: Architecture
 tags: [core, system-structure, daemon, client]
-related: [../vision/vision.md, ../core/event-system.md, ../architecture/project-structure.md, ../agents/conversational-agent.md]
+related: [../vision/vision.md, ../core/event-system.md, project-structure.md, ../agents/conversational-agent.md]
 glossary: [Daemon, DaemonClient, Event Bus, Runtime, Scheduler, Repository, SamplingBackend]
 priority: required
 reading_order: 2
@@ -9,188 +9,247 @@ reading_order: 2
 
 # Architecture
 
-## High-Level Structure
+Status: **Current** as of 2026-07-25.
 
-kxai is a **single-process daemon** (`kxaid`) that serves multiple consumer clients over TCP and HTTP.
+## Running forms
 
-```
-                    ┌──────────────┐
-                    │   kxaid      │  ← TCP listener (:42137) + optional HTTP server (:42138)
-                    │  (daemon)    │
-                    └──────┬───────┘
-                           │ TCP (length-prefixed JSON frames)
-              ┌────────────┼──────────────┐
-              ▼            ▼              ▼
-        ┌──────────┐ ┌──────────┐ ┌──────────────┐
-        │ kxai     │ │ kxai-tui │ │ kxai-gui     │
-        │ (CLI)    │ │ (TUI)    │ │ (GUI, gpui)  │
-        └──────────┘ └──────────┘ └──────────────┘
+kxai has both daemon-backed and self-contained execution paths.
 
-        HTTP clients → kxaid :42138 → SPA dashboard + REST API + SSE event stream
-```
+```text
+                                  ┌─────────────┐
+                                  │   kxaid     │
+                                  │ runtime +   │
+                                  │ repository  │
+                                  └──────┬──────┘
+                      TCP JSON frames    │    loopback HTTP/REST/SSE
+                    ┌────────────────────┼────────────────────┐
+                    ▼                    ▼                    ▼
+                 kxai CLI             kxai-tui             kxai-gui
 
-The daemon owns all system state. Clients are stateless — they connect, send requests as JSON frames over a persistent TCP connection, and receive responses. The HTTP server provides a browser-accessible SPA dashboard and a REST/SSE API for integration.
-
-## Component Breakdown
-
-### Daemon (`kxaid`)
-
-The daemon process starts a Tokio-based async runtime that hosts all core components:
-
-| Component | File | Responsibility |
-|-----------|------|---------------|
-| **Runtime** | `crates/core/src/runtime.rs` | Task lifecycle, command dispatch (submit, cancel, retry, shutdown) |
-| **EventBus** | `crates/core/src/event.rs` | In-process publish/subscribe via Tokio broadcast channels. Append-only event log |
-| **Scheduler** | `crates/core/src/scheduler.rs` | Priority queue, worker allocation, concurrency limits. Tracks queued (pending/runnable) tasks |
-| **TCP Handler** | `apps/kxaid/src/handler.rs` | Length-prefixed JSON frame dispatch. Methods: submit_task, list_tasks, get_task, cancel_task, retry_task, list_agents, subscribe_events |
-| **HTTP Server** | `apps/kxaid/src/http.rs` | Axum-based REST API + SSE event stream + SPA dashboard |
-| **SubscriberRegistry** | `apps/kxaid/src/subscriber.rs` | Manages TCP subscriber connections, fans out EventBus events |
-| **Config** | `apps/kxaid/src/config.rs` | Reads `.kxai/kxai.toml` at project root. All fields optional, CLI flags override |
-
-### Task System
-
-Tasks are the fundamental unit of work. Defined in `crates/shared/src/task.rs`:
-
-- **States**: Pending → Queued → Running → Passed/Merged or Failed/Retry
-- **Kinds**: Implement, Fix, Refactor, Review, Test
-- **Budget**: token, time, and retry limits per task
-- **Dependencies**: optional task ID list for DAG ordering
-- **Context refs**: file-scoped Read/ReadWrite targets
-
-Tasks are submitted via `RuntimeCommand::SubmitTask`, cancelled via `RuntimeCommand::CancelTask`. The scheduler maintains a priority queue and dispatches tasks to workers.
-
-### Event Bus
-
-In-process publish/subscribe using Tokio `broadcast` channels. Events are:
-
-1. Published to all subscribers (TCP clients, HTTP SSE streams, internal listeners)
-2. Stored in an append-only event log
-
-Events carry causality via parent event IDs. See [`../core/event-system.md`](../core/event-system.md).
-
-### Repository Abstraction
-
-`Repository` trait (defined in `crates/infrastructure/src/repository.rs`) provides:
-
-- `read_file`, `write_file`, `delete_file` — file content operations
-- `snapshot`, `apply`, `commit`, `rollback` — atomic state transitions
-- `file_exists`, `list_files` — filesystem queries
-
-Two implementations:
-- **`MockRepository`** — in-memory, used when no `--repo-path` is given (default)
-- **`FilesystemRepository`** — real filesystem with content-addressed blob storage (Blake3), tree hashing, atomic snapshots. Uses `ContentStore` + `TreeStore` + `SnapshotStore` internally
-
-The repository is optionally wrapped in a `CapabilityEnforcer` that checks `ResourcePattern` + `Action` before delegating to the inner repository.
-
-### LLM Backends
-
-`SamplingBackend` trait (defined in `crates/infrastructure/src/llm/mod.rs`) abstracts LLM invocation:
-
-| Backend | Crate | Notes |
-|---------|-------|-------|
-| MockBackend | infrastructure | Returns deterministic responses, ~8ms per call |
-| AnthropicBackend | infrastructure | Claude models, native `tool_use` |
-| GeminiBackend | infrastructure | Google models, native `functionCall` |
-| OpenAiCompatibleBackend | infrastructure | OpenAI, DeepSeek, Groq, LM Studio, Ollama, OpenRouter, etc. |
-
-Provider presets define base URLs, API-key environment variables, and only documented stable model aliases. Task execution uses the configured `SamplingBackend` through `WorkerAgent`; `MockBackend` remains the default offline provider when mock is selected.
-
-### Conversational Agent
-
-An interactive REPL loop that lets users drive the system through natural language with tool-use capability. Runs alongside the batch-task pipeline.
-
-```
-User ──► CLI/TUI Chat ──► ConversationalAgent ──► SamplingBackend ──► LLM
-                            │ (Tool loop: ReAct pattern)
-                            │
-                            ├── search_files
-                            ├── grep_code
-                            ├── read_file
-                            ├── write_file (☐ confirm)
-                            ├── run_command (☐ confirm)
-                            └── run_agent_task (child task via Runtime)
-
+                 kxai CLI ── self-contained runtime/repository/provider
 ```
 
-See [`../agents/conversational-agent.md`](../agents/conversational-agent.md) for the full architecture.
+`kxaid` starts the TCP listener and the loopback HTTP server. HTTP is currently
+part of normal daemon startup, not an optional plugin. CLI commands can connect
+to the daemon or assemble a local runtime; CLI chat is self-contained. The TUI
+uses daemon task/status APIs and can use daemon-backed chat child tasks when
+both sides refer to the same canonical project root.
 
-### Consumer Clients
+## Core runtime
 
-| Client | Crate | Description |
-|--------|-------|-------------|
-| **kxai** (CLI) | `apps/cli/` | `kxai task create`, `list`, `cancel`, `retry`, `status`. Also `kxai chat` (interactive), `kxai start` (daemon mode), `kxai config show/validate`, `trace`, `log`, `metrics`, `status`. Self-contained or `--connect` for daemon |
-| **kxai-tui** (TUI) | `apps/tui/` | Terminal dashboard using Ratatui. Task list + detail view + event log + chat mode + node graph. Connects to daemon via auto-discovered port. Keyboard navigation: j/k, Enter, Esc, r, c, t, q |
-| **kxai-gui** (GUI) | `apps/gui/` | Gpui-based desktop app (macOS/Linux only). Structurally complete but blocked on GPU deps |
+`kxai-core` owns deterministic domain behavior:
 
-Daemon-backed clients use `kxai-client::DaemonClient` for TCP transport, auto-discovery of `.kxai/daemon.json`, and request/response framing.
+- the task state machine and transition validation;
+- scheduler graph/dependency rules;
+- the single-writer runtime and reliable worker-outcome channel;
+- observational `EventBus` publication and journal;
+- repository, validation, workflow, agent, model/tool-loop ports.
 
-## Crate Architecture
+Task correctness no longer depends on a Tokio broadcast subscriber receiving a
+completion event. The runtime receives worker outcomes through a reliable
+internal channel, applies each transition once, then publishes observation
+events.
 
+Tasks currently use:
+
+- `Pending`, `Queued`, `Running`, `Passed`, `Failed`, `Retry`,
+  `RetryExhausted`, `Suspended`, `Cancelled`, and `Merged` states;
+- file/symbol/module/schema context references;
+- read-only/read-write scope;
+- token, duration, retry, and deadline values;
+- read/write/execute tool permissions.
+
+See [task-system.md](../core/task-system.md) for the transition contract.
+
+## Repository and workflow
+
+The `Repository` port is in `kxai-core`; adapters are in
+`kxai-infrastructure`.
+
+- `WorkspaceRepository` is the private per-worker write overlay.
+- `InMemoryRepository` is the volatile in-memory adapter.
+- `FilesystemRepository` uses verified content-addressed blobs/trees and
+  failure-atomic multi-file transactions under `.kxai/store`.
+- `CapabilityEnforcer` applies agent-facing path/action checks.
+
+The command validation adapter materializes the proposed workspace into a
+temporary directory, validates there, binds validated proposed-file hashes to
+commit bytes, and relies on repository optimistic hash preflight immediately
+before mutation. Interrupted transaction residue is reported on repository
+open rather than silently discarded.
+
+See [repository-model.md](../core/repository-model.md),
+[workflow.md](../core/workflow.md), and
+[security-model.md](../core/security-model.md).
+
+## Agent behavior
+
+`kxai-agents` currently contains:
+
+- `CodeWorkerAgent` for file-scoped model/tool work;
+- agent-owned `CodeBehaviorFactory` and immutable validated worker context;
+- `CoordinatorAgent` for multi-file decomposition;
+- repository-port-backed worker tools.
+
+`kxai-application::ApplicationBehaviorFactory` routes behavior while focused
+application services own profile resolution, backend caching/health, and
+capability-scoped repository/tool composition. Runtime installation is
+one-shot. Agents depend only on core/shared ports; they do not construct
+providers, resolve credentials, instantiate filesystem repositories, or create
+daemon clients.
+
+Workers receive repository-backed tools. Tool writes remain in the workspace
+overlay until `WorkflowDriver` validates and commits their generated
+`FileChange` values. Worker context and tool results are bounded. Multi-file
+coordinators reconcile child state from reliable runtime snapshots, cancel
+unfinished siblings on failure, and yield scheduler capacity while waiting so
+one-worker runtimes do not deadlock.
+
+## Model and chat adapters
+
+`SamplingBackend` implementations live in infrastructure:
+
+- deterministic `OfflineBackend` selected by the compatible `mock` provider
+  name;
+- Anthropic;
+- Gemini;
+- OpenAI-compatible providers, including configured compatible endpoints.
+
+Core owns the provider-neutral conversation, tool, telemetry, and chat-loop
+interfaces. Infrastructure owns provider and filesystem/process adapters.
+Application owns interactive tool composition, including local and
+daemon-backed child-task tools.
+
+Provider HTTP handling retains at most 32 MiB for one non-streaming body or
+one accumulated streaming response, and one SSE event is capped at 1 MiB.
+Process adapters capture at most 8 MiB independently for stdout and stderr;
+overflow and timeout terminate and reap the child. Provider secrets use a
+redacted process-local wrapper.
+
+Interactive chat is implemented by CLI and TUI. TUI tool catalogs are derived
+from profile permissions, and all interactive paths share the project-path
+resolver. Process tools accept structured program/argument values and are
+application-authorized but not OS-sandboxed.
+
+## Daemon transports
+
+The daemon exposes:
+
+- length-prefixed JSON request/response frames over TCP;
+- dedicated TCP event-subscription connections;
+- loopback HTTP task/status endpoints;
+- SSE event streaming and the bundled dashboard.
+
+`kxai-application::daemon::DaemonApplication` is the immutable facade shared
+by both transports. It owns typed task, agent, chat, event, and status services;
+controllers receive no runtime maps, scheduler locks, event bus, provider
+credentials, or behavior factory. The application layer also resolves daemon
+configuration and owns runtime/provider/repository assembly.
+
+The TCP controller separates connection lifecycle, typed dispatch, chat
+streaming, subscription forwarding, and response mapping. Both server and
+client use the bounded codec from `kxai-protocol`; `kxaid` does not import
+client framing. RPC dispatch parses the canonical `RpcMethod`, accepts legacy
+envelope version `0` and current version `1`, rejects unsupported versions, and
+returns stable error categories alongside compatibility text. HTTP task and
+status handlers return the same protocol DTOs and call the same services.
+
+Each event has a monotonic journal cursor. A subscription registers for live
+notifications before replay, de-duplicates replay/live races, and repairs
+broadcast lag from the bounded retained journal. If the requested cursor is no
+longer retained, TCP and SSE emit an explicit terminal gap with the last
+delivered cursor and require a task/status snapshot resynchronization. A slow
+socket can block only its connection-owned forwarding task, not the runtime or
+other subscribers.
+
+`kxaid` owns TCP connections and HTTP serving tasks, signals HTTP/SSE
+shutdown, aborts and joins connection tasks, and explicitly shuts down and
+joins the runtime. Project and user endpoint files are removed only if they
+still identify that daemon.
+
+## Current workspace dependency graph
+
+The reusable-crate graph now follows the Phase 3 skeleton:
+
+```text
+shared
+├── core
+│   ├── agents
+│   └── infrastructure
+└── protocol
+    └── client
+
+shared/core/protocol/client/infrastructure/agents ──► application
+application/client/concrete adapters ───────────────► executable composition
 ```
-kxai-shared          — protocol types, IDs, event types, task struct, serialization
-    ↑
-kxai-core            — Runtime, EventBus, Scheduler, task lifecycle, ValidationPipeline
-    ↑
-kxai-client          — DaemonClient, EventStream, transport framing
-    ↑
-kxai-infrastructure  — Repository (Mock + Filesystem), LLM backends (SamplingBackend),
-│                      sandbox config, validation pipeline, capability enforcement
-kxai-semantic        — tree-sitter parser stubs (not yet integrated)
-    ↑
-kxai-agents          — BehaviorFactory, AppBehaviorFactory, WorkerAgent wiring
-    ↑
-apps/{cli, tui, gui, kxaid}  — Consumer apps
+
+CI derives direct workspace edges from `cargo metadata`. Narrow source checks
+also prevent agents-to-infrastructure imports, infrastructure-to-client or
+protocol imports, client framing in the daemon, and infrastructure imports in
+TUI model/view modules. They also require production wire imports to use
+`kxai-protocol`, keep raw RPC method spellings in `RpcMethod`, and prevent
+provider credential/backend lookup or removed Phase 6 factory/worker symbols
+inside `kxai-agents`.
+
+Protocol DTOs are exposed through focused `kxai-protocol` modules. For one
+migration release their definitions remain compatibility-backed by matching
+focused `kxai_shared::protocol` modules, avoiding duplicated Rust types and a
+crate cycle. Core owns a separate provider-neutral conversation model;
+`kxai-application::protocol_conversion` performs explicit conversion at daemon
+and client adapter boundaries.
+
+`crates/semantic` exists but is not a workspace member. Its parsing, query, and
+cache behavior is prototype/stub behavior and has no production integration.
+
+## Consumer status
+
+| Consumer | Current role |
+|---|---|
+| `kxai` CLI | Task commands, status/config/trace operations, self-contained and connected execution, self-contained chat |
+| `kxai-tui` | Daemon task dashboard, event/node views, profile-based chat, sessions/compaction, confirmations, embedded shell |
+| `kxai-gui` | GPUI task client with no conversational-agent integration; currently has no unit-test suite |
+
+The GUI implementation is Windows-focused in current development. It should
+not be documented as a completed portable client until platform builds and
+pure model/gateway tests exist.
+
+## Durability and isolation limits
+
+- Runtime task/agent state and the event journal are in memory.
+- Content/tree objects and commit JSONL are filesystem-persistent, but
+  repository snapshot handles are not fully reconstructed after restart.
+- Filesystem commit/rollback restores ordinary mid-operation failures; crash
+  residue is reported, not automatically replayed.
+- There is no built-in worktree, container, microVM, syscall, or network
+  sandbox.
+- TUI chat/session storage is a separate persistence subsystem and is not part
+  of repository transactions.
+
+## Enforced package skeleton
+
+```text
+shared ───────────────┬─────────────────────────┐
+                     ▼                         ▼
+                   core                    protocol
+               ┌─────┼─────┐                  │
+               ▼     ▼     ▼                  ▼
+            agents infrastructure          client
+               └────────────┬─────────────────┘
+                            ▼
+                       application
+                            ▼
+                  cli / kxaid / tui / gui
 ```
 
-Dependency direction is strict: each layer depends only on the layers below it. See [`project-structure.md`](project-structure.md) for details.
+This is the current reusable-package direction. Executables are composition
+roots and may reference client/application/concrete adapters, but presentation
+models and renderers should stay behind local or application/core interfaces.
 
-## Key Architecture Decisions
+## Related documents
 
-1. **Single-process daemon** — All state lives in one process. Clients are stateless shells. This avoids distributed-system complexity while the core is still evolving.
-
-2. **TCP for control, HTTP for visibility** — CLI/TUI use a persistent TCP connection with length-prefixed JSON. HTTP is optional and provides REST/SSE for browser dashboards and external integration.
-
-3. **SamplingBackend task execution** — `WorkerAgent` invokes the configured `SamplingBackend`; `MockBackend` keeps the default path deterministic and offline, while real providers are available when configured.
-
-4. **Event-driven internals** — Components communicate via the `EventBus` (Tokio broadcast). This enables loose coupling: subscribers, HTTP SSE streams, and internal listeners all consume the same event stream.
-
-5. **Optional real repository** — With no `--repo-path`, the daemon uses an in-memory mock repository for testing. With a path, it uses `FilesystemRepository` with verified content-addressed storage, transactional commit/rollback, and per-worker write isolation. Stable snapshot reads are not yet implemented.
-
-## Decision Summary
-
-| Decision | Choice | Rationale |
-|----------|--------|-----------|
-| Process model | Single daemon, stateless clients | Avoid distributed complexity during core evolution |
-| IPC protocol | TCP length-prefixed JSON | Simple, debuggable, language-agnostic |
-| HTTP server | Optional Axum (REST + SSE + SPA) | Browser visibility without adding complexity to default path |
-| Event transport | Tokio broadcast channels | Simple, in-process, sufficient for single-process architecture |
-| LLM abstraction | SamplingBackend trait | Testable core, swappable backends |
-| Repository | Content-addressed Blobs + Trees | Dedup, crash-safe atomic writes, rollback support |
-| Task execution | WorkerAgent via configured SamplingBackend | Mock provider is deterministic/offline; real providers run through the same worker path |
-
-## Notable Absences (Design Phase)
-
-The following components are described in the vision but not yet implemented:
-
-| Component | Status | Notes |
-|-----------|--------|-------|
-| Agent hierarchy (Root → Lead → Worker) | 🟡 partial | `WorkerAgent` handles single-file tasks; `CoordinatorAgent` delegates multi-file tasks. Root/Lead/Reviewer roles remain design |
-| Persistent storage (SQLite/PostgreSQL) | ⬜ design | Runtime maps are in-memory; optional filesystem repository data lives under `.kxai/store/` |
-| NATS event bus / distributed workers | ⬜ design | Phase 5 |
-| Semantic indexing (tree-sitter) | 🔴 stub | `kxai-semantic` crate has parser/symbol/graph stubs only |
-| Sandbox worker isolation | ⬜ design | In-memory snapshots work; git worktree/container not built |
-
----
-
-## Related Documents
-
-| Document | Relationship |
-|----------|-------------|
-| [Vision](../vision/vision.md) | The philosophy this architecture realizes |
-| [Event System](../core/event-system.md) | The event bus implementation |
-| [Conversational Agent](../agents/conversational-agent.md) | Interactive LLM REPL with tool-use |
-| [Project Structure](../architecture/project-structure.md) | How this architecture maps to Rust crates |
-| [Configuration](../architecture/configuration.md) | Config file format and CLI flags |
-| [Glossary](glossary.md) | Terminology used in this document |
-| [ADR-0001](adr/0001-event-driven-runtime.md) | Decision record for event-driven architecture |
-| [ADR-0002](adr/0002-actor-model.md) | Decision record for actor model |
+- [Project structure](project-structure.md)
+- [Event system](../core/event-system.md)
+- [Repository model](../core/repository-model.md)
+- [Workflow](../core/workflow.md)
+- [Conversational agent](../agents/conversational-agent.md)
+- [Package refactoring plan](../../plans/package-by-package-refactoring-plan.md)

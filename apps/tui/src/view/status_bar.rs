@@ -212,9 +212,11 @@ pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
             ),
             Span::styled(
                 label.to_string(),
-                Style::default()
-                    .fg(theme().text)
-                    .add_modifier(selected.then_some(Modifier::BOLD).unwrap_or_default()),
+                Style::default().fg(theme().text).add_modifier(if selected {
+                    Modifier::BOLD
+                } else {
+                    Modifier::default()
+                }),
             ),
         ])
     };

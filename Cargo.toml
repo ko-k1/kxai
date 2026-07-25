@@ -3,9 +3,11 @@ resolver = "2"
 members = [
     "crates/shared",
     "crates/core",
+    "crates/protocol",
     "crates/infrastructure",
     "crates/agents",
     "crates/client",
+    "crates/application",
     "apps/cli",
     "apps/kxaid",
     "apps/gui",
@@ -37,6 +39,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 chrono = { version = "0.4", features = ["serde"] }
 toml = "0.8"
-axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 tower-http = { version = "0.6", features = ["cors"] }
 dotenvy = "0.15"
+tempfile = "3"

@@ -1,0 +1,363 @@
+//! Typed task use cases shared by daemon transports.
+
+use std::path::{Component, Path};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use kxai_core::runtime::{RuntimeError, RuntimeHandle};
+use kxai_protocol::{SubmitTaskParams, TaskSummary};
+use kxai_shared::id::TaskId;
+use kxai_shared::task::{
+    ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
+};
+use tracing::info;
+
+use super::DaemonApplicationError;
+
+#[async_trait]
+pub trait RuntimeTaskApi: Send + Sync {
+    async fn submit_task(&self, task: Task) -> Result<TaskId, RuntimeError>;
+    async fn cancel_task(&self, task_id: TaskId) -> Result<(), RuntimeError>;
+    async fn tasks(&self) -> Result<Vec<Task>, RuntimeError>;
+}
+
+#[async_trait]
+impl RuntimeTaskApi for RuntimeHandle {
+    async fn submit_task(&self, task: Task) -> Result<TaskId, RuntimeError> {
+        RuntimeHandle::submit_task(self, task).await
+    }
+
+    async fn cancel_task(&self, task_id: TaskId) -> Result<(), RuntimeError> {
+        RuntimeHandle::cancel_task(self, task_id).await
+    }
+
+    async fn tasks(&self) -> Result<Vec<Task>, RuntimeError> {
+        Ok(RuntimeHandle::snapshot(self)
+            .await?
+            .tasks()
+            .values()
+            .cloned()
+            .collect())
+    }
+}
+
+#[derive(Clone)]
+pub struct TaskService {
+    runtime: Arc<dyn RuntimeTaskApi>,
+}
+
+impl TaskService {
+    pub fn new(runtime: RuntimeHandle) -> Self {
+        Self::with_runtime(Arc::new(runtime))
+    }
+
+    pub fn with_runtime(runtime: Arc<dyn RuntimeTaskApi>) -> Self {
+        Self { runtime }
+    }
+
+    pub async fn submit_task(
+        &self,
+        params: SubmitTaskParams,
+    ) -> Result<TaskId, DaemonApplicationError> {
+        let task = build_task(params)?;
+        let task_id = task.id;
+        info!("daemon application submitting task: {task_id}");
+        self.runtime
+            .submit_task(task)
+            .await
+            .map_err(|error| map_runtime_error("submit task", error))
+    }
+
+    pub async fn list_tasks(&self) -> Result<Vec<TaskSummary>, DaemonApplicationError> {
+        let tasks = self
+            .runtime
+            .tasks()
+            .await
+            .map_err(|error| map_runtime_error("list tasks", error))?;
+        let mut summaries: Vec<_> = tasks.iter().map(task_summary).collect();
+        summaries.sort_by(|left, right| {
+            left.created_at
+                .cmp(&right.created_at)
+                .then_with(|| left.id.cmp(&right.id))
+        });
+        Ok(summaries)
+    }
+
+    pub async fn get_task(&self, task_id: TaskId) -> Result<TaskSummary, DaemonApplicationError> {
+        self.runtime
+            .tasks()
+            .await
+            .map_err(|error| map_runtime_error("get task", error))?
+            .iter()
+            .find(|task| task.id == task_id)
+            .map(task_summary)
+            .ok_or_else(|| DaemonApplicationError::NotFound(format!("task {task_id} not found")))
+    }
+
+    pub async fn cancel_task(&self, task_id: TaskId) -> Result<(), DaemonApplicationError> {
+        info!("daemon application cancelling task: {task_id}");
+        self.runtime
+            .cancel_task(task_id)
+            .await
+            .map_err(|error| map_runtime_error("cancel task", error))
+    }
+
+    pub async fn retry_task(&self, task_id: TaskId) -> Result<TaskId, DaemonApplicationError> {
+        let original = self
+            .runtime
+            .tasks()
+            .await
+            .map_err(|error| map_runtime_error("retry task", error))?
+            .into_iter()
+            .find(|task| task.id == task_id)
+            .ok_or_else(|| DaemonApplicationError::NotFound(format!("task {task_id} not found")))?;
+        let retry = clone_for_retry(original);
+        let retry_id = retry.id;
+        info!("daemon application retrying task {task_id} as {retry_id}");
+        self.runtime
+            .submit_task(retry)
+            .await
+            .map_err(|error| map_runtime_error("retry task", error))
+    }
+}
+
+pub fn build_task(params: SubmitTaskParams) -> Result<Task, DaemonApplicationError> {
+    let description = params.description.trim().to_owned();
+    if description.is_empty() {
+        return Err(DaemonApplicationError::InvalidInput(
+            "description must be a non-empty string".into(),
+        ));
+    }
+    if description.len() > 64 * 1024 {
+        return Err(DaemonApplicationError::InvalidInput(
+            "description exceeds 65536 bytes".into(),
+        ));
+    }
+
+    let kind = params.kind.trim().to_lowercase();
+    if kind.is_empty() {
+        return Err(DaemonApplicationError::InvalidInput(
+            "kind must be a non-empty string".into(),
+        ));
+    }
+    if kind.len() > 64 {
+        return Err(DaemonApplicationError::InvalidInput(
+            "kind exceeds 64 bytes".into(),
+        ));
+    }
+
+    if params.targets.len() > 1024 {
+        return Err(DaemonApplicationError::InvalidInput(
+            "targets exceeds 1024 entries".into(),
+        ));
+    }
+    let targets = params
+        .targets
+        .into_iter()
+        .enumerate()
+        .map(|(index, target)| validate_target(index, target))
+        .collect::<Result<Vec<_>, _>>()?;
+    if targets.is_empty() {
+        return Err(DaemonApplicationError::InvalidInput(
+            "at least one target required".into(),
+        ));
+    }
+
+    let mut budget = TaskBudget::default();
+    if let Some(retry_limit) = params.retry_limit {
+        budget.max_retries = retry_limit;
+    }
+    let agent_profile = params
+        .llm_provider
+        .map(|profile| profile.trim().to_owned())
+        .filter(|profile| !profile.is_empty());
+
+    Ok(Task {
+        id: TaskId::new(),
+        description,
+        kind,
+        state: TaskState::Pending,
+        priority: 100,
+        dependencies: Vec::new(),
+        owner: None,
+        context_refs: targets
+            .into_iter()
+            .map(|id| ContextRef {
+                kind: ContextKind::File,
+                id,
+                scope: Scope::ReadWrite,
+            })
+            .collect(),
+        budget,
+        created_at: chrono::Utc::now(),
+        deadline: None,
+        agent_profile,
+        tool_permissions: ToolPermissions::default(),
+        retry_feedback: Vec::new(),
+    })
+}
+
+fn validate_target(index: usize, target: String) -> Result<String, DaemonApplicationError> {
+    let target = target.trim();
+    if target.is_empty() {
+        return Err(DaemonApplicationError::InvalidInput(format!(
+            "target at index {index} must be a non-empty string"
+        )));
+    }
+    if target.len() > 4096 {
+        return Err(DaemonApplicationError::InvalidInput(format!(
+            "target at index {index} exceeds 4096 bytes"
+        )));
+    }
+    let path = Path::new(target);
+    if path.is_absolute()
+        || path
+            .components()
+            .any(|component| matches!(component, Component::ParentDir | Component::Prefix(_)))
+        || path.starts_with(Path::new(".kxai/store"))
+    {
+        return Err(DaemonApplicationError::InvalidInput(format!(
+            "target at index {index} must stay within the repository"
+        )));
+    }
+    Ok(target.to_owned())
+}
+
+fn task_summary(task: &Task) -> TaskSummary {
+    TaskSummary {
+        id: task.id.to_string(),
+        description: task.description.clone(),
+        kind: task.kind.clone(),
+        state: format!("{:?}", task.state),
+        created_at: task.created_at.to_rfc3339(),
+    }
+}
+
+fn clone_for_retry(original: Task) -> Task {
+    Task {
+        id: TaskId::new(),
+        description: original.description,
+        kind: original.kind,
+        state: TaskState::Pending,
+        priority: original.priority,
+        dependencies: Vec::new(),
+        owner: None,
+        context_refs: original.context_refs,
+        budget: original.budget,
+        created_at: chrono::Utc::now(),
+        deadline: None,
+        agent_profile: original.agent_profile,
+        tool_permissions: original.tool_permissions,
+        retry_feedback: Vec::new(),
+    }
+}
+
+pub(crate) fn map_runtime_error(operation: &str, error: RuntimeError) -> DaemonApplicationError {
+    match error {
+        RuntimeError::TaskNotFound(task_id) => {
+            DaemonApplicationError::NotFound(format!("task {task_id} not found"))
+        }
+        RuntimeError::InvalidSubmissionState { .. }
+        | RuntimeError::Scheduler(_)
+        | RuntimeError::TaskAlreadyTerminal { .. }
+        | RuntimeError::CommitInProgress(_)
+        | RuntimeError::InvalidChildOwner { .. }
+        | RuntimeError::ChildTaskHasDependencies(_) => {
+            DaemonApplicationError::InvalidInput(error.to_string())
+        }
+        RuntimeError::Unavailable
+        | RuntimeError::ResponseDropped
+        | RuntimeError::AgentNotFound(_)
+        | RuntimeError::AgentMailboxFull(_)
+        | RuntimeError::AgentMailboxClosed(_)
+        | RuntimeError::Invariant(_) => {
+            DaemonApplicationError::Internal(format!("failed to {operation}: {error}"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use tokio::sync::RwLock;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct FakeRuntime {
+        tasks: RwLock<HashMap<TaskId, Task>>,
+        submitted: Mutex<Vec<Task>>,
+        cancelled: Mutex<Vec<TaskId>>,
+    }
+
+    #[async_trait]
+    impl RuntimeTaskApi for FakeRuntime {
+        async fn submit_task(&self, task: Task) -> Result<TaskId, RuntimeError> {
+            let task_id = task.id;
+            self.submitted.lock().unwrap().push(task.clone());
+            self.tasks.write().await.insert(task_id, task);
+            Ok(task_id)
+        }
+
+        async fn cancel_task(&self, task_id: TaskId) -> Result<(), RuntimeError> {
+            if !self.tasks.read().await.contains_key(&task_id) {
+                return Err(RuntimeError::TaskNotFound(task_id));
+            }
+            self.cancelled.lock().unwrap().push(task_id);
+            Ok(())
+        }
+
+        async fn tasks(&self) -> Result<Vec<Task>, RuntimeError> {
+            Ok(self.tasks.read().await.values().cloned().collect())
+        }
+    }
+
+    #[tokio::test]
+    async fn typed_submission_constructs_expected_task() {
+        let runtime = Arc::new(FakeRuntime::default());
+        let service = TaskService::with_runtime(runtime.clone());
+        let mut params = SubmitTaskParams::new(" Fix bug ", ["src/lib.rs"], "FIX");
+        params.llm_provider = Some("build".into());
+        params.retry_limit = Some(5);
+
+        let task_id = service.submit_task(params).await.unwrap();
+        let submitted = runtime.submitted.lock().unwrap();
+        let task = submitted.first().unwrap();
+
+        assert_eq!(task.id, task_id);
+        assert_eq!(task.description, "Fix bug");
+        assert_eq!(task.kind, "fix");
+        assert_eq!(task.agent_profile.as_deref(), Some("build"));
+        assert_eq!(task.budget.max_retries, 5);
+        assert_eq!(task.context_refs[0].id, "src/lib.rs");
+    }
+
+    #[test]
+    fn typed_submission_rejects_empty_and_escaping_targets() {
+        for target in ["", "../outside.rs", ".kxai/store/blob"] {
+            let error = build_task(SubmitTaskParams::new("work", [target], "fix")).unwrap_err();
+            assert!(matches!(error, DaemonApplicationError::InvalidInput(_)));
+        }
+    }
+
+    #[tokio::test]
+    async fn retry_preserves_execution_contract_with_fresh_identity() {
+        let runtime = Arc::new(FakeRuntime::default());
+        let service = TaskService::with_runtime(runtime.clone());
+        let original_id = service
+            .submit_task(SubmitTaskParams::new("work", ["src/lib.rs"], "implement"))
+            .await
+            .unwrap();
+
+        let retry_id = service.retry_task(original_id).await.unwrap();
+        let submitted = runtime.submitted.lock().unwrap();
+
+        assert_ne!(retry_id, original_id);
+        assert_eq!(submitted.len(), 2);
+        assert_eq!(submitted[1].description, submitted[0].description);
+        assert!(submitted[1].dependencies.is_empty());
+        assert!(submitted[1].owner.is_none());
+    }
+}

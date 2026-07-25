@@ -1,26 +1,35 @@
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, Ordering};
-
 use async_trait::async_trait;
+use kxai_application::protocol_conversion::{
+    chat_failure_to_core, chat_request_from_core, chat_response_to_core, chat_stream_delta_to_core,
+};
 use kxai_client::DaemonClient;
-use kxai_core::chat::{ChatBackend, ChatResponse};
+use kxai_core::chat::{ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta, LlmRequestContext};
 use kxai_core::tool::{ChatMessage, ToolDef};
 use kxai_shared::error::{LLMError, ProviderErrorKind};
-use kxai_shared::protocol::ChatCompletionParams;
-use kxai_shared::protocol::{ChatFailure, ChatStreamDelta, LlmRequestContext};
 use tokio::sync::mpsc;
 
+use super::SharedDaemonEndpoint;
+
 pub struct DaemonChatBackend {
-    port: Arc<AtomicU16>,
+    endpoint: SharedDaemonEndpoint,
     profile_name: String,
 }
 
 impl DaemonChatBackend {
-    pub fn new(port: Arc<AtomicU16>, profile_name: impl Into<String>) -> Self {
+    pub fn new(endpoint: SharedDaemonEndpoint, profile_name: impl Into<String>) -> Self {
         Self {
-            port,
+            endpoint,
             profile_name: profile_name.into(),
         }
+    }
+
+    async fn connect(&self) -> Result<DaemonClient, ChatFailure> {
+        let endpoint = self.endpoint.current().ok_or_else(|| {
+            daemon_failure("daemon not connected; start kxaid or reconnect from the TUI")
+        })?;
+        DaemonClient::connect_endpoint(endpoint)
+            .await
+            .map_err(client_failure)
     }
 }
 
@@ -48,26 +57,18 @@ impl ChatBackend for DaemonChatBackend {
         tools: &[ToolDef],
         request_context: &LlmRequestContext,
     ) -> Result<ChatResponse, ChatFailure> {
-        let port = self.port.load(Ordering::Relaxed);
-        if port == 0 {
-            return Err(daemon_failure(
-                "daemon not connected; start kxaid or reconnect from the TUI",
-            ));
-        }
-
-        let mut client = DaemonClient::connect_to("127.0.0.1", port)
-            .await
-            .map_err(client_failure)?;
+        let mut client = self.connect().await?;
         client
-            .chat_completion(ChatCompletionParams {
-                profile_name: Some(self.profile_name.clone()),
-                messages: messages.to_vec(),
-                system_prompt: system_prompt.map(str::to_owned),
-                tools: tools.to_vec(),
-                request_context: request_context.clone(),
-            })
+            .chat_completion(chat_request_from_core(
+                Some(self.profile_name.clone()),
+                messages,
+                system_prompt,
+                tools,
+                request_context,
+            ))
             .await
             .map_err(client_failure)
+            .map(chat_response_to_core)
     }
 
     async fn chat_with_context_stream(
@@ -78,34 +79,39 @@ impl ChatBackend for DaemonChatBackend {
         request_context: &LlmRequestContext,
         stream_tx: mpsc::UnboundedSender<ChatStreamDelta>,
     ) -> Result<ChatResponse, ChatFailure> {
-        let port = self.port.load(Ordering::Relaxed);
-        if port == 0 {
-            return Err(daemon_failure(
-                "daemon not connected; start kxaid or reconnect from the TUI",
-            ));
-        }
-        let mut client = DaemonClient::connect_to("127.0.0.1", port)
-            .await
-            .map_err(client_failure)?;
-        client
+        let mut client = self.connect().await?;
+        let (wire_tx, mut wire_rx) = mpsc::unbounded_channel();
+        let forwarder = tokio::spawn(async move {
+            while let Some(delta) = wire_rx.recv().await {
+                if stream_tx.send(chat_stream_delta_to_core(delta)).is_err() {
+                    break;
+                }
+            }
+        });
+        let result = client
             .chat_completion_stream(
-                ChatCompletionParams {
-                    profile_name: Some(self.profile_name.clone()),
-                    messages: messages.to_vec(),
-                    system_prompt: system_prompt.map(str::to_owned),
-                    tools: tools.to_vec(),
-                    request_context: request_context.clone(),
-                },
-                stream_tx,
+                chat_request_from_core(
+                    Some(self.profile_name.clone()),
+                    messages,
+                    system_prompt,
+                    tools,
+                    request_context,
+                ),
+                wire_tx,
             )
             .await
             .map_err(client_failure)
+            .map(chat_response_to_core);
+        forwarder
+            .await
+            .map_err(|error| daemon_failure(format!("chat stream forwarder failed: {error}")))?;
+        result
     }
 }
 
 fn client_failure(error: kxai_client::ClientError) -> ChatFailure {
     match error {
-        kxai_client::ClientError::Chat(failure) => *failure,
+        kxai_client::ClientError::Chat(failure) => chat_failure_to_core(*failure),
         error => daemon_failure(error.to_string()),
     }
 }
@@ -117,22 +123,28 @@ fn daemon_failure(message: impl Into<String>) -> ChatFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kxai_client::transport;
-    use kxai_shared::protocol::{
-        ChatCompletionDelta, ChatCompletionResult, ChatRetryStatus, RequestEnvelope,
-        ResponseEnvelope,
+    use kxai_protocol::frame as transport;
+    use kxai_protocol::{
+        ChatCompletionDelta, ChatCompletionResult, ChatRetryStatus, DaemonEndpoint,
+        RequestEnvelope, ResponseEnvelope, RpcMethod,
     };
     use tokio::net::TcpListener;
 
+    fn shared_endpoint(endpoint: DaemonEndpoint) -> SharedDaemonEndpoint {
+        let shared = SharedDaemonEndpoint::default();
+        shared.replace(Some(endpoint));
+        shared
+    }
+
     #[tokio::test]
-    async fn sends_chat_completion_to_current_daemon_port() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    async fn sends_chat_completion_to_current_daemon_endpoint() {
+        let listener = TcpListener::bind("127.0.0.2:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let value = transport::recv_frame(&mut stream).await.unwrap().unwrap();
             let request: RequestEnvelope = serde_json::from_value(value).unwrap();
-            assert_eq!(request.method, "daemon_status");
+            assert_eq!(request.method, RpcMethod::DaemonStatus.as_str());
             transport::send_frame(
                 &mut stream,
                 &ResponseEnvelope::ok(
@@ -150,7 +162,7 @@ mod tests {
 
             let value = transport::recv_frame(&mut stream).await.unwrap().unwrap();
             let request: RequestEnvelope = serde_json::from_value(value).unwrap();
-            assert_eq!(request.method, "chat_completion");
+            assert_eq!(request.method, RpcMethod::ChatCompletion.as_str());
             assert_eq!(request.params["profile_name"], "architect");
             let response = ResponseEnvelope::ok(
                 request.id,
@@ -167,7 +179,10 @@ mod tests {
             );
             transport::send_frame(&mut stream, &response).await.unwrap();
         });
-        let backend = DaemonChatBackend::new(Arc::new(AtomicU16::new(port)), "architect");
+        let backend = DaemonChatBackend::new(
+            shared_endpoint(DaemonEndpoint::new("127.0.0.2", port)),
+            "architect",
+        );
 
         let response = backend
             .chat(&[ChatMessage::user("question")], Some("fallback"), &[])
@@ -181,7 +196,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_chat_without_a_daemon_endpoint() {
-        let backend = DaemonChatBackend::new(Arc::new(AtomicU16::new(0)), "architect");
+        let backend = DaemonChatBackend::new(SharedDaemonEndpoint::default(), "architect");
 
         let error = backend
             .chat(&[ChatMessage::user("question")], None, &[])
@@ -217,7 +232,7 @@ mod tests {
             let request: RequestEnvelope =
                 serde_json::from_value(transport::recv_frame(&mut stream).await.unwrap().unwrap())
                     .unwrap();
-            assert_eq!(request.method, "chat_completion_stream");
+            assert_eq!(request.method, RpcMethod::ChatCompletionStream.as_str());
             transport::send_frame(
                 &mut stream,
                 &ChatCompletionDelta {
@@ -277,7 +292,8 @@ mod tests {
             .await
             .unwrap();
         });
-        let backend = DaemonChatBackend::new(Arc::new(AtomicU16::new(port)), "architect");
+        let backend =
+            DaemonChatBackend::new(shared_endpoint(DaemonEndpoint::loopback(port)), "architect");
         let (stream_tx, mut stream_rx) = mpsc::unbounded_channel();
 
         let response = backend

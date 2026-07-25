@@ -1,356 +1,221 @@
 ---
 title: Security Model
-tags: [security, capabilities, sandbox, isolation, prompt-injection]
-related: [../agents/agent-model.md, ../core/repository-model.md, ../architecture/configuration.md, ../quality/failure-mode.md]
-glossary: [Capability Security, Sandbox, Prompt Injection, Threat Model, Capability Violation, Deny by Default]
+tags: [security, capabilities, filesystem, process, prompt-injection]
+related: [../agents/agent-model.md, repository-model.md, workflow.md, ../architecture/configuration.md]
+glossary: [Capability Security, Prompt Injection, Threat Model, Capability Violation, Deny by Default]
 priority: required
 reading_order: 5
 ---
 
 # Security Model
 
-## Design Principle
+## Scope and trust assumptions
 
-AI agents should **never have unrestricted access** to the system or codebase. Every agent operates within a strict capability boundary. The system trusts no agent — every action is validated, logged, and bounded.
+kxai currently provides application-level authorization and repository
+transaction controls. It does **not** provide an operating-system sandbox.
 
-## Threat Model
+The following are trusted at the host-process level:
 
-| Threat | Description | Severity |
-|--------|-------------|----------|
-| Runaway modification | Agent modifies files outside its scope | Critical |
-| Accidental deletion | Agent deletes files it shouldn't | Critical |
-| Prompt injection | Malicious input hijacks agent behavior | High |
-| Bad refactor | Agent introduces logical errors or security vulnerabilities | High |
-| Resource exhaustion | Agent consumes excessive tokens/time | Medium |
-| Data exfiltration | Agent sends code or data to external LLM | Medium |
-| Hallucination chain | Agent's incorrect output cascades to other agents | Medium |
+- the kxai binaries and their configuration;
+- the current user account and other same-user processes;
+- executables selected through the host `PATH`;
+- repositories whose build scripts, compiler plugins, and Git hooks are
+  intentionally authorized to run.
 
-## Capability Security
+LLM output, task descriptions, mentioned file content, tool arguments, and
+repository paths are untrusted application inputs. They must pass the controls
+below before kxai performs an operation.
 
-Every agent has an explicit capability set that is **enforced at the system level**, not dependent on the agent's compliance.
+For hostile repositories or mutually distrusting users, run kxai inside an
+external container or VM with its own filesystem, network, process, and secret
+policy.
 
-### Capability Definition
+## Implemented authorization layers
+
+### Tool catalog permissions
+
+`ToolPermissions` has three independent booleans:
 
 ```rust
-struct Capability {
-    // Resource pattern this applies to
-    resource: ResourcePattern,  // "api/**", "db/migrations/*"
-    // Allowed actions
-    actions: Vec<Action>,       // Read, Write, Delete, Execute
-    // Optional constraints
-    max_size: Option<u64>,      // Max file size to modify
-    max_files: Option<u64>,     // Max files to touch
-    requires_approval: bool,    // Human approval needed
+pub struct ToolPermissions {
+    pub write: bool,
+    pub read: bool,
+    pub execute: bool,
 }
 ```
 
-### Default Capability Assignments
-
-```
-Root Coordinator:
-  can: **                         (anything, but delegates to leads)
-  requires_approval: architecture decisions
-
-Domain Lead:
-  can: domain/**                  (full access to its domain)
-  can: dependencies/**            (read-only for deps)
-  requires_approval: cross-domain changes
-
-Worker:
-  can: task-assigned-files/**     (exactly the files in task scope)
-  can: direct-dependencies/**     (read-only for dependencies)
-  cannot: out-of-scope/**         (denied by default)
-
-Reviewer:
-  can: assigned-changes/**        (read-only for review scope)
-  cannot: modify                  (explicitly denied write)
-
-Tester:
-  can: tests/**                   (full access to test dir)
-  can: relevant-src/**            (read-only: only sources touched by tests)
-```
-
-### Enforcement Points
-
-Capabilities are enforced at:
-
-1. **Repository layer** — `Repository::read_file` and `Repository::write_file` check agent capabilities before any I/O
-2. **Runtime layer** — `AgentRuntime::spawn` validates capability assignment against task scope
-3. **Network layer** — Any external API call from an agent is subject to capability check
-4. **Execution layer** — Shell commands spawned by agents are checked against allowed command patterns
-
-### Capability Violation Response
-
-```rust
-enum ViolationResponse {
-    Deny(String),                // Block + log
-    LogAndAllow(String),         // Allow but record for audit
-    EscalateToHuman(String),     // Ask human to decide
-    TerminateAgent,              // Kill the violating agent
-}
-```
-
-## Sandbox Isolation
-
-Workers execute in progressively stronger isolation:
-
-| Level | Method | Isolation | Use |
-|-------|--------|-----------|-----|
-| 0 | In-memory | None | Unit tests |
-| 1 | Temp directory | File-level | Local dev, trusted code |
-| 2 | Git worktree | Branch-level | Normal operation |
-| 3 | Container | OS-level | Production, untrusted code |
-| 4 | Firecracker microVM | Hardware-level | External/untrusted agents |
-
-### Sandbox Rules
-
-- Workers cannot access files outside their assigned snapshot
-- Workers cannot make network calls (unless explicitly permitted)
-- Workers cannot persist state between invocations
-- Workers cannot read other workers' snapshots or workspaces
-- Worker temp directories are cleaned after completion or timeout
-
-### Container Sandbox (Level 3)
-
-```dockerfile
-# Example: Rust worker container
-FROM rust:latest
-RUN apt-get update && apt-get install -y git
-COPY --read-only /repo /repo:ro
-WORKDIR /workspace
-# No network access
-# No access to host filesystem
-# Limited CPU and memory
-```
-
-## Content-Addressable Sandbox (Implemented)
-
-Rather than VM/container isolation (future), kxai's current sandbox follows NixOS's
-atomic filesystem state philosophy: every change is a content-addressed, immutable,
-and fully reversible transition between known-good snapshots.
-
-### Three-Layer Store Architecture
-
-```
-┌─────────────────────────────────────────────────┐
-│                 SnapshotStore                    │
-│  snapshot(scope) → Id   apply(id)   rollback(id)│
-│  commit(tree_id) → CommitId   log() → []        │
-├─────────────────────────────────────────────────┤
-│                   TreeStore                     │
-│  store_tree(path→BlobId) → TreeId               │
-│  load_tree(id) → entries   diff(a,b) → changes  │
-├─────────────────────────────────────────────────┤
-│                 ContentStore                    │
-│  store_blob(data) → BlobId   load_blob(id)      │
-│  (blake3-hash-addressed, dedup, flat .blob dir) │
-└─────────────────────────────────────────────────┘
-```
-
-#### ContentStore (Blob Layer)
-
-Content-addressable blob storage. Every file is stored once, keyed by its blake3 hash.
-
-```rust
-#[async_trait]
-pub trait ContentStore: Send + Sync {
-    async fn store_blob(&self, data: &[u8]) -> Result<BlobId, RepoError>;
-    async fn load_blob(&self, id: &BlobId) -> Result<Vec<u8>, RepoError>;
-    async fn blob_exists(&self, id: &BlobId) -> Result<bool, RepoError>;
-}
-```
-
-- `store_blob` computes blake3 hash, writes to `{data_dir}/blobs/{hash}.blob`
-- Dedup: same content → same `BlobId` → one file on disk
-- Blobs are immutable — written once, never modified
-
-#### TreeStore (Directory Layer)
-
-Maps sorted path→BlobId into an immutable content-addressed tree.
-
-```rust
-#[async_trait]
-pub trait TreeStore: Send + Sync {
-    async fn store_tree(&self, entries: BTreeMap<PathBuf, BlobId>) -> Result<TreeId, RepoError>;
-    async fn load_tree(&self, id: &TreeId) -> Result<BTreeMap<PathBuf, BlobId>, RepoError>;
-    async fn diff(&self, from: &TreeId, to: &TreeId) -> Result<Vec<TreeDiffEntry>, RepoError>;
-}
-```
-
-- Tree is serialized as canonical sorted JSON → hashed with blake3 → `TreeId`
-- Same path→blob mapping always produces the same `TreeId`
-- `diff()` returns additions, modifications, and removals between any two trees
-
-#### SnapshotStore (State Layer)
-
-Wraps ContentStore + TreeStore to provide NixOS-style atomic state transitions.
-
-```rust
-#[async_trait]
-pub trait SnapshotStore: Send + Sync {
-    async fn snapshot(&self, base_path: &Path, scope: &[PathBuf]) -> Result<(SnapshotId, TreeId), RepoError>;
-    async fn apply(&self, tree_id: &TreeId, base_path: &Path) -> Result<(), RepoError>;
-    async fn commit(&self, tree_id: TreeId, label: String) -> Result<CommitId, RepoError>;
-    async fn rollback(&self, snapshot_id: &SnapshotId) -> Result<(), RepoError>;
-    async fn log(&self) -> Result<Vec<CommitEntry>, RepoError>;
-}
-```
-
-- `snapshot(scope)` — walks files, stores blobs via ContentStore, stores tree via TreeStore
-- `apply(tree_id)` — atomically restores all files from a tree (all-write-to-temp-then-rename)
-- `commit(tree_id)` — persists a permanent commit reference point
-- `rollback(snapshot_id)` — convenience: looks up the tree, calls `apply()`
-- `log()` — ordered commit chain for navigation
-
-### Atomic Write Protocol
-
-Every filesystem write follows the NixOS/etckeeper pattern:
-
-```
-1. Write new content to {target}.kxai-tmp (same filesystem/volume)
-2. fs::rename("{target}.kxai-tmp", target)  ← atomic on NTFS
-3. On crash mid-write: temp file is orphaned (harmless), target unchanged
-4. On snapshot apply: ALL files written to temp first, then renamed in sequence
-```
-
-On Windows/NTFS, `fs::rename()` is a metadata-only operation on the same volume.
-It is crash-atomic — the rename either completes or it doesn't. No partial writes.
-
-### Rollback Chain
-
-Every state transition is recorded, forming a git-like reflog:
-
-```
-session start → snapshot A → apply changes → snapshot B → commit C
-                        ↑                                        │
-                        └───────── rollback(A) ──────────────────┘
-```
-
-- `rollback(SnapshotId)` restores the filesystem to exactly that snapshot's file state
-- The operation is all-or-nothing: either all files are restored or none
-- After rollback, the previous state is still in the commit log (can roll forward again)
-
-### Updated Isolation Table
-
-| Level | Method | Isolation | Persistence | Status |
-|-------|--------|-----------|-------------|--------|
-| 0 | In-memory HashMap | None | Volatile | ✅ MockRepository |
-| 1 | ContentStore + atomic write | File-level | Persistent, rollback-capable | 🚧 Implemented below |
-| 2 | Git worktree | Branch-level | Persistent | 📋 Future |
-| 3 | Container | OS-level | Persistent | 📋 Future |
-| 4 | Firecracker microVM | Hardware-level | Persistent | 📋 Future |
-
-### Capability Enforcement Layer
-
-Every repository operation passes through a `CapabilityEnforcer` at the boundary:
-
-```
-Agent action → CapabilityEnforcer → Repository (SnapshotStore-backed)
-                    │
-                    ├── Does path match a ResourcePattern?
-                    ├── Is the Action (Read/Write) in allowed actions?
-                    ├── Is path within the task's Scope?*
-                    └── Are file count/size limits respected?
-```
-
-The enforcer is parameterized per-agent-call:
-
-```rust
-pub struct CapabilityEnforcer {
-    inner: Arc<dyn Repository>,
-    agent_id: AgentId,
-    capabilities: Vec<Capability>,
-}
-
-// On write_file(path):
-//   for each cap in capabilities:
-//     if cap.resource.matches(path) && cap.actions.contains(Write) → allow
-//   deny → RepoError::WriteDenied { path, agent, capability }
-```
-
-`read_file`, `write_file`, `exists`, and `glob` are enforced.
-System operations (`snapshot`, `propose_change`, `commit`, `rollback`, `diff`) pass through.
-
-## Prompt Injection Prevention
-
-Prompt injection is the #1 security risk for AI agent systems. Defense layers:
-
-### 1. Input Sanitization
-
-- User-provided content (task descriptions, code) is wrapped in delimiters
-- Instructions are separated from data in the prompt
-- System prompt cannot be overridden by user content
-- Suspicious patterns (base64, escaped instructions) flagged
-
-### 2. Output Validation
-
-- AI output is validated against expected schema before any action is taken
-- File paths in output are checked against agent's capability scope
-- Shell commands are compared to allowed command list
-- Suspicious output triggers escalation
-
-### 3. Architecture-Level Defense
-
-- Agent never gets raw shell access — all actions go through capability enforcement
-- Agent cannot modify its own capability boundary
-- Agent cannot read other agents' memory or state
-- Agent cannot spawn other agents (only coordinator can)
-- Agent cannot escalate privileges
-
-## Secure Defaults
-
-1. **Deny by default** — Agents have zero capabilities at spawn. Capabilities are explicitly granted.
-2. **Least privilege** — Workers get only the capabilities needed for their specific task.
-3. **Isolation** — No agent touches another agent's state.
-4. **Audit** — Every capability check is logged.
-5. **Ephemeral** — Workers are destroyed after task completion.
-6. **Human approval gates** — Architecture changes, API breaks, and security-sensitive operations require human sign-off.
-
-## Secrets Management
-
-- No agent receives API keys, database credentials, or secrets directly
-- The LLM adapter injects API keys at the transport layer, not in the prompt
-- Repository abstraction strips secrets from AI-visible code if needed
-- Environment variables with secrets are not passed to worker processes
-
-## Audit Trail
-
-Every security-relevant event is recorded:
-
-```
-Event Type                    | Recorded
-Capability check (pass)       | Agent ID, resource, action
-Capability check (deny)       | Agent ID, resource, action, reason
-Prompt injection attempt      | Agent ID, input excerpt, pattern matched
-Sandbox escape attempt        | Agent ID, command, blocked
-Human approval requested      | Agent ID, action, approver
-Human approval granted/denied | Agent ID, action, approver, decision
-Agent termination             | Agent ID, reason, resource cleanup
-```
-
-## Security Boundaries Diagram
-
-```
-                    ┌──────────────────────┐
-                    │   External Network    │
-                    └──────────┬───────────┘
-                               │ (API calls)
-                    ┌──────────▼───────────┐
-                    │   LLM API Gateway    │   API key injection
-                    │   Rate limiting      │   Request/response audit
-                    └──────────┬───────────┘
-                               │
-                    ┌──────────▼───────────┐
-                    │   Coordinator         │   Capability enforcement
-                    │   Agent Runtime       │   Isolation management
-                    └──────────┬───────────┘
-                               │
-              ┌────────────────┼────────────────┐
-              ▼                ▼                ▼
-     ┌──────────────┐  ┌──────────────┐  ┌──────────────┐
-     │   Sandbox    │  │   Sandbox    │  │   Sandbox    │
-     │  Worker #1   │  │  Worker #2   │  │  Reviewer    │
-     │ (ephemeral)  │  │ (ephemeral)  │  │ (read-only)  │
-     │ can: api/**  │  │ can: db/**  │  │ can: any (R) │
-     └──────────────┘  └──────────────┘  └──────────────┘
-```
+TUI tool composition omits tools that are not authorized:
+
+- no `read`: no search, grep, or file-read tool;
+- no `write`: no file-write or child coding-task tool;
+- no `execute`: no process tool.
+
+Confirmation is not authorization. A user can confirm only a destructive tool
+that the catalog already contains. Older serialized permission objects that do
+not contain `execute` deserialize it as `false`.
+
+### Repository capabilities
+
+`Capability` currently contains only a `ResourcePattern` and a list of
+`Action::{Read, Write, Delete, Execute}` values. `CapabilityEnforcer` applies
+read/write checks to file access, filters glob results, validates proposal
+paths, and records which proposal IDs the wrapped agent is allowed to commit.
+
+Worker capabilities are derived from task file context:
+
+- read permission grants `Read` for file context;
+- write permission grants `Write` only for `ReadWrite` file context;
+- an empty capability set denies agent-facing repository reads and writes.
+
+The current `ResourcePattern` matcher is a small wildcard matcher, not a
+full glob engine. Snapshot, rollback, and diff are system workflow operations;
+they are not independently path-authorized by `CapabilityEnforcer`. Process
+authorization does not use `Action::Execute`; it uses the separate
+`ToolPermissions` and `CommandPolicy` boundary.
+
+### Project path resolution
+
+Logical repository paths are validated in `kxai-core` and resolved in
+`kxai-infrastructure`:
+
+- paths must be non-empty and project-relative;
+- absolute, prefixed, and parent-traversal paths are rejected;
+- logical components must be Unicode and portable across supported platforms;
+- Windows device names, alternate-data-stream syntax, trailing dot/space, and
+  platform-forbidden component characters are rejected;
+- `.kxai/store` is reserved with ASCII case-insensitive matching;
+- existing paths are canonicalized and must remain under the canonical project
+  root;
+- canonical aliases into `.kxai/store` are rejected;
+- repository mutation/traversal rejects symbolic links and Windows reparse
+  points, including links that stay inside the project.
+
+Chat file tools, search/grep traversal, TUI file/folder mentions, agent-ignore
+loading, agent prompt files, repository adapters, snapshot traversal, and
+process working directories use this policy.
+
+These checks do not eliminate time-of-check/time-of-use races against another
+same-user process that changes filesystem entries concurrently.
+
+### Size and traversal bounds
+
+The current adapters bound high-risk inputs:
+
+- chat reads, writes, and grep inputs are limited to 1 MiB per file;
+- repository-backed worker read/grep tools reject files over 1 MiB;
+- `.koteli/.agentignore` is limited to 256 KiB;
+- agent config and prompt files are limited to 1 MiB;
+- materialized validation rejects individual files over 16 MiB;
+- search and grep results are count-limited by their tool arguments.
+
+These limits are adapter-specific. They are not fields on `Capability`.
+
+## Process execution
+
+`run_command` takes `{ program, args, workdir, timeout_secs }`; there is no
+shell command string. `CommandPolicy::development_tools` currently:
+
+- allows only `cargo`, `git`, and `rustc`;
+- caps requested execution time at 120 seconds;
+- rejects absolute and parent-relative path-bearing arguments;
+- rejects response-file arguments and compact escape forms;
+- resolves the working directory through `ProjectPathResolver`.
+
+The child is started directly with `tokio::process::Command` and is killed on
+drop after timeout. Standard output and error are captured and tool-visible
+text is truncated.
+
+This boundary does not restrict network access, inherited environment
+variables, executable lookup, filesystem syscalls made by the child, or
+grandchild lifetime. Cargo build scripts, compiler plugins, and Git hooks may
+execute code with the kxai process's OS permissions. Secrets present in the
+parent environment may be inherited. External sandboxing is required when
+those properties are not acceptable.
+
+## Workspace validation and commit binding
+
+Workers write to an in-memory `WorkspaceRepository` overlay. Before a
+filesystem commit:
+
+1. `WorkspaceView` rejects duplicate, reserved, escaping, rename, and malformed
+   create/modify/delete operations.
+2. Modify/delete operations must include the original Blake3 content hash.
+3. The base repository is copied to an isolated temporary directory while
+   links, reparse points, `.git`, `target`, and `.kxai/store` are excluded.
+4. Original hashes are compared with the materialized base before validation.
+5. Validation runs in that materialized directory, never in the unchanged base
+   checkout.
+6. The report contains hashes of the proposed files as validated.
+7. Workflow commit proceeds only when those hashes equal the proposal bytes.
+8. Repository preflight rechecks original hashes immediately before mutation.
+
+A failed validation or stale hash leaves the base tree unchanged.
+`ValidationStatus` distinguishes `Passed`, `Failed`, and `Skipped`. A required
+check whose executable is unavailable fails closed; a disabled check or
+unavailable optional check is reported as skipped.
+
+Validation commands are still host processes. Temporary-directory
+materialization prevents their ordinary writes from touching the base
+checkout, but it is not syscall or network isolation.
+
+## Repository transactions and recovery
+
+Filesystem commit and rollback stage new bytes, preserve every affected
+original under `.kxai/store/transactions/<id>`, and restore originals if an
+ordinary multi-file installation step fails. Internal blob and tree identifiers
+are validated and stored content is hash-verified when loaded.
+
+The implementation does not claim crash-atomic multi-file commit. A process or
+machine interruption can leave transaction residue. Repository startup checks
+the transaction directory and returns `RepoError::InterruptedTransaction`
+without deleting the retained state. Operators must inspect/recover that state
+before reopening the repository. No automatic transaction-manifest replay is
+implemented yet.
+
+## Prompt and data trust
+
+TUI file and directory attachments are represented as untrusted data, while
+the user's direct request remains a user instruction. Provider tool calls must
+deserialize into the declared tool schema, and every resulting operation is
+still checked by the applicable tool/path/repository policy.
+
+kxai does not currently detect or sanitize all prompt-injection patterns.
+System prompts are not a security boundary. Authorization must remain in code
+even when an LLM is instructed to behave safely.
+
+## Network and secret boundary
+
+Configured LLM requests may send prompts, repository excerpts, and tool results
+to the selected provider. There is no per-agent network capability firewall.
+Provider credentials are resolved by configuration/application code and are
+not intentionally inserted into prompts or public provider-status DTOs, but
+authorized child processes can inherit environment variables.
+
+Review provider, endpoint, retention, and environment policy before using
+remote models with sensitive code.
+
+## Audit and known gaps
+
+Capability denials and important repository failures are traced, and runtime
+events provide operational history. There is not yet a durable,
+tamper-evident audit record of every allowed and denied operation.
+
+Not currently implemented:
+
+- Git worktree, container, microVM, seccomp, or network sandbox isolation;
+- syscall-level prevention of filesystem races;
+- per-process secret/environment filtering;
+- automatic interrupted-transaction replay;
+- full capability checks on system snapshot/rollback/diff methods;
+- prompt-injection detection guarantees;
+- human approval records with authenticated approver identity.
+
+These are limits of the current implementation, not properties supplied by
+confirmation prompts or the content-addressed store.
+
+## Related documents
+
+- [Repository model](repository-model.md)
+- [Workflow](workflow.md)
+- [Conversational agent](../agents/conversational-agent.md)
+- [Phase 2 migration guide](../migrations/phase-2-workspace-security.md)

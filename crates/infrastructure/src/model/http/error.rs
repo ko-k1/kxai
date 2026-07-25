@@ -1,0 +1,207 @@
+//! Provider-neutral classification of model HTTP and stream failures.
+
+use std::time::Duration;
+use std::time::SystemTime;
+
+use kxai_shared::error::{LLMError, ProviderErrorKind};
+use reqwest::StatusCode;
+use reqwest::header::HeaderMap;
+
+use super::parse_retry_after;
+
+#[derive(Debug, Clone)]
+pub struct ClassifiedProviderError {
+    pub error: LLMError,
+    pub retryable: bool,
+}
+
+impl ClassifiedProviderError {
+    pub fn retryable(error: LLMError) -> Self {
+        Self {
+            error,
+            retryable: true,
+        }
+    }
+
+    pub fn terminal(error: LLMError) -> Self {
+        Self {
+            error,
+            retryable: false,
+        }
+    }
+
+    pub fn retry_after(&self) -> Option<Duration> {
+        self.error.retry_after()
+    }
+}
+
+pub fn classify_reqwest_error(
+    provider: &str,
+    model: &str,
+    timeout: Duration,
+    error: &reqwest::Error,
+) -> ClassifiedProviderError {
+    let (kind, message) = if error.is_timeout() {
+        (
+            ProviderErrorKind::Timeout,
+            format!("request for model '{model}' timed out after {timeout:?}: {error}"),
+        )
+    } else if error.is_connect() {
+        (
+            ProviderErrorKind::Network,
+            format!("connection failed: {error}"),
+        )
+    } else if error.is_body() {
+        (
+            ProviderErrorKind::Network,
+            format!("response body error: {error}"),
+        )
+    } else if error.is_decode() {
+        (
+            ProviderErrorKind::Network,
+            format!("failed to decode response: {error}"),
+        )
+    } else if error.is_builder() || error.is_redirect() {
+        (ProviderErrorKind::InvalidRequest, error.to_string())
+    } else {
+        (ProviderErrorKind::Network, error.to_string())
+    };
+
+    classify_llm_error(LLMError::provider_error(
+        provider, kind, None, None, message,
+    ))
+}
+
+pub fn classify_http_error(
+    provider: &str,
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &str,
+) -> ClassifiedProviderError {
+    let retry_after = parse_retry_after(headers, SystemTime::now());
+    let status_code = status.as_u16();
+    let body_text = body.trim();
+    let message = if body_text.is_empty() {
+        format!("HTTP {status_code}")
+    } else {
+        body_text.to_string()
+    };
+    let machine = serde_json::from_str(body_text)
+        .ok()
+        .and_then(|value| machine_error_classification(&value));
+    let (kind, retryable) = machine.unwrap_or_else(|| {
+        let kind = if status_code == 402 || has_quota_code(body_text) {
+            ProviderErrorKind::Quota
+        } else {
+            match status_code {
+                400 | 404 | 422 => ProviderErrorKind::InvalidRequest,
+                401 | 403 => ProviderErrorKind::Auth,
+                408 => ProviderErrorKind::Timeout,
+                409 | 425 => ProviderErrorKind::NotReady,
+                429 => ProviderErrorKind::RateLimit,
+                500..=599 => ProviderErrorKind::Server,
+                405..=499 => ProviderErrorKind::InvalidRequest,
+                _ => ProviderErrorKind::Server,
+            }
+        };
+        let retryable = matches!(status_code, 408 | 409 | 425 | 429) || status.is_server_error();
+        (kind, retryable)
+    });
+
+    ClassifiedProviderError {
+        error: LLMError::provider_error(provider, kind, Some(status_code), retry_after, message),
+        retryable,
+    }
+}
+
+pub fn classify_stream_error(
+    provider: &str,
+    model: &str,
+    request_id: Option<String>,
+    attempt: usize,
+    retry_after: Option<Duration>,
+    value: &serde_json::Value,
+) -> ClassifiedProviderError {
+    let message = value
+        .pointer("/error/message")
+        .or_else(|| value.get("message"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| value.to_string());
+    let (kind, retryable) =
+        machine_error_classification(value).unwrap_or((ProviderErrorKind::InvalidResponse, false));
+    ClassifiedProviderError {
+        error: LLMError::provider_error(provider, kind, None, retry_after, message)
+            .with_provider_context(model, request_id, attempt),
+        retryable,
+    }
+}
+
+pub fn classify_llm_error(error: LLMError) -> ClassifiedProviderError {
+    let retryable = matches!(
+        error.provider_kind(),
+        ProviderErrorKind::Network
+            | ProviderErrorKind::Timeout
+            | ProviderErrorKind::RateLimit
+            | ProviderErrorKind::Server
+            | ProviderErrorKind::NotReady
+    );
+    ClassifiedProviderError { error, retryable }
+}
+
+fn machine_error_classification(value: &serde_json::Value) -> Option<(ProviderErrorKind, bool)> {
+    let error = value.get("error").unwrap_or(value);
+    let code = ["code", "type", "status"]
+        .into_iter()
+        .find_map(|key| error.get(key).and_then(serde_json::Value::as_str))?
+        .to_ascii_lowercase();
+    let classification = match code.as_str() {
+        "insufficient_quota"
+        | "quota_exceeded"
+        | "billing_hard_limit_reached"
+        | "billing_not_active" => (ProviderErrorKind::Quota, false),
+        "authentication_error" | "permission_error" | "unauthorized" => {
+            (ProviderErrorKind::Auth, false)
+        }
+        "context_length_exceeded"
+        | "token_limit"
+        | "max_tokens"
+        | "invalid_request"
+        | "invalid_request_error"
+        | "bad_request" => (ProviderErrorKind::InvalidRequest, false),
+        "content_filter" | "safety" | "refusal" | "recitation" | "prohibited_content" => {
+            (ProviderErrorKind::InvalidResponse, false)
+        }
+        "rate_limit"
+        | "rate_limit_error"
+        | "rate_limit_exceeded"
+        | "too_many_requests"
+        | "resource_exhausted" => (ProviderErrorKind::RateLimit, true),
+        "overloaded"
+        | "overloaded_error"
+        | "server_error"
+        | "internal_error"
+        | "service_unavailable"
+        | "temporarily_unavailable"
+        | "unavailable" => (ProviderErrorKind::Server, true),
+        _ => return None,
+    };
+    Some(classification)
+}
+
+fn has_quota_code(body: &str) -> bool {
+    const QUOTA_CODES: &[&str] = &[
+        "insufficient_quota",
+        "quota_exceeded",
+        "billing_hard_limit_reached",
+        "billing_not_active",
+    ];
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    let code = value
+        .pointer("/error/code")
+        .or_else(|| value.get("code"))
+        .and_then(serde_json::Value::as_str);
+    code.is_some_and(|code| QUOTA_CODES.contains(&code))
+}

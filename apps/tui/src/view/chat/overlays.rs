@@ -1113,7 +1113,7 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
+        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
             Ok(ChatResponse {
                 content: String::new(),
                 reasoning: String::new(),

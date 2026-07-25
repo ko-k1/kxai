@@ -11,7 +11,9 @@ reading_order: 4
 
 ## Design Principle
 
-kxai is **event-driven by default**. Agents react to events rather than being called directly. This enables loose coupling, natural parallelism, and full observability.
+kxai publishes events for observation and interactive clients. Runtime
+correctness uses reliable commands, worker outcomes, and runtime snapshots; it
+does not assume Tokio broadcast delivery is lossless.
 
 ## Error Type Definition
 
@@ -174,21 +176,28 @@ Publisher ──► Event Bus ──► Subscribers
         (handler)  (handler)
 ```
 
-### Properties
+### Current properties
 
-- **Publish/subscribe** — Publishers don't know who subscribes
-- **At-least-once delivery** — Events are not lost
-- **Ordered per channel** — Events on the same channel maintain order
-- **Bounded channels** — Backpressure to prevent runaway event floods
+- **Append before notification** — Each `EventRecord` enters the in-memory
+  journal before observation broadcasts are attempted.
+- **Monotonic cursor** — Journal entries receive one process-local `u64`
+  cursor.
+- **Bounded retention** — The default journal retains 4096 records and the
+  live broadcast channel retains 256 notifications.
+- **Recoverable lag** — Application subscriptions replay from their next
+  cursor after broadcast lag and de-duplicate replay/live races.
+- **Explicit terminal gap** — If required history has expired, the subscriber
+  receives a gap and must refresh task/status snapshots.
+- **Observational delivery** — The journal is volatile and bounded. It is not
+  an at-least-once durable queue, and task correctness does not depend on it.
 
-## Event Sourcing
+## Retained event journal
 
-Every event is written to an **append-only log** before being processed. This enables:
-
-- **Replay** — Reconstruct system state from any point in time
-- **Rollback** — Undo changes by replaying events up to a checkpoint
-- **Audit** — Full history of what each agent did and why
-- **Training data** — Event log can seed future model improvements
+`EventBus` stores each event in an `EventJournal` before sending live
+notifications. The current `InMemoryEventJournal` supports bounded replay,
+oldest/next cursor queries, and retained task/agent lookups. It is used for
+live diagnostics and reconnect repair, not runtime-state reconstruction,
+repository rollback, permanent audit storage, or training-data retention.
 
 ```rust
 struct EventRecord {
@@ -217,45 +226,41 @@ The AI's reasoning is attached to events, not stored separately:
 
 This preserves the full causal chain: **why each change was made, by whom, and what led to it.**
 
-## Subscription Model
+## Subscription model
 
-Agents subscribe to event patterns rather than specific event types.
+Core in-process observers can use all, any, exact-variant, task-related,
+agent-related, or failure filters. Daemon TCP subscriptions expose all, task,
+and agent filters through `SubscribeFilter`. HTTP SSE currently exposes the
+all-events stream.
 
-```
-Worker subscribes to:
-  - TaskAssigned(itself)
-  - DependencyCompleted (its dependencies)
-
-Domain Lead subscribes to:
-  - SchemaChanged (its domain)
-  - BuildFailed (its domain)
-  - AgentFailed (its workers)
-
-Root subscribes to:
-  - All failure events
-  - All conflict events
-  - Critical system events
-```
+Daemon subscribers send the cursor of the next event they require. Events
+racing with journal replay remain in the live receiver and are de-duplicated.
+TCP `EventFrame.cursor` and SSE `id` carry the delivered cursor. A terminal
+`EventGap` reports the requested cursor, last delivered cursor, oldest
+available cursor, and current next cursor.
 
 ## Event Schema Evolution
 
-Events must be forward-compatible:
-
-- New fields must be optional
-- Event types can be added, never removed
-- Deprecated fields are marked but retained
-- Each event has a version number
+RPC envelopes are versioned, and compatible event-field additions should use
+Serde defaults. Individual event variants do not currently carry their own
+schema-version field, and the in-memory journal is not a persistence format.
 
 ## Implementation
 
-Phase 1 (single-process):
+Current single-process shape:
 ```rust
-// Tokio broadcast/mpsc channels
-type EventBus = broadcast::Sender<Event>;
-type EventStream = broadcast::Receiver<Event>;
+struct EventNotification {
+    cursor: EventCursor,
+    record: EventRecord,
+}
+
+trait EventJournal {
+    async fn append(&self, record: EventRecord) -> Result<EventCursor, EventJournalError>;
+    async fn replay(&self, cursor: EventCursor) -> Result<EventReplay, EventJournalError>;
+}
 ```
 
-Phase 2 (distributed):
+Possible distributed work (not implemented):
 ```
 NATS JetStream or Redis Streams
 - Persistent event log

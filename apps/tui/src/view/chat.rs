@@ -965,10 +965,10 @@ fn render_new_session_page(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::thinking::{ThinkingAnimation, ThinkingPattern};
     use async_trait::async_trait;
     use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
     use kxai_core::tool::{ChatMessage, ToolDef};
-    use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
     use uuid::Uuid;
@@ -984,7 +984,7 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
+        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
             Ok(ChatResponse {
                 content: String::new(),
                 reasoning: String::new(),

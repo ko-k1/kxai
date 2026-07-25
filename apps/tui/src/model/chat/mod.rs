@@ -13,7 +13,7 @@ pub use self::events::PendingConfirmation;
 #[allow(unused_imports)]
 pub use self::input::{
     InputMention, MentionCandidate, MentionKind, PreparedChatTurn, SLASH_COMMANDS,
-    displayed_slash_commands, matching_slash_commands, mention_candidates,
+    displayed_slash_commands, matching_slash_commands,
 };
 pub use self::notifications::ChatNotification;
 pub use self::workspace::{ChatTabId, ChatWorkspace, HitArea, PaneLayout, SpatialDirection};
@@ -22,15 +22,15 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Instant;
 
+use kxai_core::chat::ChatRetryStatus;
 use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, FailedTurn};
 use kxai_core::tool::{ChatMessage, Tool};
-use kxai_infrastructure::thinking::ThinkingAnimation;
 use kxai_shared::context::{ContextManifest, LlmCallTelemetry};
-use kxai_shared::protocol::ChatRetryStatus;
 use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+use crate::model::thinking::ThinkingAnimation;
 use crate::session::AutoCompactOverride;
 use crate::view::theme::Theme;
 
@@ -130,7 +130,7 @@ impl ChatModel {
         if let Some(tokens) = self.estimated_context_tokens_cache.get() {
             return tokens;
         }
-        let tokens = kxai_infrastructure::llm::context::estimate_request_tokens(
+        let tokens = kxai_core::model::context::estimate_request_tokens(
             Some(&self.config.system_prompt),
             &self.messages,
             &self.tools.iter().map(|tool| tool.def()).collect::<Vec<_>>(),
@@ -146,7 +146,7 @@ impl ChatModel {
     pub fn projected_context_tokens_for(&self, turn: &[ChatMessage]) -> u64 {
         let mut messages = self.messages.clone();
         messages.extend_from_slice(turn);
-        kxai_infrastructure::llm::context::estimate_request_tokens(
+        kxai_core::model::context::estimate_request_tokens(
             Some(&self.config.system_prompt),
             &messages,
             &self.tools.iter().map(|tool| tool.def()).collect::<Vec<_>>(),
@@ -155,7 +155,7 @@ impl ChatModel {
 
     pub fn compaction_message_target(&self) -> Option<u64> {
         let window = self.context_window?;
-        let fixed = kxai_infrastructure::llm::context::estimate_request_tokens(
+        let fixed = kxai_core::model::context::estimate_request_tokens(
             Some(&self.config.system_prompt),
             &[],
             &self.tools.iter().map(|tool| tool.def()).collect::<Vec<_>>(),
@@ -399,7 +399,7 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
+        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
             Ok(ChatResponse {
                 content: "ok".into(),
                 reasoning: String::new(),

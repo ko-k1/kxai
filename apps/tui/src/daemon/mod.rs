@@ -1,16 +1,18 @@
 mod actions;
 mod chat;
 mod connect;
+mod endpoint;
 mod events;
 
 pub use chat::DaemonChatBackend;
+pub use endpoint::SharedDaemonEndpoint;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Instant;
 
 use kxai_client::DaemonClient;
-use kxai_shared::protocol::{AgentProfileEntry, EventFrame, ProviderStatus, TaskSummary};
+use kxai_protocol::{AgentProfileEntry, DaemonEndpoint, EventFrame, ProviderStatus, TaskSummary};
 use tokio::sync::Mutex;
 pub struct DaemonHandle {
     client: Option<Arc<Mutex<DaemonClient>>>,
@@ -25,7 +27,7 @@ pub struct DaemonHandle {
     context_window: Option<u64>,
     auto_compact: bool,
     auto_compact_threshold: u8,
-    port: Option<u16>,
+    endpoint: Option<DaemonEndpoint>,
 }
 
 impl DaemonHandle {
@@ -65,7 +67,7 @@ impl DaemonHandle {
         self.client.clone()
     }
 
-    pub fn port(&self) -> Option<u16> {
-        self.port
+    pub fn endpoint(&self) -> Option<&DaemonEndpoint> {
+        self.endpoint.as_ref()
     }
 }

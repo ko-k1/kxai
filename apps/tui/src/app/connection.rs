@@ -1,6 +1,5 @@
-use kxai_shared::protocol::TaskSummary;
+use kxai_protocol::TaskSummary;
 use std::future::Future;
-use std::sync::atomic::Ordering;
 
 use kxai_client::ClientError;
 
@@ -20,8 +19,8 @@ impl App {
             .map(|chat| chat.current_agent.profile_name());
         let status_message =
             provider_status_message(&daemon, active_profile).unwrap_or_else(|| "Connected".into());
-        self.chat_daemon_port
-            .store(daemon.port().unwrap_or(0), Ordering::Relaxed);
+        self.chat_daemon_endpoint
+            .replace(daemon.endpoint().cloned());
         self.daemon = daemon;
         self.tasks = TaskListModel {
             tasks,
@@ -111,7 +110,7 @@ impl App {
 
     pub fn handle_daemon_disconnect(&mut self) {
         self.connected = false;
-        self.chat_daemon_port.store(0, Ordering::Relaxed);
+        self.chat_daemon_endpoint.clear();
         self.daemon = DaemonHandle::disconnected();
         self.start_connection(DaemonHandle::connect());
     }
@@ -171,6 +170,6 @@ mod tests {
         assert!(app.is_connecting());
         assert!(!app.is_user_connecting());
         assert!(!app.is_starting());
-        assert_eq!(app.chat_daemon_port.load(Ordering::Relaxed), 0);
+        assert!(app.chat_daemon_endpoint.current().is_none());
     }
 }

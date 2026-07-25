@@ -1,6 +1,6 @@
 use gpui::*;
+use kxai_protocol::TaskSummary;
 use kxai_shared::id::TaskId;
-use kxai_shared::protocol::TaskSummary;
 
 use crate::app::{App, FormField, ManualField, Nav};
 use crate::theme;

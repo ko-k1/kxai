@@ -38,9 +38,6 @@ pub async fn handle_status() -> anyhow::Result<()> {
         if let Some(model) = provider.model {
             rows.push(vec!["LLM Model".into(), model]);
         }
-        if let Some(base_url) = provider.base_url {
-            rows.push(vec!["LLM Base URL".into(), base_url]);
-        }
         if let Some(message) = provider.last_error_message {
             rows.push(vec!["LLM Error".into(), message]);
         }

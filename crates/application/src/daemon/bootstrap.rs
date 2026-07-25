@@ -1,0 +1,303 @@
+//! Application-owned daemon runtime assembly.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use kxai_core::agent::AgentProfile;
+use kxai_core::event::EventBus;
+use kxai_core::model::SamplingBackend;
+use kxai_core::repository::Repository;
+use kxai_core::runtime::Runtime;
+use kxai_core::scheduler::Scheduler;
+use kxai_core::validation::ValidationPipeline;
+use kxai_core::workflow::WorkflowDriver;
+use kxai_infrastructure::model::provider;
+use kxai_infrastructure::repository::{FilesystemRepository, InMemoryRepository};
+use kxai_infrastructure::validation::{
+    BaselineValidationPipeline, CommandValidationPipeline, ValidationConfig,
+};
+use kxai_infrastructure::workflow::TransactionalWorkflowDriver;
+use kxai_protocol::ProviderReadinessState;
+use kxai_shared::error::{ProviderErrorKind, RepoError};
+use tokio::sync::RwLock;
+use tokio::task::JoinHandle;
+use tracing::info;
+
+use crate::ApplicationBehaviorFactory;
+use crate::agent::RuntimeInstallError;
+
+use super::config::ResolvedDaemonConfig;
+use super::provider_health::{
+    HealthTrackingBackend, ProviderHealth, UnavailableBackend, initial_status,
+};
+use super::{DaemonApplication, DaemonStatusSettings, EventService};
+
+pub struct DaemonRuntime {
+    application: Arc<DaemonApplication>,
+    runtime_task: Option<JoinHandle<()>>,
+}
+
+impl DaemonRuntime {
+    pub fn application(&self) -> Arc<DaemonApplication> {
+        self.application.clone()
+    }
+
+    pub async fn shutdown(mut self) -> Result<(), DaemonRuntimeShutdownError> {
+        let mut runtime_task = self
+            .runtime_task
+            .take()
+            .expect("daemon runtime task missing");
+        if let Err(error) = self.application.shutdown().await {
+            runtime_task.abort();
+            let _ = runtime_task.await;
+            return Err(DaemonRuntimeShutdownError::Request(error.to_string()));
+        }
+
+        match tokio::time::timeout(Duration::from_secs(5), &mut runtime_task).await {
+            Ok(join) => join.map_err(DaemonRuntimeShutdownError::Join),
+            Err(_) => {
+                runtime_task.abort();
+                let _ = runtime_task.await;
+                Err(DaemonRuntimeShutdownError::Timeout)
+            }
+        }
+    }
+}
+
+impl Drop for DaemonRuntime {
+    fn drop(&mut self) {
+        if let Some(task) = &self.runtime_task {
+            task.abort();
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DaemonRuntimeShutdownError {
+    #[error("runtime rejected shutdown: {0}")]
+    Request(String),
+    #[error("runtime task failed during shutdown: {0}")]
+    Join(#[source] tokio::task::JoinError),
+    #[error("runtime task did not stop within the shutdown deadline")]
+    Timeout,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DaemonBootstrapError {
+    #[error("failed to initialize repository: {0}")]
+    Repository(#[from] RepoError),
+    #[error("failed to install the runtime: {0}")]
+    RuntimeInstall(#[from] RuntimeInstallError),
+}
+
+pub async fn bootstrap_daemon_runtime(
+    config: &ResolvedDaemonConfig,
+) -> Result<DaemonRuntime, DaemonBootstrapError> {
+    let event_bus = Arc::new(EventBus::new());
+    let scheduler = Arc::new(RwLock::new(Scheduler::new(config.workers)));
+
+    let configured_model = config
+        .llm_model
+        .clone()
+        .or_else(|| provider::provider_default_model(&config.llm_provider).map(str::to_owned));
+    let missing_api_key = provider::provider_needs_api_key(&config.llm_provider)
+        && provider::resolve_api_key(&config.llm_provider, config.llm_api_key.clone()).is_none()
+        && std::env::var("KXAI_LLM_API_KEY")
+            .ok()
+            .filter(|key| !key.trim().is_empty())
+            .is_none();
+    let provider_health = Arc::new(ProviderHealth::new(initial_status(
+        config.llm_provider.clone(),
+        configured_model.clone(),
+        if missing_api_key {
+            ProviderReadinessState::MissingApiKey
+        } else {
+            ProviderReadinessState::Configured
+        },
+        missing_api_key.then_some(ProviderErrorKind::Auth),
+        missing_api_key.then(|| {
+            format!(
+                "API key required for '{}'. Provide --llm-api-key or set KXAI_LLM_API_KEY",
+                config.llm_provider
+            )
+        }),
+    )));
+
+    let (backend, model_name) =
+        create_default_backend(config, configured_model, missing_api_key, &provider_health).await;
+    info!(
+        "using LLM provider '{}' with model '{}'",
+        config.llm_provider, model_name
+    );
+
+    let repository: Arc<dyn Repository> = match &config.repo_path {
+        Some(path) => {
+            info!("using filesystem repository: {}", path.display());
+            Arc::new(FilesystemRepository::try_create(
+                path.clone(),
+                config.sandbox,
+            )?)
+        }
+        None => {
+            info!("using in-memory repository");
+            Arc::new(InMemoryRepository::new())
+        }
+    };
+    let validation: Arc<dyn ValidationPipeline> = match &config.repo_path {
+        Some(path) => Arc::new(CommandValidationPipeline::new(
+            path.clone(),
+            ValidationConfig::default(),
+        )),
+        None => Arc::new(BaselineValidationPipeline),
+    };
+    let workflow: Arc<dyn WorkflowDriver> = Arc::new(TransactionalWorkflowDriver::new(
+        repository.clone(),
+        validation,
+    ));
+
+    let mut profiles =
+        kxai_infrastructure::agent_profiles::load_agent_profiles(&config.project_root);
+    for profile in profiles.values_mut() {
+        profile.context_window = profile.context_window.or(config.context_window);
+    }
+    if !profiles.is_empty() {
+        info!("loaded {} agent profiles", profiles.len());
+    }
+    let behaviors =
+        create_behavior_factory(backend, repository, model_name.clone(), config, profiles);
+
+    let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone());
+    let runtime_handle = runtime.handle();
+    behaviors.install_runtime(runtime_handle.clone())?;
+    let runtime_task = tokio::spawn(async move { runtime.run().await });
+    let application = Arc::new(DaemonApplication::new(
+        runtime_handle,
+        EventService::new(event_bus),
+        provider_health,
+        behaviors,
+        DaemonStatusSettings {
+            project_root: config.project_root.clone(),
+            llm_provider: config.llm_provider.clone(),
+            llm_model: Some(model_name),
+            context_window: config.context_window,
+            auto_compact: config.auto_compact,
+            auto_compact_threshold: config.auto_compact_threshold,
+        },
+    ));
+
+    Ok(DaemonRuntime {
+        application,
+        runtime_task: Some(runtime_task),
+    })
+}
+
+async fn create_default_backend(
+    config: &ResolvedDaemonConfig,
+    configured_model: Option<String>,
+    missing_api_key: bool,
+    provider_health: &Arc<ProviderHealth>,
+) -> (Arc<dyn SamplingBackend>, String) {
+    match provider::create_backend(
+        &config.llm_provider,
+        config.llm_api_key.clone(),
+        config.llm_model.as_deref(),
+        config.llm_base_url.as_deref(),
+        config.llm_temperature,
+    ) {
+        Ok((backend, model)) => {
+            let raw: Arc<dyn SamplingBackend> = Arc::from(backend);
+            (
+                Arc::new(HealthTrackingBackend::new(raw, provider_health.clone())),
+                model,
+            )
+        }
+        Err(error) => {
+            let message = error.to_string();
+            let (state, kind) = if missing_api_key {
+                (
+                    ProviderReadinessState::MissingApiKey,
+                    ProviderErrorKind::Auth,
+                )
+            } else {
+                (
+                    ProviderReadinessState::InvalidConfig,
+                    ProviderErrorKind::InvalidRequest,
+                )
+            };
+            provider_health
+                .mark_startup_error(state, kind, message.clone())
+                .await;
+            let unavailable: Arc<dyn SamplingBackend> = Arc::new(UnavailableBackend::new(
+                config.llm_provider.clone(),
+                kind,
+                message,
+            ));
+            (
+                Arc::new(HealthTrackingBackend::new(
+                    unavailable,
+                    provider_health.clone(),
+                )),
+                configured_model.unwrap_or_else(|| "unavailable".into()),
+            )
+        }
+    }
+}
+
+fn create_behavior_factory(
+    backend: Arc<dyn SamplingBackend>,
+    repository: Arc<dyn Repository>,
+    model_name: String,
+    config: &ResolvedDaemonConfig,
+    profiles: HashMap<String, AgentProfile>,
+) -> Arc<ApplicationBehaviorFactory> {
+    Arc::new(ApplicationBehaviorFactory::with_profiles_and_context(
+        backend,
+        repository,
+        model_name,
+        config.llm_provider.clone(),
+        config.llm_api_key.clone(),
+        config.context_window,
+        profiles,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::daemon::{DaemonConfigOverrides, DaemonFileConfig, resolve_daemon_config};
+
+    #[tokio::test]
+    async fn default_mock_runtime_bootstraps_and_shuts_down_cleanly() {
+        let config = resolve_daemon_config(
+            DaemonConfigOverrides {
+                llm_api_key: Some("status-must-not-leak-this-secret".into()),
+                ..DaemonConfigOverrides::default()
+            },
+            DaemonFileConfig::default(),
+            PathBuf::from("project"),
+        )
+        .unwrap();
+        let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
+        let application = runtime.application();
+        application
+            .tasks()
+            .submit_task(kxai_protocol::SubmitTaskParams::new(
+                "status snapshot",
+                ["src/lib.rs"],
+                "test",
+            ))
+            .await
+            .unwrap();
+
+        let status = application.status().await.unwrap();
+        assert_eq!(status.llm_provider.as_deref(), Some("mock"));
+        assert_eq!(status.total_tasks, 1);
+        let serialized = serde_json::to_string(&status).unwrap();
+        assert!(!serialized.contains("status-must-not-leak-this-secret"));
+
+        runtime.shutdown().await.unwrap();
+    }
+}

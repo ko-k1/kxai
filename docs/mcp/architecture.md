@@ -351,22 +351,24 @@ T45: Worker A → Backend Lead | escalate write Cargo.toml
 | No failure history | Failure history in context |
 | Manual retry context | Automatic log-driven context |
 
-## Brain Refactoring
+## Sampling backend baseline
 
-The existing `Brain` trait maps directly to MCP's `sampling/createMessage` protocol.
+The legacy `Brain` refactor is already complete. The current core-owned
+`SamplingBackend` is an in-process port; MCP `sampling/createMessage` remains
+aspirational.
 
 ### Current
 
 ```rust
-trait Brain {
-    async fn think(&self, conversation: Conversation) -> Response;
-    async fn think_stream(&self, conversation: Conversation) -> BrainStream;
+trait SamplingBackend {
+    async fn think(&self, conversation: Conversation)
+        -> Result<Response, LLMError>;
 }
 ```
 
 ### After
 
-The `Brain` trait becomes the **sampling backend implementor**:
+An eventual MCP adapter could translate that port to a sampling request:
 
 ```rust
 trait SamplingBackend {
@@ -377,13 +379,13 @@ trait SamplingBackend {
 
 When an LLM-enabled node receives `sampling/createMessage`, it routes to the appropriate `SamplingBackend` based on model hints and cost priorities.
 
-| Current Brain impl | Becomes SamplingBackend |
+| Historical name | Current adapter |
 |---|---|
-| MockBrain | MockBackend |
+| MockBrain | OfflineBackend |
 | AnthropicBrain | AnthropicBackend |
-| OpenAICompatBrain | OpenAICompatBackend |
+| OpenAICompatBrain | OpenAiCompatibleBackend |
 | GeminiBrain | GeminiBackend |
-| OpencodeBrain | OpencodeBackend |
+| OpencodeBrain | removed; compatible Zen sampling uses the OpenAI-compatible adapter |
 
 ### Impact
 
@@ -434,8 +436,8 @@ Each phase produces a working, testable system.
 
 | File | Phase | Change |
 |------|-------|--------|
-| `crates/infrastructure/src/llm/mod.rs` | M1, M10 | Move Conversation to shared; rename Brain → SamplingBackend |
-| `crates/infrastructure/src/llm/*.rs` | M10 | Each adapter: impl SamplingBackend |
+| `crates/infrastructure/src/model/mod.rs` | M10 | Add a future MCP bridge around the core-owned SamplingBackend |
+| `crates/infrastructure/src/model/*.rs` | M10 | Existing provider adapters remain behind the core port |
 | `crates/shared/src/lib.rs` | M1, M4, M5 | Add conversation, node, log_entry modules |
 | `crates/infrastructure/src/lib.rs` | M2 | Add mcp module |
 | `crates/core/src/lib.rs` | M5, M6 | Add log_store, context modules |

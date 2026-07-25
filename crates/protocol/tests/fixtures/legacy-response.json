@@ -1,0 +1,9 @@
+{
+  "id": 7,
+  "result": {
+    "running_tasks": 0,
+    "queued_tasks": 0,
+    "total_events": 0,
+    "uptime_secs": 0
+  }
+}

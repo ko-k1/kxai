@@ -1,8 +1,8 @@
-use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
+use kxai_protocol::TaskSummary;
 use kxai_shared::id::TaskId;
-use kxai_shared::protocol::TaskSummary;
 
 use super::graph::GraphData;
+use super::thinking::{ThinkingAnimation, ThinkingPattern};
 
 pub struct TaskListModel {
     pub tasks: Vec<TaskSummary>,

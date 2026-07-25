@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use kxai_shared::error::TaskError;
 use kxai_shared::id::TaskId;
-use kxai_shared::task::{Task, TaskBudget, TaskState};
+use kxai_shared::task::{Task, TaskState};
 
 pub struct TaskStateMachine;
 
@@ -54,16 +54,49 @@ impl Dag {
         self.reverse_edges.entry(id).or_default();
     }
 
+    pub fn contains_node(&self, id: TaskId) -> bool {
+        self.nodes.contains(&id)
+    }
+
+    pub fn remove_node(&mut self, id: TaskId) {
+        self.nodes.remove(&id);
+        self.edges.remove(&id);
+        self.reverse_edges.remove(&id);
+        for dependents in self.edges.values_mut() {
+            dependents.retain(|candidate| *candidate != id);
+        }
+        for dependencies in self.reverse_edges.values_mut() {
+            dependencies.retain(|candidate| *candidate != id);
+        }
+    }
+
     pub fn add_edge(&mut self, from: TaskId, to: TaskId) -> Result<(), String> {
         if from == to {
             return Err("self-dependency not allowed".into());
+        }
+        if !self.nodes.contains(&from) {
+            return Err(format!("dependency node {from} is not registered"));
+        }
+        if !self.nodes.contains(&to) {
+            return Err(format!("dependent node {to} is not registered"));
+        }
+        if self
+            .edges
+            .get(&from)
+            .is_some_and(|dependents| dependents.contains(&to))
+        {
+            return Err(format!("duplicate dependency edge {from} -> {to}"));
         }
         self.edges.entry(from).or_default().push(to);
         self.reverse_edges.entry(to).or_default().push(from);
 
         if !self.is_acyclic() {
-            self.edges.get_mut(&from).unwrap().pop();
-            self.reverse_edges.get_mut(&to).unwrap().pop();
+            if let Some(dependents) = self.edges.get_mut(&from) {
+                dependents.pop();
+            }
+            if let Some(dependencies) = self.reverse_edges.get_mut(&to) {
+                dependencies.pop();
+            }
             return Err("edge creates a cycle".into());
         }
         Ok(())
@@ -187,51 +220,13 @@ impl Dag {
     }
 }
 
-pub struct BudgetEnforcer;
-
-impl BudgetEnforcer {
-    pub fn check_tokens(budget: &TaskBudget, used: u64) -> Result<(), TaskError> {
-        if used > budget.max_tokens {
-            return Err(TaskError::BudgetExceeded {
-                kind: kxai_shared::error::BudgetKind::Tokens,
-                limit: budget.max_tokens,
-                actual: used,
-            });
-        }
-        Ok(())
-    }
-
-    pub fn check_duration(budget: &TaskBudget, elapsed_secs: u64) -> Result<(), TaskError> {
-        if elapsed_secs > budget.max_duration_secs {
-            return Err(TaskError::BudgetExceeded {
-                kind: kxai_shared::error::BudgetKind::Duration,
-                limit: budget.max_duration_secs,
-                actual: elapsed_secs,
-            });
-        }
-        Ok(())
-    }
-
-    pub fn check_retries(budget: &TaskBudget, attempts: u8) -> Result<(), TaskError> {
-        if attempts > budget.max_retries {
-            return Err(TaskError::RetryExhausted {
-                attempts,
-                last_error: Box::new(kxai_shared::error::SystemError::Internal(
-                    "retry count exceeded".into(),
-                )),
-            });
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
     use kxai_shared::id::TaskId;
     use kxai_shared::task::{Task, TaskBudget, TaskState, ToolPermissions};
 
-    use super::TaskStateMachine;
+    use super::{Dag, TaskStateMachine};
 
     fn task(state: TaskState) -> Task {
         Task {
@@ -253,28 +248,111 @@ mod tests {
     }
 
     #[test]
-    fn explicit_cancellation_is_allowed_from_every_non_final_state() {
-        for state in [
-            TaskState::Pending,
-            TaskState::Queued,
-            TaskState::Running,
-            TaskState::Passed,
-            TaskState::Failed,
-            TaskState::Retry,
-            TaskState::RetryExhausted,
-            TaskState::Suspended,
-        ] {
-            let mut task = task(state);
-            TaskStateMachine::transition(&mut task, TaskState::Cancelled).unwrap();
-            assert_eq!(task.state, TaskState::Cancelled);
+    fn transition_table_covers_every_allowed_and_forbidden_edge() {
+        let allowed = [
+            (TaskState::Pending, TaskState::Queued),
+            (TaskState::Queued, TaskState::Running),
+            (TaskState::Running, TaskState::Passed),
+            (TaskState::Running, TaskState::Failed),
+            (TaskState::Running, TaskState::Retry),
+            (TaskState::Running, TaskState::Suspended),
+            (TaskState::Suspended, TaskState::Running),
+            (TaskState::Retry, TaskState::Queued),
+            (TaskState::Retry, TaskState::Running),
+            (TaskState::Retry, TaskState::RetryExhausted),
+            (TaskState::Passed, TaskState::Merged),
+            (TaskState::Pending, TaskState::Cancelled),
+            (TaskState::Queued, TaskState::Cancelled),
+            (TaskState::Running, TaskState::Cancelled),
+            (TaskState::Passed, TaskState::Cancelled),
+            (TaskState::Retry, TaskState::Cancelled),
+            (TaskState::Suspended, TaskState::Cancelled),
+        ];
+
+        for current in TaskState::ALL {
+            for next in TaskState::ALL {
+                let expected = allowed.contains(&(current, next));
+                assert_eq!(
+                    current.can_transition_to(next),
+                    expected,
+                    "predicate mismatch for {current:?} -> {next:?}"
+                );
+
+                let mut candidate = task(current);
+                assert_eq!(
+                    TaskStateMachine::transition(&mut candidate, next).is_ok(),
+                    expected,
+                    "transition mismatch for {current:?} -> {next:?}"
+                );
+                assert_eq!(
+                    candidate.state,
+                    if expected { next } else { current },
+                    "state mutation mismatch for {current:?} -> {next:?}"
+                );
+            }
         }
     }
 
     #[test]
-    fn final_states_cannot_be_cancelled_again() {
-        for state in [TaskState::Cancelled, TaskState::Merged] {
-            let mut task = task(state);
-            assert!(TaskStateMachine::transition(&mut task, TaskState::Cancelled).is_err());
+    fn terminal_states_have_no_outgoing_transitions() {
+        for state in TaskState::ALL {
+            let expected_terminal = matches!(
+                state,
+                TaskState::Failed
+                    | TaskState::RetryExhausted
+                    | TaskState::Cancelled
+                    | TaskState::Merged
+            );
+            assert_eq!(state.is_terminal(), expected_terminal);
+            if expected_terminal {
+                assert!(
+                    TaskState::ALL
+                        .into_iter()
+                        .all(|next| !state.can_transition_to(next))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn generated_acyclic_graphs_preserve_topological_order_and_reject_cycles() {
+        for seed in 1_u64..=64 {
+            let node_count = 2 + (seed as usize % 19);
+            let nodes: Vec<_> = (0..node_count).map(|_| TaskId::new()).collect();
+            let mut dag = Dag::new();
+            for node in &nodes {
+                dag.add_node(*node);
+            }
+
+            let mut edges = Vec::new();
+            for pair in nodes.windows(2) {
+                dag.add_edge(pair[0], pair[1]).unwrap();
+                edges.push((pair[0], pair[1]));
+            }
+
+            let mut generated = seed;
+            for from in 0..node_count {
+                for to in (from + 2)..node_count {
+                    generated = generated
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1);
+                    if generated % 4 == 0 {
+                        dag.add_edge(nodes[from], nodes[to]).unwrap();
+                        edges.push((nodes[from], nodes[to]));
+                    }
+                }
+            }
+
+            let order = dag.topological_sort().unwrap();
+            for (from, to) in &edges {
+                let from_position = order.iter().position(|node| node == from).unwrap();
+                let to_position = order.iter().position(|node| node == to).unwrap();
+                assert!(from_position < to_position);
+            }
+
+            assert!(dag.add_edge(nodes[node_count - 1], nodes[0]).is_err());
+            assert!(dag.is_acyclic());
+            assert_eq!(dag.topological_sort().unwrap().len(), node_count);
         }
     }
 }

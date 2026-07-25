@@ -1,11 +1,31 @@
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BinaryHeap, HashSet};
 
-use chrono::Utc;
-use kxai_shared::id::{AgentId, TaskId};
+use chrono::{DateTime, Utc};
+use kxai_shared::id::TaskId;
 use kxai_shared::task::{Task, TaskState};
 
 use crate::task::Dag;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SchedulerError {
+    #[error("task {0} is already registered")]
+    DuplicateTask(TaskId),
+    #[error("task {task_id} depends on itself")]
+    SelfDependency { task_id: TaskId },
+    #[error("task {task_id} lists dependency {dependency} more than once")]
+    DuplicateDependency { task_id: TaskId, dependency: TaskId },
+    #[error("task {task_id} depends on unknown task {dependency}")]
+    MissingDependency { task_id: TaskId, dependency: TaskId },
+    #[error("task {task_id} has invalid dependency graph: {reason}")]
+    InvalidGraph { task_id: TaskId, reason: String },
+    #[error("task {0} is not registered")]
+    NotRegistered(TaskId),
+    #[error("task {task_id} cannot be queued from state {state:?}")]
+    InvalidQueueState { task_id: TaskId, state: TaskState },
+    #[error("task {0} is already queued, running, or completed")]
+    AlreadyScheduled(TaskId),
+}
 
 #[derive(Debug, Clone)]
 pub struct ScheduledTask {
@@ -37,50 +57,132 @@ impl Ord for ScheduledTask {
 
 pub struct Scheduler {
     queue: BinaryHeap<ScheduledTask>,
+    queued_tasks: HashSet<TaskId>,
     dag: Dag,
-    running_tasks: HashMap<TaskId, AgentId>,
+    running_tasks: HashSet<TaskId>,
+    capacity_yielding_tasks: HashSet<TaskId>,
     completed_tasks: HashSet<TaskId>,
     max_concurrent: usize,
-    domain_limits: HashMap<String, usize>,
 }
 
 impl Scheduler {
     pub fn new(max_concurrent: usize) -> Self {
         Self {
             queue: BinaryHeap::new(),
+            queued_tasks: HashSet::new(),
             dag: Dag::new(),
-            running_tasks: HashMap::new(),
+            running_tasks: HashSet::new(),
+            capacity_yielding_tasks: HashSet::new(),
             completed_tasks: HashSet::new(),
             max_concurrent,
-            domain_limits: HashMap::new(),
         }
     }
 
-    pub fn enqueue(&mut self, task: Task) {
+    pub fn register_task(&mut self, task: &Task) -> Result<(), SchedulerError> {
+        if self.dag.contains_node(task.id) {
+            return Err(SchedulerError::DuplicateTask(task.id));
+        }
+
+        let mut dependencies = HashSet::new();
+        for dependency in &task.dependencies {
+            if *dependency == task.id {
+                return Err(SchedulerError::SelfDependency { task_id: task.id });
+            }
+            if !dependencies.insert(*dependency) {
+                return Err(SchedulerError::DuplicateDependency {
+                    task_id: task.id,
+                    dependency: *dependency,
+                });
+            }
+            if !self.dag.contains_node(*dependency) {
+                return Err(SchedulerError::MissingDependency {
+                    task_id: task.id,
+                    dependency: *dependency,
+                });
+            }
+        }
+
         self.dag.add_node(task.id);
         for dep in &task.dependencies {
-            let _ = self.dag.add_edge(*dep, task.id);
+            if let Err(reason) = self.dag.add_edge(*dep, task.id) {
+                self.dag.remove_node(task.id);
+                return Err(SchedulerError::InvalidGraph {
+                    task_id: task.id,
+                    reason,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub fn enqueue(&mut self, task: Task) -> Result<(), SchedulerError> {
+        if task.state != TaskState::Queued {
+            return Err(SchedulerError::InvalidQueueState {
+                task_id: task.id,
+                state: task.state,
+            });
+        }
+        self.register_task(&task)?;
+        if let Err(error) = self.queue_registered(task.clone()) {
+            self.dag.remove_node(task.id);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn queue_registered(&mut self, task: Task) -> Result<(), SchedulerError> {
+        if !self.dag.contains_node(task.id) {
+            return Err(SchedulerError::NotRegistered(task.id));
+        }
+        if task.state != TaskState::Queued {
+            return Err(SchedulerError::InvalidQueueState {
+                task_id: task.id,
+                state: task.state,
+            });
+        }
+        if self.queued_tasks.contains(&task.id)
+            || self.running_tasks.contains(&task.id)
+            || self.completed_tasks.contains(&task.id)
+        {
+            return Err(SchedulerError::AlreadyScheduled(task.id));
         }
 
         let priority_score = self.calculate_priority(&task);
+        self.queued_tasks.insert(task.id);
         self.queue.push(ScheduledTask {
             task,
             priority_score,
         });
+        Ok(())
+    }
+
+    pub fn unregister_task(&mut self, task_id: TaskId) {
+        self.cancel_task(task_id);
+        self.completed_tasks.remove(&task_id);
+        self.dag.remove_node(task_id);
     }
 
     fn calculate_priority(&self, task: &Task) -> u64 {
+        self.calculate_priority_at(task, Utc::now())
+    }
+
+    fn calculate_priority_at(&self, task: &Task, now: DateTime<Utc>) -> u64 {
         let priority_weight = (255 - task.priority) as u64;
-        let elapsed = Utc::now() - task.created_at;
+        let elapsed = now - task.created_at;
         let age_hours = elapsed.num_hours().max(0) as u64;
         priority_weight * 1000 + age_hours.min(999)
     }
 
     pub fn schedule_next(&mut self) -> Option<Task> {
-        if self.running_tasks.len() >= self.max_concurrent {
+        let capacity_consumers = self
+            .running_tasks
+            .len()
+            .saturating_sub(self.capacity_yielding_tasks.len());
+        if capacity_consumers >= self.max_concurrent {
             return None;
         }
 
+        self.refresh_priorities();
         let mut temp: Vec<ScheduledTask> = Vec::new();
         let mut result = None;
 
@@ -88,7 +190,8 @@ impl Scheduler {
             if self.can_run(&st.task) {
                 let id = st.task.id;
                 let task = st.task;
-                self.running_tasks.insert(id, AgentId::new());
+                self.queued_tasks.remove(&id);
+                self.running_tasks.insert(id);
                 result = Some(task);
                 break;
             }
@@ -100,6 +203,15 @@ impl Scheduler {
         }
 
         result
+    }
+
+    fn refresh_priorities(&mut self) {
+        let now = Utc::now();
+        let mut queued = std::mem::take(&mut self.queue).into_vec();
+        for scheduled in &mut queued {
+            scheduled.priority_score = self.calculate_priority_at(&scheduled.task, now);
+        }
+        self.queue = BinaryHeap::from(queued);
     }
 
     fn can_run(&self, task: &Task) -> bool {
@@ -115,28 +227,37 @@ impl Scheduler {
 
     pub fn complete_task(&mut self, task_id: TaskId) {
         self.running_tasks.remove(&task_id);
+        self.capacity_yielding_tasks.remove(&task_id);
         self.completed_tasks.insert(task_id);
     }
 
     pub fn fail_task(&mut self, task_id: TaskId) {
         self.running_tasks.remove(&task_id);
+        self.capacity_yielding_tasks.remove(&task_id);
     }
 
     pub fn cancel_task(&mut self, task_id: TaskId) {
         self.running_tasks.remove(&task_id);
+        self.capacity_yielding_tasks.remove(&task_id);
         self.queue.retain(|scheduled| scheduled.task.id != task_id);
+        self.queued_tasks.remove(&task_id);
     }
 
     pub fn retry_task(&mut self, task_id: TaskId) {
         self.running_tasks.remove(&task_id);
+        self.capacity_yielding_tasks.remove(&task_id);
+    }
+
+    /// Keep an orchestration task visible as running while allowing its child
+    /// work to consume the bounded execution slot.
+    pub fn yield_task_capacity(&mut self, task_id: TaskId) -> bool {
+        self.running_tasks.contains(&task_id)
+            && (self.capacity_yielding_tasks.contains(&task_id)
+                || self.capacity_yielding_tasks.insert(task_id))
     }
 
     pub fn set_concurrency_limit(&mut self, limit: usize) {
         self.max_concurrent = limit;
-    }
-
-    pub fn set_domain_limit(&mut self, domain: &str, limit: usize) {
-        self.domain_limits.insert(domain.to_string(), limit);
     }
 
     pub fn queued_count(&self) -> usize {
@@ -149,6 +270,17 @@ impl Scheduler {
 
     pub fn dag(&self) -> &Dag {
         &self.dag
+    }
+
+    pub fn dependencies_satisfied(&self, task_id: TaskId) -> bool {
+        self.dag
+            .dependencies_of(task_id)
+            .iter()
+            .all(|dependency| self.completed_tasks.contains(dependency))
+    }
+
+    pub fn dependents_of(&self, task_id: TaskId) -> Vec<TaskId> {
+        self.dag.dependents_of(task_id)
     }
 
     pub fn queued_tasks(&self) -> Vec<Task> {
@@ -186,12 +318,72 @@ mod tests {
     fn cancellation_removes_queued_task() {
         let mut scheduler = Scheduler::new(0);
         let task = queued_task();
-        scheduler.enqueue(task.clone());
+        scheduler.enqueue(task.clone()).unwrap();
 
         scheduler.cancel_task(task.id);
 
         assert_eq!(scheduler.queued_count(), 0);
         scheduler.set_concurrency_limit(1);
         assert!(scheduler.schedule_next().is_none());
+    }
+
+    #[test]
+    fn orchestration_task_can_yield_capacity_without_leaving_running_state() {
+        let mut scheduler = Scheduler::new(1);
+        scheduler.enqueue(queued_task()).unwrap();
+        scheduler.enqueue(queued_task()).unwrap();
+
+        let orchestration = scheduler.schedule_next().unwrap();
+        assert!(scheduler.schedule_next().is_none());
+
+        assert!(scheduler.yield_task_capacity(orchestration.id));
+        assert!(scheduler.yield_task_capacity(orchestration.id));
+        let child = scheduler.schedule_next().unwrap();
+
+        assert_ne!(child.id, orchestration.id);
+        assert_eq!(scheduler.running_count(), 2);
+        assert!(scheduler.schedule_next().is_none());
+
+        scheduler.complete_task(child.id);
+        scheduler.complete_task(orchestration.id);
+        assert_eq!(scheduler.running_count(), 0);
+    }
+
+    #[test]
+    fn registration_rejects_missing_dependencies_without_partial_mutation() {
+        let mut scheduler = Scheduler::new(1);
+        let mut task = queued_task();
+        let missing = TaskId::new();
+        task.dependencies.push(missing);
+
+        assert_eq!(
+            scheduler.register_task(&task),
+            Err(SchedulerError::MissingDependency {
+                task_id: task.id,
+                dependency: missing,
+            })
+        );
+        assert!(!scheduler.dag().contains_node(task.id));
+    }
+
+    #[test]
+    fn completed_dependency_makes_registered_task_runnable() {
+        let mut scheduler = Scheduler::new(1);
+        let dependency = queued_task();
+        scheduler.enqueue(dependency.clone()).unwrap();
+        assert_eq!(scheduler.schedule_next().unwrap().id, dependency.id);
+
+        let mut dependent = queued_task();
+        dependent.state = TaskState::Pending;
+        dependent.dependencies.push(dependency.id);
+        scheduler.register_task(&dependent).unwrap();
+        assert!(!scheduler.dependencies_satisfied(dependent.id));
+
+        scheduler.complete_task(dependency.id);
+        assert!(scheduler.dependencies_satisfied(dependent.id));
+        dependent.state = TaskState::Queued;
+        scheduler.queue_registered(dependent.clone()).unwrap();
+
+        assert_eq!(scheduler.schedule_next().unwrap().id, dependent.id);
     }
 }

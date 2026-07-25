@@ -1,5 +1,5 @@
+use kxai_protocol::SubmitTaskParams;
 use kxai_shared::id::TaskId;
-use kxai_shared::protocol::SubmitTaskParams;
 
 use super::DaemonHandle;
 

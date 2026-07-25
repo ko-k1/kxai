@@ -50,80 +50,55 @@ pub struct Theme {
     pub logo_end: Color,
 }
 
-impl Theme {
-    const fn new(
-        background: u32,
-        surface: u32,
-        selected: u32,
-        border: u32,
-        text: u32,
-        muted: u32,
-        accent: u32,
-        accent_alt: u32,
-        success: u32,
-        warn: u32,
-        error: u32,
-    ) -> Self {
-        Self::from_colors(
-            rgb(background),
-            rgb(surface),
-            rgb(selected),
-            rgb(border),
-            rgb(text),
-            rgb(muted),
-            rgb(accent),
-            rgb(accent_alt),
-            rgb(success),
-            rgb(warn),
-            rgb(error),
-        )
-    }
+#[derive(Clone, Copy)]
+struct BasePalette {
+    background: Color,
+    surface: Color,
+    selected: Color,
+    border: Color,
+    text: Color,
+    muted: Color,
+    accent: Color,
+    accent_alt: Color,
+    success: Color,
+    warn: Color,
+    error: Color,
+}
 
-    const fn from_colors(
-        background: Color,
-        surface: Color,
-        selected: Color,
-        border: Color,
-        text: Color,
-        muted: Color,
-        accent: Color,
-        accent_alt: Color,
-        success: Color,
-        warn: Color,
-        error: Color,
-    ) -> Self {
+impl Theme {
+    const fn from_palette(palette: BasePalette) -> Self {
         Self {
-            background,
-            surface,
-            selected,
-            border,
-            text,
-            muted,
-            muted_light: mix_colors(muted, text, 55),
-            accent,
-            accent_alt,
-            success,
-            warn,
-            error,
-            user_bg: mix_colors(surface, selected, 45),
-            code_bg: selected,
-            code_border: mix_colors(border, muted, 30),
-            code_label: mix_colors(muted, text, 55),
-            heading_1: warn,
-            heading_2: mix_colors(warn, text, 35),
-            heading_3: mix_colors(warn, text, 60),
-            link: accent_alt,
-            quote: mix_colors(muted, text, 40),
-            quote_bar: accent_alt,
-            list_marker: mix_colors(muted, text, 55),
-            table_border: mix_colors(border, muted, 40),
-            rule: border,
-            inline_code_fg: accent_alt,
-            inline_code_bg: selected,
-            diff_add_bg: mix_colors(background, success, 20),
-            diff_remove_bg: mix_colors(background, error, 20),
-            logo_start: accent_alt,
-            logo_end: accent,
+            background: palette.background,
+            surface: palette.surface,
+            selected: palette.selected,
+            border: palette.border,
+            text: palette.text,
+            muted: palette.muted,
+            muted_light: mix_colors(palette.muted, palette.text, 55),
+            accent: palette.accent,
+            accent_alt: palette.accent_alt,
+            success: palette.success,
+            warn: palette.warn,
+            error: palette.error,
+            user_bg: mix_colors(palette.surface, palette.selected, 45),
+            code_bg: palette.selected,
+            code_border: mix_colors(palette.border, palette.muted, 30),
+            code_label: mix_colors(palette.muted, palette.text, 55),
+            heading_1: palette.warn,
+            heading_2: mix_colors(palette.warn, palette.text, 35),
+            heading_3: mix_colors(palette.warn, palette.text, 60),
+            link: palette.accent_alt,
+            quote: mix_colors(palette.muted, palette.text, 40),
+            quote_bar: palette.accent_alt,
+            list_marker: mix_colors(palette.muted, palette.text, 55),
+            table_border: mix_colors(palette.border, palette.muted, 40),
+            rule: palette.border,
+            inline_code_fg: palette.accent_alt,
+            inline_code_bg: palette.selected,
+            diff_add_bg: mix_colors(palette.background, palette.success, 20),
+            diff_remove_bg: mix_colors(palette.background, palette.error, 20),
+            logo_start: palette.accent_alt,
+            logo_end: palette.accent,
         }
     }
 }
@@ -139,10 +114,10 @@ const BUILTIN_THEMES: &[NamedTheme] = &[
         name: DEFAULT_THEME_NAME,
         colors: Theme {
             background: Color::Reset,
-            ..Theme::new(
+            ..Theme::from_palette(rgb_palette([
                 0x0d1117, 0x161b22, 0x21262d, 0x30363d, 0xe6edf3, 0x8b949e, 0x5f3efb, 0x00ffff,
                 0x3fb950, 0xd29922, 0xf85149,
-            )
+            ]))
         },
     },
     NamedTheme {
@@ -156,111 +131,111 @@ const BUILTIN_THEMES: &[NamedTheme] = &[
             list_marker: Color::Gray,
             diff_add_bg: Color::Reset,
             diff_remove_bg: Color::Reset,
-            ..Theme::from_colors(
-                Color::Reset,
-                Color::Reset,
-                Color::DarkGray,
-                Color::DarkGray,
-                Color::Reset,
-                Color::DarkGray,
-                Color::Magenta,
-                Color::Cyan,
-                Color::Green,
-                Color::Yellow,
-                Color::Red,
-            )
+            ..Theme::from_palette(BasePalette {
+                background: Color::Reset,
+                surface: Color::Reset,
+                selected: Color::DarkGray,
+                border: Color::DarkGray,
+                text: Color::Reset,
+                muted: Color::DarkGray,
+                accent: Color::Magenta,
+                accent_alt: Color::Cyan,
+                success: Color::Green,
+                warn: Color::Yellow,
+                error: Color::Red,
+            })
         },
     },
     NamedTheme {
         name: "gruvbox",
-        colors: Theme::new(
+        colors: Theme::from_palette(rgb_palette([
             0x282828, 0x32302f, 0x3c3836, 0x504945, 0xebdbb2, 0xa89984, 0xd79921, 0x83a598,
             0xb8bb26, 0xfe8019, 0xfb4934,
-        ),
+        ])),
     },
     NamedTheme {
         name: "aura",
-        colors: Theme::new(
+        colors: Theme::from_palette(rgb_palette([
             0x15141b, 0x1a1826, 0x29263c, 0x3d375e, 0xedecee, 0x6d6d6d, 0xa277ff, 0x82e2ff,
             0x61ffca, 0xffca85, 0xff6767,
-        ),
+        ])),
     },
     NamedTheme {
         name: "catppuccin",
-        colors: Theme::new(
+        colors: Theme::from_palette(rgb_palette([
             0x1e1e2e, 0x313244, 0x45475a, 0x585b70, 0xcdd6f4, 0x7f849c, 0xcba6f7, 0x89b4fa,
             0xa6e3a1, 0xf9e2af, 0xf38ba8,
-        ),
+        ])),
     },
     NamedTheme {
         name: "dracula",
-        colors: Theme::new(
+        colors: Theme::from_palette(rgb_palette([
             0x282a36, 0x343746, 0x44475a, 0x6272a4, 0xf8f8f2, 0x6272a4, 0xbd93f9, 0x8be9fd,
             0x50fa7b, 0xffb86c, 0xff5555,
-        ),
+        ])),
     },
     NamedTheme {
         name: "monokai",
-        colors: Theme::new(
+        colors: Theme::from_palette(rgb_palette([
             0x272822, 0x2f3029, 0x49483e, 0x75715e, 0xf8f8f2, 0x90908a, 0xae81ff, 0x66d9ef,
             0xa6e22e, 0xe6db74, 0xf92672,
-        ),
+        ])),
     },
     NamedTheme {
         name: "nord",
-        colors: Theme::new(
+        colors: Theme::from_palette(rgb_palette([
             0x2e3440, 0x3b4252, 0x434c5e, 0x4c566a, 0xeceff4, 0x7f8ea3, 0x88c0d0, 0x81a1c1,
             0xa3be8c, 0xebcb8b, 0xbf616a,
-        ),
+        ])),
     },
     NamedTheme {
         name: "kanagawa",
-        colors: Theme::new(
+        colors: Theme::from_palette(rgb_palette([
             0x1f1f28, 0x2a2a37, 0x363646, 0x54546d, 0xdcd7ba, 0x727169, 0x957fb8, 0x7e9cd8,
             0x98bb6c, 0xe6c384, 0xe46876,
-        ),
+        ])),
     },
     NamedTheme {
         name: "ayu",
-        colors: Theme::new(
+        colors: Theme::from_palette(rgb_palette([
             0x0b0e14, 0x11151c, 0x1b2733, 0x273747, 0xbfbdb6, 0x565b66, 0xe6b450, 0x59c2ff,
             0xaad94c, 0xffb454, 0xf07178,
-        ),
+        ])),
     },
     NamedTheme {
         name: "tokyo-night",
-        colors: Theme::new(
+        colors: Theme::from_palette(rgb_palette([
             0x1a1b26, 0x24283b, 0x292e42, 0x3b4261, 0xc0caf5, 0x565f89, 0x7aa2f7, 0x7dcfff,
             0x9ece6a, 0xe0af68, 0xf7768e,
-        ),
+        ])),
     },
     NamedTheme {
         name: "solarized-dark",
-        colors: Theme::new(
+        colors: Theme::from_palette(rgb_palette([
             0x002b36, 0x073642, 0x0b3f49, 0x586e75, 0x93a1a1, 0x657b83, 0x268bd2, 0x2aa198,
             0x859900, 0xb58900, 0xdc322f,
-        ),
+        ])),
     },
     NamedTheme {
         name: "one-dark",
-        colors: Theme::new(
+        colors: Theme::from_palette(rgb_palette([
             0x282c34, 0x2c313c, 0x3e4451, 0x4b5263, 0xabb2bf, 0x5c6370, 0xc678dd, 0x61afef,
             0x98c379, 0xe5c07b, 0xe06c75,
-        ),
+        ])),
     },
     NamedTheme {
         name: "rose-pine",
-        colors: Theme::new(
+        colors: Theme::from_palette(rgb_palette([
             0x191724, 0x1f1d2e, 0x26233a, 0x403d52, 0xe0def4, 0x6e6a86, 0xc4a7e7, 0x9ccfd8,
             0x9ccfd8, 0xf6c177, 0xeb6f92,
-        ),
+        ])),
     },
     NamedTheme {
         name: "everforest",
-        colors: Theme::new(
+        colors: Theme::from_palette(rgb_palette([
             0x2d353b, 0x343f44, 0x3d484d, 0x475258, 0xd3c6aa, 0x859289, 0xa7c080, 0x7fbbb3,
             0xa7c080, 0xdbbc7f, 0xe67e80,
-        ),
+        ])),
     },
 ];
 
@@ -292,19 +267,19 @@ struct ThemeFile {
 
 impl ThemeFile {
     fn into_theme(self) -> Result<Theme, String> {
-        Ok(Theme::from_colors(
-            parse_color("background", &self.background)?,
-            parse_color("surface", &self.surface)?,
-            parse_color("selected", &self.selected)?,
-            parse_color("border", &self.border)?,
-            parse_color("text", &self.text)?,
-            parse_color("muted", &self.muted)?,
-            parse_color("accent", &self.accent)?,
-            parse_color("accent_alt", &self.accent_alt)?,
-            parse_color("success", &self.success)?,
-            parse_color("warning", &self.warning)?,
-            parse_color("error", &self.error)?,
-        ))
+        Ok(Theme::from_palette(BasePalette {
+            background: parse_color("background", &self.background)?,
+            surface: parse_color("surface", &self.surface)?,
+            selected: parse_color("selected", &self.selected)?,
+            border: parse_color("border", &self.border)?,
+            text: parse_color("text", &self.text)?,
+            muted: parse_color("muted", &self.muted)?,
+            accent: parse_color("accent", &self.accent)?,
+            accent_alt: parse_color("accent_alt", &self.accent_alt)?,
+            success: parse_color("success", &self.success)?,
+            warn: parse_color("warning", &self.warning)?,
+            error: parse_color("error", &self.error)?,
+        }))
     }
 }
 
@@ -625,6 +600,22 @@ const fn rgb(value: u32) -> Color {
         ((value >> 8) & 0xff) as u8,
         (value & 0xff) as u8,
     )
+}
+
+const fn rgb_palette(values: [u32; 11]) -> BasePalette {
+    BasePalette {
+        background: rgb(values[0]),
+        surface: rgb(values[1]),
+        selected: rgb(values[2]),
+        border: rgb(values[3]),
+        text: rgb(values[4]),
+        muted: rgb(values[5]),
+        accent: rgb(values[6]),
+        accent_alt: rgb(values[7]),
+        success: rgb(values[8]),
+        warn: rgb(values[9]),
+        error: rgb(values[10]),
+    }
 }
 
 const fn mix_colors(start: Color, end: Color, end_percent: u32) -> Color {

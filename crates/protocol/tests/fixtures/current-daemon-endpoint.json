@@ -1,0 +1,10 @@
+{
+  "host": "127.0.0.1",
+  "port": 42137,
+  "pid": 1234,
+  "version": "0.2.0",
+  "endpoint_version": 1,
+  "instance_id": "01984a8d-7e00-7000-8000-000000000001",
+  "started_at_unix_ms": 1784980800000,
+  "project_root": "/workspace/project"
+}

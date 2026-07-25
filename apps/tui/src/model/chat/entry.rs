@@ -4,7 +4,7 @@ use ratatui::{
 };
 use std::time::{Duration, Instant};
 
-use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
+use crate::model::thinking::{ThinkingAnimation, ThinkingPattern};
 
 pub struct ChatEntry {
     pub kind: ChatEntryKind,

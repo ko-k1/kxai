@@ -2,11 +2,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use clap::Parser;
+use kxai_application::chat_tools;
 use kxai_core::chat::{ChatConfig, ChatEvent, ConversationalAgent};
 use kxai_core::tool::Tool;
-use kxai_infrastructure::chat::SamplingChatBackend;
-use kxai_infrastructure::chat_tools;
-use kxai_infrastructure::llm::provider;
+use kxai_infrastructure::model::{SamplingChatBackend, provider};
 
 use super::init::{self, CliConfig};
 
@@ -62,7 +61,7 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
         .to_string();
 
     let api_key =
-        kxai_infrastructure::llm::provider::resolve_api_key(&cmd.provider, cmd.api_key.clone())
+        kxai_infrastructure::model::provider::resolve_api_key(&cmd.provider, cmd.api_key.clone())
             .or_else(|| {
                 std::env::var("KXAI_LLM_API_KEY")
                     .ok()
@@ -94,11 +93,10 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
     };
     let runtime_ctx = init::initialize_runtime(rt_config).await?;
 
-    let koteli_dir = Path::new(&root_canonical).join(".koteli");
-    let ignore_set = kxai_infrastructure::chat_tools::load_agentignore(&koteli_dir);
+    let ignore_set = kxai_infrastructure::tools::load_agentignore(Path::new(&root_canonical));
     let tools: Vec<Arc<dyn Tool>> = chat_tools::tools_with_coding(
         &root_canonical,
-        runtime_ctx.cmd_tx.clone(),
+        runtime_ctx.runtime.clone(),
         runtime_ctx.event_bus.clone(),
         ignore_set,
     );
@@ -246,5 +244,7 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
         println!();
     }
 
+    runtime_ctx.runtime.shutdown().await?;
+    runtime_ctx.runtime_task.await?;
     Ok(())
 }

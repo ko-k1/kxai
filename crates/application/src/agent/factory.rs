@@ -1,0 +1,405 @@
+//! Composition root for code-worker and coordinator behavior.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::{Arc, OnceLock};
+
+use async_trait::async_trait;
+use kxai_agents::coordinator::{CoordinatorAgent, CoordinatorBuildError};
+use kxai_agents::{
+    CodeBehaviorFactory, CodeModelContext, CodeWorkerBuildError, CodeWorkerInput,
+    build_code_system_prompt,
+};
+use kxai_core::agent::{AgentBehavior, AgentProfile, BehaviorCreationError, BehaviorFactory};
+use kxai_core::model::SamplingBackend;
+use kxai_core::repository::Repository;
+use kxai_core::runtime::RuntimeHandle;
+use kxai_protocol::ProviderStatus;
+use kxai_shared::id::AgentId;
+use kxai_shared::task::Task;
+
+use super::backend_registry::{BackendRegistry, BackendResolutionError};
+use super::profile_resolver::{AgentProfileResolver, ProfileResolutionError};
+use super::repository_scope::prepare_code_repository;
+
+/// Model selection used by the daemon's conversational chat boundary.
+pub struct ResolvedChatBackend {
+    pub backend: Arc<dyn SamplingBackend>,
+    pub model: String,
+    pub prompt: Option<String>,
+    pub context_window: Option<u64>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ChatBackendResolutionError {
+    #[error(transparent)]
+    Profile(#[from] ProfileResolutionError),
+    #[error(transparent)]
+    Backend(#[from] BackendResolutionError),
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RuntimeInstallError {
+    #[error("application behavior factory runtime is already installed")]
+    AlreadyInstalled,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ApplicationBehaviorCreationError {
+    #[error("coordinator behavior requires an installed runtime")]
+    RuntimeNotInstalled,
+    #[error(transparent)]
+    ChatBackend(#[from] ChatBackendResolutionError),
+    #[error(transparent)]
+    Coordinator(#[from] CoordinatorBuildError),
+    #[error(transparent)]
+    CodeWorker(#[from] CodeWorkerBuildError),
+}
+
+/// Application-owned composition of profiles, providers, repositories, and
+/// agent-owned behavior factories.
+pub struct ApplicationBehaviorFactory {
+    profiles: AgentProfileResolver,
+    backends: BackendRegistry,
+    repository: Arc<dyn Repository>,
+    code_behaviors: CodeBehaviorFactory,
+    runtime: OnceLock<RuntimeHandle>,
+}
+
+impl ApplicationBehaviorFactory {
+    /// Construct a factory with one default backend and no named profiles.
+    pub fn new(
+        default_backend: Arc<dyn SamplingBackend>,
+        repository: Arc<dyn Repository>,
+        default_model: String,
+        default_provider: String,
+        default_api_key: Option<String>,
+    ) -> Self {
+        Self::with_profiles_and_context(
+            default_backend,
+            repository,
+            default_model,
+            default_provider,
+            default_api_key,
+            None,
+            HashMap::new(),
+        )
+    }
+
+    /// Construct a factory with named profiles.
+    pub fn with_profiles(
+        default_backend: Arc<dyn SamplingBackend>,
+        repository: Arc<dyn Repository>,
+        default_model: String,
+        default_provider: String,
+        default_api_key: Option<String>,
+        profiles: HashMap<String, AgentProfile>,
+    ) -> Self {
+        Self::with_profiles_and_context(
+            default_backend,
+            repository,
+            default_model,
+            default_provider,
+            default_api_key,
+            None,
+            profiles,
+        )
+    }
+
+    /// Construct a factory with profiles and a default model context window.
+    pub fn with_profiles_and_context(
+        default_backend: Arc<dyn SamplingBackend>,
+        repository: Arc<dyn Repository>,
+        default_model: String,
+        default_provider: String,
+        default_api_key: Option<String>,
+        default_context_window: Option<u64>,
+        profiles: HashMap<String, AgentProfile>,
+    ) -> Self {
+        let backends = BackendRegistry::new(
+            default_backend,
+            default_model,
+            default_provider,
+            default_api_key,
+            &profiles,
+        );
+        Self {
+            profiles: AgentProfileResolver::new(profiles, default_context_window),
+            backends,
+            repository,
+            code_behaviors: CodeBehaviorFactory::default(),
+            runtime: OnceLock::new(),
+        }
+    }
+
+    /// Install the runtime used to submit coordinator child tasks.
+    ///
+    /// Installation is intentionally one-shot: replacing a live runtime would
+    /// split parent and child tasks across different runtime state.
+    pub fn install_runtime(&self, runtime: RuntimeHandle) -> Result<(), RuntimeInstallError> {
+        self.runtime
+            .set(runtime)
+            .map_err(|_| RuntimeInstallError::AlreadyInstalled)
+    }
+
+    /// Return the immutable configured profile map.
+    pub fn profiles(&self) -> &HashMap<String, AgentProfile> {
+        self.profiles.profiles()
+    }
+
+    /// Capture readiness snapshots for all named profiles.
+    pub async fn profile_statuses(&self) -> HashMap<String, ProviderStatus> {
+        self.backends.profile_statuses().await
+    }
+
+    /// Resolve a conversational profile without constructing agent behavior.
+    pub async fn resolve_chat_backend(
+        &self,
+        profile_name: Option<&str>,
+    ) -> Result<ResolvedChatBackend, ChatBackendResolutionError> {
+        let profile = self.profiles.resolve(profile_name)?;
+        let backend = self.backends.resolve(profile.name, profile.profile).await?;
+        Ok(ResolvedChatBackend {
+            backend: backend.backend,
+            model: backend.model,
+            prompt: profile.prompt.map(str::to_owned),
+            context_window: profile.context_window,
+        })
+    }
+
+    async fn create_application_behavior(
+        &self,
+        task: &Task,
+        agent_id: AgentId,
+    ) -> Result<Box<dyn AgentBehavior>, ApplicationBehaviorCreationError> {
+        let writable_paths: BTreeSet<_> = task.writable_paths().into_iter().collect();
+        if writable_paths.len() > 1 {
+            let runtime = self
+                .runtime
+                .get()
+                .cloned()
+                .ok_or(ApplicationBehaviorCreationError::RuntimeNotInstalled)?;
+            return Ok(Box::new(CoordinatorAgent::new(
+                task.clone(),
+                agent_id,
+                runtime,
+            )?));
+        }
+
+        let resolved = self
+            .resolve_chat_backend(task.agent_profile.as_deref())
+            .await?;
+        let prepared = prepare_code_repository(self.repository.clone(), task, agent_id);
+        let system_prompt = resolved
+            .prompt
+            .unwrap_or_else(|| build_code_system_prompt(&task.target_paths()));
+        let model = CodeModelContext::new(
+            resolved.backend,
+            resolved.model,
+            system_prompt,
+            resolved.context_window,
+        );
+        let input = CodeWorkerInput::new(
+            task.clone(),
+            agent_id,
+            prepared.repository,
+            prepared.tools,
+            model,
+        );
+        Ok(Box::new(self.code_behaviors.create(input).await?))
+    }
+}
+
+#[async_trait]
+impl BehaviorFactory for ApplicationBehaviorFactory {
+    async fn create_behavior(
+        &self,
+        task: &Task,
+        agent_id: AgentId,
+    ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+        self.create_application_behavior(task, agent_id)
+            .await
+            .map_err(|error| Box::new(error) as BehaviorCreationError)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::Utc;
+    use kxai_core::event::EventBus;
+    use kxai_core::runtime::Runtime;
+    use kxai_core::scheduler::Scheduler;
+    use kxai_infrastructure::model::OfflineBackend;
+    use kxai_infrastructure::repository::InMemoryRepository;
+    use kxai_infrastructure::validation::BaselineValidationPipeline;
+    use kxai_infrastructure::workflow::TransactionalWorkflowDriver;
+    use kxai_shared::id::TaskId;
+    use kxai_shared::task::{
+        ContextKind, ContextRef, Scope, TaskBudget, TaskState, ToolPermissions,
+    };
+    use tokio::sync::RwLock;
+
+    use super::*;
+
+    fn task(paths: &[&str]) -> Task {
+        Task {
+            id: TaskId::new(),
+            description: "refactor code".into(),
+            kind: "implement".into(),
+            state: TaskState::Pending,
+            priority: 0,
+            dependencies: Vec::new(),
+            owner: None,
+            context_refs: paths
+                .iter()
+                .map(|path| ContextRef {
+                    kind: ContextKind::File,
+                    id: (*path).to_string(),
+                    scope: Scope::ReadWrite,
+                })
+                .collect(),
+            budget: TaskBudget::default(),
+            created_at: Utc::now(),
+            deadline: None,
+            agent_profile: None,
+            tool_permissions: ToolPermissions::default(),
+            retry_feedback: Vec::new(),
+        }
+    }
+
+    fn factory(
+        repository: Arc<dyn Repository>,
+        profiles: HashMap<String, AgentProfile>,
+    ) -> Arc<ApplicationBehaviorFactory> {
+        Arc::new(ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository,
+            "offline".into(),
+            "mock".into(),
+            None,
+            Some(32_000),
+            profiles,
+        ))
+    }
+
+    fn runtime_for(
+        behavior_factory: Arc<ApplicationBehaviorFactory>,
+        repository: Arc<dyn Repository>,
+    ) -> Runtime {
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let workflow = Arc::new(TransactionalWorkflowDriver::new(
+            repository,
+            Arc::new(BaselineValidationPipeline),
+        ));
+        Runtime::new(event_bus, scheduler, workflow, behavior_factory)
+    }
+
+    #[tokio::test]
+    async fn one_writable_file_routes_to_a_validated_code_worker() {
+        let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+        let factory = factory(repository, HashMap::new());
+
+        let behavior = factory
+            .create_application_behavior(&task(&["src/lib.rs"]), AgentId::new())
+            .await;
+
+        assert!(behavior.is_ok());
+    }
+
+    #[tokio::test]
+    async fn write_only_task_builds_without_reading_its_target() {
+        let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+        let factory = factory(repository, HashMap::new());
+        let mut write_only = task(&["src/generated.rs"]);
+        write_only.tool_permissions.read = false;
+
+        let behavior = factory
+            .create_application_behavior(&write_only, AgentId::new())
+            .await;
+
+        assert!(behavior.is_ok());
+    }
+
+    #[tokio::test]
+    async fn distinct_writable_files_require_and_use_the_installed_runtime() {
+        let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+        let factory = factory(repository.clone(), HashMap::new());
+        let multi_file_task = task(&["src/lib.rs", "src/config.rs"]);
+
+        let error = match factory
+            .create_application_behavior(&multi_file_task, AgentId::new())
+            .await
+        {
+            Ok(_) => panic!("multi-file behavior unexpectedly built without a runtime"),
+            Err(error) => error,
+        };
+        assert!(matches!(
+            error,
+            ApplicationBehaviorCreationError::RuntimeNotInstalled
+        ));
+
+        let runtime = runtime_for(factory.clone(), repository);
+        factory.install_runtime(runtime.handle()).unwrap();
+
+        assert!(
+            factory
+                .create_application_behavior(&multi_file_task, AgentId::new())
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            factory.install_runtime(runtime.handle()),
+            Err(RuntimeInstallError::AlreadyInstalled)
+        ));
+    }
+
+    #[tokio::test]
+    async fn coordinator_children_complete_with_a_single_runtime_worker() {
+        let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+        let factory = factory(repository.clone(), HashMap::new());
+        let mut runtime = runtime_for(factory.clone(), repository);
+        let runtime_handle = runtime.handle();
+        factory.install_runtime(runtime_handle.clone()).unwrap();
+        let runtime_task = tokio::spawn(async move { runtime.run().await });
+        let parent = task(&["src/lib.rs", "src/config.rs"]);
+        let parent_id = parent.id;
+
+        runtime_handle.submit_task(parent).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                if runtime_handle
+                    .snapshot()
+                    .await
+                    .unwrap()
+                    .task(parent_id)
+                    .is_some_and(|task| task.state == TaskState::Merged)
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("single-worker coordinator deadlocked");
+
+        runtime_handle.shutdown().await.unwrap();
+        runtime_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unknown_profile_is_preserved_as_a_typed_public_boundary_error() {
+        let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+        let factory = factory(repository, HashMap::new());
+
+        let error = match factory.resolve_chat_backend(Some("missing")).await {
+            Ok(_) => panic!("unknown profile unexpectedly resolved"),
+            Err(error) => error,
+        };
+
+        assert!(matches!(
+            error,
+            ChatBackendResolutionError::Profile(ProfileResolutionError::UnknownProfile(name))
+                if name == "missing"
+        ));
+    }
+}

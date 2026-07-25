@@ -5,7 +5,7 @@ pub fn is_binary_target(path: &Path) -> bool {
     name.ends_with("main.rs") || name.contains("/bin/") || name == "main.rs"
 }
 
-pub fn build_system_prompt(target_paths: &[PathBuf]) -> String {
+pub fn build_code_system_prompt(target_paths: &[PathBuf]) -> String {
     let mut parts: Vec<String> = vec![
         "You are a helpful AI assistant integrated into a development tool. \
 You can have conversations, answer questions about code, and write or edit files as needed."

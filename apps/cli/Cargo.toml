@@ -5,10 +5,11 @@ edition.workspace = true
 
 [dependencies]
 kxai-shared = { path = "../../crates/shared" }
+kxai-protocol = { path = "../../crates/protocol" }
 kxai-core = { path = "../../crates/core" }
 kxai-infrastructure = { path = "../../crates/infrastructure" }
-kxai-agents = { path = "../../crates/agents" }
 kxai-client = { path = "../../crates/client" }
+kxai-application = { path = "../../crates/application" }
 tokio.workspace = true
 anyhow.workspace = true
 clap = { version = "4", features = ["derive", "env"] }

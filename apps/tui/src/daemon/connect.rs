@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use kxai_client::discovery;
 use kxai_client::{ClientError, DaemonClient};
-use kxai_shared::protocol::{DaemonInfo, TaskSummary};
+use kxai_protocol::{DaemonEndpoint, SubscribeFilter, TaskSummary};
 use tokio::sync::Mutex;
 
 use super::DaemonHandle;
@@ -17,29 +17,21 @@ impl DaemonHandle {
     }
 
     pub async fn connect_to(port: u16) -> Result<(Self, Vec<TaskSummary>), ClientError> {
-        Self::connect_with_info(DaemonInfo {
-            port,
-            pid: 0,
-            version: "unknown".into(),
-        })
-        .await
+        let client = DaemonClient::connect_endpoint(DaemonEndpoint::loopback(port)).await?;
+        Self::finish_connect(client).await
     }
 
     pub async fn connect_path(path: &str) -> Result<(Self, Vec<TaskSummary>), ClientError> {
-        let info = discovery::read_port_file(Path::new(path))?;
-        Self::connect_with_info(info).await
-    }
-
-    async fn connect_with_info(info: DaemonInfo) -> Result<(Self, Vec<TaskSummary>), ClientError> {
-        let client = DaemonClient::connect_to("127.0.0.1", info.port).await?;
+        let endpoint = discovery::read_endpoint_file(Path::new(path))?;
+        let client = DaemonClient::connect_endpoint(endpoint).await?;
         Self::finish_connect(client).await
     }
 
     async fn finish_connect(client: DaemonClient) -> Result<(Self, Vec<TaskSummary>), ClientError> {
-        let port = client.port();
+        let endpoint = client.endpoint().clone();
+        let sub = client.subscribe_events(SubscribeFilter::all()).await?;
         let client = Arc::new(Mutex::new(client));
 
-        let sub = Self::subscribe(port).await?;
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
 
         tokio::spawn(async move {
@@ -91,7 +83,7 @@ impl DaemonHandle {
                 context_window,
                 auto_compact,
                 auto_compact_threshold,
-                port: Some(port),
+                endpoint: Some(endpoint),
             },
             tasks,
         ))
@@ -112,7 +104,7 @@ impl DaemonHandle {
             context_window: None,
             auto_compact: true,
             auto_compact_threshold: 80,
-            port: None,
+            endpoint: None,
         }
     }
 }

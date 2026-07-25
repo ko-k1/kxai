@@ -11,8 +11,9 @@ reading_order: 4
 
 > **🟡 Partial implementation.** Node graph event types (`AgentNodeSpawned`,
 > `AgentNodeThinking`, `AgentNodeToolCall`, `AgentNodeOutput`) are added and published
-> by the runtime. However, the TUI graph view, web dashboard graph, and GUI graph
-> renderers are **not yet built**. See [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
+> by the runtime and the TUI has a partial graph renderer. The web dashboard
+> and GUI graph renderers are **not yet built**. See
+> [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
 
 ## Concept
 
@@ -52,8 +53,8 @@ Consumers accumulate events into their own graph representation. The event types
 | Event | Fields | Published | Description |
 |-------|--------|-----------|-------------|
 | `AgentNodeSpawned` | `id`, `parent_id: Option`, `label`, `task_id` | ✅ Runtime | New node created in the graph |
-| `AgentNodeThinking` | `id`, `step` | ✅ WorkerAgent | Thinking step added per LLM turn |
-| `AgentNodeToolCall` | `id`, `tool`, `args`, `result` | ✅ WorkerAgent | Tool call recorded (published post-execution) |
+| `AgentNodeThinking` | `id`, `step` | ✅ `CodeWorkerAgent` observer | Thinking step added per model turn |
+| `AgentNodeToolCall` | `id`, `tool`, `args`, `result` | ✅ `CodeWorkerAgent` observer | Tool call recorded (published post-execution) |
 | `AgentNodeOutput` | `id`, `summary` | ✅ Runtime | Agent produced final output |
 
 ### Future Event Types (not yet implemented)
@@ -61,7 +62,9 @@ Consumers accumulate events into their own graph representation. The event types
 | Event | Description |
 |-------|-------------|
 | `AgentNodeStateChanged { id, from, to }` | State transitions (Running→Complete→Failed) |
-| `AgentNodeSpawned` with real `parent_id` | Requires task parent-child tracking (none exists yet) |
+
+For coordinator children, `AgentNodeSpawned.parent_id` is populated from the
+runtime-validated task owner.
 
 Each consumer builds its own graph model from the event stream. The future
 `AgentNodeStore` crate will provide a canonical accumulated graph state.

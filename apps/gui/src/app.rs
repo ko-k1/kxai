@@ -3,10 +3,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::*;
-use kxai_client::{DaemonClient, EventStream};
+use kxai_client::{DaemonClient, DaemonEndpoint, EventStream};
+use kxai_protocol::{EventFrame, SubmitTaskParams, SubscribeFilter, TaskSummary};
 use kxai_shared::event::Event;
 use kxai_shared::id::TaskId;
-use kxai_shared::protocol::{EventFrame, SubmitTaskParams, SubscribeFilter, TaskSummary};
 use tokio::sync::Mutex;
 use tracing::error;
 
@@ -147,7 +147,7 @@ impl App {
     }
 
     async fn connect_to_and_update(this: WeakEntity<Self>, cx: &mut AsyncApp, port: u16) {
-        let client = match DaemonClient::connect_to("127.0.0.1", port).await {
+        let client = match DaemonClient::connect_endpoint(DaemonEndpoint::loopback(port)).await {
             Ok(c) => c,
             Err(e) => {
                 error!("connect failed: {e}");
@@ -162,8 +162,8 @@ impl App {
     }
 
     async fn connect_path_and_update(this: WeakEntity<Self>, cx: &mut AsyncApp, path: &str) {
-        let info = match kxai_client::discovery::read_port_file(Path::new(path)) {
-            Ok(i) => i,
+        let endpoint = match kxai_client::discovery::read_endpoint_file(Path::new(path)) {
+            Ok(endpoint) => endpoint,
             Err(e) => {
                 error!("read port file failed: {e}");
                 let _ = this.update(cx, |this, cx| {
@@ -173,7 +173,7 @@ impl App {
                 return;
             }
         };
-        let client = match DaemonClient::connect_to("127.0.0.1", info.port).await {
+        let client = match DaemonClient::connect_endpoint(endpoint).await {
             Ok(c) => c,
             Err(e) => {
                 error!("connect failed: {e}");
@@ -188,10 +188,7 @@ impl App {
     }
 
     async fn finalize_connect(this: WeakEntity<Self>, cx: &mut AsyncApp, client: DaemonClient) {
-        let port = client.port();
-        let client = Arc::new(Mutex::new(client));
-
-        let sub = match Self::subscribe(port).await {
+        let sub = match client.subscribe_events(SubscribeFilter::all()).await {
             Ok(s) => s,
             Err(e) => {
                 error!("subscribe failed: {e}");
@@ -202,6 +199,7 @@ impl App {
                 return;
             }
         };
+        let client = Arc::new(Mutex::new(client));
 
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let client_clone = client.clone();
@@ -291,9 +289,7 @@ impl App {
 
     async fn do_submit_inner(description: &str, targets: &[&str]) -> Result<(), String> {
         let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        let info = kxai_client::discovery::find_daemon(&cwd)
-            .unwrap_or_else(kxai_client::discovery::default_daemon_info);
-        let mut client = DaemonClient::connect_to("127.0.0.1", info.port)
+        let mut client = DaemonClient::connect(&cwd)
             .await
             .map_err(|e| e.to_string())?;
         client
@@ -305,11 +301,6 @@ impl App {
             .await
             .map_err(|e| e.to_string())?;
         Ok(())
-    }
-
-    async fn subscribe(port: u16) -> Result<EventStream, kxai_client::ClientError> {
-        let client = DaemonClient::connect_to("127.0.0.1", port).await?;
-        client.subscribe_events(SubscribeFilter::all()).await
     }
 
     async fn forward_events(

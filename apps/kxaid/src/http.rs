@@ -1,150 +1,466 @@
+//! Loopback HTTP controller backed by the same application services as TCP.
+
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
+use axum::extract::rejection::JsonRejection;
 use axum::{
-    Router,
-    extract::{Path, State},
-    response::sse::{Event as SseEvent, KeepAlive, Sse},
-    response::{Html, Json},
+    Json, Router,
+    extract::{Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    response::{
+        Html, IntoResponse, Response,
+        sse::{Event as SseEvent, KeepAlive, Sse},
+    },
     routing::{get, post},
 };
 use futures::stream::{self, Stream};
-use kxai_shared::event::Event;
-use kxai_shared::id::{AgentId, TaskId};
-use kxai_shared::protocol::TaskSummary;
-use tokio::sync::broadcast;
-use tracing::info;
-
-use crate::state::DaemonState;
-use crate::task_service::{
-    DaemonServiceError, TaskService, http_status_snapshot, response_error_message,
+use kxai_application::daemon::{
+    DaemonApplication, DaemonApplicationError, EventServiceError, EventStream, EventStreamFilter,
 };
+use kxai_protocol::{
+    DaemonStatusResult, EventFrame, EventGap, ProtocolErrorCode, SubmitTaskParams,
+    TaskCancelledResult, TaskCreatedResult, TaskRetriedResult, TaskSummary,
+};
+use kxai_shared::id::TaskId;
+use serde::{Deserialize, Serialize};
+use tokio::net::TcpListener;
+use tokio::sync::watch;
+use tracing::error;
 
-pub async fn start_http_server(state: Arc<DaemonState>, http_port: u16) -> anyhow::Result<()> {
-    let app = Router::new()
+#[derive(Clone)]
+struct HttpState {
+    application: Arc<DaemonApplication>,
+    shutdown: watch::Receiver<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct ApiErrorBody {
+    pub code: ProtocolErrorCode,
+    pub message: String,
+}
+
+#[derive(Debug)]
+struct ApiError {
+    status: StatusCode,
+    body: ApiErrorBody,
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.status, Json(self.body)).into_response()
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct EventQuery {
+    cursor: Option<u64>,
+}
+
+enum SseSource {
+    Events(EventStream),
+    Gap(Option<EventGap>),
+    Done,
+}
+
+pub async fn serve_http(
+    listener: TcpListener,
+    application: Arc<DaemonApplication>,
+    shutdown: watch::Receiver<bool>,
+) -> std::io::Result<()> {
+    let state = HttpState {
+        application,
+        shutdown: shutdown.clone(),
+    };
+    axum::serve(listener, router(state))
+        .with_graceful_shutdown(wait_for_shutdown(shutdown))
+        .await
+}
+
+fn router(state: HttpState) -> Router {
+    Router::new()
         .route("/", get(root_handler))
         .route("/api/tasks", get(list_tasks).post(submit_task))
+        .route("/api/tasks/{id}", get(get_task))
         .route("/api/tasks/{id}/cancel", post(cancel_task))
         .route("/api/tasks/{id}/retry", post(retry_task))
         .route("/api/status", get(status_handler))
         .route("/api/events", get(event_stream_handler))
         .layer(tower_http::cors::CorsLayer::permissive())
-        .with_state(state);
-
-    let addr = format!("127.0.0.1:{http_port}");
-    let listener = tokio::net::TcpListener::bind(&addr).await?;
-    info!("HTTP dashboard listening on http://{addr}");
-
-    axum::serve(listener, app).await?;
-    Ok(())
+        .with_state(state)
 }
 
 async fn root_handler() -> Html<&'static str> {
     Html(include_str!("../web/index.html"))
 }
 
-async fn list_tasks(State(state): State<Arc<DaemonState>>) -> Json<Vec<TaskSummary>> {
-    let service = TaskService::new(&state.cmd_tx, &state.tasks);
-    Json(service.list_tasks().await)
+async fn list_tasks(State(state): State<HttpState>) -> Result<Json<Vec<TaskSummary>>, ApiError> {
+    state
+        .application
+        .tasks()
+        .list_tasks()
+        .await
+        .map(Json)
+        .map_err(ApiError::application)
 }
 
 async fn submit_task(
-    State(state): State<Arc<DaemonState>>,
-    Json(payload): Json<serde_json::Value>,
-) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let service = TaskService::new(&state.cmd_tx, &state.tasks);
-    match service.submit_task(&payload).await {
-        Ok(task_id) => Ok(Json(serde_json::json!({ "task_id": task_id.to_string() }))),
-        Err(error) => Err(http_error(error)),
-    }
+    State(state): State<HttpState>,
+    payload: Result<Json<SubmitTaskParams>, JsonRejection>,
+) -> Result<Json<TaskCreatedResult>, ApiError> {
+    let Json(params) = payload.map_err(ApiError::json)?;
+    state
+        .application
+        .tasks()
+        .submit_task(params)
+        .await
+        .map(|task_id| {
+            Json(TaskCreatedResult {
+                task_id: task_id.to_string(),
+            })
+        })
+        .map_err(ApiError::application)
+}
+
+async fn get_task(
+    State(state): State<HttpState>,
+    Path(id): Path<String>,
+) -> Result<Json<TaskSummary>, ApiError> {
+    let task_id = parse_task_id(&id)?;
+    state
+        .application
+        .tasks()
+        .get_task(task_id)
+        .await
+        .map(Json)
+        .map_err(ApiError::application)
 }
 
 async fn cancel_task(
-    State(state): State<Arc<DaemonState>>,
+    State(state): State<HttpState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let task_id = parse_http_task_id(&id)?;
-
-    let service = TaskService::new(&state.cmd_tx, &state.tasks);
-    match service.cancel_task(task_id).await {
-        Ok(()) => Ok(Json(
-            serde_json::json!({ "cancelled": task_id.to_string() }),
-        )),
-        Err(error) => Err(http_error(error)),
-    }
+) -> Result<Json<TaskCancelledResult>, ApiError> {
+    let task_id = parse_task_id(&id)?;
+    state
+        .application
+        .tasks()
+        .cancel_task(task_id)
+        .await
+        .map(|()| {
+            Json(TaskCancelledResult {
+                cancelled: task_id.to_string(),
+            })
+        })
+        .map_err(ApiError::application)
 }
 
 async fn retry_task(
-    State(state): State<Arc<DaemonState>>,
+    State(state): State<HttpState>,
     Path(id): Path<String>,
-) -> Result<Json<serde_json::Value>, (axum::http::StatusCode, String)> {
-    let task_id = parse_http_task_id(&id)?;
-
-    let service = TaskService::new(&state.cmd_tx, &state.tasks);
-    match service.retry_task(task_id).await {
-        Ok(new_id) => Ok(Json(serde_json::json!({
-            "retried": task_id.to_string(),
-            "new_task_id": new_id.to_string(),
-        }))),
-        Err(error) => Err(http_error(error)),
-    }
+) -> Result<Json<TaskRetriedResult>, ApiError> {
+    let task_id = parse_task_id(&id)?;
+    state
+        .application
+        .tasks()
+        .retry_task(task_id)
+        .await
+        .map(|new_task_id| {
+            Json(TaskRetriedResult {
+                retried: task_id.to_string(),
+                new_task_id: new_task_id.to_string(),
+            })
+        })
+        .map_err(ApiError::application)
 }
 
-async fn status_handler(State(state): State<Arc<DaemonState>>) -> Json<serde_json::Value> {
-    Json(http_status_snapshot(&state).await)
+async fn status_handler(
+    State(state): State<HttpState>,
+) -> Result<Json<DaemonStatusResult>, ApiError> {
+    state
+        .application
+        .status()
+        .await
+        .map(Json)
+        .map_err(ApiError::application)
 }
 
 async fn event_stream_handler(
-    State(state): State<Arc<DaemonState>>,
-) -> Sse<impl Stream<Item = Result<SseEvent, Infallible>>> {
-    let rx = state.event_bus.subscribe(AgentId::new());
-    let stream = event_stream(rx);
-    Sse::new(stream).keep_alive(
+    State(state): State<HttpState>,
+    Query(query): Query<EventQuery>,
+    headers: HeaderMap,
+) -> Result<Sse<impl Stream<Item = Result<SseEvent, Infallible>>>, ApiError> {
+    let cursor = requested_cursor(query.cursor, &headers)?;
+    let source = match state
+        .application
+        .events()
+        .subscribe(EventStreamFilter::All, cursor)
+        .await
+    {
+        Ok(events) => SseSource::Events(events),
+        Err(EventServiceError::Gap(gap)) => SseSource::Gap(Some(gap)),
+        Err(EventServiceError::Internal(message)) => {
+            return Err(ApiError::application(DaemonApplicationError::Internal(
+                format!("failed to open event stream: {message}"),
+            )));
+        }
+    };
+    Ok(Sse::new(event_stream(source, state.shutdown)).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(15))
             .text("keep-alive"),
-    )
+    ))
 }
 
 fn event_stream(
-    rx: broadcast::Receiver<Event>,
+    source: SseSource,
+    shutdown: watch::Receiver<bool>,
 ) -> impl Stream<Item = Result<SseEvent, Infallible>> {
-    stream::unfold((rx, 0u64), |(mut rx, seq)| async move {
-        match rx.recv().await {
-            Ok(event) => {
-                let data = serde_json::to_string(&event).unwrap_or_default();
-                let sse = SseEvent::default()
-                    .id(seq.to_string())
-                    .event("event")
-                    .data(data);
-                Some((Ok(sse), (rx, seq + 1)))
+    stream::unfold(
+        (source, shutdown),
+        |(mut source, mut shutdown)| async move {
+            loop {
+                match &mut source {
+                    SseSource::Gap(gap) => {
+                        let gap = gap.take()?;
+                        source = SseSource::Done;
+                        return Some((Ok(sse_data("gap", None, &gap)), (source, shutdown)));
+                    }
+                    SseSource::Done => return None,
+                    SseSource::Events(events) => {
+                        let result = tokio::select! {
+                            changed = shutdown.changed() => {
+                                if changed.is_err() || *shutdown.borrow() {
+                                    return None;
+                                }
+                                continue;
+                            }
+                            result = events.recv() => result,
+                        };
+                        match result {
+                            Ok(Some(event)) => {
+                                let frame = EventFrame {
+                                    subscription_id: 0,
+                                    cursor: event.cursor,
+                                    event: event.record,
+                                };
+                                return Some((
+                                    Ok(sse_data("event", Some(event.cursor), &frame)),
+                                    (source, shutdown),
+                                ));
+                            }
+                            Ok(None) => return None,
+                            Err(EventServiceError::Gap(gap)) => {
+                                source = SseSource::Done;
+                                return Some((Ok(sse_data("gap", None, &gap)), (source, shutdown)));
+                            }
+                            Err(EventServiceError::Internal(message)) => {
+                                error!(%message, "HTTP event stream failed");
+                                return None;
+                            }
+                        }
+                    }
+                }
             }
-            Err(broadcast::error::RecvError::Lagged(n)) => {
-                let sse = SseEvent::default()
-                    .event("lag")
-                    .data(format!("dropped {} events", n));
-                Some((Ok(sse), (rx, seq + 1)))
-            }
-            Err(broadcast::error::RecvError::Closed) => None,
+        },
+    )
+}
+
+fn sse_data(event_name: &'static str, cursor: Option<u64>, value: &impl Serialize) -> SseEvent {
+    let data = match serde_json::to_string(value) {
+        Ok(data) => data,
+        Err(error) => {
+            error!(%error, "failed to serialize SSE frame");
+            "{\"message\":\"internal event serialization failure\"}".into()
         }
-    })
-}
-
-fn parse_http_task_id(id: &str) -> Result<TaskId, (axum::http::StatusCode, String)> {
-    id.parse::<TaskId>().map_err(|e| {
-        (
-            axum::http::StatusCode::BAD_REQUEST,
-            format!("invalid task id: {e}"),
-        )
-    })
-}
-
-fn http_error(error: DaemonServiceError) -> (axum::http::StatusCode, String) {
-    let status = match error {
-        DaemonServiceError::InvalidInput(_) => axum::http::StatusCode::BAD_REQUEST,
-        DaemonServiceError::NotFound(_) => axum::http::StatusCode::NOT_FOUND,
-        DaemonServiceError::Internal(_) => axum::http::StatusCode::INTERNAL_SERVER_ERROR,
     };
-    (status, response_error_message(error))
+    let event = SseEvent::default().event(event_name).data(data);
+    match cursor {
+        Some(cursor) => event.id(cursor.to_string()),
+        None => event,
+    }
+}
+
+fn requested_cursor(
+    query_cursor: Option<u64>,
+    headers: &HeaderMap,
+) -> Result<Option<u64>, ApiError> {
+    if query_cursor.is_some() {
+        return Ok(query_cursor);
+    }
+    let Some(value) = headers.get("last-event-id") else {
+        return Ok(None);
+    };
+    let value = value
+        .to_str()
+        .map_err(|error| ApiError::invalid(format!("invalid Last-Event-ID: {error}")))?;
+    let last_delivered = value
+        .parse::<u64>()
+        .map_err(|error| ApiError::invalid(format!("invalid Last-Event-ID: {error}")))?;
+    last_delivered
+        .checked_add(1)
+        .map(Some)
+        .ok_or_else(|| ApiError::invalid("Last-Event-ID is out of range"))
+}
+
+fn parse_task_id(id: &str) -> Result<TaskId, ApiError> {
+    id.parse::<TaskId>()
+        .map_err(|error| ApiError::invalid(format!("invalid task id: {error}")))
+}
+
+impl ApiError {
+    fn application(error: DaemonApplicationError) -> Self {
+        match error {
+            DaemonApplicationError::InvalidInput(message) => Self::new(
+                StatusCode::BAD_REQUEST,
+                ProtocolErrorCode::InvalidRequest,
+                message,
+            ),
+            DaemonApplicationError::NotFound(message) => {
+                Self::new(StatusCode::NOT_FOUND, ProtocolErrorCode::NotFound, message)
+            }
+            DaemonApplicationError::Internal(message) => Self::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                ProtocolErrorCode::Internal,
+                message,
+            ),
+        }
+    }
+
+    fn json(error: JsonRejection) -> Self {
+        Self::invalid(format!("invalid JSON request body: {}", error.body_text()))
+    }
+
+    fn invalid(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::BAD_REQUEST,
+            ProtocolErrorCode::InvalidRequest,
+            message.into(),
+        )
+    }
+
+    fn new(status: StatusCode, code: ProtocolErrorCode, message: String) -> Self {
+        Self {
+            status,
+            body: ApiErrorBody { code, message },
+        }
+    }
+}
+
+async fn wait_for_shutdown(mut shutdown: watch::Receiver<bool>) {
+    if *shutdown.borrow() {
+        return;
+    }
+    while shutdown.changed().await.is_ok() {
+        if *shutdown.borrow() {
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kxai_protocol::{RequestEnvelope, ResponseEnvelope, RpcMethod, TaskIdParams};
+
+    use super::*;
+    use crate::handler::dispatch_request;
+    use crate::test_support;
+
+    #[tokio::test]
+    async fn tcp_and_http_controllers_share_typed_use_cases() {
+        let (runtime, application) = test_support::daemon().await;
+        let (_shutdown_tx, shutdown) = watch::channel(false);
+        let state = HttpState {
+            application: application.clone(),
+            shutdown,
+        };
+
+        let tcp_status = dispatch_request(
+            &RequestEnvelope::new(
+                1,
+                RpcMethod::DaemonStatus.to_string(),
+                serde_json::Value::Null,
+            ),
+            &application,
+        )
+        .await;
+        let mut tcp_status: DaemonStatusResult = decode_result(tcp_status);
+        let Json(mut http_status) = status_handler(State(state.clone())).await.unwrap();
+        tcp_status.uptime_secs = 0;
+        http_status.uptime_secs = 0;
+        assert_eq!(tcp_status, http_status);
+
+        let params = SubmitTaskParams::new("controller conformance", ["README.md"], "test");
+        let Json(created) = submit_task(State(state.clone()), Ok(Json(params)))
+            .await
+            .unwrap();
+        let tcp_task = dispatch_request(
+            &RequestEnvelope::new(
+                2,
+                RpcMethod::GetTask.to_string(),
+                serde_json::to_value(TaskIdParams {
+                    task_id: created.task_id.clone(),
+                })
+                .unwrap(),
+            ),
+            &application,
+        )
+        .await;
+        let tcp_task: TaskSummary = decode_result(tcp_task);
+        let Json(http_task) = get_task(State(state), Path(created.task_id.clone()))
+            .await
+            .unwrap();
+        assert_eq!(tcp_task.id, http_task.id);
+        assert_eq!(tcp_task.description, http_task.description);
+        assert_eq!(tcp_task.kind, http_task.kind);
+        assert_eq!(tcp_task.created_at, http_task.created_at);
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn malformed_identifiers_have_the_same_error_category() {
+        let (runtime, application) = test_support::daemon().await;
+        let (_shutdown_tx, shutdown) = watch::channel(false);
+        let state = HttpState {
+            application: application.clone(),
+            shutdown,
+        };
+        let tcp = dispatch_request(
+            &RequestEnvelope::new(
+                3,
+                RpcMethod::GetTask.to_string(),
+                serde_json::to_value(TaskIdParams {
+                    task_id: "not-a-task-id".into(),
+                })
+                .unwrap(),
+            ),
+            &application,
+        )
+        .await;
+        let http = get_task(State(state), Path("not-a-task-id".into()))
+            .await
+            .unwrap_err();
+
+        assert_eq!(tcp.error_code, Some(ProtocolErrorCode::InvalidRequest));
+        assert_eq!(http.body.code, ProtocolErrorCode::InvalidRequest);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn sse_resume_starts_after_last_delivered_cursor() {
+        let mut headers = HeaderMap::new();
+        headers.insert("last-event-id", "41".parse().unwrap());
+        assert_eq!(requested_cursor(None, &headers).unwrap(), Some(42));
+        assert_eq!(requested_cursor(Some(7), &headers).unwrap(), Some(7));
+
+        headers.insert("last-event-id", "invalid".parse().unwrap());
+        let error = requested_cursor(None, &headers).unwrap_err();
+        assert_eq!(error.body.code, ProtocolErrorCode::InvalidRequest);
+    }
+
+    fn decode_result<T: serde::de::DeserializeOwned>(response: ResponseEnvelope) -> T {
+        assert!(response.error.is_none(), "{:?}", response.error);
+        serde_json::from_value(response.result.unwrap()).unwrap()
+    }
 }

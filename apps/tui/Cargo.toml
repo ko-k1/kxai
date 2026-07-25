@@ -5,7 +5,9 @@ edition.workspace = true
 
 [dependencies]
 kxai-shared = { path = "../../crates/shared" }
+kxai-protocol = { path = "../../crates/protocol" }
 kxai-client = { path = "../../crates/client" }
+kxai-application = { path = "../../crates/application" }
 kxai-core = { path = "../../crates/core" }
 kxai-infrastructure = { path = "../../crates/infrastructure" }
 ratatui = "0.30"

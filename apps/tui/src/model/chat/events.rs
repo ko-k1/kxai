@@ -8,8 +8,9 @@ use kxai_core::chat::{
 #[cfg(test)]
 use kxai_core::tool::ChatMessage;
 use kxai_core::tool::Tool;
-use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
 use tokio::sync::mpsc;
+
+use crate::model::thinking::{ThinkingAnimation, ThinkingPattern};
 
 use super::{
     AgentTurnResult, ChatEntry, ChatEntryKind, ChatModel, PreparedChatTurn, ToolActionState,
@@ -600,9 +601,9 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use kxai_core::chat::ChatResponse;
+    use kxai_core::chat::ChatRetryStatus;
     use kxai_core::tool::ToolDef;
     use kxai_shared::error::ProviderErrorKind;
-    use kxai_shared::protocol::ChatRetryStatus;
     use ratatui::text::Line;
 
     struct NoopBackend;
@@ -614,7 +615,7 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, kxai_shared::protocol::ChatFailure> {
+        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
             Ok(ChatResponse {
                 content: String::new(),
                 reasoning: String::new(),

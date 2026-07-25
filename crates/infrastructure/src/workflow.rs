@@ -1,23 +1,24 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_core::validation::ValidationPipeline;
-use kxai_core::workflow::{WorkflowDriver, WorkflowResult};
+use kxai_core::repository::{Repository, enforce_task_scope};
+use kxai_core::validation::{ValidationPipeline, WorkspaceView};
+pub use kxai_core::workflow::{WorkflowDriver, WorkflowResult};
 use kxai_shared::error::SystemError;
 use kxai_shared::event::{ChangeProposal, FileChange};
 use kxai_shared::id::{AgentId, ProposalId, SnapshotId};
 use kxai_shared::task::Task;
 
-use crate::capability::CapabilityEnforcer;
-use crate::repository::{Repository, enforce_task_scope};
+use crate::repository::CapabilityEnforcer;
 
-pub struct MockWorkflowDriver {
+/// Transactional validation-and-commit workflow adapter.
+pub struct TransactionalWorkflowDriver {
     repo: Arc<dyn Repository>,
     validation: Arc<dyn ValidationPipeline>,
     capabilities: Vec<kxai_shared::capability::Capability>,
 }
 
-impl MockWorkflowDriver {
+impl TransactionalWorkflowDriver {
     pub fn new(repo: Arc<dyn Repository>, validation: Arc<dyn ValidationPipeline>) -> Self {
         Self {
             repo,
@@ -52,7 +53,7 @@ impl MockWorkflowDriver {
 }
 
 #[async_trait]
-impl WorkflowDriver for MockWorkflowDriver {
+impl WorkflowDriver for TransactionalWorkflowDriver {
     async fn complete_task(
         &self,
         task: &Task,
@@ -61,13 +62,26 @@ impl WorkflowDriver for MockWorkflowDriver {
         changes: Vec<FileChange>,
         reasoning: String,
     ) -> Result<WorkflowResult, SystemError> {
-        enforce_task_scope(task, &changes, agent_id).map_err(SystemError::Repository)?;
-        let results = self.validation.validate(&changes, task).await?;
-        if !results.iter().all(|r| r.passed) {
-            let is_fatal = results.iter().any(|r| !r.passed && r.is_hard);
-            return Ok(WorkflowResult::ValidationFailed { results, is_fatal });
+        let workspace = WorkspaceView::try_new(changes).map_err(SystemError::Repository)?;
+        enforce_task_scope(task, workspace.changes(), agent_id).map_err(SystemError::Repository)?;
+        let report = self.validation.validate(&workspace, task).await?;
+        if !report.hashes_match(&workspace) {
+            return Err(SystemError::Internal(
+                "validated workspace hashes do not match the proposed commit bytes".into(),
+            ));
+        }
+        if !report.accepted() {
+            let is_fatal = report
+                .results
+                .iter()
+                .any(|result| result.is_failed() && result.is_hard);
+            return Ok(WorkflowResult::ValidationFailed {
+                results: report.results,
+                is_fatal,
+            });
         }
 
+        let changes = workspace.changes().to_vec();
         let proposal_id = ProposalId::new();
         let proposal = ChangeProposal {
             id: proposal_id,
@@ -93,20 +107,45 @@ impl WorkflowDriver for MockWorkflowDriver {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
     use std::sync::Arc;
+    use std::time::Duration;
 
+    use async_trait::async_trait;
     use chrono::Utc;
+    use kxai_core::repository::{Repository, content_hash};
     use kxai_core::validation::ValidationPipeline;
+    use kxai_core::validation::{ValidationReport, ValidationResult, WorkspaceView};
+    use kxai_shared::error::SystemError;
     use kxai_shared::event::{ChangeType, FileChange};
     use kxai_shared::id::{AgentId, SnapshotId, TaskId};
     use kxai_shared::task::{
         ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
     };
 
-    use crate::repository::MockRepository;
-    use crate::validation::MockValidationPipeline;
+    use crate::repository::{FilesystemRepository, InMemoryRepository};
+    use crate::validation::{
+        BaselineValidationPipeline, CommandValidationPipeline, ValidationConfig,
+    };
 
-    use super::{MockWorkflowDriver, WorkflowDriver, WorkflowResult};
+    use super::{TransactionalWorkflowDriver, WorkflowDriver, WorkflowResult};
+
+    struct HashMismatchValidation;
+
+    #[async_trait]
+    impl ValidationPipeline for HashMismatchValidation {
+        async fn validate(
+            &self,
+            _workspace: &WorkspaceView,
+            _task: &Task,
+        ) -> Result<ValidationReport, SystemError> {
+            Ok(ValidationReport {
+                results: vec![ValidationResult::passed("test", true)],
+                validated_hashes: BTreeMap::new(),
+            })
+        }
+    }
 
     fn task() -> Task {
         Task {
@@ -131,11 +170,47 @@ mod tests {
         }
     }
 
+    fn rust_repository() -> (tempfile::TempDir, Arc<FilesystemRepository>) {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir(project.path().join("src")).unwrap();
+        std::fs::write(
+            project.path().join("Cargo.toml"),
+            "[package]\nname = \"workflow-fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            project.path().join("src/lib.rs"),
+            "pub fn value() -> u8 { 1 }\n",
+        )
+        .unwrap();
+        let repository =
+            Arc::new(FilesystemRepository::try_create(project.path().to_path_buf(), None).unwrap());
+        (project, repository)
+    }
+
+    fn command_validation(project: PathBuf) -> Arc<dyn ValidationPipeline> {
+        Arc::new(CommandValidationPipeline::new(
+            project,
+            ValidationConfig {
+                run_ast: false,
+                run_typecheck: true,
+                run_lint: false,
+                run_source_policy: false,
+                run_tests: false,
+                run_semantic: false,
+                timeout: Duration::from_secs(30),
+            },
+        ))
+    }
+
     #[tokio::test]
     async fn workflow_commits_scoped_changes() {
-        let repo = Arc::new(MockRepository::new());
-        let validation: Arc<dyn ValidationPipeline> = Arc::new(MockValidationPipeline);
-        let driver = MockWorkflowDriver::new(repo, validation);
+        let repo = Arc::new(InMemoryRepository::new());
+        repo.write_file(Path::new("src/lib.rs"), b"before")
+            .await
+            .unwrap();
+        let validation: Arc<dyn ValidationPipeline> = Arc::new(BaselineValidationPipeline);
+        let driver = TransactionalWorkflowDriver::new(repo.clone(), validation);
         let result = driver
             .complete_task(
                 &task(),
@@ -143,7 +218,7 @@ mod tests {
                 SnapshotId::new(),
                 vec![FileChange {
                     path: "src/lib.rs".into(),
-                    old_hash: None,
+                    old_hash: Some(content_hash(b"before")),
                     new_content: b"content".to_vec(),
                     change_type: ChangeType::Modify,
                 }],
@@ -152,5 +227,102 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(result, WorkflowResult::Committed(_)));
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"content"
+        );
+    }
+
+    #[tokio::test]
+    async fn workflow_rejects_hash_drift_before_commit() {
+        let repo = Arc::new(InMemoryRepository::new());
+        repo.write_file(Path::new("src/lib.rs"), b"original")
+            .await
+            .unwrap();
+        let driver =
+            TransactionalWorkflowDriver::new(repo.clone(), Arc::new(HashMismatchValidation));
+
+        let result = driver
+            .complete_task(
+                &task(),
+                AgentId::new(),
+                SnapshotId::new(),
+                vec![FileChange {
+                    path: "src/lib.rs".into(),
+                    old_hash: Some(content_hash(b"original")),
+                    new_content: b"changed".to_vec(),
+                    change_type: ChangeType::Modify,
+                }],
+                "reason".into(),
+            )
+            .await;
+
+        assert!(matches!(result, Err(SystemError::Internal(_))));
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"original"
+        );
+    }
+
+    #[tokio::test]
+    async fn command_validation_commits_the_exact_validated_overlay() {
+        let (project, repo) = rust_repository();
+        let driver = TransactionalWorkflowDriver::new(
+            repo.clone(),
+            command_validation(project.path().into()),
+        );
+        let validated_content = b"pub fn value() -> u8 { 2 }\n";
+
+        let result = driver
+            .complete_task(
+                &task(),
+                AgentId::new(),
+                SnapshotId::new(),
+                vec![FileChange {
+                    path: "src/lib.rs".into(),
+                    old_hash: Some(content_hash(b"pub fn value() -> u8 { 1 }\n")),
+                    new_content: validated_content.to_vec(),
+                    change_type: ChangeType::Modify,
+                }],
+                "validated overlay".into(),
+            )
+            .await
+            .unwrap();
+
+        assert!(matches!(result, WorkflowResult::Committed(_)));
+        let committed = repo.read_file(Path::new("src/lib.rs")).await.unwrap();
+        assert_eq!(committed, validated_content);
+        assert_eq!(content_hash(&committed), content_hash(validated_content));
+    }
+
+    #[tokio::test]
+    async fn command_validation_failure_leaves_repository_unchanged() {
+        let (project, repo) = rust_repository();
+        let driver = TransactionalWorkflowDriver::new(
+            repo.clone(),
+            command_validation(project.path().into()),
+        );
+
+        let result = driver
+            .complete_task(
+                &task(),
+                AgentId::new(),
+                SnapshotId::new(),
+                vec![FileChange {
+                    path: "src/lib.rs".into(),
+                    old_hash: Some(content_hash(b"pub fn value() -> u8 { 1 }\n")),
+                    new_content: b"pub fn value( {\n".to_vec(),
+                    change_type: ChangeType::Modify,
+                }],
+                "broken overlay".into(),
+            )
+            .await
+            .unwrap();
+
+        assert!(matches!(result, WorkflowResult::ValidationFailed { .. }));
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"pub fn value() -> u8 { 1 }\n"
+        );
     }
 }

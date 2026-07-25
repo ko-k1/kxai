@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
-use kxai_client::{ClientError, DaemonClient, EventStream};
+use kxai_client::EventStream;
+use kxai_protocol::EventFrame;
 use kxai_shared::event::Event;
-use kxai_shared::protocol::{EventFrame, SubscribeFilter};
 
 use crate::model::tasks::TaskListModel;
 
@@ -117,11 +117,6 @@ impl DaemonHandle {
     pub fn refresh(&mut self) {
         self.auto_refresh_now();
     }
-    pub(super) async fn subscribe(port: u16) -> Result<EventStream, ClientError> {
-        let c = DaemonClient::connect_to("127.0.0.1", port).await?;
-        c.subscribe_events(SubscribeFilter::all()).await
-    }
-
     pub(super) async fn forward_events(
         mut sub: EventStream,
         tx: tokio::sync::mpsc::UnboundedSender<EventFrame>,

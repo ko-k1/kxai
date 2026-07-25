@@ -1,0 +1,360 @@
+use std::collections::VecDeque;
+
+use kxai_protocol::{
+    DaemonEndpoint, EventFrame, EventGap, RequestEnvelope, RpcMethod, SubscribeFilter,
+    SubscriptionFrame, UnsubscribeParams, UnsubscribeResult,
+};
+use tokio::net::TcpStream;
+
+use crate::client::DaemonClient;
+use crate::connection;
+use crate::error::{ClientError, ProtocolViolation};
+
+/// Stable cursor state that can be used to reopen a disconnected subscription.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubscriptionCheckpoint {
+    pub filter: SubscribeFilter,
+    /// Cursor of the next event that has not yet been delivered.
+    pub next_cursor: u64,
+}
+
+impl SubscriptionCheckpoint {
+    /// Construct the cursor to use after the caller has rebuilt its snapshot
+    /// in response to a terminal gap.
+    pub fn after_resync(filter: SubscribeFilter, gap: &EventGap) -> Self {
+        Self {
+            filter,
+            next_cursor: gap.next_cursor,
+        }
+    }
+}
+
+/// A dedicated event subscription stream on its own TCP connection.
+pub struct EventStream {
+    pub(crate) stream: TcpStream,
+    pub subscription_id: u64,
+    pub start_cursor: u64,
+    pub(crate) filter: SubscribeFilter,
+    pub(crate) last_cursor: Option<u64>,
+    pub(crate) pending_frames: VecDeque<SubscriptionFrame>,
+    pub(crate) endpoint: DaemonEndpoint,
+}
+
+impl EventStream {
+    pub(crate) fn new(
+        stream: TcpStream,
+        subscription_id: u64,
+        start_cursor: u64,
+        filter: SubscribeFilter,
+        endpoint: DaemonEndpoint,
+    ) -> Self {
+        Self {
+            stream,
+            subscription_id,
+            start_cursor,
+            filter,
+            last_cursor: None,
+            pending_frames: VecDeque::new(),
+            endpoint,
+        }
+    }
+
+    pub fn endpoint(&self) -> &DaemonEndpoint {
+        &self.endpoint
+    }
+
+    pub fn last_cursor(&self) -> Option<u64> {
+        self.last_cursor
+    }
+
+    /// Capture the exact next cursor needed after an ordinary disconnect.
+    pub fn checkpoint(&self) -> SubscriptionCheckpoint {
+        SubscriptionCheckpoint {
+            filter: self.filter.clone(),
+            next_cursor: self
+                .last_cursor
+                .map_or(self.start_cursor, |cursor| cursor.saturating_add(1)),
+        }
+    }
+
+    /// Reopen this filter at the exact next undelivered cursor, using the same
+    /// host and port as the original connection.
+    pub async fn reconnect(&self) -> Result<Self, ClientError> {
+        let checkpoint = self.checkpoint();
+        DaemonClient::open_subscription(
+            &self.endpoint,
+            checkpoint.filter,
+            Some(checkpoint.next_cursor),
+        )
+        .await
+    }
+
+    /// Read the next event frame from this subscription.
+    pub async fn recv(&mut self) -> Result<Option<EventFrame>, ClientError> {
+        let frame = match self.pending_frames.pop_front() {
+            Some(frame) => Some(frame),
+            None => connection::recv_frame(&mut self.stream)
+                .await?
+                .map(Self::decode_frame)
+                .transpose()?,
+        };
+        match frame {
+            Some(SubscriptionFrame::Event(frame)) => {
+                self.validate_subscription_id(frame.subscription_id)?;
+                self.last_cursor = Some(frame.cursor);
+                Ok(Some(*frame))
+            }
+            Some(SubscriptionFrame::Gap(frame)) => {
+                self.validate_subscription_id(frame.subscription_id)?;
+                self.last_cursor = frame.gap.last_delivered_cursor.or(self.last_cursor);
+                Err(ClientError::EventGap(Box::new(frame.gap)))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Close the subscription on the daemon.
+    ///
+    /// Event frames already queued before the close acknowledgement are
+    /// retained and can still be drained with [`Self::recv`].
+    pub async fn close(&mut self) -> Result<(), ClientError> {
+        let request = RequestEnvelope::new(
+            0,
+            RpcMethod::Unsubscribe.to_string(),
+            serde_json::to_value(&UnsubscribeParams::Id {
+                subscription_id: self.subscription_id,
+            })?,
+        );
+        connection::send_frame(&mut self.stream, &request).await?;
+        loop {
+            let Some(value) = connection::recv_frame(&mut self.stream).await? else {
+                return Err(ClientError::ConnectionClosed);
+            };
+            if let Ok(frame) = serde_json::from_value::<SubscriptionFrame>(value.clone()) {
+                self.validate_frame_subscription_id(&frame)?;
+                self.pending_frames.push_back(frame);
+                continue;
+            }
+
+            let response = connection::decode_response(value, request.id)?;
+            let result: UnsubscribeResult =
+                connection::response_result(response, RpcMethod::Unsubscribe)?;
+            self.validate_subscription_id(result.unsubscribed)?;
+            return Ok(());
+        }
+    }
+
+    fn decode_frame(value: serde_json::Value) -> Result<SubscriptionFrame, ClientError> {
+        serde_json::from_value(value).map_err(|_| {
+            ProtocolViolation::UnexpectedFrame {
+                expected: "subscription event or gap",
+            }
+            .into()
+        })
+    }
+
+    fn validate_frame_subscription_id(&self, frame: &SubscriptionFrame) -> Result<(), ClientError> {
+        match frame {
+            SubscriptionFrame::Event(frame) => self.validate_subscription_id(frame.subscription_id),
+            SubscriptionFrame::Gap(frame) => self.validate_subscription_id(frame.subscription_id),
+        }
+    }
+
+    fn validate_subscription_id(&self, received: u64) -> Result<(), ClientError> {
+        if received == self.subscription_id {
+            Ok(())
+        } else {
+            Err(ProtocolViolation::SubscriptionIdMismatch {
+                expected: self.subscription_id,
+                received,
+            }
+            .into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kxai_protocol::{
+        EventGap, EventGapFrame, EventGapReason, ResponseEnvelope, SubscribeParams, SubscribeResult,
+    };
+    use kxai_shared::event::{Event, EventRecord};
+    use kxai_shared::id::EventId;
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    fn record() -> EventRecord {
+        EventRecord {
+            id: EventId::new(),
+            timestamp: "2026-07-25T00:00:00Z".parse().unwrap(),
+            agent_id: None,
+            event: Event::Tick,
+            reasoning: None,
+            parent_id: None,
+        }
+    }
+
+    async fn connected_stream(subscription_id: u64, start_cursor: u64) -> (EventStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let connect = tokio::spawn(async move { TcpStream::connect(address).await.unwrap() });
+        let (server, _) = listener.accept().await.unwrap();
+        let client = connect.await.unwrap();
+        (
+            EventStream::new(
+                client,
+                subscription_id,
+                start_cursor,
+                SubscribeFilter::all(),
+                DaemonEndpoint::loopback(address.port()),
+            ),
+            server,
+        )
+    }
+
+    #[tokio::test]
+    async fn event_stream_surfaces_terminal_gap_after_cursor_event() {
+        let (mut stream, mut server) = connected_stream(4, 22).await;
+        let send = tokio::spawn(async move {
+            connection::send_frame(
+                &mut server,
+                &SubscriptionFrame::Event(Box::new(EventFrame {
+                    subscription_id: 4,
+                    cursor: 22,
+                    event: record(),
+                })),
+            )
+            .await
+            .unwrap();
+            connection::send_frame(
+                &mut server,
+                &SubscriptionFrame::Gap(EventGapFrame {
+                    subscription_id: 4,
+                    gap: EventGap {
+                        reason: EventGapReason::HistoryUnavailable,
+                        requested_cursor: 23,
+                        last_delivered_cursor: Some(22),
+                        oldest_available_cursor: 30,
+                        next_cursor: 40,
+                        resync_required: true,
+                    },
+                }),
+            )
+            .await
+            .unwrap();
+        });
+
+        let event = stream.recv().await.unwrap().unwrap();
+        assert_eq!(event.cursor, 22);
+        assert_eq!(stream.last_cursor(), Some(22));
+        assert_eq!(stream.checkpoint().next_cursor, 23);
+        let error = stream.recv().await.unwrap_err();
+        let ClientError::EventGap(gap) = error else {
+            panic!("expected explicit event gap");
+        };
+        assert_eq!(gap.last_delivered_cursor, Some(22));
+        assert!(gap.resync_required);
+        let resynced = SubscriptionCheckpoint::after_resync(SubscribeFilter::all(), &gap);
+        assert_eq!(resynced.next_cursor, 40);
+        send.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn close_preserves_events_that_arrive_before_acknowledgement() {
+        let (mut stream, mut server) = connected_stream(5, 31).await;
+        let server = tokio::spawn(async move {
+            let request: RequestEnvelope =
+                serde_json::from_value(connection::recv_frame(&mut server).await.unwrap().unwrap())
+                    .unwrap();
+            connection::send_frame(
+                &mut server,
+                &SubscriptionFrame::Event(Box::new(EventFrame {
+                    subscription_id: 5,
+                    cursor: 31,
+                    event: record(),
+                })),
+            )
+            .await
+            .unwrap();
+            connection::send_frame(
+                &mut server,
+                &ResponseEnvelope::ok(
+                    request.id,
+                    serde_json::to_value(UnsubscribeResult { unsubscribed: 5 }).unwrap(),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+
+        stream.close().await.unwrap();
+        let queued = stream.recv().await.unwrap().unwrap();
+
+        assert_eq!(queued.cursor, 31);
+        assert_eq!(stream.checkpoint().next_cursor, 32);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn mismatched_subscription_id_is_a_protocol_violation() {
+        let (mut stream, mut server) = connected_stream(6, 1).await;
+        connection::send_frame(
+            &mut server,
+            &SubscriptionFrame::Event(Box::new(EventFrame {
+                subscription_id: 7,
+                cursor: 1,
+                event: record(),
+            })),
+        )
+        .await
+        .unwrap();
+
+        let error = stream.recv().await.unwrap_err();
+
+        assert!(matches!(
+            error,
+            ClientError::ProtocolViolation(ProtocolViolation::SubscriptionIdMismatch {
+                expected: 6,
+                received: 7
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn reconnect_uses_same_endpoint_and_next_undelivered_cursor() {
+        let listener = TcpListener::bind("127.0.0.2:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.2", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request: RequestEnvelope =
+                serde_json::from_value(connection::recv_frame(&mut stream).await.unwrap().unwrap())
+                    .unwrap();
+            let params: SubscribeParams = serde_json::from_value(request.params).unwrap();
+            assert_eq!(params.cursor, Some(15));
+            connection::send_frame(
+                &mut stream,
+                &ResponseEnvelope::ok(
+                    request.id,
+                    serde_json::to_value(SubscribeResult {
+                        subscription_id: 12,
+                        start_cursor: 15,
+                    })
+                    .unwrap(),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+        let (mut original, _original_server) = connected_stream(4, 10).await;
+        original.endpoint = endpoint.clone();
+        original.last_cursor = Some(14);
+
+        let resumed = original.reconnect().await.unwrap();
+
+        assert_eq!(resumed.endpoint(), &endpoint);
+        assert_eq!(resumed.start_cursor, 15);
+        assert_eq!(resumed.subscription_id, 12);
+        server.await.unwrap();
+    }
+}

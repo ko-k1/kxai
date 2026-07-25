@@ -11,11 +11,11 @@ reading_order: 8
 
 ## Design Principle
 
-kxai is a **single daemon process** (`kxaid`) that serves multiple consumer clients over TCP and optional HTTP. Clients are stateless — they discover the daemon via a port file (`.kxai/daemon.json`), open a persistent TCP connection, and exchange length-prefixed JSON frames.
+kxai is a **single daemon process** (`kxaid`) that serves multiple consumer clients over TCP and a loopback HTTP server started with the daemon. Clients discover the daemon via a port file (`.kxai/daemon.json`), open a TCP connection, and exchange length-prefixed JSON frames.
 
 ```
                     ┌──────────────┐
-                    │   kxaid      │  ← TCP listener (:42137) + optional HTTP server (:42138)
+                    │   kxaid      │  ← TCP listener (:42137) + loopback HTTP server (:42138)
                     │  (daemon)    │
                     └──────┬───────┘
                            │ TCP (length-prefixed JSON)
@@ -71,22 +71,49 @@ Error responses include an `error` string field instead of `result`.
 | `list_agents` | — | `Vec<AgentId>` |
 | `kill_agent` | `agent_id` | `killed` |
 | `daemon_status` | — | scheduler + event bus stats |
-| `subscribe` | `filter` | event stream (see below) |
+| `subscribe` | `filter`, optional next `cursor` | `subscription_id`, `start_cursor` |
 | `unsubscribe` | `subscription_id` | — |
 | `get_agent_profiles` | — | `Map<String, AgentProfileEntry>` |
 
 ### Event Streaming
 
-After `subscribe`, the daemon pushes `EventFrame` messages to the client:
+The daemon sends the subscribe response before any stream frame. It then
+replays retained records from `start_cursor` and continues live:
 
 ```json
 {
     "subscription_id": 1,
+    "cursor": 42,
     "event": { "event": { ... }, "agent_id": null, "timestamp": "..." }
 }
 ```
 
-Filters: `{ "kind": "all" }` (everything), `{ "kind": "task", "value": "task_abc" }` (specific task), `{ "kind": "agent", "value": "agent_xyz" }` (specific agent).
+Filters are `{ "kind": "all", "value": null }`,
+`{ "kind": "task", "value": "task_abc" }`, or
+`{ "kind": "agent", "value": "agent_xyz" }`.
+
+The cursor belongs to the global retained journal, so filtered streams may
+skip cursor values. Live/replay races and recoverable broadcast lag are
+deduplicated or repaired by cursor. If the requested range is no longer
+retained, the daemon sends a terminal frame:
+
+```json
+{
+  "subscription_id": 1,
+  "gap": {
+    "reason": "history_unavailable",
+    "requested_cursor": 42,
+    "last_delivered_cursor": 41,
+    "oldest_available_cursor": 90,
+    "next_cursor": 110,
+    "resync_required": true
+  }
+}
+```
+
+The client must refresh task/status snapshots before reconnecting; continuing
+without a snapshot would falsely present an incomplete event history as
+complete.
 
 ## CLI (`kxai`)
 
@@ -177,7 +204,9 @@ Auto-refreshes every 5 seconds. Disconnect splash on connection loss.
 
 ## GUI (`kxai-gui`)
 
-Desktop application built with Zed's gpui framework. Structurally complete but **blocked on build** — requires macOS (Xcode + Metal) or Linux (X11/Wayland with GPU drivers).
+Desktop application built with Zed's gpui framework. It compiles on the
+current Windows gate, but its behavior isolation and meaningful test suite
+remain incomplete.
 
 ### Views (Implemented)
 
@@ -187,13 +216,16 @@ Desktop application built with Zed's gpui framework. Structurally complete but *
 
 ## HTTP API (REST + SSE)
 
-When `kxaid` is started with `--http-port` (or `http_port` in config, default 42138), an Axum HTTP server is available:
+Every `kxaid` run starts an Axum server on loopback. `--http-port` or
+`http_port` changes its port from the default `42138`; it is not an enable
+switch.
 
 | Method | Route | Description |
 |--------|-------|-------------|
 | GET | `/` | SPA dashboard (single HTML page) |
 | GET | `/api/tasks` | List all tasks |
 | POST | `/api/tasks` | Submit a task (JSON body: `description`, `kind`, `targets`) |
+| GET | `/api/tasks/{id}` | Fetch one task summary |
 | POST | `/api/tasks/{id}/cancel` | Cancel a task |
 | POST | `/api/tasks/{id}/retry` | Retry a task |
 | GET | `/api/status` | Daemon status (running/queued tasks, event count, uptime) |
@@ -201,11 +233,22 @@ When `kxaid` is started with `--http-port` (or `http_port` in config, default 42
 
 ### SPA Dashboard
 
-The SPA at `/` provides a dark-themed browser dashboard with task list, task detail, and submit form. It uses the REST API for queries and SSE for real-time event push.
+The SPA at `/` provides a dark-themed browser dashboard with task list, task
+detail, and submit form. It uses the REST API for queries and SSE for
+real-time event push.
+
+SSE event IDs are global journal cursors. Browsers reconnect from the cursor
+after `Last-Event-ID`; callers may also pass `?cursor=<next>`. If retained
+history cannot cover that cursor, the stream emits a terminal `gap` event.
+The dashboard refreshes its task snapshot and reconnects at `gap.next_cursor`.
 
 ## Event-Driven Control
 
-Advanced users and scripts can subscribe to the daemon's event bus via TCP IPC (`subscribe` method) or HTTP SSE (`/api/events`). Events include task lifecycle events (Created, Running, Passed, Failed, Cancelled), agent events, and system events.
+Advanced users and scripts can subscribe via TCP IPC (`subscribe`) or HTTP
+SSE (`/api/events`). TCP `EventFrame` and SSE event data contain the same
+cursor-bearing event record. `EventGap` is explicit and requires a task/status
+snapshot resynchronization; clients must not treat a gap as a complete event
+history.
 
 ---
 

@@ -562,8 +562,7 @@ pub fn whole_turn_split(
     user_starts
         .iter()
         .copied()
-        .filter(|start| *start > 0 && *start <= candidate)
-        .next_back()
+        .rfind(|start| *start > 0 && *start <= candidate)
         .or_else(|| user_starts.iter().copied().find(|start| *start > 0))
 }
 

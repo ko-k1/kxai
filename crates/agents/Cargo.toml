@@ -6,7 +6,6 @@ edition.workspace = true
 [dependencies]
 kxai-shared = { path = "../shared" }
 kxai-core = { path = "../core" }
-kxai-infrastructure = { path = "../infrastructure" }
 tokio.workspace = true
 async-trait.workspace = true
 serde.workspace = true
@@ -15,5 +14,7 @@ regex = "1"
 tracing.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
+globset = "0.4"

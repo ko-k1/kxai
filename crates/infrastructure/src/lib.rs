@@ -1,12 +1,11 @@
 pub mod agent_profiles;
-pub mod capability;
-pub mod chat;
-pub mod chat_tools;
-pub mod fs_repo;
-pub mod llm;
+pub mod model;
+pub mod process;
+pub mod project_path;
 pub mod repository;
-pub mod repository_tools;
-pub mod sandbox;
-pub mod thinking;
+pub mod tools;
 pub mod validation;
 pub mod workflow;
+
+#[cfg(test)]
+pub(crate) mod test_support;

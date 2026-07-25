@@ -114,7 +114,10 @@ RepoError::MergeConflict  Agent cannot handle      Event published
 
 4. **Agent runtime** — Agent crashes (panic) are caught by the runtime. The agent is terminated, an `AgentFailed(UnexpectedTermination)` event is published, and the runtime continues.
 
-5. **Event bus** — Never panics from subscriber errors. Slow subscribers are dropped (bounded channels), not blocking.
+5. **Event bus** — Subscriber failures do not affect runtime correctness.
+   Slow daemon consumers are isolated in connection-owned tasks; broadcast
+   lag is repaired from retained journal cursors or terminated with an
+   explicit snapshot-resynchronization gap.
 
 ## Recovery Strategies
 

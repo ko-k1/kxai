@@ -1,5 +1,11 @@
 pub mod coordinator;
-pub mod factory;
+mod repository_tools;
+#[cfg(test)]
+mod test_support;
 pub mod worker;
 
-pub use worker::{MockWorkerAgent, WorkerAgent};
+pub use repository_tools::code_repository_tools;
+pub use worker::{
+    CodeBehaviorFactory, CodeModelContext, CodeWorkerAgent, CodeWorkerBuildError, CodeWorkerInput,
+    SystemWorkerClock, WorkerClock, build_code_system_prompt,
+};

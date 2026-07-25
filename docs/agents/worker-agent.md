@@ -1,60 +1,85 @@
 ---
 title: Worker Agent
-last_updated: 2026-07-16
+last_updated: 2026-07-25
 ---
 
 # Worker Agent
 
 ## Current Implementation
 
-`WorkerAgent` executes single-file task work through a real
-`SamplingBackend` pipeline. It snapshots task files, assembles prompt context,
-calls the model, executes repository tools, emits runtime events, and reports
-`AgentOutput` changes. Repository tool writes are held in a per-worker
-`WorkspaceRepository`; the shared repository is only changed later by the
-validated workflow commit.
+`CodeWorkerAgent` is the concrete file-scoped model/tool behavior. It accepts
+only an immutable `WorkerContext` built by the agent-owned
+`CodeBehaviorFactory`. The worker snapshots its scope, runs the shared tool
+loop, records repository writes, emits observation events, and returns
+`AgentOutput`. Writes stay in a private `WorkspaceRepository` until the
+workflow validates and commits the resulting `FileChange` values.
 
-The old `MockWorkerAgent` name remains only as a temporary type alias for
-compatibility. `AppBehaviorFactory` constructs `WorkerAgent` directly.
+`kxai-application::ApplicationBehaviorFactory` does not construct provider or
+repository adapters inside the agent crate. It resolves the profile/backend,
+creates a capability-scoped workspace and explicit tool catalog, selects the
+prompt/context window, and passes a complete `CodeWorkerInput` to
+`CodeBehaviorFactory`.
 
 ## Architecture
 
-Common loop control lives in `kxai-core`; repository and runtime-specific
-behavior stays at the edges.
+Common loop/runtime contracts live in `kxai-core`; application composition and
+concrete adapters stay outside `kxai-agents`.
 
 | Module | Responsibility |
 |--------|----------------|
 | `kxai-core::tool_loop` | Generic model/tool turn loop over `ChatBackend`, `Tool`, `ToolDef`, `ToolCall`, and `ToolResult` |
 | `kxai-core::chat` | Interactive conversation state, destructive-tool confirmation, and chat UI event mapping |
-| `kxai-infrastructure::repository_tools` | Repository-backed `read_file`, `write_file`, `search_files`, and `grep_code` tools |
-| `kxai-agents::worker` | `WorkerAgent` orchestration split across prompt, context, backend adapter, event observer, and change tracking modules |
-| `kxai-agents::factory` | Stable task-to-behavior routing: multi-file tasks use `CoordinatorAgent`, single-file tasks use `WorkerAgent` |
+| `kxai-agents::repository_tools` | Repository-backed `read_file`, `write_file`, `search_files`, and `grep_code` tools |
+| `kxai-agents::worker::context` | Task-shape/path/resource validation and immutable context assembly |
+| `kxai-agents::worker::factory` | Agent-owned `CodeBehaviorFactory` and injected monotonic clock |
+| `kxai-agents::worker` | `CodeWorkerAgent` execution, backend adapter, event observer, and deterministic change extraction |
+| `kxai-agents::coordinator` | One child per distinct writable path with runtime-snapshot outcome reconciliation |
+| `kxai-application::agent` | Profile resolution, backend cache/health, repository scope, and `ApplicationBehaviorFactory` routing |
 
 ## Boundaries
 
-- The daemon protocol, CLI commands, HTTP/SSE routes, task structs, and event
-  enum remain stable.
+- `kxai-agents` depends only on `kxai-core` and `kxai-shared`. It has no
+  provider environment/API-key lookup, filesystem adapter, or daemon client.
+- Empty descriptions, zero token budgets, missing/non-file scope, invalid
+  repository paths, and multiple writable targets fail before execution with
+  `CodeWorkerBuildError`.
 - Worker tools keep the existing names and core argument schemas:
   `read_file`, `write_file`, `search_files`, and `grep_code`.
 - Write enforcement stays layered: task writable paths are checked by the
   worker tool and repository capabilities are still enforced by
   `CapabilityEnforcer`.
+- Read permission controls both eager repository context and the read/search
+  tool catalog. Snapshot hashes remain available for optimistic write
+  conflict checks without exposing file content to a write-only worker.
+- Eager context is bounded to 1 MiB per repository file and 4 MiB in total.
+  Repository tool reads/writes are limited to 1 MiB, search output to 200
+  paths, and grep output to 50 bounded lines from at most 100 files.
 - Worker write isolation is real, but stable snapshot reads are still partial:
   reads not already in the overlay fall through to the live base repository.
   Original content hashes prevent a later commit from silently overwriting a
   concurrently modified target.
-- The non-GUI verification gate is `cargo test --workspace --exclude kxai-gui`.
-  The GUI remains platform/GPU-dependent and is not part of this refactor gate.
+
+## Coordinator behavior
+
+`ApplicationBehaviorFactory` routes more than one distinct writable path to a
+`CoordinatorAgent`. Shared read-only contexts and execution settings are
+copied to each one-writable-path child.
+
+The coordinator queries reliable runtime snapshots every 50 ms. Observation
+event delivery is not part of its correctness path. It fails on an incomplete
+snapshot, cancels submitted work after submission/query errors or parent
+shutdown, and cancels unfinished siblings as soon as one child reaches a
+non-merged terminal state. A waiting coordinator yields scheduler capacity so
+children can progress even when runtime concurrency is one.
 
 ## Verified Behavior
 
-The non-GUI workspace gate passes:
+Tests cover plain responses, tool turns, cancellation, unknown tools,
+permission-specific catalogs/context, provider failures, context/path/turn
+limits, deterministic clock telemetry, output changes, and overlay isolation.
+Coordinator tests cover decomposition, capability/profile/budget propagation,
+completion without events, failure/cancellation cleanup, incomplete queries,
+and one-worker runtime progress.
 
-```bash
-cargo test --workspace --exclude kxai-gui
-```
-
-Worker behavior is covered by tests for plain text responses, tool calls,
-write-scope denial, unknown tools, output change tracking, and proof that tool
-writes do not mutate the shared repository. Chat behavior continues to pass
-the existing chat-agent tests while using the shared loop.
+See the [Phase 6 migration guide](../migrations/phase-6-agent-behaviors.md) for
+the breaking Rust API mapping.

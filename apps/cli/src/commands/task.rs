@@ -3,15 +3,15 @@ use std::time::Duration;
 
 use clap::Args;
 use kxai_client::client::DaemonClient;
-use kxai_core::runtime::RuntimeCommand;
+use kxai_core::event::EventFilter;
+use kxai_protocol::{SubmitTaskParams, SubscribeFilter};
 use kxai_shared::event::Event;
-use kxai_shared::protocol::{SubmitTaskParams, SubscribeFilter};
 use kxai_shared::task::{ContextRef, Task, TaskBudget, TaskState};
 use tracing::{error, info};
 
 use crate::commands::init::{CliConfig, initialize_runtime};
 use crate::output::format;
-use kxai_infrastructure::thinking::{ThinkingAnimation, ThinkingPattern};
+use crate::output::spinner::Spinner;
 use std::io::Write;
 
 #[derive(Args)]
@@ -179,7 +179,7 @@ async fn handle_task_create_daemon(args: TaskCreateArgs, kind: String) -> anyhow
                     Event::AIThinkStarted {
                         agent_id, model, ..
                     } => {
-                        let mut anim = ThinkingAnimation::new(ThinkingPattern::Spinner);
+                        let mut anim = Spinner::new();
                         let agent_id = *agent_id;
                         let model = model.clone();
                         think_anim = Some(tokio::spawn(async move {
@@ -331,11 +331,8 @@ async fn handle_task_create_self_contained(
     info!("submitting task: {} ({})", task_id, args.description);
     println!("Task {task_id} created: {}", args.description);
 
-    ctx.cmd_tx
-        .send(RuntimeCommand::SubmitTask(Box::new(task)))
-        .await?;
-
-    let mut event_rx = ctx.event_bus.subscribe(kxai_shared::id::AgentId::new());
+    let mut event_rx = ctx.event_bus.subscribe(EventFilter::TaskRelated(task_id));
+    ctx.runtime.submit_task(task).await?;
     let mut final_status = String::from("unknown");
 
     let completion_waiter = async {
@@ -364,7 +361,7 @@ async fn handle_task_create_self_contained(
                         Event::AIThinkStarted {
                             agent_id, model, ..
                         } => {
-                            let mut anim = ThinkingAnimation::new(ThinkingPattern::Spinner);
+                            let mut anim = Spinner::new();
                             let agent_id = *agent_id;
                             let model = model.clone();
                             think_anim = Some(tokio::spawn(async move {
@@ -462,11 +459,11 @@ async fn handle_task_create_self_contained(
         ],
     );
 
-    if let Err(e) = ctx.cmd_tx.send(RuntimeCommand::Shutdown).await {
+    if let Err(e) = ctx.runtime.shutdown().await {
         error!("failed to send Shutdown command: {e}");
     }
 
-    match ctx.runtime_handle.await {
+    match ctx.runtime_task.await {
         Ok(_) => {}
         Err(e) => {
             error!("runtime task failed: {e}");

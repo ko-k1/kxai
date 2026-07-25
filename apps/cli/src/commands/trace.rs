@@ -1,8 +1,8 @@
 use crate::output::format;
 use clap::Args;
 use kxai_client::client::DaemonClient;
+use kxai_protocol::SubscribeFilter;
 use kxai_shared::event::Event;
-use kxai_shared::protocol::SubscribeFilter;
 
 #[derive(Args)]
 pub struct TraceCommand {

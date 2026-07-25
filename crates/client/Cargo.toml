@@ -5,8 +5,10 @@ edition.workspace = true
 
 [dependencies]
 kxai-shared = { path = "../shared" }
+kxai-protocol = { path = "../protocol" }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
+tempfile.workspace = true

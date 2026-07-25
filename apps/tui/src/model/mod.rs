@@ -2,6 +2,7 @@ pub mod chat;
 pub mod graph;
 pub mod submit;
 pub mod tasks;
+pub mod thinking;
 
 use kxai_shared::id::TaskId;
 

@@ -254,16 +254,35 @@ fn semantic_tool_heading(parsed: &ParsedToolCall<'_>) -> (Vec<Span<'static>>, bo
         "read_file" => value("path")
             .map(|path| vec![verb_span("Read"), Span::raw(" "), path_span(path)])
             .map(|heading| (heading, false)),
-        "run_command" => value("command").map(|command| {
-            let mut heading = vec![verb_span("Run"), Span::raw(" "), command_span(command)];
-            if let Some(workdir) = value("workdir") {
-                heading.extend([
-                    Span::styled(" in ", Style::default().fg(theme().muted)),
-                    path_span(workdir),
-                ]);
-            }
-            (heading, false)
-        }),
+        "run_command" => value("command")
+            .map(str::to_owned)
+            .or_else(|| {
+                value("program").map(|program| {
+                    let arguments = args
+                        .and_then(|args| args.get("args"))
+                        .and_then(|args| args.as_array())
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|argument| argument.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    if arguments.is_empty() {
+                        program.to_owned()
+                    } else {
+                        format!("{program} {arguments}")
+                    }
+                })
+            })
+            .map(|command| {
+                let mut heading = vec![verb_span("Run"), Span::raw(" "), command_span(&command)];
+                if let Some(workdir) = value("workdir") {
+                    heading.extend([
+                        Span::styled(" in ", Style::default().fg(theme().muted)),
+                        path_span(workdir),
+                    ]);
+                }
+                (heading, false)
+            }),
         "grep_code" => value("pattern").map(|pattern| {
             let mut heading = vec![verb_span("Search"), Span::raw(" "), pattern_span(pattern)];
             if let Some(path) = value("path_glob") {

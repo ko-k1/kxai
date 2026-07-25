@@ -1,0 +1,114 @@
+use std::fmt;
+use std::str::FromStr;
+
+/// Canonical identifiers for every supported daemon RPC operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RpcMethod {
+    /// Submit a new task.
+    SubmitTask,
+    /// List task summaries.
+    ListTasks,
+    /// Fetch one task summary.
+    GetTask,
+    /// Cancel a task.
+    CancelTask,
+    /// Retry a terminal task.
+    RetryTask,
+    /// List active agents.
+    ListAgents,
+    /// Stop an active agent.
+    KillAgent,
+    /// List configured agent profiles.
+    GetAgentProfiles,
+    /// Run a non-streaming chat completion.
+    ChatCompletion,
+    /// Run a streaming chat completion.
+    ChatCompletionStream,
+    /// Fetch a coherent daemon status snapshot.
+    DaemonStatus,
+    /// Open an event subscription on the current connection.
+    Subscribe,
+    /// Close an event subscription.
+    Unsubscribe,
+}
+
+impl RpcMethod {
+    /// Return the stable spelling carried in request envelopes.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::SubmitTask => "submit_task",
+            Self::ListTasks => "list_tasks",
+            Self::GetTask => "get_task",
+            Self::CancelTask => "cancel_task",
+            Self::RetryTask => "retry_task",
+            Self::ListAgents => "list_agents",
+            Self::KillAgent => "kill_agent",
+            Self::GetAgentProfiles => "get_agent_profiles",
+            Self::ChatCompletion => "chat_completion",
+            Self::ChatCompletionStream => "chat_completion_stream",
+            Self::DaemonStatus => "daemon_status",
+            Self::Subscribe => "subscribe",
+            Self::Unsubscribe => "unsubscribe",
+        }
+    }
+}
+
+impl fmt::Display for RpcMethod {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+/// The request envelope contained an RPC method unknown to this protocol build.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown RPC method {0:?}")]
+pub struct UnknownRpcMethod(pub String);
+
+impl FromStr for RpcMethod {
+    type Err = UnknownRpcMethod;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "submit_task" => Ok(Self::SubmitTask),
+            "list_tasks" => Ok(Self::ListTasks),
+            "get_task" => Ok(Self::GetTask),
+            "cancel_task" => Ok(Self::CancelTask),
+            "retry_task" => Ok(Self::RetryTask),
+            "list_agents" => Ok(Self::ListAgents),
+            "kill_agent" => Ok(Self::KillAgent),
+            "get_agent_profiles" => Ok(Self::GetAgentProfiles),
+            "chat_completion" => Ok(Self::ChatCompletion),
+            "chat_completion_stream" => Ok(Self::ChatCompletionStream),
+            "daemon_status" => Ok(Self::DaemonStatus),
+            "subscribe" => Ok(Self::Subscribe),
+            "unsubscribe" => Ok(Self::Unsubscribe),
+            _ => Err(UnknownRpcMethod(value.to_owned())),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RpcMethod;
+
+    #[test]
+    fn method_names_preserve_existing_wire_spellings() {
+        for method in [
+            RpcMethod::SubmitTask,
+            RpcMethod::ListTasks,
+            RpcMethod::GetTask,
+            RpcMethod::CancelTask,
+            RpcMethod::RetryTask,
+            RpcMethod::ListAgents,
+            RpcMethod::KillAgent,
+            RpcMethod::GetAgentProfiles,
+            RpcMethod::ChatCompletion,
+            RpcMethod::ChatCompletionStream,
+            RpcMethod::DaemonStatus,
+            RpcMethod::Subscribe,
+            RpcMethod::Unsubscribe,
+        ] {
+            assert_eq!(method.as_str().parse::<RpcMethod>().unwrap(), method);
+        }
+    }
+}

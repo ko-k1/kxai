@@ -9,6 +9,12 @@ reading_order: 1
 
 # Roadmap
 
+Status: **Current product roadmap with explicit implementation labels**.
+
+The numbered product phases on this page predate the separate
+[package-by-package refactoring plan](../../plans/package-by-package-refactoring-plan.md);
+their phase numbers are not interchangeable.
+
 ## Overview
 
 The project follows a **docs-first, runtime-first, AI-last** approach. Each phase builds on the previous one.
@@ -21,7 +27,22 @@ Phase 3: General Tools   ░░░░░░░░░░░░░░   (web searc
 Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive spawning, negotiation, persistent memory)
 ```
 
-## Phase 0: Foundation (Complete)
+## Refactoring status
+
+- Runtime/scheduler correctness refactoring (refactor Phase 1) is implemented
+  and green on the current Windows toolchain.
+- Workspace/security refactoring (refactor Phase 2) is implemented and green.
+- The target package skeleton (refactor Phase 3) is implemented with
+  `kxai-protocol`, `kxai-application`, and CI dependency enforcement.
+- Versioned shared/protocol decomposition (refactor Phase 4), cohesive
+  infrastructure adapters (refactor Phase 5), and validated agent behavior
+  decomposition (refactor Phase 6) are implemented. The concrete worker is
+  now intentionally file-scoped as `CodeWorkerAgent`; application composition
+  and provider resolution live outside `kxai-agents`.
+- Refactor Phase 0 protocol/CLI/session golden fixtures and benchmark baselines
+  remain incomplete, so the final compatibility gate is still open.
+
+## Phase 0: Foundation (Implemented, verification reopened)
 
 **Goal:** Working single-process runtime with task system, event bus, agent lifecycle, and LLM integration.
 
@@ -30,7 +51,8 @@ Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive
 - Core types: `Task`, `Event`, `AgentId`, `TaskId`, `SnapshotId`, `Message`
 - Event bus with in-process publish/subscribe (Tokio broadcast channels)
 - Event sourcing with append-only log
-- Agent lifecycle (spawn, execute, complete, fail) via `WorkerAgent`
+- Agent lifecycle (spawn, execute, complete, fail) via `CodeWorkerAgent` and
+  multi-file `CoordinatorAgent`
 - Scheduler with priority queue, concurrency limiting, DAG dependency tracking
 - Repository abstraction (read/write/snapshot/commit/rollback)
 - ContentStore + TreeStore + SnapshotStore (content-addressed blob storage)
@@ -38,7 +60,8 @@ Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive
 - Conversational agent with tool-use (search, grep, read, write, run commands)
 - CLI (`kxai`), TUI (`kxai-tui`), daemon (`kxaid`), GUI stub (`kxai-gui`)
 - HTTP REST API + SSE event stream + SPA dashboard
-- TCP IPC protocol (length-prefixed JSON frames)
+- TCP IPC protocol with typed method IDs and a neutral bounded
+  length-prefixed JSON codec in `kxai-protocol`
 - Capability security model (CapabilityEnforcer wrapping Repository)
 
 ## Phase 1: Chat-First UX (Current)
@@ -55,7 +78,7 @@ Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive
 - [ ] Task creation remains available via CLI for power users
 
 ### 1.3 AI-Driven Task Decomposition
-- [ ] Wire `run_coding_task` → `run_agent_task` (generic sub-agent spawning)
+- [x] Replace the old design name with `run_agent_task` for child-task submission
 - [ ] AI chat agent creates sub-tasks internally from user intent
 - [ ] Sub-agent results stream back to conversation
 
@@ -74,7 +97,7 @@ Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive
 - [ ] SSE stream includes node graph data
 
 ### 2.2 TUI Graph View
-- [ ] New `Mode::Graph` in `kxai-tui` — render agents as boxes in a canvas layout
+- [x] `Mode::Graph`, graph model, event handling, and renderer in `kxai-tui`
 - [ ] Arrow key navigation between nodes
 - [ ] Expandable detail panels: thinking context, tool call history, output
 - [ ] Color coding: green (done), yellow (running), red (failed), gray (waiting)

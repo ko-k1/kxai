@@ -10,7 +10,7 @@ use crate::model::{
     Mode,
     chat::{
         AgentType, ChatModel, ChatTabId, ChatWorkspace, InputMention, PreparedChatTurn,
-        SpatialDirection, mention_candidates,
+        SpatialDirection,
     },
 };
 use crate::session::SessionStore;
@@ -21,6 +21,7 @@ use super::config::{
     load_agent_backend, load_agent_tools, resolve_allow_destructive, resolve_project_root,
     resolve_session_kxai_dir,
 };
+use super::project_context::ProjectContext;
 
 #[derive(Clone, Copy)]
 enum ChatOpenTarget {
@@ -93,14 +94,17 @@ impl App {
             .to_string();
         let project_root = resolve_project_root(Path::new(&root));
         let (backend, model_name, system_prompt, context_window) =
-            load_agent_backend(agent_type, &self.daemon, self.chat_daemon_port.clone());
-        let ignore_set =
-            kxai_infrastructure::chat_tools::load_agentignore(&project_root.join(".koteli"));
+            load_agent_backend(agent_type, &self.daemon, self.chat_daemon_endpoint.clone());
+        let ignore_set = kxai_infrastructure::tools::load_agentignore(&project_root);
         let tools = load_agent_tools(
             agent_type,
             &root,
             self.daemon.daemon_client(),
             self.daemon.get_project_root(),
+            self.daemon
+                .get_agent_profiles()
+                .get(agent_type.profile_name())
+                .map(|profile| profile.tool_permissions),
             ignore_set,
         );
         let allow_destructive =
@@ -215,15 +219,18 @@ impl App {
         let project_root = resolve_project_root(Path::new(&root));
 
         let (backend, model_name, system_prompt, context_window) =
-            load_agent_backend(agent_type, &self.daemon, self.chat_daemon_port.clone());
+            load_agent_backend(agent_type, &self.daemon, self.chat_daemon_endpoint.clone());
 
-        let ignore_set =
-            kxai_infrastructure::chat_tools::load_agentignore(&project_root.join(".koteli"));
+        let ignore_set = kxai_infrastructure::tools::load_agentignore(&project_root);
         let tools = load_agent_tools(
             agent_type,
             &root,
             self.daemon.daemon_client(),
             self.daemon.get_project_root(),
+            self.daemon
+                .get_agent_profiles()
+                .get(agent_type.profile_name())
+                .map(|profile| profile.tool_permissions),
             ignore_set,
         );
         let allow_destructive =
@@ -277,15 +284,18 @@ impl App {
             .to_string();
         let project_root = resolve_project_root(Path::new(&root));
         let (backend, model_name, system_prompt, context_window) =
-            load_agent_backend(agent_type, &self.daemon, self.chat_daemon_port.clone());
+            load_agent_backend(agent_type, &self.daemon, self.chat_daemon_endpoint.clone());
         let daemon_client = self.daemon.daemon_client();
-        let ignore_set =
-            kxai_infrastructure::chat_tools::load_agentignore(&project_root.join(".koteli"));
+        let ignore_set = kxai_infrastructure::tools::load_agentignore(&project_root);
         let tools = load_agent_tools(
             agent_type,
             &root,
             daemon_client,
             self.daemon.get_project_root(),
+            self.daemon
+                .get_agent_profiles()
+                .get(agent_type.profile_name())
+                .map(|profile| profile.tool_permissions),
             ignore_set,
         );
         let allow_destructive =
@@ -467,8 +477,7 @@ impl App {
     pub(super) fn refresh_chat_runtime(&mut self) {
         let root = self.current_dir.clone();
         let project_root = resolve_project_root(Path::new(&root));
-        let ignore_set =
-            kxai_infrastructure::chat_tools::load_agentignore(&project_root.join(".koteli"));
+        let ignore_set = kxai_infrastructure::tools::load_agentignore(&project_root);
         let daemon_client = self.daemon.daemon_client();
         let daemon_root = self.daemon.get_project_root().map(str::to_owned);
         let profiles = self.daemon.get_agent_profiles().clone();
@@ -484,6 +493,9 @@ impl App {
                 &root,
                 daemon_client.clone(),
                 daemon_root.as_deref(),
+                profiles
+                    .get(agent.profile_name())
+                    .map(|profile| profile.tool_permissions),
                 ignore_set.clone(),
             );
             let model = profiles
@@ -872,19 +884,18 @@ impl App {
         let supports_agents = self
             .chat_model()
             .is_some_and(|chat| chat.has_tool("run_agent_task"));
-        let agents = supports_agents
-            .then(|| {
-                self.daemon
-                    .get_agent_profiles()
-                    .iter()
-                    .filter(|(name, _)| name.as_str() != "compactor")
-                    .map(|(name, profile)| (name.clone(), profile.description.clone()))
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let root = self.mention_project_root();
-        let ignore_set = kxai_infrastructure::chat_tools::load_agentignore(&root.join(".koteli"));
-        let candidates = mention_candidates(&root, &ignore_set, agents);
+        let agents = if supports_agents {
+            self.daemon
+                .get_agent_profiles()
+                .iter()
+                .filter(|(name, _)| name.as_str() != "compactor")
+                .map(|(name, profile)| (name.clone(), profile.description.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let candidates =
+            ProjectContext::new(self.mention_project_root()).mention_candidates(agents);
         if let Some(chat) = self.chat_model_mut()
             && chat.mention_picker_active()
         {
@@ -893,9 +904,7 @@ impl App {
     }
 
     pub fn prepare_chat_turn(&self, input: String, mentions: &[InputMention]) -> PreparedChatTurn {
-        let root = self.mention_project_root();
-        let ignore_set = kxai_infrastructure::chat_tools::load_agentignore(&root.join(".koteli"));
-        PreparedChatTurn::from_mentions(input, mentions, &root, &ignore_set)
+        ProjectContext::new(self.mention_project_root()).prepare_turn(input, mentions)
     }
 
     pub fn send_prepared_chat_turn(&mut self, mut turn: PreparedChatTurn) {
@@ -996,7 +1005,7 @@ impl App {
         let kept = messages[split..].to_vec();
         let removed_for_task = removed.clone();
         let max_output_tokens = crate::compaction::summary_output_limit(context_window);
-        let backend = DaemonChatBackend::new(self.chat_daemon_port.clone(), "compactor");
+        let backend = DaemonChatBackend::new(self.chat_daemon_endpoint.clone(), "compactor");
         let (tx, rx) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
             let removed_tokens = crate::compaction::estimate_messages_tokens(&removed_for_task);

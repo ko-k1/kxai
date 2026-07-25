@@ -1,0 +1,25 @@
+mod agents;
+mod application;
+mod bootstrap;
+mod chat;
+mod config;
+mod error;
+mod events;
+mod provider_health;
+mod tasks;
+
+pub use agents::AgentService;
+pub use application::{DaemonApplication, DaemonStatusSettings};
+pub use bootstrap::{
+    DaemonBootstrapError, DaemonRuntime, DaemonRuntimeShutdownError, bootstrap_daemon_runtime,
+};
+pub use chat::ChatService;
+pub use config::{
+    DEFAULT_AUTO_COMPACT_THRESHOLD, DEFAULT_HTTP_PORT, DEFAULT_PORT, DEFAULT_PROVIDER,
+    DEFAULT_WORKERS, DaemonConfigError, DaemonConfigOverrides, DaemonFileConfig,
+    ResolvedDaemonConfig, load_daemon_config, load_daemon_file, resolve_daemon_config,
+};
+pub use error::DaemonApplicationError;
+pub use events::{CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter};
+pub use provider_health::ProviderHealth;
+pub use tasks::{TaskService, build_task};

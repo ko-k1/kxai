@@ -9,173 +9,170 @@ reading_order: 7
 
 # Configuration
 
-## Design Principle
+Status: **Current** as of 2026-07-25.
 
-Configuration follows a **layered override** pattern: defaults → config file → CLI flags. Each layer overrides the previous one. All fields are optional.
+## Resolution and ownership
 
+Daemon configuration is resolved once by
+`kxai_application::daemon::load_daemon_config`. The executable owns only Clap
+argument parsing.
+
+```text
+explicit CLI options (highest priority)
+             |
+strict .kxai/kxai.toml
+             |
+built-in defaults
 ```
-CLI flags (highest priority)
-    ↑
-Config file (.kxai/kxai.toml)
-    ↑
-Built-in defaults
-```
 
-No environment variables are read for config values directly. The daemon reads `KXAI_LLM_API_KEY` as an alternative API key source, but all other configuration comes from defaults + file + CLI.
+Clap's displayed defaults are not treated as explicit overrides, so a file
+value still wins when the user did not type the corresponding option.
 
-## Config File (.kxai/kxai.toml)
+The project root is the directory in which `kxaid` is started. The loader
+creates the `.kxai/` template files when absent, loads `.kxai/.env` when
+present, parses `.kxai/kxai.toml`, resolves credentials, validates the complete
+configuration, and returns an immutable `ResolvedDaemonConfig`.
 
-Located at project root in `.kxai/`. A commented-out template is auto-generated on first daemon start. The file is optional — all settings have defaults.
+## Defaults
+
+| Setting | Default |
+|---|---|
+| `port` | `42137` |
+| `http_port` | `42138` |
+| `workers` | `5` |
+| `llm_provider` | `mock` (deterministic offline backend) |
+| `repo_path` | absent (volatile in-memory repository) |
+| `auto_compact` | `true` |
+| `auto_compact_threshold` | `80` |
+| model/base URL/temperature/context window | provider default or unset |
+
+No provider, credential, config file, repository directory, network service,
+or environment variable is required to start the default daemon.
+
+## Project files
+
+### `.kxai/kxai.toml`
+
+Every field is optional:
 
 ```toml
-# LLM provider: mock, openai, anthropic, gemini, deepseek, groq,
-#   lm-studio, ollama, openrouter, z-ai, 302-ai, opencode-proxy, opencode-zen
 # llm_provider = "mock"
-
-# API key — can also be set via {PROVIDER}_API_KEY or KXAI_LLM_API_KEY env var.
 # llm_api_key = "sk-..."
-
-# Model name (required except deepseek-chat, OpenRouter auto, and Zen big-pickle)
-# llm_model = "claude-sonnet-4-20250514"
-
-# Base URL override (provider-dependent default)
-# llm_base_url = "https://api.anthropic.com"
-
-# Optional temperature (omitted unless configured)
+# llm_model = "provider-model"
+# llm_base_url = "https://provider.example/v1"
 # llm_temperature = 0.7
+# context_window = 200000
 
-# TCP port (default 42137)
+auto_compact = true
+auto_compact_threshold = 80
+
 # port = 42137
-
-# Worker threads (default 5)
+# http_port = 42138
 # workers = 5
 
-# HTTP dashboard port (default 42138)
-# http_port = 42138
-
-# Repository path (default: in-memory mock)
+# Omit for the in-memory repository.
 # repo_path = "."
 
-# Sandbox limits
 # [sandbox]
 # max_blob_size = 1_048_576
 ```
 
-All fields are `Option<T>` in the `DaemonConfig` struct — any subset of settings can be present.
+The accepted top-level fields are exactly:
 
-## Configuration Struct
-
-```rust
-#[derive(Debug, Clone, Deserialize, Default)]
-pub struct DaemonConfig {
-    pub port: Option<u16>,
-    pub workers: Option<usize>,
-    pub llm_provider: Option<String>,
-    pub llm_api_key: Option<String>,
-    pub llm_model: Option<String>,
-    pub llm_base_url: Option<String>,
-    pub llm_temperature: Option<f64>,
-    pub repo_path: Option<PathBuf>,
-    pub http_port: Option<u16>,
-    pub sandbox: Option<SandboxConfig>,
-}
+```text
+port, http_port, workers, repo_path,
+llm_provider, llm_api_key, llm_model, llm_base_url,
+llm_temperature, context_window,
+auto_compact, auto_compact_threshold, sandbox
 ```
 
-Config loading is lazy — `DaemonConfig::load(project_root)` reads `.kxai/kxai.toml` if it exists and parses it with `toml::from_str`. Parse errors produce a warning and fall back to defaults.
+Unknown fields and malformed TOML are startup errors. The daemon no longer
+logs a warning and silently falls back to defaults, because that can run with a
+different repository, provider, or listener than the operator requested.
 
-## CLI Flags
+### `.kxai/.env`
 
-### Daemon (`kxaid`)
+This optional file is loaded before credential resolution. A malformed file is
+a startup error. It is intended for provider credentials, for example:
 
+```dotenv
+ANTHROPIC_API_KEY=...
 ```
+
+Do not commit `.kxai/.env`. Configuration debug output redacts API-key values,
+and daemon status/profile/event DTOs have no credential fields.
+
+### `.kxai/agents.toml` and prompts
+
+Agent profiles may select a provider/model, context window, prompt, and tool
+permissions. Profile resolution and backend health are application-owned.
+Private profile credentials and prompt text are not returned by daemon status
+or profile RPCs.
+
+## Daemon CLI
+
+```text
 Usage: kxaid [OPTIONS]
 
-Options:
-      --port <PORT>                  TCP port [default: 42137]
-      --workers <WORKERS>            Worker threads [default: 5]
-      --repo-path <REPO_PATH>        Repository path (default: in-memory mock)
-      --llm-provider <LLM_PROVIDER>  LLM provider: mock, openai, anthropic,
-                                     gemini, deepseek, groq, lm-studio, ollama,
-                                     openrouter, z-ai, 302-ai,
-                                     opencode-proxy, opencode-zen
-      --llm-api-key <LLM_API_KEY>    LLM API key (env: KXAI_LLM_API_KEY)
-      --llm-model <LLM_MODEL>        Model name override
-      --llm-base-url <LLM_BASE_URL>  Base URL override
-      --llm-temperature <LLM_TEMPERATURE>  Temperature [default: 0.7]
-      --http-port <HTTP_PORT>        HTTP dashboard port [default: 42138]
-  -h, --help                         Print help
-  -V, --version                      Print version
+      --port <PORT>
+      --workers <WORKERS>
+      --repo-path <REPO_PATH>
+      --llm-provider <LLM_PROVIDER>
+      --llm-api-key <LLM_API_KEY>
+      --llm-model <LLM_MODEL>
+      --llm-base-url <LLM_BASE_URL>
+      --llm-temperature <TEMPERATURE>
+      --context-window <TOKENS>
+      --http-port <HTTP_PORT>
 ```
 
-### CLI (`kxai`)
+The TCP and HTTP listeners are both always started on `127.0.0.1`. The
+`--http-port` option changes the always-on HTTP/REST/SSE listener; it is not an
+enable switch.
 
-```
-Usage: kxai <COMMAND>
+## Credential resolution
 
-Commands:
-  task    Manage tasks (create, list, status, cancel, retry)
-  agent   Manage agents (list, inspect, kill)
-  chat    Interactive chat with conversational agent
-  start   Run runtime in daemon mode
-  status  Show system status
-  trace   Show trace for a task
-  log     Show log for a task
-  metrics Show metrics
-  config  Manage configuration (show, validate)
-  help    Print this message or the help of the given subcommand
-```
+For the selected provider, credentials are resolved in this order:
 
-### TUI (`kxai-tui`)
+1. explicit `--llm-api-key`;
+2. `llm_api_key` in `.kxai/kxai.toml`;
+3. provider-specific environment names such as `ANTHROPIC_API_KEY`;
+4. `KXAI_LLM_API_KEY`.
 
-No CLI flags. Connects to a running daemon via auto-discovered port.
+Empty values are ignored. `mock` needs no key. If a configured real provider
+is missing a key or has invalid startup settings, the daemon remains available
+for status and reports a typed provider readiness error; provider-backed work
+fails explicitly rather than silently using another backend.
 
-### Task Create Options (`kxai task create`)
+## Validation
 
-```
-Usage: kxai task create <DESCRIPTION> [OPTIONS]
+Configuration resolution rejects:
 
-Options:
-  -t, --targets <TARGETS>      Repository-relative target file paths
-      --kind <KIND>            Task kind: implement, fix, refactor, review, test
-                                 [default: implement]
-      --workers <WORKERS>      Worker thread count
-      --retry-limit <RETRY_LIMIT>  [default: 3]
-      --timeout <TIMEOUT>      Timeout in seconds
-      --llm-provider <PROVIDER>
-      --llm-api-key <KEY>      env: KXAI_LLM_API_KEY
-      --llm-model <MODEL>
-      --llm-base-url <URL>
-      --llm-temperature <TEMP>
-      --repo-path <PATH>
-      --connect                Connect to running daemon (instead of self-contained)
-  -h, --help                   Print help
-```
+- TCP or HTTP port zero;
+- identical TCP and HTTP ports;
+- zero workers;
+- an empty provider selector;
+- a zero context window;
+- a non-finite temperature;
+- `auto_compact_threshold` outside `51..=95`.
 
-## API Key Resolution
+Repository-relative task targets are validated separately by `TaskService`.
+When `repo_path` is configured, `FilesystemRepository` uses the optional
+`[sandbox]` storage limits. These storage limits are not an OS process or
+network sandbox.
 
-API keys are resolved in this priority order:
+## Other executables
 
-1. `--llm-api-key` CLI flag
-2. `llm_api_key` config file setting
-3. `{PROVIDER}_API_KEY` environment variable (e.g., `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`)
-4. `KXAI_LLM_API_KEY` environment variable (fallback)
-5. Provider-specific default (may be empty)
+The CLI has command-specific self-contained settings in addition to connected
+daemon operation. Phase 9 will consolidate its remaining runtime assembly onto
+the same application resolver. The TUI and GUI discover a running daemon and
+do not parse the daemon config file as a second source of truth.
 
-## Sandbox Limits
-
-When a `repo_path` is configured, the daemon creates a `FilesystemRepository` with an optional `SandboxConfig`:
-
-```toml
-[sandbox]
-max_blob_size = 1_048_576  # Max blob size in bytes (optional, no limit when absent)
-```
-
----
-
-## Related Documents
+## Related documents
 
 | Document | Relationship |
-|----------|-------------|
-| [Architecture](../architecture/architecture.md) | The system being configured |
-| [Project Structure](../architecture/project-structure.md) | How config files relate to crate layout |
-| [Glossary](glossary.md) | Configuration-related terminology |
+|---|---|
+| [Architecture](architecture.md) | Runtime and daemon ownership |
+| [Project Structure](project-structure.md) | Package boundaries |
+| [Interaction Model](../agents/interaction-model.md) | TCP, HTTP, and event contracts |
+| [Phase 7 Migration](../migrations/phase-7-daemon-application.md) | Breaking daemon/config changes |

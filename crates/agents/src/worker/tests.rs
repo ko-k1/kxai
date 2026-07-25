@@ -1,32 +1,65 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use chrono::Utc;
 use kxai_core::agent::AgentBehavior;
-use kxai_core::event::EventBus;
+use kxai_core::event::{EventBus, EventCursor};
 use kxai_core::message::Mailbox;
+use kxai_core::model::{Conversation, Response, SamplingBackend};
+use kxai_core::repository::{Repository, WorkspaceRepository};
 use kxai_core::tool::ToolCall;
-use kxai_infrastructure::llm::{Conversation, Response, SamplingBackend};
-use kxai_infrastructure::repository::{MockRepository, Repository};
-use kxai_shared::error::LLMError;
+use kxai_shared::error::{LLMError, ProviderErrorKind};
 use kxai_shared::event::{ChangeType, Event};
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::task::{
     ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
 };
+
+use crate::test_support::TestRepository;
+use crate::{build_code_system_prompt, code_repository_tools};
 use serde_json::json;
 
-use super::WorkerAgent;
+use super::{
+    CodeBehaviorFactory, CodeModelContext, CodeWorkerAgent, CodeWorkerBuildError, CodeWorkerInput,
+    WorkerClock,
+};
 
 struct ScriptedBackend {
-    responses: Mutex<VecDeque<Response>>,
+    responses: Mutex<VecDeque<Result<Response, LLMError>>>,
     conversations: Mutex<Vec<Conversation>>,
+}
+
+struct ScriptedClock {
+    instants: Mutex<VecDeque<Instant>>,
+}
+
+impl ScriptedClock {
+    fn new(instants: impl IntoIterator<Item = Instant>) -> Self {
+        Self {
+            instants: Mutex::new(instants.into_iter().collect()),
+        }
+    }
+}
+
+impl WorkerClock for ScriptedClock {
+    fn now(&self) -> Instant {
+        self.instants
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("scripted clock exhausted")
+    }
 }
 
 impl ScriptedBackend {
     fn new(responses: Vec<Response>) -> Self {
+        Self::with_results(responses.into_iter().map(Ok).collect())
+    }
+
+    fn with_results(responses: Vec<Result<Response, LLMError>>) -> Self {
         Self {
             responses: Mutex::new(responses.into()),
             conversations: Mutex::new(Vec::new()),
@@ -44,7 +77,7 @@ impl SamplingBackend for ScriptedBackend {
             .pop_front()
             .ok_or_else(|| LLMError::InvalidResponse {
                 reason: "no scripted response".into(),
-            })
+            })?
     }
 }
 
@@ -102,19 +135,80 @@ fn task(path: &str) -> Task {
 async fn run_worker(
     task: Task,
     backend: Arc<dyn SamplingBackend>,
-    repo: Arc<MockRepository>,
+    repo: Arc<TestRepository>,
 ) -> (kxai_core::agent::AgentOutput, EventBus) {
     let agent_id = AgentId::new();
-    let agent = WorkerAgent::new(task, agent_id, backend, repo, "test-model".into()).unwrap();
+    let agent = build_worker(task, agent_id, backend, repo).await.unwrap();
     let mut mailbox = Mailbox::new(agent_id);
     let bus = EventBus::new();
     let output = agent.execute(&mut mailbox, &bus).await.unwrap();
     (output, bus)
 }
 
+async fn build_worker(
+    task: Task,
+    agent_id: AgentId,
+    backend: Arc<dyn SamplingBackend>,
+    repo: Arc<TestRepository>,
+) -> Result<CodeWorkerAgent, CodeWorkerBuildError> {
+    build_worker_with_factory(
+        task,
+        agent_id,
+        backend,
+        repo,
+        CodeBehaviorFactory::default(),
+    )
+    .await
+}
+
+async fn build_worker_with_factory(
+    task: Task,
+    agent_id: AgentId,
+    backend: Arc<dyn SamplingBackend>,
+    repo: Arc<TestRepository>,
+    factory: CodeBehaviorFactory,
+) -> Result<CodeWorkerAgent, CodeWorkerBuildError> {
+    let writable_paths = if task.tool_permissions.write {
+        task.writable_paths()
+    } else {
+        Vec::new()
+    };
+    let repository: Arc<dyn Repository> = Arc::new(WorkspaceRepository::new(repo));
+    let tools = code_repository_tools(
+        repository.clone(),
+        task.tool_permissions.read,
+        writable_paths,
+    );
+    let model = CodeModelContext::new(
+        backend,
+        "test-model".into(),
+        build_code_system_prompt(&task.target_paths()),
+        None,
+    );
+    factory
+        .create(CodeWorkerInput::new(
+            task, agent_id, repository, tools, model,
+        ))
+        .await
+}
+
+async fn worker_build_error(task: Task, repo: Arc<TestRepository>) -> CodeWorkerBuildError {
+    match build_worker(
+        task,
+        AgentId::new(),
+        Arc::new(ScriptedBackend::new(Vec::new())),
+        repo,
+    )
+    .await
+    {
+        Ok(_) => panic!("invalid worker input unexpectedly built a code worker"),
+        Err(error) => error,
+    }
+}
+
 #[tokio::test]
 async fn worker_returns_text_response() {
-    let repo = Arc::new(MockRepository::new());
+    let repo = Arc::new(TestRepository::new());
     repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
         .await
         .unwrap();
@@ -127,7 +221,7 @@ async fn worker_returns_text_response() {
     assert!(output.changes.is_empty());
     assert_eq!(output.model, "test-model");
 
-    let events = bus.replay(0).await;
+    let events = bus.replay(EventCursor::START).await.unwrap().records;
     let telemetry = events
         .iter()
         .find_map(|record| match &record.event {
@@ -149,8 +243,48 @@ async fn worker_returns_text_response() {
 }
 
 #[tokio::test]
+async fn worker_latency_uses_the_injected_monotonic_clock() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 7, vec![])]));
+    let started = Instant::now();
+    let clock = Arc::new(ScriptedClock::new([
+        started,
+        started + Duration::from_millis(1_234),
+    ]));
+    let agent_id = AgentId::new();
+    let agent = build_worker_with_factory(
+        task("src/lib.rs"),
+        agent_id,
+        backend,
+        repo,
+        CodeBehaviorFactory::new(clock),
+    )
+    .await
+    .unwrap();
+    let mut mailbox = Mailbox::new(agent_id);
+    let bus = EventBus::new();
+
+    let output = agent.execute(&mut mailbox, &bus).await.unwrap();
+
+    assert_eq!(output.latency_ms, 1_234);
+    let events = bus.replay(EventCursor::START).await.unwrap().records;
+    assert!(events.iter().any(|record| {
+        matches!(
+            record.event,
+            Event::AIThinkCompleted {
+                latency_ms: 1_234,
+                ..
+            }
+        )
+    }));
+}
+
+#[tokio::test]
 async fn worker_executes_tool_call() {
-    let repo = Arc::new(MockRepository::new());
+    let repo = Arc::new(TestRepository::new());
     repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
         .await
         .unwrap();
@@ -168,7 +302,7 @@ async fn worker_executes_tool_call() {
     assert_eq!(output.reasoning, "read done");
     assert_eq!(output.token_usage, 8);
     assert!(output.changes.is_empty());
-    let events = bus.replay(0).await;
+    let events = bus.replay(EventCursor::START).await.unwrap().records;
     assert!(events.iter().any(|record| {
         matches!(
             &record.event,
@@ -180,7 +314,7 @@ async fn worker_executes_tool_call() {
 
 #[tokio::test]
 async fn worker_succeeds_after_tool_turn_continuation() {
-    let repo = Arc::new(MockRepository::new());
+    let repo = Arc::new(TestRepository::new());
     repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
         .await
         .unwrap();
@@ -209,7 +343,7 @@ async fn worker_succeeds_after_tool_turn_continuation() {
 
 #[tokio::test]
 async fn worker_errors_when_total_turn_guard_is_exhausted() {
-    let repo = Arc::new(MockRepository::new());
+    let repo = Arc::new(TestRepository::new());
     repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
         .await
         .unwrap();
@@ -229,8 +363,9 @@ async fn worker_errors_when_total_turn_guard_is_exhausted() {
     let backend = Arc::new(ScriptedBackend::new(responses));
     let task = task("src/lib.rs");
     let agent_id = AgentId::new();
-    let agent =
-        WorkerAgent::new(task, agent_id, backend.clone(), repo, "test-model".into()).unwrap();
+    let agent = build_worker(task, agent_id, backend.clone(), repo)
+        .await
+        .unwrap();
     let mut mailbox = Mailbox::new(agent_id);
     let bus = EventBus::new();
 
@@ -245,7 +380,7 @@ async fn worker_errors_when_total_turn_guard_is_exhausted() {
 
 #[tokio::test]
 async fn worker_denies_out_of_scope_write() {
-    let repo = Arc::new(MockRepository::new());
+    let repo = Arc::new(TestRepository::new());
     repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
         .await
         .unwrap();
@@ -265,7 +400,7 @@ async fn worker_denies_out_of_scope_write() {
 
     assert!(output.changes.is_empty());
     assert!(!repo.exists(&PathBuf::from("src/other.rs")).await.unwrap());
-    let events = bus.replay(0).await;
+    let events = bus.replay(EventCursor::START).await.unwrap().records;
     assert!(events.iter().any(|record| {
         matches!(
             &record.event,
@@ -277,7 +412,7 @@ async fn worker_denies_out_of_scope_write() {
 
 #[tokio::test]
 async fn worker_reports_unknown_tool() {
-    let repo = Arc::new(MockRepository::new());
+    let repo = Arc::new(TestRepository::new());
     repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
         .await
         .unwrap();
@@ -293,7 +428,7 @@ async fn worker_reports_unknown_tool() {
     let (output, bus) = run_worker(task("src/lib.rs"), backend, repo).await;
 
     assert_eq!(output.reasoning, "recovered");
-    let events = bus.replay(0).await;
+    let events = bus.replay(EventCursor::START).await.unwrap().records;
     assert!(events.iter().any(|record| {
         matches!(
             &record.event,
@@ -305,7 +440,7 @@ async fn worker_reports_unknown_tool() {
 
 #[tokio::test]
 async fn worker_tracks_created_output_change() {
-    let repo = Arc::new(MockRepository::new());
+    let repo = Arc::new(TestRepository::new());
     let backend = Arc::new(ScriptedBackend::new(vec![
         response(
             "creating",
@@ -330,7 +465,7 @@ async fn worker_tracks_created_output_change() {
 
 #[tokio::test]
 async fn worker_tracks_modified_output_without_mutating_shared_repository() {
-    let repo = Arc::new(MockRepository::new());
+    let repo = Arc::new(TestRepository::new());
     repo.write_file(&PathBuf::from("src/lib.rs"), b"old")
         .await
         .unwrap();
@@ -355,4 +490,173 @@ async fn worker_tracks_modified_output_without_mutating_shared_repository() {
         repo.read_file(&PathBuf::from("src/lib.rs")).await.unwrap(),
         b"old"
     );
+}
+
+#[tokio::test]
+async fn worker_build_rejects_non_file_task_shape_with_typed_error() {
+    let repo = Arc::new(TestRepository::new());
+    let backend = Arc::new(ScriptedBackend::new(vec![response("unused", 1, vec![])]));
+    let mut unsupported = task("src/lib.rs");
+    unsupported.context_refs[0].kind = ContextKind::Symbol;
+
+    let error = match build_worker(unsupported, AgentId::new(), backend, repo).await {
+        Ok(_) => panic!("unsupported context unexpectedly built a code worker"),
+        Err(error) => error,
+    };
+
+    assert!(matches!(
+        error,
+        CodeWorkerBuildError::UnsupportedContextKind {
+            kind: ContextKind::Symbol,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn worker_build_rejects_empty_description() {
+    let mut invalid = task("src/lib.rs");
+    invalid.description = " \t".into();
+
+    let error = worker_build_error(invalid, Arc::new(TestRepository::new())).await;
+
+    assert!(matches!(error, CodeWorkerBuildError::EmptyDescription));
+}
+
+#[tokio::test]
+async fn worker_build_rejects_missing_file_scope() {
+    let mut invalid = task("src/lib.rs");
+    invalid.context_refs.clear();
+
+    let error = worker_build_error(invalid, Arc::new(TestRepository::new())).await;
+
+    assert!(matches!(error, CodeWorkerBuildError::MissingFileScope));
+}
+
+#[tokio::test]
+async fn worker_build_rejects_zero_token_budget() {
+    let mut invalid = task("src/lib.rs");
+    invalid.budget.max_tokens = 0;
+
+    let error = worker_build_error(invalid, Arc::new(TestRepository::new())).await;
+
+    assert!(matches!(error, CodeWorkerBuildError::ZeroTokenBudget));
+}
+
+#[tokio::test]
+async fn worker_build_rejects_invalid_repository_path_before_execution() {
+    let repo = Arc::new(TestRepository::new());
+    let backend = Arc::new(ScriptedBackend::new(vec![response("unused", 1, vec![])]));
+
+    let error = match build_worker(task("../outside.rs"), AgentId::new(), backend, repo).await {
+        Ok(_) => panic!("invalid repository path unexpectedly built a code worker"),
+        Err(error) => error,
+    };
+
+    assert!(matches!(
+        error,
+        CodeWorkerBuildError::InvalidContextPath { .. }
+    ));
+}
+
+#[tokio::test]
+async fn worker_build_rejects_oversized_repository_context() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/large.rs"), &vec![b'x'; 1024 * 1024 + 1])
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![response("unused", 1, vec![])]));
+
+    let error = match build_worker(task("src/large.rs"), AgentId::new(), backend, repo).await {
+        Ok(_) => panic!("oversized repository context unexpectedly built a code worker"),
+        Err(error) => error,
+    };
+
+    assert!(matches!(
+        error,
+        CodeWorkerBuildError::ContextFileTooLarge {
+            size: 1_048_577,
+            limit: 1_048_576,
+            ..
+        }
+    ));
+}
+
+#[tokio::test]
+async fn worker_build_rejects_oversized_aggregate_repository_context() {
+    const MIB: usize = 1024 * 1024;
+
+    let repo = Arc::new(TestRepository::new());
+    let mut invalid = task("src/context_0.rs");
+    for index in 1..5 {
+        invalid.context_refs.push(ContextRef {
+            kind: ContextKind::File,
+            id: format!("src/context_{index}.rs"),
+            scope: Scope::ReadOnly,
+        });
+    }
+    for index in 0..5 {
+        repo.write_file(
+            &PathBuf::from(format!("src/context_{index}.rs")),
+            &vec![b'x'; MIB],
+        )
+        .await
+        .unwrap();
+    }
+
+    let error = worker_build_error(invalid, repo).await;
+
+    assert!(matches!(
+        error,
+        CodeWorkerBuildError::ContextTotalTooLarge {
+            size: 5_242_880,
+            limit: 4_194_304,
+        }
+    ));
+}
+
+#[tokio::test]
+async fn worker_build_rejects_multiple_writable_targets() {
+    let repo = Arc::new(TestRepository::new());
+    let backend = Arc::new(ScriptedBackend::new(vec![response("unused", 1, vec![])]));
+    let mut unsupported = task("src/lib.rs");
+    unsupported.context_refs.push(ContextRef {
+        kind: ContextKind::File,
+        id: "src/other.rs".into(),
+        scope: Scope::ReadWrite,
+    });
+
+    let error = match build_worker(unsupported, AgentId::new(), backend, repo).await {
+        Ok(_) => panic!("multi-writable context unexpectedly built a code worker"),
+        Err(error) => error,
+    };
+
+    assert!(matches!(
+        error,
+        CodeWorkerBuildError::MultipleWritableTargets { count: 2 }
+    ));
+}
+
+#[tokio::test]
+async fn provider_failure_is_returned_as_agent_failure() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"old")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::with_results(vec![Err(
+        LLMError::provider_error("test", ProviderErrorKind::Network, None, None, "offline"),
+    )]));
+    let agent_id = AgentId::new();
+    let agent = build_worker(task("src/lib.rs"), agent_id, backend, repo)
+        .await
+        .unwrap();
+    let mut mailbox = Mailbox::new(agent_id);
+
+    let error = agent
+        .execute(&mut mailbox, &EventBus::new())
+        .await
+        .unwrap_err();
+
+    assert!(error.to_string().contains("backend think error"));
+    assert!(error.to_string().contains("offline"));
 }

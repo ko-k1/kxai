@@ -1,5 +1,31 @@
-use kxai_shared::protocol::ChatFailure;
+use std::path::PathBuf;
+
+use kxai_protocol::{ChatFailure, EventGap};
 use thiserror::Error;
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ProtocolViolation {
+    #[error("expected {expected}, received a different frame type")]
+    UnexpectedFrame { expected: &'static str },
+
+    #[error("response ID mismatch: expected {expected}, received {received}")]
+    ResponseIdMismatch { expected: u64, received: u64 },
+
+    #[error("subscription ID mismatch: expected {expected}, received {received}")]
+    SubscriptionIdMismatch { expected: u64, received: u64 },
+
+    #[error("chat delta ID mismatch: expected {expected}, received {received}")]
+    ChatDeltaIdMismatch { expected: u64, received: u64 },
+
+    #[error("unsupported response protocol version {received}")]
+    UnsupportedProtocolVersion { received: u16 },
+
+    #[error("{method} response omitted its result")]
+    MissingResult { method: String },
+
+    #[error("invalid {method} result: {message}")]
+    InvalidResult { method: String, message: String },
+}
 
 #[derive(Debug, Error)]
 pub enum ClientError {
@@ -8,6 +34,23 @@ pub enum ClientError {
 
     #[error("connection refused: {0}")]
     ConnectionRefused(String),
+
+    #[error("invalid daemon endpoint {endpoint}: {reason}")]
+    InvalidEndpoint { endpoint: String, reason: String },
+
+    #[error("unsupported daemon endpoint schema {version}; maximum supported is {maximum}")]
+    UnsupportedEndpointVersion { version: u16, maximum: u16 },
+
+    #[error("failed to {operation} daemon endpoint file {path}: {source}")]
+    EndpointFile {
+        operation: &'static str,
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("invalid daemon endpoint file {path}: {reason}")]
+    InvalidEndpointFile { path: PathBuf, reason: String },
 
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
@@ -21,11 +64,14 @@ pub enum ClientError {
     #[error("daemon chat error: {0}")]
     Chat(Box<ChatFailure>),
 
+    #[error("event stream requires snapshot resynchronization: {0:?}")]
+    EventGap(Box<EventGap>),
+
     #[error("frame too large: {len} bytes exceeds {max}")]
     FrameTooLarge { len: usize, max: usize },
 
-    #[error("unexpected response type")]
-    UnexpectedResponse,
+    #[error("protocol violation: {0}")]
+    ProtocolViolation(#[from] ProtocolViolation),
 
     #[error("connection closed")]
     ConnectionClosed,
@@ -34,5 +80,17 @@ pub enum ClientError {
 impl From<ChatFailure> for ClientError {
     fn from(failure: ChatFailure) -> Self {
         Self::Chat(Box::new(failure))
+    }
+}
+
+impl From<kxai_protocol::ProtocolError> for ClientError {
+    fn from(error: kxai_protocol::ProtocolError) -> Self {
+        match error {
+            kxai_protocol::ProtocolError::Io(error) => Self::Io(error),
+            kxai_protocol::ProtocolError::Json(error) => Self::Json(error),
+            kxai_protocol::ProtocolError::FrameTooLarge { len, max } => {
+                Self::FrameTooLarge { len, max }
+            }
+        }
     }
 }

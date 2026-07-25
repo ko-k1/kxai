@@ -1,6 +1,5 @@
 use kxai_core::chat::{ChatBackend, ChatResponse};
-use kxai_shared::protocol::ChatFailure;
-use kxai_shared::protocol::LlmRequestContext;
+use kxai_core::chat::{ChatFailure, LlmRequestContext};
 
 const COMPACT_SYSTEM_PROMPT: &str = "\
 You are a conversation compaction specialist. Your task is to summarize the provided chat messages into a compact, structured summary that preserves essential information while dramatically reducing token count.

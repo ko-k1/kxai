@@ -2,7 +2,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Args;
-use kxai_core::runtime::RuntimeCommand;
 use tracing::{error, info};
 
 use crate::commands::init::{CliConfig, initialize_runtime};
@@ -47,9 +46,8 @@ pub async fn handle_start(cmd: StartCommand) -> anyhow::Result<()> {
     // Reuse the shared initializer to avoid duplicating runtime setup logic
     let ctx = initialize_runtime(config).await?;
     let event_bus = ctx.event_bus.clone();
-    let scheduler = ctx.scheduler.clone();
-    let cmd_tx = ctx.cmd_tx.clone();
-    let runtime_handle = ctx.runtime_handle;
+    let runtime = ctx.runtime;
+    let runtime_task = ctx.runtime_task;
 
     info!("daemon started, waiting for ctrl-c");
     let mut interval = tokio::time::interval(Duration::from_secs(30));
@@ -62,19 +60,20 @@ pub async fn handle_start(cmd: StartCommand) -> anyhow::Result<()> {
             }
             _ = interval.tick() => {
                 count += 1;
-                let running = scheduler.read().await.running_count();
-                let queued = scheduler.read().await.queued_count();
+                let snapshot = runtime.snapshot().await?;
+                let running = snapshot.running_count();
+                let queued = snapshot.queued_count();
                 let events = event_bus.event_count().await;
                 info!("[heartbeat #{count}] running={running} queued={queued} total_events={events}");
             }
         }
     }
 
-    if let Err(e) = cmd_tx.send(RuntimeCommand::Shutdown).await {
+    if let Err(e) = runtime.shutdown().await {
         error!("failed to send shutdown: {e}");
     }
 
-    match runtime_handle.await {
+    match runtime_task.await {
         Ok(_) => info!("runtime shut down cleanly"),
         Err(e) => error!("runtime task failed: {e}"),
     }
