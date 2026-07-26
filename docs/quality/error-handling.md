@@ -9,9 +9,18 @@ reading_order: 7
 
 # Error Handling
 
+Status: **Current shared error types with Future recovery/escalation design** as
+of 2026-07-26. The type hierarchy is source-backed; unless explicitly marked
+Current, recovery tables and escalation flows below are target policy rather
+than implemented automation.
+
 ## Design Principle
 
-Errors are **first-class types**, not strings. Every error has a defined type, a recovery strategy, and an escalation path. The system NEVER silences errors — every error is logged, traced, and either handled or escalated.
+Current package boundaries prefer typed domain errors and coded protocol
+errors. Some adapter and internal failures still carry strings. The target
+policy is that every operational error has a defined recovery or terminal
+path; the repository does not claim a durable trace or automated human
+escalation for every failure.
 
 ```
 Error Occurs
@@ -119,6 +128,55 @@ RepoError::MergeConflict  Agent cannot handle      Event published
    lag is repaired from retained journal cursors or terminated with an
    explicit snapshot-resynchronization gap.
 
+### Daemon Client Errors
+
+`kxai-client::ClientError` keeps connection, endpoint-file, daemon, event-gap,
+frame-size, JSON/I/O, and protocol-invariant failures distinct. Discovery
+reports malformed or unreadable project/user endpoint records alongside
+candidate connection failures. A future endpoint schema produces
+`UnsupportedEndpointVersion` instead of being interpreted as a current
+record.
+
+`ClientError::ProtocolViolation` contains actionable invariants:
+
+- `ResponseIdMismatch`, `ChatDeltaIdMismatch`, and
+  `SubscriptionIdMismatch`;
+- `UnexpectedFrame` when a response or subscription frame has the wrong
+  shape;
+- `UnsupportedProtocolVersion`;
+- `MissingResult` and `InvalidResult` for typed RPC result failures.
+
+On the current single-flight connection model, these are terminal errors for
+the operation. The client never discards an unexpected frame and waits for a
+later match. `ConnectionClosed` means EOF arrived before a required response;
+`FrameTooLarge` is raised before allocating the declared body.
+
+`ClientError::EventGap` is not an ordinary transport retry. The consumer must
+refresh its task/status snapshots and resume from `gap.next_cursor`.
+`EventStream::checkpoint()` and `reconnect()` are for ordinary disconnects,
+where the next undelivered cursor is still meaningful.
+
+## TUI and chat backpressure
+
+Chat event and stream channels are bounded contracts, not best-effort
+unbounded logs. Async producers await capacity so backpressure stays local to
+the owned chat task. Provider parsers that cannot await use
+`try_send_stream_delta`: a full 64-item stream is
+`ChatStreamSaturated`, while a closed presentation receiver is ignored because
+the final provider/RPC response remains authoritative.
+
+TUI daemon command/result and shell-input queue failures are converted to
+visible connection/chat status. Dropping a daemon, connection, compaction,
+agent-turn, or shell owner cancels or joins its work; a detached task is not a
+recovery strategy. The GUI EventFrame path is the documented Phase 11
+exception until its reducer/gateway refactor.
+
+TUI session persistence rejects unsupported future versions and malformed
+non-empty records. A committed partial multi-file transaction is replayed
+idempotently at startup; an uncommitted staging directory is removed. Legacy
+format migration writes version 1 only after successful decoding, so an error
+does not silently discard the source history.
+
 ## Recovery Strategies
 
 ```rust
@@ -218,6 +276,30 @@ fn handle_task_failure(failed_task: &Task, graph: &TaskGraph) {
     }
 }
 ```
+
+## CLI boundary
+
+`kxai` converts failures to one of five non-success categories at the
+presentation boundary:
+
+| Exit | Category | Boundary rule |
+|---:|---|---|
+| 1 | internal | invariant, malformed typed result, uncategorized legacy RPC, or local I/O bug |
+| 2 | invalid input | parser/ID/path/config validation or coded invalid/not-found RPC |
+| 3 | unavailable | connect/disconnect, event retention gap, closed task stream, or timeout |
+| 4 | unsupported | deliberately absent operation such as agent inspection |
+| 5 | operation failed | task failure or coded conflict/permission/provider rejection |
+
+Status `0` is reserved for completed operations and documented valid no-ops.
+Command handlers return `CliError`; `main` prints it once to stderr and returns
+the mapped status. Structured stdout is therefore not contaminated by errors.
+
+`DaemonClient` retains optional `ProtocolErrorCode` in `ClientError::Daemon`.
+The CLI gateway maps known codes and treats uncoded legacy daemon errors as
+internal because guessing from message text is unstable. Event gaps are
+unavailable/resynchronization failures, not internal bugs. A task terminal
+failure is rendered, then returned as `OperationFailed` rather than successful
+completion.
 
 ## Logging Conventions
 

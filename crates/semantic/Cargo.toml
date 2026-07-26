@@ -2,6 +2,7 @@
 name = "kxai-semantic"
 version.workspace = true
 edition.workspace = true
+publish = false
 
 [dependencies]
-kxai-shared = { path = "../shared" }
+thiserror.workspace = true

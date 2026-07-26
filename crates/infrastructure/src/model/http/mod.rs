@@ -10,7 +10,7 @@ use kxai_core::model::{ChatRetryStatus, ChatStreamDelta};
 use kxai_shared::error::{LLMError, ProviderErrorKind};
 use reqwest::header::HeaderMap;
 use reqwest::{RequestBuilder, Response};
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{Sender, channel};
 
 pub use error::{
     ClassifiedProviderError, classify_http_error, classify_llm_error, classify_reqwest_error,
@@ -57,11 +57,11 @@ pub struct AttemptMetadata {
 pub async fn run_with_retries<T, F, Fut>(
     provider: &str,
     model: &str,
-    stream_tx: Option<&UnboundedSender<ChatStreamDelta>>,
+    stream_tx: Option<&Sender<ChatStreamDelta>>,
     operation: F,
 ) -> Result<T, LLMError>
 where
-    F: FnMut(usize, UnboundedSender<ChatStreamDelta>) -> Fut,
+    F: FnMut(usize, Sender<ChatStreamDelta>) -> Fut,
     Fut: Future<Output = Result<T, ClassifiedProviderError>>,
 {
     run_with_retries_and_sleep(provider, model, stream_tx, operation, tokio::time::sleep).await
@@ -70,19 +70,19 @@ where
 async fn run_with_retries_and_sleep<T, F, Fut, S, Sleep>(
     provider: &str,
     model: &str,
-    stream_tx: Option<&UnboundedSender<ChatStreamDelta>>,
+    stream_tx: Option<&Sender<ChatStreamDelta>>,
     mut operation: F,
     mut sleep: S,
 ) -> Result<T, LLMError>
 where
-    F: FnMut(usize, UnboundedSender<ChatStreamDelta>) -> Fut,
+    F: FnMut(usize, Sender<ChatStreamDelta>) -> Fut,
     Fut: Future<Output = Result<T, ClassifiedProviderError>>,
     S: FnMut(Duration) -> Sleep,
     Sleep: Future<Output = ()>,
 {
     let mut slept = Duration::ZERO;
     for attempt in 1..=MAX_ATTEMPTS {
-        let (attempt_tx, mut attempt_rx) = unbounded_channel();
+        let (attempt_tx, mut attempt_rx) = channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let request = operation(attempt, attempt_tx);
         tokio::pin!(request);
         let mut emitted_partial = false;
@@ -92,7 +92,7 @@ where
                     while let Ok(delta) = attempt_rx.try_recv() {
                         emitted_partial |= !delta.reasoning.is_empty() || !delta.content.is_empty();
                         if let Some(stream_tx) = stream_tx {
-                            let _ = stream_tx.send(delta);
+                            let _ = stream_tx.send(delta).await;
                         }
                     }
                     break result;
@@ -100,7 +100,7 @@ where
                 Some(delta) = attempt_rx.recv() => {
                     emitted_partial |= !delta.reasoning.is_empty() || !delta.content.is_empty();
                     if let Some(stream_tx) = stream_tx {
-                        let _ = stream_tx.send(delta);
+                        let _ = stream_tx.send(delta).await;
                     }
                 }
             }
@@ -140,7 +140,7 @@ where
             "retrying complete provider attempt"
         );
         if let Some(stream_tx) = stream_tx {
-            let _ = stream_tx.send(ChatStreamDelta::retry(status));
+            let _ = stream_tx.send(ChatStreamDelta::retry(status)).await;
         }
         sleep(delay).await;
     }
@@ -691,7 +691,8 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn retry_status_marks_forwarded_partial_output_for_reset() {
-        let (stream_tx, mut stream_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (stream_tx, mut stream_rx) =
+            tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let result = run_with_retries(
             "test",
             "model",
@@ -700,6 +701,7 @@ mod tests {
                 if attempt == 1 {
                     attempt_tx
                         .send(ChatStreamDelta::content("partial"))
+                        .await
                         .unwrap();
                     return Err(ClassifiedProviderError::retryable(
                         LLMError::provider_error(

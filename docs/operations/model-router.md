@@ -9,6 +9,11 @@ reading_order: 7
 
 # Cost-Aware Model Router
 
+Status: **Future design** as of 2026-07-26. Current provider/model selection is
+explicit configuration plus named profiles; there is no cost/complexity
+router, tier enum, fallback chain, or automatic escalation. All sections below
+describe a proposal.
+
 ## Design Principle
 
 Not all tasks need the most powerful (and expensive) LLM. The system routes each task to the optimal model based on task type, complexity, cost, and latency requirements. **Cheap models first, escalate only when necessary.**

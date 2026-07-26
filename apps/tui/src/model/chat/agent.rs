@@ -1,6 +1,6 @@
 use ratatui::style::Color;
 
-use crate::view::theme::theme;
+use crate::theme::theme;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AgentType {

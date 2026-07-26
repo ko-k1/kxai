@@ -1,8 +1,11 @@
+//! Experimental semantic-index contracts and honest unsupported results.
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::graph::{CallGraph, DependencyGraph, OwnershipGraph, TraitImplGraph};
 use crate::symbols::{Symbol, SymbolTable};
+use crate::{ExperimentalError, ExperimentalResult};
 
 pub struct ValidationKind;
 
@@ -39,22 +42,16 @@ impl SemanticIndex {
         }
     }
 
-    pub fn get_changed_since(&self, _baseline: u64) -> Vec<String> {
-        Vec::new()
+    pub fn get_changed_since(&self, _baseline: u64) -> ExperimentalResult<Vec<String>> {
+        Err(ExperimentalError::not_implemented("get_changed_since"))
     }
 
-    pub fn impact_analysis(&self, _changed_files: &[PathBuf]) -> ImpactReport {
-        ImpactReport {
-            changed_symbols: Vec::new(),
-            affected_files: Vec::new(),
-            affected_tests: Vec::new(),
-            affected_traits: Vec::new(),
-            broken_interfaces: Vec::new(),
-        }
+    pub fn impact_analysis(&self, _changed_files: &[PathBuf]) -> ExperimentalResult<ImpactReport> {
+        Err(ExperimentalError::not_implemented("impact_analysis"))
     }
 
-    pub fn to_cache(&self) -> Vec<u8> {
-        bincode_cache(self)
+    pub fn to_cache(&self) -> ExperimentalResult<Vec<u8>> {
+        Err(ExperimentalError::not_implemented("to_cache"))
     }
 }
 
@@ -64,6 +61,31 @@ impl Default for SemanticIndex {
     }
 }
 
-fn bincode_cache(_index: &SemanticIndex) -> Vec<u8> {
-    Vec::new()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_analysis_and_cache_are_explicitly_unavailable() {
+        let index = SemanticIndex::new();
+
+        assert!(matches!(
+            index.get_changed_since(0),
+            Err(ExperimentalError::NotImplemented {
+                operation: "get_changed_since"
+            })
+        ));
+        assert!(matches!(
+            index.impact_analysis(&[]),
+            Err(ExperimentalError::NotImplemented {
+                operation: "impact_analysis"
+            })
+        ));
+        assert!(matches!(
+            index.to_cache(),
+            Err(ExperimentalError::NotImplemented {
+                operation: "to_cache"
+            })
+        ));
+    }
 }

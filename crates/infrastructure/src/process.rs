@@ -1,3 +1,5 @@
+mod sandbox;
+
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 use std::process::ExitStatus;
@@ -6,6 +8,8 @@ use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
+
+pub use sandbox::{SandboxDiff, ShellSandbox};
 
 use crate::project_path::{ProjectPathError, ProjectPathResolver};
 
@@ -62,12 +66,69 @@ impl CommandPolicy {
     }
 }
 
+#[derive(Debug, Clone)]
+pub struct ShellPolicy {
+    allow_shell: bool,
+    max_timeout: Duration,
+    blocked_commands: Vec<String>,
+    sandboxed: bool,
+}
+
+impl ShellPolicy {
+    pub fn denied() -> Self {
+        Self {
+            allow_shell: false,
+            max_timeout: Duration::from_secs(60),
+            blocked_commands: Vec::new(),
+            sandboxed: false,
+        }
+    }
+
+    pub fn development_tools() -> Self {
+        Self {
+            allow_shell: true,
+            max_timeout: Duration::from_secs(120),
+            blocked_commands: vec!["rm -rf /".into(), "mkfs".into(), "dd if=/dev/zero".into()],
+            sandboxed: true,
+        }
+    }
+
+    pub fn with_sandbox(mut self, sandboxed: bool) -> Self {
+        self.sandboxed = sandboxed;
+        self
+    }
+
+    pub fn permits_shell(&self) -> bool {
+        self.allow_shell
+    }
+
+    pub fn is_sandboxed(&self) -> bool {
+        self.sandboxed
+    }
+
+    fn validate(&self, command: &str) -> Result<(), ProcessError> {
+        if !self.allow_shell {
+            return Err(ProcessError::ShellDenied);
+        }
+        for blocked in &self.blocked_commands {
+            if command.contains(blocked.as_str()) {
+                return Err(ProcessError::BlockedCommand(blocked.clone()));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ProcessError {
     #[error("process execution is not authorized")]
     ExecutionDenied,
+    #[error("shell execution is not authorized")]
+    ShellDenied,
     #[error("program {0} is not allowed by command policy")]
     ProgramDenied(String),
+    #[error("command contains blocked pattern: {0}")]
+    BlockedCommand(String),
     #[error("argument {0:?} may address content outside the project")]
     UnsafeArgument(String),
     #[error(transparent)]
@@ -98,15 +159,32 @@ pub(crate) struct CapturedOutput {
 pub struct ProcessRunner {
     paths: ProjectPathResolver,
     policy: CommandPolicy,
+    shell_policy: Option<ShellPolicy>,
 }
 
 impl ProcessRunner {
     pub fn new(paths: ProjectPathResolver, policy: CommandPolicy) -> Self {
-        Self { paths, policy }
+        Self {
+            paths,
+            policy,
+            shell_policy: None,
+        }
+    }
+
+    pub fn new_shell(paths: ProjectPathResolver, shell_policy: ShellPolicy) -> Self {
+        Self {
+            paths,
+            policy: CommandPolicy::denied(),
+            shell_policy: Some(shell_policy),
+        }
     }
 
     pub fn policy(&self) -> &CommandPolicy {
         &self.policy
+    }
+
+    pub fn shell_policy(&self) -> Option<&ShellPolicy> {
+        self.shell_policy.as_ref()
     }
 
     pub async fn run(
@@ -137,6 +215,141 @@ impl ProcessRunner {
             stdout: output.stdout,
             stderr: output.stderr,
         })
+    }
+
+    pub async fn run_shell(
+        &self,
+        command: &str,
+        workdir: Option<&Path>,
+        requested_timeout: Duration,
+    ) -> Result<ProcessOutput, ProcessError> {
+        let shell_policy = self
+            .shell_policy
+            .as_ref()
+            .ok_or(ProcessError::ShellDenied)?;
+        shell_policy.validate(command)?;
+
+        let workdir = self
+            .paths
+            .resolve_directory(workdir.unwrap_or_else(|| Path::new(".")))?;
+        let timeout = requested_timeout.min(shell_policy.max_timeout);
+
+        #[cfg(unix)]
+        let mut cmd = {
+            let mut cmd = Command::new("bash");
+            cmd.arg("-c").arg(command);
+            cmd
+        };
+
+        #[cfg(windows)]
+        let mut cmd = {
+            if which::which("pwsh").is_ok() {
+                let mut cmd = Command::new("pwsh");
+                cmd.arg("-NoProfile")
+                    .arg("-NonInteractive")
+                    .arg("-Command")
+                    .arg(command);
+                cmd
+            } else {
+                let mut cmd = Command::new("cmd");
+                cmd.arg("/C").arg(command);
+                cmd
+            }
+        };
+
+        cmd.current_dir(workdir)
+            .kill_on_drop(true)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let output = run_bounded_output(cmd, timeout, MAX_PROCESS_STREAM_BYTES).await?;
+
+        Ok(ProcessOutput {
+            exit_code: output.status.code().unwrap_or(-1),
+            stdout: output.stdout,
+            stderr: output.stderr,
+        })
+    }
+
+    /// Run a shell command in a sandboxed environment.
+    ///
+    /// Creates a temporary copy of the project, executes the command there,
+    /// and only applies filesystem changes back if the command succeeds (exit 0).
+    /// On failure or timeout, the sandbox is discarded (rollback).
+    pub async fn run_shell_sandboxed(
+        &self,
+        command: &str,
+        workdir: Option<&Path>,
+        requested_timeout: Duration,
+    ) -> Result<ProcessOutput, ProcessError> {
+        let shell_policy = self
+            .shell_policy
+            .as_ref()
+            .ok_or(ProcessError::ShellDenied)?;
+        shell_policy.validate(command)?;
+
+        let real_root = self.paths.root().to_path_buf();
+        let sandbox = ShellSandbox::new(&real_root).await?;
+
+        let sandbox_workdir = if let Some(wd) = workdir {
+            Some(sandbox.resolve_workdir(wd)?)
+        } else {
+            None
+        };
+
+        let timeout = requested_timeout.min(shell_policy.max_timeout);
+
+        #[cfg(unix)]
+        let mut cmd = {
+            let mut cmd = Command::new("bash");
+            cmd.arg("-c").arg(command);
+            cmd
+        };
+
+        #[cfg(windows)]
+        let mut cmd = {
+            if which::which("pwsh").is_ok() {
+                let mut cmd = Command::new("pwsh");
+                cmd.arg("-NoProfile")
+                    .arg("-NonInteractive")
+                    .arg("-Command")
+                    .arg(command);
+                cmd
+            } else {
+                let mut cmd = Command::new("cmd");
+                cmd.arg("/C").arg(command);
+                cmd
+            }
+        };
+
+        cmd.current_dir(sandbox_workdir.as_deref().unwrap_or(sandbox.sandbox_root()))
+            .kill_on_drop(true)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let output = run_bounded_output(cmd, timeout, MAX_PROCESS_STREAM_BYTES).await?;
+
+        let exit_code = output.status.code().unwrap_or(-1);
+        let mut result = ProcessOutput {
+            exit_code,
+            stdout: output.stdout,
+            stderr: output.stderr,
+        };
+
+        if exit_code == 0 {
+            let diff = sandbox.commit().await?;
+            if !diff.is_empty() {
+                let summary = diff.summary();
+                let note = format!("\n\n[sandbox: {summary}]");
+                result.stdout.extend_from_slice(note.as_bytes());
+            }
+        } else {
+            sandbox.rollback();
+        }
+
+        Ok(result)
     }
 }
 
@@ -257,7 +470,8 @@ mod tests {
     use tokio::io::AsyncWriteExt;
 
     use super::{
-        CommandPolicy, ProcessError, ProcessRunner, read_bounded_stream, run_bounded_output,
+        CommandPolicy, ProcessError, ProcessRunner, ShellPolicy, read_bounded_stream,
+        run_bounded_output,
     };
     use crate::project_path::ProjectPathResolver;
 
@@ -489,6 +703,54 @@ mod tests {
                 Some(Path::new("outside-link")),
                 Duration::from_secs(1),
             )
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ProcessError::InvalidWorkdir(_)));
+    }
+
+    #[tokio::test]
+    async fn shell_permission_is_enforced() {
+        let root = tempfile::tempdir().unwrap();
+        let runner = ProcessRunner::new_shell(
+            ProjectPathResolver::new(root.path()).unwrap(),
+            ShellPolicy::denied(),
+        );
+
+        let error = runner
+            .run_shell("echo hello", None, Duration::from_secs(1))
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ProcessError::ShellDenied));
+    }
+
+    #[tokio::test]
+    async fn shell_blocked_command_is_rejected() {
+        let root = tempfile::tempdir().unwrap();
+        let runner = ProcessRunner::new_shell(
+            ProjectPathResolver::new(root.path()).unwrap(),
+            ShellPolicy::development_tools(),
+        );
+
+        let error = runner
+            .run_shell("rm -rf /", None, Duration::from_secs(1))
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, ProcessError::BlockedCommand(_)));
+    }
+
+    #[tokio::test]
+    async fn shell_workdir_cannot_escape_project() {
+        let root = tempfile::tempdir().unwrap();
+        let runner = ProcessRunner::new_shell(
+            ProjectPathResolver::new(root.path()).unwrap(),
+            ShellPolicy::development_tools(),
+        );
+
+        let error = runner
+            .run_shell("echo hello", Some(Path::new("..")), Duration::from_secs(1))
             .await
             .unwrap_err();
 

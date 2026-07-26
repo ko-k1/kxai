@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use kxai_core::model::{ChatStreamDelta, Conversation, Response, SamplingBackend};
 use kxai_protocol::{ProviderReadinessState, ProviderStatus};
 use kxai_shared::error::{LLMError, ProviderErrorKind};
-use tokio::sync::{RwLock, mpsc::UnboundedSender};
+use tokio::sync::{RwLock, mpsc::Sender};
 
 pub struct ProviderHealth {
     status: RwLock<ProviderStatus>,
@@ -110,7 +110,7 @@ impl SamplingBackend for HealthTrackingBackend {
     async fn think_stream(
         &self,
         conversation: Conversation,
-        stream_tx: UnboundedSender<ChatStreamDelta>,
+        stream_tx: Sender<ChatStreamDelta>,
     ) -> Result<Response, LLMError> {
         let result = self.inner.think_stream(conversation, stream_tx).await;
         self.health.record(&result).await;

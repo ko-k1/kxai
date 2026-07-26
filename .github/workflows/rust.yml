@@ -11,14 +11,21 @@ env:
 
 jobs:
   build:
-
     runs-on: ubuntu-latest
 
     steps:
     - uses: actions/checkout@v4
+    - name: Check formatting
+      run: cargo fmt --all -- --check
     - name: Check package dependency boundaries
       run: python3 scripts/check_dependency_boundaries.py
-    - name: Build
-      run: cargo build --verbose --workspace --exclude kxai-gui
+    - name: Check generated dependency graph
+      run: python3 scripts/generate_dependency_graph.py --check
+    - name: Check Markdown links
+      run: python3 scripts/check_markdown_links.py
+    - name: Check all targets
+      run: cargo check --workspace --all-targets --exclude kxai-gui
+    - name: Run strict Clippy
+      run: cargo clippy --workspace --all-targets --exclude kxai-gui -- -D warnings
     - name: Run tests
-      run: cargo test --verbose --workspace --exclude kxai-gui
+      run: cargo test --workspace --exclude kxai-gui

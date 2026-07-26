@@ -119,8 +119,9 @@ Phase 5 retains or adds direct coverage for:
 - exact validation hash binding and skipped baseline checks;
 - secret formatting and normalized usage status.
 
-The broader Phase 0 benchmark baseline is still open. No performance
-acceptance claim is made until that recorded comparison exists.
+The broader Phase 0 baseline/current comparison is now recorded in the
+[Phase 0/12 evidence](../quality/phase-12-performance-baseline.md). Repository
+snapshot/commit/rollback changes remain below the 10% investigation threshold.
 
 ## Verification
 

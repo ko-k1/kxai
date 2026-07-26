@@ -1,5 +1,9 @@
 use kxai_shared::id::AgentId;
 
+const MAX_GRAPH_NODES: usize = 256;
+const MAX_NODE_THINKING_STEPS: usize = 100;
+const MAX_NODE_TOOL_CALLS: usize = 100;
+
 #[derive(Clone, Debug)]
 pub enum GraphNodeState {
     Thinking,
@@ -53,6 +57,12 @@ impl GraphData {
         if self.nodes.iter().any(|n| n.id == id_str) {
             return;
         }
+        if self.nodes.len() == MAX_GRAPH_NODES {
+            let removed = self.nodes.remove(0);
+            self.expanded_nodes
+                .retain(|expanded| expanded != &removed.id);
+            self.selected = self.selected.saturating_sub(1);
+        }
         self.nodes.push(GraphNode {
             id: id_str.clone(),
             label: label.to_string(),
@@ -70,6 +80,9 @@ impl GraphData {
         let id_str = id.to_string();
         if let Some(node) = self.nodes.iter_mut().find(|n| n.id == id_str) {
             node.state = GraphNodeState::Thinking;
+            if node.thinking_steps.len() == MAX_NODE_THINKING_STEPS {
+                node.thinking_steps.remove(0);
+            }
             node.thinking_steps.push(step.to_string());
         }
     }
@@ -78,6 +91,9 @@ impl GraphData {
         let id_str = id.to_string();
         if let Some(node) = self.nodes.iter_mut().find(|n| n.id == id_str) {
             node.state = GraphNodeState::ToolCalling;
+            if node.tool_calls.len() == MAX_NODE_TOOL_CALLS {
+                node.tool_calls.remove(0);
+            }
             node.tool_calls.push(ToolCallEntry {
                 tool: tool.to_string(),
                 args: args.to_string(),
@@ -179,5 +195,25 @@ mod tests {
         graph.toggle_expand(Some("task-b"));
         assert!(graph.is_expanded(&first.to_string()));
         assert!(!graph.is_expanded(&second.to_string()));
+    }
+
+    #[test]
+    fn graph_and_per_node_histories_are_bounded() {
+        let mut graph = GraphData::new();
+        for index in 0..MAX_GRAPH_NODES + 5 {
+            graph.add_node(AgentId::new(), None, &format!("node-{index}"), "task");
+        }
+        assert_eq!(graph.nodes.len(), MAX_GRAPH_NODES);
+        assert_eq!(graph.nodes.first().unwrap().label, "node-5");
+
+        let node_id: AgentId = graph.nodes[0].id.parse().unwrap();
+        for index in 0..MAX_NODE_THINKING_STEPS + 5 {
+            graph.add_thinking_step(node_id, &format!("step-{index}"));
+            graph.add_tool_call(node_id, "tool", &index.to_string(), "result");
+        }
+        assert_eq!(graph.nodes[0].thinking_steps.len(), MAX_NODE_THINKING_STEPS);
+        assert_eq!(graph.nodes[0].thinking_steps[0], "step-5");
+        assert_eq!(graph.nodes[0].tool_calls.len(), MAX_NODE_TOOL_CALLS);
+        assert_eq!(graph.nodes[0].tool_calls[0].args, "5");
     }
 }

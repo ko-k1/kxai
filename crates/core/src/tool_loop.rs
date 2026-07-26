@@ -136,7 +136,8 @@ pub async fn run_tool_loop(
         }
 
         let (response, streamed_content) = {
-            let (stream_tx, mut stream_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (stream_tx, mut stream_rx) =
+                tokio::sync::mpsc::channel(crate::chat::CHAT_STREAM_CHANNEL_CAPACITY);
             let mut streamed_content = String::new();
             let request = backend.chat_with_context_stream(
                 &conversation.messages,

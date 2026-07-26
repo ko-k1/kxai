@@ -15,6 +15,7 @@ use crate::model::{
 };
 use crate::session::SessionStore;
 use crate::session::{AutoCompactOverride, CompactionRecord};
+use crate::supervisor::OwnedTask;
 
 use super::App;
 use super::config::{
@@ -53,6 +54,7 @@ pub(super) struct PendingCompaction {
     base_usage: u64,
     base_telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
     rx: tokio::sync::oneshot::Receiver<CompactorOutput>,
+    _task: OwnedTask,
 }
 
 struct CompactorOutput {
@@ -65,7 +67,7 @@ struct CompactorOutput {
 
 impl App {
     pub fn switch_to_chat(&mut self) {
-        if self.chat_workspace.is_none() {
+        if self.chat.workspace.is_none() {
             self.open_chat_with_agent(AgentType::Ask);
         } else {
             self.mode = Mode::Chat;
@@ -80,7 +82,7 @@ impl App {
         }
 
         if self.chat_model().is_some_and(|chat| chat.agent_busy) {
-            self.status_message =
+            self.connection.status_message =
                 "Agent is busy. Interrupt or wait before switching agents.".into();
             if let Some(chat) = self.chat_model_mut() {
                 chat.notify_warn("Agent is busy. Interrupt or wait before switching agents.");
@@ -93,15 +95,19 @@ impl App {
             .to_string_lossy()
             .to_string();
         let project_root = resolve_project_root(Path::new(&root));
-        let (backend, model_name, system_prompt, context_window) =
-            load_agent_backend(agent_type, &self.daemon, self.chat_daemon_endpoint.clone());
+        let (backend, model_name, system_prompt, context_window) = load_agent_backend(
+            agent_type,
+            &self.connection.daemon,
+            self.connection.chat_daemon_endpoint.clone(),
+        );
         let ignore_set = kxai_infrastructure::tools::load_agentignore(&project_root);
         let tools = load_agent_tools(
             agent_type,
             &root,
-            self.daemon.daemon_client(),
-            self.daemon.get_project_root(),
-            self.daemon
+            self.connection.daemon.daemon_client(),
+            self.connection.daemon.get_project_root(),
+            self.connection
+                .daemon
                 .get_agent_profiles()
                 .get(agent_type.profile_name())
                 .map(|profile| profile.tool_permissions),
@@ -113,8 +119,8 @@ impl App {
             allow_destructive,
             system_prompt,
             context_window,
-            auto_compact: self.daemon.get_auto_compact(),
-            auto_compact_threshold: self.daemon.get_auto_compact_threshold(),
+            auto_compact: self.connection.daemon.get_auto_compact(),
+            auto_compact_threshold: self.connection.daemon.get_auto_compact_threshold(),
             ..Default::default()
         };
         let session_id = self.focused_session_id();
@@ -128,9 +134,14 @@ impl App {
         }) else {
             return;
         };
-        if let Some(session_id) = session_id {
-            self.session_store
-                .update_agent_model(session_id, &agent_name, &model_name);
+        let persistence_error = session_id.and_then(|session_id| {
+            self.session
+                .store
+                .update_agent_model(session_id, &agent_name, &model_name)
+                .err()
+        });
+        if let Some(error) = persistence_error {
+            self.notify_focused_chat(format!("Session write failed: {error}"));
         }
     }
 
@@ -147,7 +158,8 @@ impl App {
         self.close_focused_session_picker();
 
         if let Some(tab_id) = self
-            .chat_workspace
+            .chat
+            .workspace
             .as_ref()
             .and_then(|workspace| workspace.tab_for_session(session_id))
         {
@@ -170,15 +182,15 @@ impl App {
             return;
         };
 
-        if self.chat_workspace.is_none() {
+        if self.chat.workspace.is_none() {
             let mut workspace = ChatWorkspace::new(chat);
             if let Some(tab) = workspace.focused_tab_mut() {
                 tab.session_id = Some(session_id);
                 tab.shell_session_id = Some(session_id);
             }
-            self.chat_workspace = Some(workspace);
+            self.chat.workspace = Some(workspace);
         } else {
-            let tab_id = match self.chat_workspace.as_mut() {
+            let tab_id = match self.chat.workspace.as_mut() {
                 Some(workspace) => workspace.add_tab(Some(session_id), chat),
                 None => return,
             };
@@ -194,16 +206,22 @@ impl App {
             }
         }
 
-        self.session_store.current_id = Some(session_id);
-        self.session_store
-            .update_agent_model(session_id, &agent_name, &model_name);
+        self.session.store.current_id = Some(session_id);
+        if let Err(error) =
+            self.session
+                .store
+                .update_agent_model(session_id, &agent_name, &model_name)
+        {
+            self.notify_focused_chat(format!("Session write failed: {error}"));
+        }
         self.sync_active_shell_session();
         self.mode = Mode::Chat;
     }
 
     fn load_chat_session_model(&mut self, session_id: Uuid) -> Option<(ChatModel, String, String)> {
         let info = self
-            .session_store
+            .session
+            .store
             .sessions
             .iter()
             .find(|session| session.id == session_id)
@@ -218,16 +236,20 @@ impl App {
             .to_string();
         let project_root = resolve_project_root(Path::new(&root));
 
-        let (backend, model_name, system_prompt, context_window) =
-            load_agent_backend(agent_type, &self.daemon, self.chat_daemon_endpoint.clone());
+        let (backend, model_name, system_prompt, context_window) = load_agent_backend(
+            agent_type,
+            &self.connection.daemon,
+            self.connection.chat_daemon_endpoint.clone(),
+        );
 
         let ignore_set = kxai_infrastructure::tools::load_agentignore(&project_root);
         let tools = load_agent_tools(
             agent_type,
             &root,
-            self.daemon.daemon_client(),
-            self.daemon.get_project_root(),
-            self.daemon
+            self.connection.daemon.daemon_client(),
+            self.connection.daemon.get_project_root(),
+            self.connection
+                .daemon
                 .get_agent_profiles()
                 .get(agent_type.profile_name())
                 .map(|profile| profile.tool_permissions),
@@ -239,16 +261,16 @@ impl App {
             allow_destructive,
             system_prompt,
             context_window,
-            auto_compact: self.daemon.get_auto_compact(),
-            auto_compact_threshold: self.daemon.get_auto_compact_threshold(),
+            auto_compact: self.connection.daemon.get_auto_compact(),
+            auto_compact_threshold: self.connection.daemon.get_auto_compact_threshold(),
             ..Default::default()
         };
         let (recovered_turn, recovery_error) =
-            match self.session_store.recover_legacy_orphaned_turn(session_id) {
+            match self.session.store.recover_legacy_orphaned_turn(session_id) {
                 Ok(turn) => (turn, None),
                 Err(error) => (None, Some(error.to_string())),
             };
-        let messages = self.session_store.load_messages(session_id);
+        let messages = self.session.store.load_messages(session_id);
         let token_usage = info.token_usage;
 
         let mut chat = ChatModel::new(backend, tools, config);
@@ -270,7 +292,7 @@ impl App {
         chat.session_picker_split = false;
         chat.session_search.clear();
         chat.session_picker_selection =
-            session_selection_index(&self.session_store.sessions, session_id);
+            session_selection_index(&self.session.store.sessions, session_id);
         chat.notify_info(format!("Loaded session: {}", session_display_title(&info)));
         let agent_name = chat.current_agent.name().to_string();
         let model_name = chat.model_name.clone();
@@ -283,16 +305,20 @@ impl App {
             .to_string_lossy()
             .to_string();
         let project_root = resolve_project_root(Path::new(&root));
-        let (backend, model_name, system_prompt, context_window) =
-            load_agent_backend(agent_type, &self.daemon, self.chat_daemon_endpoint.clone());
-        let daemon_client = self.daemon.daemon_client();
+        let (backend, model_name, system_prompt, context_window) = load_agent_backend(
+            agent_type,
+            &self.connection.daemon,
+            self.connection.chat_daemon_endpoint.clone(),
+        );
+        let daemon_client = self.connection.daemon.daemon_client();
         let ignore_set = kxai_infrastructure::tools::load_agentignore(&project_root);
         let tools = load_agent_tools(
             agent_type,
             &root,
             daemon_client,
-            self.daemon.get_project_root(),
-            self.daemon
+            self.connection.daemon.get_project_root(),
+            self.connection
+                .daemon
                 .get_agent_profiles()
                 .get(agent_type.profile_name())
                 .map(|profile| profile.tool_permissions),
@@ -304,15 +330,15 @@ impl App {
             allow_destructive,
             system_prompt,
             context_window,
-            auto_compact: self.daemon.get_auto_compact(),
-            auto_compact_threshold: self.daemon.get_auto_compact_threshold(),
+            auto_compact: self.connection.daemon.get_auto_compact(),
+            auto_compact_threshold: self.connection.daemon.get_auto_compact_threshold(),
             ..Default::default()
         };
         let mut chat = ChatModel::new(backend, tools, config);
         chat.current_agent = agent_type;
         chat.model_name = model_name;
-        self.session_store.current_id = None;
-        self.active_shell_session = None;
+        self.session.store.current_id = None;
+        self.shell.active_session = None;
         self.set_chat_model(chat);
         self.mode = Mode::Chat;
     }
@@ -329,7 +355,8 @@ impl App {
             let session_id = match job.session_id {
                 Some(session_id) => session_id,
                 None => match self
-                    .session_store
+                    .session
+                    .store
                     .try_create_session(&job.agent, &job.model)
                 {
                     Ok(session_id) => session_id,
@@ -343,7 +370,7 @@ impl App {
             let mut written = 0;
             let mut write_error = None;
             for message in job.pending {
-                match self.session_store.append_chat_message(
+                match self.session.store.append_chat_message(
                     session_id,
                     message,
                     &job.agent,
@@ -361,7 +388,8 @@ impl App {
             let token_synced = job.has_token_update
                 && messages_complete
                 && match self
-                    .session_store
+                    .session
+                    .store
                     .update_token_usage(session_id, job.token_usage)
                 {
                     Ok(()) => true,
@@ -373,7 +401,8 @@ impl App {
             let telemetry_synced = job.has_telemetry_update
                 && messages_complete
                 && match self
-                    .session_store
+                    .session
+                    .store
                     .update_telemetry(session_id, job.telemetry.clone())
                 {
                     Ok(()) => true,
@@ -397,7 +426,8 @@ impl App {
                 self.rebind_tab_shell_to_session(tab_id, session_id);
             }
             if let Some(tab) = self
-                .chat_workspace
+                .chat
+                .workspace
                 .as_mut()
                 .and_then(|workspace| workspace.tab_mut(tab_id))
             {
@@ -421,7 +451,7 @@ impl App {
     }
 
     fn collect_chat_sync_jobs(&mut self) -> Vec<ChatSyncJob> {
-        let Some(workspace) = self.chat_workspace.as_mut() else {
+        let Some(workspace) = self.chat.workspace.as_mut() else {
             return Vec::new();
         };
         let mut jobs = Vec::new();
@@ -455,15 +485,15 @@ impl App {
     }
 
     pub(super) fn rebind_session_store_to_daemon(&mut self) {
-        let kxai_dir = resolve_session_kxai_dir(self.daemon.get_project_root());
-        if self.session_store.kxai_dir() == kxai_dir.as_path() {
+        let kxai_dir = resolve_session_kxai_dir(self.connection.daemon.get_project_root());
+        if self.session.store.kxai_dir() == kxai_dir.as_path() {
             return;
         }
 
-        self.session_store = SessionStore::from_kxai_dir(&kxai_dir);
-        self.shell_sessions.clear();
-        self.active_shell_session = None;
-        if let Some(workspace) = self.chat_workspace.as_mut() {
+        self.session.store = SessionStore::from_kxai_dir(&kxai_dir);
+        self.shell.sessions.clear();
+        self.shell.active_session = None;
+        if let Some(workspace) = self.chat.workspace.as_mut() {
             for tab in workspace.tabs_mut() {
                 tab.session_id = None;
                 tab.shell_session_id = None;
@@ -475,14 +505,14 @@ impl App {
     }
 
     pub(super) fn refresh_chat_runtime(&mut self) {
-        let root = self.current_dir.clone();
+        let root = self.session.current_dir.clone();
         let project_root = resolve_project_root(Path::new(&root));
         let ignore_set = kxai_infrastructure::tools::load_agentignore(&project_root);
-        let daemon_client = self.daemon.daemon_client();
-        let daemon_root = self.daemon.get_project_root().map(str::to_owned);
-        let profiles = self.daemon.get_agent_profiles().clone();
-        let default_model = self.daemon.get_llm_model().map(str::to_owned);
-        let Some(workspace) = self.chat_workspace.as_mut() else {
+        let daemon_client = self.connection.daemon.daemon_client();
+        let daemon_root = self.connection.daemon.get_project_root().map(str::to_owned);
+        let profiles = self.connection.daemon.get_agent_profiles().clone();
+        let default_model = self.connection.daemon.get_llm_model().map(str::to_owned);
+        let Some(workspace) = self.chat.workspace.as_mut() else {
             return;
         };
 
@@ -512,7 +542,7 @@ impl App {
     }
 
     pub fn create_blank_chat_tab(&mut self) {
-        if self.chat_workspace.is_none() {
+        if self.chat.workspace.is_none() {
             self.open_chat_with_agent(AgentType::Ask);
             return;
         }
@@ -526,23 +556,34 @@ impl App {
         };
 
         let focused_has_saved_session = self
-            .chat_workspace
+            .chat
+            .workspace
             .as_ref()
             .and_then(|workspace| workspace.focused_tab())
             .is_some_and(|tab| tab.session_id.is_some());
+        let replaced_tab_id = (!focused_has_saved_session)
+            .then(|| {
+                self.chat
+                    .workspace
+                    .as_ref()
+                    .map(ChatWorkspace::focused_tab_id)
+            })
+            .flatten();
         if focused_has_saved_session {
-            if let Some(workspace) = self.chat_workspace.as_mut() {
+            if let Some(workspace) = self.chat.workspace.as_mut() {
                 let tab_id = workspace.add_tab(None, new_chat);
                 workspace.focus_tab(tab_id);
             }
         } else {
             let old_shell_id = self
-                .chat_workspace
+                .chat
+                .workspace
                 .as_ref()
                 .and_then(|workspace| workspace.focused_tab())
                 .and_then(|tab| tab.shell_session_id);
             if let Some(tab) = self
-                .chat_workspace
+                .chat
+                .workspace
                 .as_mut()
                 .and_then(|workspace| workspace.focused_tab_mut())
             {
@@ -552,24 +593,32 @@ impl App {
                 tab.chat = new_chat;
             }
             if let Some(shell_id) = old_shell_id {
-                self.shell_sessions.remove(&shell_id);
+                self.shell.sessions.remove(&shell_id);
             }
         }
-        self.session_store.current_id = None;
+        if let Some(tab_id) = replaced_tab_id {
+            self.render.chat_panes.remove(&tab_id);
+        }
+        self.session.store.current_id = None;
         self.sync_active_shell_session();
-        self.status_message = "Started new session.".into();
+        self.connection.status_message = "Started new session.".into();
         self.mode = Mode::Chat;
     }
 
     pub fn close_focused_chat_tab(&mut self) {
         if self.chat_model().is_some_and(|chat| chat.agent_busy) {
             let message = "Agent is busy. Interrupt or wait before closing this tab.";
-            self.status_message = message.into();
+            self.connection.status_message = message.into();
             self.notify_focused_chat(message);
             return;
         }
 
         self.sync_chat_session();
+        let closing_tab_id = self
+            .chat
+            .workspace
+            .as_ref()
+            .map(ChatWorkspace::focused_tab_id);
         let Some(replacement) = self
             .chat_model()
             .map(|chat| chat.blank_with_current_defaults("Started new session."))
@@ -577,7 +626,8 @@ impl App {
             return;
         };
         let remove_unsaved_shell = self
-            .chat_workspace
+            .chat
+            .workspace
             .as_ref()
             .and_then(|workspace| workspace.focused_tab())
             .and_then(|tab| {
@@ -586,40 +636,45 @@ impl App {
                     .then_some(tab.shell_session_id)
                     .flatten()
             });
+        if let Some(tab_id) = closing_tab_id {
+            self.chat.pending_compactions.remove(&tab_id);
+            self.render.chat_panes.remove(&tab_id);
+        }
         let closed = self
-            .chat_workspace
+            .chat
+            .workspace
             .as_mut()
             .and_then(|workspace| workspace.close_focused_tab(replacement));
         if let Some(shell_id) = remove_unsaved_shell {
-            self.shell_sessions.remove(&shell_id);
+            self.shell.sessions.remove(&shell_id);
         }
         if let Some(closed) = closed
             && closed.session_id.is_none()
             && let Some(shell_id) = closed.shell_session_id
         {
-            self.shell_sessions.remove(&shell_id);
+            self.shell.sessions.remove(&shell_id);
         }
         self.set_current_session_to_focused();
-        self.status_message = "Closed tab.".into();
+        self.connection.status_message = "Closed tab.".into();
         self.mode = Mode::Chat;
     }
 
     pub fn focus_next_chat_tab(&mut self) {
-        if let Some(workspace) = self.chat_workspace.as_mut() {
+        if let Some(workspace) = self.chat.workspace.as_mut() {
             workspace.focus_next_tab();
         }
         self.set_current_session_to_focused();
     }
 
     pub fn focus_previous_chat_tab(&mut self) {
-        if let Some(workspace) = self.chat_workspace.as_mut() {
+        if let Some(workspace) = self.chat.workspace.as_mut() {
             workspace.focus_previous_tab();
         }
         self.set_current_session_to_focused();
     }
 
     pub fn focus_chat_tab_index(&mut self, index: usize) {
-        let tab_id = self.chat_workspace.as_ref().and_then(|workspace| {
+        let tab_id = self.chat.workspace.as_ref().and_then(|workspace| {
             workspace
                 .tabs()
                 .iter()
@@ -628,7 +683,7 @@ impl App {
                 .map(|tab| tab.id)
         });
         if let Some(tab_id) = tab_id
-            && let Some(workspace) = self.chat_workspace.as_mut()
+            && let Some(workspace) = self.chat.workspace.as_mut()
         {
             workspace.focus_tab(tab_id);
         }
@@ -649,21 +704,28 @@ impl App {
     }
 
     pub fn focus_chat_pane(&mut self, tab_id: ChatTabId) {
-        if let Some(workspace) = self.chat_workspace.as_mut() {
+        if let Some(workspace) = self.chat.workspace.as_mut() {
             workspace.focus_pane(tab_id);
         }
         self.set_current_session_to_focused();
     }
 
     pub fn focus_chat_pane_direction(&mut self, direction: SpatialDirection) {
-        if let Some(workspace) = self.chat_workspace.as_mut() {
-            workspace.focus_spatial(direction);
+        let pane_hit_areas = self
+            .render
+            .chat_workspace
+            .pane_hit_areas
+            .iter()
+            .map(|hit| (hit.id, hit.area))
+            .collect::<Vec<_>>();
+        if let Some(workspace) = self.chat.workspace.as_mut() {
+            workspace.focus_spatial(direction, &pane_hit_areas);
         }
         self.set_current_session_to_focused();
     }
 
     pub fn collapse_chat_to_focused_pane(&mut self) {
-        if let Some(workspace) = self.chat_workspace.as_mut() {
+        if let Some(workspace) = self.chat.workspace.as_mut() {
             workspace.collapse_to_focused_pane();
         }
         self.set_current_session_to_focused();
@@ -674,12 +736,15 @@ impl App {
             return self.focus_chat_tab_preserving_split(tab_id);
         }
 
-        let focused_rect = self
-            .chat_workspace
+        let focused_tab_id = self
+            .chat
+            .workspace
             .as_ref()
-            .and_then(|workspace| workspace.focused_pane_rect())
+            .map(ChatWorkspace::focused_pane_tab_id);
+        let focused_rect = focused_tab_id
+            .and_then(|tab_id| self.render.chat_workspace.focused_pane_rect(tab_id))
             .unwrap_or_else(|| Rect::new(0, 0, 120, 30));
-        let Some(workspace) = self.chat_workspace.as_mut() else {
+        let Some(workspace) = self.chat.workspace.as_mut() else {
             return false;
         };
         let could_split = workspace.can_split() || workspace.is_tab_visible(tab_id);
@@ -691,7 +756,7 @@ impl App {
     }
 
     fn focus_chat_tab_preserving_split(&mut self, tab_id: ChatTabId) -> bool {
-        let Some(workspace) = self.chat_workspace.as_mut() else {
+        let Some(workspace) = self.chat.workspace.as_mut() else {
             return false;
         };
         workspace.focus_tab(tab_id)
@@ -704,7 +769,7 @@ impl App {
         let selection = {
             let ids = self
                 .chat_model()
-                .map(|chat| chat.session_picker_ids(&self.session_store.sessions))
+                .map(|chat| chat.session_picker_ids(&self.session.store.sessions))
                 .unwrap_or_default();
             ids.iter()
                 .position(|id| Some(*id) == current_id)
@@ -725,7 +790,8 @@ impl App {
     }
 
     fn focused_tab_shows_new_session_page(&self) -> bool {
-        self.chat_workspace
+        self.chat
+            .workspace
             .as_ref()
             .and_then(|workspace| workspace.focused_tab())
             .is_some_and(|tab| {
@@ -738,18 +804,20 @@ impl App {
 
     pub fn delete_chat_session(&mut self, session_id: Uuid) {
         if self
-            .chat_workspace
+            .chat
+            .workspace
             .as_ref()
             .and_then(|workspace| workspace.tab_for_session(session_id))
             .and_then(|tab_id| {
-                self.chat_workspace
+                self.chat
+                    .workspace
                     .as_ref()
                     .and_then(|workspace| workspace.tab(tab_id))
             })
             .is_some_and(|tab| tab.chat.agent_busy)
         {
             let message = "Agent is busy. Interrupt or wait before deleting sessions.";
-            self.status_message = message.into();
+            self.connection.status_message = message.into();
             if let Some(chat) = self.chat_model_mut() {
                 chat.pending_session_delete = None;
                 chat.show_session_picker = true;
@@ -761,7 +829,8 @@ impl App {
         self.sync_chat_session();
 
         let Some(title) = self
-            .session_store
+            .session
+            .store
             .sessions
             .iter()
             .find(|session| session.id == session_id)
@@ -776,7 +845,7 @@ impl App {
             return;
         };
 
-        if !self.session_store.delete_session(session_id) {
+        if !self.session.store.delete_session(session_id) {
             if let Some(chat) = self.chat_model_mut() {
                 chat.pending_session_delete = None;
                 chat.show_session_picker = true;
@@ -786,14 +855,14 @@ impl App {
             return;
         }
 
-        self.shell_sessions.remove(&session_id);
-        if self.active_shell_session == Some(session_id) {
-            self.active_shell_session = None;
+        self.shell.sessions.remove(&session_id);
+        if self.shell.active_session == Some(session_id) {
+            self.shell.active_session = None;
         }
 
         let message = format!("Deleted session: {title}");
         let mut notified = false;
-        if let Some(workspace) = self.chat_workspace.as_mut() {
+        if let Some(workspace) = self.chat.workspace.as_mut() {
             for tab in workspace.tabs_mut() {
                 if tab.session_id == Some(session_id) {
                     tab.session_id = None;
@@ -820,7 +889,7 @@ impl App {
     fn clamp_session_picker_to_filter(&mut self) {
         let count = self
             .chat_model()
-            .map(|chat| chat.session_picker_ids(&self.session_store.sessions).len())
+            .map(|chat| chat.session_picker_ids(&self.session.store.sessions).len())
             .unwrap_or(0);
         if let Some(chat) = self.chat_model_mut() {
             chat.clamp_session_picker_selection(count);
@@ -842,7 +911,7 @@ impl App {
         let session_id = match self.focused_session_id() {
             Some(session_id) => session_id,
             None => {
-                let Some((agent, model, tab_id)) = self.chat_workspace.as_ref().map(|workspace| {
+                let Some((agent, model, tab_id)) = self.chat.workspace.as_ref().map(|workspace| {
                     let tab = workspace.focused_tab().expect("focused chat tab");
                     (
                         tab.chat.current_agent.name().to_string(),
@@ -852,9 +921,10 @@ impl App {
                 }) else {
                     return;
                 };
-                let session_id = self.session_store.create_session(&agent, &model);
+                let session_id = self.session.store.create_session(&agent, &model);
                 if let Some(tab) = self
-                    .chat_workspace
+                    .chat
+                    .workspace
                     .as_mut()
                     .and_then(|workspace| workspace.tab_mut(tab_id))
                 {
@@ -864,20 +934,27 @@ impl App {
                 session_id
             }
         };
-        self.session_store
-            .update_auto_compact_override(session_id, Some(setting));
+        let persistence_error = self
+            .session
+            .store
+            .update_auto_compact_override(session_id, Some(setting))
+            .err();
         if let Some(chat) = self.chat_model_mut() {
-            chat.notify_info(if setting.enabled {
-                format!("Auto-compaction enabled at {}%.", setting.threshold)
+            if let Some(error) = persistence_error {
+                chat.notify_error(format!("Session write failed: {error}"));
             } else {
-                "Auto-compaction disabled for this session.".into()
-            });
+                chat.notify_info(if setting.enabled {
+                    format!("Auto-compaction enabled at {}%.", setting.threshold)
+                } else {
+                    "Auto-compaction disabled for this session.".into()
+                });
+            }
         }
         self.set_current_session_to_focused();
     }
 
     fn mention_project_root(&self) -> std::path::PathBuf {
-        resolve_project_root(Path::new(&self.current_dir))
+        resolve_project_root(Path::new(&self.session.current_dir))
     }
 
     pub fn refresh_chat_mention_candidates(&mut self) {
@@ -885,7 +962,8 @@ impl App {
             .chat_model()
             .is_some_and(|chat| chat.has_tool("run_agent_task"));
         let agents = if supports_agents {
-            self.daemon
+            self.connection
+                .daemon
                 .get_agent_profiles()
                 .iter()
                 .filter(|(name, _)| name.as_str() != "compactor")
@@ -909,13 +987,14 @@ impl App {
 
     pub fn send_prepared_chat_turn(&mut self, mut turn: PreparedChatTurn) {
         let Some(tab_id) = self
-            .chat_workspace
+            .chat
+            .workspace
             .as_ref()
             .map(ChatWorkspace::focused_tab_id)
         else {
             return;
         };
-        if let Some(pending) = self.pending_compactions.get_mut(&tab_id) {
+        if let Some(pending) = self.chat.pending_compactions.get_mut(&tab_id) {
             if pending.queued_turn.is_none() {
                 pending.queued_turn = Some(turn);
             }
@@ -948,13 +1027,14 @@ impl App {
         automatic: bool,
     ) -> bool {
         let Some(tab_id) = self
-            .chat_workspace
+            .chat
+            .workspace
             .as_ref()
             .map(ChatWorkspace::focused_tab_id)
         else {
             return false;
         };
-        if self.pending_compactions.contains_key(&tab_id) {
+        if self.chat.pending_compactions.contains_key(&tab_id) {
             return true;
         }
         if self.chat_model().is_some_and(|chat| chat.agent_busy) {
@@ -968,7 +1048,7 @@ impl App {
         let Some(session_id) = self.focused_session_id() else {
             return false;
         };
-        let raw_message_count = self.session_store.raw_message_count(session_id);
+        let raw_message_count = self.session.store.raw_message_count(session_id);
         let Some((
             messages,
             split,
@@ -1005,9 +1085,10 @@ impl App {
         let kept = messages[split..].to_vec();
         let removed_for_task = removed.clone();
         let max_output_tokens = crate::compaction::summary_output_limit(context_window);
-        let backend = DaemonChatBackend::new(self.chat_daemon_endpoint.clone(), "compactor");
+        let backend =
+            DaemonChatBackend::new(self.connection.chat_daemon_endpoint.clone(), "compactor");
         let (tx, rx) = tokio::sync::oneshot::channel();
-        tokio::spawn(async move {
+        let task_handle = tokio::spawn(async move {
             let removed_tokens = crate::compaction::estimate_messages_tokens(&removed_for_task);
             let response = crate::compaction::llm_extract::extract_session_summary(
                 &removed_for_task,
@@ -1055,7 +1136,7 @@ impl App {
             });
         });
 
-        self.pending_compactions.insert(
+        self.chat.pending_compactions.insert(
             tab_id,
             PendingCompaction {
                 session_id,
@@ -1069,6 +1150,7 @@ impl App {
                 base_usage,
                 base_telemetry,
                 rx,
+                _task: OwnedTask::new(task_handle),
             },
         );
         if let Some(chat) = self.chat_model_mut() {
@@ -1082,9 +1164,9 @@ impl App {
     }
 
     pub fn poll_chat_compactions(&mut self) {
-        let tab_ids: Vec<_> = self.pending_compactions.keys().copied().collect();
+        let tab_ids: Vec<_> = self.chat.pending_compactions.keys().copied().collect();
         for tab_id in tab_ids {
-            let result = match self.pending_compactions.get_mut(&tab_id) {
+            let result = match self.chat.pending_compactions.get_mut(&tab_id) {
                 Some(pending) => match pending.rx.try_recv() {
                     Ok(result) => Some(result),
                     Err(tokio::sync::oneshot::error::TryRecvError::Empty) => None,
@@ -1103,7 +1185,7 @@ impl App {
             let Some(result) = result else {
                 continue;
             };
-            let Some(pending) = self.pending_compactions.remove(&tab_id) else {
+            let Some(pending) = self.chat.pending_compactions.remove(&tab_id) else {
                 continue;
             };
             self.finish_chat_compaction(tab_id, pending, result);
@@ -1119,7 +1201,8 @@ impl App {
         let cumulative_usage = pending.base_usage.saturating_add(result.token_usage);
         let telemetry = result.telemetry.clone().or(pending.base_telemetry.clone());
         if let Some(chat) = self
-            .chat_workspace
+            .chat
+            .workspace
             .as_mut()
             .and_then(|workspace| workspace.tab_mut(tab_id))
             .map(|tab| &mut tab.chat)
@@ -1132,16 +1215,19 @@ impl App {
 
         let Some(summary) = result.summary else {
             let metadata_error = self
-                .session_store
+                .session
+                .store
                 .update_token_usage(pending.session_id, cumulative_usage)
                 .err()
                 .or_else(|| {
-                    self.session_store
+                    self.session
+                        .store
                         .update_telemetry(pending.session_id, telemetry)
                         .err()
                 });
             if let Some(chat) = self
-                .chat_workspace
+                .chat
+                .workspace
                 .as_mut()
                 .and_then(|workspace| workspace.tab_mut(tab_id))
                 .map(|tab| &mut tab.chat)
@@ -1168,19 +1254,23 @@ impl App {
             after_tokens,
             method: result.method,
         };
-        let persisted = self.session_store.persist_compaction(
-            pending.session_id,
-            pending.raw_message_count,
-            &pending.removed,
-            &replacement,
-            &pending.agent,
-            &pending.model,
-            cumulative_usage,
-            telemetry.clone(),
-            record,
-        );
+        let persisted = self
+            .session
+            .store
+            .persist_compaction(crate::session::CompactionWrite {
+                session_id: pending.session_id,
+                raw_message_count: pending.raw_message_count,
+                removed: &pending.removed,
+                replacement: &replacement,
+                agent: &pending.agent,
+                model: &pending.model,
+                cumulative_token_usage: cumulative_usage,
+                telemetry: telemetry.clone(),
+                record,
+            });
         let chat = self
-            .chat_workspace
+            .chat
+            .workspace
             .as_mut()
             .and_then(|workspace| workspace.tab_mut(tab_id))
             .map(|tab| &mut tab.chat);
@@ -1196,10 +1286,12 @@ impl App {
             (Ok(()), None) => {}
             (Err(error), Some(chat)) => {
                 let _ = self
-                    .session_store
+                    .session
+                    .store
                     .update_token_usage(pending.session_id, cumulative_usage);
                 let _ = self
-                    .session_store
+                    .session
+                    .store
                     .update_telemetry(pending.session_id, telemetry);
                 chat.notify_warn(format!("Compaction persistence failed: {error}"));
                 if let Some(mut turn) = pending.queued_turn {
@@ -1209,24 +1301,27 @@ impl App {
             }
             (Err(_), None) => {
                 let _ = self
-                    .session_store
+                    .session
+                    .store
                     .update_token_usage(pending.session_id, cumulative_usage);
                 let _ = self
-                    .session_store
+                    .session
+                    .store
                     .update_telemetry(pending.session_id, telemetry);
             }
         }
     }
 
     pub(super) fn focused_session_id(&self) -> Option<Uuid> {
-        self.chat_workspace
+        self.chat
+            .workspace
             .as_ref()
             .and_then(|workspace| workspace.focused_tab())
             .and_then(|tab| tab.session_id)
     }
 
     pub(super) fn set_current_session_to_focused(&mut self) {
-        self.session_store.current_id = self.focused_session_id();
+        self.session.store.current_id = self.focused_session_id();
         self.sync_active_shell_session();
     }
 
@@ -1239,7 +1334,7 @@ impl App {
         }
     }
 
-    fn notify_focused_chat(&mut self, message: impl Into<String>) {
+    pub(super) fn notify_focused_chat(&mut self, message: impl Into<String>) {
         let message = message.into();
         if let Some(chat) = self.chat_model_mut() {
             chat.notify_warn(message);
@@ -1248,18 +1343,19 @@ impl App {
 
     fn rebind_tab_shell_to_session(&mut self, tab_id: ChatTabId, session_id: Uuid) {
         let old_shell_id = self
-            .chat_workspace
+            .chat
+            .workspace
             .as_mut()
             .and_then(|workspace| workspace.tab_mut(tab_id))
             .and_then(|tab| tab.shell_session_id.replace(session_id));
         if let Some(old_shell_id) = old_shell_id {
             if old_shell_id != session_id
-                && let Some(shell) = self.shell_sessions.remove(&old_shell_id)
+                && let Some(shell) = self.shell.sessions.remove(&old_shell_id)
             {
-                self.shell_sessions.entry(session_id).or_insert(shell);
+                self.shell.sessions.entry(session_id).or_insert(shell);
             }
-            if self.active_shell_session == Some(old_shell_id) {
-                self.active_shell_session = Some(session_id);
+            if self.shell.active_session == Some(old_shell_id) {
+                self.shell.active_session = Some(session_id);
             }
         }
     }

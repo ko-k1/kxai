@@ -1,7 +1,7 @@
 ---
 title: Project Structure
 tags: [project, structure, crates, layout, dependencies]
-related: [architecture.md, configuration.md, ../migrations/phase-3-package-skeleton.md, ../migrations/phase-4-protocol-decomposition.md, ../migrations/phase-5-infrastructure-adapters.md, ../migrations/phase-6-agent-behaviors.md, ../migrations/phase-7-daemon-application.md]
+related: [architecture.md, configuration.md, ../migrations/phase-3-package-skeleton.md, ../migrations/phase-4-protocol-decomposition.md, ../migrations/phase-5-infrastructure-adapters.md, ../migrations/phase-6-agent-behaviors.md, ../migrations/phase-7-daemon-application.md, ../migrations/phase-8-typed-client-discovery.md, ../migrations/phase-9-cli-adapters.md, ../migrations/phase-10-tui-state-persistence.md, ../migrations/phase-11-gui-semantic-quarantine.md, ../migrations/phase-12-compatibility-release.md]
 glossary: [Project Structure, Dependency Direction, SamplingBackend, DaemonClient]
 priority: required
 reading_order: 3
@@ -9,7 +9,7 @@ reading_order: 3
 
 # Project structure
 
-Status: **Current** as of 2026-07-25.
+Status: **Current** as of 2026-07-26.
 
 This page describes the checked-in workspace. Future distributed workers,
 storage backends, semantic indexing, and feature flags are not presented as
@@ -33,39 +33,21 @@ kxai/
 │   ├── tui/             ratatui task/chat/session client
 │   └── gui/             GPUI task client
 ├── scripts/
-│   └── check_dependency_boundaries.py
-└── crates/semantic/     experimental crate, not a workspace member
+│   ├── check_dependency_boundaries.py
+│   └── generate_dependency_graph.py
+└── crates/semantic/     quarantined experimental workspace crate
 ```
 
 ## Enforced dependency direction
 
-Reusable crates have these direct workspace dependencies:
+The authoritative direct workspace dependency table and diagram are generated
+from `cargo metadata` in
+[Workspace crate dependencies](../generated/crate-dependencies.md). Regenerate
+that artifact after manifest changes and verify it is current with:
 
 ```text
-shared
-├── core
-│   ├── agents
-│   └── infrastructure
-└── protocol
-    └── client
-
-shared + core + protocol + client + infrastructure + agents
-                              │
-                              ▼
-                         application
+python scripts/generate_dependency_graph.py --check
 ```
-
-More precisely:
-
-| Package | Allowed direct workspace dependencies |
-|---|---|
-| `kxai-shared` | none |
-| `kxai-core` | `kxai-shared` |
-| `kxai-protocol` | `kxai-shared` |
-| `kxai-client` | `kxai-shared`, `kxai-protocol` |
-| `kxai-infrastructure` | `kxai-shared`, `kxai-core` |
-| `kxai-agents` | `kxai-shared`, `kxai-core` |
-| `kxai-application` | all lower packages required for composition |
 
 Executables are composition roots and may depend on application, client, and
 concrete adapters. Their model and view modules should still depend on local
@@ -80,7 +62,15 @@ also checks the symbol-level boundaries that manifests cannot express:
   factory/worker symbols;
 - daemon framing comes from protocol rather than client;
 - client wire DTOs come through protocol;
-- TUI model/view code does not import infrastructure.
+- TUI model/view code does not import infrastructure;
+- TUI model/update/view code performs no production filesystem I/O;
+- TUI views do not import session persistence or shell runtime types;
+- TUI domain models do not own frame caches, geometry, or hover state;
+- chat/event channels are bounded;
+- GUI model/reducer code is GPUI- and runtime-independent;
+- GUI task operations use the active client gateway rather than importing
+  `kxai-client` in `app.rs`;
+- production packages do not depend on the experimental semantic crate.
 
 ## Package responsibilities
 
@@ -137,9 +127,20 @@ cycle. Source checks reject the old path in production consumers.
 
 ### `crates/client`
 
-Owns daemon endpoint discovery and typed TCP client operations. Its transport
-module wraps the protocol frame codec to preserve existing client imports.
-Server code does not depend on those wrappers.
+Owns daemon endpoint discovery and typed TCP client operations:
+
+```text
+client.rs        typed RPC/chat/subscription entry points
+connection.rs    private strict request/response framing checks
+discovery.rs     project/user/default candidates and endpoint-file lifetime
+subscription.rs  cursor checkpoints, reconnect, gap handling, and close
+error.rs         transport, discovery, and protocol-violation errors
+```
+
+The client retains a complete `DaemonEndpoint`; all additional sockets reuse
+its host and port. Framing remains owned by `kxai-protocol`, so there is no
+public or private client `transport.rs` compatibility layer and server code
+never depends on client mechanics.
 
 ### `crates/infrastructure`
 
@@ -208,24 +209,30 @@ fallback.
 
 ## Executable boundaries
 
-- `apps/cli` parses commands, assembles self-contained services when requested,
-  and renders terminal output.
+- `apps/cli` is a library-backed terminal adapter. `main.rs` owns process
+  concerns; `gateway.rs` adapts typed daemon and local application services;
+  command modules orchestrate use cases; `output/format.rs` owns deterministic
+  text/JSON contracts. Self-contained composition delegates to
+  application-owned config/bootstrap.
 - `apps/kxaid` owns thin TCP/HTTP controllers, listener/connection
   supervision, endpoint-file lifetime, and rendering the bundled dashboard.
   Runtime bootstrap and daemon use cases come from `kxai-application`; TCP
   framing comes directly from `kxai-protocol`.
-- `apps/tui` separates `app` composition/I/O, `model` state, `update` events,
-  and `view` rendering. Repository mention traversal and attachment reads are
-  application-side; model/view modules do not import infrastructure.
-- `apps/gui` is a client-facing GPUI executable with no agent/provider
-  composition.
+- `apps/tui` separates `app` composition/I/O, `model` state, `update`
+  actions/reducer/effects, `session` persistence, owned `daemon`/`shell`
+  services, and `view` rendering. `RenderState` owns transcript caches and
+  frame geometry; views consume immutable session catalogs and shell
+  snapshots. Repository mention traversal, attachment reads, configuration,
+  and session mutation are application-side.
+- `apps/gui` is a client-facing GPUI executable with a pure model/reducer,
+  active-client daemon gateway, and no agent/provider composition.
 
 ## Experimental package
 
-`crates/semantic` is present on disk but is not listed in workspace members.
-Its parser/index/query behavior is prototype or stub behavior and has no
-production integration. Adding it to the workspace is a later quarantine and
-test-contract phase, not an implicit current capability.
+`crates/semantic` is a non-publishable workspace member so its contracts are
+compiled and tested. Parser/index/query/cache operations return explicit
+`NotImplemented` errors. The dependency checker prevents production packages
+from consuming it; workspace membership is not an implicit capability claim.
 
 ## Verification
 
@@ -243,4 +250,18 @@ package and protocol changes. See the
 for adapter paths, production type renames, and resource limits. See the
 [Phase 6 behavior guide](../migrations/phase-6-agent-behaviors.md) and
 [Phase 7 daemon guide](../migrations/phase-7-daemon-application.md) for the
-application/agent and application/transport boundaries.
+application/agent and application/transport boundaries. See the
+[Phase 8 typed client guide](../migrations/phase-8-typed-client-discovery.md)
+for endpoint, discovery, strict framing, and subscription recovery changes.
+See the [Phase 9 CLI adapter guide](../migrations/phase-9-cli-adapters.md) for
+gateway, bootstrap, output, exit-status, and command compatibility changes.
+See the
+[Phase 10 TUI guide](../migrations/phase-10-tui-state-persistence.md) for
+state/effect ownership, bounded chat delivery, render snapshots, and session
+format/recovery changes. See the
+[Phase 11 GUI and semantic guide](../migrations/phase-11-gui-semantic-quarantine.md)
+for pure GUI behavior, active-client ownership, bounded event state, and the
+experimental semantic quarantine.
+The [Phase 12 compatibility guide](../migrations/phase-12-compatibility-release.md)
+consolidates all supported Rust, wire, endpoint, configuration, and persisted
+session migrations for the 0.1.0 release candidate.

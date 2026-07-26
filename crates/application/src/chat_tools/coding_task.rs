@@ -3,16 +3,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_core::event::{EventBus, EventFilter};
-use kxai_core::runtime::RuntimeHandle;
 use kxai_core::tool::{Tool, ToolDef, ToolResult};
+use kxai_protocol::SubmitTaskParams;
 use kxai_shared::event::Event;
-use kxai_shared::id::TaskId;
-use kxai_shared::task::{
-    ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
-};
 use serde_json::Value;
 use tracing::info;
+
+use crate::daemon::{DaemonApplication, EventStreamFilter};
 
 fn kind_to_agent_profile(kind_str: &str) -> String {
     match kind_str.to_lowercase().as_str() {
@@ -28,14 +25,13 @@ fn kind_to_agent_profile(kind_str: &str) -> String {
 
 /// Chat tool that submits and observes a child task on an in-process runtime.
 pub struct RunAgentTask {
-    runtime: RuntimeHandle,
-    event_bus: Arc<EventBus>,
+    application: Arc<DaemonApplication>,
 }
 
 impl RunAgentTask {
-    /// Construct the tool from the runtime command handle and observation bus.
-    pub fn new(runtime: RuntimeHandle, event_bus: Arc<EventBus>) -> Self {
-        Self { runtime, event_bus }
+    /// Construct the tool from the application use-case facade.
+    pub fn new(application: Arc<DaemonApplication>) -> Self {
+        Self { application }
     }
 
     /// Return the stable tool definition used by chat catalogs and tests.
@@ -77,6 +73,33 @@ impl RunAgentTask {
     }
 }
 
+fn submission_params(args: &Value) -> SubmitTaskParams {
+    let description = args["description"]
+        .as_str()
+        .unwrap_or("untitled task")
+        .to_owned();
+    let mut targets: Vec<String> = args["targets"]
+        .as_array()
+        .map(|targets| {
+            targets
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default();
+    if targets.is_empty() {
+        targets.push(".".into());
+    }
+    let kind = args["kind"].as_str().unwrap_or("implement").to_lowercase();
+    let profile = args["agent"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| kind_to_agent_profile(&kind));
+    let mut params = SubmitTaskParams::new(description, targets, kind);
+    params.llm_provider = Some(profile);
+    params
+}
+
 #[async_trait]
 impl Tool for RunAgentTask {
     fn def(&self) -> ToolDef {
@@ -84,61 +107,32 @@ impl Tool for RunAgentTask {
     }
 
     async fn call(&self, args: Value) -> ToolResult {
-        let description = args["description"]
-            .as_str()
-            .unwrap_or("untitled task")
-            .to_string();
-        let mut targets: Vec<String> = args["targets"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|v| v.as_str().map(String::from))
-                    .collect()
-            })
-            .unwrap_or_default();
-        if targets.is_empty() {
-            targets.push(".".into());
-        }
-        let kind = args["kind"].as_str().unwrap_or("implement").to_lowercase();
-
-        let profile_override = args["agent"].as_str().map(|s| s.to_string());
-        let agent_profile = Some(profile_override.unwrap_or_else(|| kind_to_agent_profile(&kind)));
-
-        let task_id = TaskId::new();
-        let mut rx = self.event_bus.subscribe(EventFilter::TaskRelated(task_id));
-        let task = Task {
-            id: task_id,
-            description,
-            kind,
-            state: TaskState::Pending,
-            priority: 100,
-            dependencies: vec![],
-            owner: None,
-            context_refs: targets
-                .into_iter()
-                .map(|t| ContextRef {
-                    kind: ContextKind::File,
-                    id: t,
-                    scope: Scope::ReadWrite,
-                })
-                .collect(),
-            budget: TaskBudget::default(),
-            created_at: chrono::Utc::now(),
-            deadline: None,
-            agent_profile,
-            tool_permissions: ToolPermissions::default(),
-            retry_feedback: Vec::new(),
+        let mut events = match self
+            .application
+            .events()
+            .subscribe(EventStreamFilter::All, None)
+            .await
+        {
+            Ok(events) => events,
+            Err(error) => {
+                return ToolResult::Error(format!("failed to subscribe to task events: {error}"));
+            }
+        };
+        let task_id = match self
+            .application
+            .tasks()
+            .submit_task(submission_params(&args))
+            .await
+        {
+            Ok(task_id) => task_id,
+            Err(error) => return ToolResult::Error(format!("failed to submit task: {error}")),
         };
 
         info!("run_agent_task: submitting task {task_id}");
 
-        if let Err(e) = self.runtime.submit_task(task).await {
-            return ToolResult::Error(format!("failed to submit task: {e}"));
-        }
-
         loop {
-            match rx.recv().await {
-                Ok(event) => match event {
+            match events.recv().await {
+                Ok(Some(event)) => match event.record.event {
                     Event::TaskCompleted(id, _) if id == task_id => {
                         return ToolResult::Text(format!("Task {task_id} completed successfully."));
                     }
@@ -147,10 +141,42 @@ impl Tool for RunAgentTask {
                     }
                     _ => {}
                 },
-                Err(_) => {
+                Ok(None) => {
                     return ToolResult::Error("event stream closed while waiting for task".into());
+                }
+                Err(error) => {
+                    return ToolResult::Error(format!("event stream failed: {error}"));
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn submission_defaults_target_and_selects_profile_from_kind() {
+        let params = submission_params(&serde_json::json!({
+            "description": "review this",
+            "kind": "review"
+        }));
+
+        assert_eq!(params.targets, vec!["."]);
+        assert_eq!(params.llm_provider.as_deref(), Some("code-reviewer"));
+    }
+
+    #[test]
+    fn submission_preserves_explicit_profile() {
+        let params = submission_params(&serde_json::json!({
+            "description": "plan this",
+            "targets": ["README.md"],
+            "kind": "plan",
+            "agent": "custom"
+        }));
+
+        assert_eq!(params.targets, vec!["README.md"]);
+        assert_eq!(params.llm_provider.as_deref(), Some("custom"));
     }
 }

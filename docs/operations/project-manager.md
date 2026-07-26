@@ -9,6 +9,10 @@ reading_order: 3
 
 # Project Manager
 
+Status: **Human/agent workflow guidance, not a Current automated project-manager
+component** as of 2026-07-26. The task kinds and protocols below are suggested
+strings and future conventions, not Rust enums or enforced runtime behavior.
+
 ## Role
 
 The project manager is the set of conventions an AI agent follows to organize, track, and deliver work within the kxai system. It bridges the gap between a human's high-level goal and the system's task execution model.
@@ -471,4 +475,4 @@ How will this be implemented?
 | [Agent Model](../agents/agent-model.md) | Agent roles and lifecycle that PM coordinates |
 | [Coding Restrictions](../quality/coding-restriction.md) | Constraints that shape what tasks can do |
 | [Error Handling](../quality/error-handling.md) | Error recovery strategies referenced in escalation |
-| [Glossary](glossary.md) | Terminology used in this document |
+| [Glossary](../glossary.md) | Terminology used in this document |

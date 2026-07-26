@@ -1,8 +1,144 @@
 # Changelog
 
-## [Unreleased] — 2026-07-25
+## [0.1.0] — 2026-07-26
+
+### Compatibility release
+
+- Completed the package-by-package ownership refactor across all 12 workspace
+  packages: core ports/runtime, protocol framing and DTOs, infrastructure
+  adapters, agent behavior, application services, client discovery, and thin
+  CLI/daemon/TUI/GUI adapters.
+- Added a generated `cargo metadata` dependency graph and source-level
+  boundary enforcement for dependency direction, bounded UI/chat flows, GUI
+  purity, and experimental semantic isolation.
+- Added repository-wide local Markdown-link verification, four repeatable
+  Criterion benchmark groups, and a documented Windows release/binary-size
+  baseline.
+- Rewrote required architecture/operations/quality documentation against the
+  final code and marked remaining MCP, memory, semantic locking, model routing,
+  distributed, and richer observability work as Future.
+- Added the consolidated
+  `docs/migrations/phase-12-compatibility-release.md` guide covering Rust
+  paths, `RuntimeHandle`, exact-workspace validation, protocol version 1,
+  endpoint schema 1, mock-default strict configuration, and TUI session schema
+  1.
+- Recorded reproducible Phase 0/12 evidence against baseline commit
+  `fb0b4738b914d0acf8aa97910e83a906630371c7`: paired Criterion results,
+  release binary sizes, retained daemon memory, package/source counts, and
+  stable line/function/region coverage. Transactional session persistence
+  costs above 10% are explicitly accepted as the cost of durable recovery and
+  archive preservation.
+- Breaking Rust API changes are intentional for 0.1.0. Versionless protocol
+  envelopes, legacy endpoint files, and legacy TUI sessions remain readable;
+  malformed/future schemas fail explicitly. Back up `.kxai/session/` before
+  upgrading when downgrade may be required.
+- The Cargo package remains `kxai-cli`; its installed executable is now
+  explicitly named `kxai`.
 
 ### Added
+- **Phase 11 GUI isolation** (`apps/gui/src/{model,gateway,app,views}.rs`):
+  Added a GPUI-independent reducer/model and fakeable active-client gateway;
+  bounded event forwarding to 256 items, retained event history to 200 lines,
+  and reasoning retention to 800 characters; unified Unicode-safe text
+  editing; rejected stale connections; and surfaced connection/task failures.
+- **Phase 11 semantic quarantine** (`crates/semantic`): Added the
+  non-publishable experimental crate to workspace validation, retained only
+  real in-memory graph/table behavior, replaced parser/index/cache false
+  successes with explicit `NotImplemented` errors, and prohibited production
+  dependencies.
+- **Phase 11 verification**: Added 10 GUI reducer/gateway tests and 6 semantic
+  contract tests. The checkpoint passes 640 workspace tests across 32 suites
+  with 3 ignored terminal scenarios, all-target checks, strict Clippy,
+  dependency/source boundaries, formatting, and diff hygiene.
+- **Phase 11 migration documentation**
+  (`docs/migrations/phase-11-gui-semantic-quarantine.md`): Documented
+  ownership, bounds, error behavior, breaking internal APIs, compatibility,
+  and verification evidence.
+- **Phase 10 TUI state/effect checkpoint** (`apps/tui/src/{app,state,update}`):
+  Grouped connection, task, chat, session, overlay, shell, and render state;
+  routed disconnected/manual/task/submit input through a tested
+  `Action -> reducer -> Effect` seam; and surfaced typed daemon command
+  failures.
+- **Owned bounded TUI services** (`apps/tui/src/{daemon,shell,supervisor.rs}`):
+  Added a bounded daemon command/result service, abort-on-drop connection and
+  compaction tasks, retained PTY workers, bounded shell input, and explicit
+  disconnect/backpressure reporting.
+- **Versioned transactional TUI sessions** (`apps/tui/src/session/`): Added
+  version-1 index/message/archive formats, legacy fixtures and dual reads,
+  multi-file append/compaction transactions, Windows write-through atomic
+  replacement, and deterministic startup replay/cleanup.
+- **TUI prototype removal** (`apps/tui/src/compaction/`): Removed the uncalled
+  crusher/router/CCR/offload/auto-tune/progressive/skeleton family and the
+  unused learning log while retaining the tested production compaction path.
+- **Bounded cross-package chat delivery** (`crates/{core,agents,application,
+  client,infrastructure}`, `apps/{cli,tui}`): Replaced unbounded chat-event and
+  provider-stream APIs with 256-item event and 64-item stream channels.
+  Synchronous provider parsers now report saturation and tolerate a closed
+  presentation receiver without losing the final RPC result.
+- **TUI render/domain boundary** (`apps/tui/src/{app,model,view,shell}`):
+  Moved transcript/tool caches, overlay/input/detail geometry, tab/pane hit
+  areas, and hover state into `RenderState`; added immutable session catalogs
+  and shell render snapshots; moved theme and `/init` I/O to executable/app
+  composition.
+- **Phase 10 migration documentation**
+  (`docs/migrations/phase-10-tui-state-persistence.md`): Documented state and
+  service ownership, bounded chat APIs, render snapshots, session
+  migration/recovery, breaking Rust APIs, compatibility, verification, and
+  the signed-off Windows terminal matrix.
+- **Windows terminal acceptance matrix**
+  (`apps/tui/tests/terminal_acceptance.rs`): Added three ignored ConPTY
+  scenarios covering discovery/manual input/reconnect, task/graph lifecycle,
+  positive cancellation and retry, chat streaming/interruption/destructive
+  confirmation, sessions, manual and automatic compaction, embedded
+  PowerShell, resize/theme behavior, and alternate-screen restoration. Tests
+  use isolated projects and Windows app-data, unique loopback ports, an
+  explicit Windows PowerShell executable, real `kxaid`, and controlled local
+  providers without external credentials.
+- **Phase 10 checkpoint verification**: 253 focused TUI tests and 624
+  workspace tests across 26 suites, 3 explicitly selected Windows acceptance
+  scenarios, all-target compilation, strict Clippy, expanded
+  dependency/render/I/O/channel boundaries, formatting, and diff hygiene pass.
+- **Phase 9 CLI application adapters** (`apps/cli/src/{lib,error,gateway}.rs`,
+  `apps/cli/src/commands/`): Added a library-backed binary boundary, fakeable
+  task/chat/status/agent/event gateways, application-owned self-contained
+  bootstrap, and one connected/local task submission/wait/render use case.
+- **CLI output and exit contracts** (`apps/cli/src/output/format.rs`): Added
+  global `--output text|json`, NDJSON trace/log streams, API-key-safe config
+  JSON, and stable exit statuses for internal, invalid, unavailable,
+  unsupported, and operation-failed outcomes.
+- **CLI contract coverage** (`apps/cli/src/help_snapshot.txt`,
+  `apps/cli/tests/binary_smoke.rs`): Added parser/help snapshots,
+  deterministic render tests, fake-gateway use-case tests, config conformance,
+  typed error mapping tests, and real-binary smoke tests.
+- **Typed daemon rejection propagation** (`crates/client`): Coded response
+  failures now retain `ProtocolErrorCode` so presentation adapters do not
+  classify daemon invalid/not-found responses as internal bugs.
+- **Phase 9 migration documentation**
+  (`docs/migrations/phase-9-cli-adapters.md`): Documented gateway ownership,
+  shared task flow, config precedence, text/JSON contracts, exit statuses, and
+  intentionally broken placeholder-success behavior.
+- **Phase 9 verification**: Dependency/source rules, formatting, workspace
+  all-target compilation, strict Clippy, 602 workspace tests across 16 suites,
+  focused client/CLI and binary smoke tests, and diff hygiene pass on the
+  current Windows toolchain.
+- **Phase 8 typed client and discovery** (`crates/client/src/`,
+  `crates/protocol/src/status.rs`): Added complete `DaemonEndpoint` identity,
+  deterministic project/user/default discovery reports, strict typed
+  protocol-violation errors, disconnect checkpoints, same-endpoint reconnect,
+  and explicit post-gap resume checkpoints.
+- **Diagnostic endpoint records** (`crates/client/src/discovery.rs`,
+  `apps/kxaid/src/server.rs`): Endpoint files now record the actual bound
+  host/port, endpoint and RPC versions, PID/version, opaque instance ID,
+  startup time, and project root. Writes atomically replace the destination;
+  cleanup preserves replacement instances.
+- **Phase 8 migration documentation**
+  (`docs/migrations/phase-8-typed-client-discovery.md`): Documented Rust API
+  mappings, JSON compatibility, discovery order and platform paths, strict
+  framing failures, and the disconnect-versus-gap recovery contract.
+- **Phase 8 verification**: Dependency/source rules, formatting, workspace
+  all-target compilation, strict Clippy, 555 workspace tests, 274 focused
+  client/daemon/TUI tests, changed-document link checks, separate `kxai-gui`
+  check, and diff hygiene pass on the current Windows toolchain.
 - **Phase 7 daemon application services**
   (`crates/application/src/daemon/`): Added application-owned configuration,
   runtime bootstrap, provider health, and typed task/agent/chat/event/status
@@ -109,6 +245,27 @@
 - **Code-worker tests** (`crates/agents/src/worker/tests.rs`): Added coverage for validated task shapes, text responses, tool calls, permission-specific context/catalogs, write-scope denial, unknown tools, provider failures, resource limits, deterministic latency, and output change tracking.
 
 ### Changed
+- Chat backend, sampling backend, client stream, daemon forwarding, and agent
+  event Rust APIs now use bounded Tokio senders/receivers. Consumers that may
+  exceed channel capacity must receive concurrently.
+- TUI compaction persistence now accepts `CompactionWrite`; theme imports move
+  from `crate::view::theme` to `crate::theme`; spatial focus receives pane
+  geometry explicitly.
+- TUI session writes use version-1 index/message/archive envelopes. Legacy
+  formats migrate automatically, but older binaries cannot read new session
+  files after downgrade.
+- `DaemonClient` now retains the endpoint that completed its handshake and
+  reuses it for request, chat, and subscription connections. TUI chat and GUI
+  subscriptions preserve the connected endpoint instead of reconstructing a
+  loopback address from a port.
+- Client RPCs use typed protocol parameters/results and fail immediately on
+  response, chat-delta, or subscription ID mismatch; wrong frame shapes,
+  unsupported versions, missing/invalid results, malformed/oversized frames,
+  and early disconnects are explicit errors rather than skipped responses.
+- Daemon discovery now tries nearest project records through parent records,
+  then user-wide state, then `127.0.0.1:42137`. Malformed/unreadable records
+  are diagnostic and do not hide lower-precedence candidates; duplicate
+  host/port pairs keep their highest-precedence source.
 - **Thin daemon transports and owned lifecycle** (`apps/kxaid/src/`): Replaced
   exposed runtime/config/provider/subscriber state with
   `Arc<DaemonApplication>`, split TCP responsibilities into focused modules,
@@ -154,8 +311,8 @@
   local/daemon child task tools moved to `kxai-application`. `kxai-agents`
   now depends only on core/shared ports, and infrastructure no longer depends
   on the client.
-- Client and daemon framing now share `kxai-protocol` independently. Existing
-  client transport helpers delegate to the neutral codec.
+- Client and daemon framing now use `kxai-protocol` independently. The client
+  interprets responses through its private strict connection module.
 - TUI repository mention traversal/attachment reads moved from chat model code
   to application composition, and CLI/TUI terminal animations are now
   executable-local presentation state rather than infrastructure.
@@ -178,6 +335,11 @@
 - **Conversational agent loop** (`crates/core/src/chat.rs`): Migrated chat processing onto the shared tool loop while preserving chat events and destructive-tool confirmation behavior.
 
 ### Fixed
+- **Endpoint and subscription drift**: Non-default-host clients now open every
+  subscription and TUI chat connection against that host. Subscription close
+  queues frames received before acknowledgement, reconnect resumes from the
+  next undelivered cursor, and post-gap recovery resumes only after snapshot
+  refresh from `gap.next_cursor`.
 - **Coordinator hangs and orphaned child work**: Child completion no longer
   depends on lossless broadcast events. Failed children cancel unfinished
   siblings; partial submission, missing/incomplete snapshots, query errors,
@@ -211,6 +373,11 @@
 - **Daemon/runtime cleanup and response consistency**: Task detail kinds no longer contain debug quotes, missing task cancellation returns a not-found error, agent mailboxes no longer leak after task completion/cancellation, connection-owned subscriptions are unregistered on disconnect, retained-history lag is recovered or reported explicitly, and response write failures close the connection cleanly.
 
 ### Removed
+- Removed the client-local `transport.rs`, `send_frame_tcp`,
+  `send_frame_raw`, `recv_frame_stream`, and catch-all
+  `UnexpectedResponse` contract. Framing is owned by `kxai-protocol`; the
+  deprecated `DaemonInfo` and old port-oriented discovery function names
+  remain one-release migration aliases.
 - Removed daemon-local `task_service`, `provider_health`,
   `runtime_bootstrap`, and `subscriber` modules. Their responsibilities now
   belong to `kxai-application::daemon`; see the Phase 7 migration guide.

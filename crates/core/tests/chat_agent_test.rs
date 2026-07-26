@@ -4,7 +4,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use kxai_core::chat::{
-    ChatBackend, ChatConfig, ChatEvent, ChatResponse, ConfirmationAction, ConversationalAgent,
+    CHAT_EVENT_CHANNEL_CAPACITY, ChatBackend, ChatConfig, ChatEvent, ChatResponse,
+    ConfirmationAction, ConversationalAgent,
 };
 use kxai_core::chat::{ChatFailure, ChatRetryStatus, ChatStreamDelta, LlmRequestContext};
 use kxai_core::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
@@ -252,7 +253,7 @@ async fn test_text_only_response() {
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(EchoTool)];
     let config = ChatConfig::default();
     let mut agent = ConversationalAgent::new(backend, tools, config);
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
 
     agent.process_turn("hello".into(), tx).await.unwrap();
 
@@ -282,7 +283,7 @@ async fn tool_call_turn_emits_one_thought_before_multiple_calls() {
         ..ChatConfig::default()
     };
     let mut agent = ConversationalAgent::new(backend, tools.clone(), config);
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
 
     agent
         .process_turn("use two tools".into(), tx)
@@ -353,7 +354,7 @@ async fn chat_completes_after_turn_limit_continuation() {
         ..ChatConfig::default()
     };
     let mut agent = ConversationalAgent::new(agent_backend, tools, config);
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
 
     agent.process_turn("use a tool".into(), tx).await.unwrap();
 
@@ -385,7 +386,7 @@ async fn ask_agent_user_message_follows_tool_result() {
         ..ChatConfig::default()
     };
     let mut agent = ConversationalAgent::new(agent_backend, tools, config);
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
 
     let handle = tokio::spawn(async move { agent.process_turn("use the tool".into(), tx).await });
 
@@ -414,7 +415,7 @@ async fn test_destructive_tool_blocked() {
         ..ChatConfig::default()
     };
     let mut agent = ConversationalAgent::new(backend, tools, config);
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
 
     let handle = tokio::spawn(async move {
         agent.process_turn("use the tool".into(), tx).await.unwrap();
@@ -448,7 +449,7 @@ async fn test_destructive_tool_allowed() {
         ..ChatConfig::default()
     };
     let mut agent = ConversationalAgent::new(backend, tools, config);
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
 
     agent.process_turn("use the tool".into(), tx).await.unwrap();
 
@@ -475,14 +476,15 @@ async fn test_unknown_tool_error() {
     let tools: Vec<Arc<dyn Tool>> = vec![]; // no tools registered
     let config = ChatConfig::default();
     let mut agent = ConversationalAgent::new(backend, tools, config);
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
 
-    agent.process_turn("use the tool".into(), tx).await.unwrap();
+    let handle = tokio::spawn(async move { agent.process_turn("use the tool".into(), tx).await });
 
     let mut events = Vec::new();
     while let Some(event) = rx.recv().await {
         events.push(event);
     }
+    handle.await.unwrap().unwrap();
 
     assert!(
         events
@@ -510,18 +512,29 @@ impl ChatBackend for StreamingReasoningBackend {
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
         _request_context: &LlmRequestContext,
-        stream_tx: mpsc::UnboundedSender<ChatStreamDelta>,
+        stream_tx: mpsc::Sender<ChatStreamDelta>,
     ) -> Result<ChatResponse, ChatFailure> {
         stream_tx
             .send(ChatStreamDelta::reasoning("checking "))
+            .await
             .unwrap();
         tokio::task::yield_now().await;
         stream_tx
             .send(ChatStreamDelta::reasoning("the code"))
+            .await
             .unwrap();
-        stream_tx.send(ChatStreamDelta::content("do")).unwrap();
-        stream_tx.send(ChatStreamDelta::reasoning(" late")).unwrap();
-        stream_tx.send(ChatStreamDelta::content("ne")).unwrap();
+        stream_tx
+            .send(ChatStreamDelta::content("do"))
+            .await
+            .unwrap();
+        stream_tx
+            .send(ChatStreamDelta::reasoning(" late"))
+            .await
+            .unwrap();
+        stream_tx
+            .send(ChatStreamDelta::content("ne"))
+            .await
+            .unwrap();
         Ok(ChatResponse {
             content: "done".into(),
             reasoning: "checking the code late".into(),
@@ -541,7 +554,7 @@ async fn streams_reasoning_and_content_without_replaying_the_answer() {
         Vec::new(),
         ChatConfig::default(),
     );
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
 
     agent.process_turn("inspect".into(), tx).await.unwrap();
     let mut events = Vec::new();
@@ -605,10 +618,11 @@ impl ChatBackend for RetryReplacementBackend {
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
         _request_context: &LlmRequestContext,
-        stream_tx: mpsc::UnboundedSender<ChatStreamDelta>,
+        stream_tx: mpsc::Sender<ChatStreamDelta>,
     ) -> Result<ChatResponse, ChatFailure> {
         stream_tx
             .send(ChatStreamDelta::content("discarded"))
+            .await
             .unwrap();
         stream_tx
             .send(ChatStreamDelta::retry(ChatRetryStatus {
@@ -619,9 +633,11 @@ impl ChatBackend for RetryReplacementBackend {
                 message: "network error".into(),
                 reset_partial: true,
             }))
+            .await
             .unwrap();
         stream_tx
             .send(ChatStreamDelta::content("replacement"))
+            .await
             .unwrap();
         Ok(ChatResponse {
             content: "replacement".into(),
@@ -642,7 +658,7 @@ async fn retry_event_replaces_partial_output_without_replaying_success() {
         Vec::new(),
         ChatConfig::default(),
     );
-    let (tx, mut rx) = mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
 
     agent.process_turn("retry".into(), tx).await.unwrap();
     let mut visible = String::new();
@@ -700,11 +716,11 @@ async fn failed_turn_rolls_back_and_retry_sends_prepared_messages_once() {
     });
     let mut agent = ConversationalAgent::new(backend.clone(), Vec::new(), ChatConfig::default());
 
-    let (tx, _rx) = mpsc::unbounded_channel();
+    let (tx, _rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
     assert!(agent.process_turn("hello".into(), tx).await.is_err());
     assert!(agent.conversation.messages.is_empty());
 
-    let (tx, _rx) = mpsc::unbounded_channel();
+    let (tx, _rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
     agent.retry_failed_turn(tx).await.unwrap();
     let requests = backend.requests.lock().unwrap();
     assert_eq!(requests.len(), 2);
@@ -789,12 +805,12 @@ async fn retry_after_completed_tool_does_not_execute_tool_twice() {
         ChatConfig::default(),
     );
 
-    let (tx, _rx) = mpsc::unbounded_channel();
+    let (tx, _rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
     assert!(agent.process_turn("run it".into(), tx).await.is_err());
     assert_eq!(executions.load(Ordering::SeqCst), 1);
     assert_eq!(agent.conversation.messages.len(), 3);
 
-    let (tx, _rx) = mpsc::unbounded_channel();
+    let (tx, _rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
     agent.retry_failed_turn(tx).await.unwrap();
     assert_eq!(executions.load(Ordering::SeqCst), 1);
 }
@@ -809,7 +825,7 @@ async fn uncertain_interruption_disables_retry() {
     ));
     agent.mark_retry_uncertain();
 
-    let (tx, _rx) = mpsc::unbounded_channel();
+    let (tx, _rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
     let error = agent.retry_failed_turn(tx).await.unwrap_err();
     assert!(error.to_string().contains("side effects"));
     assert!(agent.conversation.messages.is_empty());

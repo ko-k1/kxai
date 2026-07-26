@@ -227,7 +227,7 @@ impl DaemonClient {
     pub async fn chat_completion_stream(
         &mut self,
         params: ChatCompletionParams,
-        stream_tx: tokio::sync::mpsc::UnboundedSender<ChatStreamDelta>,
+        stream_tx: tokio::sync::mpsc::Sender<ChatStreamDelta>,
     ) -> Result<ChatCompletionResult, ClientError> {
         let request_id = self.next_id();
         let request = RequestEnvelope::new(
@@ -257,11 +257,13 @@ impl DaemonClient {
                 }
                 // A closed presentation receiver does not change the RPC
                 // result; continue draining the connection to its final frame.
-                let _ = stream_tx.send(ChatStreamDelta {
-                    reasoning: delta.reasoning,
-                    content: delta.content,
-                    retry: delta.retry,
-                });
+                let _ = stream_tx
+                    .send(ChatStreamDelta {
+                        reasoning: delta.reasoning,
+                        content: delta.content,
+                        retry: delta.retry,
+                    })
+                    .await;
                 continue;
             }
 
@@ -530,6 +532,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn resume_events_uses_checkpoint_cursor_and_client_endpoint() {
+        let listener = TcpListener::bind("127.0.0.2:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.2", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut request_stream, _) = listener.accept().await.unwrap();
+            send_status(&mut request_stream).await;
+
+            let (mut subscription_stream, _) = listener.accept().await.unwrap();
+            let request = receive_request(&mut subscription_stream).await;
+            assert_eq!(request.method, RpcMethod::Subscribe.as_str());
+            let params: SubscribeParams = serde_json::from_value(request.params).unwrap();
+            assert_eq!(params.filter, SubscribeFilter::all());
+            assert_eq!(params.cursor, Some(41));
+            connection::send_frame(
+                &mut subscription_stream,
+                &ResponseEnvelope::ok(
+                    request.id,
+                    serde_json::to_value(SubscribeResult {
+                        subscription_id: 10,
+                        start_cursor: 41,
+                    })
+                    .unwrap(),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+
+        let client = DaemonClient::connect_endpoint(endpoint.clone())
+            .await
+            .unwrap();
+        let stream = client
+            .resume_events(SubscriptionCheckpoint {
+                filter: SubscribeFilter::all(),
+                next_cursor: 41,
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(stream.endpoint(), &endpoint);
+        assert_eq!(stream.subscription_id, 10);
+        assert_eq!(stream.start_cursor, 41);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn chat_delta_with_another_request_id_is_not_discarded() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
@@ -551,7 +599,7 @@ mod tests {
             .unwrap();
         });
         let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
-        let (stream_tx, _stream_rx) = tokio::sync::mpsc::unbounded_channel::<ChatStreamDelta>();
+        let (stream_tx, _stream_rx) = tokio::sync::mpsc::channel::<ChatStreamDelta>(64);
 
         let error = client
             .chat_completion_stream(

@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use kxai_core::chat::{ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta};
+use kxai_core::chat::{
+    CHAT_STREAM_CHANNEL_CAPACITY, ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta,
+};
 use kxai_infrastructure::model::SamplingChatBackend;
 use kxai_protocol::{ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult};
 use kxai_shared::error::LLMError;
@@ -24,6 +26,24 @@ impl ChatService {
         Self { behaviors }
     }
 
+    /// Resolve the configured provider/profile as a core chat backend for
+    /// in-process presentation adapters such as the CLI.
+    pub async fn backend(
+        &self,
+        profile_name: Option<&str>,
+    ) -> Result<Arc<dyn ChatBackend>, ChatFailure> {
+        let resolved = self
+            .behaviors
+            .resolve_chat_backend(profile_name)
+            .await
+            .map_err(|error| {
+                ChatFailure::from(LLMError::InvalidResponse {
+                    reason: error.to_string(),
+                })
+            })?;
+        Ok(Arc::new(SamplingChatBackend(resolved.backend)))
+    }
+
     pub async fn complete(
         &self,
         params: ChatCompletionParams,
@@ -40,7 +60,7 @@ impl ChatService {
         params: ChatCompletionParams,
         output: mpsc::Sender<ChatCompletionDelta>,
     ) -> Result<ChatCompletionResult, kxai_protocol::ChatFailure> {
-        let (core_tx, mut core_rx) = mpsc::unbounded_channel();
+        let (core_tx, mut core_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
         let run = self.run(params, Some(core_tx));
         let forward = async move {
             while let Some(delta) = core_rx.recv().await {
@@ -68,7 +88,7 @@ impl ChatService {
     async fn run(
         &self,
         params: ChatCompletionParams,
-        stream: Option<mpsc::UnboundedSender<ChatStreamDelta>>,
+        stream: Option<mpsc::Sender<ChatStreamDelta>>,
     ) -> Result<ChatResponse, ChatFailure> {
         let mut params = chat_request_to_core(params);
         let resolved = self

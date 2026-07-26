@@ -13,16 +13,16 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Paragraph},
 };
 
-use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
-use crate::app::App;
-use crate::markdown;
-use crate::model::chat::{
-    ChatEntryKind, ChatModel, ChatTabId, ChatWorkspace, DetailToggleHitArea, HitArea, PaneLayout,
+use crate::app::{
+    App, ChatEntryRenderCache, ChatPaneRenderState, ChatWorkspaceRenderState, DetailToggleHitArea,
+    HitArea, SessionCatalogView,
 };
-use crate::session::SessionStore;
-use crate::shell::ShellSession;
-use crate::view::theme::*;
+use crate::markdown;
+use crate::model::chat::{ChatEntryKind, ChatModel, ChatTabId, ChatWorkspace, PaneLayout};
+use crate::shell::ShellRenderSnapshot;
+use crate::theme::*;
 use uuid::Uuid;
 
 use confirmation::{confirmation_pane_height, render_confirmation_pane};
@@ -41,16 +41,38 @@ use tool_calls::{
     is_tool_toggle_line, refresh_running_tool_heading, render_tool_call_entry_cached,
 };
 
-fn render_cache_key(mode: markdown::MarkdownRenderMode) -> u64 {
-    theme_revision().wrapping_mul(2) + u64::from(mode == markdown::MarkdownRenderMode::Streaming)
+fn render_cache_key(
+    entry: &crate::model::chat::ChatEntry,
+    mode: markdown::MarkdownRenderMode,
+) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    theme_revision().hash(&mut hasher);
+    (mode == markdown::MarkdownRenderMode::Streaming).hash(&mut hasher);
+    format!("{:?}", entry.kind).hash(&mut hasher);
+    entry.text.hash(&mut hasher);
+    match entry.action.as_ref() {
+        Some(crate::model::chat::ToolActionState::Running { id, .. }) => {
+            0_u8.hash(&mut hasher);
+            id.hash(&mut hasher);
+        }
+        Some(crate::model::chat::ToolActionState::Finished {
+            duration,
+            succeeded,
+            output,
+            expanded,
+        }) => {
+            1_u8.hash(&mut hasher);
+            duration.hash(&mut hasher);
+            succeeded.hash(&mut hasher);
+            output.hash(&mut hasher);
+            expanded.hash(&mut hasher);
+        }
+        None => 2_u8.hash(&mut hasher),
+    }
+    hasher.finish()
 }
 
-fn render_transcript(
-    f: &mut Frame,
-    area: Rect,
-    entries: &[crate::model::chat::ChatEntry],
-    scroll: usize,
-) {
+fn render_transcript(f: &mut Frame, area: Rect, entries: &[ChatEntryRenderCache], scroll: usize) {
     if area.is_empty() {
         return;
     }
@@ -60,7 +82,7 @@ fn render_transcript(
     let mut offset = 0;
     let mut y = area.y;
     for entry in entries {
-        let entry_end = offset + entry.cached_lines.len();
+        let entry_end = offset + entry.lines.len();
         if entry_end <= scroll {
             offset = entry_end;
             continue;
@@ -70,10 +92,8 @@ fn render_transcript(
         }
 
         let start = scroll.saturating_sub(offset);
-        let end = visible_end
-            .saturating_sub(offset)
-            .min(entry.cached_lines.len());
-        for line in &entry.cached_lines[start..end] {
+        let end = visible_end.saturating_sub(offset).min(entry.lines.len());
+        for line in &entry.lines[start..end] {
             f.buffer_mut().set_line(area.x, y, line, area.width);
             y += 1;
         }
@@ -224,25 +244,29 @@ fn new_session_input_height(input: &str, input_width: u16, max_height: u16) -> u
 }
 
 pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
-    let Some(workspace) = app.chat_workspace.as_mut() else {
+    let sessions = SessionCatalogView::from(&app.session.store);
+    let Some(workspace) = app.chat.workspace.as_mut() else {
+        app.render.chat_workspace.clear();
         return;
     };
 
     if area.height == 0 || area.width == 0 {
+        app.render.chat_workspace.clear();
         return;
     }
 
+    let workspace_render = &mut app.render.chat_workspace;
     let show_tab_bar = !tab_bar_tab_ids(workspace).is_empty();
     let pane_area = if show_tab_bar {
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([Constraint::Length(1), Constraint::Min(1)])
             .split(area);
-        render_tab_bar(f, chunks[0], workspace, &app.session_store);
+        render_tab_bar(f, chunks[0], workspace, workspace_render, &sessions);
         chunks[1]
     } else {
-        workspace.hovered_tab = None;
-        workspace.tab_hit_areas.clear();
+        workspace_render.hovered_tab = None;
+        workspace_render.tab_hit_areas.clear();
         area
     };
 
@@ -252,10 +276,20 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         PaneLayout::Expanded(panes) => panes,
         PaneLayout::Collapsed { tab_id, area } => vec![(tab_id, area)],
     };
+    workspace_render.pane_hit_areas = panes
+        .iter()
+        .map(|(id, area)| HitArea {
+            id: *id,
+            area: *area,
+        })
+        .collect();
 
-    let thinking_wave_phase = app.thinking_wave_phase;
-    let session_store = &app.session_store;
-    let shell_sessions = &mut app.shell_sessions;
+    let thinking_wave_phase = app.render.thinking_wave_phase;
+    app.render
+        .chat_panes
+        .retain(|tab_id, _| workspace.tab(*tab_id).is_some());
+    let pane_render_states = &mut app.render.chat_panes;
+    let shell_sessions = &mut app.shell.sessions;
 
     for (tab_id, pane_rect) in panes {
         let is_focused = workspace.focused_pane_tab_id() == tab_id;
@@ -271,16 +305,23 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         let Some(tab) = workspace.tab_mut(tab_id) else {
             continue;
         };
+        let pane_render = pane_render_states.entry(tab_id).or_default();
+        let mut prepare_shell = |session_id, cols, rows| {
+            crate::shell::prepare_render_snapshot(shell_sessions, session_id, cols, rows)
+        };
         draw_chat_pane(
             f,
-            pane_rect,
             &mut tab.chat,
-            thinking_wave_phase,
-            session_store,
-            active_shell_session,
-            shell_sessions,
-            shell_visible,
-            is_focused,
+            pane_render,
+            &mut prepare_shell,
+            ChatPaneRenderInput {
+                area: pane_rect,
+                thinking_wave_phase,
+                sessions: &sessions,
+                active_shell_session,
+                shell_visible,
+                is_focused,
+            },
         );
     }
 
@@ -289,7 +330,13 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     }
 }
 
-fn render_tab_bar(f: &mut Frame, area: Rect, workspace: &mut ChatWorkspace, store: &SessionStore) {
+fn render_tab_bar(
+    f: &mut Frame,
+    area: Rect,
+    workspace: &ChatWorkspace,
+    workspace_render: &mut ChatWorkspaceRenderState,
+    sessions: &SessionCatalogView,
+) {
     let mut spans = Vec::new();
     let mut hit_areas = Vec::new();
     let mut x = area.x;
@@ -305,17 +352,19 @@ fn render_tab_bar(f: &mut Frame, area: Rect, workspace: &mut ChatWorkspace, stor
                 &mut spans,
                 &mut hit_areas,
                 &mut x,
-                area,
-                workspace,
-                store,
-                idx,
-                tab_id,
+                TabBarTabInput {
+                    area,
+                    workspace,
+                    sessions,
+                    index: idx,
+                    tab_id,
+                },
             );
             idx += 1;
         }
     }
 
-    workspace.tab_hit_areas = hit_areas;
+    workspace_render.tab_hit_areas = hit_areas;
     if spans.is_empty() {
         spans.push(Span::styled(
             " New ",
@@ -325,11 +374,11 @@ fn render_tab_bar(f: &mut Frame, area: Rect, workspace: &mut ChatWorkspace, stor
     let line = Line::from(spans).style(Style::default().bg(theme().surface));
     f.render_widget(Paragraph::new(Text::from(vec![line])), area);
 
-    if let Some(tab_id) = workspace.hovered_tab
+    if let Some(tab_id) = workspace_render.hovered_tab
         && let Some(tab) = workspace.tab(tab_id)
         && !tab.chat.agent_busy
         && tab.chat.pending_confirmation.is_none()
-        && let Some(hit) = workspace
+        && let Some(hit) = workspace_render
             .tab_hit_areas
             .iter()
             .find(|hit| hit.id == tab_id && hit.area.width > 0)
@@ -354,23 +403,33 @@ fn push_tab_bar_gap(spans: &mut Vec<Span<'static>>, x: &mut u16) {
     *x = (*x).saturating_add(1);
 }
 
-#[allow(clippy::too_many_arguments)]
+struct TabBarTabInput<'a> {
+    area: Rect,
+    workspace: &'a ChatWorkspace,
+    sessions: &'a SessionCatalogView,
+    index: usize,
+    tab_id: ChatTabId,
+}
+
 fn push_tab_bar_tab(
     spans: &mut Vec<Span<'static>>,
     hit_areas: &mut Vec<HitArea>,
     x: &mut u16,
-    area: Rect,
-    workspace: &ChatWorkspace,
-    store: &SessionStore,
-    idx: usize,
-    tab_id: ChatTabId,
+    input: TabBarTabInput<'_>,
 ) {
+    let TabBarTabInput {
+        area,
+        workspace,
+        sessions,
+        index,
+        tab_id,
+    } = input;
     let Some(tab) = workspace.tab(tab_id) else {
         return;
     };
     let title = tab
         .session_id
-        .and_then(|id| store.sessions.iter().find(|info| info.id == id))
+        .and_then(|id| sessions.sessions.iter().find(|info| info.id == id))
         .map(|info| {
             let title = info.title.trim();
             if title.is_empty() { "Untitled" } else { title }
@@ -387,7 +446,7 @@ fn push_tab_bar_tab(
     } else {
         None
     };
-    let number = format!(" {}", idx + 1);
+    let number = format!(" {}", index + 1);
     let mut label = format!(" {}", truncate_tab_title(title, 18));
     if !tab.chat.input.is_empty() {
         label.push_str(" D");
@@ -505,24 +564,37 @@ fn truncate_tab_title(title: &str, max_chars: usize) -> String {
     out
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_chat_pane(
-    f: &mut Frame,
+struct ChatPaneRenderInput<'a> {
     area: Rect,
-    chat: &mut ChatModel,
     thinking_wave_phase: f64,
-    session_store: &SessionStore,
+    sessions: &'a SessionCatalogView,
     active_shell_session: Option<Uuid>,
-    shell_sessions: &mut HashMap<Uuid, ShellSession>,
     shell_visible: bool,
     is_focused: bool,
+}
+
+fn draw_chat_pane(
+    f: &mut Frame,
+    chat: &mut ChatModel,
+    pane_render: &mut ChatPaneRenderState,
+    prepare_shell: &mut dyn FnMut(Uuid, u16, u16) -> Option<ShellRenderSnapshot>,
+    input: ChatPaneRenderInput<'_>,
 ) {
-    chat.detail_toggle_areas.clear();
+    let ChatPaneRenderInput {
+        area,
+        thinking_wave_phase,
+        sessions,
+        active_shell_session,
+        shell_visible,
+        is_focused,
+    } = input;
+    pane_render.detail_toggle_areas.clear();
 
     if should_show_new_session_page(chat, shell_visible) {
         let show_slash = is_focused && should_show_slash_pane(chat, shell_visible);
         let show_mention = is_focused && should_show_mention_pane(chat, shell_visible);
-        let input_area = render_new_session_page(f, area, chat, thinking_wave_phase, is_focused);
+        let input_area =
+            render_new_session_page(f, area, chat, pane_render, thinking_wave_phase, is_focused);
         if is_focused && show_slash && input_area.width > 0 && input_area.height > 0 {
             render_slash_pane(f, chat, thinking_wave_phase, input_area);
         }
@@ -530,33 +602,33 @@ fn draw_chat_pane(
             render_mention_pane(f, chat, thinking_wave_phase, input_area);
         }
         if is_focused {
-            render_chat_overlays(f, chat, session_store, area);
+            render_chat_overlays(f, chat, pane_render, sessions, area);
         }
         return;
     }
 
     if should_show_new_session_shell_page(chat, shell_visible) {
-        chat.last_input_width = area.width.saturating_sub(2).max(1) as usize;
-        chat.scrollbar_area = Rect::default();
+        pane_render.input_width = area.width.saturating_sub(2).max(1) as usize;
+        pane_render.scrollbar_area = Rect::default();
         chat.max_scroll = 0;
 
         let shell_layout = full_shell_layout(area);
         render_shell_surfaces(
             f,
             active_shell_session,
-            shell_sessions,
+            prepare_shell,
             shell_layout.output_area,
             shell_layout.input_area,
             false,
         );
         if is_focused {
-            render_chat_overlays(f, chat, session_store, area);
+            render_chat_overlays(f, chat, pane_render, sessions, area);
         }
         return;
     }
 
     let input_inner = (area.width.saturating_sub(2) as usize).max(1);
-    chat.last_input_width = input_inner;
+    pane_render.input_width = input_inner;
     let input_wrapped = if chat.input.is_empty() {
         1
     } else {
@@ -613,6 +685,10 @@ fn draw_chat_pane(
         .entries
         .iter()
         .rposition(|entry| entry.kind == ChatEntryKind::AssistantToken);
+    pane_render
+        .entry_caches
+        .resize_with(chat.entries.len(), ChatEntryRenderCache::default);
+    pane_render.entry_caches.truncate(chat.entries.len());
 
     for (visible_idx, (entry_idx, entry)) in chat
         .entries
@@ -621,6 +697,7 @@ fn draw_chat_pane(
         .skip(visible_entry_start)
         .enumerate()
     {
+        let cache = &mut pane_render.entry_caches[entry_idx];
         let markdown_mode = if entry.kind == ChatEntryKind::AssistantToken
             && agent_busy
             && Some(entry_idx) == last_assistant_idx
@@ -629,16 +706,26 @@ fn draw_chat_pane(
         } else {
             markdown::MarkdownRenderMode::Final
         };
-        let render_key = render_cache_key(markdown_mode);
+        let render_key = render_cache_key(entry, markdown_mode);
+        let old_toggle_line = match &entry.kind {
+            ChatEntryKind::Thought { .. } => 0,
+            ChatEntryKind::ToolCall => cache.lines.len().saturating_sub(1),
+            _ => 0,
+        };
 
-        if entry.render_key == Some(render_key)
-            && entry.cached_width == chat_area.width
+        if cache.key == Some(render_key)
+            && cache.width == chat_area.width
             && entry.kind == ChatEntryKind::ToolCall
-            && !refresh_running_tool_heading(&mut entry.cached_lines, entry.action.as_mut(), avail)
+            && !refresh_running_tool_heading(
+                &mut cache.lines,
+                entry.action.as_ref(),
+                &mut cache.tool_heading,
+                avail,
+            )
         {
-            entry.render_key = None;
+            cache.key = None;
         }
-        if entry.render_key != Some(render_key) || entry.cached_width != chat_area.width {
+        if cache.key != Some(render_key) || cache.width != chat_area.width {
             let entry_lines = match &entry.kind {
                 ChatEntryKind::UserMessage => render_user_message(&entry.text, avail),
                 ChatEntryKind::AssistantToken => {
@@ -648,7 +735,7 @@ fn draw_chat_pane(
                     render_thought(&entry.text, avail, *duration, *expanded)
                 }
                 ChatEntryKind::ToolCall => {
-                    render_tool_call_entry_cached(&entry.text, avail, entry.action.as_mut())
+                    render_tool_call_entry_cached(&entry.text, avail, entry.action.as_ref(), cache)
                 }
                 ChatEntryKind::ToolSuccess => {
                     render_labeled_plain_entry("ok", theme().success, &entry.text, avail)
@@ -677,9 +764,7 @@ fn draw_chat_pane(
                     }
                 }
             };
-            if let Some((pending_idx, old_toggle_line)) = chat.pending_detail_viewport_adjustment
-                && pending_idx == entry_idx
-            {
+            if pane_render.pending_detail_viewport_adjustment == Some(entry_idx) {
                 let new_toggle_line = match &entry.kind {
                     ChatEntryKind::Thought { .. } => 0,
                     ChatEntryKind::ToolCall
@@ -691,17 +776,15 @@ fn draw_chat_pane(
                 };
                 viewport_delta = new_toggle_line as isize - old_toggle_line as isize;
             }
-            entry.cached_lines = entry_lines;
-            entry.render_key = Some(render_key);
-            entry.cached_width = chat_area.width;
+            cache.lines = entry_lines;
+            cache.key = Some(render_key);
+            cache.width = chat_area.width;
         }
 
         let toggle_line = match &entry.kind {
             ChatEntryKind::Thought { .. } if !entry.text.trim().is_empty() => Some(0),
-            ChatEntryKind::ToolCall
-                if entry.cached_lines.last().is_some_and(is_tool_toggle_line) =>
-            {
-                Some(entry.cached_lines.len().saturating_sub(1))
+            ChatEntryKind::ToolCall if cache.lines.last().is_some_and(is_tool_toggle_line) => {
+                Some(cache.lines.len().saturating_sub(1))
             }
             _ => None,
         };
@@ -709,9 +792,9 @@ fn draw_chat_pane(
             detail_toggle_lines.push((entry_idx, total_lines + toggle_line));
         }
         if visible_idx < pending_history_prepend {
-            prepended_history_lines += entry.cached_lines.len();
+            prepended_history_lines += cache.lines.len();
         }
-        total_lines += entry.cached_lines.len();
+        total_lines += cache.lines.len();
     }
 
     if !chat.auto_scroll {
@@ -727,7 +810,7 @@ fn draw_chat_pane(
                 .saturating_sub(2);
         }
     }
-    chat.pending_detail_viewport_adjustment = None;
+    pane_render.pending_detail_viewport_adjustment = None;
     chat.pending_history_prepend = 0;
 
     let title = if visible_entry_start > 0 {
@@ -768,7 +851,7 @@ fn draw_chat_pane(
         render_shell_surfaces(
             f,
             active_shell_session,
-            shell_sessions,
+            prepare_shell,
             shell_area,
             input_area,
             chat.pending_confirmation.is_some(),
@@ -801,7 +884,7 @@ fn draw_chat_pane(
     let raw_content_area = inner_chunks[0];
     let scrollbar_area = inner_chunks[if has_scrollbar { 1 } else { 0 }];
 
-    chat.scrollbar_area = scrollbar_area;
+    pane_render.scrollbar_area = scrollbar_area;
 
     let (content_area, status_area) = if chat.agent_busy {
         let parts = Layout::default()
@@ -813,7 +896,7 @@ fn draw_chat_pane(
         (raw_content_area, None)
     };
 
-    chat.detail_toggle_areas = detail_toggle_lines
+    pane_render.detail_toggle_areas = detail_toggle_lines
         .into_iter()
         .filter_map(|(entry_idx, line_idx)| {
             let visible_row = line_idx.checked_sub(scroll_pos)?;
@@ -832,7 +915,7 @@ fn draw_chat_pane(
     render_transcript(
         f,
         content_area,
-        &chat.entries[visible_entry_start..],
+        &pane_render.entry_caches[visible_entry_start..],
         scroll_pos,
     );
 
@@ -905,7 +988,7 @@ fn draw_chat_pane(
     }
 
     if is_focused {
-        render_chat_overlays(f, chat, session_store, area);
+        render_chat_overlays(f, chat, pane_render, sessions, area);
     }
 }
 
@@ -913,6 +996,7 @@ fn render_new_session_page(
     f: &mut Frame,
     area: Rect,
     chat: &mut ChatModel,
+    pane_render: &mut ChatPaneRenderState,
     thinking_wave_phase: f64,
     focused: bool,
 ) -> Rect {
@@ -921,8 +1005,8 @@ fn render_new_session_page(
     let input_width = new_session::input_width(area);
     let input_height = new_session_input_height(&chat.input, input_width, area.height);
     let layout = new_session::layout(area, input_height);
-    chat.last_input_width = layout.input_area.width.saturating_sub(2).max(1) as usize;
-    chat.scrollbar_area = Rect::default();
+    pane_render.input_width = layout.input_area.width.saturating_sub(2).max(1) as usize;
+    pane_render.scrollbar_area = Rect::default();
     chat.max_scroll = 0;
 
     if let (Some(logo_area), Some(logo)) = (layout.logo_area, layout.logo) {
@@ -1001,21 +1085,16 @@ mod tests {
         ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default())
     }
 
-    fn session_info(id: Uuid, title: &str) -> crate::session::SessionInfo {
+    fn session_info(id: Uuid, title: &str) -> crate::app::SessionListItem {
         let now = chrono::Utc::now();
-        crate::session::SessionInfo {
+        crate::app::SessionListItem {
             id,
             title: title.to_string(),
-            created_at: now,
             updated_at: now,
-            compact_head: 0,
             token_usage: 0,
             message_count: 1,
             agent: "Ask".to_string(),
             model: "unit-model".to_string(),
-            last_telemetry: None,
-            auto_compact_override: None,
-            last_compaction: None,
         }
     }
 
@@ -1038,10 +1117,15 @@ mod tests {
     #[test]
     fn render_cache_key_tracks_theme_changes() {
         let original = (active_theme_name(), theme());
-        let before = render_cache_key(markdown::MarkdownRenderMode::Final);
+        let entry = ChatEntry {
+            kind: ChatEntryKind::AssistantToken,
+            text: "cache key".into(),
+            action: None,
+        };
+        let before = render_cache_key(&entry, markdown::MarkdownRenderMode::Final);
 
         set_theme_preview("cache-test", original.1);
-        let after = render_cache_key(markdown::MarkdownRenderMode::Final);
+        let after = render_cache_key(&entry, markdown::MarkdownRenderMode::Final);
         set_theme_preview(&original.0, original.1);
 
         assert_ne!(before, after);
@@ -1053,51 +1137,57 @@ mod tests {
         use ratatui::backend::TestBackend;
 
         let root = std::env::temp_dir().join(format!("kxai-lazy-transcript-{}", Uuid::now_v7()));
-        let store = SessionStore::new(&root);
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
         let mut chat = chat();
         chat.entries = (0..40)
             .map(|index| ChatEntry {
                 kind: ChatEntryKind::AssistantToken,
                 text: format!("reply {index}"),
                 action: None,
-                render_key: None,
-                cached_lines: Vec::new(),
-                cached_width: 0,
             })
             .collect();
         chat.visible_entry_start = 8;
-        let mut shells = HashMap::new();
+        let mut prepare_shell = |_, _, _| None;
+        let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
-        let mut draw = |terminal: &mut Terminal<TestBackend>, chat: &mut ChatModel| {
+        let mut draw = |terminal: &mut Terminal<TestBackend>,
+                        chat: &mut ChatModel,
+                        pane_render: &mut ChatPaneRenderState| {
             terminal
                 .draw(|frame| {
                     draw_chat_pane(
                         frame,
-                        Rect::new(0, 0, 60, 12),
                         chat,
-                        0.0,
-                        &store,
-                        None,
-                        &mut shells,
-                        false,
-                        true,
+                        pane_render,
+                        &mut prepare_shell,
+                        ChatPaneRenderInput {
+                            area: Rect::new(0, 0, 60, 12),
+                            thinking_wave_phase: 0.0,
+                            sessions: &catalog,
+                            active_shell_session: None,
+                            shell_visible: false,
+                            is_focused: true,
+                        },
                     );
                 })
                 .unwrap();
         };
 
-        draw(&mut terminal, &mut chat);
+        draw(&mut terminal, &mut chat, &mut pane_render);
 
         assert!(terminal_text(&terminal, 60, 12).contains("↑ older"));
         assert!(
-            chat.entries[..8]
+            pane_render.entry_caches[..8]
                 .iter()
-                .all(|entry| entry.render_key.is_none())
+                .all(|cache| cache.key.is_none())
         );
         assert!(
-            chat.entries[8..]
+            pane_render.entry_caches[8..]
                 .iter()
-                .all(|entry| entry.render_key.is_some())
+                .all(|cache| cache.key.is_some())
         );
 
         chat.auto_scroll = false;
@@ -1106,15 +1196,20 @@ mod tests {
         assert_eq!(chat.visible_entry_start, 0);
         assert_eq!(chat.pending_history_prepend, 8);
 
-        draw(&mut terminal, &mut chat);
+        draw(&mut terminal, &mut chat, &mut pane_render);
 
-        let prepended_lines = chat.entries[..8]
+        let prepended_lines = pane_render.entry_caches[..8]
             .iter()
-            .map(|entry| entry.cached_lines.len())
+            .map(|cache| cache.lines.len())
             .sum::<usize>();
         assert_eq!(chat.scroll, prepended_lines.saturating_sub(2));
         assert_eq!(chat.pending_history_prepend, 0);
-        assert!(chat.entries.iter().all(|entry| entry.render_key.is_some()));
+        assert!(
+            pane_render
+                .entry_caches
+                .iter()
+                .all(|cache| cache.key.is_some())
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1125,13 +1220,15 @@ mod tests {
         use ratatui::backend::TestBackend;
 
         let root = std::env::temp_dir().join(format!("kxai-action-row-{}", Uuid::now_v7()));
-        let store = SessionStore::new(&root);
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
         let mut chat = chat();
         let running = |id: &str, seconds| ToolActionState::Running {
             id: id.into(),
             started_at: Instant::now() - Duration::from_secs(seconds),
             animation: ThinkingAnimation::new(ThinkingPattern::ToneCycle),
-            heading_cache: None,
         };
         let write_args = serde_json::json!({
             "path": "src/action.rs",
@@ -1143,80 +1240,82 @@ mod tests {
                 kind: ChatEntryKind::ToolCall,
                 text: "[run_command] {\"command\":\"ls\"}".into(),
                 action: Some(running("generic", 3)),
-                render_key: None,
-                cached_lines: Vec::new(),
-                cached_width: 0,
             },
             ChatEntry {
                 kind: ChatEntryKind::ToolCall,
                 text: format!("[write_file] {write_args}"),
                 action: Some(running("write", 4)),
-                render_key: None,
-                cached_lines: Vec::new(),
-                cached_width: 0,
             },
         ];
-        let mut shells = HashMap::new();
+        let mut prepare_shell = |_, _, _| None;
+        let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
 
         terminal
             .draw(|frame| {
                 draw_chat_pane(
                     frame,
-                    Rect::new(0, 0, 100, 24),
                     &mut chat,
-                    0.0,
-                    &store,
-                    None,
-                    &mut shells,
-                    false,
-                    true,
+                    &mut pane_render,
+                    &mut prepare_shell,
+                    ChatPaneRenderInput {
+                        area: Rect::new(0, 0, 100, 24),
+                        thinking_wave_phase: 0.0,
+                        sessions: &catalog,
+                        active_shell_session: None,
+                        shell_visible: false,
+                        is_focused: true,
+                    },
                 );
             })
             .unwrap();
         let first = terminal_text(&terminal, 100, 24);
         assert!(first.contains("⠉ Run ls · 00:03"));
         assert!(first.contains("⠉ Write src/action.rs · 00:04"));
-        assert!(chat.entries.iter().all(|entry| entry.render_key.is_some()));
-        let first_heading = chat.entries[0].cached_lines[0].clone();
-        let write_body = match chat.entries[1].action.as_ref() {
-            Some(ToolActionState::Running {
-                heading_cache: Some(cache),
-                ..
-            }) => chat.entries[1].cached_lines[cache.line_count..].to_vec(),
-            _ => panic!("running write action should cache its heading"),
-        };
+        assert!(
+            pane_render
+                .entry_caches
+                .iter()
+                .all(|cache| cache.key.is_some())
+        );
+        let first_heading = pane_render.entry_caches[0].lines[0].clone();
+        let write_cache = &pane_render.entry_caches[1];
+        let heading_lines = write_cache
+            .tool_heading
+            .as_ref()
+            .expect("running write action should cache its heading")
+            .line_count;
+        let write_body = write_cache.lines[heading_lines..].to_vec();
 
         chat.advance_thinking();
-        assert!(chat.entries.iter().all(|entry| entry.render_key.is_some()));
         terminal
             .draw(|frame| {
                 draw_chat_pane(
                     frame,
-                    Rect::new(0, 0, 100, 24),
                     &mut chat,
-                    0.0,
-                    &store,
-                    None,
-                    &mut shells,
-                    false,
-                    true,
+                    &mut pane_render,
+                    &mut prepare_shell,
+                    ChatPaneRenderInput {
+                        area: Rect::new(0, 0, 100, 24),
+                        thinking_wave_phase: 0.0,
+                        sessions: &catalog,
+                        active_shell_session: None,
+                        shell_visible: false,
+                        is_focused: true,
+                    },
                 );
             })
             .unwrap();
         let animated = terminal_text(&terminal, 100, 24);
         assert!(animated.contains("⠛ Run ls · 00:03"));
-        assert_ne!(chat.entries[0].cached_lines[0], first_heading);
-        match chat.entries[1].action.as_ref() {
-            Some(ToolActionState::Running {
-                heading_cache: Some(cache),
-                ..
-            }) => assert_eq!(
-                &chat.entries[1].cached_lines[cache.line_count..],
-                write_body
-            ),
-            _ => panic!("running write action should retain its heading cache"),
-        }
+        assert_ne!(pane_render.entry_caches[0].lines[0], first_heading);
+        let write_cache = &pane_render.entry_caches[1];
+        let heading_lines = write_cache
+            .tool_heading
+            .as_ref()
+            .expect("running write action should retain its heading cache")
+            .line_count;
+        assert_eq!(&write_cache.lines[heading_lines..], write_body);
 
         chat.entries[0].action = Some(ToolActionState::Finished {
             duration: Some(Duration::from_secs(3)),
@@ -1230,22 +1329,21 @@ mod tests {
             output: String::new(),
             expanded: false,
         });
-        for entry in &mut chat.entries {
-            entry.render_key = None;
-            entry.cached_lines.clear();
-        }
         terminal
             .draw(|frame| {
                 draw_chat_pane(
                     frame,
-                    Rect::new(0, 0, 100, 24),
                     &mut chat,
-                    0.0,
-                    &store,
-                    None,
-                    &mut shells,
-                    false,
-                    true,
+                    &mut pane_render,
+                    &mut prepare_shell,
+                    ChatPaneRenderInput {
+                        area: Rect::new(0, 0, 100, 24),
+                        thinking_wave_phase: 0.0,
+                        sessions: &catalog,
+                        active_shell_session: None,
+                        shell_visible: false,
+                        is_focused: true,
+                    },
                 );
             })
             .unwrap();
@@ -1262,7 +1360,10 @@ mod tests {
         use ratatui::backend::TestBackend;
 
         let root = std::env::temp_dir().join(format!("kxai-tool-toggle-{}", Uuid::now_v7()));
-        let store = SessionStore::new(&root);
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
         let mut chat = chat();
         chat.entries.push(ChatEntry {
             kind: ChatEntryKind::ToolCall,
@@ -1276,38 +1377,42 @@ mod tests {
                     .join("\n"),
                 expanded: false,
             }),
-            render_key: None,
-            cached_lines: Vec::new(),
-            cached_width: 0,
         });
-        let mut shells = HashMap::new();
+        let mut prepare_shell = |_, _, _| None;
+        let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
-        let mut draw = |terminal: &mut Terminal<TestBackend>, chat: &mut ChatModel| {
+        let mut draw = |terminal: &mut Terminal<TestBackend>,
+                        chat: &mut ChatModel,
+                        pane_render: &mut ChatPaneRenderState| {
             terminal
                 .draw(|frame| {
                     draw_chat_pane(
                         frame,
-                        Rect::new(0, 0, 60, 12),
                         chat,
-                        0.0,
-                        &store,
-                        None,
-                        &mut shells,
-                        false,
-                        true,
+                        pane_render,
+                        &mut prepare_shell,
+                        ChatPaneRenderInput {
+                            area: Rect::new(0, 0, 60, 12),
+                            thinking_wave_phase: 0.0,
+                            sessions: &catalog,
+                            active_shell_session: None,
+                            shell_visible: false,
+                            is_focused: true,
+                        },
                     );
                 })
                 .unwrap();
         };
 
-        draw(&mut terminal, &mut chat);
-        let hit_y = chat.detail_toggle_areas[0].area.y;
+        draw(&mut terminal, &mut chat, &mut pane_render);
+        let hit_y = pane_render.detail_toggle_areas[0].area.y;
         let old_scroll = chat.scroll;
         chat.auto_scroll = false;
         assert!(chat.toggle_details(0));
-        draw(&mut terminal, &mut chat);
+        pane_render.pending_detail_viewport_adjustment = Some(0);
+        draw(&mut terminal, &mut chat, &mut pane_render);
 
-        assert_eq!(chat.detail_toggle_areas[0].area.y, hit_y);
+        assert_eq!(pane_render.detail_toggle_areas[0].area.y, hit_y);
         assert_eq!(chat.scroll, old_scroll + 1);
 
         let _ = std::fs::remove_dir_all(root);
@@ -1319,7 +1424,10 @@ mod tests {
         use ratatui::backend::TestBackend;
 
         let root = std::env::temp_dir().join(format!("kxai-thought-toggle-{}", Uuid::now_v7()));
-        let store = SessionStore::new(&root);
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
         let mut chat = chat();
         chat.notifications.clear();
         chat.entries.push(ChatEntry {
@@ -1329,46 +1437,50 @@ mod tests {
             },
             text: "**Inspecting repository**\n\n- first\n- second".into(),
             action: None,
-            render_key: None,
-            cached_lines: Vec::new(),
-            cached_width: 0,
         });
-        let mut shells = HashMap::new();
+        let mut prepare_shell = |_, _, _| None;
+        let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
-        let mut draw = |terminal: &mut Terminal<TestBackend>, chat: &mut ChatModel| {
+        let mut draw = |terminal: &mut Terminal<TestBackend>,
+                        chat: &mut ChatModel,
+                        pane_render: &mut ChatPaneRenderState| {
             terminal
                 .draw(|frame| {
                     draw_chat_pane(
                         frame,
-                        Rect::new(0, 0, 60, 12),
                         chat,
-                        0.0,
-                        &store,
-                        None,
-                        &mut shells,
-                        false,
-                        true,
+                        pane_render,
+                        &mut prepare_shell,
+                        ChatPaneRenderInput {
+                            area: Rect::new(0, 0, 60, 12),
+                            thinking_wave_phase: 0.0,
+                            sessions: &catalog,
+                            active_shell_session: None,
+                            shell_visible: false,
+                            is_focused: true,
+                        },
                     );
                 })
                 .unwrap();
         };
 
-        draw(&mut terminal, &mut chat);
+        draw(&mut terminal, &mut chat, &mut pane_render);
         let collapsed = terminal_text(&terminal, 60, 12);
         assert!(collapsed.contains("▶ Thought · 3s"), "{collapsed}");
-        assert_eq!(chat.entries[0].cached_lines.len(), 1);
-        let hit_y = chat.detail_toggle_areas[0].area.y;
+        assert_eq!(pane_render.entry_caches[0].lines.len(), 1);
+        let hit_y = pane_render.detail_toggle_areas[0].area.y;
         let old_scroll = chat.scroll;
         chat.auto_scroll = false;
 
         assert!(chat.toggle_details(0));
-        draw(&mut terminal, &mut chat);
+        pane_render.pending_detail_viewport_adjustment = Some(0);
+        draw(&mut terminal, &mut chat, &mut pane_render);
 
         let expanded = terminal_text(&terminal, 60, 12);
         assert!(expanded.contains("▼ Thought · 3s"));
         assert!(expanded.contains("Inspecting repository"));
         assert!(expanded.contains("second"));
-        assert_eq!(chat.detail_toggle_areas[0].area.y, hit_y);
+        assert_eq!(pane_render.detail_toggle_areas[0].area.y, hit_y);
         assert_eq!(chat.scroll, old_scroll);
 
         let _ = std::fs::remove_dir_all(root);
@@ -1435,13 +1547,15 @@ mod tests {
         use ratatui::backend::TestBackend;
 
         let root = std::env::temp_dir().join(format!("kxai-tab-status-{}", Uuid::now_v7()));
-        let mut store = SessionStore::new(&root);
         let sessions: Vec<_> = (0..3).map(|_| Uuid::now_v7()).collect();
-        store.sessions = ["Busy", "Confirm", "Ask"]
-            .into_iter()
-            .zip(sessions.iter().copied())
-            .map(|(title, id)| session_info(id, title))
-            .collect();
+        let catalog = SessionCatalogView {
+            sessions: ["Busy", "Confirm", "Ask"]
+                .into_iter()
+                .zip(sessions.iter().copied())
+                .map(|(title, id)| session_info(id, title))
+                .collect(),
+            current_id: None,
+        };
         let pending_confirmation = |ask_mode| {
             let (response_tx, _response_rx) = tokio::sync::oneshot::channel();
             crate::model::chat::PendingConfirmation {
@@ -1467,24 +1581,31 @@ mod tests {
         ask.pending_confirmation = Some(pending_confirmation(true));
 
         let mut workspace = ChatWorkspace::new(chat());
+        let mut workspace_render = ChatWorkspaceRenderState::default();
         let busy_tab = workspace.add_tab(Some(sessions[0]), busy);
         let confirm_tab = workspace.add_tab(Some(sessions[1]), confirm);
         let ask_tab = workspace.add_tab(Some(sessions[2]), ask);
         assert!(workspace.focus_tab(busy_tab));
         assert!(workspace.split_focused_with_tab(confirm_tab, Rect::new(0, 0, 120, 30)));
         assert!(workspace.split_focused_with_tab(ask_tab, Rect::new(0, 0, 120, 30)));
-        workspace.hovered_tab = Some(busy_tab);
+        workspace_render.hovered_tab = Some(busy_tab);
 
         let backend = TestBackend::new(80, 1);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|frame| {
-                render_tab_bar(frame, Rect::new(0, 0, 80, 1), &mut workspace, &store);
+                render_tab_bar(
+                    frame,
+                    Rect::new(0, 0, 80, 1),
+                    &workspace,
+                    &mut workspace_render,
+                    &catalog,
+                );
             })
             .unwrap();
 
         assert_eq!(
-            workspace.tab_hit_areas,
+            workspace_render.tab_hit_areas,
             vec![
                 HitArea {
                     id: busy_tab,
@@ -1507,7 +1628,7 @@ mod tests {
         });
         assert_eq!(rendered, " 1 ⠸⠉ Busy D  2 ? Confirm  3 ? Ask ");
         assert_eq!(
-            workspace.close_tab_at(ratatui::layout::Position::new(12, 0)),
+            workspace_render.close_tab_at(&workspace, ratatui::layout::Position::new(12, 0)),
             None
         );
         assert!(!rendered.contains("Busy B"));
@@ -1523,7 +1644,13 @@ mod tests {
         workspace.tab_mut(busy_tab).unwrap().chat.advance_thinking();
         terminal
             .draw(|frame| {
-                render_tab_bar(frame, Rect::new(0, 0, 80, 1), &mut workspace, &store);
+                render_tab_bar(
+                    frame,
+                    Rect::new(0, 0, 80, 1),
+                    &workspace,
+                    &mut workspace_render,
+                    &catalog,
+                );
             })
             .unwrap();
         let buffer = terminal.backend().buffer();
@@ -1540,24 +1667,27 @@ mod tests {
         use ratatui::backend::TestBackend;
 
         let root = std::env::temp_dir().join(format!("kxai-tab-bar-{}", Uuid::now_v7()));
-        let mut store = SessionStore::new(&root);
         let first_session = Uuid::now_v7();
         let hidden_session = Uuid::now_v7();
         let third_session = Uuid::now_v7();
-        store.sessions = vec![
-            session_info(first_session, "One"),
-            session_info(hidden_session, "Two"),
-            session_info(third_session, "Three"),
-        ];
+        let catalog = SessionCatalogView {
+            sessions: vec![
+                session_info(first_session, "One"),
+                session_info(hidden_session, "Two"),
+                session_info(third_session, "Three"),
+            ],
+            current_id: None,
+        };
 
         let mut workspace = ChatWorkspace::new(chat());
+        let mut workspace_render = ChatWorkspaceRenderState::default();
         let first_tab = workspace.add_tab(Some(first_session), chat());
         let hidden_tab = workspace.add_tab(Some(hidden_session), chat());
         let third_tab = workspace.add_tab(Some(third_session), chat());
         workspace.focus_tab(first_tab);
         assert!(workspace.split_focused_with_tab(third_tab, Rect::new(0, 0, 120, 30)));
         assert!(workspace.focus_tab(hidden_tab));
-        workspace.hovered_tab = Some(first_tab);
+        workspace_render.hovered_tab = Some(first_tab);
         assert_eq!(workspace.visible_pane_count(), 1);
         assert_eq!(
             workspace.split_tab_groups(),
@@ -1573,24 +1703,39 @@ mod tests {
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|frame| {
-                render_tab_bar(frame, Rect::new(0, 0, 80, 1), &mut workspace, &store);
+                render_tab_bar(
+                    frame,
+                    Rect::new(0, 0, 80, 1),
+                    &workspace,
+                    &mut workspace_render,
+                    &catalog,
+                );
             })
             .unwrap();
 
-        assert_eq!(workspace.tab_hit_areas.len(), 3);
-        assert_eq!(workspace.tab_hit_areas[0].id, first_tab);
-        assert_eq!(workspace.tab_hit_areas[0].area, Rect::new(0, 0, 7, 1));
-        assert_eq!(workspace.tab_hit_areas[1].id, third_tab);
-        assert_eq!(workspace.tab_hit_areas[1].area, Rect::new(7, 0, 9, 1));
-        assert_eq!(workspace.tab_hit_areas[2].id, hidden_tab);
-        assert_eq!(workspace.tab_hit_areas[2].area, Rect::new(17, 0, 7, 1));
+        assert_eq!(workspace_render.tab_hit_areas.len(), 3);
+        assert_eq!(workspace_render.tab_hit_areas[0].id, first_tab);
+        assert_eq!(
+            workspace_render.tab_hit_areas[0].area,
+            Rect::new(0, 0, 7, 1)
+        );
+        assert_eq!(workspace_render.tab_hit_areas[1].id, third_tab);
+        assert_eq!(
+            workspace_render.tab_hit_areas[1].area,
+            Rect::new(7, 0, 9, 1)
+        );
+        assert_eq!(workspace_render.tab_hit_areas[2].id, hidden_tab);
+        assert_eq!(
+            workspace_render.tab_hit_areas[2].area,
+            Rect::new(17, 0, 7, 1)
+        );
         let buffer = terminal.backend().buffer();
         assert_eq!(buffer[(7, 0)].bg, theme().surface);
         assert_eq!(buffer[(16, 0)].symbol(), " ");
         assert_eq!(buffer[(16, 0)].bg, theme().background);
         assert_eq!(buffer[(6, 0)].symbol(), "×");
         assert_eq!(
-            workspace.close_tab_at(ratatui::layout::Position::new(6, 0)),
+            workspace_render.close_tab_at(&workspace, ratatui::layout::Position::new(6, 0)),
             Some(first_tab)
         );
         assert_eq!(buffer[(6, 0)].bg, theme().surface);
@@ -1605,15 +1750,18 @@ mod tests {
         use ratatui::backend::TestBackend;
 
         let root = std::env::temp_dir().join(format!("kxai-tab-groups-{}", Uuid::now_v7()));
-        let mut store = SessionStore::new(&root);
         let sessions: Vec<_> = (0..5).map(|_| Uuid::now_v7()).collect();
-        store.sessions = ["One", "Two", "Three", "Four", "Five"]
-            .into_iter()
-            .zip(sessions.iter().copied())
-            .map(|(title, id)| session_info(id, title))
-            .collect();
+        let catalog = SessionCatalogView {
+            sessions: ["One", "Two", "Three", "Four", "Five"]
+                .into_iter()
+                .zip(sessions.iter().copied())
+                .map(|(title, id)| session_info(id, title))
+                .collect(),
+            current_id: None,
+        };
 
         let mut workspace = ChatWorkspace::new(chat());
+        let mut workspace_render = ChatWorkspaceRenderState::default();
         let first = workspace.add_tab(Some(sessions[0]), chat());
         let second = workspace.add_tab(Some(sessions[1]), chat());
         let third = workspace.add_tab(Some(sessions[2]), chat());
@@ -1639,12 +1787,18 @@ mod tests {
         let mut terminal = Terminal::new(backend).unwrap();
         terminal
             .draw(|frame| {
-                render_tab_bar(frame, Rect::new(0, 0, 80, 1), &mut workspace, &store);
+                render_tab_bar(
+                    frame,
+                    Rect::new(0, 0, 80, 1),
+                    &workspace,
+                    &mut workspace_render,
+                    &catalog,
+                );
             })
             .unwrap();
 
         assert_eq!(
-            workspace.tab_hit_areas,
+            workspace_render.tab_hit_areas,
             vec![
                 HitArea {
                     id: first,
@@ -1669,19 +1823,19 @@ mod tests {
             ]
         );
         assert_eq!(
-            workspace.tab_at(ratatui::layout::Position::new(7, 0)),
+            workspace_render.tab_at(ratatui::layout::Position::new(7, 0)),
             Some(third)
         );
         assert_eq!(
-            workspace.tab_at(ratatui::layout::Position::new(24, 0)),
+            workspace_render.tab_at(ratatui::layout::Position::new(24, 0)),
             Some(fourth)
         );
         assert_eq!(
-            workspace.tab_at(ratatui::layout::Position::new(16, 0)),
+            workspace_render.tab_at(ratatui::layout::Position::new(16, 0)),
             None
         );
         assert_eq!(
-            workspace.tab_at(ratatui::layout::Position::new(32, 0)),
+            workspace_render.tab_at(ratatui::layout::Position::new(32, 0)),
             None
         );
 

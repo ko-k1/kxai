@@ -6,7 +6,7 @@ pub mod thinking;
 
 use kxai_shared::id::TaskId;
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mode {
     TaskList,
     TaskDetail(TaskId),
@@ -16,13 +16,13 @@ pub enum Mode {
     ManualConnect,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FocusField {
     Description,
     Targets,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ManualConnectField {
     Port,
     FilePath,

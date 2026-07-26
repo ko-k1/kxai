@@ -1,524 +1,370 @@
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::*;
-use kxai_client::{DaemonClient, DaemonEndpoint, EventStream};
-use kxai_protocol::{EventFrame, SubmitTaskParams, SubscribeFilter, TaskSummary};
-use kxai_shared::event::Event;
 use kxai_shared::id::TaskId;
-use tokio::sync::Mutex;
+use tokio::sync::{mpsc, watch};
 use tracing::error;
 
-use crate::theme;
-use crate::views;
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum ManualField {
-    Port,
-    FilePath,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-pub enum FormField {
-    Description,
-    Targets,
-}
-
-#[derive(Clone, PartialEq)]
-pub enum Nav {
-    TaskList,
-    TaskDetail(TaskId),
-    SubmitTask,
-}
-
-enum DaemonState {
-    Disconnected,
-    Connecting,
-    Connected {
-        client: Arc<Mutex<DaemonClient>>,
-        event_rx: tokio::sync::mpsc::UnboundedReceiver<EventFrame>,
-    },
-}
+use crate::{theme, views};
+use kxai_gui::gateway::{
+    ClientDaemonGateway, DaemonGateway, EVENT_FORWARD_CAPACITY, GatewayEvent, forward_events,
+};
+use kxai_gui::model::{Action, ConnectionTarget, Effect, GuiModel, Nav, TextEdit, reduce};
 
 pub struct App {
-    pub nav: Nav,
-    daemon: DaemonState,
-    pub tasks: Vec<TaskSummary>,
-    pub events: Vec<String>,
-    pub show_terminal: bool,
-    pub description: SharedString,
-    pub targets: SharedString,
-    pub focus_field: FormField,
-    pub submitting: bool,
-    pub submit_message: Option<(bool, SharedString)>,
-    pub thinking_buffer: Option<String>,
-    pub think_event_index: Option<usize>,
-    pub showing_manual_dialog: bool,
-    pub manual_port: SharedString,
-    pub manual_path: SharedString,
-    pub manual_focus: ManualField,
+    pub model: GuiModel,
+    gateway: Option<Arc<dyn DaemonGateway>>,
+    connection_cancel: Option<watch::Sender<()>>,
+    connection_generation: u64,
 }
 
 impl App {
     pub fn new(show_terminal: bool) -> Self {
         Self {
-            nav: Nav::TaskList,
-            daemon: DaemonState::Disconnected,
-            tasks: Vec::new(),
-            events: Vec::new(),
-            show_terminal,
-            description: SharedString::default(),
-            targets: SharedString::default(),
-            focus_field: FormField::Description,
-            submitting: false,
-            submit_message: None,
-            thinking_buffer: None,
-            think_event_index: None,
-            showing_manual_dialog: false,
-            manual_port: SharedString::default(),
-            manual_path: SharedString::default(),
-            manual_focus: ManualField::Port,
+            model: GuiModel::new(show_terminal),
+            gateway: None,
+            connection_cancel: None,
+            connection_generation: 0,
         }
-    }
-
-    pub fn is_connected(&self) -> bool {
-        matches!(self.daemon, DaemonState::Connected { .. })
-    }
-
-    pub fn is_connecting(&self) -> bool {
-        matches!(self.daemon, DaemonState::Connecting)
     }
 
     pub fn connect(&mut self, cx: &mut Context<Self>) {
-        self.daemon = DaemonState::Connecting;
-        cx.notify();
-
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            Self::connect_and_update(this, cx, Path::new(".")).await;
-        })
-        .detach();
+        let start_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        self.dispatch(
+            Action::RequestConnect(ConnectionTarget::DiscoverFrom(start_dir)),
+            cx,
+        );
     }
 
     pub fn retry_connect(&mut self, cx: &mut Context<Self>) {
-        self.daemon = DaemonState::Connecting;
-        cx.notify();
-
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            Self::connect_and_update(this, cx, Path::new(".")).await;
-        })
-        .detach();
+        self.connect(cx);
     }
 
-    pub fn connect_with_port(&mut self, port: u16, cx: &mut Context<Self>) {
-        self.daemon = DaemonState::Connecting;
-        cx.notify();
-
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            Self::connect_to_and_update(this, cx, port).await;
-        })
-        .detach();
+    pub fn open_manual_dialog(&mut self, cx: &mut Context<Self>) {
+        self.dispatch(Action::OpenManualDialog, cx);
     }
 
-    pub fn connect_with_path(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.daemon = DaemonState::Connecting;
-        cx.notify();
-
-        let path = path.to_string();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            Self::connect_path_and_update(this, cx, &path).await;
-        })
-        .detach();
+    pub fn close_manual_dialog(&mut self, cx: &mut Context<Self>) {
+        self.dispatch(Action::CloseManualDialog, cx);
     }
 
-    async fn connect_and_update(this: WeakEntity<Self>, cx: &mut AsyncApp, start_dir: &Path) {
-        let client = match DaemonClient::connect(start_dir).await {
-            Ok(c) => c,
-            Err(e) => {
-                error!("connect failed: {e}");
-                let _ = this.update(cx, |this, cx| {
-                    this.daemon = DaemonState::Disconnected;
-                    cx.notify();
-                });
-                return;
-            }
-        };
-        Self::finalize_connect(this, cx, client).await;
+    pub fn cycle_manual_focus(&mut self, cx: &mut Context<Self>) {
+        self.dispatch(Action::CycleManualFocus, cx);
     }
 
-    async fn connect_to_and_update(this: WeakEntity<Self>, cx: &mut AsyncApp, port: u16) {
-        let client = match DaemonClient::connect_endpoint(DaemonEndpoint::loopback(port)).await {
-            Ok(c) => c,
-            Err(e) => {
-                error!("connect failed: {e}");
-                let _ = this.update(cx, |this, cx| {
-                    this.daemon = DaemonState::Disconnected;
-                    cx.notify();
-                });
-                return;
-            }
-        };
-        Self::finalize_connect(this, cx, client).await;
+    pub fn edit_manual(&mut self, edit: TextEdit, cx: &mut Context<Self>) {
+        self.dispatch(Action::EditManual(edit), cx);
     }
 
-    async fn connect_path_and_update(this: WeakEntity<Self>, cx: &mut AsyncApp, path: &str) {
-        let endpoint = match kxai_client::discovery::read_endpoint_file(Path::new(path)) {
-            Ok(endpoint) => endpoint,
-            Err(e) => {
-                error!("read port file failed: {e}");
-                let _ = this.update(cx, |this, cx| {
-                    this.daemon = DaemonState::Disconnected;
-                    cx.notify();
-                });
-                return;
-            }
-        };
-        let client = match DaemonClient::connect_endpoint(endpoint).await {
-            Ok(c) => c,
-            Err(e) => {
-                error!("connect failed: {e}");
-                let _ = this.update(cx, |this, cx| {
-                    this.daemon = DaemonState::Disconnected;
-                    cx.notify();
-                });
-                return;
-            }
-        };
-        Self::finalize_connect(this, cx, client).await;
-    }
-
-    async fn finalize_connect(this: WeakEntity<Self>, cx: &mut AsyncApp, client: DaemonClient) {
-        let sub = match client.subscribe_events(SubscribeFilter::all()).await {
-            Ok(s) => s,
-            Err(e) => {
-                error!("subscribe failed: {e}");
-                let _ = this.update(cx, |this, cx| {
-                    this.daemon = DaemonState::Disconnected;
-                    cx.notify();
-                });
-                return;
-            }
-        };
-        let client = Arc::new(Mutex::new(client));
-
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let client_clone = client.clone();
-
-        tokio::spawn(async move {
-            Self::forward_events(sub, tx).await;
-        });
-
-        let tasks = {
-            let mut c = client_clone.lock().await;
-            c.list_tasks().await.ok().unwrap_or_default()
-        };
-
-        let _ = this.update(cx, |this, cx| {
-            this.daemon = DaemonState::Connected {
-                client: client_clone,
-                event_rx: rx,
-            };
-            this.tasks = tasks;
-            this.showing_manual_dialog = false;
-            cx.notify();
-        });
+    pub fn connect_manual(&mut self, cx: &mut Context<Self>) {
+        self.dispatch(Action::RequestManualConnect, cx);
     }
 
     pub fn reset_form(&mut self, cx: &mut Context<Self>) {
-        self.description = SharedString::default();
-        self.targets = SharedString::default();
-        self.focus_field = FormField::Description;
-        self.submitting = false;
-        self.submit_message = None;
-        cx.notify();
+        self.dispatch(Action::ResetForm, cx);
     }
 
     pub fn cycle_focus(&mut self, cx: &mut Context<Self>) {
-        self.focus_field = match self.focus_field {
-            FormField::Description => FormField::Targets,
-            FormField::Targets => FormField::Description,
-        };
-        cx.notify();
+        self.dispatch(Action::CycleFormFocus, cx);
+    }
+
+    pub fn edit_form(&mut self, edit: TextEdit, cx: &mut Context<Self>) {
+        self.dispatch(Action::EditForm(edit), cx);
     }
 
     pub fn do_submit(&mut self, cx: &mut Context<Self>) {
-        if self.description.is_empty() || self.submitting {
-            return;
-        }
-        self.submitting = true;
-        self.submit_message = None;
-        cx.notify();
-
-        let desc = self.description.clone();
-        let targets_str = self.targets.clone();
-        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-            let targets: Vec<&str> = targets_str
-                .lines()
-                .map(|l| l.trim())
-                .filter(|l| !l.is_empty())
-                .collect();
-            match Self::do_submit_inner(desc.as_ref(), &targets).await {
-                Ok(_) => {
-                    this.update(cx, |this, cx| {
-                        this.submitting = false;
-                        this.submit_message = Some((false, "Task submitted successfully".into()));
-                        this.reset_form(cx);
-                        this.refresh_tasks(cx);
-                    })
-                    .ok();
-                }
-                Err(e) => {
-                    this.update(cx, |this, cx| {
-                        this.submitting = false;
-                        this.submit_message = Some((true, format!("Submit failed: {e}").into()));
-                        cx.notify();
-                    })
-                    .ok();
-                }
-            }
-            // Auto-clear message after 3s
-            tokio::time::sleep(Duration::from_secs(3)).await;
-            this.update(cx, |this, cx| {
-                this.submit_message = None;
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    async fn do_submit_inner(description: &str, targets: &[&str]) -> Result<(), String> {
-        let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
-        let mut client = DaemonClient::connect(&cwd)
-            .await
-            .map_err(|e| e.to_string())?;
-        client
-            .submit_task(SubmitTaskParams::new(
-                description,
-                targets.iter().copied(),
-                "auto",
-            ))
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    async fn forward_events(
-        mut sub: EventStream,
-        tx: tokio::sync::mpsc::UnboundedSender<EventFrame>,
-    ) {
-        loop {
-            match sub.recv().await {
-                Ok(Some(frame)) => {
-                    if tx.send(frame).is_err() {
-                        break;
-                    }
-                }
-                Ok(None) => break,
-                Err(e) => {
-                    error!("event stream error: {e}");
-                    break;
-                }
-            }
-        }
-    }
-
-    pub fn poll_events(&mut self) {
-        let hidden = !self.show_terminal;
-        if let DaemonState::Connected { event_rx, .. } = &mut self.daemon {
-            while let Ok(frame) = event_rx.try_recv() {
-                if hidden {
-                    continue;
-                }
-                match &frame.event.event {
-                    Event::AIThinkStarted { .. } => {
-                        self.thinking_buffer = Some(String::new());
-                        self.events.push("🧠 Agent thinking...".into());
-                        self.think_event_index = Some(self.events.len() - 1);
-                    }
-                    Event::AIThinkToken { token, .. } => {
-                        if let Some(buf) = &mut self.thinking_buffer {
-                            buf.push_str(token);
-                            let display = format!("🧠 {}", Self::truncate(buf, 600));
-                            if let Some(idx) = self.think_event_index
-                                && idx < self.events.len()
-                            {
-                                self.events[idx] = display;
-                            }
-                        }
-                    }
-                    Event::AIThinkCompleted { .. } => {
-                        let reasoning = frame.event.reasoning.as_deref().unwrap_or("").to_string();
-                        let final_text = if !reasoning.is_empty() {
-                            Self::truncate(&reasoning, 800).to_string()
-                        } else if let Some(buf) = &self.thinking_buffer {
-                            let text = buf.trim();
-                            if text.is_empty() {
-                                "Agent finished thinking".into()
-                            } else {
-                                Self::truncate(text, 800).to_string()
-                            }
-                        } else {
-                            "Agent finished thinking".into()
-                        };
-                        let display = format!("🧠 {final_text}");
-                        if let Some(idx) = self.think_event_index
-                            && idx < self.events.len()
-                        {
-                            self.events[idx] = display;
-                        } else {
-                            self.events.push(display);
-                        }
-                        self.thinking_buffer = None;
-                        self.think_event_index = None;
-                    }
-                    _ => {
-                        let s = frame
-                            .event
-                            .event
-                            .format_readable_with_reasoning(frame.event.reasoning.as_deref());
-                        if !s.is_empty() && !self.events.contains(&s) {
-                            self.events.push(s);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    pub fn truncate(s: &str, max: usize) -> String {
-        let total_chars = s.chars().count();
-        if total_chars <= max {
-            s.to_string()
-        } else {
-            let prefix: String = s.chars().take(max).collect();
-            let remaining = total_chars - max;
-            format!("{prefix}... [{remaining} more chars]")
-        }
-    }
-
-    pub fn refresh_tasks(&mut self, cx: &mut Context<Self>) {
-        if let DaemonState::Connected { client, .. } = &self.daemon {
-            let client = client.clone();
-            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                let tasks = {
-                    let mut c = client.lock().await;
-                    c.list_tasks().await.ok().unwrap_or_default()
-                };
-                this.update(cx, |this, _cx| {
-                    this.tasks = tasks;
-                })
-                .ok();
-            })
-            .detach();
-        }
+        self.dispatch(Action::RequestSubmit, cx);
     }
 
     pub fn cancel_task(&mut self, task_id: TaskId, cx: &mut Context<Self>) {
-        if let DaemonState::Connected { client, .. } = &self.daemon {
-            let client = client.clone();
-            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                let mut c = client.lock().await;
-                let _ = c.cancel_task(&task_id).await;
-                this.update(cx, |this, cx| {
-                    this.nav = Nav::TaskList;
-                    this.refresh_tasks(cx);
-                })
-                .ok();
-            })
-            .detach();
-        }
+        self.dispatch(Action::RequestCancel(task_id), cx);
     }
 
     pub fn retry_task(&mut self, task_id: TaskId, cx: &mut Context<Self>) {
-        if let DaemonState::Connected { client, .. } = &self.daemon {
-            let client = client.clone();
-            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                let mut c = client.lock().await;
-                let _ = c.retry_task(&task_id).await;
-                this.update(cx, |this, cx| {
-                    this.nav = Nav::TaskList;
-                    this.refresh_tasks(cx);
-                })
-                .ok();
-            })
-            .detach();
-        }
+        self.dispatch(Action::RequestRetry(task_id), cx);
     }
 
     pub fn select_task(&mut self, id: TaskId, cx: &mut Context<Self>) {
-        self.nav = Nav::TaskDetail(id);
-        cx.notify();
+        self.dispatch(Action::Navigate(Nav::TaskDetail(id)), cx);
     }
 
     pub fn navigate_to(&mut self, target: Nav, cx: &mut Context<Self>) {
-        self.nav = target;
+        self.dispatch(Action::Navigate(target), cx);
+    }
+
+    fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) {
+        let disconnected = matches!(
+            action,
+            Action::ConnectionFailed(_) | Action::EventStreamClosed(_)
+        );
+        let effects = reduce(&mut self.model, action);
+        if disconnected {
+            self.gateway = None;
+            self.connection_cancel = None;
+        }
+        for effect in effects {
+            self.execute(effect, cx);
+        }
         cx.notify();
     }
 
-    pub fn current_task(&self) -> Option<&TaskSummary> {
-        match &self.nav {
-            Nav::TaskDetail(task_id) => {
-                let id_str = task_id.to_string();
-                self.tasks.iter().find(|t| t.id == id_str)
+    fn execute(&mut self, effect: Effect, cx: &mut Context<Self>) {
+        match effect {
+            Effect::Connect(target) => self.start_connection(target, cx),
+            Effect::RefreshTasks => {
+                let Some(gateway) = self.gateway.clone() else {
+                    self.dispatch(
+                        Action::EventStreamClosed("Active daemon connection was lost.".into()),
+                        cx,
+                    );
+                    return;
+                };
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    let result = gateway
+                        .list_tasks()
+                        .await
+                        .map_err(|error| error.to_string());
+                    let _ = this.update(cx, |this, cx| {
+                        this.dispatch(Action::TasksLoaded(result), cx);
+                    });
+                })
+                .detach();
             }
-            _ => None,
+            Effect::SubmitTask {
+                description,
+                targets,
+            } => {
+                let Some(gateway) = self.gateway.clone() else {
+                    self.dispatch(
+                        Action::SubmitFinished(Err("active daemon connection was lost".into())),
+                        cx,
+                    );
+                    return;
+                };
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    let result = gateway
+                        .submit_task(&description, &targets)
+                        .await
+                        .map_err(|error| error.to_string());
+                    let _ = this.update(cx, |this, cx| {
+                        this.dispatch(Action::SubmitFinished(result), cx);
+                    });
+                })
+                .detach();
+            }
+            Effect::CancelTask(task_id) => {
+                let Some(gateway) = self.gateway.clone() else {
+                    self.dispatch(
+                        Action::CancelFinished(Err("active daemon connection was lost".into())),
+                        cx,
+                    );
+                    return;
+                };
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    let result = gateway
+                        .cancel_task(&task_id)
+                        .await
+                        .map_err(|error| error.to_string());
+                    let _ = this.update(cx, |this, cx| {
+                        this.dispatch(Action::CancelFinished(result), cx);
+                    });
+                })
+                .detach();
+            }
+            Effect::RetryTask(task_id) => {
+                let Some(gateway) = self.gateway.clone() else {
+                    self.dispatch(
+                        Action::RetryFinished(Err("active daemon connection was lost".into())),
+                        cx,
+                    );
+                    return;
+                };
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    let result = gateway
+                        .retry_task(&task_id)
+                        .await
+                        .map_err(|error| error.to_string());
+                    let _ = this.update(cx, |this, cx| {
+                        this.dispatch(Action::RetryFinished(result), cx);
+                    });
+                })
+                .detach();
+            }
+            Effect::ScheduleSubmitNoticeClear => {
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.dispatch(Action::ClearSubmitNotice, cx);
+                    });
+                })
+                .detach();
+            }
         }
     }
 
-    pub fn is_thinking(&self) -> bool {
-        self.thinking_buffer.is_some()
+    fn start_connection(&mut self, target: ConnectionTarget, cx: &mut Context<Self>) {
+        if let Some(cancel) = self.connection_cancel.take() {
+            let _ = cancel.send(());
+        }
+        self.gateway = None;
+        self.connection_generation = self.connection_generation.wrapping_add(1);
+        let generation = self.connection_generation;
+        let (cancel_tx, cancel_rx) = watch::channel(());
+        self.connection_cancel = Some(cancel_tx);
+
+        cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let gateway = match ClientDaemonGateway::connect(&target).await {
+                Ok(gateway) => gateway,
+                Err(error) => {
+                    error!("GUI daemon connect failed: {error}");
+                    let _ = this.update(cx, |this, cx| {
+                        if this.connection_generation == generation {
+                            this.dispatch(Action::ConnectionFailed(error.to_string()), cx);
+                        }
+                    });
+                    return;
+                }
+            };
+            let stream = match gateway.subscribe_events().await {
+                Ok(stream) => stream,
+                Err(error) => {
+                    error!("GUI event subscription failed: {error}");
+                    let _ = this.update(cx, |this, cx| {
+                        if this.connection_generation == generation {
+                            this.dispatch(Action::ConnectionFailed(error.to_string()), cx);
+                        }
+                    });
+                    return;
+                }
+            };
+            let tasks = match gateway.list_tasks().await {
+                Ok(tasks) => tasks,
+                Err(error) => {
+                    error!("GUI initial task refresh failed: {error}");
+                    let _ = this.update(cx, |this, cx| {
+                        if this.connection_generation == generation {
+                            this.dispatch(Action::ConnectionFailed(error.to_string()), cx);
+                        }
+                    });
+                    return;
+                }
+            };
+
+            let endpoint = gateway.endpoint().clone();
+            let (event_tx, mut event_rx) = mpsc::channel(EVENT_FORWARD_CAPACITY);
+            tokio::spawn(forward_events(stream, event_tx, cancel_rx));
+
+            let connected = this.update(cx, |this, cx| {
+                if this.connection_generation != generation {
+                    return false;
+                }
+                this.gateway = Some(gateway);
+                this.dispatch(Action::Connected { endpoint, tasks }, cx);
+                true
+            });
+            if !matches!(connected, Ok(true)) {
+                return;
+            }
+
+            while let Some(event) = event_rx.recv().await {
+                let keep_running = this.update(cx, |this, cx| {
+                    if this.connection_generation != generation {
+                        return false;
+                    }
+                    match event {
+                        GatewayEvent::Frame(frame) => {
+                            this.dispatch(Action::EventReceived(*frame), cx);
+                            true
+                        }
+                        GatewayEvent::Closed(error) => {
+                            this.dispatch(Action::EventStreamClosed(error), cx);
+                            false
+                        }
+                    }
+                });
+                if !matches!(keep_running, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 }
 
 impl Render for App {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.poll_events();
         let weak_app = cx.weak_entity();
-        let connected = self.is_connected();
-        let connecting = self.is_connecting();
+        let connected = self.model.is_connected();
+        let connecting = self.model.is_connecting();
 
         let content: AnyElement = if connecting && !connected {
             views::render_connecting().into_any_element()
-        } else if !connected && !self.showing_manual_dialog {
+        } else if !connected && !self.model.showing_manual_dialog {
             views::render_disconnected(&weak_app).into_any_element()
-        } else if !connected && self.showing_manual_dialog {
-            views::render_manual_dialog(&weak_app).into_any_element()
+        } else if !connected {
+            views::render_manual_dialog(
+                &self.model.manual_port,
+                &self.model.manual_path,
+                self.model.manual_focus,
+                &weak_app,
+            )
+            .into_any_element()
         } else {
-            match self.nav.clone() {
-                Nav::TaskList => views::render_task_list(&self.tasks, &weak_app).into_any_element(),
-                Nav::TaskDetail(task_id) => {
-                    let task = self.current_task().cloned();
-                    let events: Vec<String> = self.events.iter().rev().take(50).cloned().collect();
-                    views::render_task_detail(
-                        task,
-                        &events,
-                        task_id,
-                        self.is_thinking(),
-                        self.show_terminal,
-                        &weak_app,
-                    )
-                    .into_any_element()
+            match self.model.nav.clone() {
+                Nav::TaskList => {
+                    views::render_task_list(&self.model.tasks, &weak_app).into_any_element()
                 }
+                Nav::TaskDetail(task_id) => views::render_task_detail(
+                    self.model.current_task().cloned(),
+                    &self.model.recent_events(50),
+                    task_id,
+                    self.model.is_thinking(),
+                    self.model.show_terminal,
+                    &weak_app,
+                )
+                .into_any_element(),
                 Nav::SubmitTask => views::render_submit_form(
-                    self.description.as_ref(),
-                    self.targets.as_ref(),
-                    self.focus_field,
-                    self.submitting,
-                    self.submit_message.clone(),
+                    &self.model.description,
+                    &self.model.targets,
+                    self.model.focus_field,
+                    self.model.submitting,
+                    self.model.submit_notice.as_ref().map(|notice| {
+                        (notice.is_error, SharedString::from(notice.message.clone()))
+                    }),
                     &weak_app,
                 )
                 .into_any_element(),
             }
         };
 
+        let visible_error = self
+            .model
+            .connection_error
+            .as_deref()
+            .or(self.model.operation_error.as_deref());
+        let mut main = div().flex().flex_col().flex_1().size_full();
+        if let Some(message) = visible_error {
+            main = main.child(
+                div()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .bg(theme::ACCENT_RED)
+                    .text_color(theme::TEXT_PRIMARY)
+                    .text_size(px(12.))
+                    .child(message.to_owned()),
+            );
+        }
+        main = main.child(content);
+
         div()
             .flex()
             .flex_row()
             .size_full()
             .bg(theme::BG_BASE)
-            .child(render_sidebar(&self.nav, connected, &weak_app))
-            .child(content)
+            .child(render_sidebar(&self.model.nav, connected, &weak_app))
+            .child(main)
     }
 }
 

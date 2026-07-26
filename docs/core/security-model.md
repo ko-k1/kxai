@@ -9,6 +9,9 @@ reading_order: 5
 
 # Security Model
 
+Status: **Current application-level controls; OS sandboxing is Future** as of
+2026-07-26.
+
 ## Scope and trust assumptions
 
 kxai currently provides application-level authorization and repository
@@ -34,13 +37,14 @@ policy.
 
 ### Tool catalog permissions
 
-`ToolPermissions` has three independent booleans:
+`ToolPermissions` has four independent booleans:
 
 ```rust
 pub struct ToolPermissions {
     pub write: bool,
     pub read: bool,
     pub execute: bool,
+    pub shell: bool,
 }
 ```
 
@@ -48,11 +52,12 @@ TUI tool composition omits tools that are not authorized:
 
 - no `read`: no search, grep, or file-read tool;
 - no `write`: no file-write or child coding-task tool;
-- no `execute`: no process tool.
+- no `execute`: no process tool;
+- no `shell`: no shell command tool.
 
 Confirmation is not authorization. A user can confirm only a destructive tool
 that the catalog already contains. Older serialized permission objects that do
-not contain `execute` deserialize it as `false`.
+not contain `execute` or `shell` deserialize them as `false`.
 
 ### Repository capabilities
 
@@ -119,6 +124,14 @@ shell command string. `CommandPolicy::development_tools` currently:
 - caps requested execution time at 120 seconds;
 - rejects absolute and parent-relative path-bearing arguments;
 - rejects response-file arguments and compact escape forms;
+- resolves the working directory through `ProjectPathResolver`.
+
+`run_shell` takes `{ command, workdir, timeout_secs }` and executes the
+command through a platform shell. `ShellPolicy::development_tools` currently:
+
+- uses `bash -c` on Unix, `pwsh -Command` or `cmd /C` on Windows;
+- caps requested execution time at 120 seconds;
+- rejects commands containing blocked patterns (e.g., `rm -rf /`);
 - resolves the working directory through `ProjectPathResolver`.
 
 The child is started directly with `tokio::process::Command` and is killed on

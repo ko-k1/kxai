@@ -7,92 +7,103 @@ priority: required
 reading_order: 2
 ---
 
-# Self-Contained
+# Self-contained operation
 
-kxai is designed as a **zero-external-dependency** application. It does not require any other services, databases, native libraries, or environment variables to build, test, and run.
+Status: **Current scoped behavior with platform evidence stated explicitly** as
+of 2026-07-26.
 
-## Build Isolation
+Core, CLI, daemon, and TUI paths can build, test, and run in offline/mock mode
+without a database, message broker, daemon service, API credential, or remote
+LLM. Authorized tools and configured validation may still launch host
+processes. GPUI has target-specific windowing dependencies and is checked
+separately.
 
-| Requirement | Status |
-|-------------|--------|
-| Environment variables | None required — `cargo build --workspace --exclude kxai-gui` works with zero env vars |
-| Native library linking | None — the entire workspace compiles to pure Rust. No `links =` keys, no `#[link(...)]`, no `cc`/`cmake`/`pkg-config` |
-| C compiler toolchain | Not needed — no `cc` crate, no C FFI |
-| OpenSSL | Not linked — TLS uses `rustls` (pure Rust) |
-| External LLM APIs | Optional — the compatible `mock` provider name selects deterministic `OfflineBackend` |
+## Build scope
 
-The GUI (`kxai-gui`) is the only crate with native platform dependencies (Metal on macOS, X11/Wayland on Linux, Win32 on Windows via gpui). It is excluded from the default build with `--exclude kxai-gui`.
+The portable command used by Linux CI and macOS release jobs is:
 
-## Runtime Isolation
+```bash
+cargo build --workspace --exclude kxai-gui
+```
 
-| Dependency | Status |
-|------------|--------|
- | External databases | None — runtime state is in-memory (`HashMap`-backed stores) or optionally on-filesystem (`FilesystemRepository` with content-addressed blob store at `{repo}/.kxai/store/`) |
-| External message queues | None — event bus uses in-process `tokio::sync::broadcast` channels |
-| External processes | Optional — materialized validation and authorized tools can launch host Cargo, Git, or rustc; the baseline validation adapter does not |
-| `cargo` on PATH | Required only for configured Cargo validation. An unavailable required typecheck fails; unavailable optional lint/test checks are `Skipped` |
-| LLM providers | Optional — `OfflineBackend` completes without a network call. Real providers (OpenAI, Anthropic, Gemini, etc.) are pluggable via `--llm-provider` |
+No project-owned C/C++ library, database client, OpenSSL binding, or external
+service is required by that command. Transitive compiler and platform
+requirements remain target-dependent. The Windows refactor gate additionally
+checks the complete workspace, including `kxai-gui`.
 
-### Config
+## Runtime dependencies
 
-- **File**: `.kxai/kxai.toml` at project root (optional). If absent, all settings use defaults.
-- **Environment variables**: None required at build or runtime. API keys for LLM providers can be set via `KXAI_LLM_API_KEY` or provider-specific vars, but are never checked when the `mock` selector uses `OfflineBackend`.
-- **CLI flags**: All configurable via command-line flags. No config file needed.
+| Dependency | Current behavior |
+|---|---|
+| Database | None; runtime task state is in memory and repository storage is local |
+| Message broker | None; commands, outcomes, and notifications are in-process bounded channels |
+| Remote LLM | Optional; the `mock` selector uses deterministic `OfflineBackend` |
+| Daemon | Optional; CLI self-contained task/chat paths own a local runtime |
+| Host processes | Optional; authorized shell tools and configured validation may run Cargo/Git/rustc |
+| API keys | Required only by the selected real provider |
 
-### State
+The CLI and daemon share application-owned configuration and runtime bootstrap.
+Self-contained CLI paths use the same application services through a
+`LocalGateway` and explicitly shut down owned runtime work on success or error.
 
-- **Port file**: `.kxai/daemon.json` — written by daemon at startup, cleaned up on shutdown. Discovered by walking up from CWD.
-- **Blob store**: `.kxai/store/` — content-addressed blobs (blake3), trees (canonical JSON), and snapshot commit log. Only written when using `FilesystemRepository`.
-- **User endpoint state**: In addition to the project endpoint, the daemon may
-  write one endpoint file in the platform user-data directory so clients
-  outside a project can discover it. Project repository/configuration data
-  remains project-local.
+## Configuration
 
-The user endpoint path is:
+`.kxai/kxai.toml` is optional. Resolution is owned by
+`kxai_application::daemon::load_daemon_config`; CLI/file/environment
+precedence is documented in [Configuration](../architecture/configuration.md).
+Connected commands do not silently apply local provider/runtime overrides to
+an already-running daemon.
+
+## Local state
+
+- `.kxai/daemon.json` is the project endpoint record.
+- `.kxai/store/` is the optional content-addressed filesystem repository.
+- `.kxai/session/` contains versioned TUI session state.
+- a daemon may publish one user-wide endpoint record for discovery outside the
+  project.
+
+User endpoint locations are:
 
 - Windows: `%LOCALAPPDATA%\kxai\daemon.json`, falling back to `%APPDATA%`;
 - Unix: `$XDG_RUNTIME_DIR/kxai/daemon.json`, then
   `$XDG_STATE_HOME/kxai/daemon.json`, then
   `$HOME/.local/state/kxai/daemon.json`.
 
-Shutdown removes project and user endpoint files only when their recorded PID
-and port still match the stopping daemon. If another daemon replaced an
-endpoint, the newer file is preserved.
+Discovery checks project records from the start directory through its parents,
+then the user record, then `127.0.0.1:42137`. Malformed candidates are reported
+while lower-precedence candidates remain eligible.
 
-## Platform Isolation
+Endpoint records include host/port, process/version metadata, endpoint and
+protocol versions, instance identity, startup time, and project root. Writes
+use a flushed same-directory temporary file and atomic replacement. Legacy
+loopback records remain readable; unsupported future schemas fail clearly.
+Shutdown removes a record only when its instance identity still matches.
 
-| Platform | Status |
-|----------|--------|
-| Windows | Full support — all crates compile and run. GUI excluded (require gpui). |
-| macOS | Full support — same as Windows. GUI also works (Metal via gpui). |
-| Linux | Full support — GUI works (X11/Wayland via gpui). |
+## Platform evidence
 
-The same contracts compile across supported platforms. Narrow
-`#[cfg(windows)]`/`#[cfg(unix)]` branches implement native link/reparse-point
-checks and platform-specific tests.
+| Platform | Evidence |
+|---|---|
+| Windows | Local complete-workspace check/test gate including GUI; explicit ConPTY TUI acceptance |
+| Linux | GitHub workflow builds/tests the workspace excluding GUI |
+| macOS | Release workflow builds core/CLI/daemon/TUI for Intel and Apple Silicon |
 
-## Test Isolation
+Windows and Unix implementations have narrow link/reparse and replacement
+branches. A Windows local pass is not evidence that an unrun macOS/Linux GUI
+target works; the GUI remains documented as Windows-focused.
 
-All tests run without external services:
+## Test isolation
 
-- Sandbox tests: `tempfile::TempDir` for filesystem isolation
-- Capability tests: `InMemoryRepository`
-- Repository tests: `tempfile::TempDir` + content store backed by temp files
-- Validation tests: pure checks plus isolated temporary Rust workspaces for
-  materialized Cargo validation
+Automated tests use temporary projects, in-memory repositories, fake gateways,
+offline providers, controlled loopback servers, and isolated endpoint/session
+state. They require no credential or external network service. Some validation
+tests intentionally invoke locally installed Cargo/rustc in temporary
+workspaces.
 
 ```bash
-# Run all tests (no env vars, no daemon, no database)
 cargo test --workspace
 ```
 
----
-
-## Related
-
-| Document | Relationship |
-|----------|-------------|
-| [Architecture](../architecture/architecture.md) | System architecture and layer boundaries |
-| [Repository Model](../core/repository-model.md) | FilesystemRepository and sandbox stores |
-| [Security Model](../core/security-model.md) | Capability enforcement and sandbox isolation |
-| [Configuration](../architecture/configuration.md) | kxai.toml config file format and CLI flags |
+See [Security Model](../core/security-model.md) for the distinction between
+application authorization and an OS sandbox, and
+[Phase 8 Client Migration](../migrations/phase-8-typed-client-discovery.md) for
+endpoint compatibility.

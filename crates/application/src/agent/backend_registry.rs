@@ -9,7 +9,7 @@ use kxai_core::model::{ChatStreamDelta, Conversation, Response, SamplingBackend}
 use kxai_infrastructure::model::provider;
 use kxai_protocol::{ProviderReadinessState, ProviderStatus};
 use kxai_shared::error::{LLMError, ProviderErrorKind};
-use tokio::sync::{Mutex, RwLock, mpsc::UnboundedSender};
+use tokio::sync::{Mutex, RwLock, mpsc::Sender};
 
 type CachedBackend = (Arc<dyn SamplingBackend>, String);
 
@@ -206,7 +206,7 @@ impl SamplingBackend for HealthTrackingBackend {
     async fn think_stream(
         &self,
         conversation: Conversation,
-        stream_tx: UnboundedSender<ChatStreamDelta>,
+        stream_tx: Sender<ChatStreamDelta>,
     ) -> Result<Response, LLMError> {
         let result = self.inner.think_stream(conversation, stream_tx).await;
         self.record(&result).await;

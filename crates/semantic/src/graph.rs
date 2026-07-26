@@ -1,3 +1,5 @@
+//! Experimental in-memory graph primitives.
+
 use std::collections::{HashMap, HashSet};
 
 pub type ModulePath = String;
@@ -160,5 +162,64 @@ impl TraitImplGraph {
 impl Default for TraitImplGraph {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dependency_and_call_graphs_have_real_in_memory_behavior() {
+        let mut dependencies = DependencyGraph::new();
+        dependencies.add_dependency("gui".into(), "client".into());
+        assert_eq!(
+            dependencies
+                .dependencies_of("gui")
+                .into_iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            vec!["client"]
+        );
+        assert_eq!(dependencies.dependents_of("client"), vec!["gui"]);
+
+        let mut calls = CallGraph::new();
+        calls.add_call("submit".into(), "gateway".into());
+        assert_eq!(
+            calls
+                .callees_of("submit")
+                .into_iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            vec!["gateway"]
+        );
+        assert_eq!(calls.callers_of("gateway"), vec!["submit"]);
+    }
+
+    #[test]
+    fn ownership_and_trait_graphs_have_real_in_memory_behavior() {
+        let mut ownership = OwnershipGraph::new();
+        ownership.assign("presentation".into(), "apps/gui".into());
+        assert_eq!(
+            ownership
+                .domain_for("apps/gui/src/model.rs")
+                .map(String::as_str),
+            Some("presentation")
+        );
+
+        let mut traits = TraitImplGraph::new();
+        traits.add_implementor("Gateway".into(), "ClientGateway".into());
+        assert_eq!(
+            traits
+                .implementors_of("Gateway")
+                .into_iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            vec!["ClientGateway"]
+        );
+        assert_eq!(
+            traits.traits_implemented_by("ClientGateway"),
+            vec!["Gateway"]
+        );
     }
 }

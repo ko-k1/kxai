@@ -5,6 +5,10 @@ description: AI-friendly manifest of all documentation. Machine-parseable metada
 
 # Documentation Index
 
+Status: **Current manifest of mixed Current, Experimental, and Future
+documents** as of 2026-07-26. An entry lists what a document discusses; it does
+not by itself claim that every listed concept is implemented.
+
 > **⚠️ Many documents describe aspirational features not yet implemented.**
 > See [`dev/gaps.md`](../dev/gaps.md) for an accurate status of every component.
 > Cross-reference with the "Notable Absences" section in `architecture/architecture.md`
@@ -68,7 +72,7 @@ concepts:
   - Single-process daemon (kxaid) with TCP + HTTP
   - Event bus architecture (Tokio broadcast)
   - Stateless consumer clients (CLI, TUI, GUI)
-  - DaemonClient auto-discovery via port file
+  - Typed DaemonClient with complete endpoint discovery and strict protocol errors
   - Crate dependency layers (shared → core/protocol → adapters → application/apps)
 depends_on: [vision/vision.md]
 referenced_by: [core/event-system.md, core/scheduler.md, architecture/project-structure.md, architecture/configuration.md, agents/interaction-model.md]
@@ -118,12 +122,11 @@ task_type: reference
 priority: required
 reading_order: 4
 concepts:
-  - Event-driven architecture
-  - Core event types (Task, Agent, Repository, Build, Semantic, System)
-  - Error type hierarchy (SystemError with 10+ variants)
-  - Event sourcing (append-only log)
-  - Subscription model
-  - Event schema evolution
+  - Observation events versus authoritative runtime state
+  - Bounded volatile event journal and monotonic cursors
+  - In-process filters and daemon subscription filters
+  - Replay, lag recovery, and explicit terminal gaps
+  - Protocol compatibility and future durable streams
 depends_on: [architecture/architecture.md]
 referenced_by: [agents/agent-model.md, core/scheduler.md, core/workflow.md, operations/observability.md]
 contains_decisions: false
@@ -158,12 +161,11 @@ task_type: reference
 priority: required
 reading_order: 4
 concepts:
-  - Task struct (id, kind, state, priority, dependencies, budget)
-  - Task state machine (Pending → Queued → Running → Passed/Merged or Failed/Retry)
-  - Dependency DAG
-  - Task budget (tokens, time, retries)
-  - Retry exhaustion handling
-  - Deterministic validation (6-stage pipeline)
+  - Current Task fields and typed state transitions
+  - Dependency DAG validation, release, and failure cascade
+  - Priority and deterministic scheduler ordering
+  - Token, request, duration, deadline, and retry budgets
+  - RuntimeHandle single-writer ownership and bounded persistence
 depends_on: [architecture/architecture.md]
 referenced_by: [core/scheduler.md, core/workflow.md, core/consistency-model.md, quality/failure-mode.md]
 contains_decisions: false
@@ -194,12 +196,11 @@ task_type: concept
 priority: required
 reading_order: 5
 concepts:
-  - Semantic consistency over file consistency
-  - Task transaction model (BEGIN, snapshot, validate, COMMIT/ROLLBACK)
-  - Semantic locking (trait, interface, schema, domain levels)
-  - Conflict detection (5 levels: line, symbol, interface, ownership, semantic)
-  - MVCC-like snapshots
-  - Consistency levels (Strong, Eventual, Causal)
+  - Per-worker overlay and optimistic original-content hashes
+  - Exact materialized-workspace validation and proposed-byte hash binding
+  - Failure-atomic filesystem commit and explicit interrupted residue
+  - Current snapshot limitations
+  - Future semantic locking, MVCC, rebase, and distributed transactions
 depends_on: [architecture/architecture.md, core/task-system.md]
 referenced_by: [core/scheduler.md, core/workflow.md, core/repository-model.md]
 contains_decisions: false
@@ -230,11 +231,11 @@ task_type: reference
 priority: required
 reading_order: 6
 concepts:
-  - Repository trait abstraction (read, write, snapshot, commit, rollback)
-  - Snapshot isolation strategies (tempdir, worktree, container, virtual)
-  - Change proposal pipeline
-  - Git integration (gitoxide/libgit2)
-  - File system abstraction for semantic analysis
+  - Current Repository port
+  - Workspace, in-memory, and filesystem adapters
+  - Change proposal and optimistic hash contracts
+  - Failure-atomic multi-file transactions and interrupted residue
+  - Snapshot, rollback, capability, and durability limitations
 depends_on: [architecture/architecture.md]
 referenced_by: [core/consistency-model.md, core/security-model.md, architecture/project-structure.md]
 contains_decisions: false
@@ -282,16 +283,16 @@ contains_decisions: false
 
 ### architecture/smart-compaction.md
 ```yaml
-title: Smart Compaction Architecture
+title: Chat Compaction Architecture
 task_type: architecture
 priority: recommended
 reading_order: 7
 concepts:
-  - Current deterministic /compact slash-command behavior
-  - Chat compaction archive path and token reset policy
-  - LLM session compaction helper code
-  - Smart compaction pipeline status
-  - CCR helper stores and planned retrieval surface
+  - Manual and automatic whole-turn compaction
+  - LLM summary and structured local fallback
+  - Shrink validation and queued-turn retention
+  - Versioned transactional compaction archives
+  - Removed CCR and smart-pipeline prototypes
 depends_on: [agents/conversational-agent.md, operations/knowledge-compression.md]
 referenced_by: [README.md, operations/knowledge-compression.md]
 contains_decisions: false
@@ -362,12 +363,11 @@ task_type: concept
 priority: required
 reading_order: 6
 concepts:
-  - Task graph processing (DAG resolution, topological sort)
-  - Parallelism detection (semantic conflict checking)
-  - Resource allocation (worker limits, token budgets, locks)
-  - Priority assignment (user priority, criticality, urgency, depth)
-  - DBMS query-planner approach
-  - Scheduler loop (event-driven)
+  - BinaryHeap ready queue and deterministic tie-breaking
+  - DAG validation and dependency release
+  - Dynamic priority aging
+  - One global concurrency limit
+  - Runtime-owned dispatch and terminal dependency cascade
 depends_on: [core/task-system.md, core/consistency-model.md, core/event-system.md]
 referenced_by: [core/workflow.md, vision/future-directions.md]
 contains_decisions: false
@@ -380,13 +380,11 @@ task_type: reference
 priority: required
 reading_order: 5
 concepts:
-  - Capability security (resource + action scope)
-  - Sandbox isolation (4 levels from tempdir to microVM)
-  - Prompt injection prevention (3 defense layers)
-  - Threat model (7 identified threats)
-  - Capability violation response
-  - Secrets management
-  - Audit trail for security events
+  - Application-level tool and repository authorization
+  - Canonical project path and symlink/reparse boundaries
+  - Command and shell policy
+  - Exact validation/commit binding
+  - Trust assumptions, secret/network limits, and no OS sandbox
 depends_on: [agents/agent-model.md, core/repository-model.md]
 referenced_by: [architecture/configuration.md, quality/failure-mode.md]
 contains_decisions: false
@@ -417,11 +415,11 @@ task_type: concept
 priority: required
 reading_order: 2
 concepts:
-  - Zero-external-dependency design
-  - Build isolation (no env vars, no native libs)
-  - Runtime isolation (no databases, no queues, no required services)
-  - Platform isolation (cross-platform, zero #[cfg] guards)
-  - Test isolation (tempfile/in-memory, no external services)
+  - Scoped offline operation with mock provider and in-memory repository
+  - Build, runtime, state, and external-tool requirements
+  - Windows local verification and Linux/macOS CI scope
+  - Platform-specific adapters and guards
+  - Isolated deterministic tests
 depends_on: [architecture/architecture.md, core/repository-model.md]
 referenced_by: [architecture/configuration.md]
 contains_decisions: false
@@ -434,12 +432,11 @@ task_type: concept
 priority: required
 reading_order: 5
 concepts:
-  - tree-sitter AST parsing (incremental, multi-language)
-  - Symbol table (name, kind, module, span, visibility, references)
-  - Code graphs (dependency, call, ownership, trait implementation)
-  - Impact analysis ("what breaks if this changes")
-  - Cache strategy (incremental update, invalidation)
-  - Integration points (scheduler, repository, consistency, memory)
+  - Experimental non-publishable workspace crate
+  - Real in-memory graph and symbol-table contracts
+  - Explicit NotImplemented parser, index, query, and cache errors
+  - No production consumers
+  - Future parsing, impact analysis, and persistence
 depends_on: [architecture/architecture.md]
 referenced_by: [operations/knowledge-compression.md, agents/memory-model.md, core/consistency-model.md]
 contains_decisions: false
@@ -452,11 +449,10 @@ task_type: concept
 priority: required
 reading_order: 4
 concepts:
-  - Live agent orchestration visualization
-  - AgentNode data model
-  - Node graph event types
-  - TUI graph view
-  - Web dashboard graph
+  - Agent-node observation events
+  - Bounded TUI-owned accumulated graph
+  - Task filtering, selection, and expanded details
+  - Future Web and GUI graph renderers
 depends_on: [vision/vision.md, agents/agent-model.md]
 referenced_by: [vision/vision.md, vision/roadmap.md]
 contains_decisions: false
@@ -491,6 +487,8 @@ reading_order: 6
 concepts:
   - Daemon + client topology (kxaid ↔ CLI/TUI/GUI)
   - TCP IPC protocol (length-prefixed JSON frames)
+  - Project → user-wide → default endpoint discovery
+  - Disconnect checkpoints and snapshot-resync gap recovery
   - CLI commands (task, agent, chat, start, status, trace, log, config, metrics)
   - TUI terminal dashboard (Ratatui)
   - HTTP REST API + SSE event stream + SPA dashboard
@@ -566,13 +564,58 @@ task_type: howto
 priority: required
 reading_order: 7
 concepts:
-  - 3 testing levels (Unit, Integration with Mock LLM, AI Quality)
-  - Mock-first development workflow
-  - Phase-based coverage targets
-  - CI pipeline definition
-  - What NOT to test
+  - Deterministic unit and integration tests
+  - Test-only sampling fakes and local protocol fixtures
+  - Compatibility, persistence, and boundary suites
+  - Change-based coverage policy
+  - Current CI and refactor verification gates
 depends_on: [core/workflow.md, agents/agent-model.md]
 referenced_by: [vision/roadmap.md]
+contains_decisions: false
+```
+
+### quality/phase-12-performance-baseline.md
+```yaml
+title: Phase 12 Performance and Release Baseline
+task_type: verification
+priority: required
+reading_order: 8
+concepts:
+  - Paired baseline/current Criterion results and accepted persistence costs
+  - Release binary-size and retained-process-memory comparisons
+  - Line, function, and region coverage comparison
+  - Reproduction commands and Windows branch-exporter limitation
+depends_on: [quality/testing-strategy.md, migrations/phase-12-compatibility-release.md]
+referenced_by: [README.md, quality/testing-strategy.md, migrations/phase-12-compatibility-release.md]
+contains_decisions: false
+```
+
+### generated/phase-0-12-performance-evidence.json
+```yaml
+title: Phase 0/12 Machine-Readable Performance Evidence
+task_type: generated-reference
+priority: required
+reading_order: 9
+concepts:
+  - Benchmark point estimates
+  - Release binary sizes and daemon memory medians
+  - Package/source counts and stable coverage totals
+depends_on: [quality/phase-12-performance-baseline.md]
+referenced_by: [quality/phase-12-performance-baseline.md]
+contains_decisions: false
+```
+
+### generated/phase-0-baseline-harness.patch
+```yaml
+title: Phase 0 Baseline Benchmark Adapter
+task_type: generated-reference
+priority: required
+reading_order: 10
+concepts:
+  - Reproducible Criterion manifest additions for the baseline commit
+  - TUI library seam for baseline-only benchmark compilation
+depends_on: [quality/phase-12-performance-baseline.md]
+referenced_by: [quality/phase-12-performance-baseline.md]
 contains_decisions: false
 ```
 
@@ -589,7 +632,58 @@ concepts:
   - Executable composition boundaries
   - Experimental semantic crate quarantine
 depends_on: [architecture/architecture.md]
-referenced_by: [migrations/phase-3-package-skeleton.md, migrations/phase-4-protocol-decomposition.md, migrations/phase-5-infrastructure-adapters.md, migrations/phase-6-agent-behaviors.md, migrations/phase-7-daemon-application.md]
+referenced_by: [migrations/phase-3-package-skeleton.md, migrations/phase-4-protocol-decomposition.md, migrations/phase-5-infrastructure-adapters.md, migrations/phase-6-agent-behaviors.md, migrations/phase-7-daemon-application.md, migrations/phase-8-typed-client-discovery.md, migrations/phase-9-cli-adapters.md, migrations/phase-10-tui-state-persistence.md, migrations/phase-11-gui-semantic-quarantine.md, migrations/phase-12-compatibility-release.md]
+contains_decisions: true
+```
+
+### generated/crate-dependencies.md
+```yaml
+title: Workspace Crate Dependencies
+task_type: generated-reference
+priority: required
+reading_order: 3
+concepts:
+  - Direct workspace dependencies from cargo metadata
+  - Complete package dependency diagram
+  - Experimental semantic crate isolation
+depends_on: [architecture/project-structure.md]
+referenced_by: [architecture/project-structure.md]
+contains_decisions: false
+generated_by: scripts/generate_dependency_graph.py
+```
+
+### migrations/phase-11-gui-semantic-quarantine.md
+```yaml
+title: Phase 11 GUI Isolation and Semantic Quarantine
+task_type: migration
+priority: required
+reading_order: 10
+concepts:
+  - GPUI-independent GUI model, actions, reducer, and effects
+  - Active complete-endpoint daemon gateway
+  - Bounded event forwarding, history, and reasoning retention
+  - Visible GUI connection and task-operation failures
+  - Experimental non-publishable semantic workspace contracts
+  - Explicit NotImplemented analysis results and production isolation
+depends_on: [architecture/architecture.md, architecture/project-structure.md, migrations/phase-10-tui-state-persistence.md]
+referenced_by: [README.md]
+contains_decisions: true
+```
+
+### migrations/phase-12-compatibility-release.md
+```yaml
+title: Phase 12 Compatibility Release Migration
+task_type: migration
+priority: required
+reading_order: 9
+concepts:
+  - Consolidated Rust path and runtime-handle migration
+  - Exact-workspace validation API
+  - Protocol and endpoint schema compatibility
+  - Mock-default strict configuration
+  - Versioned TUI session migration and downgrade warning
+depends_on: [architecture/project-structure.md, architecture/configuration.md, migrations/phase-11-gui-semantic-quarantine.md]
+referenced_by: [README.md, architecture/project-structure.md]
 contains_decisions: true
 ```
 
@@ -604,13 +698,10 @@ task_type: roadmap
 priority: required
 reading_order: 1
 concepts:
-  - 5-phase implementation plan
-  - Phase 1: Runtime Skeleton
-  - Phase 2: Single-Agent Execution
-  - Phase 3: Semantic Indexing
-  - Phase 4: Multi-Agent Coordination
-  - Phase 5: Distributed System
-  - Future Directions (brief)
+  - Five product phases with explicit Current, Partial, and Future labels
+  - Current foundation and partial chat-first/TUI graph work
+  - Future general tools and advanced orchestration
+  - Package-refactor progress and remaining release evidence
   - Anti-patterns to avoid
 depends_on: [vision/vision.md, architecture/architecture.md]
 referenced_by: [quality/testing-strategy.md]
@@ -741,6 +832,60 @@ concepts:
   - TCP/HTTP conformance and structured errors
   - Owned graceful shutdown and conditional endpoint cleanup
 depends_on: [architecture/architecture.md, architecture/configuration.md, architecture/project-structure.md, migrations/phase-6-agent-behaviors.md]
+referenced_by: [README.md]
+contains_decisions: true
+```
+
+### migrations/phase-8-typed-client-discovery.md
+```yaml
+title: Phase 8 Typed Client and Discovery Migration
+task_type: migration
+priority: required
+reading_order: 7
+concepts:
+  - Complete DaemonEndpoint retention across every client socket
+  - Deterministic project, user-wide, and default discovery
+  - Atomic diagnostic endpoint records with legacy reads
+  - Strict response/frame/ID/result protocol violations
+  - Ordinary reconnect checkpoints versus post-gap snapshot resynchronization
+depends_on: [architecture/architecture.md, architecture/project-structure.md, agents/interaction-model.md, migrations/phase-7-daemon-application.md]
+referenced_by: [README.md]
+contains_decisions: true
+```
+
+### migrations/phase-9-cli-adapters.md
+```yaml
+title: Phase 9 CLI Adapter Migration
+task_type: migration
+priority: required
+reading_order: 8
+concepts:
+  - Local application and typed daemon gateway boundaries
+  - Shared connected and self-contained task use case
+  - Application-owned CLI and daemon config/bootstrap
+  - Deterministic text, JSON, and NDJSON output contracts
+  - Stable categorized CLI exit statuses and typed RPC error mapping
+depends_on: [architecture/architecture.md, architecture/project-structure.md, agents/interaction-model.md, migrations/phase-8-typed-client-discovery.md]
+referenced_by: [README.md]
+contains_decisions: true
+```
+
+### migrations/phase-10-tui-state-persistence.md
+```yaml
+title: Phase 10 TUI State and Persistence Migration
+task_type: migration
+priority: required
+reading_order: 9
+concepts:
+  - TUI Action, reducer, and Effect flow
+  - Connection, task, chat, session, overlay, shell, and render state ownership
+  - Bounded daemon, shell, chat event, and provider stream services
+  - Render-only caches/geometry and immutable session/shell view snapshots
+  - Versioned session index, message, and compaction archive formats
+  - Transactional persistence and Windows startup recovery
+  - Production compaction prototype removal
+  - Breaking bounded sender, CompactionWrite, and theme-path migrations
+depends_on: [architecture/architecture.md, architecture/project-structure.md, migrations/phase-9-cli-adapters.md]
 referenced_by: [README.md]
 contains_decisions: true
 ```

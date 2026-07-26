@@ -13,15 +13,25 @@ use super::command::build_shell_command;
 const DEFAULT_COLS: u16 = 80;
 const DEFAULT_ROWS: u16 = 20;
 const SCROLLBACK_LINES: usize = 5_000;
+const INPUT_QUEUE_CAPACITY: usize = 256;
 
 type ShellParser = vt100::Parser<TerminalResponder>;
+
+pub struct ShellRenderSnapshot {
+    pub screen: Option<vt100::Screen>,
+    pub alive: bool,
+    pub has_output: bool,
+}
+
 pub struct ShellSession {
     parser: Arc<RwLock<ShellParser>>,
-    input_tx: mpsc::Sender<Vec<u8>>,
-    master: Box<dyn MasterPty>,
+    input_tx: mpsc::SyncSender<Vec<u8>>,
+    master: Option<Box<dyn MasterPty>>,
     process_killer: Box<dyn ChildKiller + Send + Sync>,
     output_received: Arc<AtomicBool>,
     exited: Arc<AtomicBool>,
+    cancelled: Arc<AtomicBool>,
+    workers: Vec<thread::JoinHandle<()>>,
     cols: u16,
     rows: u16,
 }
@@ -51,7 +61,7 @@ impl ShellSession {
         let process_killer = child.clone_killer();
         drop(pair.slave);
 
-        let (input_tx, input_rx) = mpsc::channel::<Vec<u8>>();
+        let (input_tx, input_rx) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE_CAPACITY);
         let parser = Arc::new(RwLock::new(vt100::Parser::new_with_callbacks(
             rows,
             cols,
@@ -60,6 +70,8 @@ impl ShellSession {
         )));
         let output_received = Arc::new(AtomicBool::new(false));
         let exited = Arc::new(AtomicBool::new(false));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let mut workers = Vec::with_capacity(3);
 
         let mut reader = pair
             .master
@@ -67,7 +79,7 @@ impl ShellSession {
             .context("failed to clone shell PTY reader")?;
         let reader_parser = parser.clone();
         let reader_output_received = output_received.clone();
-        thread::spawn(move || {
+        workers.push(thread::spawn(move || {
             let mut buf = [0u8; 8192];
             loop {
                 match reader.read(&mut buf) {
@@ -81,34 +93,43 @@ impl ShellSession {
                     Err(_) => break,
                 }
             }
-        });
+        }));
 
         let mut writer = BufWriter::new(
             pair.master
                 .take_writer()
                 .context("failed to take shell PTY writer")?,
         );
-        thread::spawn(move || {
-            for bytes in input_rx {
-                if writer.write_all(&bytes).is_err() || writer.flush().is_err() {
-                    break;
+        let writer_cancelled = cancelled.clone();
+        workers.push(thread::spawn(move || {
+            while !writer_cancelled.load(Ordering::Acquire) {
+                match input_rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                    Ok(bytes) => {
+                        if writer.write_all(&bytes).is_err() || writer.flush().is_err() {
+                            break;
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             }
-        });
+        }));
 
         let wait_exited = exited.clone();
-        thread::spawn(move || {
+        workers.push(thread::spawn(move || {
             let _ = child.wait();
             wait_exited.store(true, Ordering::Relaxed);
-        });
+        }));
 
         Ok(Self {
             parser,
             input_tx,
-            master: pair.master,
+            master: Some(pair.master),
             process_killer,
             output_received,
             exited,
+            cancelled,
+            workers,
             cols,
             rows,
         })
@@ -122,8 +143,8 @@ impl ShellSession {
         self.output_received.load(Ordering::Relaxed)
     }
 
-    pub fn send(&self, bytes: Vec<u8>) {
-        let _ = self.input_tx.send(bytes);
+    pub fn send(&self, bytes: Vec<u8>) -> bool {
+        self.input_tx.try_send(bytes).is_ok()
     }
 
     pub fn screen_snapshot(&self) -> Option<vt100::Screen> {
@@ -141,36 +162,52 @@ impl ShellSession {
         if let Ok(mut parser) = self.parser.write() {
             parser.screen_mut().set_size(rows, cols);
         }
-        let _ = self.master.resize(PtySize {
-            rows,
-            cols,
-            pixel_width: 0,
-            pixel_height: 0,
-        });
+        if let Some(master) = &self.master {
+            let _ = master.resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+        }
         self.cols = cols;
         self.rows = rows;
+    }
+
+    pub fn render_snapshot(&mut self, cols: u16, rows: u16) -> ShellRenderSnapshot {
+        self.resize(cols, rows);
+        ShellRenderSnapshot {
+            screen: self.screen_snapshot(),
+            alive: self.is_alive(),
+            has_output: self.has_output(),
+        }
     }
 }
 
 impl Drop for ShellSession {
     fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Release);
         if self.is_alive() {
             let _ = self.process_killer.kill();
+        }
+        self.master.take();
+        for worker in self.workers.drain(..) {
+            let _ = worker.join();
         }
     }
 }
 #[derive(Clone)]
 struct TerminalResponder {
-    input_tx: mpsc::Sender<Vec<u8>>,
+    input_tx: mpsc::SyncSender<Vec<u8>>,
 }
 
 impl TerminalResponder {
-    fn new(input_tx: mpsc::Sender<Vec<u8>>) -> Self {
+    fn new(input_tx: mpsc::SyncSender<Vec<u8>>) -> Self {
         Self { input_tx }
     }
 
     fn respond(&self, response: impl Into<Vec<u8>>) {
-        let _ = self.input_tx.send(response.into());
+        let _ = self.input_tx.try_send(response.into());
     }
 }
 
@@ -219,7 +256,7 @@ fn first_csi_param(params: &[&[u16]], default: u16) -> u16 {
 mod tests {
     use super::*;
     fn parser_responses_for(stream: &[u8]) -> Vec<Vec<u8>> {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(8);
         let mut parser = vt100::Parser::new_with_callbacks(20, 80, 0, TerminalResponder::new(tx));
         parser.process(stream);
         rx.try_iter().collect()
@@ -251,5 +288,16 @@ mod tests {
             parser_responses_for(b"\x1b[18t"),
             vec![b"\x1b[8;20;80t".to_vec()]
         );
+    }
+
+    #[test]
+    fn terminal_responder_does_not_block_when_input_queue_is_full() {
+        let (tx, rx) = mpsc::sync_channel(1);
+        let responder = TerminalResponder::new(tx);
+
+        responder.respond(b"first".to_vec());
+        responder.respond(b"second".to_vec());
+
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), vec![b"first".to_vec()]);
     }
 }

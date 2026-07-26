@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use ratatui::{
     Frame,
     buffer::Cell as BufferCell,
@@ -13,8 +11,8 @@ use tui_term::{
     widget::{PseudoTerminal, Screen as TerminalScreen},
 };
 
-use crate::shell::ShellSession;
-use crate::view::theme::*;
+use crate::shell::ShellRenderSnapshot;
+use crate::theme::*;
 
 const SHELL_OUTPUT_BAND_HEIGHT: u16 = 10;
 
@@ -114,7 +112,7 @@ pub(super) fn shell_output_band_height(area: Rect) -> u16 {
 pub(super) fn render_shell_surfaces(
     f: &mut Frame,
     active_shell_session: Option<uuid::Uuid>,
-    shell_sessions: &mut HashMap<uuid::Uuid, ShellSession>,
+    prepare_shell: &mut dyn FnMut(uuid::Uuid, u16, u16) -> Option<ShellRenderSnapshot>,
     output_area: Rect,
     input_area: Rect,
     muted: bool,
@@ -122,10 +120,6 @@ pub(super) fn render_shell_surfaces(
     let Some(session_id) = active_shell_session else {
         return;
     };
-    let Some(shell) = shell_sessions.get_mut(&session_id) else {
-        return;
-    };
-
     let output_rows = output_area.height.saturating_sub(2);
     let input_rows = input_area.height.saturating_sub(2);
     let inner_cols = output_area
@@ -134,9 +128,11 @@ pub(super) fn render_shell_surfaces(
         .saturating_sub(2)
         .max(1);
     let total_rows = output_rows.saturating_add(input_rows).max(1);
-    shell.resize(inner_cols, total_rows);
+    let Some(shell) = prepare_shell(session_id, inner_cols, total_rows) else {
+        return;
+    };
 
-    let title = if shell.is_alive() {
+    let title = if shell.alive {
         " Shell Output "
     } else {
         " Shell Exited "
@@ -155,7 +151,7 @@ pub(super) fn render_shell_surfaces(
 
     let input_title = if muted {
         " Shell paused "
-    } else if shell.is_alive() {
+    } else if shell.alive {
         " Shell | Ctrl+X close "
     } else {
         " Shell exited | Ctrl+X close, ! restarts "
@@ -172,7 +168,7 @@ pub(super) fn render_shell_surfaces(
                 .add_modifier(Modifier::BOLD),
         );
 
-    if let Some(screen) = shell.screen_snapshot() {
+    if let Some(screen) = shell.screen {
         let screen_layout = shell_screen_layout(&screen, output_rows, input_rows);
         if muted {
             render_muted_shell_region(
@@ -199,7 +195,7 @@ pub(super) fn render_shell_surfaces(
                     cols: inner_cols,
                 },
             );
-        } else if !shell.has_output() {
+        } else if !shell.has_output {
             render_pending_shell_region(f, output_area, output_block);
             f.render_widget(
                 Paragraph::new(Text::from(vec![Line::from("")])).block(input_block),

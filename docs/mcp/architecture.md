@@ -9,6 +9,10 @@ reading_order: 5
 
 # MCP Architecture
 
+Status: **Future design; no MCP server, client, node hierarchy, or durable log
+store is implemented** as of 2026-07-26. Unless a section explicitly says
+Current, the architecture below is a proposal.
+
 > **⚠️ Aspirational design document.** The distributed cluster model with Node hierarchy,
 > signed capability grants, A2A peer connections, Log Store, and log-driven context assembly
 > are **not yet implemented**. Current kxai uses a simpler single-process TCP IPC protocol.
@@ -22,9 +26,9 @@ MCP handles the **synchronous request/response** paths — tool execution, resou
 
 | Layer | Protocol | Pattern | Transport | Timing |
 |-------|----------|---------|-----------|--------|
-| MCP | Tools + Resources + Sampling + Prompts | Request/Response, Streaming | HTTP SSE + Streamable HTTP | Now |
-| Event Bus | Pub/sub event stream | Async coordination | Tokio broadcast → NATS | Phase 5 for NATS |
-| Log Store | Append-only log | Durable audit + context | MCP (tools + resources) | Now |
+| MCP | Tools + Resources + Sampling + Prompts | Request/Response, Streaming | HTTP SSE + Streamable HTTP | Future |
+| Event Bus | Pub/sub event stream | Async coordination | Tokio broadcast → NATS | Current in-process; NATS Future |
+| Log Store | Append-only log | Durable audit + context | MCP (tools + resources) | Future |
 
 The Event Bus is the coordination backbone (lifecycle events, task state changes). MCP is the execution interface (tool calling, resource reading, LLM sampling). The Log Store is the durable record (audit trail, context source for agents).
 

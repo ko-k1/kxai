@@ -2,18 +2,19 @@ use std::path::Path;
 use std::sync::Arc;
 
 use clap::Parser;
-use kxai_application::chat_tools;
-use kxai_core::chat::{ChatConfig, ChatEvent, ConversationalAgent};
+use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ConversationalAgent};
 use kxai_core::tool::Tool;
-use kxai_infrastructure::model::{SamplingChatBackend, provider};
+
+use crate::error::{CliError, CliResult};
+use crate::gateway::{ChatGateway, LocalGateway, StatusGateway};
 
 use super::init::{self, CliConfig};
 
 #[derive(Parser)]
 pub struct ChatCommand {
     /// LLM provider (openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, etc.)
-    #[arg(long, default_value = "mock")]
-    pub provider: String,
+    #[arg(long)]
+    pub provider: Option<String>,
 
     /// Model name (default varies by provider)
     #[arg(long)]
@@ -52,60 +53,53 @@ pub struct ChatCommand {
     pub repo_path: Option<std::path::PathBuf>,
 }
 
-pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
+pub async fn handle_chat(cmd: ChatCommand) -> CliResult<()> {
     let root_dir = cmd.root.clone().unwrap_or_else(|| ".".to_string());
     let root = std::path::PathBuf::from(&root_dir);
     let root_canonical = std::fs::canonicalize(&root)
-        .unwrap_or(root)
+        .map_err(|error| {
+            CliError::InvalidInput(format!("invalid chat root {}: {error}", root.display()))
+        })?
         .to_string_lossy()
         .to_string();
 
-    let api_key =
-        kxai_infrastructure::model::provider::resolve_api_key(&cmd.provider, cmd.api_key.clone())
-            .or_else(|| {
-                std::env::var("KXAI_LLM_API_KEY")
-                    .ok()
-                    .filter(|k| !k.is_empty())
-            });
-
-    let backend: Arc<dyn kxai_core::chat::ChatBackend> = {
-        let (llm_backend, _) = provider::create_backend(
-            &cmd.provider,
-            api_key,
-            cmd.model.as_deref(),
-            cmd.base_url.as_deref(),
-            cmd.temperature,
-        )?;
-        Arc::new(SamplingChatBackend(Arc::from(llm_backend)))
-    };
-
-    // Initialize background runtime for run_coding_task tool
     let rt_config = CliConfig {
-        llm_provider: Some(cmd.provider.clone()),
+        llm_provider: cmd.provider.clone(),
         llm_api_key: cmd.api_key.clone(),
         llm_model: cmd.model.clone(),
         llm_base_url: cmd.base_url.clone(),
         llm_temperature: cmd.temperature,
         repo_path: cmd.repo_path.clone(),
         workers: cmd.workers,
-        timeout: None,
-        sandbox: None,
     };
-    let runtime_ctx = init::initialize_runtime(rt_config).await?;
-
-    let ignore_set = kxai_infrastructure::tools::load_agentignore(Path::new(&root_canonical));
-    let tools: Vec<Arc<dyn Tool>> = chat_tools::tools_with_coding(
+    let runtime = init::initialize_runtime_at(rt_config, &root_canonical).await?;
+    let mut gateway = LocalGateway::new(runtime);
+    let run_result = run_chat_session(
+        &mut gateway,
         &root_canonical,
-        runtime_ctx.runtime.clone(),
-        runtime_ctx.event_bus.clone(),
-        ignore_set,
-    );
+        cmd.allow_destructive,
+        cmd.system,
+    )
+    .await;
+    let shutdown = gateway.shutdown().await;
+    match (run_result, shutdown) {
+        (Err(error), _) => Err(error),
+        (Ok(()), Err(error)) => Err(error),
+        (Ok(()), Ok(())) => Ok(()),
+    }
+}
+
+async fn run_chat_session(
+    gateway: &mut (impl ChatGateway + StatusGateway),
+    root: &str,
+    allow_destructive: bool,
+    system_prompt: Option<String>,
+) -> CliResult<()> {
+    let (backend, provider_name, tools) = prepare_chat(gateway, root).await?;
 
     let config = ChatConfig {
-        allow_destructive: cmd.allow_destructive,
-        system_prompt: cmd
-            .system
-            .unwrap_or_else(|| ChatConfig::default().system_prompt),
+        allow_destructive,
+        system_prompt: system_prompt.unwrap_or_else(|| ChatConfig::default().system_prompt),
         ..ChatConfig::default()
     };
 
@@ -115,7 +109,7 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
     println!("│  /exit to quit   Ctrl+C to interrupt         │");
     println!(
         "│  provider: {}                                ",
-        cmd.provider
+        provider_name
     );
     println!("╰──────────────────────────────────────────────╯");
 
@@ -148,7 +142,7 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
             _ => {}
         }
 
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(kxai_core::chat::CHAT_EVENT_CHANNEL_CAPACITY);
 
         let process = agent.process_turn(input, tx);
         tokio::pin!(process);
@@ -158,9 +152,9 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
             tokio::select! {
                 biased;
                 result = &mut process => {
-                    if let Err(e) = result {
-                        eprintln!("Error: {e}");
-                    }
+                    result.map_err(|error| {
+                        CliError::OperationFailed(format!("chat turn failed: {error}"))
+                    })?;
                     break;
                 }
                 event = rx.recv() => {
@@ -217,13 +211,16 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
                             let mut answer = String::new();
                             tokio::io::BufReader::new(tokio::io::stdin())
                                 .read_line(&mut answer)
-                                .await
-                                .ok();
+                                .await?;
                             let action = match answer.trim().to_lowercase().as_str() {
                                 "y" | "yes" => kxai_core::chat::ConfirmationAction::AllowOnce,
                                 _ => kxai_core::chat::ConfirmationAction::Deny,
                             };
-                            let _ = response.send(action);
+                            response.send(action).map_err(|_| {
+                                CliError::OperationFailed(
+                                    "chat confirmation request expired".into(),
+                                )
+                            })?;
                         }
                         ChatEvent::TokenUsage(_) => {}
                         ChatEvent::LlmCallCompleted(_) => {}
@@ -234,8 +231,10 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
                             "warning: context at {percent}% ({estimated_tokens} estimated tokens)"
                         ),
                         ChatEvent::Done => {}
-                        ChatEvent::Error(e) => {
-                            eprintln!("\n\x1b[31mError: {e}\x1b[0m");
+                        ChatEvent::Error(error) => {
+                            return Err(CliError::OperationFailed(format!(
+                                "chat turn failed: {error}"
+                            )));
                         }
                     }
                 }
@@ -244,7 +243,92 @@ pub async fn handle_chat(cmd: ChatCommand) -> anyhow::Result<()> {
         println!();
     }
 
-    runtime_ctx.runtime.shutdown().await?;
-    runtime_ctx.runtime_task.await?;
     Ok(())
+}
+
+async fn prepare_chat(
+    gateway: &mut (impl ChatGateway + StatusGateway),
+    root: &str,
+) -> CliResult<(Arc<dyn ChatBackend>, String, Vec<Arc<dyn Tool>>)> {
+    let backend = gateway.chat_backend().await?;
+    let provider_name = gateway
+        .status()
+        .await?
+        .llm_provider
+        .unwrap_or_else(|| "unknown".into());
+    let ignore_set = kxai_infrastructure::tools::load_agentignore(Path::new(root));
+    let tools = gateway.chat_tools(root, ignore_set);
+    Ok((backend, provider_name, tools))
+}
+
+#[cfg(test)]
+mod tests {
+    use async_trait::async_trait;
+    use globset::GlobSet;
+    use kxai_protocol::DaemonStatusResult;
+
+    use super::*;
+
+    enum FailureKind {
+        Unavailable,
+        Internal,
+    }
+
+    struct FailingChatGateway(FailureKind);
+
+    #[async_trait]
+    impl ChatGateway for FailingChatGateway {
+        async fn chat_backend(&self) -> CliResult<Arc<dyn ChatBackend>> {
+            match self.0 {
+                FailureKind::Unavailable => Err(CliError::Unavailable("provider offline".into())),
+                FailureKind::Internal => {
+                    Err(CliError::internal(anyhow::anyhow!("backend invariant")))
+                }
+            }
+        }
+
+        fn chat_tools(&self, _root_dir: &str, _ignore_set: Option<GlobSet>) -> Vec<Arc<dyn Tool>> {
+            Vec::new()
+        }
+    }
+
+    #[async_trait]
+    impl StatusGateway for FailingChatGateway {
+        async fn status(&mut self) -> CliResult<DaemonStatusResult> {
+            unreachable!("backend failure stops preparation before status")
+        }
+    }
+
+    #[tokio::test]
+    async fn missing_root_is_invalid_input_before_runtime_bootstrap() {
+        let directory = tempfile::tempdir().unwrap();
+        let command = ChatCommand {
+            provider: None,
+            model: None,
+            api_key: None,
+            base_url: None,
+            temperature: None,
+            allow_destructive: false,
+            system: None,
+            root: Some(directory.path().join("missing").display().to_string()),
+            workers: None,
+            repo_path: None,
+        };
+
+        let error = handle_chat(command).await.unwrap_err();
+
+        assert!(matches!(error, CliError::InvalidInput(_)));
+    }
+
+    #[tokio::test]
+    async fn chat_gateway_preserves_unavailable_and_internal_failures() {
+        for (kind, expected_status) in [(FailureKind::Unavailable, 3), (FailureKind::Internal, 1)] {
+            let mut gateway = FailingChatGateway(kind);
+            let error = prepare_chat(&mut gateway, ".")
+                .await
+                .err()
+                .expect("failing gateway must fail chat preparation");
+            assert_eq!(error.exit_status(), expected_status);
+        }
+    }
 }

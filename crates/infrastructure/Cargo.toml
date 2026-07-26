@@ -22,6 +22,12 @@ regex = "1"
 futures.workspace = true
 toml.workspace = true
 tempfile = "3"
+which = "7"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+criterion.workspace = true
+
+[[bench]]
+name = "phase0"
+harness = false

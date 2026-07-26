@@ -1,12 +1,39 @@
+use std::io;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
 use kxai_core::tool::{ChatMessage, ChatRole, ToolCall};
-use serde::Deserialize;
+use kxai_shared::context::LlmCallTelemetry;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::{CompactionRecord, SessionStore, StoredMessage};
+use super::persistence::{Replacement, TransactionTarget, atomic_write, commit_transaction};
+use super::{CompactionRecord, CompactionWrite, SessionStore, StoredMessage};
+
+const STORED_MESSAGE_FORMAT_VERSION: u32 = 1;
+const COMPACTION_ARCHIVE_FORMAT_VERSION: u32 = 1;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct StoredMessageDocument {
+    version: u32,
+    stored: StoredMessage,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(super) struct CompactionArchiveDocument {
+    pub version: u32,
+    pub session_id: Uuid,
+    pub created_at: DateTime<Utc>,
+    pub raw_message_count: usize,
+    pub replacement_count: usize,
+    pub agent: String,
+    pub model: String,
+    pub cumulative_token_usage: u64,
+    pub telemetry: Option<LlmCallTelemetry>,
+    pub compaction: CompactionRecord,
+    pub messages: Vec<ChatMessage>,
+}
 
 #[derive(Debug, Deserialize)]
 struct LegacyStoredMessage {
@@ -33,110 +60,136 @@ impl SessionStore {
         agent: &str,
         model: &str,
         token_usage: u64,
-    ) -> std::io::Result<()> {
+    ) -> io::Result<()> {
         let title_candidate = if message.is_direct_user_request() {
             Some(message.content.chars().take(60).collect::<String>())
         } else {
             None
         };
-        let msg = StoredMessage {
+        let stored = StoredMessage {
             timestamp: Self::now_ts(),
             message,
             agent: agent.to_string(),
             model: model.to_string(),
             token_usage,
         };
-        let index = self
-            .sessions
-            .iter()
-            .position(|session| session.id == session_id)
-            .ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::NotFound, "session not found")
-            })?;
-        let previous = self.sessions[index].clone();
+        let index = self.session_index(session_id)?;
+        let mut sessions = self.sessions.clone();
+        let session = &mut sessions[index];
+        session.message_count = session.message_count.saturating_add(1);
+        session.agent = agent.to_string();
+        session.model = model.to_string();
+        session.updated_at = Utc::now();
+        if session.title.is_empty()
+            && let Some(title) = title_candidate
+            && !title.trim().is_empty()
         {
-            let session = &mut self.sessions[index];
-            session.message_count = session.message_count.saturating_add(1);
-            session.agent = agent.to_string();
-            session.model = model.to_string();
-            session.updated_at = Utc::now();
-            if session.title.is_empty()
-                && let Some(title) = title_candidate
-                && !title.trim().is_empty()
-            {
-                session.title = title;
-            }
+            session.title = title;
         }
-        if let Err(error) = self.save_index_result() {
-            self.sessions[index] = previous;
-            return Err(error);
-        }
-        if let Err(error) = self.append_message(session_id, &msg) {
-            self.sessions[index] = previous;
-            let _ = self.save_index_result();
-            return Err(error);
-        }
+
+        let messages = self.message_file_with_appended(session_id, &[stored])?;
+        commit_transaction(
+            &self.sessions_dir,
+            vec![
+                Replacement {
+                    target: TransactionTarget::Messages { session_id },
+                    contents: messages,
+                },
+                Replacement {
+                    target: TransactionTarget::Index,
+                    contents: Self::serialize_index(&sessions)?,
+                },
+            ],
+        )?;
+        self.sessions = sessions;
         Ok(())
     }
 
-    pub fn append_message(&self, session_id: Uuid, msg: &StoredMessage) -> std::io::Result<()> {
-        let dir = self.sessions_dir.join(session_id.to_string());
-        std::fs::create_dir_all(&dir)?;
-        let path = dir.join("messages.jsonl");
-        let line = serde_json::to_string(msg).map_err(std::io::Error::other)?;
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
-        use std::io::Write;
-        writeln!(&mut file, "{line}")?;
-        file.flush()
+    pub fn load_messages(&self, session_id: Uuid) -> Vec<StoredMessage> {
+        match self.load_messages_result(session_id) {
+            Ok(messages) => messages,
+            Err(error) => {
+                tracing::warn!(%session_id, %error, "failed to load session messages");
+                Vec::new()
+            }
+        }
     }
 
-    pub fn load_messages(&self, session_id: Uuid) -> Vec<StoredMessage> {
+    pub fn load_messages_result(&self, session_id: Uuid) -> io::Result<Vec<StoredMessage>> {
         let compact_head = self
             .sessions
             .iter()
-            .find(|s| s.id == session_id)
-            .map(|s| s.compact_head)
+            .find(|session| session.id == session_id)
+            .map(|session| session.compact_head)
             .unwrap_or(0);
-
-        let contents = self.load_message_contents(session_id);
-        contents
-            .lines()
+        Ok(self
+            .load_all_messages_result(session_id)?
+            .into_iter()
             .skip(compact_head)
-            .filter_map(Self::parse_stored_message)
-            .collect()
+            .collect())
     }
 
-    pub fn load_all_messages(&self, session_id: Uuid) -> Vec<StoredMessage> {
-        let contents = self.load_message_contents(session_id);
+    fn load_all_messages_result(&self, session_id: Uuid) -> io::Result<Vec<StoredMessage>> {
+        let path = self.get_messages_path(session_id);
+        let contents = match std::fs::read_to_string(&path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
         contents
             .lines()
-            .filter_map(Self::parse_stored_message)
+            .enumerate()
+            .filter(|(_, line)| !line.trim().is_empty())
+            .map(|(index, line)| {
+                Self::parse_stored_message(line).map_err(|error| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "invalid message at {}:{}: {error}",
+                            path.display(),
+                            index + 1
+                        ),
+                    )
+                })
+            })
             .collect()
     }
 
-    fn load_message_contents(&self, session_id: Uuid) -> String {
-        let path = self.get_messages_path(session_id);
-        std::fs::read_to_string(path).unwrap_or_default()
-    }
+    fn parse_stored_message(line: &str) -> io::Result<StoredMessage> {
+        let value: serde_json::Value = serde_json::from_str(line).map_err(io::Error::other)?;
+        if value.get("version").is_some() {
+            let document: StoredMessageDocument =
+                serde_json::from_value(value).map_err(io::Error::other)?;
+            if document.version != STORED_MESSAGE_FORMAT_VERSION {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "unsupported stored-message format version {}",
+                        document.version
+                    ),
+                ));
+            }
+            return Ok(document.stored);
+        }
 
-    fn parse_stored_message(line: &str) -> Option<StoredMessage> {
-        serde_json::from_str::<StoredMessage>(line)
-            .ok()
-            .or_else(|| Self::parse_legacy_stored_message(line))
-    }
+        if let Ok(stored) = serde_json::from_value::<StoredMessage>(value.clone()) {
+            return Ok(stored);
+        }
 
-    fn parse_legacy_stored_message(line: &str) -> Option<StoredMessage> {
-        let legacy: LegacyStoredMessage = serde_json::from_str(line).ok()?;
+        let legacy: LegacyStoredMessage =
+            serde_json::from_value(value).map_err(io::Error::other)?;
         let role = match legacy.role.to_ascii_lowercase().as_str() {
             "user" => ChatRole::User,
             "assistant" => ChatRole::Assistant,
             "tool" => ChatRole::Tool,
-            _ => return None,
+            other => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("unknown legacy chat role: {other}"),
+                ));
+            }
         };
-        Some(StoredMessage {
+        Ok(StoredMessage {
             timestamp: legacy.timestamp.unwrap_or_else(Self::now_ts),
             message: ChatMessage {
                 role,
@@ -155,15 +208,70 @@ impl SessionStore {
         })
     }
 
+    fn serialize_stored_message(stored: &StoredMessage) -> io::Result<Vec<u8>> {
+        serde_json::to_vec(&StoredMessageDocument {
+            version: STORED_MESSAGE_FORMAT_VERSION,
+            stored: stored.clone(),
+        })
+        .map_err(io::Error::other)
+    }
+
+    fn message_file_with_appended(
+        &self,
+        session_id: Uuid,
+        messages: &[StoredMessage],
+    ) -> io::Result<Vec<u8>> {
+        let path = self.get_messages_path(session_id);
+        let mut contents = match std::fs::read(&path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(error),
+        };
+        if !contents.is_empty() && !contents.ends_with(b"\n") {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "message log has an incomplete final line: {}",
+                    path.display()
+                ),
+            ));
+        }
+        for (index, line) in String::from_utf8_lossy(&contents).lines().enumerate() {
+            if !line.trim().is_empty() {
+                Self::parse_stored_message(line).map_err(|error| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "invalid existing message at {}:{}: {error}",
+                            path.display(),
+                            index + 1
+                        ),
+                    )
+                })?;
+            }
+        }
+        for stored in messages {
+            contents.extend(Self::serialize_stored_message(stored)?);
+            contents.push(b'\n');
+        }
+        Ok(contents)
+    }
+
     pub fn raw_message_count(&self, session_id: Uuid) -> usize {
-        self.load_message_contents(session_id).lines().count()
+        match self.load_all_messages_result(session_id) {
+            Ok(messages) => messages.len(),
+            Err(error) => {
+                tracing::warn!(%session_id, %error, "failed to count raw session messages");
+                0
+            }
+        }
     }
 
     pub fn recover_legacy_orphaned_turn(
         &mut self,
         session_id: Uuid,
-    ) -> std::io::Result<Option<Vec<ChatMessage>>> {
-        let stored = self.load_messages(session_id);
+    ) -> io::Result<Option<Vec<ChatMessage>>> {
+        let stored = self.load_messages_result(session_id)?;
         let messages = stored
             .iter()
             .map(|stored| stored.message.clone())
@@ -188,133 +296,186 @@ impl SessionStore {
             .iter()
             .find(|session| session.id == session_id)
             .cloned()
-            .ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::NotFound, "session not found")
-            })?;
-        self.persist_compaction(
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "session not found"))?;
+        self.persist_compaction(CompactionWrite {
             session_id,
-            self.raw_message_count(session_id),
-            &messages,
-            &valid,
-            &info.agent,
-            &info.model,
-            info.token_usage,
-            info.last_telemetry,
-            CompactionRecord {
+            raw_message_count: self.raw_message_count(session_id),
+            removed: &messages,
+            replacement: &valid,
+            agent: &info.agent,
+            model: &info.model,
+            cumulative_token_usage: info.token_usage,
+            telemetry: info.last_telemetry,
+            record: CompactionRecord {
                 timestamp: Utc::now(),
                 removed_messages: tail.len(),
                 before_tokens: 0,
                 after_tokens: 0,
                 method: "legacy_turn_recovery".into(),
             },
-        )?;
+        })?;
         Ok(Some(prepared))
     }
 
-    pub fn archive_compacted_messages(
-        &self,
-        session_id: Uuid,
-        messages: &[ChatMessage],
-    ) -> std::io::Result<PathBuf> {
-        if messages.is_empty() {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
+    pub fn persist_compaction(&mut self, write: CompactionWrite<'_>) -> io::Result<()> {
+        let CompactionWrite {
+            session_id,
+            raw_message_count,
+            removed,
+            replacement,
+            agent,
+            model,
+            cumulative_token_usage,
+            telemetry,
+            record,
+        } = write;
+        if removed.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
                 "cannot archive an empty compaction",
             ));
         }
-        let dir = self
-            .sessions_dir
-            .join(session_id.to_string())
-            .join("compactions");
-        std::fs::create_dir_all(&dir)?;
-        let path = dir.join(format!(
-            "{}-raw.jsonl",
-            Self::now_ts().timestamp_nanos_opt().unwrap_or_default()
-        ));
-        let lines: Vec<String> = messages
+        let index = self.session_index(session_id)?;
+        let stored_replacements = replacement
             .iter()
-            .map(serde_json::to_string)
-            .collect::<Result<_, _>>()
-            .map_err(std::io::Error::other)?;
-        let mut file = std::fs::File::create(&path)?;
-        use std::io::Write;
-        file.write_all(lines.join("\n").as_bytes())?;
-        file.sync_all()?;
-        Ok(path)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn persist_compaction(
-        &mut self,
-        session_id: Uuid,
-        raw_message_count: usize,
-        removed: &[ChatMessage],
-        replacement: &[ChatMessage],
-        agent: &str,
-        model: &str,
-        cumulative_usage: u64,
-        telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
-        record: CompactionRecord,
-    ) -> std::io::Result<()> {
-        self.archive_compacted_messages(session_id, removed)?;
-
-        let path = self.get_messages_path(session_id);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?;
-        for message in replacement {
-            let stored = StoredMessage {
+            .cloned()
+            .map(|message| StoredMessage {
                 timestamp: Self::now_ts(),
-                message: message.clone(),
+                message,
                 agent: agent.to_string(),
                 model: model.to_string(),
-                token_usage: cumulative_usage,
-            };
-            serde_json::to_writer(&mut file, &stored)?;
-            use std::io::Write;
-            file.write_all(b"\n")?;
-        }
-        use std::io::Write;
-        file.flush()?;
-        file.sync_all()?;
+                token_usage: cumulative_token_usage,
+            })
+            .collect::<Vec<_>>();
+        let messages = self.message_file_with_appended(session_id, &stored_replacements)?;
 
-        let index = self
-            .sessions
-            .iter()
-            .position(|session| session.id == session_id)
-            .ok_or_else(|| {
-                std::io::Error::new(std::io::ErrorKind::NotFound, "session not found")
-            })?;
-        let previous = self.sessions[index].clone();
-        {
-            let session = &mut self.sessions[index];
-            session.compact_head = raw_message_count;
-            session.message_count = raw_message_count.saturating_add(replacement.len());
-            session.token_usage = cumulative_usage;
-            session.last_telemetry = telemetry;
-            session.last_compaction = Some(record);
-            session.updated_at = Utc::now();
-        }
-        if let Err(error) = self.save_index_result() {
-            self.sessions[index] = previous;
-            return Err(error);
-        }
+        let mut sessions = self.sessions.clone();
+        let session = &mut sessions[index];
+        session.compact_head = raw_message_count;
+        session.message_count = raw_message_count.saturating_add(replacement.len());
+        session.token_usage = cumulative_token_usage;
+        session.last_telemetry = telemetry.clone();
+        session.last_compaction = Some(record.clone());
+        session.agent = agent.to_string();
+        session.model = model.to_string();
+        session.updated_at = Utc::now();
+
+        let archive_file = format!("{}-raw.json", Uuid::now_v7());
+        let archive = CompactionArchiveDocument {
+            version: COMPACTION_ARCHIVE_FORMAT_VERSION,
+            session_id,
+            created_at: Utc::now(),
+            raw_message_count,
+            replacement_count: replacement.len(),
+            agent: agent.to_string(),
+            model: model.to_string(),
+            cumulative_token_usage,
+            telemetry,
+            compaction: record,
+            messages: removed.to_vec(),
+        };
+        let archive_contents = serde_json::to_vec_pretty(&archive).map_err(io::Error::other)?;
+
+        commit_transaction(
+            &self.sessions_dir,
+            vec![
+                Replacement {
+                    target: TransactionTarget::CompactionArchive {
+                        session_id,
+                        file_name: archive_file,
+                    },
+                    contents: archive_contents,
+                },
+                Replacement {
+                    target: TransactionTarget::Messages { session_id },
+                    contents: messages,
+                },
+                Replacement {
+                    target: TransactionTarget::Index,
+                    contents: Self::serialize_index(&sessions)?,
+                },
+            ],
+        )?;
+        self.sessions = sessions;
         Ok(())
     }
-    pub fn get_messages_path(&self, session_id: Uuid) -> PathBuf {
+
+    pub(super) fn get_messages_path(&self, session_id: Uuid) -> PathBuf {
         self.sessions_dir
             .join(session_id.to_string())
             .join("messages.jsonl")
     }
 
-    pub(super) fn now_ts() -> DateTime<Utc> {
-        let d = SystemTime::now()
+    pub(super) fn migrate_legacy_message_file(&self, session_id: Uuid) -> io::Result<()> {
+        let path = self.get_messages_path(session_id);
+        let raw = match std::fs::read_to_string(&path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let mut needs_migration = false;
+        for (index, line) in raw.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let value: serde_json::Value = serde_json::from_str(line).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "invalid message at {}:{}: {error}",
+                        path.display(),
+                        index + 1
+                    ),
+                )
+            })?;
+            needs_migration |= value.get("version").is_none();
+            Self::parse_stored_message(line)?;
+        }
+        if !needs_migration {
+            return Ok(());
+        }
+
+        let messages = self.load_all_messages_result(session_id)?;
+        let mut contents = Vec::new();
+        for message in messages {
+            contents.extend(Self::serialize_stored_message(&message)?);
+            contents.push(b'\n');
+        }
+        atomic_write(&path, &contents)
+    }
+
+    #[cfg(test)]
+    pub(super) fn load_compaction_archive(
+        path: &std::path::Path,
+    ) -> io::Result<CompactionArchiveDocument> {
+        let archive: CompactionArchiveDocument =
+            serde_json::from_slice(&std::fs::read(path)?).map_err(io::Error::other)?;
+        if archive.version != COMPACTION_ARCHIVE_FORMAT_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "unsupported compaction archive format version {}",
+                    archive.version
+                ),
+            ));
+        }
+        Ok(archive)
+    }
+
+    fn session_index(&self, session_id: Uuid) -> io::Result<usize> {
+        self.sessions
+            .iter()
+            .position(|session| session.id == session_id)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "session not found"))
+    }
+
+    fn now_ts() -> DateTime<Utc> {
+        SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        DateTime::from_timestamp(d.as_secs() as i64, d.subsec_nanos()).unwrap_or_default()
+            .map(|duration| {
+                DateTime::from_timestamp(duration.as_secs() as i64, duration.subsec_nanos())
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default()
     }
 }

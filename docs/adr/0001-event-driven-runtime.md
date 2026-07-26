@@ -9,7 +9,7 @@ reading_order: 3
 
 # ADR-0001: Event-Driven Runtime
 
-**Status:** Accepted (Phase 1)
+**Status:** Accepted in principle; reliability model amended 2026-07-26
 **Date:** 2026-05-11
 
 ## Context
@@ -20,25 +20,37 @@ Request/response creates tight coupling — every agent must know who to call an
 
 ## Decision
 
-Use an **event-driven architecture** with a publish/subscribe event bus. All agent communication happens through events. No agent calls another agent directly.
+Use an **event-driven observation architecture** around an authoritative
+single-writer runtime. Runtime commands and worker outcomes use reliable
+bounded channels; immutable queries use `RuntimeHandle`; observation events
+use a bounded journal plus live broadcast. Agent behavior does not call
+another concrete agent directly.
 
 ## Rationale
 
-- Agents react to events rather than being orchestrated by a central controller, enabling natural parallelism
-- New agent types can subscribe to existing events without modifying any publisher
-- The append-only event log provides full auditability, replay, and rollback
-- Loose coupling means agents can fail and be replaced without affecting the system
-- Event sourcing aligns with the "system-first, AI-assisted" philosophy — the deterministic event bus runs the show, AI agents are subscribers
+- Observation consumers can subscribe without changing publishers.
+- Runtime state transitions remain deterministic when broadcast receivers lag
+  or disconnect.
+- A bounded cursor journal repairs ordinary reconnect/lag windows and reports
+  an explicit gap when it cannot.
+- Commands, outcomes, snapshots, and events have separate reliability
+  contracts.
 
 ## Consequences
 
-- Positive: Natural parallelism, loose coupling, full audit trail, easy replay/rollback
-- Positive: Agents can be added/removed without system changes
-- Negative: Eventual consistency is harder to reason about than RPC
-- Negative: Debugging event flows requires tracing tools
-- Mitigation: Hierarchical event channels (domain-scoped) + bounded delivery guarantees
+- Positive: Presentation and diagnostics stay loosely coupled from runtime
+  correctness.
+- Positive: Reconnectable clients can replay retained observations by cursor.
+- Negative: The journal is volatile and bounded, so it is not a full audit
+  trail or a source for rollback/state reconstruction.
+- Negative: Consumers must handle lag, terminal gaps, and snapshot resync.
+- Mitigation: Typed commands/outcomes and authoritative snapshots define
+  correctness; event delivery is explicitly observational.
 
 ## Implementation
 
-Phase 1: Tokio broadcast/mpsc channels (single process)
-Phase 2: NATS JetStream (distributed)
+Current: bounded Tokio mpsc/broadcast channels plus
+`InMemoryEventJournal` (single process).
+
+Future: a durable/distributed journal may be introduced behind
+`EventJournal`; NATS JetStream is not selected or implemented.

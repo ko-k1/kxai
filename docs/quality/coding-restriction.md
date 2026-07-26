@@ -9,6 +9,12 @@ reading_order: 3
 
 # Coding Restrictions
 
+Status: **Future normative policy with a limited Current enforcement subset**
+as of 2026-07-26. The current enforceable boundary is documented in
+[Security Model](../core/security-model.md). Unless a section is explicitly
+marked Current, matrices and roles below are target policy rather than runtime
+behavior.
+
 ## Core Principle
 
 **AI must never modify anything outside its assigned scope.** Every action, file write, delete, rename, or execution must be validated against the agent's capability boundary before it reaches the system. The system trusts no agent — every operation is checked, logged, and bounded.
@@ -235,4 +241,4 @@ Category: Data
 | [Agent Model](../agents/agent-model.md) | Agent roles and capabilities that these restrictions govern |
 | [Project Manager](../operations/project-manager.md) | Workflow rules that complement these coding restrictions |
 | [Error Handling](../quality/error-handling.md) | What happens when a restriction is violated |
-| [Glossary](glossary.md) | Terminology used in this document |
+| [Glossary](../glossary.md) | Terminology used in this document |

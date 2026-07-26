@@ -11,7 +11,7 @@ use ratatui::{
 use crate::app::App;
 use crate::model::Mode;
 use crate::model::graph::{GraphNode, GraphNodeState};
-use crate::view::theme::*;
+use crate::theme::*;
 
 fn node_color(state: &GraphNodeState) -> Color {
     match state {
@@ -84,7 +84,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &App) {
         .margin(1)
         .split(area);
 
-    let graph = &app.tasks.graph;
+    let graph = &app.task.list.graph;
     let task_filter = match &app.mode {
         Mode::Graph(Some(task_id)) => Some(task_id.to_string()),
         _ => None,

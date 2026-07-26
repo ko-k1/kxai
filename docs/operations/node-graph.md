@@ -7,17 +7,20 @@ priority: required
 reading_order: 4
 ---
 
-# Node Graph — Live Agent Orchestration Visualization
+# Node graph — live agent orchestration visualization
 
-> **🟡 Partial implementation.** Node graph event types (`AgentNodeSpawned`,
-> `AgentNodeThinking`, `AgentNodeToolCall`, `AgentNodeOutput`) are added and published
-> by the runtime and the TUI has a partial graph renderer. The web dashboard
-> and GUI graph renderers are **not yet built**. See
-> [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
+Status: **Current bounded TUI graph; Web and GUI graph renderers are Future**
+as of 2026-07-26.
 
 ## Concept
 
-The node graph is the visual heart of kxai's orchestration. Every agent spawned by the system appears as a node in a live graph. Users can see the structure of work being done, inspect each agent's thinking, and watch results stream in real time.
+The current TUI accumulates agent-node events into a local graph. A node
+appears when the runtime publishes `AgentNodeSpawned`; worker thinking/tool
+events and the runtime output event update that node. This is an observation
+view, not an authoritative agent registry.
+
+The following diagram is a product-direction example, not a claim that the
+research/web tools or every depicted agent role exist:
 
 ```
 ┌─────────────────────────────────────────────────────┐
@@ -52,10 +55,10 @@ Consumers accumulate events into their own graph representation. The event types
 
 | Event | Fields | Published | Description |
 |-------|--------|-----------|-------------|
-| `AgentNodeSpawned` | `id`, `parent_id: Option`, `label`, `task_id` | ✅ Runtime | New node created in the graph |
-| `AgentNodeThinking` | `id`, `step` | ✅ `CodeWorkerAgent` observer | Thinking step added per model turn |
-| `AgentNodeToolCall` | `id`, `tool`, `args`, `result` | ✅ `CodeWorkerAgent` observer | Tool call recorded (published post-execution) |
-| `AgentNodeOutput` | `id`, `summary` | ✅ Runtime | Agent produced final output |
+| `AgentNodeSpawned` | `id`, `parent_id`, `label`, `task_id` | Runtime | New node created in the graph |
+| `AgentNodeThinking` | `id`, `task_id`, `step` | `CodeWorkerAgent` observer | Thinking step added per model turn |
+| `AgentNodeToolCall` | `id`, `task_id`, `tool`, `args`, `result` | `CodeWorkerAgent` observer | Tool call recorded after execution |
+| `AgentNodeOutput` | `id`, `task_id`, `summary` | Runtime | Agent produced final output |
 
 ### Future Event Types (not yet implemented)
 
@@ -66,33 +69,39 @@ Consumers accumulate events into their own graph representation. The event types
 For coordinator children, `AgentNodeSpawned.parent_id` is populated from the
 runtime-validated task owner.
 
-Each consumer builds its own graph model from the event stream. The future
-`AgentNodeStore` crate will provide a canonical accumulated graph state.
+Each consumer builds its own graph model from the event stream. No
+`AgentNodeStore` crate or canonical accumulated graph state currently exists.
 
 ## UI Implementation
 
 ### TUI (kxai-tui)
 
-The TUI renders the graph as a top-down tree layout:
+Current behavior:
 
-- Agents are rendered as bordered boxes
-- Color coding: green (done), yellow (running), red (failed), gray (waiting)
-- Arrow keys to navigate between nodes
-- Enter to expand selected node:
+- up/down or `j`/`k` selects nodes;
+- Enter expands or collapses the selected node;
+- expanded nodes show:
   - Thinking context panel
   - Tool call history panel
   - Output panel
-- Esc to collapse back to graph view
-- Live update via daemon event subscription
+- Esc returns to the task list;
+- a task-scoped graph filters nodes by task ID;
+- live updates arrive through the daemon TCP event subscription;
+- the graph retains at most 256 nodes, 100 thinking steps per node, and 100
+  tool calls per node;
+- states are `Thinking`, `ToolCalling`, and `Completed`. Failed/waiting graph
+  states are not represented yet.
 
 ### Web Dashboard
 
-The SPA dashboard renders the same graph using canvas/SVG:
+Status: **Future**. The current SPA receives the all-events SSE stream but does
+not accumulate or render an agent graph. A future implementation may use
+canvas/SVG and a details panel; those are not current contracts.
 
-- Same color coding and interaction model
-- Click to select, click again to expand details panel
-- Side panel shows full agent context when selected
-- Real-time updates via SSE
+### GUI
+
+Status: **Future**. The current Windows-focused GPUI client shows task state and
+events but has no graph model or renderer.
 
 ## Related Documents
 

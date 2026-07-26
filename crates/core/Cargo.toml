@@ -14,3 +14,10 @@ serde_json.workspace = true
 tracing.workspace = true
 globset = "0.4"
 blake3 = "1.4"
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "phase0"
+harness = false

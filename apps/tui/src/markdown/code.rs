@@ -10,7 +10,7 @@ use syntect::highlighting::{
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
 
-use crate::view::theme::theme;
+use crate::theme::theme;
 
 use super::sanitize::strip_terminal_controls;
 use super::wrap::{char_width, spans_text_width, wrap_code_spans};

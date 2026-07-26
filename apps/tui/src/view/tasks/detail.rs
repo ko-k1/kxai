@@ -8,7 +8,7 @@ use ratatui::{
 
 use crate::app::App;
 use crate::model::Mode;
-use crate::view::theme::*;
+use crate::theme::*;
 
 pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
     let chunks = Layout::default()
@@ -18,7 +18,7 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
         .split(area);
 
     let task = match &app.mode {
-        Mode::TaskDetail(id) => app.tasks.detail_task(id),
+        Mode::TaskDetail(id) => app.task.list.detail_task(id),
         _ => None,
     };
 
@@ -77,9 +77,10 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
 
     let mut event_lines: Vec<Line> = Vec::new();
 
-    if app.tasks.is_thinking() {
+    if app.task.list.is_thinking() {
         let spinner = app
-            .tasks
+            .task
+            .list
             .thinking_animation
             .as_ref()
             .map_or("⠿", |a| a.current());
@@ -95,7 +96,7 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
         )));
     }
 
-    event_lines.extend(app.tasks.events.iter().rev().take(100).map(|e| {
+    event_lines.extend(app.task.list.events.iter().rev().take(100).map(|e| {
         let color = if e.starts_with('✅') || e.starts_with('✔') {
             theme().success
         } else if e.starts_with('❌') || e.starts_with('✘') {

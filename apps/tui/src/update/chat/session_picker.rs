@@ -4,13 +4,13 @@ use crate::app::App;
 
 fn session_picker_count(app: &App) -> usize {
     app.chat_model()
-        .map(|chat| chat.session_picker_ids(&app.session_store.sessions).len())
+        .map(|chat| chat.session_picker_ids(&app.session.store.sessions).len())
         .unwrap_or(0)
 }
 
 fn selected_session_picker_id(app: &App) -> Option<Uuid> {
     app.chat_model().and_then(|chat| {
-        chat.session_picker_ids(&app.session_store.sessions)
+        chat.session_picker_ids(&app.session.store.sessions)
             .get(chat.session_picker_selection)
             .copied()
     })
@@ -189,7 +189,7 @@ mod tests {
 
         let root = test_root("session-ctrl-enter-duplicate-split");
         let mut app = test_app(&root);
-        let session_id = app.session_store.create_session("Ask", "split-model");
+        let session_id = app.session.store.create_session("Ask", "split-model");
         {
             let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
             tab.session_id = Some(session_id);
@@ -219,7 +219,7 @@ mod tests {
         let workspace = app.chat_workspace().unwrap();
         assert_eq!(workspace.tab_count(), 2);
         assert_eq!(workspace.visible_pane_count(), 1);
-        assert_eq!(app.session_store.current_id, Some(session_id));
+        assert_eq!(app.session.store.current_id, Some(session_id));
         assert!(!app.chat_model().unwrap().show_session_picker);
 
         let _ = std::fs::remove_dir_all(root);
@@ -232,14 +232,14 @@ mod tests {
 
         let root = test_root("session-enter-from-split");
         let mut app = test_app(&root);
-        let first_session = app.session_store.create_session("Ask", "first-model");
+        let first_session = app.session.store.create_session("Ask", "first-model");
         {
             let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
             tab.session_id = Some(first_session);
             tab.shell_session_id = Some(first_session);
             tab.chat.send("first pane".into());
         }
-        let second_session = app.session_store.create_session("Ask", "second-model");
+        let second_session = app.session.store.create_session("Ask", "second-model");
         let mut second_chat = app
             .chat_model()
             .unwrap()
@@ -254,7 +254,7 @@ mod tests {
                 .unwrap()
                 .split_focused_with_tab(second_tab, Rect::new(0, 0, 120, 30))
         );
-        let third_session = app.session_store.create_session("Ask", "third-model");
+        let third_session = app.session.store.create_session("Ask", "third-model");
         let third_chat = app
             .chat_model()
             .unwrap()
@@ -265,7 +265,7 @@ mod tests {
         let selection = app
             .chat_model()
             .unwrap()
-            .session_picker_ids(&app.session_store.sessions)
+            .session_picker_ids(&app.session.store.sessions)
             .iter()
             .position(|id| *id == third_session)
             .unwrap();
@@ -285,7 +285,7 @@ mod tests {
         assert_eq!(workspace.visible_pane_count(), 1);
         assert_eq!(workspace.focused_tab().unwrap().session_id, Some(selected));
         assert_eq!(workspace.split_tab_groups()[0].len(), 2);
-        assert_eq!(app.session_store.current_id, Some(selected));
+        assert_eq!(app.session.store.current_id, Some(selected));
         assert!(!app.chat_model().unwrap().show_session_picker);
 
         let _ = std::fs::remove_dir_all(root);
@@ -297,14 +297,14 @@ mod tests {
 
         let root = test_root("session-ctrl-enter-split");
         let mut app = test_app(&root);
-        let first_session = app.session_store.create_session("Ask", "first-model");
+        let first_session = app.session.store.create_session("Ask", "first-model");
         {
             let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
             tab.session_id = Some(first_session);
             tab.shell_session_id = Some(first_session);
             tab.chat.send("first pane".into());
         }
-        let second_session = app.session_store.create_session("Ask", "second-model");
+        let second_session = app.session.store.create_session("Ask", "second-model");
         let second_chat = app
             .chat_model()
             .unwrap()
@@ -315,7 +315,7 @@ mod tests {
         let selection = app
             .chat_model()
             .unwrap()
-            .session_picker_ids(&app.session_store.sessions)
+            .session_picker_ids(&app.session.store.sessions)
             .iter()
             .position(|id| *id == second_session)
             .unwrap();
@@ -340,7 +340,7 @@ mod tests {
             Some(second_session)
         );
         assert_eq!(workspace.focused_pane_tab_id(), workspace.focused_tab_id());
-        assert_eq!(app.session_store.current_id, Some(second_session));
+        assert_eq!(app.session.store.current_id, Some(second_session));
 
         let _ = std::fs::remove_dir_all(root);
     }
@@ -352,7 +352,7 @@ mod tests {
 
         let root = test_root("session-ctrl-enter-add-group");
         let mut app = test_app(&root);
-        let first_session = app.session_store.create_session("Ask", "first-model");
+        let first_session = app.session.store.create_session("Ask", "first-model");
         let first_tab = app.chat_workspace().unwrap().focused_tab_id();
         {
             let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
@@ -360,7 +360,7 @@ mod tests {
             tab.shell_session_id = Some(first_session);
             tab.chat.send("first pane".into());
         }
-        let second_session = app.session_store.create_session("Ask", "second-model");
+        let second_session = app.session.store.create_session("Ask", "second-model");
         let mut second_chat = app
             .chat_model()
             .unwrap()
@@ -376,7 +376,7 @@ mod tests {
                 .split_focused_with_tab(second_tab, Rect::new(0, 0, 120, 30))
         );
 
-        let third_session = app.session_store.create_session("Ask", "third-model");
+        let third_session = app.session.store.create_session("Ask", "third-model");
         let third_chat = app
             .chat_model()
             .unwrap()
@@ -388,7 +388,7 @@ mod tests {
         let selection = app
             .chat_model()
             .unwrap()
-            .session_picker_ids(&app.session_store.sessions)
+            .session_picker_ids(&app.session.store.sessions)
             .iter()
             .position(|id| *id == third_session)
             .unwrap();
@@ -436,7 +436,7 @@ mod tests {
                     .split_focused_with_tab(tab_id, Rect::new(0, 0, 120, 30))
             );
         }
-        let session_id = app.session_store.create_session("Ask", "overflow-model");
+        let session_id = app.session.store.create_session("Ask", "overflow-model");
         let chat = app
             .chat_model()
             .unwrap()
@@ -463,7 +463,7 @@ mod tests {
         assert_eq!(workspace.visible_pane_count(), 1);
         assert_eq!(workspace.split_tab_groups()[0].len(), 4);
         assert_eq!(workspace.tab_count(), 5);
-        assert_eq!(app.session_store.current_id, Some(session_id));
+        assert_eq!(app.session.store.current_id, Some(session_id));
         assert!(
             app.chat_workspace()
                 .unwrap()
@@ -516,7 +516,7 @@ mod tests {
         let mut app = test_app(&root);
         let older_id = Uuid::parse_str("01890abc-def0-7000-8000-000000000001").unwrap();
         let newer_id = Uuid::parse_str("01890abc-def0-7000-8000-000000000002").unwrap();
-        app.session_store.sessions = vec![
+        app.session.store.sessions = vec![
             session_info_for_test(
                 older_id,
                 "Older matching session",
@@ -550,7 +550,7 @@ mod tests {
 
         let root = test_root("session-delete-key");
         let mut app = test_app(&root);
-        let session_id = app.session_store.create_session("Ask", "delete-model");
+        let session_id = app.session.store.create_session("Ask", "delete-model");
         {
             let chat = app.chat_model_mut().unwrap();
             chat.show_session_picker = true;
@@ -584,7 +584,7 @@ mod tests {
         let chat = app.chat_model().unwrap();
         assert_eq!(chat.pending_session_delete, Some(session_id));
         assert_eq!(chat.session_search, "");
-        assert_eq!(app.session_store.sessions.len(), 1);
+        assert_eq!(app.session.store.sessions.len(), 1);
 
         let _ = std::fs::remove_dir_all(root);
     }
@@ -595,7 +595,7 @@ mod tests {
 
         let root = test_root("session-delete-cancel");
         let mut app = test_app(&root);
-        let session_id = app.session_store.create_session("Ask", "delete-model");
+        let session_id = app.session.store.create_session("Ask", "delete-model");
         app.chat_model_mut().unwrap().show_session_picker = true;
 
         assert_eq!(
@@ -613,8 +613,8 @@ mod tests {
             Some(false)
         );
 
-        assert_eq!(app.session_store.sessions.len(), 1);
-        assert_eq!(app.session_store.sessions[0].id, session_id);
+        assert_eq!(app.session.store.sessions.len(), 1);
+        assert_eq!(app.session.store.sessions[0].id, session_id);
         let chat = app.chat_model().unwrap();
         assert!(chat.pending_session_delete.is_none());
         assert!(chat.show_session_picker);
@@ -628,10 +628,10 @@ mod tests {
 
         let root = test_root("session-delete-filtered");
         let mut app = test_app(&root);
-        std::fs::create_dir_all(app.session_store.sessions_dir()).unwrap();
+        std::fs::create_dir_all(app.session.store.sessions_dir()).unwrap();
         let older_id = Uuid::parse_str("01890abc-def0-7000-8000-000000000001").unwrap();
         let newer_id = Uuid::parse_str("01890abc-def0-7000-8000-000000000002").unwrap();
-        app.session_store.sessions = vec![
+        app.session.store.sessions = vec![
             session_info_for_test(
                 older_id,
                 "Older matching session",
@@ -677,7 +677,8 @@ mod tests {
         );
 
         assert_eq!(
-            app.session_store
+            app.session
+                .store
                 .sessions
                 .iter()
                 .map(|session| session.id)
@@ -699,14 +700,14 @@ mod tests {
 
         let root = test_root("session-delete-active");
         let mut app = test_app(&root);
-        let session_id = app.session_store.create_session("Ask", "active-model");
+        let session_id = app.session.store.create_session("Ask", "active-model");
         {
             let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
             tab.session_id = Some(session_id);
             tab.shell_session_id = Some(session_id);
             tab.shell_visible = true;
         }
-        app.active_shell_session = Some(session_id);
+        app.shell.active_session = Some(session_id);
         {
             let chat = app.chat_model_mut().unwrap();
             chat.messages.push(ChatMessage::user("active question"));
@@ -730,9 +731,9 @@ mod tests {
             Some(false)
         );
 
-        assert_eq!(app.session_store.current_id, None);
-        assert!(app.session_store.sessions.is_empty());
-        assert_eq!(app.active_shell_session, None);
+        assert_eq!(app.session.store.current_id, None);
+        assert!(app.session.store.sessions.is_empty());
+        assert_eq!(app.shell.active_session, None);
         let chat = app.chat_model().unwrap();
         assert!(chat.messages.is_empty());
         assert_eq!(chat.token_usage, 0);
@@ -749,7 +750,7 @@ mod tests {
 
         let root = test_root("session-delete-busy");
         let mut app = test_app(&root);
-        let session_id = app.session_store.create_session("Ask", "busy-model");
+        let session_id = app.session.store.create_session("Ask", "busy-model");
         {
             let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
             tab.session_id = Some(session_id);
@@ -777,9 +778,9 @@ mod tests {
             Some(false)
         );
 
-        assert_eq!(app.session_store.current_id, Some(session_id));
-        assert_eq!(app.session_store.sessions.len(), 1);
-        assert!(app.status_message.contains("deleting sessions"));
+        assert_eq!(app.session.store.current_id, Some(session_id));
+        assert_eq!(app.session.store.sessions.len(), 1);
+        assert!(app.connection.status_message.contains("deleting sessions"));
         let chat = app.chat_model().unwrap();
         assert!(chat.pending_session_delete.is_none());
         assert!(chat.show_session_picker);

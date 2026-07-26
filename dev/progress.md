@@ -1,6 +1,6 @@
 ---
 title: Project Progress
-last_updated: 2026-07-25
+last_updated: 2026-07-26
 ---
 
 # Project Progress
@@ -23,10 +23,10 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | `kxai-shared` — protocol, types, IDs | ✅ done | TaskKind replaced with String |
 | `kxai-core` — EventBus, Runtime, Scheduler | ✅ done | Task lifecycle, command dispatch, event sourcing |
 | `kxai-protocol` — versioned daemon contract | ✅ done | Focused DTO modules, typed methods, bounded neutral framing, compatibility fixtures |
-| `kxai-client` — DaemonClient, EventStream | ✅ done | transport, discovery, all RPC methods |
+| `kxai-client` — DaemonClient, EventStream | ✅ done | Typed RPCs, strict private framing, complete endpoint retention, diagnostic discovery, checkpoints/resync |
 | `kxai-agents` — code worker/coordinator | ✅ done | `CodeWorkerAgent` consumes a validated immutable context; `CoordinatorAgent` reconciles child runtime snapshots |
 | `kxai-application` — composition | ✅ done | Profiles/providers, repository scope, behavior routing, daemon config/bootstrap, and typed daemon services |
-| `crates/semantic` - tree-sitter stubs | parked | Stub source kept for future semantic work; not a workspace member |
+| `crates/semantic` — experimental contracts | ✅ quarantined | Non-publishable workspace member; real in-memory graph/table behavior, explicit `NotImplemented` parser/index contracts, no production consumers |
 | `kxai-infrastructure` — model/repository/process adapters | ✅ done | Transactional filesystem repository, verified content-addressed stores, capability enforcement, bounded provider/process adapters, and focused fault suites |
 
 ### Daemon — kxaid (80%)
@@ -44,42 +44,50 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | SPA dashboard | ✅ done | Dark theme, task list + detail + submit |
 | Real LLM agent execution | ✅ done | `CodeWorkerAgent` receives the profile-resolved `SamplingBackend`; the `mock` selector uses `OfflineBackend` |
 | Config loading | ✅ done | Application-owned strict TOML, CLI precedence, `.env`, offline `mock` default |
-| Port file discovery | ✅ done | Conditional project/user endpoint cleanup |
+| Endpoint discovery | ✅ done | Atomic diagnostic project/user records, legacy reads, precedence/fallback diagnostics, instance-safe cleanup |
 | Shutdown ownership | ✅ done | TCP/HTTP/runtime tasks have graceful and abort-and-join deadlines |
 
-### CLI — kxai (55%)
+### CLI — kxai (90%)
 
 | Component | Status | Notes |
 |-----------|--------|-------|
 | `kxai` (default — opens chat) | ✅ done | No args opens interactive chat with mock provider |
-| `task create` (self-contained) | ✅ done | Full implementation with event streaming |
-| `task create --connect` | ✅ done | Submits via DaemonClient + EventStream |
+| `task create` (self-contained) | ✅ done | Shared gateway use case with subscribe-before-submit, typed filtering, timeout, and owned shutdown |
+| `task create --connect` | ✅ done | Same use case through typed `DaemonGateway` |
 | `chat` (explicit) | ✅ done | Interactive readline session with tool calls |
 | `start` (daemon mode) | ✅ done | Loop with heartbeat + ctrl-c |
-| `task list` / `status` / `cancel` / `retry` | ⬜ stub | Auto-detect daemon but limited |
-| `config` / `trace` / `agent` | ⬜ stub | Placeholder only |
+| `task list` / `status` / `cancel` / `retry` | ✅ done | Typed gateway operations with validated IDs and text/JSON output |
+| `config` / `trace` / `log` / `metrics` | ✅ done | Strict config, typed status, text or JSON/NDJSON |
+| `agent list` / `kill` | ✅ done | Typed daemon operations |
+| `agent inspect` | blocked by missing RPC | Returns explicit unsupported status instead of placeholder success |
+| CLI contract tests | ✅ done | Parser/help snapshot, fake gateways, config conformance, binary smoke tests, stable exit codes |
 
-### TUI — kxai-tui (70%)
+### TUI — kxai-tui (85%)
 
 | Component | Status | Notes |
 |-----------|--------|-------|
-| Daemon connect + subscribe | ✅ done | Async via mpsc channel |
+| State and update ownership | ✅ done | Connection/task/chat/session/overlay/shell/render state plus pure reducer/effect tests |
+| Daemon connect + subscribe | ✅ done | Bounded owned service; task, event, and chat paths retain the complete endpoint |
 | Task list view | ✅ done | Table with ID/desc/kind/state/created |
 | Task detail view | ✅ done | Info pane + 100-event log |
 | Chat mode | ✅ done | Conversation pane + collapsible tool log |
 | Node graph view | 🟡 partial | Renders live agent nodes with task-scoped navigation |
 | Keyboard navigation | ✅ done | j/k, Enter, Esc, r, c, t, q |
-| Submit form | ⬜ stub | Not implemented |
-| Auto-refresh | ✅ done | 5-second timer |
+| Submit form | ✅ done | Reducer-driven description/target input and typed submit effect |
+| Session persistence | ✅ done | Versioned index/messages/archives, transactional append/compaction, Windows startup recovery |
+| Shell service | ✅ done | Bounded input and retained/joined PTY workers |
+| Auto-refresh | ✅ done | 5-second typed service command |
+| Chat/render boundaries | ✅ done | Bounded 256-event/64-stream delivery, render-owned caches/geometry, immutable session and shell snapshots |
+| Phase 10 terminal gate | ✅ done | Three Windows ConPTY scenarios cover reconnect/task/graph/chat/session/manual+automatic compaction/shell/resize/theme/restoration |
 
-### Documentation (40%)
+### Documentation (refactor scope complete)
 
 | Component | Status | Notes |
 |-----------|--------|-------|
 | Vision | ✅ rewritten | Broadened from software dev to general AI orchestration |
 | Roadmap | ✅ rewritten | New phases: Foundation → Chat-First → Node Graph → Tools → Orchestration |
 | Future Directions | ✅ rewritten | Swarm patterns, recursive agents, negotiation, CRDT |
-| Node Graph | ✅ updated | Event types implemented and published. Renderers pending |
+| Node Graph | ✅ updated | TUI renderer current; web and GUI renderers explicitly Future |
 | Implementation Gaps | ✅ new | Comprehensive gaps analysis doc (`dev/gaps.md`) |
 | README | ✅ updated | New tagline, chat-first positioning |
 | Architecture | ✅ updated | Previously synced |
@@ -88,15 +96,26 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | Configuration | ✅ updated | Previously synced |
 | dev/ files | ✅ updated | Progress, status, tasks, gaps |
 
+### Package refactor phases
+
+| Phase | Status | Evidence |
+|---|---|---|
+| 7 — Daemon application services/controllers | ✅ complete | Shared typed services, thin TCP/HTTP controllers, owned shutdown, 504-test gate |
+| 8 — Typed client and discovery | ✅ complete | Complete endpoints, strict framing, atomic discovery records, reconnect/resync coverage, 555-test workspace gate; see `docs/migrations/phase-8-typed-client-discovery.md` |
+| 9 — CLI command/application separation | ✅ complete | Shared local/daemon gateways, one task flow, application bootstrap, text/JSON contracts, stable exits, 602-test gate; see `docs/migrations/phase-9-cli-adapters.md` |
+| 10 — TUI reducer/services/persistence | ✅ complete | Reducer/effects, owned bounded services, transactional sessions, render/domain separation, prototype removal, and explicit Windows terminal matrix pass; see `docs/migrations/phase-10-tui-state-persistence.md` |
+| 11 — GUI isolation/semantic quarantine | ✅ complete | Pure GUI reducer, active-client gateway, bounded history/forwarding, visible failures, 10 GUI tests, and explicit semantic unsupported contracts; see `docs/migrations/phase-11-gui-semantic-quarantine.md` |
+| 12 — Documentation/compatibility verification | ✅ complete | Generated dependency graph, consolidated 0.1.0 migration, local-link gate, repeatable benchmarks, release sizes, and signed Windows verification; see `docs/migrations/phase-12-compatibility-release.md` |
+
 ## Phase Completion (New Roadmap)
 
-See [docs/vision/roadmap.md](docs/vision/roadmap.md) for the new phased plan.
+See [docs/vision/roadmap.md](../docs/vision/roadmap.md) for the new phased plan.
 
 | Phase | Status | Description |
 |-------|--------|-------------|
 | 0 — Foundation | ✅ Complete | Task system, event bus, agent lifecycle, LLM backends, chat |
 | 1 — Chat-First | 🔶 Partial | TaskKind → String done. Agent generalization, decomposition, web tools pending |
-| 2 — Node Graph | 🔶 Partial | Event types added and published. TUI graph view, web graph, GUI graph not yet built |
+| 2 — Node Graph | 🔶 Partial | Event types and TUI graph view are implemented; web and GUI graph views remain Future |
 | 3 — General Tools | ❌ Not started | Web search, data analysis, research, creative tools |
 | 4 — Orchestration | ❌ Not started | Recursive spawning, negotiation, persistent memory |
 
@@ -105,13 +124,10 @@ See [docs/vision/roadmap.md](docs/vision/roadmap.md) for the new phased plan.
 > See [`gaps.md`](gaps.md) for a comprehensive analysis of all gaps between
 > aspirational docs and current implementation.
 
-1. **GUI behavior isolation/tests pending** — the package compiles in the
-   workspace gate, but Phase 11 pure-model/gateway coverage is not implemented
-2. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
-3. **Chat agent missing `run_agent_task`** — sub-agent spawning not yet wired
-4. **Node graph visualization partial** — the TUI renderer exists; web and GUI
+1. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
+2. **Node graph visualization partial** — the TUI renderer exists; web and GUI
    graph views remain pending
-5. **No undo system** — `/undo` command in chat not yet built
-6. **General-purpose worker absent** — the implemented `CodeWorkerAgent` is
+3. **No undo system** — `/undo` command in chat not yet built
+4. **General-purpose worker absent** — the implemented `CodeWorkerAgent` is
    intentionally file-scoped; non-code worker behavior remains future product
    work

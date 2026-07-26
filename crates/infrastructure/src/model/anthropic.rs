@@ -9,7 +9,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 
 use super::http::{
     ClassifiedProviderError, STREAM_IDLE_TIMEOUT, classify_llm_error, classify_reqwest_error,
@@ -224,7 +224,7 @@ impl AnthropicStreamAccumulator {
     fn apply(
         &mut self,
         data: &str,
-        stream_tx: &UnboundedSender<ChatStreamDelta>,
+        stream_tx: &Sender<ChatStreamDelta>,
     ) -> Result<(), StreamApplyError> {
         self.size.charge(data.len())?;
         let event: serde_json::Value = serde_json::from_str(data).map_err(|error| {
@@ -257,14 +257,22 @@ impl AnthropicStreamAccumulator {
                         let text = block["text"].as_str().unwrap_or_default();
                         self.content.push_str(text);
                         if !text.is_empty() {
-                            let _ = stream_tx.send(ChatStreamDelta::content(text));
+                            kxai_core::chat::try_send_stream_delta(
+                                stream_tx,
+                                ChatStreamDelta::content(text),
+                            )
+                            .map_err(|error| StreamApplyError::Protocol(error.to_string()))?;
                         }
                     }
                     "thinking" => {
                         let text = block["thinking"].as_str().unwrap_or_default();
                         self.reasoning.push_str(text);
                         if !text.is_empty() {
-                            let _ = stream_tx.send(ChatStreamDelta::reasoning(text));
+                            kxai_core::chat::try_send_stream_delta(
+                                stream_tx,
+                                ChatStreamDelta::reasoning(text),
+                            )
+                            .map_err(|error| StreamApplyError::Protocol(error.to_string()))?;
                         }
                     }
                     "tool_use" => {
@@ -309,7 +317,11 @@ impl AnthropicStreamAccumulator {
                         self.content.push_str(text);
                         append_json_string(block, "text", text);
                         if !text.is_empty() {
-                            let _ = stream_tx.send(ChatStreamDelta::content(text));
+                            kxai_core::chat::try_send_stream_delta(
+                                stream_tx,
+                                ChatStreamDelta::content(text),
+                            )
+                            .map_err(|error| StreamApplyError::Protocol(error.to_string()))?;
                         }
                     }
                     "thinking_delta" => {
@@ -317,7 +329,11 @@ impl AnthropicStreamAccumulator {
                         self.reasoning.push_str(text);
                         append_json_string(block, "thinking", text);
                         if !text.is_empty() {
-                            let _ = stream_tx.send(ChatStreamDelta::reasoning(text));
+                            kxai_core::chat::try_send_stream_delta(
+                                stream_tx,
+                                ChatStreamDelta::reasoning(text),
+                            )
+                            .map_err(|error| StreamApplyError::Protocol(error.to_string()))?;
                         }
                     }
                     "signature_delta" => {
@@ -627,7 +643,7 @@ impl SamplingBackend for AnthropicBackend {
     async fn think_stream(
         &self,
         conversation: Conversation,
-        stream_tx: UnboundedSender<ChatStreamDelta>,
+        stream_tx: Sender<ChatStreamDelta>,
     ) -> Result<Response, LLMError> {
         let url = format!("{}/v1/messages", self.base_url);
         let body = self.request(conversation, true);
@@ -894,7 +910,7 @@ mod usage_tests {
 
     #[test]
     fn streamed_tool_json_is_strict_and_message_stop_is_terminal() {
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, _rx) = tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let mut malformed = AnthropicStreamAccumulator::default();
         malformed
             .apply(

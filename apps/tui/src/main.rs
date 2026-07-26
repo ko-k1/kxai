@@ -1,14 +1,14 @@
 mod app;
-#[allow(dead_code, unused_assignments, unused_mut, unused_variables)]
 mod compaction;
 mod daemon;
 mod event;
 mod markdown;
 mod model;
 mod runtime;
-#[allow(dead_code)]
 mod session;
 mod shell;
+mod supervisor;
+mod theme;
 mod update;
 mod view;
 
@@ -23,7 +23,7 @@ fn main() -> anyhow::Result<()> {
     let rt = tokio::runtime::Runtime::new().context("create tokio runtime")?;
     let _guard = rt.enter();
 
-    view::theme::load_saved_theme();
+    theme::load_saved_theme();
     let mut app = App::new_disconnected();
     app.retry_connect_default();
     let _tracing_guard = init_tracing(app.tui_log_dir());

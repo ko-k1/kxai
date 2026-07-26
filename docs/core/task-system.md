@@ -1,263 +1,116 @@
 ---
 title: Task System
 tags: [tasks, lifecycle, state-machine, dependencies, validation]
-related: [../core/scheduler.md, ../core/workflow.md, ../core/consistency-model.md, ../quality/failure-mode.md]
-glossary: [Task, TaskKind, TaskState, DAG, TaskBudget, Validation Pipeline]
+related: [scheduler.md, workflow.md, consistency-model.md, ../quality/failure-mode.md]
+glossary: [Task, TaskState, DAG, TaskBudget, Validation Pipeline]
 priority: required
 reading_order: 4
 ---
 
-# Task System
+# Task system
 
-## Core Model
+Status: **Current** as of 2026-07-26.
 
-The task system is the heart of the runtime. Tasks represent units of work that flow through the system, transitioning between deterministic states.
+This page describes the implemented single-process task lifecycle. Future
+distributed scheduling, semantic conflict analysis, and durable runtime state
+are not part of the current contract.
 
-```rust
-struct Task {
-    id: TaskId,
-    kind: TaskKind,
-    state: TaskState,
-    priority: u8,
-    dependencies: Vec<TaskId>,
-    owner: Option<AgentId>,
-    context_refs: Vec<ContextRef>,
-    created_at: DateTime<Utc>,
-    deadline: Option<DateTime<Utc>>,
-}
+## Task contract
+
+`kxai_shared::task::Task` is the serialized task value shared by the runtime
+and protocol adapters. Its current fields are:
+
+- a typed `TaskId`, free-form description and `kind`;
+- `TaskState`, numeric priority, dependencies, and optional owner;
+- scoped context references and tool permissions;
+- token, duration, and retry budgets;
+- creation time, optional deadline, and optional agent profile;
+- runtime-only retry feedback.
+
+File context references use `ReadOnly` or `ReadWrite` scope. `ToolPermissions`
+separately control read, write, and shell execution. Legacy serialized
+permissions without a shell field decode with shell execution disabled.
+
+## Authoritative states
+
+The current states are:
+
+```text
+Pending -> Queued -> Running -> Passed -> Merged
+                         |          \-> Cancelled
+                         +-> Failed
+                         +-> Retry -> Queued/Running
+                         |       \-> RetryExhausted
+                         +-> Suspended -> Running
+                         \-> Cancelled
 ```
 
-## Task Kind
+`Failed`, `RetryExhausted`, `Cancelled`, and `Merged` are terminal.
+`TaskStateMachine::transition` validates every edge through
+`TaskState::can_transition_to`; callers receive a typed `TaskError` for an
+invalid edge.
 
-```rust
-enum TaskKind {
-    // Code generation
-    Implement,     // New feature implementation
-    Refactor,      // Code restructuring
-    Fix,           // Bug fix
+## Submission and dependencies
 
-    // Quality
-    Review,        // Code review
-    Test,          // Test generation
-    Benchmark,     // Performance measurement
+`RuntimeHandle::submit_task` sends a bounded command to the runtime, which is
+the only writer of task and agent registries. A task is rejected unless it is
+submitted as `Pending` or `Queued`.
 
-    // System
-    Plan,          // Task decomposition
-    Investigate,   // Root cause analysis
-    Optimize,      // Performance optimization
+The scheduler validates registration before mutation:
 
-    // Documentation
-    Document,      // Documentation generation
-}
-```
+- duplicate task IDs are rejected;
+- self and duplicate dependencies are rejected;
+- every dependency must already be registered;
+- an invalid DAG edge rolls back the new node.
 
-## Task State Machine
+A pending task becomes queued when all dependencies merge. A terminal
+dependency failure or cancellation cascades to dependents instead of leaving
+them permanently pending. Runtime tests cover release, failure propagation,
+invalid graphs, cancellation, and idempotent terminal outcomes.
 
-```
-              ┌──────────┐
-              │  Pending │ ◄── Created with unmet dependencies
-              └────┬─────┘
-                   │ All dependencies resolved
-                   ▼
-              ┌──────────┐
-              │  Queued   │ ◄── Waiting for available worker
-              └────┬─────┘
-                   │ Worker assigned
-                   ▼
-              ┌──────────┐
-              │  Running  │ ◄── Worker is executing
-              └────┬─────┘
-                   │
-          ┌────────┼────────┬──────────┐
-          ▼        ▼        ▼          ▼
-      ┌──────┐ ┌──────┐ ┌────────┐ ┌───────┐
-      │Passed│ │Failed│ │ Retry  │ │Suspended│
-      └──┬───┘ └──┬───┘ └───┬────┘ └───┬───┘
-         │        │         │          │
-         ▼        │         ▼          │
-      ┌──────┐    │    ┌──────────┐    │
-      │Merged│    │    │  Running  │    │
-      └──────┘    │    └──────────┘    │
-                  │                    │ (resume)
-                  ▼                    │
-              ┌──────────┐             │
-              │ RetryExh │◄──── retries│ exhausted
-              └────┬─────┘             │
-                   │                   │
-                   ▼                   ▼
-              ┌──────────┐     ┌──────────┐
-              │ Cancelled│     │ Suspended│
-              └──────────┘     └──────────┘
-```
+## Execution and outcomes
 
-```rust
-enum TaskState {
-    Pending,        // Dependencies not yet met
-    Queued,         // Ready but no worker available
-    Running,        // Worker is actively processing
-    Passed,         // Validation passed, ready for merge
-    Failed,         // Irrecoverable failure
-    RetryExhausted, // All retry attempts consumed
-    Suspended,      // Paused (resource contention, human review, dependency wait)
-    Cancelled,      // Explicitly cancelled
-    Merged,         // Change committed to main
-}
-```
+The scheduler chooses eligible queued work within the global concurrency
+limit. The runtime starts an agent, receives its result over a reliable
+bounded outcome channel, applies the state transition, then publishes
+observational events.
 
-### Retry State Machine Details
+Agent success enters the workflow/validation boundary. A successful commit
+transitions through `Passed` to `Merged`; a workflow or agent failure enters
+the retry policy. Broadcast subscribers never drive correctness transitions.
 
-The retry mechanism guards against transient failures:
+`RuntimeSnapshot` is the read contract for tasks, running agents, mailbox
+count, queued count, and running count. Consumers do not receive mutable
+runtime maps or locks.
 
-```
-Running → ValidationFailed
-   → if retries_remaining > 0:
-       → state = Retry
-       → retries_remaining -= 1
-       → strategy: escalate model or adjust context
-       → on next available slot → Running
-   → else:
-       → state = RetryExhausted
-       → escalate to human
-       → cancel dependents
+## Budgets
 
-Retry → Running (retry attempt)
-   → Passed → Merged
-   → Failed again → check retries_remaining again
+- `max_tokens` is validated for code-worker construction and passed to the
+  sampling request/loop limit.
+- `max_duration_secs` limits the combined agent and workflow execution.
+- `deadline`, when present, further shortens the remaining execution time.
+- `max_retries` controls transition to `RetryExhausted`.
 
-Retry strategies:
-  - Escalate model tier (fast → balanced → powerful)
-  - Adjust context (expand scope, add error messages)
-  - Different agent type (if available)
-  - Optimistic: same config (for transient errors)
-```
+The runtime currently has no generalized cost budget, complexity score, or
+distributed quota service.
 
-## Dependency Graph
+## Persistence and visibility
 
-Tasks form a Directed Acyclic Graph (DAG) where edges represent dependencies.
+Task/runtime state is in memory. Daemon TCP/HTTP APIs expose immutable task
+summaries and typed task operations, but restarting the daemon does not restore
+the runtime task registry. Durable TUI chat sessions are a separate
+presentation concern.
 
-```
-Schema Migration (task_a)
-     │
-     ▼
-Backend API Change (task_b)
-     │
-     ├────────────────────┐
-     ▼                    ▼
-Frontend Update      Test Update
-   (task_c)           (task_d)
-     │                    │
-     └────────┬───────────┘
-              ▼
-        Integration Test
-           (task_e)
-```
+## Verification
 
-The scheduler traverses this DAG to determine:
-- Execution order (topological sort)
-- Parallelizable tasks (tasks_c and task_d can run concurrently)
-- Critical path (overall minimum completion time)
-- Blocked tasks (dependencies that are failing)
+Current coverage includes:
 
-## Task Priority
+- exhaustive allowed/forbidden state-transition tests;
+- retry exhaustion and feedback tests;
+- dependency release/failure and generated DAG/property tests;
+- runtime lag, timeout, deadline, cancellation, and shutdown tests;
+- capability-scoped repository and worker-context tests;
+- daemon/client task-operation compatibility tests.
 
-```rust
-// 0 = highest priority, 255 = lowest
-priority: u8
-```
-
-Priority determines:
-- Position in the queue
-- Budget allocation (token, compute, time)
-- Preemption behavior (higher priority can interrupt lower)
-- Escalation path (high-priority failures alert human)
-
-## Task Budget
-
-Each task carries a budget that prevents resource runaway:
-
-```rust
-struct TaskBudget {
-    max_tokens: u64,        // LLM token limit
-    max_duration: Duration,  // Wall-clock timeout
-    max_retries: u8,         // Max retry attempts
-    complexity_limit: u8,    // Max complexity score
-}
-```
-
-## Context References
-
-Tasks reference the context they need, rather than embedding it:
-
-```rust
-struct ContextRef {
-    kind: ContextKind,   // File, Symbol, Module, Schema
-    id: String,          // e.g., "src/auth/service.rs"
-    scope: Scope,        // ReadOnly, ReadWrite
-}
-```
-
-This allows the system to:
-- Lazy-load context only when needed
-- Detect conflicting context access
-- Create minimal snapshots for workers
-- Cache context across related tasks
-
-## Task Creation Flow
-
-```
-1. Task origin (human, agent, system event)
-2. Task decomposition (planning agent splits into sub-tasks)
-3. Dependency analysis (auto-detected from code graph)
-4. Priority assignment (based on impact and urgency)
-5. Scheduling (topological order + resource availability)
-6. Execution (worker spawn, context assembly, processing)
-7. Validation (deterministic checks pass/fail)
-8. Merge or retry
-```
-
-## Deterministic Task Validation
-
-After a worker completes a task, the system runs these checks **before** any merge:
-
-1. **Syntax check** — AST-level validation
-2. **Type check** — Compiler-level validation (e.g., `cargo check`)
-3. **Lint** — Style and convention validation
-4. **Security policy** — Capability and vulnerability scan
-5. **Integration test** — Existing tests must pass
-6. **Semantic consistency** — No broken interfaces or traits
-
----
-
-## Related Documents
-
-| Document | Relationship |
-|----------|-------------|
-| [Scheduler](../core/scheduler.md) | Consumes tasks, manages queue and dispatch |
-| [Workflow](../core/workflow.md) | End-to-end orchestration using task lifecycle |
-| [Consistency Model](../core/consistency-model.md) | Transaction semantics for task execution |
-| [Failure Mode](../quality/failure-mode.md) | Task-level failure modes and recovery |
-| [Glossary](glossary.md) | Task-related terminology |
-
-## Task State Transition Rules
-
-```
-ALLOWED transitions:
-  Pending    → Queued    (all dependencies resolved)
-  Queued     → Running   (worker assigned)
-  Running    → Passed    (validation succeeds)
-  Running    → Failed    (irrecoverable error)
-  Running    → Retry     (transient failure, retries remain)
-  Running    → Suspended (resource contention, human review)
-  Suspended  → Running   (resume trigger satisfied)
-  Retry      → Running   (retry attempt dispatched)
-  Passed     → Merged    (change committed)
-  Retry      → RetryExhausted (all retries consumed)
-  Any non-final state → Cancelled (explicit cancellation or dependency cascade)
-
-FORBIDDEN transitions:
-  Pending    → Running   (dependencies not checked)
-  Queued     → Passed    (no execution occurred)
-  Failed     → Running   (must go through Retry with escalation)
-  Merged     → any       (final state)
-  Cancelled  → any       (final state)
-```
+See [Scheduler](scheduler.md), [Repository Model](repository-model.md), and
+[Testing Strategy](../quality/testing-strategy.md).

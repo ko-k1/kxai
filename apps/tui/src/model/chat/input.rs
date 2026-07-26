@@ -591,8 +591,7 @@ impl ChatModel {
             })
     }
 
-    fn visual_line_starts(&self) -> Vec<usize> {
-        let width = self.last_input_width;
+    fn visual_line_starts(&self, width: usize) -> Vec<usize> {
         if width == 0 || self.input.is_empty() {
             return vec![0];
         }
@@ -630,11 +629,11 @@ impl ChatModel {
         starts
     }
 
-    pub fn cursor_up(&mut self) {
-        if self.last_input_width == 0 || self.input.is_empty() {
+    pub fn cursor_up(&mut self, input_width: usize) {
+        if input_width == 0 || self.input.is_empty() {
             return;
         }
-        let starts = self.visual_line_starts();
+        let starts = self.visual_line_starts(input_width);
         let cur_idx = starts.iter().rposition(|&s| s <= self.cursor).unwrap_or(0);
         if cur_idx == 0 {
             return;
@@ -648,11 +647,11 @@ impl ChatModel {
         self.sync_mention_picker();
     }
 
-    pub fn cursor_down(&mut self) {
-        if self.last_input_width == 0 || self.input.is_empty() {
+    pub fn cursor_down(&mut self, input_width: usize) {
+        if input_width == 0 || self.input.is_empty() {
             return;
         }
-        let starts = self.visual_line_starts();
+        let starts = self.visual_line_starts(input_width);
         let cur_idx = starts.iter().rposition(|&s| s <= self.cursor).unwrap_or(0);
         let last_idx = starts.len() - 1;
         if cur_idx == last_idx {

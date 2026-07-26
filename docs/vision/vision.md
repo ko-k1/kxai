@@ -9,6 +9,11 @@ reading_order: 1
 
 # Vision
 
+Status: **Product vision, not a Current capability matrix** as of 2026-07-26.
+Current behavior is defined by the architecture, package, interaction, and
+roadmap pages. Research/creative tools, general AI decomposition, Web/GUI
+graphs, persistent memory, and OS sandboxing remain Future.
+
 ## Core Principle
 
 **AI is cognition, not infrastructure.**
@@ -29,9 +34,9 @@ kxai is **not** limited to software development. The same orchestration layer th
 | Analyst | Data processing, report generation |
 | General | Research, planning, problem-solving |
 
-## Interaction Model: Chat-First
+## Target interaction model: Chat-First
 
-The primary interface is natural conversation. You talk to AI the way you'd talk to a capable teammate:
+The product direction is natural conversation:
 
 1. **Chat** — Express your intent naturally ("research the auth landscape and write a comparison")
 2. **AI decomposes** — The AI breaks your request into subtasks behind the scenes
@@ -39,11 +44,17 @@ The primary interface is natural conversation. You talk to AI the way you'd talk
 4. **Live visualization** — Watch agents think, use tools, and produce results as a node graph
 5. **Inspect** — Click any node to see agent thinking context, tool calls, output
 
-The old `task create` CLI still exists for power users and scripting — but chat is the default.
+Current CLI and TUI chat use the shared conversational tool loop, and `kxai`
+without a subcommand opens chat. General decomposition into arbitrary
+knowledge-work agents, clickable Web/GUI graphs, and the full sequence above
+are Future. `task create` remains available for scripting.
 
-## System Responsibility (Deterministic)
+## Target system responsibility (deterministic)
 
-The runtime handles everything that can be automated:
+The target is for deterministic code to own everything that can be automated.
+Current runtime/scheduler/event/repository responsibilities are documented in
+their source-backed pages; memory, OS sandboxing, and canonical cross-client
+graph state are Future.
 
 - Agent orchestration and lifecycle management
 - Event routing and message passing
@@ -102,4 +113,4 @@ user chat → AI interprets intent
 | [Architecture](../architecture/architecture.md) | Implements this vision as a concrete system structure |
 | [Node Graph](../operations/node-graph.md) | Live agent orchestration visualization |
 | [Roadmap](../vision/roadmap.md) | Phased plan to build toward this vision |
-| [Glossary](glossary.md) | Terminology used throughout this document |
+| [Glossary](../glossary.md) | Terminology used throughout this document |

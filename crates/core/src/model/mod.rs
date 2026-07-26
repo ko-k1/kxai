@@ -379,12 +379,13 @@ pub trait SamplingBackend: Send + Sync {
     async fn think_stream(
         &self,
         conversation: Conversation,
-        stream_tx: tokio::sync::mpsc::UnboundedSender<ChatStreamDelta>,
+        stream_tx: tokio::sync::mpsc::Sender<ChatStreamDelta>,
     ) -> Result<Response, kxai_shared::error::LLMError> {
         let response = self.think(conversation).await?;
         if !response.reasoning.is_empty()
             && stream_tx
                 .send(ChatStreamDelta::reasoning(response.reasoning.clone()))
+                .await
                 .is_err()
         {
             tracing::debug!("model stream receiver closed before fallback reasoning delivery");

@@ -1,8 +1,9 @@
 use crossterm::event::{KeyEvent, KeyEventKind, MouseEvent};
 
 use crate::app::App;
-use crate::model::{ManualConnectField, Mode};
+use crate::model::Mode;
 use crate::update;
+use crate::update::reducer::{Action, dispatch};
 
 /// Handle a key event. Returns `true` if the app should quit.
 pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
@@ -10,11 +11,11 @@ pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
         return false;
     }
 
-    if !app.connected && app.mode == Mode::ManualConnect {
+    if !app.connection.connected && app.mode == Mode::ManualConnect {
         return handle_manual_connect_key(key, app);
     }
 
-    if !app.connected && app.mode != Mode::Chat {
+    if !app.connection.connected && app.mode != Mode::Chat {
         return handle_disconnected_key(key, app);
     }
 
@@ -31,23 +32,14 @@ fn handle_disconnected_key(key: KeyEvent, app: &mut App) -> bool {
     match key.code {
         KeyCode::Char('q') | KeyCode::Char('Q') => {
             if key.modifiers == KeyModifiers::NONE {
-                return true;
+                return dispatch(app, Action::Quit);
             }
             false
         }
-        KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => true,
-        KeyCode::Char('r') | KeyCode::Char('R') => {
-            app.retry_connect_default();
-            false
-        }
-        KeyCode::Char('m') | KeyCode::Char('M') => {
-            app.mode = Mode::ManualConnect;
-            false
-        }
-        KeyCode::Char('i') | KeyCode::Char('I') => {
-            app.switch_to_chat();
-            false
-        }
+        KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => dispatch(app, Action::Quit),
+        KeyCode::Char('r') | KeyCode::Char('R') => dispatch(app, Action::RetryConnection),
+        KeyCode::Char('m') | KeyCode::Char('M') => dispatch(app, Action::OpenManualConnection),
+        KeyCode::Char('i') | KeyCode::Char('I') => dispatch(app, Action::OpenChat),
         _ => false,
     }
 }
@@ -57,60 +49,17 @@ fn handle_manual_connect_key(key: KeyEvent, app: &mut App) -> bool {
     match key.code {
         KeyCode::Char('q') | KeyCode::Char('Q') => {
             if key.modifiers == KeyModifiers::NONE {
-                return true;
+                return dispatch(app, Action::Quit);
             }
             false
         }
-        KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => true,
-        KeyCode::Tab => {
-            app.manual_focus = match app.manual_focus {
-                ManualConnectField::Port => ManualConnectField::FilePath,
-                ManualConnectField::FilePath => ManualConnectField::Port,
-            };
-            false
-        }
-        KeyCode::Enter => {
-            let port: u16 = app.manual_port.trim().parse().unwrap_or(0);
-            if port > 0 {
-                app.retry_connect_with_port(port);
-            }
-            false
-        }
-        KeyCode::Char('p') => {
-            let path = app.manual_path.trim().to_string();
-            if !path.is_empty() {
-                app.retry_connect_with_path(&path);
-            }
-            false
-        }
-        KeyCode::Esc => {
-            app.mode = Mode::TaskList;
-            false
-        }
-        KeyCode::Backspace => {
-            match app.manual_focus {
-                ManualConnectField::Port => {
-                    app.manual_port.pop();
-                }
-                ManualConnectField::FilePath => {
-                    app.manual_path.pop();
-                }
-            }
-            false
-        }
-        KeyCode::Char(c) => {
-            match app.manual_focus {
-                ManualConnectField::Port => {
-                    if c.is_ascii_digit() {
-                        app.manual_port.push(c);
-                    }
-                }
-                ManualConnectField::FilePath => {
-                    app.manual_path.push(c);
-                }
-            }
-            false
-        }
+        KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => dispatch(app, Action::Quit),
+        KeyCode::Tab => dispatch(app, Action::ToggleManualField),
+        KeyCode::Enter => dispatch(app, Action::ConnectManualPort),
+        KeyCode::Char('p') => dispatch(app, Action::ConnectManualPath),
+        KeyCode::Esc => dispatch(app, Action::BackToTasks),
+        KeyCode::Backspace => dispatch(app, Action::ManualBackspace),
+        KeyCode::Char(c) => dispatch(app, Action::ManualInsert(c)),
         _ => false,
     }
 }
@@ -128,7 +77,7 @@ pub fn handle_paste(text: &str, app: &mut App) {
     match app.mode {
         Mode::Chat => {
             let mut refresh_mentions = false;
-            if app.statusbar_preferences_open {
+            if app.overlay.preferences_open {
                 // The preference overlay owns input while open.
             } else if app.shell_input_active() {
                 app.send_shell_paste(text);
@@ -155,7 +104,7 @@ pub fn handle_paste(text: &str, app: &mut App) {
             }
         }
         Mode::Submit => {
-            app.submit.push_str(text);
+            app.task.submit.push_str(text);
         }
         _ => {}
     }

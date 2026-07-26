@@ -7,6 +7,8 @@ priority: required
 
 # Conversational Agent
 
+Status: **Current CLI/TUI chat behavior** as of 2026-07-26.
+
 ## Current implementation
 
 `ConversationalAgent` is the shared tool loop used by the CLI chat command and

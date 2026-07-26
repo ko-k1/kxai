@@ -1,11 +1,79 @@
 ---
 title: Project Tasks
-last_updated: 2026-07-25
+last_updated: 2026-07-26
 ---
 
 # Project Tasks
 
 ## Active
+
+### T-031: Phase 12 compatibility release verification
+- **Status**: ✅ done | **Priority**: high | **Area**: repository/docs/release
+- **Depends on**: T-030
+- **Desc**: Reconciled required/current documentation with the final package
+  graph, generated the Cargo dependency artifact, consolidated every breaking
+  Rust/wire/endpoint/config/session migration, added repository-wide Markdown
+  link enforcement, named the installed CLI binary `kxai`, and established
+  Criterion and release-binary baselines.
+- **Acceptance passed**: 640 workspace tests across 32 suites, all-target
+  checks, strict Clippy, release workspace build, dependency/source and
+  generated-graph gates, repository-wide local-link validation, four benchmark
+  groups, and three serial hermetic Windows ConPTY scenarios pass. The absence
+  of a retained pre-refactor performance artifact is explicitly documented.
+
+### T-030: GUI isolation and semantic quarantine
+- **Status**: ✅ done | **Priority**: high | **Area**: gui/semantic
+- **Depends on**: T-028, T-029
+- **Desc**: Extracted a GPUI-independent GUI model/action/effect reducer and
+  fakeable daemon gateway; every task operation now reuses the active complete
+  endpoint. Added bounded event forwarding/history/reasoning, shared text
+  editing, stale-connect cancellation, and visible failure state. Added
+  `kxai-semantic` to the workspace as non-publishable experimental contracts
+  and replaced placeholder successes with explicit `NotImplemented` errors.
+- **Acceptance passed**: An explicit-endpoint protocol test proves submission
+  uses the selected connection; pure tests cover manual input, effects,
+  bounded memory, disconnects, and real in-memory graph behavior. The phase
+  passes 10 GUI tests, 6 semantic tests, 640 workspace tests across 32 suites,
+  all-target checks, strict Clippy, dependency boundaries, formatting, and
+  diff hygiene.
+
+### T-029: TUI reducer, services, and versioned persistence
+- **Status**: ✅ done | **Priority**: high | **Area**: tui
+- **Depends on**: T-005, T-028
+- **Desc**: Added grouped connection/task/chat/session/overlay/shell/render
+  state, a pure action/effect reducer seam, a bounded owned daemon service,
+  abort-on-drop connection/compaction tasks, bounded retained PTY work,
+  bounded 256-event/64-stream cross-package chat delivery, render-owned
+  caches/geometry, immutable session/shell snapshots, and versioned
+  transactional session/index/message/archive persistence. Removed the
+  uncalled compaction and learning-log prototypes.
+- **Acceptance passed**: Legacy fixtures preserve messages, usage, telemetry,
+  compact head, overrides, compaction metadata, and raw archives; committed
+  partial transactions replay and uncommitted stages clean up on Windows.
+  Bounded channel saturation/closure, render boundaries, and immutable view
+  inputs have direct coverage. The checkpoint passes 253 focused TUI and 624
+  workspace tests across 26 suites, strict Clippy, all-target checks,
+  dependency boundaries, formatting, and diff hygiene. Three explicitly run
+  Windows ConPTY scenarios sign off reconnect/task/graph/chat/session,
+  manual+automatic compaction, shell/resize/theme, cancellation,
+  confirmation, interruption, and terminal restoration.
+- **Follow-up**: GUI queue/history limits were completed by T-030.
+
+### T-028: Typed client and daemon endpoint discovery
+- **Status**: ✅ done | **Priority**: high | **Area**: client/protocol/daemon
+- **Depends on**: T-008, T-009
+- **Desc**: Replaced port-only client state with a complete
+  `DaemonEndpoint`, split private client connection/subscription/discovery
+  responsibilities, made response/frame validation strict, added deterministic
+  project/user/default discovery diagnostics, and made diagnostic endpoint
+  records atomic and instance-safe with legacy reads.
+- **Acceptance**: Direct tests cover non-default hosts, stale and malformed
+  project/user records, legacy/future schemas, mismatched IDs and frame types,
+  malformed/oversized frames, disconnects, unsubscribe ordering, and ordinary
+  versus post-gap checkpoints. Migration and current-state docs are updated.
+  The phase gate passes with 555 workspace tests, 274 focused
+  client/daemon/TUI tests, strict Clippy, all-target and GUI checks, dependency
+  boundaries, formatting, and diff hygiene.
 
 ### T-027: CodeWorkerAgent refactor — validated behavior and repository tools
 - **Status**: ✅ done | **Priority**: high | **Area**: agents
@@ -56,22 +124,33 @@ last_updated: 2026-07-25
   `EventStreamFilter`; connection-owned streams replaced the registry.
 
 ### T-004: GUI build (gpui desktop app)
-- **Status**: compile gate done; behavior tests pending | **Priority**: medium | **Area**: gui
-- **Desc**: `cargo check -p kxai-gui` passes on the current Windows toolchain.
-  Pure model/gateway tests and broader platform smoke coverage remain Phase 11.
-- **Acceptance**: The current compile gate passes; launch and behavior
-  acceptance remain open.
+- **Status**: ✅ done | **Priority**: medium | **Area**: gui
+- **Desc**: `cargo check -p kxai-gui --all-targets` passes on the current
+  Windows toolchain. Phase 11 added pure model/reducer tests and a local-TCP
+  active-endpoint gateway test; see T-030.
+- **Acceptance**: The all-target compile gate and deterministic GUI behavior
+  tests pass. Interactive platform launch coverage remains a release-matrix
+  concern rather than an open package refactor.
 
 ### T-005: CLI command stubs → real implementations
 - **Status**: ✅ done | **Priority**: medium | **Area**: cli
 - **Depends on**: —
 - **Desc**: All CLI commands in `apps/cli/src/commands/` now have real implementations:
-  - `trace.rs` — subscribes to daemon events for a task, prints until terminal event. `log` adds timestamps. `metrics` calls `daemon_status()`.
-  - `agent.rs` — `list` calls daemon `list_agents()`. `kill` calls `kill_agent()`. `inspect` remains a stub (no RPC exists yet).
-  - `config.rs` — `show` reads and displays `.kxai/kxai.toml`. `validate` checks TOML parse validity.
-  - `status.rs` — connects to daemon, displays running/queued tasks, total events, uptime in table.
-  - `start.rs` — daemon-style loop (works).
-  - `chat.rs` — interactive readline session with inline tool call display.
+  - `gateway.rs` — fakeable local application and typed daemon adapters.
+  - `task.rs` — one connected/self-contained submit, wait, filter, timeout,
+    render, and failure path.
+  - `trace.rs` — typed task subscription; text trace/log or NDJSON.
+    `metrics` uses the status gateway.
+  - `agent.rs` — typed list/kill. `inspect` is an explicit unsupported error
+    because no RPC exists.
+  - `config.rs` — strict `.kxai/kxai.toml` show/validate with API-key
+    redaction and text/JSON output.
+  - `status.rs` — typed running/queued/event/uptime status in text or JSON.
+  - `start.rs` and `chat.rs` — application bootstrap with owned shutdown.
+- **Phase 9 acceptance**: Parser/help snapshots, fake-gateway unit tests,
+  config conformance, typed daemon error mapping, binary smoke tests, global
+  text/JSON output, and stable exit statuses are implemented. See
+  `docs/migrations/phase-9-cli-adapters.md`.
 
 ### T-006: Dead code cleanup
 - **Status**: ✅ done | **Priority**: low | **Area**: all
@@ -273,6 +352,7 @@ last_updated: 2026-07-25
   and `--daemonize` flag for background operation.
 
 ### B-004: Protocol versioning
-- **Status**: pending | **Priority**: low | **Area**: shared
-- **Desc**: Add a protocol version field to `DaemonInfo` / `RequestEnvelope`
-  for forward compatibility detection between daemon and client.
+- **Status**: ✅ done | **Priority**: low | **Area**: protocol/client
+- **Desc**: `RequestEnvelope`, `ResponseEnvelope`, and `DaemonEndpoint` carry
+  separate protocol/endpoint versions. Legacy version-less JSON decodes with
+  version 0; future response and endpoint versions fail clearly.

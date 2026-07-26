@@ -17,15 +17,16 @@ their phase numbers are not interchangeable.
 
 ## Overview
 
-The project follows a **docs-first, runtime-first, AI-last** approach. Each phase builds on the previous one.
+The project follows a **docs-first, runtime-first, AI-last** approach. These
+labels describe product scope, not release promises:
 
-```
-Phase 0: Foundation      ████████████░░   (task system, event bus, agent lifecycle, LLM backends)
-Phase 1: Chat-First      ██░░░░░░░░░░░░   (chat as default UX, open task types, AI decomposition)
-Phase 2: Node Graph      ██░░░░░░░░░░░░   (TUI graph view, agent events, live visualization)
-Phase 3: General Tools   ░░░░░░░░░░░░░░   (web search, data analysis, research, creative tools)
-Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive spawning, negotiation, persistent memory)
-```
+| Product phase | Status |
+|---|---|
+| Phase 0: Foundation | Current; refactor compatibility evidence complete |
+| Phase 1: Chat-First | Partial |
+| Phase 2: Node Graph | Partial; TUI only |
+| Phase 3: General Tools | Future |
+| Phase 4: Advanced Orchestration | Future |
 
 ## Refactoring status
 
@@ -39,10 +40,16 @@ Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive
   decomposition (refactor Phase 6) are implemented. The concrete worker is
   now intentionally file-scoped as `CodeWorkerAgent`; application composition
   and provider resolution live outside `kxai-agents`.
-- Refactor Phase 0 protocol/CLI/session golden fixtures and benchmark baselines
-  remain incomplete, so the final compatibility gate is still open.
+- Daemon application ownership (refactor Phase 7), typed client/discovery
+  (Phase 8), CLI adapters (Phase 9), TUI state/persistence (Phase 10), and GUI
+  isolation/semantic quarantine (Phase 11) are implemented and verified on
+  the recorded Windows checkpoints.
+- Refactor Phase 0 fixtures/characterization and Phase 12 documentation,
+  migration, performance, coverage, and compatibility evidence are complete
+  for 0.1.0. See the
+  [release evidence](../quality/phase-12-performance-baseline.md).
 
-## Phase 0: Foundation (Implemented, verification reopened)
+## Phase 0: Foundation (Implemented, verification closed)
 
 **Goal:** Working single-process runtime with task system, event bus, agent lifecycle, and LLM integration.
 
@@ -50,19 +57,22 @@ Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive
 
 - Core types: `Task`, `Event`, `AgentId`, `TaskId`, `SnapshotId`, `Message`
 - Event bus with in-process publish/subscribe (Tokio broadcast channels)
-- Event sourcing with append-only log
+- Bounded volatile event journal with cursors, replay, and explicit history
+  gaps
 - Agent lifecycle (spawn, execute, complete, fail) via `CodeWorkerAgent` and
   multi-file `CoordinatorAgent`
 - Scheduler with priority queue, concurrency limiting, DAG dependency tracking
 - Repository abstraction (read/write/snapshot/commit/rollback)
 - ContentStore + TreeStore + SnapshotStore (content-addressed blob storage)
-- LLM backends: Anthropic, Gemini, OpenAI-compatible, Mock (12 provider presets)
+- LLM backends: Anthropic, Gemini, OpenAI-compatible, and deterministic
+  `OfflineBackend`, selected through provider configuration
 - Conversational agent with tool-use (search, grep, read, write, run commands)
-- CLI (`kxai`), TUI (`kxai-tui`), daemon (`kxaid`), GUI stub (`kxai-gui`)
+- CLI (`kxai`), TUI (`kxai-tui`), daemon (`kxaid`), and Windows-focused GUI
+  task client (`kxai-gui`)
 - HTTP REST API + SSE event stream + SPA dashboard
 - TCP IPC protocol with typed method IDs and a neutral bounded
   length-prefixed JSON codec in `kxai-protocol`
-- Capability security model (CapabilityEnforcer wrapping Repository)
+- Application-level repository/path/process authorization; no OS sandbox
 
 ## Phase 1: Chat-First UX (Current)
 
@@ -75,7 +85,7 @@ Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive
 
 ### 1.2 Chat as Default Entry Point
 - [x] `kxai` without arguments opens chat session
-- [ ] Task creation remains available via CLI for power users
+- [x] Task creation remains available via CLI for power users
 
 ### 1.3 AI-Driven Task Decomposition
 - [x] Replace the old design name with `run_agent_task` for child-task submission
@@ -92,16 +102,18 @@ Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive
 **Goal:** Live orchestration visualization showing every agent as an inspectable node.
 
 ### 2.1 Agent Node Data Model
-- [ ] Add `AgentNode` types (id, label, state, parent/children, thinking steps, tool calls, output)
-- [ ] Publish agent node events from daemon: `AgentSpawned`, `AgentThinking`, `AgentToolCall`, `AgentOutput`
-- [ ] SSE stream includes node graph data
+- [x] Add graph event values and a TUI-owned accumulated graph model
+- [x] Publish `AgentNodeSpawned`, `AgentNodeThinking`, `AgentNodeToolCall`, and
+  `AgentNodeOutput`
+- [x] Include graph events in the all-events SSE stream
 
 ### 2.2 TUI Graph View
 - [x] `Mode::Graph`, graph model, event handling, and renderer in `kxai-tui`
-- [ ] Arrow key navigation between nodes
-- [ ] Expandable detail panels: thinking context, tool call history, output
-- [ ] Color coding: green (done), yellow (running), red (failed), gray (waiting)
-- [ ] Live update via SSE event stream
+- [x] `j`/`k` or arrow navigation and Enter detail expansion
+- [x] Thinking, tool-call, and output accumulation
+- [x] Live update through the daemon TCP event subscription
+- [ ] Canonical cross-client graph state and complete accessibility/large-graph
+  behavior
 
 ### 2.3 Web Dashboard Graph
 - [ ] Enhance SPA with canvas/SVG node graph
@@ -109,6 +121,8 @@ Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive
 - [ ] Same event-driven live updates
 
 ## Phase 3: General-Purpose Tool Ecosystem
+
+Status: **Future**.
 
 **Goal:** Make kxai useful for non-developers with a rich tool ecosystem.
 
@@ -128,6 +142,8 @@ Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive
 - [ ] Plugin system for custom tools (future)
 
 ## Phase 4: Advanced Orchestration
+
+Status: **Future**.
 
 **Goal:** Recursive agent spawning, negotiation, persistent memory for complex multi-agent workflows.
 
@@ -154,7 +170,6 @@ Phase 4: Orchestration   ░░░░░░░░░░░░░░   (recursive
 
 ## Anti-Patterns to Avoid
 
-- Adding real LLM integration before the runtime is stable (already complete)
 - Building distributed features before the single-process version works
 - Letting AI drive the runtime (AI is cognition, not infrastructure)
 - Shared mutable state between agents

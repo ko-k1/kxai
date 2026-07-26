@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use crate::markdown;
 use crate::model::chat::{AgentType, ChatModel, ChatNotification};
-use crate::view::theme::*;
+use crate::theme::*;
 
 use super::{pad_line_to_width, wrap_line, wrap_line_raw};
 

@@ -4,6 +4,8 @@ use kxai_shared::id::TaskId;
 use super::graph::GraphData;
 use super::thinking::{ThinkingAnimation, ThinkingPattern};
 
+const MAX_TASK_EVENTS: usize = 500;
+
 pub struct TaskListModel {
     pub tasks: Vec<TaskSummary>,
     pub events: Vec<String>,
@@ -79,7 +81,7 @@ impl TaskListModel {
         self.think_tick = 0;
         let spinner = self.thinking_animation.as_mut().unwrap().advance();
         let display = format!("{spinner} Agent thinking...");
-        self.events.push(display);
+        self.push_bounded_event(display);
         self.think_event_index = Some(self.events.len() - 1);
     }
 
@@ -116,7 +118,7 @@ impl TaskListModel {
         {
             self.events[idx] = final_text;
         } else {
-            self.events.push(final_text);
+            self.push_bounded_event(final_text);
         }
         self.thinking_buffer = None;
         self.think_event_index = None;
@@ -125,20 +127,62 @@ impl TaskListModel {
     }
 
     pub fn push_event(&mut self, text: &str) {
-        if !text.is_empty() && !self.events.contains(&text.to_string()) {
-            self.events.push(text.to_string());
+        if !text.is_empty() && !self.events.iter().any(|event| event == text) {
+            self.push_bounded_event(text.to_string());
         }
+    }
+
+    fn push_bounded_event(&mut self, event: String) {
+        if self.events.len() == MAX_TASK_EVENTS {
+            self.events.remove(0);
+            self.think_event_index = self
+                .think_event_index
+                .and_then(|index| index.checked_sub(1));
+        }
+        self.events.push(event);
     }
 }
 
 fn truncate(s: &str, max: usize) -> String {
-    if s.len() <= max {
+    let character_count = s.chars().count();
+    if character_count <= max {
         s.to_string()
     } else {
+        let prefix = s.chars().take(max).collect::<String>();
         format!(
             "{}...\n   [truncated, {} more chars]",
-            &s[..max],
-            s.len() - max
+            prefix,
+            character_count - max
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_history_is_bounded_and_preserves_newest_entries() {
+        let mut tasks = TaskListModel::new();
+        for index in 0..MAX_TASK_EVENTS + 20 {
+            tasks.push_event(&format!("event-{index}"));
+        }
+
+        assert_eq!(tasks.events.len(), MAX_TASK_EVENTS);
+        assert_eq!(tasks.events.first().unwrap(), "event-20");
+        assert_eq!(
+            tasks.events.last().unwrap(),
+            &format!("event-{}", MAX_TASK_EVENTS + 19)
+        );
+    }
+
+    #[test]
+    fn thinking_truncation_is_utf8_safe() {
+        let input = "界".repeat(801);
+
+        let output = truncate(&input, 800);
+
+        assert!(output.starts_with(&"界".repeat(800)));
+        assert!(output.contains("1 more chars"));
     }
 }

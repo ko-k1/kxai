@@ -7,7 +7,7 @@ use ratatui::{
 };
 
 use crate::model::chat::{ChatModel, PendingConfirmation};
-use crate::view::theme::*;
+use crate::theme::*;
 
 use super::wrap_line_raw;
 

@@ -1,0 +1,21 @@
+//! Narrow library surface used by the Phase 0/12 performance harness.
+//!
+//! The interactive application remains binary-owned. These modules are
+//! exported only when the explicit benchmark feature is enabled so normal
+//! builds do not create a second public application API.
+
+#![cfg(feature = "phase0-bench")]
+
+pub mod compaction;
+pub mod markdown;
+pub mod session;
+pub mod theme;
+
+/// Keep binary-only helpers linked when their parent modules are compiled as
+/// the deliberately smaller benchmark library.
+#[doc(hidden)]
+pub fn phase0_benchmark_linkage() {
+    let _ = markdown::highlight_code_line_spans;
+    let _ = theme::shell_theme_colors;
+    let _ = theme::set_shell_theme_colors;
+}

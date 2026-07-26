@@ -31,20 +31,19 @@ Output format: Markdown sections with the following headers:
 - What was being worked on
 - Key progress made
 
-## Tool Output Offloads
-- References to large tool outputs using [<<ccr:HASH>>] format
-- Summary of what each offloaded output contained
+## Tool Output References
+- References to large tool outputs already present in the conversation
+- Summary of what each referenced output contained
 
 ## Original Message References
 - Indicate which messages were summarized
 
 Rules:
-1. Never fabricate information — if uncertain, keep the original text or CCR marker
+1. Never fabricate information — if uncertain, preserve the original text
 2. Preserve user goals, requests, and questions exactly
 3. Preserve all file paths, function names, and important error messages
 4. Never include inline code longer than one line — reference by path instead
-5. Use [<<ccr:HASH>>] markers for any content that is offloaded
-6. Keep the summary under the specified token limit
+5. Keep the summary under the specified token limit
 ";
 
 pub async fn extract_session_summary(
@@ -89,33 +88,4 @@ fn format_conversation(messages: &[kxai_core::tool::ChatMessage]) -> String {
         result.push_str(&format!("{}. {}: {}\n\n", i + 1, role, msg.content));
     }
     result
-}
-
-pub fn extract_ccr_markers(content: &str) -> Vec<String> {
-    let mut markers = Vec::new();
-    let re = regex::Regex::new(r"<<ccr:([a-f0-9]+)>>").unwrap();
-    for cap in re.captures_iter(content) {
-        if let Some(hash) = cap.get(1) {
-            markers.push(hash.as_str().to_string());
-        }
-    }
-    markers
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_extract_ccr_markers() {
-        let input = "Some text <<ccr:abc123>> more text <<ccr:def456>>";
-        let markers = extract_ccr_markers(input);
-        assert_eq!(markers, vec!["abc123", "def456"]);
-    }
-
-    #[test]
-    fn test_extract_ccr_markers_empty() {
-        let markers = extract_ccr_markers("no markers here");
-        assert!(markers.is_empty());
-    }
 }

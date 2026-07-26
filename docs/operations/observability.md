@@ -9,6 +9,10 @@ reading_order: 6
 
 # Observability
 
+Status: **Limited Current telemetry with a Future observability design** as of
+2026-07-26. Unless explicitly identified as current, the architecture and
+examples below are future requirements.
+
 > **⚠️ Aspirational design document.** The agent tree visualization, reasoning log viewer,
 > per-agent metrics aggregation, and distributed tracing described here are **not yet
 > implemented**. Current observability is limited to `tracing` INFO/ERROR spans, an SPA

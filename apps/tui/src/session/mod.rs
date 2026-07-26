@@ -1,6 +1,6 @@
 mod index;
-mod learnings;
 mod messages;
+mod persistence;
 
 use std::path::PathBuf;
 
@@ -23,6 +23,18 @@ pub struct CompactionRecord {
     pub before_tokens: u64,
     pub after_tokens: u64,
     pub method: String,
+}
+
+pub struct CompactionWrite<'a> {
+    pub session_id: Uuid,
+    pub raw_message_count: usize,
+    pub removed: &'a [ChatMessage],
+    pub replacement: &'a [ChatMessage],
+    pub agent: &'a str,
+    pub model: &'a str,
+    pub cumulative_token_usage: u64,
+    pub telemetry: Option<LlmCallTelemetry>,
+    pub record: CompactionRecord,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,22 +65,12 @@ pub struct StoredMessage {
     pub token_usage: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct LearningEntry {
-    pub id: Uuid,
-    pub tags: Vec<String>,
-    pub content: String,
-    pub ts: DateTime<Utc>,
-    pub strength: u32,
-}
-
 pub struct SessionStore {
     kxai_dir: PathBuf,
     sessions_dir: PathBuf,
     sessions_file: PathBuf,
     pub sessions: Vec<SessionInfo>,
     pub current_id: Option<Uuid>,
-    learnings_file: PathBuf,
 }
 
 #[cfg(test)]
@@ -102,7 +104,7 @@ mod tests {
     }
 
     #[test]
-    fn from_kxai_dir_anchors_sessions_and_learnings_to_that_dir() {
+    fn from_kxai_dir_anchors_sessions_to_that_dir() {
         let root = test_root();
         let kxai_dir = root.join("daemon-kxai");
         let store = SessionStore::from_kxai_dir(&kxai_dir);
@@ -113,7 +115,6 @@ mod tests {
             store.sessions_file,
             kxai_dir.join("session").join("sessions.json")
         );
-        assert_eq!(store.learnings_file, kxai_dir.join("learnings.jsonl"));
     }
 
     #[test]
@@ -204,7 +205,8 @@ mod tests {
             sessions_dir
                 .join(message_file_id.to_string())
                 .join("messages.jsonl"),
-            "not empty\n",
+            r#"{"role":"user","content":"saved"}
+"#,
         )
         .unwrap();
 
@@ -246,6 +248,155 @@ mod tests {
     }
 
     #[test]
+    fn startup_migrates_legacy_index_and_messages_to_versioned_documents() {
+        let root = test_root();
+        let kxai_dir = root.join(".kxai");
+        let sessions_dir = kxai_dir.join("session");
+        let session_id = Uuid::parse_str("018f0000-0000-7000-8000-000000000001").unwrap();
+        let session_dir = sessions_dir.join(session_id.to_string());
+        std::fs::create_dir_all(&session_dir).unwrap();
+        std::fs::write(
+            sessions_dir.join("sessions.json"),
+            include_str!("fixtures/legacy-index.json"),
+        )
+        .unwrap();
+        std::fs::write(
+            session_dir.join("messages.jsonl"),
+            include_str!("fixtures/legacy-messages.jsonl"),
+        )
+        .unwrap();
+
+        let store = SessionStore::try_from_kxai_dir(&kxai_dir).unwrap();
+
+        assert_eq!(store.sessions.len(), 1);
+        assert_eq!(store.sessions[0].token_usage, 9);
+        assert_eq!(store.sessions[0].message_count, 2);
+        let messages = store.load_messages_result(session_id).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].message.content, "old question");
+        assert_eq!(messages[1].message.content, "old answer");
+        assert_eq!(messages[1].token_usage, 9);
+
+        let index: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(sessions_dir.join("sessions.json")).unwrap())
+                .unwrap();
+        assert_eq!(index["version"], 1);
+        assert!(index["sessions"].is_array());
+        for line in std::fs::read_to_string(session_dir.join("messages.jsonl"))
+            .unwrap()
+            .lines()
+        {
+            let value: serde_json::Value = serde_json::from_str(line).unwrap();
+            assert_eq!(value["version"], 1);
+            assert!(value["stored"].is_object());
+        }
+    }
+
+    #[test]
+    fn startup_recovers_a_valid_legacy_index_temporary_file() {
+        let root = test_root();
+        let kxai_dir = root.join(".kxai");
+        let sessions_dir = kxai_dir.join("session");
+        std::fs::create_dir_all(&sessions_dir).unwrap();
+        let temporary = sessions_dir.join("sessions.json.tmp");
+        std::fs::write(&temporary, include_str!("fixtures/legacy-index.json")).unwrap();
+
+        let store = SessionStore::try_from_kxai_dir(&kxai_dir).unwrap();
+
+        assert_eq!(store.sessions.len(), 1);
+        assert!(!temporary.exists());
+        let value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(sessions_dir.join("sessions.json")).unwrap())
+                .unwrap();
+        assert_eq!(value["version"], 1);
+    }
+
+    #[test]
+    fn malformed_index_is_reported_without_overwriting_it() {
+        let root = test_root();
+        let kxai_dir = root.join(".kxai");
+        let sessions_dir = kxai_dir.join("session");
+        std::fs::create_dir_all(&sessions_dir).unwrap();
+        let index = sessions_dir.join("sessions.json");
+        std::fs::write(&index, b"{not-json").unwrap();
+
+        let error = SessionStore::try_from_kxai_dir(&kxai_dir)
+            .err()
+            .expect("malformed index must be visible");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        assert_eq!(std::fs::read(&index).unwrap(), b"{not-json");
+    }
+
+    #[test]
+    fn startup_rolls_forward_an_interrupted_append_transaction_once() {
+        let root = test_root();
+        let kxai_dir = root.join(".kxai");
+        let mut store = SessionStore::new(&root);
+        let session_id = store.create_session("Ask", "test-model");
+        let before = store.sessions.clone();
+        store
+            .append_chat_message(
+                session_id,
+                ChatMessage::user("recover me"),
+                "Ask",
+                "test-model",
+                17,
+            )
+            .unwrap();
+        let desired_index = SessionStore::serialize_index(&store.sessions).unwrap();
+        std::fs::write(
+            store.sessions_dir.join("sessions.json"),
+            SessionStore::serialize_index(&before).unwrap(),
+        )
+        .unwrap();
+
+        let transaction_id = Uuid::now_v7();
+        let transaction_dir = store
+            .sessions_dir
+            .join(".transactions")
+            .join(transaction_id.to_string());
+        std::fs::create_dir_all(&transaction_dir).unwrap();
+        std::fs::write(transaction_dir.join("1.stage"), desired_index).unwrap();
+        std::fs::write(
+            transaction_dir.join("manifest.json"),
+            serde_json::to_vec_pretty(&json!({
+                "version": 1,
+                "id": transaction_id,
+                "replacements": [
+                    {
+                        "stage": "0.stage",
+                        "target": {
+                            "kind": "messages",
+                            "session_id": session_id
+                        }
+                    },
+                    {
+                        "stage": "1.stage",
+                        "target": {
+                            "kind": "index"
+                        }
+                    }
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let recovered = SessionStore::try_from_kxai_dir(&kxai_dir).unwrap();
+        assert_eq!(recovered.sessions[0].message_count, 1);
+        assert_eq!(
+            recovered.load_messages(session_id)[0].message.content,
+            "recover me"
+        );
+        assert!(!transaction_dir.exists());
+
+        let recovered_again = SessionStore::try_from_kxai_dir(&kxai_dir).unwrap();
+        assert_eq!(recovered_again.sessions[0].message_count, 1);
+        assert_eq!(recovered_again.load_messages(session_id).len(), 1);
+    }
+
+    #[test]
     fn legacy_session_index_defaults_new_context_fields() {
         let id = Uuid::now_v7();
         let now = Utc::now();
@@ -265,6 +416,97 @@ mod tests {
         assert!(session.last_telemetry.is_none());
         assert!(session.auto_compact_override.is_none());
         assert!(session.last_compaction.is_none());
+    }
+
+    #[test]
+    fn legacy_fixture_migrates_without_losing_session_or_archive_metadata() {
+        let root = test_root();
+        let kxai_dir = root.join(".kxai");
+        let sessions_dir = kxai_dir.join("session");
+        let session_id = Uuid::now_v7();
+        let session_dir = sessions_dir.join(session_id.to_string());
+        let compactions_dir = session_dir.join("compactions");
+        std::fs::create_dir_all(&compactions_dir).unwrap();
+        let compaction = CompactionRecord {
+            timestamp: Utc::now(),
+            removed_messages: 1,
+            before_tokens: 90,
+            after_tokens: 30,
+            method: "legacy".into(),
+        };
+        let legacy_session = SessionInfo {
+            id: session_id,
+            title: "Migrated".into(),
+            created_at: Utc::now(),
+            updated_at: Utc::now(),
+            compact_head: 1,
+            token_usage: 77,
+            message_count: 2,
+            agent: "Ask".into(),
+            model: "legacy-model".into(),
+            last_telemetry: Some(LlmCallTelemetry::default()),
+            auto_compact_override: Some(AutoCompactOverride {
+                enabled: true,
+                threshold: 72,
+            }),
+            last_compaction: Some(compaction.clone()),
+        };
+        std::fs::write(
+            sessions_dir.join("sessions.json"),
+            serde_json::to_vec_pretty(&vec![legacy_session]).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            session_dir.join("messages.jsonl"),
+            format!(
+                "{}\n{}\n",
+                serde_json::to_string(&StoredMessage {
+                    timestamp: Utc::now(),
+                    message: ChatMessage::assistant("compacted history"),
+                    agent: "Ask".into(),
+                    model: "legacy-model".into(),
+                    token_usage: 70,
+                })
+                .unwrap(),
+                r#"{"role":"user","content":"preserved current turn","token_usage":77}"#
+            ),
+        )
+        .unwrap();
+        let legacy_archive = b"{\"role\":\"user\",\"content\":\"raw history\"}\n";
+        let archive_path = compactions_dir.join("legacy-raw.jsonl");
+        std::fs::write(&archive_path, legacy_archive).unwrap();
+
+        let store = SessionStore::try_from_kxai_dir(&kxai_dir).unwrap();
+
+        let info = &store.sessions[0];
+        assert_eq!(info.compact_head, 1);
+        assert_eq!(info.token_usage, 77);
+        assert!(info.last_telemetry.is_some());
+        assert_eq!(
+            info.auto_compact_override,
+            Some(AutoCompactOverride {
+                enabled: true,
+                threshold: 72,
+            })
+        );
+        assert_eq!(info.last_compaction.as_ref(), Some(&compaction));
+        let visible = store.load_messages_result(session_id).unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].message.content, "preserved current turn");
+        assert_eq!(visible[0].token_usage, 77);
+        let index: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(sessions_dir.join("sessions.json")).unwrap())
+                .unwrap();
+        assert_eq!(index["version"], 1);
+        let message_lines = std::fs::read_to_string(session_dir.join("messages.jsonl")).unwrap();
+        assert!(
+            message_lines
+                .lines()
+                .all(
+                    |line| serde_json::from_str::<serde_json::Value>(line).unwrap()["version"] == 1
+                )
+        );
+        assert_eq!(std::fs::read(archive_path).unwrap(), legacy_archive);
     }
 
     #[test]
@@ -290,19 +532,20 @@ mod tests {
             after_tokens: 5,
             method: "llm".into(),
         };
+        let telemetry = Some(LlmCallTelemetry::default());
 
         store
-            .persist_compaction(
-                sid,
-                3,
-                &removed,
-                &replacement,
-                "Ask",
-                "test-model",
-                88,
-                None,
-                record.clone(),
-            )
+            .persist_compaction(CompactionWrite {
+                session_id: sid,
+                raw_message_count: 3,
+                removed: &removed,
+                replacement: &replacement,
+                agent: "Ask",
+                model: "test-model",
+                cumulative_token_usage: 88,
+                telemetry: telemetry.clone(),
+                record: record.clone(),
+            })
             .unwrap();
 
         let info = store
@@ -312,6 +555,7 @@ mod tests {
             .unwrap();
         assert_eq!(info.compact_head, 3);
         assert_eq!(info.token_usage, 88);
+        assert_eq!(info.last_telemetry, telemetry);
         assert_eq!(info.last_compaction.as_ref(), Some(&record));
         let visible: Vec<_> = store
             .load_messages(sid)
@@ -334,6 +578,15 @@ mod tests {
         let archived = std::fs::read_to_string(archives[0].as_ref().unwrap().path()).unwrap();
         assert!(archived.contains("old request"));
         assert!(archived.contains("old answer"));
+        let archive =
+            SessionStore::load_compaction_archive(&archives[0].as_ref().unwrap().path()).unwrap();
+        assert_eq!(archive.session_id, sid);
+        assert_eq!(archive.raw_message_count, 3);
+        assert_eq!(archive.replacement_count, 2);
+        assert_eq!(archive.cumulative_token_usage, 88);
+        assert_eq!(archive.telemetry, telemetry);
+        assert_eq!(archive.compaction, record);
+        assert_eq!(archive.messages, removed);
     }
 
     #[test]
@@ -384,7 +637,9 @@ mod tests {
         let root = test_root();
         let mut store = SessionStore::new(&root);
         let sid = store.create_session("Ask", "test-model");
-        store.sessions_file = root.join("missing").join("sessions.json");
+        let blocked_sessions_path = root.join("sessions-is-a-file");
+        std::fs::write(&blocked_sessions_path, "blocked").unwrap();
+        store.sessions_dir = blocked_sessions_path;
 
         let error = store
             .append_chat_message(
@@ -396,9 +651,9 @@ mod tests {
             )
             .unwrap_err();
 
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert!(!error.to_string().is_empty());
         assert_eq!(store.current_info().unwrap().message_count, 0);
-        assert!(store.load_all_messages(sid).is_empty());
+        assert!(store.load_messages(sid).is_empty());
     }
 
     #[test]

@@ -4,7 +4,7 @@ use ratatui::{
     text::{Line, Span},
 };
 
-use crate::view::theme::{blend, theme};
+use crate::theme::{blend, theme};
 
 pub(super) const MAX_INPUT_WIDTH: u16 = 72;
 const TIP_HEIGHT: u16 = 4;

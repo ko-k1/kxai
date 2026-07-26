@@ -9,6 +9,41 @@ use tokio::sync::Mutex;
 use crate::daemon::{DaemonChatBackend, DaemonHandle, SharedDaemonEndpoint};
 use crate::model::chat::AgentType;
 
+const PROJECT_CONFIG: &str = r#"# Project init config — overrides .kxai/ defaults
+# Set true to skip confirmation for write_file, run_command, and run_agent_task.
+allow_destructive = false
+"#;
+const PROJECT_IGNORE: &str = r#"# Agent ignore patterns (glob syntax, one per line)
+# .git/
+# target/
+# node_modules/
+"#;
+
+pub(crate) fn initialize_project_config(current_dir: &Path) -> std::io::Result<PathBuf> {
+    let koteli_dir = current_dir.join(".koteli");
+    std::fs::create_dir_all(&koteli_dir)?;
+    write_new_config_file(&koteli_dir.join("koteli.toml"), PROJECT_CONFIG)?;
+    write_new_config_file(&koteli_dir.join(".agentignore"), PROJECT_IGNORE)?;
+    Ok(koteli_dir)
+}
+
+fn write_new_config_file(path: &Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write;
+
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+    {
+        Ok(mut file) => {
+            file.write_all(contents.as_bytes())?;
+            file.sync_all()
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 pub(super) fn resolve_project_root(current_dir: &Path) -> PathBuf {
     current_dir.to_path_buf()
 }
@@ -89,7 +124,7 @@ pub(super) fn load_agent_tools(
     let permissions = profile_permissions.unwrap_or(ToolPermissions {
         read: true,
         write: agent_type.allows_write(),
-        execute: false,
+        bash: false,
     });
     if let Some(client) = daemon_client.filter(|_| {
         daemon_project_root
@@ -202,12 +237,12 @@ mod tests {
             Some(ToolPermissions {
                 read: true,
                 write: true,
-                execute: false,
+                bash: false,
             }),
             None,
         );
 
-        assert!(tools.iter().all(|tool| tool.def().name != "run_command"));
+        assert!(tools.iter().all(|tool| tool.def().name != "bash"));
         assert!(tools.iter().any(|tool| tool.def().name == "read_file"));
         assert!(tools.iter().any(|tool| tool.def().name == "write_file"));
 
@@ -281,7 +316,7 @@ mod tests {
             Some(ToolPermissions {
                 read: true,
                 write: false,
-                execute: false,
+                bash: false,
             }),
             None,
         );

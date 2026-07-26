@@ -1,4 +1,4 @@
-use ratatui::layout::{Position, Rect};
+use ratatui::layout::Rect;
 use uuid::Uuid;
 
 use super::ChatModel;
@@ -8,12 +8,6 @@ pub type ChatTabId = u64;
 const MAX_VISIBLE_PANES: usize = 4;
 pub const MIN_PANE_WIDTH: u16 = 50;
 pub const MIN_PANE_HEIGHT: u16 = 12;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HitArea {
-    pub id: ChatTabId,
-    pub area: Rect,
-}
 
 pub struct ChatTab {
     pub id: ChatTabId,
@@ -92,9 +86,6 @@ pub struct ChatWorkspace {
     full_view_tree: PaneTree,
     split_groups: Vec<SplitGroup>,
     active_group: Option<usize>,
-    pub hovered_tab: Option<ChatTabId>,
-    pub tab_hit_areas: Vec<HitArea>,
-    pub pane_hit_areas: Vec<HitArea>,
 }
 
 impl ChatWorkspace {
@@ -114,9 +105,6 @@ impl ChatWorkspace {
             full_view_tree: PaneTree::Leaf(tab_id),
             split_groups: Vec::new(),
             active_group: None,
-            hovered_tab: None,
-            tab_hit_areas: Vec::new(),
-            pane_hit_areas: Vec::new(),
         }
     }
 
@@ -207,7 +195,6 @@ impl ChatWorkspace {
             self.split_groups[group_index].record_focus(tab_id);
             self.focused_pane = tab_id;
             self.focused_tab = tab_id;
-            self.pane_hit_areas.clear();
             return true;
         }
 
@@ -215,7 +202,6 @@ impl ChatWorkspace {
         self.full_view_tree = PaneTree::Leaf(tab_id);
         self.focused_pane = tab_id;
         self.focused_tab = tab_id;
-        self.pane_hit_areas.clear();
         true
     }
 
@@ -314,7 +300,6 @@ impl ChatWorkspace {
         }
         self.focused_pane = tab_id;
         self.focused_tab = tab_id;
-        self.pane_hit_areas.clear();
         true
     }
 
@@ -331,9 +316,6 @@ impl ChatWorkspace {
             self.full_view_tree = PaneTree::Leaf(tab.id);
             self.split_groups.clear();
             self.active_group = None;
-            self.hovered_tab = None;
-            self.tab_hit_areas.clear();
-            self.pane_hit_areas.clear();
             return None;
         }
 
@@ -371,13 +353,10 @@ impl ChatWorkspace {
         } else {
             self.focus_tab(fallback_id);
         }
-        self.hovered_tab = None;
-        self.tab_hit_areas.clear();
-        self.pane_hit_areas.clear();
         Some(closed)
     }
 
-    pub fn layout(&mut self, area: Rect) -> PaneLayout {
+    pub fn layout(&self, area: Rect) -> PaneLayout {
         let mut panes = Vec::new();
         self.active_pane_tree().layout(area, &mut panes);
         panes.retain(|(tab_id, _)| self.tab(*tab_id).is_some());
@@ -394,13 +373,6 @@ impl ChatWorkspace {
         } else {
             panes
         };
-        self.pane_hit_areas = visible
-            .iter()
-            .map(|(id, area)| HitArea {
-                id: *id,
-                area: *area,
-            })
-            .collect();
         if collapse {
             PaneLayout::Collapsed {
                 tab_id: self.focused_pane,
@@ -411,40 +383,6 @@ impl ChatWorkspace {
         }
     }
 
-    pub fn focused_pane_rect(&self) -> Option<Rect> {
-        self.pane_hit_areas
-            .iter()
-            .find(|hit| hit.id == self.focused_pane)
-            .map(|hit| hit.area)
-    }
-
-    pub fn tab_at(&self, pos: Position) -> Option<ChatTabId> {
-        self.tab_hit_areas
-            .iter()
-            .find(|hit| hit.area.contains(pos))
-            .map(|hit| hit.id)
-    }
-
-    pub fn close_tab_at(&self, pos: Position) -> Option<ChatTabId> {
-        let tab_id = self.hovered_tab?;
-        let tab = self.tab(tab_id)?;
-        let hit = self.tab_hit_areas.iter().find(|hit| hit.id == tab_id)?;
-        (tab.session_id.is_some()
-            && !tab.chat.agent_busy
-            && tab.chat.pending_confirmation.is_none()
-            && hit.area.contains(pos)
-            && hit.area.width > 0
-            && pos.x == hit.area.right().saturating_sub(1))
-        .then_some(tab_id)
-    }
-
-    pub fn pane_at(&self, pos: Position) -> Option<ChatTabId> {
-        self.pane_hit_areas
-            .iter()
-            .find(|hit| hit.area.contains(pos))
-            .map(|hit| hit.id)
-    }
-
     pub fn collapse_to_focused_pane(&mut self) {
         let Some(group_index) = self.active_group.take() else {
             return;
@@ -452,42 +390,42 @@ impl ChatWorkspace {
         self.split_groups.remove(group_index);
         self.full_view_tree = PaneTree::Leaf(self.focused_pane);
         self.focused_tab = self.focused_pane;
-        self.hovered_tab = None;
-        self.tab_hit_areas.clear();
-        self.pane_hit_areas.clear();
     }
 
-    pub fn focus_spatial(&mut self, direction: SpatialDirection) -> bool {
-        let Some(current) = self
-            .pane_hit_areas
+    pub fn focus_spatial(
+        &mut self,
+        direction: SpatialDirection,
+        pane_hit_areas: &[(ChatTabId, Rect)],
+    ) -> bool {
+        let Some(current) = pane_hit_areas
             .iter()
-            .find(|hit| hit.id == self.focused_pane)
-            .cloned()
+            .find(|(id, _)| *id == self.focused_pane)
+            .copied()
         else {
             return false;
         };
-        let is_eligible = |hit: &HitArea| {
-            hit.id != current.id
+        let is_eligible = |(id, area): &(ChatTabId, Rect)| {
+            *id != current.0
                 && match direction {
                     SpatialDirection::Left => {
-                        hit.area.right() == current.area.left()
-                            && hit.area.top().max(current.area.top())
-                                < hit.area.bottom().min(current.area.bottom())
+                        area.right() == current.1.left()
+                            && area.top().max(current.1.top())
+                                < area.bottom().min(current.1.bottom())
                     }
                     SpatialDirection::Right => {
-                        current.area.right() == hit.area.left()
-                            && hit.area.top().max(current.area.top())
-                                < hit.area.bottom().min(current.area.bottom())
+                        current.1.right() == area.left()
+                            && area.top().max(current.1.top())
+                                < area.bottom().min(current.1.bottom())
                     }
                     SpatialDirection::Up => {
-                        hit.area.bottom() == current.area.top()
-                            && hit.area.left().max(current.area.left())
-                                < hit.area.right().min(current.area.right())
+                        area.bottom() == current.1.top()
+                            && area.left().max(current.1.left())
+                                < area.right().min(current.1.right())
                     }
                     SpatialDirection::Down => {
-                        current.area.bottom() == hit.area.top()
-                            && hit.area.left().max(current.area.left())
-                                < hit.area.right().min(current.area.right())
+                        current.1.bottom() == area.top()
+                            && area.left().max(current.1.left())
+                                < area.right().min(current.1.right())
                     }
                 }
         };
@@ -499,17 +437,17 @@ impl ChatWorkspace {
                     .iter()
                     .rev()
                     .find(|id| {
-                        self.pane_hit_areas
+                        pane_hit_areas
                             .iter()
-                            .any(|hit| hit.id == **id && is_eligible(hit))
+                            .any(|hit| hit.0 == **id && is_eligible(hit))
                     })
                     .copied()
             })
             .or_else(|| {
-                self.pane_hit_areas
+                pane_hit_areas
                     .iter()
                     .find(|hit| is_eligible(hit))
-                    .map(|hit| hit.id)
+                    .map(|hit| hit.0)
             });
 
         let Some(tab_id) = candidate else {
@@ -652,7 +590,17 @@ mod tests {
         ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default())
     }
 
-    fn workspace_with_panes(count: usize, area: Rect) -> (ChatWorkspace, Vec<ChatTabId>) {
+    fn layout_hit_areas(ws: &ChatWorkspace, area: Rect) -> Vec<(ChatTabId, Rect)> {
+        match ws.layout(area) {
+            PaneLayout::Expanded(panes) => panes,
+            PaneLayout::Collapsed { tab_id, area } => vec![(tab_id, area)],
+        }
+    }
+
+    fn workspace_with_panes(
+        count: usize,
+        area: Rect,
+    ) -> (ChatWorkspace, Vec<ChatTabId>, Vec<(ChatTabId, Rect)>) {
         let mut ws = ChatWorkspace::new(chat());
         let mut ids = vec![ws.focused_tab_id()];
         for _ in 1..count {
@@ -660,8 +608,8 @@ mod tests {
             assert!(ws.split_focused_with_tab(id, area));
             ids.push(id);
         }
-        ws.layout(area);
-        (ws, ids)
+        let pane_hit_areas = layout_hit_areas(&ws, area);
+        (ws, ids, pane_hit_areas)
     }
 
     #[test]
@@ -739,7 +687,7 @@ mod tests {
 
     #[test]
     fn two_pane_spatial_focus_stops_at_outer_edges() {
-        let (mut ws, ids) = workspace_with_panes(2, Rect::new(0, 0, 120, 30));
+        let (mut ws, ids, pane_hit_areas) = workspace_with_panes(2, Rect::new(0, 0, 120, 30));
         let (left, right) = (ids[0], ids[1]);
 
         for direction in [
@@ -747,60 +695,60 @@ mod tests {
             SpatialDirection::Down,
             SpatialDirection::Right,
         ] {
-            assert!(!ws.focus_spatial(direction));
+            assert!(!ws.focus_spatial(direction, &pane_hit_areas));
             assert_eq!(ws.focused_pane_tab_id(), right);
         }
-        assert!(ws.focus_spatial(SpatialDirection::Left));
+        assert!(ws.focus_spatial(SpatialDirection::Left, &pane_hit_areas));
         assert_eq!(ws.focused_pane_tab_id(), left);
         for direction in [
             SpatialDirection::Left,
             SpatialDirection::Up,
             SpatialDirection::Down,
         ] {
-            assert!(!ws.focus_spatial(direction));
+            assert!(!ws.focus_spatial(direction, &pane_hit_areas));
             assert_eq!(ws.focused_pane_tab_id(), left);
         }
-        assert!(ws.focus_spatial(SpatialDirection::Right));
+        assert!(ws.focus_spatial(SpatialDirection::Right, &pane_hit_areas));
         assert_eq!(ws.focused_pane_tab_id(), right);
     }
 
     #[test]
     fn three_pane_spatial_focus_uses_only_shared_edges() {
-        let (mut ws, ids) = workspace_with_panes(3, Rect::new(0, 0, 120, 30));
+        let (mut ws, ids, pane_hit_areas) = workspace_with_panes(3, Rect::new(0, 0, 120, 30));
         let (left, upper_right, lower_right) = (ids[0], ids[1], ids[2]);
 
         assert!(ws.focus_pane(upper_right));
-        assert!(ws.focus_spatial(SpatialDirection::Down));
+        assert!(ws.focus_spatial(SpatialDirection::Down, &pane_hit_areas));
         assert_eq!(ws.focused_pane_tab_id(), lower_right);
-        assert!(ws.focus_spatial(SpatialDirection::Up));
+        assert!(ws.focus_spatial(SpatialDirection::Up, &pane_hit_areas));
         assert_eq!(ws.focused_pane_tab_id(), upper_right);
-        assert!(ws.focus_spatial(SpatialDirection::Left));
+        assert!(ws.focus_spatial(SpatialDirection::Left, &pane_hit_areas));
         assert_eq!(ws.focused_pane_tab_id(), left);
-        assert!(!ws.focus_spatial(SpatialDirection::Up));
-        assert!(!ws.focus_spatial(SpatialDirection::Down));
+        assert!(!ws.focus_spatial(SpatialDirection::Up, &pane_hit_areas));
+        assert!(!ws.focus_spatial(SpatialDirection::Down, &pane_hit_areas));
 
         assert!(ws.focus_pane(lower_right));
-        assert!(ws.focus_spatial(SpatialDirection::Left));
+        assert!(ws.focus_spatial(SpatialDirection::Left, &pane_hit_areas));
         assert_eq!(ws.focused_pane_tab_id(), left);
     }
 
     #[test]
     fn t_junction_uses_most_recently_focused_neighbor() {
-        let (mut ws, ids) = workspace_with_panes(3, Rect::new(0, 0, 120, 30));
+        let (mut ws, ids, pane_hit_areas) = workspace_with_panes(3, Rect::new(0, 0, 120, 30));
         let (left, upper_right, lower_right) = (ids[0], ids[1], ids[2]);
 
         for right in [upper_right, lower_right] {
             assert!(ws.focus_pane(right));
-            assert!(ws.focus_spatial(SpatialDirection::Left));
+            assert!(ws.focus_spatial(SpatialDirection::Left, &pane_hit_areas));
             assert_eq!(ws.focused_pane_tab_id(), left);
-            assert!(ws.focus_spatial(SpatialDirection::Right));
+            assert!(ws.focus_spatial(SpatialDirection::Right, &pane_hit_areas));
             assert_eq!(ws.focused_pane_tab_id(), right);
         }
     }
 
     #[test]
     fn four_pane_spatial_focus_never_jumps_diagonally() {
-        let (mut ws, ids) = workspace_with_panes(4, Rect::new(0, 0, 120, 40));
+        let (mut ws, ids, pane_hit_areas) = workspace_with_panes(4, Rect::new(0, 0, 120, 40));
         let (upper_left, upper_right, lower_left, lower_right) = (ids[0], ids[1], ids[2], ids[3]);
 
         for (from, direction, to) in [
@@ -814,7 +762,7 @@ mod tests {
             (lower_right, SpatialDirection::Up, upper_right),
         ] {
             assert!(ws.focus_pane(from));
-            assert!(ws.focus_spatial(direction));
+            assert!(ws.focus_spatial(direction, &pane_hit_areas));
             assert_eq!(ws.focused_pane_tab_id(), to);
         }
 
@@ -829,32 +777,30 @@ mod tests {
             (lower_right, SpatialDirection::Down),
         ] {
             assert!(ws.focus_pane(pane));
-            assert!(!ws.focus_spatial(direction));
+            assert!(!ws.focus_spatial(direction, &pane_hit_areas));
             assert_eq!(ws.focused_pane_tab_id(), pane);
         }
     }
 
     #[test]
     fn spatial_focus_is_stable_across_odd_and_even_heights() {
-        let (mut ws, ids) = workspace_with_panes(3, Rect::new(0, 0, 120, 24));
+        let (mut ws, ids, _) = workspace_with_panes(3, Rect::new(0, 0, 120, 24));
         let (left, upper_right) = (ids[0], ids[1]);
 
         for height in [24, 25, 26] {
-            assert!(matches!(
-                ws.layout(Rect::new(0, 0, 120, height)),
-                PaneLayout::Expanded(_)
-            ));
+            let pane_hit_areas = layout_hit_areas(&ws, Rect::new(0, 0, 120, height));
+            assert_eq!(pane_hit_areas.len(), 3);
             assert!(ws.focus_pane(upper_right));
-            assert!(ws.focus_spatial(SpatialDirection::Left));
+            assert!(ws.focus_spatial(SpatialDirection::Left, &pane_hit_areas));
             assert_eq!(ws.focused_pane_tab_id(), left);
-            assert!(ws.focus_spatial(SpatialDirection::Right));
+            assert!(ws.focus_spatial(SpatialDirection::Right, &pane_hit_areas));
             assert_eq!(ws.focused_pane_tab_id(), upper_right);
         }
     }
 
     #[test]
     fn collapsed_layout_disables_every_spatial_move() {
-        let (mut ws, _) = workspace_with_panes(3, Rect::new(0, 0, 80, 20));
+        let (mut ws, _, pane_hit_areas) = workspace_with_panes(3, Rect::new(0, 0, 80, 20));
         let focused = ws.focused_pane_tab_id();
 
         for direction in [
@@ -863,7 +809,7 @@ mod tests {
             SpatialDirection::Up,
             SpatialDirection::Right,
         ] {
-            assert!(!ws.focus_spatial(direction));
+            assert!(!ws.focus_spatial(direction, &pane_hit_areas));
             assert_eq!(ws.focused_pane_tab_id(), focused);
         }
     }
@@ -922,24 +868,24 @@ mod tests {
             vec![vec![first, second, sixth], vec![third, fourth, fifth]]
         );
 
-        ws.layout(Rect::new(0, 0, 120, 30));
+        let pane_hit_areas = layout_hit_areas(&ws, Rect::new(0, 0, 120, 30));
         assert!(ws.focus_pane(second));
-        assert!(ws.focus_spatial(SpatialDirection::Left));
+        assert!(ws.focus_spatial(SpatialDirection::Left, &pane_hit_areas));
         assert_eq!(ws.focused_pane_tab_id(), first);
 
         assert!(ws.focus_tab(fifth));
-        ws.layout(Rect::new(0, 0, 120, 30));
-        assert!(ws.focus_spatial(SpatialDirection::Left));
+        let pane_hit_areas = layout_hit_areas(&ws, Rect::new(0, 0, 120, 30));
+        assert!(ws.focus_spatial(SpatialDirection::Left, &pane_hit_areas));
         assert_eq!(ws.focused_pane_tab_id(), third);
 
         assert!(ws.focus_tab(first));
-        ws.layout(Rect::new(0, 0, 120, 30));
-        assert!(ws.focus_spatial(SpatialDirection::Right));
+        let pane_hit_areas = layout_hit_areas(&ws, Rect::new(0, 0, 120, 30));
+        assert!(ws.focus_spatial(SpatialDirection::Right, &pane_hit_areas));
         assert_eq!(ws.focused_pane_tab_id(), second);
 
         assert!(ws.focus_tab(third));
-        ws.layout(Rect::new(0, 0, 120, 30));
-        assert!(ws.focus_spatial(SpatialDirection::Right));
+        let pane_hit_areas = layout_hit_areas(&ws, Rect::new(0, 0, 120, 30));
+        assert!(ws.focus_spatial(SpatialDirection::Right, &pane_hit_areas));
         assert_eq!(ws.focused_pane_tab_id(), fifth);
     }
 
@@ -998,9 +944,10 @@ mod tests {
             ])
         );
         assert_eq!(ws.focused_pane_tab_id(), third);
-        assert!(ws.focus_spatial(SpatialDirection::Left));
+        let pane_hit_areas = layout_hit_areas(&ws, Rect::new(0, 0, 120, 40));
+        assert!(ws.focus_spatial(SpatialDirection::Left, &pane_hit_areas));
         assert_eq!(ws.focused_pane_tab_id(), first);
-        assert!(ws.focus_spatial(SpatialDirection::Right));
+        assert!(ws.focus_spatial(SpatialDirection::Right, &pane_hit_areas));
         assert_eq!(ws.focused_pane_tab_id(), third);
     }
 

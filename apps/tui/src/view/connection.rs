@@ -8,7 +8,7 @@ use ratatui::{
 
 use crate::app::App;
 use crate::model::ManualConnectField;
-use crate::view::theme::*;
+use crate::theme::*;
 
 pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
     let connecting = app.is_user_connecting();
@@ -82,8 +82,8 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
 }
 
 pub(super) fn draw_manual_connect(f: &mut Frame, area: Rect, app: &mut App) {
-    let port_focused = app.manual_focus == ManualConnectField::Port;
-    let path_focused = app.manual_focus == ManualConnectField::FilePath;
+    let port_focused = app.connection.manual_focus == ManualConnectField::Port;
+    let path_focused = app.connection.manual_focus == ManualConnectField::FilePath;
 
     let port_style = if port_focused {
         Style::default().fg(theme().accent)
@@ -97,16 +97,16 @@ pub(super) fn draw_manual_connect(f: &mut Frame, area: Rect, app: &mut App) {
         Style::default()
     };
 
-    let port_display = if app.manual_port.is_empty() {
+    let port_display = if app.connection.manual_port.is_empty() {
         "enter port (e.g. 42137)".to_string()
     } else {
-        app.manual_port.clone()
+        app.connection.manual_port.clone()
     };
 
-    let path_display = if app.manual_path.is_empty() {
+    let path_display = if app.connection.manual_path.is_empty() {
         "enter path to daemon.json".to_string()
     } else {
-        app.manual_path.clone()
+        app.connection.manual_path.clone()
     };
 
     let text = Text::from(vec![

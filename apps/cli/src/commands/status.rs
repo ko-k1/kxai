@@ -1,38 +1,36 @@
-use crate::output::format;
-use kxai_client::client::DaemonClient;
+use kxai_protocol::DaemonStatusResult;
 
-pub async fn handle_status() -> anyhow::Result<()> {
-    let cwd = std::env::current_dir()?;
-    let mut client = match DaemonClient::connect(&cwd).await {
-        Ok(c) => c,
-        Err(_) => {
-            println!("Daemon not found. Start one with `kxaid`.");
-            return Ok(());
-        }
-    };
+use crate::error::CliResult;
+use crate::gateway::{DaemonGateway, StatusGateway};
+use crate::output::format::{self, OutputFormat};
 
-    let status = client.daemon_status().await?;
-    let uptime = {
-        let h = status.uptime_secs / 3600;
-        let m = (status.uptime_secs % 3600) / 60;
-        let s = status.uptime_secs % 60;
-        if h > 0 {
-            format!("{h}h {m}m {s}s")
-        } else if m > 0 {
-            format!("{m}m {s}s")
-        } else {
-            format!("{s}s")
-        }
-    };
+pub async fn handle_status(output: OutputFormat) -> CliResult<()> {
+    let mut gateway = DaemonGateway::connect_current_dir().await?;
+    let status = gateway.status().await?;
+    print!("{}", format_status(status, true, output)?);
+    Ok(())
+}
 
+pub(crate) fn format_status(
+    status: DaemonStatusResult,
+    include_provider: bool,
+    output: OutputFormat,
+) -> CliResult<String> {
+    match output {
+        OutputFormat::Text => Ok(render_status(status, include_provider)),
+        OutputFormat::Json => format::render_json(&status),
+    }
+}
+
+pub(crate) fn render_status(status: DaemonStatusResult, include_provider: bool) -> String {
     let mut rows = vec![
         vec!["Running Tasks".into(), status.running_tasks.to_string()],
         vec!["Queued Tasks".into(), status.queued_tasks.to_string()],
         vec!["Total Events".into(), status.total_events.to_string()],
-        vec!["Uptime".into(), uptime],
+        vec!["Uptime".into(), render_uptime(status.uptime_secs)],
     ];
 
-    if let Some(provider) = status.provider_status {
+    if include_provider && let Some(provider) = status.provider_status {
         rows.push(vec!["LLM Provider".into(), provider.provider]);
         rows.push(vec!["LLM Readiness".into(), provider.state.to_string()]);
         if let Some(model) = provider.model {
@@ -43,6 +41,100 @@ pub async fn handle_status() -> anyhow::Result<()> {
         }
     }
 
-    format::print_table(&["Metric", "Value"], &rows);
-    Ok(())
+    format::render_table(&["Metric", "Value"], &rows)
+}
+
+fn render_uptime(seconds: u64) -> String {
+    let hours = seconds / 3600;
+    let minutes = (seconds % 3600) / 60;
+    let seconds = seconds % 60;
+    if hours > 0 {
+        format!("{hours}h {minutes}m {seconds}s")
+    } else if minutes > 0 {
+        format!("{minutes}m {seconds}s")
+    } else {
+        format!("{seconds}s")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use async_trait::async_trait;
+
+    use super::*;
+
+    struct FakeStatusGateway {
+        status: Option<DaemonStatusResult>,
+    }
+
+    struct UnavailableStatusGateway;
+
+    #[async_trait]
+    impl StatusGateway for FakeStatusGateway {
+        async fn status(&mut self) -> CliResult<DaemonStatusResult> {
+            self.status
+                .take()
+                .ok_or_else(|| crate::error::CliError::internal(anyhow::anyhow!("used twice")))
+        }
+    }
+
+    #[async_trait]
+    impl StatusGateway for UnavailableStatusGateway {
+        async fn status(&mut self) -> CliResult<DaemonStatusResult> {
+            Err(crate::error::CliError::Unavailable("daemon offline".into()))
+        }
+    }
+
+    fn status() -> DaemonStatusResult {
+        serde_json::from_value(serde_json::json!({
+            "running_tasks": 2,
+            "queued_tasks": 3,
+            "total_events": 9,
+            "uptime_secs": 3661
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn fake_gateway_status_has_deterministic_rendering() {
+        let mut gateway = FakeStatusGateway {
+            status: Some(status()),
+        };
+
+        let output = render_status(gateway.status().await.unwrap(), true);
+
+        assert!(output.contains("Running Tasks"));
+        assert!(output.contains("1h 1m 1s"));
+    }
+
+    #[test]
+    fn json_status_is_a_typed_machine_readable_document() {
+        let output = format_status(status(), true, OutputFormat::Json).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+
+        assert_eq!(value["running_tasks"], 2);
+        assert_eq!(value["uptime_secs"], 3661);
+    }
+
+    #[test]
+    fn uptime_boundaries_are_explicit() {
+        assert_eq!(render_uptime(7), "7s");
+        assert_eq!(render_uptime(67), "1m 7s");
+        assert_eq!(render_uptime(3_667), "1h 1m 7s");
+    }
+
+    #[tokio::test]
+    async fn status_gateway_preserves_unavailable_and_internal_failures() {
+        let mut unavailable = UnavailableStatusGateway;
+        assert!(matches!(
+            unavailable.status().await,
+            Err(crate::error::CliError::Unavailable(_))
+        ));
+
+        let mut internal = FakeStatusGateway { status: None };
+        assert!(matches!(
+            internal.status().await,
+            Err(crate::error::CliError::Internal(_))
+        ));
+    }
 }

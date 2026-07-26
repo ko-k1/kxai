@@ -10,7 +10,7 @@ use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, T
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use crate::view::theme::theme;
+use crate::theme::theme;
 
 use self::code::{code_block_label, code_block_width, code_pane_line, highlight_code_lines};
 use self::sanitize::{strip_emojis, strip_html_tags};
@@ -136,17 +136,6 @@ pub fn render_markdown(text: &str, options: MarkdownRenderOptions) -> Vec<Line<'
     }
     renderer.finish();
     renderer.lines
-}
-
-#[allow(dead_code)]
-pub fn render_markdown_into(lines: &mut Vec<Line<'static>>, text: &str, max_width: Option<usize>) {
-    lines.extend(render_markdown(
-        text,
-        MarkdownRenderOptions {
-            max_width,
-            mode: MarkdownRenderMode::Final,
-        },
-    ));
 }
 
 impl Renderer {
@@ -622,11 +611,14 @@ mod tests {
         lines
             .iter()
             .filter(|l| {
-                l.spans.iter().any(|s| {
-                    s.content.contains('┌') || s.content.contains('┘')
-                }) && !l.spans.iter().any(|s| {
-                    s.content.contains('┬') || s.content.contains('┼') || s.content.contains('┴')
-                })
+                l.spans
+                    .iter()
+                    .any(|s| s.content.contains('┌') || s.content.contains('┘'))
+                    && !l.spans.iter().any(|s| {
+                        s.content.contains('┬')
+                            || s.content.contains('┼')
+                            || s.content.contains('┴')
+                    })
             })
             .collect()
     }
@@ -895,7 +887,10 @@ mod tests {
 
     #[test]
     fn table_emoji_cells_borders_are_uniform_width() {
-        let lines = render("| Status | Note |\n| --- | --- |\n| 👍 ok | done |\n| 👎 fail | err |", 80);
+        let lines = render(
+            "| Status | Note |\n| --- | --- |\n| 👍 ok | done |\n| 👎 fail | err |",
+            80,
+        );
         assert!(!lines.is_empty());
         let widths: Vec<usize> = lines.iter().map(|l| l.width()).collect();
         assert!(

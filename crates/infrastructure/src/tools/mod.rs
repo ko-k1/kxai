@@ -3,12 +3,14 @@
 mod file_ops;
 mod grep;
 mod run_cmd;
+mod run_shell;
 mod search;
 mod write_fs;
 
 pub use file_ops::ReadFile;
 pub use grep::GrepCode;
 pub use run_cmd::RunCommand;
+pub use run_shell::Bash;
 pub use search::{SearchFiles, visit_repository};
 pub use write_fs::WriteFile;
 

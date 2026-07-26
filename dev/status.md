@@ -1,6 +1,6 @@
 ---
 title: Project Status
-last_updated: 2026-07-25
+last_updated: 2026-07-26
 build_command: cargo check --workspace --all-targets
 test_command: cargo test --workspace
 ---
@@ -8,12 +8,16 @@ test_command: cargo test --workspace
 # Project Status
 
 ## Build
-- **Status**: ✅ Phase 6 global gate passes
+- **Status**: Phase 12 refactor compatibility release candidate passes
 - **Env**: None required
 - **Edition**: Rust 2024
 - **Verification**: dependency/source boundary audit, formatting, all-target
-  check, strict Clippy, 488 tests across 22 suites, separate `kxai-gui` check,
-  and diff hygiene
+  check, strict Clippy, 640 tests across 32 suites, 10 focused GUI tests,
+  6 focused semantic tests, 253 focused TUI tests,
+  3 explicit Windows ConPTY acceptance scenarios, persistence/recovery
+  fixtures, reducer/service tests, generated dependency graph, 202+ local
+  Markdown links, four Criterion benchmark groups, release binaries, and diff
+  hygiene
 - **Known toolchain notice**: upstream `proc-macro-error2 v2.0.1` is reported
   as future-incompatible; no workspace warning is accepted by strict Clippy
 
@@ -23,22 +27,23 @@ test_command: cargo test --workspace
 | `kxai-core` | lib | ✅ | ✅ |
 | `kxai-protocol` | lib | ✅ | ✅ |
 | `kxai-client` | lib | ✅ | ✅ |
+| `kxai-semantic` | experimental lib | ✅ | ✅ |
 | `kxai-infrastructure` | lib | ✅ | ✅ |
 | `kxai-agents` | lib | ✅ | ✅ |
 | `kxai-application` | lib | ✅ | ✅ |
 | `kxai-cli` | bin | ✅ | ✅ |
 | `kxai-tui` | bin | ✅ | ✅ |
 | `kxaid` | bin | ✅ | ✅ |
-| `kxai-gui` | bin | ✅ | ✅ compile gate |
+| `kxai-gui` | bin + pure model lib | ✅ | ✅ |
 
 ## Consumer Apps
 
 | App | Status | Usage | Notes |
 |-----|--------|-------|-------|
 | **kxaid** (daemon) | ✅ working | `kxaid --port 42137 --http-port 8080` | TCP IPC + HTTP dashboard. Cancel/retry work on both paths. SSE event streaming |
-| **kxai** (CLI) | ✅ working | `kxai task create -d "fix" -t src/main.rs` | Self-contained or `--connect` for daemon mode. Other commands are stubs |
-| **kxai-tui** | ✅ working | `kxai-tui` | Terminal dashboard with j/k nav, cancel/retry, event log. Connects to daemon via auto-detect |
-| **kxai-gui** | 🟡 compile-only gate | `kxai-gui` | Compiles on the current Windows toolchain; behavior isolation and meaningful tests remain Phase 11 work |
+| **kxai** (CLI) | ✅ working | `kxai task create "fix" --targets src/main.rs` | Gateway-backed self-contained/connected tasks, chat, task/agent/status/config/trace/log/metrics, text/JSON output |
+| **kxai-tui** | ✅ working; Phase 10 complete | `kxai-tui` | Reducer/effect input, grouped state, supervised bounded daemon/chat/shell work, render-owned caches/geometry, immutable snapshots, versioned recoverable sessions, signed-off ConPTY matrix |
+| **kxai-gui** | ✅ isolated/tested task client | `kxai-gui` | Pure reducer/model tests, active-endpoint gateway, bounded event memory, and visible failures; platform UI remains Windows-focused |
 
 ## Architecture Overview
 
@@ -68,28 +73,33 @@ test_command: cargo test --workspace
 | `crates/application/src/daemon/` | Daemon config/bootstrap and typed task/agent/chat/event/status services |
 | `crates/agents/src/worker/` | Validated file-scoped `CodeWorkerAgent` behavior |
 | `crates/agents/src/coordinator.rs` | Multi-file child decomposition and outcome reconciliation |
-| `crates/client/src/client.rs` | `DaemonClient` + `EventStream` |
-| `crates/client/src/transport.rs` | Generic frame I/O |
+| `crates/client/src/client.rs` | Typed `DaemonClient` requests and endpoint-correct subscription entry points |
+| `crates/client/src/connection.rs` | Private strict request/response framing checks |
+| `crates/client/src/discovery.rs` | Project/user/default discovery and atomic endpoint records |
+| `crates/client/src/subscription.rs` | `EventStream`, reconnect checkpoints, and gap recovery |
 | `apps/kxaid/src/handler.rs` | TCP connection lifecycle over `DaemonApplication` |
 | `apps/kxaid/src/handler/` | Typed dispatch, chat, subscription, and response adapters |
 | `apps/kxaid/src/http.rs` | Axum REST + SSE routes |
 | `apps/kxaid/src/server.rs` | Listener, endpoint-file, and shutdown supervision |
 | `apps/kxaid/web/index.html` | SPA dashboard |
-| `apps/cli/src/commands/task.rs` | `task create` with daemon path |
-| `apps/tui/src/` | Ratatui TUI |
+| `apps/cli/src/lib.rs` | Parser/dispatch library and global output contract |
+| `apps/cli/src/gateway.rs` | Local application and typed daemon adapters |
+| `apps/cli/src/commands/task.rs` | Shared task mapping, wait/filter, and rendering use case |
+| `apps/tui/src/app/state.rs` | TUI connection/task/chat/session/overlay/shell/render state ownership |
+| `apps/tui/src/update/reducer.rs` | Pure TUI actions and effects |
+| `apps/tui/src/daemon/service.rs` | Bounded owned daemon command/event service |
+| `apps/tui/src/session/` | Versioned transactional session persistence and recovery |
+| `apps/tui/src/view/chat.rs` | Render-owned pane/workspace caches and geometry |
+| `apps/tui/src/shell/mod.rs` | Immutable shell render snapshots |
 | `apps/gui/src/` | Gpui GUI |
 
 ## Known Gaps
 
-1. **GUI tests/behavior isolation pending** — compile gate passes; Phase 11
-   reducer/gateway coverage remains open
-2. **Docs partially synced** — core docs (architecture, configuration, interaction-model, roadmap, INDEX, glossary) synced. Still aspirational: `security-model.md`, `event-system.md`, `observability.md`, `coding-restriction.md`, `future-directions.md`
-3. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
-4. **Chat agent child-task submission incomplete** — the task pipeline uses
-   `CodeWorkerAgent`, but every interactive UI does not yet wire
-   `run_agent_task`
-5. **No undo system** — `/undo` command in chat not yet built
-6. **Inspecting agents via CLI** — `kxai agent inspect` has no RPC on the daemon yet
+1. **Docs partially synced** — core docs (architecture, configuration, interaction-model, roadmap, INDEX, glossary) synced. Still aspirational: `security-model.md`, `event-system.md`, `observability.md`, `coding-restriction.md`, `future-directions.md`
+2. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
+3. **No undo system** — `/undo` command in chat not yet built
+4. **Inspecting agents via CLI** — `kxai agent inspect` has no RPC and returns
+   the documented unsupported exit status
 
 ## Common Commands
 
@@ -101,7 +111,7 @@ cargo check --workspace --all-targets
 cargo run -p kxaid -- --http-port 8080
 
 # Submit task via CLI (self-contained)
-cargo run -p kxai -- task create -d "test task" -t src/main.rs
+cargo run -p kxai-cli -- task create "test task" --targets src/main.rs
 
 # Open TUI dashboard
 cargo run -p kxai-tui

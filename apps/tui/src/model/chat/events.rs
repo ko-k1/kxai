@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 
 use chrono::Local;
 use kxai_core::chat::{
-    ChatBackend, ChatConfig, ChatEvent, ConfirmationAction, ConversationalAgent,
+    CHAT_EVENT_CHANNEL_CAPACITY, ChatBackend, ChatConfig, ChatEvent, ConfirmationAction,
+    ConversationalAgent,
 };
 #[cfg(test)]
 use kxai_core::tool::ChatMessage;
@@ -54,9 +55,6 @@ impl ChatModel {
             kind: ChatEntryKind::UserMessage,
             text: input.clone(),
             action: None,
-            render_key: None,
-            cached_lines: Vec::new(),
-            cached_width: 0,
         });
         self.scroll_to_end();
         self.clear_input();
@@ -135,9 +133,6 @@ impl ChatModel {
                 elapsed,
             ),
             action: None,
-            render_key: None,
-            cached_lines: Vec::new(),
-            cached_width: 0,
         });
         self.scroll_to_end();
     }
@@ -205,7 +200,9 @@ impl ChatModel {
         self.last_chat_manifest = None;
         self.thinking_started_at = None;
         self.interrupt_arm_at = None;
-        self.task_handle = None;
+        if let Some(handle) = self.task_handle.take() {
+            handle.abort();
+        }
         self.notify_info(format!(
             "Switched to {} agent ({})",
             self.current_agent.name(),
@@ -255,9 +252,6 @@ impl ChatModel {
             kind: ChatEntryKind::ResponseFooter,
             text: footer,
             action: None,
-            render_key: None,
-            cached_lines: Vec::new(),
-            cached_width: 0,
         });
         self.scroll_to_end();
     }
@@ -288,17 +282,12 @@ impl ChatModel {
                         && matches!(last.kind, ChatEntryKind::AssistantToken)
                     {
                         last.text.push_str(&text);
-                        last.render_key = None;
-                        last.cached_lines.clear();
                         continue;
                     }
                     self.entries.push(ChatEntry {
                         kind: ChatEntryKind::AssistantToken,
                         text,
                         action: None,
-                        render_key: None,
-                        cached_lines: Vec::new(),
-                        cached_width: 0,
                     });
                     self.scroll_to_end();
                 }
@@ -316,8 +305,6 @@ impl ChatModel {
                         )
                     {
                         last.text.push_str(&text);
-                        last.render_key = None;
-                        last.cached_lines.clear();
                         continue;
                     }
                     if !text.is_empty() {
@@ -328,9 +315,6 @@ impl ChatModel {
                             },
                             text,
                             action: None,
-                            render_key: None,
-                            cached_lines: Vec::new(),
-                            cached_width: 0,
                         });
                         self.scroll_to_end();
                     }
@@ -351,8 +335,6 @@ impl ChatModel {
                                 expanded: false,
                             };
                             thought.text = text;
-                            thought.render_key = None;
-                            thought.cached_lines.clear();
                             continue;
                         }
                         self.entries.push(ChatEntry {
@@ -362,9 +344,6 @@ impl ChatModel {
                             },
                             text,
                             action: None,
-                            render_key: None,
-                            cached_lines: Vec::new(),
-                            cached_width: 0,
                         });
                         self.scroll_to_end();
                     }
@@ -378,9 +357,6 @@ impl ChatModel {
                         kind: ChatEntryKind::ToolCall,
                         text: format!("[{name}] {args_str}"),
                         action: Some(ToolActionState::running(id)),
-                        render_key: None,
-                        cached_lines: Vec::new(),
-                        cached_width: 0,
                     });
                 }
                 ChatEvent::ToolSuccess { id, output } => {
@@ -389,9 +365,6 @@ impl ChatModel {
                             kind: ChatEntryKind::ToolSuccess,
                             text: output,
                             action: None,
-                            render_key: None,
-                            cached_lines: Vec::new(),
-                            cached_width: 0,
                         });
                     }
                 }
@@ -401,9 +374,6 @@ impl ChatModel {
                             kind: ChatEntryKind::ToolError,
                             text: format!("{name}: {error}"),
                             action: None,
-                            render_key: None,
-                            cached_lines: Vec::new(),
-                            cached_width: 0,
                         });
                     }
                 }
@@ -502,7 +472,7 @@ impl ChatModel {
         let tools = self.tools.clone();
         let config = self.config.clone();
         let previous_manifest = self.last_chat_manifest.clone();
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         let (done_tx, done_rx) = tokio::sync::oneshot::channel::<AgentTurnResult>();
 
         self.event_rx = rx;
@@ -534,7 +504,7 @@ impl ChatModel {
                 agent.process_prepared_turn(prepared, tx.clone()).await
             };
             if let Err(e) = result {
-                let _ = tx.send(ChatEvent::Error(e));
+                let _ = tx.send(ChatEvent::Error(e)).await;
             }
             let failed_turn = agent.take_failed_turn();
             let _ = done_tx.send(AgentTurnResult {
@@ -574,8 +544,6 @@ impl ChatModel {
             output,
             expanded: false,
         });
-        entry.render_key = None;
-        entry.cached_lines.clear();
         true
     }
 
@@ -590,8 +558,6 @@ impl ChatModel {
                 output: String::new(),
                 expanded: false,
             });
-            entry.render_key = None;
-            entry.cached_lines.clear();
         }
     }
 }
@@ -604,7 +570,6 @@ mod tests {
     use kxai_core::chat::ChatRetryStatus;
     use kxai_core::tool::ToolDef;
     use kxai_shared::error::ProviderErrorKind;
-    use ratatui::text::Line;
 
     struct NoopBackend;
 
@@ -649,14 +614,14 @@ mod tests {
     #[test]
     fn streaming_entries_follow_only_when_view_is_at_bottom() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         chat.event_rx = rx;
         chat.agent_busy = true;
         chat.max_scroll = 12;
         chat.scroll = 4;
         chat.auto_scroll = false;
 
-        tx.send(ChatEvent::Token("first streamed row".into()))
+        tx.try_send(ChatEvent::Token("first streamed row".into()))
             .unwrap();
         chat.poll_events();
 
@@ -664,7 +629,7 @@ mod tests {
         assert!(!chat.auto_scroll);
 
         chat.scroll = chat.max_scroll;
-        tx.send(ChatEvent::ThoughtDelta("next streamed row".into()))
+        tx.try_send(ChatEvent::ThoughtDelta("next streamed row".into()))
             .unwrap();
         chat.poll_events();
 
@@ -674,29 +639,31 @@ mod tests {
     #[test]
     fn completed_thought_events_create_collapsed_rows_and_skip_empty_text() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         chat.event_rx = rx;
 
-        tx.send(ChatEvent::ThoughtCompleted {
+        tx.try_send(ChatEvent::ThoughtCompleted {
             text: "   ".into(),
             duration: Duration::from_secs(1),
         })
         .unwrap();
-        tx.send(ChatEvent::ThoughtDelta("**Checking** ".into()))
+        tx.try_send(ChatEvent::ThoughtDelta("**Checking** ".into()))
             .unwrap();
         chat.poll_events();
         chat.auto_scroll = false;
         assert!(chat.toggle_details(0));
-        tx.send(ChatEvent::ThoughtDelta("the code".into())).unwrap();
+        tx.try_send(ChatEvent::ThoughtDelta("the code".into()))
+            .unwrap();
         chat.poll_events();
         assert!(!chat.auto_scroll);
 
-        tx.send(ChatEvent::ThoughtCompleted {
+        tx.try_send(ChatEvent::ThoughtCompleted {
             text: "**Checking** the code".into(),
             duration: Duration::from_secs(3),
         })
         .unwrap();
-        tx.send(ChatEvent::Token("final answer".into())).unwrap();
+        tx.try_send(ChatEvent::Token("final answer".into()))
+            .unwrap();
         chat.poll_events();
 
         assert_eq!(chat.entries.len(), 2);
@@ -715,13 +682,13 @@ mod tests {
     #[test]
     fn retry_keeps_chat_busy_and_replaces_only_partial_stream_entries() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         chat.event_rx = rx;
         chat.agent_busy = true;
 
-        tx.send(ChatEvent::Token("discarded".into())).unwrap();
+        tx.try_send(ChatEvent::Token("discarded".into())).unwrap();
         chat.poll_events();
-        tx.send(ChatEvent::Retry(ChatRetryStatus {
+        tx.try_send(ChatEvent::Retry(ChatRetryStatus {
             attempt: 2,
             max_attempts: 6,
             delay_ms: 2_000,
@@ -739,7 +706,7 @@ mod tests {
             Some("retrying 2/6 in 2s · network error")
         );
 
-        tx.send(ChatEvent::Token("replacement".into())).unwrap();
+        tx.try_send(ChatEvent::Token("replacement".into())).unwrap();
         chat.poll_events();
         assert!(chat.retry_status_text().is_none());
         assert_eq!(chat.entries.len(), 1);
@@ -749,11 +716,11 @@ mod tests {
     #[test]
     fn tool_actions_follow_events_and_cleanup_on_interrupt() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         chat.event_rx = rx;
 
         for (id, name) in [("call-a", "run_command"), ("call-b", "read_file")] {
-            tx.send(ChatEvent::ToolCallMade {
+            tx.try_send(ChatEvent::ToolCallMade {
                 id: id.into(),
                 name: name.into(),
                 args: serde_json::json!({}),
@@ -771,34 +738,18 @@ mod tests {
             {
                 assert_eq!(animation.current(), "⠉");
                 *started_at = Instant::now() - Duration::from_secs(3);
-                entry.render_key = Some(1);
-                entry.cached_lines.push(Line::from("cached"));
             }
         }
         chat.advance_thinking();
         assert!(chat.entries.iter().filter_map(|entry| entry.action.as_ref()).all(
             |action| matches!(action, ToolActionState::Running { animation, .. } if animation.current() == "⠛")
         ));
-        assert!(
-            chat.entries
-                .iter()
-                .filter(|entry| entry.action.is_some())
-                .all(|entry| entry.render_key == Some(1) && entry.cached_lines.len() == 1)
-        );
-
-        for entry in &mut chat.entries {
-            if entry.action.is_some() {
-                entry.render_key = Some(2);
-                entry.cached_lines.push(Line::from("cached again"));
-            }
-        }
-
-        tx.send(ChatEvent::ToolSuccess {
+        tx.try_send(ChatEvent::ToolSuccess {
             id: "call-b".into(),
             output: "read".into(),
         })
         .unwrap();
-        tx.send(ChatEvent::ToolError {
+        tx.try_send(ChatEvent::ToolError {
             id: "call-a".into(),
             name: "run_command".into(),
             error: "failed".into(),
@@ -811,12 +762,6 @@ mod tests {
             .iter()
             .filter_map(|entry| entry.action.as_ref())
             .collect();
-        assert!(
-            chat.entries
-                .iter()
-                .filter(|entry| entry.action.is_some())
-                .all(|entry| entry.render_key.is_none() && entry.cached_lines.is_empty())
-        );
         assert!(matches!(
             actions[0],
             ToolActionState::Finished {
@@ -850,7 +795,7 @@ mod tests {
             0
         );
 
-        tx.send(ChatEvent::ToolCallMade {
+        tx.try_send(ChatEvent::ToolCallMade {
             id: "call-c".into(),
             name: "write_file".into(),
             args: serde_json::json!({}),

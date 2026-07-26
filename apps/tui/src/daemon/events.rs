@@ -1,23 +1,59 @@
 use std::time::{Duration, Instant};
 
-use kxai_client::EventStream;
-use kxai_protocol::EventFrame;
 use kxai_shared::event::Event;
 
 use crate::model::tasks::TaskListModel;
 
 use super::DaemonHandle;
+use super::service::{DaemonCommand, DaemonServiceEvent};
 
 // ponytail: fixed local retry; add backoff only if daemon discovery becomes remote.
 const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct DaemonPollResult {
+    pub disconnected: bool,
+    pub error: Option<String>,
+}
+
 impl DaemonHandle {
-    pub fn poll_events(&mut self, tasks: &mut TaskListModel, token_usage: &mut u64) -> bool {
-        let disconnected = loop {
-            let frame = match self.event_rx.try_recv() {
-                Ok(frame) => frame,
-                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break false,
-                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => break true,
+    pub fn poll_events(
+        &mut self,
+        tasks: &mut TaskListModel,
+        token_usage: &mut u64,
+    ) -> DaemonPollResult {
+        let mut result = DaemonPollResult {
+            error: self.pending_error.take(),
+            ..DaemonPollResult::default()
+        };
+        loop {
+            let service_event = match self.service.try_recv() {
+                Ok(event) => event,
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                    result.disconnected = true;
+                    break;
+                }
+            };
+            let frame = match service_event {
+                DaemonServiceEvent::DaemonEvent(frame) => frame,
+                DaemonServiceEvent::TasksRefreshed(new_tasks) => {
+                    tasks.tasks = new_tasks;
+                    continue;
+                }
+                DaemonServiceEvent::StatusRefreshed(status) => {
+                    self.apply_status(status);
+                    continue;
+                }
+                DaemonServiceEvent::CommandFailed { operation, message } => {
+                    result.error = Some(format!("Failed to {operation}: {message}"));
+                    continue;
+                }
+                DaemonServiceEvent::Disconnected(message) => {
+                    result.disconnected = true;
+                    result.error = Some(format!("Daemon disconnected: {message}"));
+                    continue;
+                }
             };
             match &frame.event.event {
                 Event::TaskCreated(_)
@@ -72,15 +108,9 @@ impl DaemonHandle {
                     tasks.push_event(&s);
                 }
             }
-        };
-
-        if let Ok(mut pending) = self.pending_tasks.try_lock()
-            && let Some(new_tasks) = pending.take()
-        {
-            tasks.tasks = new_tasks;
         }
 
-        disconnected
+        result
     }
 
     pub fn reconnect_due(&mut self) -> bool {
@@ -99,39 +129,14 @@ impl DaemonHandle {
 
     fn auto_refresh_now(&mut self) {
         self.last_refresh = Instant::now();
-        if let Some(ref client) = self.client {
-            let client = client.clone();
-            let pending = self.pending_tasks.clone();
-            tokio::spawn(async move {
-                let mut c = client.lock().await;
-                if let Ok(list) = c.list_tasks().await
-                    && let Ok(mut p) = pending.lock()
-                {
-                    *p = Some(list);
-                }
-                let _ = c.daemon_status().await;
-            });
+        if let Err(error) = self.service.try_send(DaemonCommand::Refresh) {
+            self.pending_error = Some(format!("Failed to refresh daemon: {error}"));
         }
     }
 
-    pub fn refresh(&mut self) {
-        self.auto_refresh_now();
-    }
-    pub(super) async fn forward_events(
-        mut sub: EventStream,
-        tx: tokio::sync::mpsc::UnboundedSender<EventFrame>,
-    ) {
-        loop {
-            match sub.recv().await {
-                Ok(Some(frame)) => {
-                    if tx.send(frame).is_err() {
-                        break;
-                    }
-                }
-                Ok(None) => break,
-                Err(_) => break,
-            }
-        }
+    pub fn refresh(&mut self) -> Result<(), super::DaemonCommandError> {
+        self.last_refresh = Instant::now();
+        self.service.try_send(DaemonCommand::Refresh)
     }
 }
 
@@ -145,7 +150,7 @@ mod tests {
         let mut tasks = TaskListModel::new();
         let mut tokens = 0;
 
-        assert!(daemon.poll_events(&mut tasks, &mut tokens));
+        assert!(daemon.poll_events(&mut tasks, &mut tokens).disconnected);
         assert!(!daemon.reconnect_due());
 
         daemon.last_refresh = Instant::now() - RECONNECT_INTERVAL;

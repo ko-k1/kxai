@@ -9,6 +9,9 @@ reading_order: 5
 
 # Memory Model
 
+Status: **Future design; no production memory hierarchy implementation** as of
+2026-07-26.
+
 > **⚠️ Aspirational design document.** The 4-layer memory hierarchy, context assembly
 > algorithm, cache strategy, and all memory types (Structural, Episodic, Semantic, Working)
 > described here are **not yet implemented**. Only the `MemoryStore` trait interface exists
@@ -309,4 +312,4 @@ Output: CompressedContext
 | [Knowledge Compression](../operations/knowledge-compression.md) | How context is reduced for AI invocation |
 | [Semantic Indexing](../operations/semantic-indexing.md) | Source of structural memory (symbols, graphs) |
 | [Workflow](../core/workflow.md) | How memory feeds the context assembly step |
-| [Glossary](glossary.md) | Memory-related terminology |
+| [Glossary](../glossary.md) | Memory-related terminology |

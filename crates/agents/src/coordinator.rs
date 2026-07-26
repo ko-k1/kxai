@@ -480,7 +480,7 @@ mod tests {
             tool_permissions: ToolPermissions {
                 read: true,
                 write: true,
-                execute: false,
+                bash: false,
             },
             retry_feedback: vec!["preserve API".into()],
         }

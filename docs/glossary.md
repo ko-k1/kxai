@@ -9,6 +9,9 @@ reading_order: 0
 
 # Glossary
 
+Status: **Mixed Current and Future terminology** as of 2026-07-26. Entries
+marked Design, Planned, Future, or Not implemented are not capability claims.
+
 ## A
 
 **A2A (Agent-to-Agent)** — Direct MCP communication between peer nodes at the same rank level. Sibling agents can call each other's MCP tools directly without going through a parent.
@@ -25,14 +28,19 @@ reading_order: 0
 
 **Agent Hierarchy** — *(Design / partially implemented)* Planned 3-tier structure: Root Coordinator → Domain Lead → Worker. Current architecture has no domain leads; `CoordinatorAgent` decomposes multi-file code tasks and `CodeWorkerAgent` executes one-writable-file child tasks.
 
-**Agent Runtime** — The core runtime component that manages agent lifecycle (spawn, execute, suspend, destroy).
+**Agent Runtime** — The core runtime component that schedules and supervises
+task-owned agent execution. The general suspend/destroy lifecycle design is
+not fully implemented.
 
 **Application Layer** — The `kxai-application` crate, which composes agents,
 provider backends, repositories, clients, and interactive tool catalogs. It is
 the permitted convergence point for lower-layer dependencies and contains no
 transport controller or UI rendering.
 
-**Append-Only Log** — The event store where all system events are recorded in order. Enables replay, rollback, and audit.
+**Append-Only Log** — *(Future)* A durable ordered event store suitable for
+audit or state reconstruction. Current kxai has only a bounded volatile
+`EventJournal` for observation replay; it does not provide rollback or durable
+audit.
 
 ## B
 
@@ -44,15 +52,24 @@ transport controller or UI rendering.
 
 **Capability** — A permission granted to an agent, defined as a resource pattern + allowed actions.
 
-**CapabilityGrant** — A signed token issued by a parent node to its child at spawn time, listing the child's permitted tools and constraints. Presented with every MCP tool call for permission verification.
+**CapabilityGrant** — *(Future MCP design)* A signed token issued by a parent
+node to a child. No signed grant or MCP verification path exists today.
 
 **Capability Security** — The security model where agents have explicit, scoped permissions enforced at every operation.
 
-**CCR (Compress-Cache-Retrieve)** — *(Helper / planned retrieval surface)* A compaction pattern where original payloads are stored by BLAKE3-derived hash and compacted text can reference them with `<<ccr:HASH>>` markers. Current helper stores are in-memory, file-backed, and no-op; the `/compact` slash command archives removed messages separately and does not expose CCR retrieval.
+**CCR (Compress-Cache-Retrieve)** — *(Not implemented)* A proposed compaction
+pattern where original payloads are stored by hash and compacted text refers
+to them through a retrieval marker. Phase 10 removed the uncalled TUI helper
+prototype; production compaction uses versioned session archives and exposes
+no CCR marker or retrieval tool.
 
 **Change Proposal** — A packaged set of file changes produced by a worker, submitted for validation and merge.
 
-**Chat Compaction** — The implemented TUI `/compact` operation for chat history. It deterministically keeps the last 5 messages, prepends a local summary of earlier messages, archives removed messages under `.kxai/session/{uuid}/compactions/{ts}-raw.jsonl`, and resets session token usage without calling an LLM.
+**Chat Compaction** — The implemented TUI manual/automatic whole-turn
+reduction flow. It requests a shrinking summary from the daemon `compactor`
+profile, falls back to a structured local summary, retains the current and
+queued turn, and transactionally writes a versioned archive, message log, and
+session index.
 
 **ChatConfig** — *(See ConversationalAgent)* Configuration for the conversational agent: `allow_destructive`, `max_turns`, `max_turn_continuations`, `max_tokens`, and `system_prompt`. `max_turns` is the per-chunk model-turn limit; `max_turn_continuations` controls how many automatic chunks may follow. The final `Reached maximum turn limit.` message is emitted only after the total guard is exhausted.
 
@@ -62,7 +79,10 @@ transport controller or UI rendering.
 
 **CLI** — Command-line interface for interacting with the system (`kxai task create`, `kxai chat`, `kxai status`, etc.).
 
-**Code Graph** — *(Design / not yet implemented)* The semantic index's graph of code relationships. `kxai-semantic` crate has parser stubs only.
+**Code Graph** — *(Experimental)* The in-memory node/edge collection in the
+quarantined `kxai-semantic` workspace crate. Its collection helpers are real,
+but parsing, indexing, querying, impact analysis, and persistence are not
+implemented and return explicit `NotImplemented` errors.
 
 **CodeWorkerAgent** — The concrete `kxai-agents` behavior for a validated
 file-scoped code task. It consumes an immutable `WorkerContext`, runs the
@@ -118,9 +138,13 @@ general-purpose knowledge worker.
 
 **Event** — A typed message on the event bus representing something that happened in the system.
 
-**Event Bus** — The publish/subscribe communication backbone. All agent and system communication goes through it.
+**Event Bus** — The bounded publish/subscribe observation boundary. Runtime
+commands and worker outcomes use separate reliable channels; correctness does
+not depend on live event delivery.
 
-**Event Sourcing** — Storing all state changes as an append-only sequence of events. Enables full auditability and replay.
+**Event Sourcing** — *(Future)* Storing all authoritative state changes as an
+append-only sequence. Current kxai does not use event sourcing; its bounded
+volatile journal supports observation replay only.
 
 ## F
 
@@ -150,11 +174,16 @@ general-purpose knowledge worker.
 
 **LLM (Large Language Model)** — The inference engine used by agents for semantic reasoning. Treated as a pluggable component behind the SamplingBackend trait.
 
-**LLM Session Compaction** — *(Helper / not wired to `/compact`)* A compaction helper path where `PipelineOrchestrator::run_session_compaction(..., Some(compact_backend), ...)` can ask a `ChatBackend` to summarize messages via `llm_extract`. Present in code, but not used by the current slash command.
+**LLM Session Compaction** — *(Implemented in the TUI)* Whole-turn chat
+compaction that asks the daemon `compactor` profile for a shrinking summary,
+uses a structured local fallback, retains the current/queued turn, and
+transactionally persists a versioned archive, message log, and session index.
 
-**Lock** — A mechanism to prevent conflicting concurrent modifications. See Semantic Lock.
+**Lock** — A synchronization mechanism. Current repository mutation uses local
+adapter locks and optimistic content hashes; semantic locks are Future.
 
-**Log Store** — The central append-only log service. Every node writes a log entry for each operation. Agents read the Log Store before think() to assemble cluster-state context. Exposes MCP tools: log/append, log/query, log/replay.
+**Log Store** — *(Future MCP design)* A proposed durable cluster log service.
+No Log Store or `log/*` MCP tools exist today.
 
 ## M
 
@@ -230,13 +259,22 @@ client and server. It is distinct from the future MCP design documents.
 
 **Semantic Conflict** — A conflict where a change breaks a meaning-level contract (trait, interface, schema) even if no file lines overlap.
 
-**Semantic Index** — *(Design / not yet implemented)* The deterministic code understanding layer. `kxai-semantic` crate has parser struct definitions (tree-sitter stubs) but no working analysis pipeline.
+**Semantic Index** — *(Experimental / not implemented)* The proposed
+deterministic code-understanding layer. The non-publishable `kxai-semantic`
+workspace crate exposes quarantined contracts and tested in-memory graph and
+symbol-table helpers, but every analysis pipeline entry point returns an
+explicit `NotImplemented` error and production packages cannot depend on it.
 
-**Semantic Lock** — A lock on a meaning-level resource (trait, interface, schema) rather than a file.
+**Semantic Lock** — *(Future)* A proposed lock on a meaning-level resource.
+No semantic lock manager exists today.
 
 **Semantic Memory** — High-level knowledge about coding style, architecture decisions, and design tradeoffs.
 
-**Smart Compaction** — *(Partial / planned)* The richer compaction pipeline under `apps/tui/src/compaction/` for safety filtering, lossless reformatting, routing, offloading, progressive compression, advanced compression, conservative filtering, and optional CCR markers. It is separate from the currently wired deterministic `/compact` chat command.
+**Smart Compaction** — The former name for an uncalled prototype family
+removed in Phase 10. Current TUI compaction performs whole-turn split,
+LLM extraction with structured local fallback, shrink validation, and
+transactional versioned session archival. A richer adaptive pipeline is
+Future, not dormant production code.
 
 **Snapshot** — An isolated, immutable view of the repository at a point in time, given to a worker for exclusive access.
 
@@ -260,7 +298,7 @@ client and server. It is distinct from the future MCP design documents.
 
 **Token Budget** — A limit on the number of LLM tokens a task can consume. Prevents token runaway.
 
-**Tool** — An executable capability registered with the ConversationalAgent. Defined by a `ToolDef` (name, description, JSON Schema for args) and an async `call` method. Current catalogs may include `search_files`, `grep_code`, `read_file`, `write_file`, structured `run_command`, and `run_agent_task`; profile permissions determine which are present.
+**Tool** — An executable capability registered with the ConversationalAgent. Defined by a `ToolDef` (name, description, JSON Schema for args) and an async `call` method. Current catalogs may include `search_files`, `grep_code`, `read_file`, `write_file`, structured `run_command`, `run_shell`, and `run_agent_task`; profile permissions determine which are present.
 
 **ToolCall** — A structured request from the LLM to invoke a tool. Contains `id` (correlation), `name`, and `args` matching the tool's JSON Schema. The `ConversationalAgent` routes `ToolCall`s to the matching `Tool` and returns the `ToolResult` back to the LLM.
 

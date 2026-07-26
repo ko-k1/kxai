@@ -7,9 +7,9 @@ use ratatui::{
     widgets::{Block, BorderType, Borders, Paragraph, Wrap},
 };
 
+use crate::app::{ChatPaneRenderState, SessionCatalogView, SessionListItem};
 use crate::model::chat::{ChatModel, SLASH_COMMANDS, displayed_slash_commands};
-use crate::session::{SessionInfo, SessionStore};
-use crate::view::theme::*;
+use crate::theme::*;
 
 use super::wrap_line_raw;
 
@@ -150,15 +150,16 @@ fn mention_anchor(chat: &ChatModel, thinking_wave_phase: f64, input_area: Rect) 
 pub(super) fn render_chat_overlays(
     f: &mut Frame,
     chat: &mut ChatModel,
-    store: &SessionStore,
+    pane_render: &mut ChatPaneRenderState,
+    sessions: &SessionCatalogView,
     area: Rect,
 ) {
     if chat.show_help {
-        render_help_overlay(f, chat, area);
+        render_help_overlay(f, &mut pane_render.help_area, area);
     }
 
     if chat.show_agent_picker {
-        render_agent_picker(f, chat, area);
+        render_agent_picker(f, chat, &mut pane_render.agent_picker_area, area);
     }
 
     if chat.show_theme_picker {
@@ -166,7 +167,13 @@ pub(super) fn render_chat_overlays(
     }
 
     if chat.show_session_picker {
-        render_session_picker(f, chat, store, area);
+        render_session_picker(
+            f,
+            chat,
+            &mut pane_render.session_picker_area,
+            sessions,
+            area,
+        );
     }
 }
 
@@ -191,7 +198,7 @@ fn should_show_slash_pane_for_state(
     !shell_visible && !pending_confirmation && input.starts_with('/')
 }
 
-fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
+fn render_help_overlay(f: &mut Frame, help_area: &mut Rect, area: Rect) {
     use ratatui::widgets::Wrap;
 
     fn hdr(s: &str) -> Line<'static> {
@@ -239,7 +246,7 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
     content.push(mutd(" Click anywhere or press Esc to close"));
 
     let popup_area = super::super::centered_rect(area, 52, 52);
-    chat.help_area = popup_area;
+    *help_area = popup_area;
 
     let block = Block::default()
         .borders(Borders::ALL)
@@ -261,7 +268,12 @@ fn render_help_overlay(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
     );
 }
 
-fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
+fn render_agent_picker(
+    f: &mut Frame,
+    chat: &mut ChatModel,
+    agent_picker_area: &mut Rect,
+    area: Rect,
+) {
     use crate::model::chat::AgentType;
     use ratatui::widgets::Wrap;
 
@@ -329,7 +341,7 @@ fn render_agent_picker(f: &mut Frame, chat: &mut ChatModel, area: Rect) {
         width: popup_w,
         height: popup_h,
     };
-    chat.agent_picker_area = popup_area;
+    *agent_picker_area = popup_area;
 
     let block = Block::default()
         .borders(Borders::ALL)
@@ -490,12 +502,18 @@ fn render_theme_picker(f: &mut Frame, chat: &ChatModel, area: Rect) {
     );
 }
 
-fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionStore, area: Rect) {
+fn render_session_picker(
+    f: &mut Frame,
+    chat: &mut ChatModel,
+    session_picker_area: &mut Rect,
+    catalog: &SessionCatalogView,
+    area: Rect,
+) {
     use ratatui::widgets::Wrap;
 
     let popup_area = super::super::centered_rect(area, 70, 62);
-    chat.session_picker_area = popup_area;
-    let sessions = chat.session_picker_sessions(&store.sessions);
+    *session_picker_area = popup_area;
+    let sessions = session_picker_sessions(chat, &catalog.sessions);
     chat.clamp_session_picker_selection(sessions.len());
 
     let block = Block::default()
@@ -528,7 +546,7 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
         Line::from(""),
     ];
 
-    if store.sessions.is_empty() {
+    if catalog.sessions.is_empty() {
         content.push(Line::from(Span::styled(
             "  No saved sessions",
             Style::default().fg(theme().muted),
@@ -550,7 +568,7 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
             content.push(session_line(
                 info,
                 actual_idx == selected,
-                Some(info.id) == store.current_id,
+                Some(info.id) == catalog.current_id,
                 popup_area.width.saturating_sub(6) as usize,
             ));
         }
@@ -601,7 +619,7 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
     );
 
     if let Some(session_id) = chat.pending_session_delete {
-        render_session_delete_confirmation(f, session_id, store, area);
+        render_session_delete_confirmation(f, session_id, catalog, area);
         return;
     }
 
@@ -621,10 +639,10 @@ fn render_session_picker(f: &mut Frame, chat: &mut ChatModel, store: &SessionSto
 fn render_session_delete_confirmation(
     f: &mut Frame,
     session_id: uuid::Uuid,
-    store: &SessionStore,
+    catalog: &SessionCatalogView,
     area: Rect,
 ) {
-    let info = store.sessions.iter().find(|info| info.id == session_id);
+    let info = catalog.sessions.iter().find(|info| info.id == session_id);
     let title = info
         .map(session_title)
         .unwrap_or_else(|| session_id.to_string());
@@ -689,7 +707,7 @@ fn session_search_line(query: &str, max_width: usize) -> Line<'static> {
 }
 
 fn session_line(
-    info: &SessionInfo,
+    info: &SessionListItem,
     selected: bool,
     is_current: bool,
     max_width: usize,
@@ -734,12 +752,45 @@ fn session_line(
     .style(style)
 }
 
-fn session_title(info: &SessionInfo) -> String {
-    ChatModel::session_picker_title(info)
+fn session_title(info: &SessionListItem) -> String {
+    let title = info.title.trim();
+    if title.is_empty() {
+        "Untitled".to_string()
+    } else {
+        title.to_string()
+    }
 }
 
 fn short_session_id(id: uuid::Uuid) -> String {
-    ChatModel::session_picker_short_id(id)
+    id.to_string().chars().take(8).collect()
+}
+
+fn session_picker_sessions<'a>(
+    chat: &ChatModel,
+    sessions: &'a [SessionListItem],
+) -> Vec<&'a SessionListItem> {
+    let query = chat.session_search.trim().to_ascii_lowercase();
+    let mut filtered = sessions
+        .iter()
+        .filter(|info| {
+            if query.is_empty() {
+                return true;
+            }
+            [
+                session_title(info),
+                info.id.to_string(),
+                short_session_id(info.id),
+                info.agent.clone(),
+                info.model.clone(),
+                format_ts(info.updated_at),
+            ]
+            .iter()
+            .any(|field| field.to_ascii_lowercase().contains(&query))
+        })
+        .collect::<Vec<_>>();
+    filtered.sort_by_key(|info| info.updated_at);
+    filtered.reverse();
+    filtered
 }
 
 fn format_ts(ts: DateTime<Utc>) -> String {

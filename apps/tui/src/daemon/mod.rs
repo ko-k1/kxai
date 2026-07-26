@@ -3,22 +3,25 @@ mod chat;
 mod connect;
 mod endpoint;
 mod events;
+mod service;
 
 pub use chat::DaemonChatBackend;
 pub use endpoint::SharedDaemonEndpoint;
+pub use service::DaemonCommandError;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
 use std::time::Instant;
 
 use kxai_client::DaemonClient;
-use kxai_protocol::{AgentProfileEntry, DaemonEndpoint, EventFrame, ProviderStatus, TaskSummary};
+use kxai_protocol::{AgentProfileEntry, DaemonEndpoint, ProviderStatus};
 use tokio::sync::Mutex;
+
 pub struct DaemonHandle {
     client: Option<Arc<Mutex<DaemonClient>>>,
-    event_rx: tokio::sync::mpsc::UnboundedReceiver<EventFrame>,
-    pending_tasks: Arc<StdMutex<Option<Vec<TaskSummary>>>>,
+    service: service::DaemonService,
     last_refresh: Instant,
+    pending_error: Option<String>,
     project_root: Option<String>,
     agent_profiles: HashMap<String, AgentProfileEntry>,
     llm_model: Option<String>,

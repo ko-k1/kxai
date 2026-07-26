@@ -6,7 +6,7 @@ use ratatui::{
 };
 
 use crate::app::App;
-use crate::view::theme::*;
+use crate::theme::*;
 
 pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
     let header_style = Style::default()
@@ -20,8 +20,8 @@ pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
         .collect::<Row>()
         .height(1);
 
-    let rows = app.tasks.tasks.iter().enumerate().map(|(i, task)| {
-        let style = if i == app.tasks.selected {
+    let rows = app.task.list.tasks.iter().enumerate().map(|(i, task)| {
+        let style = if i == app.task.list.selected {
             Style::default().bg(theme().selected)
         } else {
             Style::default()

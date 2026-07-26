@@ -7,8 +7,8 @@ use crate::id::TaskId;
 pub struct ToolPermissions {
     pub write: bool,
     pub read: bool,
-    #[serde(default)]
-    pub execute: bool,
+    #[serde(default, alias = "execute", alias = "shell")]
+    pub bash: bool,
 }
 
 impl Default for ToolPermissions {
@@ -16,7 +16,7 @@ impl Default for ToolPermissions {
         Self {
             write: true,
             read: true,
-            execute: false,
+            bash: false,
         }
     }
 }
@@ -194,12 +194,12 @@ mod tests {
     }
 
     #[test]
-    fn legacy_tool_permissions_default_execute_to_false() {
+    fn legacy_tool_permissions_default_bash_to_false() {
         let permissions: ToolPermissions =
             serde_json::from_str(r#"{"read":true,"write":true}"#).unwrap();
 
         assert!(permissions.read);
         assert!(permissions.write);
-        assert!(!permissions.execute);
+        assert!(!permissions.bash);
     }
 }

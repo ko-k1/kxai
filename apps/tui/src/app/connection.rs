@@ -19,17 +19,18 @@ impl App {
             .map(|chat| chat.current_agent.profile_name());
         let status_message =
             provider_status_message(&daemon, active_profile).unwrap_or_else(|| "Connected".into());
-        self.chat_daemon_endpoint
+        self.connection
+            .chat_daemon_endpoint
             .replace(daemon.endpoint().cloned());
-        self.daemon = daemon;
-        self.tasks = TaskListModel {
+        self.connection.daemon = daemon;
+        self.task.list = TaskListModel {
             tasks,
             ..TaskListModel::new()
         };
         self.rebind_session_store_to_daemon();
         self.refresh_chat_runtime();
-        self.connected = true;
-        self.status_message = status_message;
+        self.connection.connected = true;
+        self.connection.status_message = status_message;
         self.mode = if return_to_chat {
             Mode::Chat
         } else {
@@ -55,63 +56,74 @@ impl App {
         connect: impl Future<Output = ConnectionResult> + Send + 'static,
     ) {
         self.start_connection(connect);
-        self.status_message = "Connecting…".into();
+        self.connection.status_message = "Connecting…".into();
     }
 
     fn start_connection(
         &mut self,
         connect: impl Future<Output = ConnectionResult> + Send + 'static,
     ) {
+        self.connection.task = None;
         let (tx, rx) = tokio::sync::oneshot::channel();
-        tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             let _ = tx.send(connect.await);
         });
-        self.connection_rx = Some(rx);
+        self.connection.result_rx = Some(rx);
+        self.connection.task = Some(crate::supervisor::OwnedTask::new(task));
     }
 
     pub fn is_connecting(&self) -> bool {
-        self.connection_rx.is_some()
+        self.connection.result_rx.is_some()
     }
 
     pub fn is_starting(&self) -> bool {
-        self.initial_connection && self.is_connecting()
+        self.connection.initial && self.is_connecting()
     }
 
     pub fn is_user_connecting(&self) -> bool {
-        self.is_connecting() && self.status_message == "Connecting…"
+        self.is_connecting() && self.connection.status_message == "Connecting…"
     }
 
     pub fn poll_connection(&mut self) {
-        let Some(rx) = self.connection_rx.as_mut() else {
+        let Some(rx) = self.connection.result_rx.as_mut() else {
             return;
         };
         let result = match rx.try_recv() {
             Ok(result) => result,
             Err(tokio::sync::oneshot::error::TryRecvError::Empty) => return,
             Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
-                self.connection_rx = None;
-                self.initial_connection = false;
+                self.connection.result_rx = None;
+                self.connection.task = None;
+                self.connection.initial = false;
+                self.connection.status_message =
+                    "Daemon connection task stopped unexpectedly".into();
                 return;
             }
         };
-        self.connection_rx = None;
-        self.initial_connection = false;
+        self.connection.result_rx = None;
+        self.connection.task = None;
+        self.connection.initial = false;
         match result {
             Ok((daemon, tasks)) => self.apply_daemon_connection(daemon, tasks),
-            Err(_) => self.status_message = "Daemon not found — start kxaid".into(),
+            Err(error) => {
+                self.connection.status_message = format!("Daemon connection failed: {error}")
+            }
         }
     }
 
     pub fn auto_reconnect(&mut self) {
-        if !self.connected && !self.is_connecting() && self.daemon.reconnect_due() {
+        if !self.connection.connected
+            && !self.is_connecting()
+            && self.connection.daemon.reconnect_due()
+        {
             self.start_connection(DaemonHandle::connect());
         }
     }
 
     pub fn handle_daemon_disconnect(&mut self) {
-        self.connected = false;
-        self.chat_daemon_endpoint.clear();
-        self.daemon = DaemonHandle::disconnected();
+        self.connection.connected = false;
+        self.connection.chat_daemon_endpoint.clear();
+        self.connection.daemon = DaemonHandle::disconnected();
         self.start_connection(DaemonHandle::connect());
     }
 }
@@ -130,10 +142,27 @@ mod tests {
 
         app.start_user_connection(future::pending::<ConnectionResult>());
 
-        assert!(!app.connected);
+        assert!(!app.connection.connected);
         assert!(app.is_connecting());
         assert!(app.is_starting());
-        assert_eq!(app.status_message, "Connecting…");
+        assert_eq!(app.connection.status_message, "Connecting…");
+    }
+
+    #[tokio::test]
+    async fn dropping_app_cancels_pending_connection_attempt() {
+        let mut app = App::new_disconnected();
+        app.start_user_connection(future::pending::<ConnectionResult>());
+        let abort_handle = app
+            .connection
+            .task
+            .as_ref()
+            .expect("connection task")
+            .abort_handle();
+
+        drop(app);
+        tokio::task::yield_now().await;
+
+        assert!(abort_handle.is_finished());
     }
 
     #[tokio::test]
@@ -153,23 +182,27 @@ mod tests {
         .await
         .unwrap();
 
-        assert!(!app.connected);
+        assert!(!app.connection.connected);
         assert!(!app.is_starting());
-        assert_eq!(app.status_message, "Daemon not found — start kxaid");
+        assert!(
+            app.connection
+                .status_message
+                .starts_with("Daemon connection failed:")
+        );
     }
 
     #[tokio::test]
     async fn daemon_disconnect_starts_reconnect() {
         let mut app = App::new_disconnected();
-        app.connected = true;
-        app.initial_connection = false;
+        app.connection.connected = true;
+        app.connection.initial = false;
 
         app.handle_daemon_disconnect();
 
-        assert!(!app.connected);
+        assert!(!app.connection.connected);
         assert!(app.is_connecting());
         assert!(!app.is_user_connecting());
         assert!(!app.is_starting());
-        assert!(app.chat_daemon_endpoint.current().is_none());
+        assert!(app.connection.chat_daemon_endpoint.current().is_none());
     }
 }

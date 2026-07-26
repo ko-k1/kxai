@@ -94,11 +94,18 @@ All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, n
 | [Testing Strategy](docs/quality/testing-strategy.md) | Mock-first, multi-level testing |
 | [Interaction Model](docs/agents/interaction-model.md) | CLI, TUI, GUI, web dashboard, TCP/HTTP API |
 | [Project Structure](docs/architecture/project-structure.md) | Crate layout and dependency rules |
+| [Generated Dependency Graph](docs/generated/crate-dependencies.md) | Current direct workspace dependencies from `cargo metadata` |
+| [Phase 0/12 Release Evidence](docs/quality/phase-12-performance-baseline.md) | Baseline/current benchmarks, binaries, memory, coverage, and reproduction |
 | [Phase 3 Package Migration](docs/migrations/phase-3-package-skeleton.md) | New protocol/application crates and changed Rust paths |
 | [Phase 4 Protocol Migration](docs/migrations/phase-4-protocol-decomposition.md) | Versioned envelopes, DTO paths, privacy breaks, and compatibility |
 | [Phase 5 Infrastructure Migration](docs/migrations/phase-5-infrastructure-adapters.md) | Adapter paths, production type renames, resource limits, and validation semantics |
 | [Phase 6 Agent Migration](docs/migrations/phase-6-agent-behaviors.md) | Code-worker construction, application composition, coordinator lifecycle, and removed Rust APIs |
 | [Phase 7 Daemon Migration](docs/migrations/phase-7-daemon-application.md) | Application services, cursor/gap subscriptions, config defaults, and owned shutdown |
+| [Phase 8 Client Migration](docs/migrations/phase-8-typed-client-discovery.md) | Complete daemon endpoints, strict protocol errors, discovery order, and reconnect/resync |
+| [Phase 9 CLI Migration](docs/migrations/phase-9-cli-adapters.md) | Gateway ownership, shared task flow, output contracts, and stable exits |
+| [Phase 10 TUI Migration](docs/migrations/phase-10-tui-state-persistence.md) | Reducer/services, bounded delivery, transactional sessions, and terminal verification |
+| [Phase 11 GUI/Semantic Migration](docs/migrations/phase-11-gui-semantic-quarantine.md) | Pure GUI behavior, active-client gateway, bounded event memory, and explicit semantic unsupported contracts |
+| [0.1.0 Compatibility Migration](docs/migrations/phase-12-compatibility-release.md) | Consolidated Rust API, runtime, validation, protocol, endpoint, config, and session migration |
 | [Self-Contained](docs/operations/self-contained.md) | Zero-external-dependency design, build/runtime/platform isolation |
 | [Future Directions](docs/vision/future-directions.md) | Self-improving scheduler, negotiation protocol, CRDT, recursive agents |
 
@@ -120,24 +127,54 @@ cargo build --workspace --exclude kxai-gui
 cargo run -p kxaid -- --http-port 8080
 
 # Start a chat session (default entry point)
-cargo run -p kxai
+cargo run -p kxai-cli
 
 # Or explicitly:
-cargo run -p kxai -- chat
+cargo run -p kxai-cli -- chat
 
 # Submit a task via CLI (power users / scripting)
-cargo run -p kxai -- task create "test task" --targets src/main.rs
+cargo run -p kxai-cli -- task create "test task" --targets src/main.rs
+
+# Submit to an already configured daemon
+cargo run -p kxai-cli -- task create "test task" --targets src/main.rs --connect
+
+# Machine-readable status/config/results (trace and log use NDJSON)
+cargo run -p kxai-cli -- --output json status
 
 # Open terminal dashboard with task list, chat, and node graph
 cargo run -p kxai-tui
 ```
 
-All state is kept at the project root: `.kxai/kxai.toml` (config), `.kxai/daemon.json` (port file), `.kxai/store/` (content-addressed blob data).
+Project state is kept under `.kxai/`: `kxai.toml` is configuration,
+`daemon.json` is the atomically replaced daemon endpoint record, and `store/`
+contains content-addressed repository data. A user-wide endpoint record may
+also be published so clients outside the project can discover the daemon; see
+[Self-Contained](docs/operations/self-contained.md#state).
+
+CLI exit statuses are stable: `0` success, `1` internal failure, `2` invalid
+input, `3` unavailable daemon/stream, `4` unsupported operation, and `5`
+operation/task failure. Interactive `chat` and `start` commands support text
+output only. See the [Phase 9 CLI migration
+guide](docs/migrations/phase-9-cli-adapters.md) for scripting and compatibility
+details.
+
+The TUI now uses grouped state, reducer/effect input, supervised bounded
+daemon/shell services, and a versioned recoverable session store. Existing
+sessions migrate automatically; back up `.kxai/session/` before downgrading.
+See the [Phase 10 TUI state and persistence migration
+guide](docs/migrations/phase-10-tui-state-persistence.md).
+
+The Windows-focused GUI now isolates pure reducer/model behavior from GPUI and
+reuses its active complete daemon endpoint for every task operation. The
+experimental semantic crate is workspace-tested but cannot report placeholder
+analysis success or be consumed by production packages. See the
+[Phase 11 GUI and semantic migration
+guide](docs/migrations/phase-11-gui-semantic-quarantine.md).
 
 ## Quick Start: Your First Chat
 
 ```bash
-cargo run -p kxai
+cargo run -p kxai-cli
 # → opens interactive chat with the mock provider by default.
 # → pass --provider or configure .kxai/kxai.toml for a real LLM.
 ```

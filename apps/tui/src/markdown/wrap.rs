@@ -2,7 +2,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthChar;
 
-use crate::view::theme::theme;
+use crate::theme::theme;
 
 /// Return the terminal display width of a character.
 /// Emoji and full-width CJK chars → 2, normal ASCII → 1, zero-width → 0.

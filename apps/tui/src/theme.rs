@@ -1,3 +1,7 @@
+//! TUI theme state and persistence service.
+//!
+//! Kept outside `view` so rendering remains free of direct filesystem I/O.
+
 use std::{
     cell::{Cell, RefCell},
     fs,
@@ -301,6 +305,7 @@ impl From<Theme> for ThemeFile {
     }
 }
 
+#[inline]
 pub fn theme() -> Theme {
     ACTIVE_THEME.get()
 }

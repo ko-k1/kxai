@@ -87,7 +87,7 @@ impl ChatBackend for SamplingChatBackend {
         system_prompt: Option<&str>,
         tool_defs: &[ToolDef],
         request_context: &LlmRequestContext,
-        stream_tx: mpsc::UnboundedSender<ChatStreamDelta>,
+        stream_tx: mpsc::Sender<ChatStreamDelta>,
     ) -> Result<ChatResponse, ChatFailure> {
         let (conversation, manifest) =
             Self::prepare(messages, system_prompt, tool_defs, request_context);

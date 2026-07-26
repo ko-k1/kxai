@@ -9,7 +9,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 
 use super::http::{
     ClassifiedProviderError, STREAM_IDLE_TIMEOUT, classify_llm_error, classify_reqwest_error,
@@ -277,7 +277,7 @@ impl GeminiParts {
     fn push(
         &mut self,
         part: serde_json::Value,
-        stream_tx: Option<&UnboundedSender<ChatStreamDelta>>,
+        stream_tx: Option<&Sender<ChatStreamDelta>>,
     ) -> Result<(), String> {
         let retained_bytes = serde_json::to_vec(&part)
             .map_err(|error| format!("failed to measure Gemini stream part: {error}"))?
@@ -290,12 +290,14 @@ impl GeminiParts {
             if part["thought"].as_bool().unwrap_or(false) {
                 self.reasoning.push_str(text);
                 if let Some(tx) = stream_tx {
-                    let _ = tx.send(ChatStreamDelta::reasoning(text));
+                    kxai_core::chat::try_send_stream_delta(tx, ChatStreamDelta::reasoning(text))
+                        .map_err(|error| error.to_string())?;
                 }
             } else {
                 self.content.push_str(text);
                 if let Some(tx) = stream_tx {
-                    let _ = tx.send(ChatStreamDelta::content(text));
+                    kxai_core::chat::try_send_stream_delta(tx, ChatStreamDelta::content(text))
+                        .map_err(|error| error.to_string())?;
                 }
             }
         }
@@ -383,7 +385,7 @@ fn apply_stream_response(
     parts: &mut GeminiParts,
     usage: &mut Option<GeminiUsageMetadata>,
     terminal: &mut bool,
-    stream_tx: &UnboundedSender<ChatStreamDelta>,
+    stream_tx: &Sender<ChatStreamDelta>,
 ) -> Result<(), GeminiStreamError> {
     if let Some(error) = &response.error {
         return Err(GeminiStreamError::Provider(error.clone()));
@@ -536,7 +538,7 @@ impl SamplingBackend for GeminiBackend {
     async fn think_stream(
         &self,
         conversation: Conversation,
-        stream_tx: UnboundedSender<ChatStreamDelta>,
+        stream_tx: Sender<ChatStreamDelta>,
     ) -> Result<Response, LLMError> {
         let url = format!(
             "{}/v1beta/models/{}:streamGenerateContent?alt=sse",

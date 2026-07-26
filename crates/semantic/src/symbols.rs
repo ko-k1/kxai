@@ -1,6 +1,8 @@
+//! Experimental symbol value types and in-memory table.
+
 use crate::parser::SourceSpan;
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum SymbolKind {
     Function,
     Struct,
@@ -13,20 +15,20 @@ pub enum SymbolKind {
     Macro,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Visibility {
     Public,
     PubCrate,
     Private,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Reference {
     pub file: String,
     pub span: SourceSpan,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Symbol {
     pub name: String,
     pub kind: SymbolKind,
@@ -75,5 +77,39 @@ impl SymbolTable {
 impl Default for SymbolTable {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn symbol(name: &str, module_path: &[&str], file: &str) -> Symbol {
+        Symbol {
+            name: name.into(),
+            kind: SymbolKind::Function,
+            module_path: module_path.iter().map(|part| (*part).into()).collect(),
+            span: SourceSpan { start: 0, end: 1 },
+            visibility: Visibility::Public,
+            file: file.into(),
+            references: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn symbol_table_queries_store_real_entries() {
+        let mut table = SymbolTable::new();
+        table.add(symbol("reduce", &["gui", "model"], "model.rs"));
+        table.add(symbol("reduce", &["tui", "update"], "reducer.rs"));
+
+        assert_eq!(table.lookup("reduce").len(), 2);
+        assert_eq!(
+            table
+                .lookup_in_module("reduce", &["gui".into(), "model".into()])
+                .len(),
+            1
+        );
+        assert_eq!(table.symbols_in_file("model.rs").len(), 1);
+        assert_eq!(table.all().len(), 2);
     }
 }

@@ -18,6 +18,7 @@ ALLOWED_INTERNAL_DEPENDENCIES: dict[str, set[str]] = {
     "kxai-core": {"kxai-shared"},
     "kxai-protocol": {"kxai-shared"},
     "kxai-client": {"kxai-shared", "kxai-protocol"},
+    "kxai-semantic": set(),
     "kxai-infrastructure": {"kxai-shared", "kxai-core"},
     "kxai-agents": {"kxai-shared", "kxai-core"},
     "kxai-application": {
@@ -28,6 +29,7 @@ ALLOWED_INTERNAL_DEPENDENCIES: dict[str, set[str]] = {
         "kxai-infrastructure",
         "kxai-agents",
     },
+    "kxai-semantic": set(),
 }
 
 # Metadata cannot identify which module supplied a symbol. These narrow source
@@ -94,6 +96,65 @@ PORT_ONLY_DAEMON_CONNECTION = re.compile(
     r'DaemonClient::connect_to\s*\(\s*"127\.0\.0\.1"'
     r"|\bchat_daemon_port\b"
 )
+CLI_RUNTIME_ASSEMBLY = re.compile(
+    r"\b(?:Runtime|EventBus|Scheduler)::new\s*\("
+    r"|\b(?:ApplicationBehaviorFactory|FilesystemRepository|InMemoryRepository"
+    r"|CommandValidationPipeline|TransactionalWorkflowDriver)\b"
+    r"|\bprovider::(?:create_backend|resolve_api_key)\s*\("
+)
+COMMAND_LEVEL_PROCESS_EXIT = re.compile(r"\b(?:std::)?process::exit\s*\(")
+REQUIRED_CLI_BOOTSTRAP_SYMBOLS = (
+    "load_daemon_config",
+    "bootstrap_daemon_runtime",
+)
+REMOVED_TUI_PROTOTYPE_PATHS = (
+    "apps/tui/src/compaction/algorithms.rs",
+    "apps/tui/src/compaction/auto_tune.rs",
+    "apps/tui/src/compaction/ccr.rs",
+    "apps/tui/src/compaction/conservative.rs",
+    "apps/tui/src/compaction/crusher.rs",
+    "apps/tui/src/compaction/dedup.rs",
+    "apps/tui/src/compaction/offload.rs",
+    "apps/tui/src/compaction/precall.rs",
+    "apps/tui/src/compaction/progressive.rs",
+    "apps/tui/src/compaction/reformat.rs",
+    "apps/tui/src/compaction/router.rs",
+    "apps/tui/src/compaction/safety.rs",
+    "apps/tui/src/compaction/skeleton.rs",
+    "apps/tui/src/session/learnings.rs",
+    "apps/tui/src/view/theme.rs",
+)
+TUI_FILESYSTEM_IO = re.compile(
+    r"\b(?:std|tokio)::fs\b"
+    r"|\bfs::(?:canonicalize|copy|create_dir|metadata|read|remove|rename|write)"
+    r"|\b(?:File|OpenOptions)::open\s*\("
+)
+UNBOUNDED_CHANNEL = re.compile(
+    r"\b(?:UnboundedSender|UnboundedReceiver|unbounded_channel)\b"
+)
+CHAT_CHANNEL_MARKER = re.compile(
+    r"\b(?:AgentEvent|ChatEvent|ChatResponse|ChatStreamDelta|EventFrame)\b"
+)
+FORBIDDEN_CHAT_ENTRY_RENDER_STATE = (
+    "render_key",
+    "cached_lines",
+    "cached_width",
+    "heading_cache",
+    "ToolHeadingCache",
+    "DetailToggleHitArea",
+)
+FORBIDDEN_WORKSPACE_RENDER_FIELDS = (
+    "hovered_tab",
+    "tab_hit_areas",
+    "pane_hit_areas",
+)
+GUI_PURE_MODEL_FORBIDDEN = (
+    "gpui",
+    "kxai_client",
+    "tokio::",
+    "std::fs",
+    "std::env",
+)
 
 
 def cargo_metadata() -> dict[str, object]:
@@ -141,6 +202,11 @@ def dependency_errors(graph: dict[str, set[str]]) -> list[str]:
         unexpected = graph.get(package, set()) - allowed
         for dependency in sorted(unexpected):
             errors.append(f"{package} must not depend on {dependency}")
+    for package, dependencies in graph.items():
+        if package != "kxai-semantic" and "kxai-semantic" in dependencies:
+            errors.append(
+                f"{package} must not depend on quarantined kxai-semantic"
+            )
     return errors
 
 
@@ -275,6 +341,167 @@ def client_endpoint_errors() -> list[str]:
     return errors
 
 
+def cli_composition_errors() -> list[str]:
+    """Keep Phase 9 CLI code as an adapter over application composition."""
+    errors: list[str] = []
+    cli_root = ROOT / "apps" / "cli" / "src"
+    for path in cli_root.rglob("*.rs"):
+        source = path.read_text(encoding="utf-8")
+        production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+        for match in CLI_RUNTIME_ASSEMBLY.finditer(production_source):
+            line = production_source.count("\n", 0, match.start()) + 1
+            display_path = path.relative_to(ROOT).as_posix()
+            errors.append(
+                f"{display_path}:{line} assembles runtime infrastructure in the CLI: "
+                f"{match.group(0)}"
+            )
+
+        if path.parent.name == "commands":
+            for match in COMMAND_LEVEL_PROCESS_EXIT.finditer(production_source):
+                line = production_source.count("\n", 0, match.start()) + 1
+                display_path = path.relative_to(ROOT).as_posix()
+                errors.append(
+                    f"{display_path}:{line} exits the process below the binary root"
+                )
+
+    init_path = cli_root / "commands" / "init.rs"
+    init_source = init_path.read_text(encoding="utf-8") if init_path.exists() else ""
+    for symbol in REQUIRED_CLI_BOOTSTRAP_SYMBOLS:
+        if symbol not in init_source:
+            errors.append(
+                "apps/cli/src/commands/init.rs must delegate through "
+                f"kxai-application::{symbol}"
+            )
+    return errors
+
+
+def tui_boundary_errors() -> list[str]:
+    """Keep Phase 10 effects, persistence, and frame state out of TUI domain/view code."""
+    errors: list[str] = []
+    tui_root = ROOT / "apps" / "tui" / "src"
+
+    for relative_path in REMOVED_TUI_PROTOTYPE_PATHS:
+        if (ROOT / relative_path).exists():
+            errors.append(f"{relative_path} reintroduces a removed Phase 10 prototype")
+
+    view_root = tui_root / "view"
+    for path in view_root.rglob("*.rs"):
+        source = path.read_text(encoding="utf-8")
+        production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+        for forbidden in ("SessionStore", "ShellSession"):
+            if forbidden in production_source:
+                display_path = path.relative_to(ROOT).as_posix()
+                errors.append(
+                    f"{display_path} imports persistence/runtime type {forbidden}; "
+                    "render an immutable snapshot instead"
+                )
+
+    for relative_root in ("model", "view", "update"):
+        source_root = tui_root / relative_root
+        for path in source_root.rglob("*.rs"):
+            if path.name == "test_support.rs":
+                continue
+            source = path.read_text(encoding="utf-8")
+            production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+            for match in TUI_FILESYSTEM_IO.finditer(production_source):
+                line = production_source.count("\n", 0, match.start()) + 1
+                display_path = path.relative_to(ROOT).as_posix()
+                errors.append(
+                    f"{display_path}:{line} performs filesystem I/O below the TUI "
+                    f"app/service boundary: {match.group(0)}"
+                )
+
+    entry_path = tui_root / "model" / "chat" / "entry.rs"
+    entry_source = entry_path.read_text(encoding="utf-8")
+    entry_production = entry_source.split("#[cfg(test)]", maxsplit=1)[0]
+    for forbidden in FORBIDDEN_CHAT_ENTRY_RENDER_STATE:
+        if forbidden in entry_production:
+            errors.append(
+                "apps/tui/src/model/chat/entry.rs stores render-only state "
+                f"{forbidden}; keep it in RenderState"
+            )
+
+    workspace_path = tui_root / "model" / "chat" / "workspace.rs"
+    workspace_source = workspace_path.read_text(encoding="utf-8")
+    workspace_production = workspace_source.split("#[cfg(test)]", maxsplit=1)[0]
+    workspace_struct = re.search(
+        r"pub struct ChatWorkspace\s*\{(?P<body>.*?)^\}",
+        workspace_production,
+        flags=re.MULTILINE | re.DOTALL,
+    )
+    if workspace_struct is None:
+        errors.append("apps/tui/src/model/chat/workspace.rs is missing ChatWorkspace")
+    else:
+        workspace_fields = workspace_struct.group("body")
+        for forbidden in FORBIDDEN_WORKSPACE_RENDER_FIELDS:
+            if forbidden in workspace_fields:
+                errors.append(
+                    "ChatWorkspace stores frame-derived field "
+                    f"{forbidden}; keep it in ChatWorkspaceRenderState"
+                )
+
+    for source_root in (ROOT / "crates", ROOT / "apps"):
+        for path in source_root.rglob("*.rs"):
+            source = path.read_text(encoding="utf-8")
+            if not CHAT_CHANNEL_MARKER.search(source):
+                continue
+            for match in UNBOUNDED_CHANNEL.finditer(source):
+                line = source.count("\n", 0, match.start()) + 1
+                display_path = path.relative_to(ROOT).as_posix()
+                errors.append(
+                    f"{display_path}:{line} uses {match.group(0)} in a chat/event "
+                    "flow; use the bounded Phase 10 channel capacities"
+                )
+
+    return errors
+
+
+def gui_boundary_errors() -> list[str]:
+    """Keep Phase 11 GUI state pure and event forwarding bounded."""
+    errors: list[str] = []
+    gui_root = ROOT / "apps" / "gui" / "src"
+    model_path = gui_root / "model.rs"
+    model_source = model_path.read_text(encoding="utf-8") if model_path.exists() else ""
+    for forbidden in GUI_PURE_MODEL_FORBIDDEN:
+        if forbidden in model_source:
+            errors.append(
+                "apps/gui/src/model.rs imports effect/runtime boundary "
+                f"{forbidden}; keep the reducer GPUI- and client-independent"
+            )
+
+    app_path = gui_root / "app.rs"
+    app_source = app_path.read_text(encoding="utf-8") if app_path.exists() else ""
+    if "DaemonClient" in app_source or "kxai_client" in app_source:
+        errors.append(
+            "apps/gui/src/app.rs imports client infrastructure directly; route daemon "
+            "operations and streams through the Phase 11 gateway"
+        )
+
+    for path in gui_root.rglob("*.rs"):
+        source = path.read_text(encoding="utf-8")
+        production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+        for match in UNBOUNDED_CHANNEL.finditer(production_source):
+            line = production_source.count("\n", 0, match.start()) + 1
+            display_path = path.relative_to(ROOT).as_posix()
+            errors.append(
+                f"{display_path}:{line} uses {match.group(0)} in the GUI; "
+                "use the bounded Phase 11 event channel"
+            )
+    return errors
+
+
+def semantic_boundary_errors(graph: dict[str, set[str]]) -> list[str]:
+    """Keep the experimental semantic crate disconnected from production."""
+    errors: list[str] = []
+    for package, dependencies in graph.items():
+        if package != "kxai-semantic" and "kxai-semantic" in dependencies:
+            errors.append(
+                f"{package} depends on experimental kxai-semantic; "
+                "keep it disconnected from production packages"
+            )
+    return errors
+
+
 def main() -> int:
     graph = workspace_dependency_graph(cargo_metadata())
     errors = dependency_errors(graph)
@@ -284,6 +511,10 @@ def main() -> int:
     errors.extend(removed_infrastructure_path_errors())
     errors.extend(agent_composition_errors())
     errors.extend(client_endpoint_errors())
+    errors.extend(cli_composition_errors())
+    errors.extend(tui_boundary_errors())
+    errors.extend(gui_boundary_errors())
+    errors.extend(semantic_boundary_errors(graph))
 
     if errors:
         print("Dependency boundary violations:", file=sys.stderr)

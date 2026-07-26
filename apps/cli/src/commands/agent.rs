@@ -1,7 +1,9 @@
-use crate::output::format;
 use clap::Args;
-use kxai_client::client::DaemonClient;
 use kxai_shared::id::AgentId;
+
+use crate::error::{CliError, CliResult};
+use crate::gateway::{AgentGateway, DaemonGateway};
+use crate::output::format::{self, OutputFormat};
 
 #[derive(Args)]
 pub struct AgentCommand {
@@ -16,56 +18,124 @@ pub enum AgentAction {
     Kill { agent_id: String },
 }
 
-pub async fn handle_agent(command: AgentCommand) -> anyhow::Result<()> {
+pub async fn handle_agent(command: AgentCommand, output: OutputFormat) -> CliResult<()> {
     match command.action {
-        AgentAction::List => handle_agent_list().await,
-        AgentAction::Inspect { agent_id } => handle_agent_inspect(agent_id).await,
-        AgentAction::Kill { agent_id } => handle_agent_kill(agent_id).await,
+        AgentAction::List => {
+            let mut gateway = DaemonGateway::connect_current_dir().await?;
+            print!("{}", list_agents(&mut gateway, output).await?);
+            Ok(())
+        }
+        AgentAction::Inspect { agent_id } => Err(CliError::Unsupported(format!(
+            "agent inspect is unsupported: the daemon has no inspect RPC for {agent_id}"
+        ))),
+        AgentAction::Kill { agent_id } => {
+            let parsed = parse_agent_id(&agent_id)?;
+            let mut gateway = DaemonGateway::connect_current_dir().await?;
+            gateway.kill_agent(&parsed).await?;
+            match output {
+                OutputFormat::Text => println!("Kill request sent for agent {parsed}"),
+                OutputFormat::Json => print!(
+                    "{}",
+                    format::render_json(&serde_json::json!({
+                        "agent_id": parsed.to_string(),
+                        "action": "kill_requested"
+                    }))?
+                ),
+            }
+            Ok(())
+        }
     }
 }
 
-async fn handle_agent_list() -> anyhow::Result<()> {
-    let cwd = std::env::current_dir()?;
-    let mut client = match DaemonClient::connect(&cwd).await {
-        Ok(c) => c,
-        Err(_) => {
-            println!("Daemon not found. Start one with `kxaid`.");
-            return Ok(());
-        }
-    };
-    let agents = client.list_agents().await?;
+async fn list_agents(gateway: &mut impl AgentGateway, output: OutputFormat) -> CliResult<String> {
+    let agents = gateway.list_agents().await?;
+    if output == OutputFormat::Json {
+        return format::render_json(&agents);
+    }
     if agents.is_empty() {
-        println!("No agents.");
-    } else {
-        let rows: Vec<Vec<String>> = agents.into_iter().map(|id| vec![id]).collect();
-        format::print_table(&["Agent ID"], &rows);
+        return Ok("No agents.\n".into());
     }
-    Ok(())
+    let rows = agents
+        .into_iter()
+        .map(|agent_id| vec![agent_id])
+        .collect::<Vec<_>>();
+    Ok(format::render_table(&["Agent ID"], &rows))
 }
 
-async fn handle_agent_inspect(_agent_id: String) -> anyhow::Result<()> {
-    println!("Agent inspect requires a running daemon. Not available in single-process mode.");
-    println!("(no inspect RPC exists on the daemon yet)");
-    Ok(())
+fn parse_agent_id(agent_id: &str) -> CliResult<AgentId> {
+    agent_id
+        .parse()
+        .map_err(|_| CliError::InvalidInput(format!("invalid agent id: {agent_id}")))
 }
 
-async fn handle_agent_kill(agent_id: String) -> anyhow::Result<()> {
-    let cwd = std::env::current_dir()?;
-    let mut client = match DaemonClient::connect(&cwd).await {
-        Ok(c) => c,
-        Err(_) => {
-            println!("Daemon not found. Start one with `kxaid`.");
-            return Ok(());
+#[cfg(test)]
+mod tests {
+    use async_trait::async_trait;
+
+    use super::*;
+
+    struct FakeAgentGateway {
+        agents: Vec<String>,
+        killed: Vec<AgentId>,
+    }
+
+    struct FailingAgentGateway;
+
+    #[async_trait]
+    impl AgentGateway for FakeAgentGateway {
+        async fn list_agents(&mut self) -> CliResult<Vec<String>> {
+            Ok(self.agents.clone())
         }
-    };
-    let id: AgentId = match agent_id.parse() {
-        Ok(id) => id,
-        Err(_) => {
-            println!("Invalid agent id: {agent_id}");
-            return Ok(());
+
+        async fn kill_agent(&mut self, agent_id: &AgentId) -> CliResult<()> {
+            self.killed.push(*agent_id);
+            Ok(())
         }
-    };
-    client.kill_agent(&id).await?;
-    println!("Kill request sent for agent {agent_id}");
-    Ok(())
+    }
+
+    #[async_trait]
+    impl AgentGateway for FailingAgentGateway {
+        async fn list_agents(&mut self) -> CliResult<Vec<String>> {
+            Err(CliError::Unavailable("daemon offline".into()))
+        }
+
+        async fn kill_agent(&mut self, _agent_id: &AgentId) -> CliResult<()> {
+            Err(CliError::internal(anyhow::anyhow!("broken response")))
+        }
+    }
+
+    #[tokio::test]
+    async fn fake_gateway_renders_agent_list_and_records_kill() {
+        let agent_id = AgentId::new();
+        let mut gateway = FakeAgentGateway {
+            agents: vec![agent_id.to_string()],
+            killed: Vec::new(),
+        };
+
+        let output = list_agents(&mut gateway, OutputFormat::Text).await.unwrap();
+        gateway.kill_agent(&agent_id).await.unwrap();
+
+        assert!(output.contains(&agent_id.to_string()));
+        assert_eq!(gateway.killed, [agent_id]);
+    }
+
+    #[test]
+    fn invalid_agent_id_has_invalid_input_exit_category() {
+        let error = parse_agent_id("not-an-agent").unwrap_err();
+        assert!(matches!(error, CliError::InvalidInput(_)));
+        assert_eq!(error.exit_status(), 2);
+    }
+
+    #[tokio::test]
+    async fn agent_use_cases_preserve_unavailable_and_internal_failures() {
+        let mut gateway = FailingAgentGateway;
+        assert!(matches!(
+            list_agents(&mut gateway, OutputFormat::Text).await,
+            Err(CliError::Unavailable(_))
+        ));
+        assert!(matches!(
+            gateway.kill_agent(&AgentId::new()).await,
+            Err(CliError::Internal(_))
+        ));
+    }
 }

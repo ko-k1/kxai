@@ -9,6 +9,8 @@ reading_order: 6
 
 # Repository Model
 
+Status: **Current** as of 2026-07-26.
+
 ## Ownership
 
 The repository port is defined in `crates/core/src/repository.rs`. Concrete

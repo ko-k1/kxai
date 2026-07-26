@@ -104,8 +104,10 @@ The same check guards symbol-level boundaries that metadata cannot express:
   mistaken for clean EOF.
 - No provider request/response JSON was moved into core; provider-specific DTOs
   remain private to infrastructure adapters.
-- Phase 0 golden fixtures and benchmark baselines are still incomplete, so this
-  migration does not close the final compatibility release gate.
+- This package move did not by itself close the compatibility gate. The Phase
+  0 fixtures and baseline/current comparison were completed at the final gate;
+  see the
+  [Phase 0/12 evidence](../quality/phase-12-performance-baseline.md).
 
 ## Verification
 

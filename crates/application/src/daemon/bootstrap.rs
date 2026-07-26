@@ -4,12 +4,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use globset::GlobSet;
 use kxai_core::agent::AgentProfile;
 use kxai_core::event::EventBus;
 use kxai_core::model::SamplingBackend;
 use kxai_core::repository::Repository;
 use kxai_core::runtime::Runtime;
 use kxai_core::scheduler::Scheduler;
+use kxai_core::tool::Tool;
 use kxai_core::validation::ValidationPipeline;
 use kxai_core::workflow::WorkflowDriver;
 use kxai_infrastructure::model::provider;
@@ -41,6 +43,16 @@ pub struct DaemonRuntime {
 impl DaemonRuntime {
     pub fn application(&self) -> Arc<DaemonApplication> {
         self.application.clone()
+    }
+
+    /// Build local interactive tools without exposing runtime or event-bus
+    /// handles to an executable composition root.
+    pub fn local_chat_tools(
+        &self,
+        root_dir: &str,
+        ignore_set: Option<GlobSet>,
+    ) -> Vec<Arc<dyn Tool>> {
+        crate::chat_tools::tools_with_coding(root_dir, self.application.clone(), ignore_set)
     }
 
     pub async fn shutdown(mut self) -> Result<(), DaemonRuntimeShutdownError> {

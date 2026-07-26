@@ -1,13 +1,14 @@
 ---
 title: Implementation Gaps
 subtitle: What the docs describe vs. what actually exists
-last_updated: 2026-07-25
+last_updated: 2026-07-26
 ---
 
 # Implementation Gaps
 
-Many documents in `docs/` describe aspirational architecture and behavior as if already
-implemented. This document lists every feature that is **not yet built**, grouped by subsystem.
+Required/current documents now label Current, Partial, Experimental, and
+Future behavior explicitly. This ledger lists the remaining features that are
+**not yet built**, grouped by subsystem.
 
 **Symbol key:**
 - 🟢 **Done** — implemented, tested, working
@@ -22,11 +23,11 @@ implemented. This document lists every feature that is **not yet built**, groupe
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| Root Coordinator agent | ⚪ Design | No coordinator agent exists. Task dispatch is direct via `Runtime::spawn_agent`. |
-| Domain Lead agent | ⚪ Design | Only one agent role (`AgentRole::Worker`) exists. No domain ownership model. |
+| Root Coordinator agent | 🟡 Partial | `CoordinatorAgent` reconciles multi-file code-task children through `RuntimeHandle`; no generic root orchestration hierarchy exists. |
+| Domain Lead agent | ⚪ Design | `AgentRole::DomainLead` is a model value only; no domain ownership behavior exists. |
 | Code worker agent | 🟢 Done | `CodeWorkerAgent` executes validated one-writable-file tasks through an injected `SamplingBackend`, uses the shared tool loop and a capability-scoped repository, and reports deterministic changes. No generic/mock worker alias remains. |
-| Reviewer / Planner / Tester agents | ⚪ Design | Not implemented in any form. |
-| Agent lifecycle FSM (8 states) | ⚪ Design | Real state is `TaskState` (9 states: Pending→Cancelled). No `AgentState` FSM exists. Agent lifecycle is: spawn → execute → complete/fail → destroy. |
+| Reviewer / Planner / Tester agents | ⚪ Design | Reviewer and Planner role values exist, but no dedicated production behaviors do; Tester is not a role. |
+| Agent lifecycle FSM (9 states) | 🟡 Partial | `AgentState` validates nine transitions in the core model, but runtime execution is governed by `TaskState` and does not drive the full agent FSM. |
 | Suspension mechanism | ⚪ Design | No agent suspension exists. Cancellation sends shutdown message; no resume/pause. |
 | Spawn conditions (complexity, impact) | ⚪ Design | All tasks are treated equally; no complexity scoring. |
 
@@ -39,7 +40,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | Domain Memory (per-lead) | ⚪ Design | Not implemented. |
 | Task Memory (per-worker) | ⚪ Design | Not implemented. |
 | Ephemeral Context | ⚪ Design | Not implemented. |
-| Structural Memory (tree-sitter AST) | ⚪ Design | Tree-sitter crate referenced in `kxai-semantic` but has stub parser structs only. No structural memory. |
+| Structural Memory (tree-sitter AST) | ⚪ Design | `kxai-semantic` is explicitly experimental and returns `NotImplemented` for parsing; no structural-memory integration exists. |
 | Episodic Memory (append-only log) | ⚪ Design | Not implemented. |
 | Context Assembly algorithm (7-step) | ⚪ Design | Agent receives raw file content + Cargo.toml. No pruning, no semantic retrieval, no relevance scoring. |
 | Cache strategy (L1/L2/L3) | ⚪ Design | Not implemented. |
@@ -48,12 +49,12 @@ implemented. This document lists every feature that is **not yet built**, groupe
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| `kxai-semantic` crate | 🔴 Stub | Parser structs defined, `lib.rs` has stub functions. No working code. |
-| AST Parser (tree-sitter) | 🔴 Stub | Tree-sitter dependency exists in Cargo.toml but no integration code. |
-| Symbol Table | ⚪ Design | Not implemented. |
-| Dependency Graph | ⚪ Design | Not implemented. |
-| Call Graph | ⚪ Design | Not implemented. |
-| Ownership Graph | ⚪ Design | Not implemented. |
+| `kxai-semantic` crate | 🟡 Quarantined | Non-publishable workspace member with explicit unsupported contracts and no production consumers. |
+| AST Parser (tree-sitter) | ⚪ Design | Parser-shaped APIs return explicit `NotImplemented`; no parser dependency or integration exists. |
+| Symbol Table | 🟡 Experimental | Tested in-memory collection only; not populated by parsing or used in production. |
+| Dependency Graph | 🟡 Experimental | Tested in-memory collection only; no production integration. |
+| Call Graph | 🟡 Experimental | Tested in-memory collection only; no production integration. |
+| Ownership Graph | 🟡 Experimental | Tested in-memory collection only; no production integration. |
 | Impact Analysis Engine | ⚪ Design | Not implemented. |
 | Semantic Index Cache | ⚪ Design | Not implemented. |
 
@@ -77,7 +78,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | `AgentNodeOutput` event | 🟢 Done | Published on agent completion and carries `task_id` for task filters. |
 | `Mode::Graph` in kxai-tui | 🟡 Partial | TUI renders live agent nodes with task-scoped navigation. |
 | Web dashboard canvas/SVG graph | ❌ Not started | SPA dashboard has table view only. |
-| gpui graph view in kxai-gui | ❌ Not started | GUI is blocked on GPU deps. |
+| gpui graph view in kxai-gui | ❌ Not started | The Windows-focused GUI task client builds and is model/gateway tested, but it has no graph renderer. |
 | AgentNodeStore (in-memory graph state) | 🟡 Partial | TUI accumulates graph state locally; shared store/API not implemented. |
 | Expandable detail panels | 🟡 Partial | TUI nodes can expand/collapse; richer detail panels are not implemented. |
 | Live arrow-key navigation | 🟡 Partial | TUI supports keyboard navigation; web/GUI navigation is not implemented. |
@@ -89,7 +90,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | Task creation + scheduling | 🟢 Done | Full lifecycle: create → queue → dispatch → spawn → execute → complete/fail. |
 | Repository snapshot | 🟢 Done | `FilesystemRepository::snapshot()` works. |
 | LLM-based AI Think | 🟢 Done | Task execution uses the configured `SamplingBackend`; the `mock` selector uses deterministic `OfflineBackend`. |
-| Validation pipeline (6 stages) | 🔴 Stub | `ValidationPipeline` struct defined in `kxai-infrastructure` but most checks are no-ops. |
+| Validation pipeline | 🟢 Done | `CommandValidationPipeline` materializes the exact proposal and runs UTF-8, Cargo check, Clippy, source policy, tests, and an explicit limited semantic policy. `BaselineValidationPipeline` truthfully reports unavailable commands as skipped. |
 | Commit proposal + merge | 🟡 Partial | `WorkflowDriver` completes tasks. `CommitProposal`/`CommitAccepted` events fire. No real merge conflict resolution. |
 | Rollback | 🟢 Done | `RollbackInitiated` event exists. Rollback path works via snapshot restore. |
 | Sandbox isolation (git worktree) | ⚪ Design | Not implemented. |
@@ -122,7 +123,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | Component | Status | Reality |
 |-----------|--------|---------|
 | EventBus (in-process broadcast) | 🟢 Done | Bounded cursor journal plus observational broadcasts. |
-| EventRecord with timestamp + reasoning | 🟢 Done | Full event sourcing model. |
+| EventRecord with timestamp + reasoning | 🟢 Done | Bounded volatile observation journal; it is not durable event sourcing. |
 | TCP/SSE event streaming | 🟢 Done | Cursor frames, retained replay, explicit gaps, and snapshot-resync contract. |
 | Application event service | 🟢 Done | Connection-owned filtered subscriptions; no global socket fan-out registry. |
 | In-process event filters | 🟢 Done | Exact/task/agent/failure filters are observational; runtime correctness uses reliable outcomes. |
@@ -146,9 +147,9 @@ implemented. This document lists every feature that is **not yet built**, groupe
 |-----------|--------|---------|
 | `tracing` spans + structured logging | 🟢 Done | INFO/ERROR spans at key lifecycle points. |
 | Daemon HTTP dashboard | 🟢 Done | SPA with task list + detail + submit form. |
-| Agent tree visualization | ⚪ Design | Not implemented. |
+| Agent tree visualization | 🟡 Partial | The TUI renders a task-scoped live node graph; web and GUI renderers and a canonical shared graph store remain Future. |
 | Per-agent metrics (tokens, latency, etc.) | 🟡 Partial | `AIThinkCompleted` carries token_usage + latency_ms. No aggregation or query API. |
-| Reasoning log viewer | ⚪ Design | Not implemented — reasoning is attached to EventRecord but not viewable in UI. |
+| Reasoning log viewer | 🟡 Partial | CLI trace/log and TUI task/graph surfaces expose selected event reasoning; there is no dedicated queryable reasoning-log product. |
 | Distributed tracing (OpenTelemetry) | ⚪ Design | Not implemented. |
 | Prometheus/metrics endpoint | ⚪ Design | Not implemented. |
 
@@ -169,7 +170,7 @@ implemented. This document lists every feature that is **not yet built**, groupe
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| TCP IPC protocol | 🟢 Done | Length-prefixed JSON frames. |
+| TCP IPC protocol | 🟢 Done | Versioned length-prefixed JSON frames with bounded bodies and typed methods/results. |
 | HTTP REST + SSE | 🟢 Done | Axum server on `--http-port`. |
 | MCP Node hierarchy (NodeId/Rank) | ⚪ Design | Not implemented. |
 | Signed Capability/CapabilityGrant | ⚪ Design | Not implemented. |
@@ -190,7 +191,8 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | Event filtering | 🟢 Done | Application-owned all/task/agent filters. |
 | Real LLM agent execution | 🟢 Done | Uses the configured `SamplingBackend`; `OfflineBackend` completes locally when the `mock` provider is selected. |
 | Config loading | 🟢 Done | Strict application resolver, offline mock default, CLI/file/env precedence. |
-| Port file discovery | 🟢 Done | Conditional project/user endpoint write/remove. |
+| Endpoint discovery | 🟢 Done | Atomic diagnostic project/user records, exact precedence, legacy reads, and instance-safe cleanup. |
+| Typed client strictness | 🟢 Done | Complete endpoints are retained for every socket; mismatched IDs/types/versions/results and disconnects are explicit errors. |
 | Rate limiting | ❌ Not started | No request throttling on TCP or HTTP. |
 
 ## CLI (kxai)
@@ -198,65 +200,72 @@ implemented. This document lists every feature that is **not yet built**, groupe
 | Component | Status | Reality |
 |-----------|--------|---------|
 | `kxai` (default — chat) | 🟢 Done | Opens interactive chat with mock provider. |
-| `kxai task create` (self-contained) | 🟢 Done | Full implementation with event streaming. |
-| `kxai task create --connect` | 🟢 Done | Submits via DaemonClient + EventStream. |
+| `kxai task create` (self-contained) | 🟢 Done | Shared local gateway flow with subscribe-before-submit, timeout, filtering, and owned shutdown. |
+| `kxai task create --connect` | 🟢 Done | Same use case through the typed daemon gateway. |
 | `kxai chat` (explicit) | 🟢 Done | Interactive readline session. |
 | `kxai start` (daemon mode) | 🟢 Done | Loop with heartbeat + ctrl-c. |
-| `kxai task list/status/cancel/retry` | 🔴 Stub | Auto-detect daemon but limited/no output. |
-| `kxai config/trace/agent` | 🔴 Stub | Placeholder only. |
-| Chat agent `run_agent_task` tool | ❌ Not started | Sub-agent spawning not wired into chat agent. |
+| `kxai task list/status/cancel/retry` | 🟢 Done | Typed gateway operations with validated IDs and text/JSON output. |
+| `kxai config/trace/log/metrics` | 🟢 Done | Strict config plus text/JSON or NDJSON contracts. |
+| `kxai agent list/kill` | 🟢 Done | Typed daemon operations. |
+| Chat agent `run_agent_task` tool | 🟢 Done | Application-owned local task service; daemon task tool remains available for same-root TUI use. |
 | `/undo` command | ❌ Not started | Not built. |
-| `kxai agent inspect` | ❌ Not started | No RPC on daemon. |
+| `kxai agent inspect` | ❌ Blocked | No daemon RPC; CLI returns explicit unsupported status rather than placeholder success. |
 
 ## Compaction
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| `/compact` deterministic chat compaction | 🟢 Done | TUI slash command calls `App::compact_chat_session()`, keeps the last 5 messages, inserts `ChatModel::default_compaction_summary(5)`, archives removed messages to `.kxai/session/{uuid}/compactions/{ts}-raw.jsonl`, and resets session token usage to 0. No LLM call is made. |
-| LLM-backed session compaction wiring | 🟡 Partial | `PipelineOrchestrator::run_session_compaction(..., compact_backend, ...)` and `llm_extract` exist, but the slash command does not call them and there is no user-facing deep/LLM compaction mode. |
-| Smart pipeline / CCR retrieval surface | 🟡 Partial | `apps/tui/src/compaction/` has transform and CCR helper code, including in-memory/file/no-op CCR stores. There is no SQLite CCR backend, no `read_compacted_log` tool, and no `/compact deep` command. |
+| Production chat compaction | 🟢 Done | Whole-turn split, token estimate, LLM summary, shrink check, structured local fallback, versioned archive, and transactional message/index persist. |
+| Compaction prototypes | 🟢 Removed | Uncalled crusher, router, CCR, offload, auto-tune, progressive, skeleton, and related experimental modules are absent from production. |
+| Cross-package bounded chat streaming | 🟢 Done | Core/client/provider/agent/application/CLI/TUI chat events and deltas use bounded channels; GUI EventFrame forwarding now uses a 256-item channel and retains at most 200 event lines. |
 
 ## TUI (kxai-tui)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| Daemon connect + subscribe | 🟢 Done | Async via mpsc channel. |
+| State/effect ownership | 🟢 Done | Grouped App state and reducer tests cover disconnected/manual/task/graph/submit input without a terminal or daemon. |
+| Daemon connect + subscribe | 🟢 Done | Bounded owned command/result service; task/event/chat connections retain the active full endpoint. |
 | Task list view | 🟢 Done | Table with ID/desc/kind/state/created. |
 | Task detail view | 🟢 Done | Info pane + 100-event log. |
 | Chat mode | 🟢 Done | Conversation pane + collapsible tool log. |
 | Node graph view (`Mode::Graph`) | 🟡 Partial | Renders live agent nodes with task-scoped navigation. |
-| Submit form | 🔴 Stub | Not implemented. |
+| Submit form | 🟢 Done | Description/target editing produces a typed submit effect and surfaces queue errors. |
+| Session persistence | 🟢 Done | Versioned dual-read migration, multi-file transactions, Windows atomic replacement, and startup recovery fixtures. |
+| Shell ownership | 🟢 Done | Bounded input queue and retained/joined PTY workers. |
+| Chat render/domain split | 🟢 Done | Transcript/tool caches, overlay/detail/input geometry, and workspace tab/pane hit areas live in `RenderState`; session and shell views use immutable snapshots. |
+| Phase 10 interactive matrix | ✅ Closed | Three explicit Windows ConPTY scenarios cover reconnect/task/graph/chat/session/manual+automatic compaction/shell/resize/theme/cancellation/confirmation/interruption and terminal restoration. |
 | Keyboard navigation | 🟢 Done | j/k, Enter, Esc, r, c, t, q. |
 | Auto-refresh | 🟢 Done | 5-second timer. |
 
 ---
 
-## Documents with Gaps
+## Documents with Future Scope
 
-The following `docs/` files describe features that are largely or entirely aspirational.
-Readers should cross-reference with this file and with `docs/architecture/architecture.md`
-("Notable Absences" section) for accurate status.
+These documents intentionally contain substantial Future sections. Their
+status headers and Current/Experimental/Future labels are authoritative; this
+table identifies the main unimplemented boundary without assigning
+unverifiable percentages.
 
-| Document | % Aspirational | Key Gaps |
-|----------|---------------|----------|
-| `docs/agents/agent-model.md` | ~90% | Entire agent hierarchy, lifecycle FSM, suspension |
-| `docs/agents/memory-model.md` | ~95% | All 4 memory layers, context assembly, cache strategy |
-| `docs/operations/semantic-indexing.md` | ~95% | All analysis pipelines (symbol table, call graph, impact) |
-| `docs/operations/model-router.md` | ~95% | Tier system, complexity scoring, cost tracking |
-| `docs/operations/node-graph.md` | ~60% | Events exist; store, TUI view, web view, GUI pending |
-| `docs/operations/observability.md` | ~85% | Agent tree, reasoning log viewer, metrics, distributed tracing |
-| `docs/operations/knowledge-compression.md` | ~95% | Entire pipeline depends on semantic index + memory |
-| `docs/operations/project-manager.md` | ~95% | Agent conventions for agents that don't exist |
-| `docs/mcp/architecture.md` | ~95% | Distributed node model, signed grants, A2A, Log Store |
-| `docs/core/workflow.md` | ~40% | Validation pipeline, sandbox, merge resolution |
-| `docs/core/scheduler.md` | ~50% | Semantic conflict detection, complex priority, deadlock detection |
-| `docs/core/consistency-model.md` | ~80% | Semantic locking, MVCC rebase, 5-level conflict detection |
-| `docs/core/event-system.md` | ~60% | Agent subscriptions, distributed event bus |
-| `docs/core/repository-model.md` | ~50% | Git/Virtual backends, container sandbox |
-| `docs/core/security-model.md` | ~70% | Container/microVM sandbox, capability grants, audit trail |
-| `docs/quality/coding-restriction.md` | ~70% | Referenced agent types (Domain Lead, Coordinator) don't exist |
-| `docs/quality/error-handling.md` | ~60% | Agent error handling, error cascading, poisoned state |
-| `docs/quality/failure-mode.md` | ~70% | Detection mechanisms reference non-existent components |
+| Document | Main future boundary |
+|----------|----------------------|
+| `docs/agents/agent-model.md` | Generic hierarchy, specialized domain/reviewer/planner/tester behavior, suspension |
+| `docs/agents/memory-model.md` | Persistent memory layers, retrieval, context assembly, cache strategy |
+| `docs/operations/semantic-indexing.md` | Parser-backed symbols, call/ownership graphs, impact analysis, production integration |
+| `docs/operations/model-router.md` | Tiering, complexity scoring, cost-aware fallback and escalation |
+| `docs/operations/node-graph.md` | Shared graph service plus web and GUI graph renderers |
+| `docs/operations/observability.md` | Aggregated metrics, reasoning viewer, OpenTelemetry, Prometheus |
+| `docs/operations/knowledge-compression.md` | Semantic/memory-backed knowledge compression |
+| `docs/operations/project-manager.md` | Conventions for future specialized agent hierarchy |
+| `docs/mcp/architecture.md` | MCP node model, signed grants, A2A, distributed log store |
+| `docs/core/workflow.md` | OS/container sandboxing and merge-conflict resolution |
+| `docs/core/scheduler.md` | Semantic conflicts, richer scoring, deadlock analysis |
+| `docs/core/consistency-model.md` | Stable snapshot/rebase, semantic locking, MVCC |
+| `docs/core/event-system.md` | Durable/distributed event storage |
+| `docs/core/repository-model.md` | Git/virtual/container repository adapters |
+| `docs/core/security-model.md` | Signed grants, OS/container/microVM isolation, durable audit trail |
+| `docs/quality/coding-restriction.md` | Rules for future specialized agent types |
+| `docs/quality/error-handling.md` | Future hierarchy-wide escalation and recovery |
+| `docs/quality/failure-mode.md` | Detection/recovery requiring future subsystems |
 
 ---
 

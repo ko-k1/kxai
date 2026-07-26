@@ -3,6 +3,10 @@ name = "kxai-cli"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "kxai"
+path = "src/main.rs"
+
 [dependencies]
 kxai-shared = { path = "../../crates/shared" }
 kxai-protocol = { path = "../../crates/protocol" }
@@ -12,8 +16,8 @@ kxai-client = { path = "../../crates/client" }
 kxai-application = { path = "../../crates/application" }
 tokio.workspace = true
 anyhow.workspace = true
+thiserror.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
-dotenvy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
@@ -21,3 +25,7 @@ tracing-subscriber.workspace = true
 chrono.workspace = true
 toml.workspace = true
 async-trait.workspace = true
+globset = "0.4"
+
+[dev-dependencies]
+tempfile.workspace = true

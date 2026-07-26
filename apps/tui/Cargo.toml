@@ -3,6 +3,10 @@ name = "kxai-tui"
 version.workspace = true
 edition.workspace = true
 
+[features]
+phase0-bench = []
+phase0-baseline = []
+
 [dependencies]
 kxai-shared = { path = "../../crates/shared" }
 kxai-protocol = { path = "../../crates/protocol" }
@@ -32,5 +36,19 @@ regex = "1"
 blake3 = "1"
 unicode-width = "0.2"
 
+[dev-dependencies]
+vt100 = "0.16"
+criterion.workspace = true
+tempfile.workspace = true
+
+[[bench]]
+name = "phase0"
+harness = false
+required-features = ["phase0-bench"]
+
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Console",
+] }

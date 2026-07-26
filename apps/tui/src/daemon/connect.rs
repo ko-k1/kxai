@@ -1,14 +1,15 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
 use std::time::Instant;
 
 use kxai_client::discovery;
 use kxai_client::{ClientError, DaemonClient};
-use kxai_protocol::{DaemonEndpoint, SubscribeFilter, TaskSummary};
+use kxai_protocol::{DaemonEndpoint, DaemonStatusResult, SubscribeFilter, TaskSummary};
 use tokio::sync::Mutex;
 
 use super::DaemonHandle;
+use super::service::DaemonService;
 
 impl DaemonHandle {
     pub async fn connect() -> Result<(Self, Vec<TaskSummary>), ClientError> {
@@ -30,59 +31,27 @@ impl DaemonHandle {
     async fn finish_connect(client: DaemonClient) -> Result<(Self, Vec<TaskSummary>), ClientError> {
         let endpoint = client.endpoint().clone();
         let sub = client.subscribe_events(SubscribeFilter::all()).await?;
+        let mut client = client;
+        let tasks = client.list_tasks().await?;
+        let status = client.daemon_status().await?;
+        let agent_profiles = client.get_agent_profiles().await?;
         let client = Arc::new(Mutex::new(client));
-
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-
-        tokio::spawn(async move {
-            Self::forward_events(sub, tx).await;
-        });
-
-        let tasks = client
-            .lock()
-            .await
-            .list_tasks()
-            .await
-            .ok()
-            .unwrap_or_default();
-
-        let status = client.lock().await.daemon_status().await.ok();
-
-        let project_root = status.as_ref().and_then(|s| s.project_root.clone());
-        let llm_model = status.as_ref().and_then(|s| s.llm_model.clone());
-        let provider_status = status.as_ref().and_then(|s| s.provider_status.clone());
-        let provider_statuses = status
-            .as_ref()
-            .map(|status| status.provider_statuses.clone())
-            .unwrap_or_default();
-        let context_window = status.as_ref().and_then(|s| s.context_window);
-        let auto_compact = status.as_ref().is_some_and(|s| s.auto_compact);
-        let auto_compact_threshold = status
-            .as_ref()
-            .and_then(|s| s.auto_compact_threshold)
-            .unwrap_or(80);
-
-        let agent_profiles = client
-            .lock()
-            .await
-            .get_agent_profiles()
-            .await
-            .unwrap_or_default();
+        let service = DaemonService::spawn(client.clone(), sub);
 
         Ok((
             Self {
                 client: Some(client),
-                event_rx: rx,
-                pending_tasks: Arc::new(StdMutex::new(None)),
+                service,
                 last_refresh: Instant::now(),
-                project_root,
+                pending_error: None,
+                project_root: status.project_root,
                 agent_profiles,
-                llm_model,
-                provider_status,
-                provider_statuses,
-                context_window,
-                auto_compact,
-                auto_compact_threshold,
+                llm_model: status.llm_model,
+                provider_status: status.provider_status,
+                provider_statuses: status.provider_statuses,
+                context_window: status.context_window,
+                auto_compact: status.auto_compact,
+                auto_compact_threshold: status.auto_compact_threshold.unwrap_or(80),
                 endpoint: Some(endpoint),
             },
             tasks,
@@ -90,12 +59,11 @@ impl DaemonHandle {
     }
 
     pub fn disconnected() -> Self {
-        let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
         Self {
             client: None,
-            event_rx: rx,
-            pending_tasks: Arc::new(StdMutex::new(None)),
+            service: DaemonService::disconnected(),
             last_refresh: Instant::now(),
+            pending_error: None,
             project_root: None,
             agent_profiles: HashMap::new(),
             llm_model: None,
@@ -106,5 +74,15 @@ impl DaemonHandle {
             auto_compact_threshold: 80,
             endpoint: None,
         }
+    }
+
+    pub(super) fn apply_status(&mut self, status: DaemonStatusResult) {
+        self.project_root = status.project_root;
+        self.llm_model = status.llm_model;
+        self.provider_status = status.provider_status;
+        self.provider_statuses = status.provider_statuses;
+        self.context_window = status.context_window;
+        self.auto_compact = status.auto_compact;
+        self.auto_compact_threshold = status.auto_compact_threshold.unwrap_or(80);
     }
 }

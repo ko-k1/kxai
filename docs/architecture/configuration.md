@@ -9,7 +9,7 @@ reading_order: 7
 
 # Configuration
 
-Status: **Current** as of 2026-07-25.
+Status: **Current** as of 2026-07-26.
 
 ## Resolution and ownership
 
@@ -163,10 +163,12 @@ network sandbox.
 
 ## Other executables
 
-The CLI has command-specific self-contained settings in addition to connected
-daemon operation. Phase 9 will consolidate its remaining runtime assembly onto
-the same application resolver. The TUI and GUI discover a running daemon and
-do not parse the daemon config file as a second source of truth.
+The CLI converts command-specific self-contained flags to
+`DaemonConfigOverrides` and calls the same application resolver/bootstrap.
+Connected task commands do not reinterpret daemon startup configuration:
+combining `--connect` with local worker/repository/provider overrides is an
+explicit unsupported error. The TUI and GUI discover a running daemon and do
+not parse the daemon config file as a second source of truth.
 
 ## Related documents
 
@@ -176,3 +178,4 @@ do not parse the daemon config file as a second source of truth.
 | [Project Structure](project-structure.md) | Package boundaries |
 | [Interaction Model](../agents/interaction-model.md) | TCP, HTTP, and event contracts |
 | [Phase 7 Migration](../migrations/phase-7-daemon-application.md) | Breaking daemon/config changes |
+| [Phase 9 CLI Migration](../migrations/phase-9-cli-adapters.md) | Shared CLI bootstrap and connected-mode behavior |

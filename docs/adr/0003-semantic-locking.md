@@ -9,7 +9,7 @@ reading_order: 6
 
 # ADR 0003: Semantic Locking over File-Level Locking
 
-**Status:** Accepted (Phase 3)
+**Status:** Deferred future design; not implemented
 **Date:** 2026-05-11
 
 ## Context
@@ -20,7 +20,10 @@ We needed a locking mechanism that understands code semantics.
 
 ## Decision
 
-Implement **semantic locking** — the ability to lock resources at the trait, interface, schema, and ownership level rather than at the file level.
+If semantic analysis becomes a supported capability, evaluate **semantic
+locking** at trait, interface, schema, and ownership boundaries. This record
+does not authorize treating the current experimental semantic crate or the
+declared lock event variants as a working lock manager.
 
 ```rust
 // AuthService trait is locked by Worker #42
@@ -61,4 +64,7 @@ SemanticLock {
 
 ## Implementation
 
-Phase 3 (alongside semantic indexing)
+No implementation phase is scheduled. `kxai-semantic` is quarantined as an
+experimental, non-publishable workspace crate; parser/index/query/cache
+operations return explicit `NotImplemented` errors and production packages
+cannot depend on it.

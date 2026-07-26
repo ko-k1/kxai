@@ -1,0 +1,247 @@
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
+use kxai_shared::id::TaskId;
+use ratatui::{
+    layout::{Position, Rect},
+    text::{Line, Span},
+};
+use uuid::Uuid;
+
+use crate::daemon::{DaemonHandle, SharedDaemonEndpoint};
+use crate::model::{
+    ManualConnectField,
+    chat::{ChatTabId, ChatWorkspace},
+    submit::SubmitForm,
+    tasks::TaskListModel,
+};
+use crate::session::SessionStore;
+use crate::shell::ShellSession;
+use crate::supervisor::OwnedTask;
+
+use super::{chat, connection};
+
+pub struct ConnectionState {
+    pub connected: bool,
+    pub status_message: String,
+    pub daemon: DaemonHandle,
+    pub chat_daemon_endpoint: SharedDaemonEndpoint,
+    pub manual_port: String,
+    pub manual_path: String,
+    pub manual_focus: ManualConnectField,
+    pub(super) result_rx: Option<tokio::sync::oneshot::Receiver<connection::ConnectionResult>>,
+    pub(super) task: Option<OwnedTask>,
+    pub(super) initial: bool,
+}
+
+impl ConnectionState {
+    pub(super) fn disconnected() -> Self {
+        Self {
+            connected: false,
+            status_message: "Daemon not found — start kxaid".into(),
+            daemon: DaemonHandle::disconnected(),
+            chat_daemon_endpoint: SharedDaemonEndpoint::default(),
+            manual_port: String::new(),
+            manual_path: String::new(),
+            manual_focus: ManualConnectField::Port,
+            result_rx: None,
+            task: None,
+            initial: true,
+        }
+    }
+}
+
+pub struct TaskWorkspaceState {
+    pub list: TaskListModel,
+    pub submit: SubmitForm,
+    pub token_usage: u64,
+}
+
+impl Default for TaskWorkspaceState {
+    fn default() -> Self {
+        Self {
+            list: TaskListModel::new(),
+            submit: SubmitForm::new(),
+            token_usage: 0,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct ChatWorkspaceState {
+    pub workspace: Option<ChatWorkspace>,
+    pub(super) pending_compactions: HashMap<ChatTabId, chat::PendingCompaction>,
+}
+
+pub struct SessionState {
+    pub current_dir: String,
+    pub store: SessionStore,
+}
+
+pub struct SessionCatalogView {
+    pub sessions: Vec<SessionListItem>,
+    pub current_id: Option<Uuid>,
+}
+
+pub struct SessionListItem {
+    pub id: Uuid,
+    pub title: String,
+    pub updated_at: DateTime<Utc>,
+    pub token_usage: u64,
+    pub message_count: usize,
+    pub agent: String,
+    pub model: String,
+}
+
+impl From<&SessionStore> for SessionCatalogView {
+    fn from(store: &SessionStore) -> Self {
+        Self {
+            sessions: store
+                .sessions
+                .iter()
+                .map(|session| SessionListItem {
+                    id: session.id,
+                    title: session.title.clone(),
+                    updated_at: session.updated_at,
+                    token_usage: session.token_usage,
+                    message_count: session.message_count,
+                    agent: session.agent.clone(),
+                    model: session.model.clone(),
+                })
+                .collect(),
+            current_id: store.current_id,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct OverlayState {
+    pub show_cache: bool,
+    pub show_spend: bool,
+    pub preferences_open: bool,
+    pub preferences_selection: usize,
+}
+
+#[derive(Default)]
+pub struct ShellWorkspaceState {
+    pub sessions: HashMap<Uuid, ShellSession>,
+    pub active_session: Option<Uuid>,
+}
+
+#[derive(Default)]
+pub struct RenderState {
+    pub thinking_wave_phase: f64,
+    pub chat_workspace: ChatWorkspaceRenderState,
+    pub chat_panes: HashMap<ChatTabId, ChatPaneRenderState>,
+}
+
+#[derive(Default)]
+pub struct ChatWorkspaceRenderState {
+    pub hovered_tab: Option<ChatTabId>,
+    pub tab_hit_areas: Vec<HitArea>,
+    pub pane_hit_areas: Vec<HitArea>,
+}
+
+impl ChatWorkspaceRenderState {
+    pub fn clear(&mut self) {
+        self.hovered_tab = None;
+        self.tab_hit_areas.clear();
+        self.pane_hit_areas.clear();
+    }
+
+    pub fn tab_at(&self, pos: Position) -> Option<ChatTabId> {
+        self.tab_hit_areas
+            .iter()
+            .find(|hit| hit.area.contains(pos))
+            .map(|hit| hit.id)
+    }
+
+    pub fn pane_at(&self, pos: Position) -> Option<ChatTabId> {
+        self.pane_hit_areas
+            .iter()
+            .find(|hit| hit.area.contains(pos))
+            .map(|hit| hit.id)
+    }
+
+    pub fn focused_pane_rect(&self, tab_id: ChatTabId) -> Option<Rect> {
+        self.pane_hit_areas
+            .iter()
+            .find(|hit| hit.id == tab_id)
+            .map(|hit| hit.area)
+    }
+
+    pub fn close_tab_at(&self, workspace: &ChatWorkspace, pos: Position) -> Option<ChatTabId> {
+        let tab_id = self.hovered_tab?;
+        let tab = workspace.tab(tab_id)?;
+        let hit = self.tab_hit_areas.iter().find(|hit| hit.id == tab_id)?;
+        (tab.session_id.is_some()
+            && !tab.chat.agent_busy
+            && tab.chat.pending_confirmation.is_none()
+            && hit.area.contains(pos)
+            && hit.area.width > 0
+            && pos.x == hit.area.right().saturating_sub(1))
+        .then_some(tab_id)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HitArea {
+    pub id: ChatTabId,
+    pub area: Rect,
+}
+
+pub struct ChatPaneRenderState {
+    pub input_width: usize,
+    pub entry_caches: Vec<ChatEntryRenderCache>,
+    pub help_area: Rect,
+    pub agent_picker_area: Rect,
+    pub session_picker_area: Rect,
+    pub scrollbar_area: Rect,
+    pub detail_toggle_areas: Vec<DetailToggleHitArea>,
+    pub pending_detail_viewport_adjustment: Option<usize>,
+}
+
+impl Default for ChatPaneRenderState {
+    fn default() -> Self {
+        Self {
+            input_width: 80,
+            entry_caches: Vec::new(),
+            help_area: Rect::default(),
+            agent_picker_area: Rect::default(),
+            session_picker_area: Rect::default(),
+            scrollbar_area: Rect::default(),
+            detail_toggle_areas: Vec::new(),
+            pending_detail_viewport_adjustment: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DetailToggleHitArea {
+    pub entry_idx: usize,
+    pub area: Rect,
+}
+
+#[derive(Default)]
+pub struct ChatEntryRenderCache {
+    pub key: Option<u64>,
+    pub lines: Vec<Line<'static>>,
+    pub width: u16,
+    pub tool_heading: Option<ToolHeadingRenderCache>,
+}
+
+pub struct ToolHeadingRenderCache {
+    pub content: Vec<Span<'static>>,
+    pub line_count: usize,
+}
+
+pub fn current_task_id(mode: crate::model::Mode, tasks: &TaskListModel) -> Option<TaskId> {
+    match mode {
+        crate::model::Mode::TaskDetail(id) => Some(id),
+        crate::model::Mode::Graph(task_id) => task_id,
+        crate::model::Mode::TaskList => tasks.selected_task().and_then(|task| task.id.parse().ok()),
+        crate::model::Mode::Submit
+        | crate::model::Mode::Chat
+        | crate::model::Mode::ManualConnect => None,
+    }
+}

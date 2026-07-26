@@ -3,7 +3,6 @@ mod connection;
 pub mod status_bar;
 pub mod submit;
 pub mod tasks;
-pub mod theme;
 
 use ratatui::{
     Frame,
@@ -14,6 +13,7 @@ use ratatui::{
 
 use crate::app::App;
 use crate::model::Mode;
+use crate::theme;
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     if app.is_starting() {
@@ -34,13 +34,13 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     draw_body(f, chunks[0], app);
     self::status_bar::draw(f, chunks[1], app);
-    if app.statusbar_preferences_open {
+    if app.overlay.preferences_open {
         self::status_bar::draw_preferences(f, chunks[0], app);
     }
 }
 
 fn draw_body(f: &mut Frame, area: Rect, app: &mut App) {
-    if !app.connected && app.mode != Mode::Chat {
+    if !app.connection.connected && app.mode != Mode::Chat {
         if app.mode == Mode::ManualConnect {
             self::connection::draw_manual_connect(f, area, app);
         } else {

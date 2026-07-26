@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use kxai_protocol::{ChatFailure, EventGap};
+use kxai_protocol::{ChatFailure, EventGap, ProtocolErrorCode};
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -58,8 +58,11 @@ pub enum ClientError {
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
-    #[error("daemon error: {0}")]
-    Daemon(String),
+    #[error("daemon error: {message}")]
+    Daemon {
+        code: Option<ProtocolErrorCode>,
+        message: String,
+    },
 
     #[error("daemon chat error: {0}")]
     Chat(Box<ChatFailure>),

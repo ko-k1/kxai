@@ -1,7 +1,8 @@
 # Kxai package-by-package refactoring plan
 
-Status: in progress  
+Status: complete  
 Audit date: 2026-07-25  
+Completion date: 2026-07-26  
 Scope: project-level architecture, every workspace package, the disconnected
 `semantic` crate, code-writing style, tests, benchmarks, manual checks, and
 documentation-to-code comparison  
@@ -11,9 +12,12 @@ documentation
 
 ## Progress
 
+- Phase 0 contract fixtures, characterization tests, benchmark harnesses, and
+  baseline/current release evidence are complete. See
+  `../docs/quality/phase-12-performance-baseline.md`.
 - Phase 1 runtime/scheduler implementation is green on the current Windows
-  toolchain; benchmark comparison remains tied to the incomplete Phase 0
-  baseline work.
+  toolchain and its scheduler/event benchmark comparison is recorded in the
+  Phase 0/12 evidence.
 - Phase 2 workspace validation and capability-boundary implementation is
   complete on the current Windows toolchain as of 2026-07-25.
 - Phase 2 verification: formatting, workspace all-target check, strict Clippy,
@@ -64,28 +68,72 @@ documentation
   application/daemon/client tests, `kxai-gui` check, and diff hygiene pass.
   Cargo reports only the upstream future-incompatibility notice for
   `proc-macro-error2 v2.0.1`.
-- Phase 8 typed client/discovery is next. Phase 0's broader golden matrix and
-  benchmark baselines remain open and must be completed before the final
-  compatibility release gate.
+- Phase 8 typed client/discovery is complete on the current Windows toolchain
+  as of 2026-07-26. Complete endpoints, strict typed response interpretation,
+  deterministic diagnostic discovery, atomic instance-safe endpoint records,
+  and explicit disconnect/gap recovery are in place.
+- Phase 8 verification: formatting, dependency/source rules, workspace
+  all-target check, strict Clippy, 555 workspace tests, 274 focused
+  client/daemon/TUI tests, changed-document link checks, `kxai-gui` check,
+  and diff hygiene pass. Cargo reports only the upstream
+  future-incompatibility notice for `proc-macro-error2 v2.0.1`.
+- Phase 9 CLI command/application separation is complete on the current
+  Windows toolchain as of 2026-07-26. Shared local/daemon gateways,
+  application-owned bootstrap, one task use case, typed output/exit contracts,
+  explicit unsupported behavior, and parser/fake/binary coverage are in place.
+- Phase 9 verification: formatting, dependency/source rules, workspace
+  all-target check, strict Clippy, 602 workspace tests across 16 suites,
+  focused client/CLI tests, binary smoke tests, and diff hygiene pass. Cargo
+  reports only the upstream future-incompatibility notice for
+  `proc-macro-error2 v2.0.1`.
+- Phase 10 TUI reducer, services, persistence, and prototype removal is
+  complete on the current Windows toolchain. The reducer/effect seam, grouped
+  state ownership, supervised daemon/connection/compaction work, bounded shell
+  and cross-package chat delivery, versioned transactional session store,
+  legacy fixtures, immutable render snapshots, render/domain separation,
+  prototype removal, and the explicit ConPTY terminal matrix are complete.
+- Phase 10 checkpoint verification: formatting, dependency/source rules,
+  workspace all-target check, strict Clippy, 253 focused TUI tests, 624
+  workspace tests across 26 suites, 3 ignored Windows acceptance tests passing
+  when explicitly selected, and diff hygiene pass. GUI queue/history work was
+  deferred to Phase 11 and is now complete.
+- Phase 11 GUI isolation and semantic quarantine is complete on the current
+  Windows toolchain as of 2026-07-26. The GUI now has a pure reducer/model,
+  fakeable active-client gateway, bounded event/reasoning retention, shared
+  text editing, typed disconnect/operation errors, and stale-connect
+  rejection. `kxai-semantic` is a non-publishable workspace member whose
+  unsupported analysis APIs return explicit errors and have no production
+  consumers.
+- Phase 11 verification: formatting, dependency/source rules, workspace
+  all-target check, strict Clippy, 10 focused GUI tests, 6 semantic tests,
+  640 workspace tests across 32 suites with 3 ignored terminal scenarios,
+  `kxai-gui` all-target check, and diff hygiene pass. See
+  `../docs/migrations/phase-11-gui-semantic-quarantine.md`.
+- Phase 12 documentation, compatibility, generated dependency/link gates,
+  release builds, repeatable benchmarks, and Windows terminal verification
+  are complete. The final gate passed formatting, dependency/source rules,
+  generated graph freshness, 209 local Markdown links, workspace all-target
+  check, strict Clippy, 640 workspace tests across 32 suites, the three
+  isolated ConPTY scenarios when explicitly selected, and the GUI check.
+  Paired evidence compares commit
+  `fb0b4738b914d0acf8aa97910e83a906630371c7` with 0.1.0.
 
 ## Executive verdict
 
-The project is refactorable, but a broad package-by-package cleanup is **not
-safe as a simple sequence of file moves and style edits**. Three correctness
-boundaries must be repaired first:
+The audit found that the project was refactorable, but a broad
+package-by-package cleanup was **not safe as a simple sequence of file moves
+and style edits**. The completed implementation repaired three correctness
+boundaries before the ownership and style work:
 
-1. The runtime's task state, retry, and dependency behavior is internally
-   inconsistent.
-2. validation commands run against the base checkout rather than the worker's
-   proposed overlay;
-3. the interactive chat file/process tools do not share the repository's path
-   and capability boundary.
+1. runtime task state, retry, and dependency behavior;
+2. exact proposed-workspace validation and hash-bound commit;
+3. the shared capability-aware path/process boundary used by repository and
+   interactive tools.
 
-After those gates, the rest of the codebase can be refactored incrementally.
-The recommended approach is branch-by-abstraction: establish tests and narrow
-interfaces, move callers behind them, then remove the old path. A big-bang
-rewrite would combine state-machine, wire-protocol, persistence, and UI risks
-and would be difficult to verify.
+The remaining codebase was then refactored incrementally: characterization
+tests and narrow interfaces were established, callers moved behind them, and
+old paths were removed in the same phase. This avoided combining
+state-machine, wire-protocol, persistence, and UI risks into one rewrite.
 
 The refactoring should not add new product capabilities. Existing incomplete
 capabilities must be either made honest and safe or explicitly quarantined.
@@ -156,8 +204,9 @@ The audit compared:
 - required architecture, task, event, security, testing, self-contained,
   scheduler, project-structure, configuration, and roadmap documentation.
 
-The audit was read-only except for this plan. It does not claim runtime behavior
-that was not observed in code or covered by an existing test.
+The initial audit was read-only except for this plan. Implementation evidence
+added later claims runtime behavior only when observed in code, tests, or the
+recorded manual/benchmark gates.
 
 ## Architecture findings
 
@@ -352,7 +401,8 @@ Strengths:
 - tool-loop exhaustion and out-of-scope writes have tests;
 - the worker captures modifications from its private overlay.
 
-Problems:
+Audit-baseline problems (the Phase 10 status block above records which items
+have since been resolved):
 
 - `AppBehaviorFactory` creates behavior, resolves profiles and secrets,
   constructs/caches providers, tracks health, owns runtime channels, and wires
@@ -691,6 +741,12 @@ green and leave only one supported execution path.
 Goal: make later movement measurable and prevent known unsafe behavior from
 being normalized as a golden contract.
 
+Status: complete on the current Windows toolchain as of 2026-07-26. Fixtures,
+characterization tests, Criterion harnesses, baseline/current measurements,
+coverage, binary sizes, daemon memory, and reproduction commands are recorded
+in
+[`phase-12-performance-baseline.md`](../docs/quality/phase-12-performance-baseline.md).
+
 Work:
 
 1. Record the exact baseline commands, package counts, binary sizes, and
@@ -730,6 +786,11 @@ Acceptance:
 
 Goal: one authoritative, deterministic task lifecycle independent of lossy
 observation events.
+
+Status: complete on the current Windows toolchain as of 2026-07-25. Reliable
+outcomes, typed transitions/submission failures, bounded observation history,
+dependency release/failure, retry exhaustion, cancellation, shutdown,
+deadline, and budget behavior are directly tested.
 
 Slices:
 
@@ -785,6 +846,9 @@ Breaking migration:
 Goal: validate and commit the same bytes while ensuring every interactive and
 worker I/O path has the same project boundary.
 
+Status: complete on the current Windows toolchain as of 2026-07-25. See
+[`phase-2-workspace-security.md`](../docs/migrations/phase-2-workspace-security.md).
+
 Slices:
 
 1. Move `Repository` and validation/workflow ports to core.
@@ -828,6 +892,9 @@ Breaking migration:
 ### Phase 3 — Enforce the target package skeleton
 
 Goal: establish dependency direction before deeper package-local cleanup.
+
+Status: complete on the current Windows toolchain as of 2026-07-25. See
+[`phase-3-package-skeleton.md`](../docs/migrations/phase-3-package-skeleton.md).
 
 Work:
 
@@ -991,7 +1058,8 @@ Acceptance:
 
 Goal: strict, endpoint-correct daemon communication.
 
-Status: next.
+Status: complete on the current Windows toolchain as of 2026-07-26. See
+`docs/migrations/phase-8-typed-client-discovery.md`.
 
 Work:
 
@@ -1019,6 +1087,9 @@ Acceptance:
 
 Goal: tested terminal adapters with no duplicated runtime assembly.
 
+Status: **complete (2026-07-26)**. See
+[`docs/migrations/phase-9-cli-adapters.md`](../docs/migrations/phase-9-cli-adapters.md).
+
 Work:
 
 1. Use application config and bootstrap for self-contained mode.
@@ -1043,6 +1114,9 @@ Acceptance:
 
 Goal: preserve the mature TUI behavior while making state/effects testable and
 bounded.
+
+Status: complete on the current Windows toolchain as of 2026-07-26. See
+[`phase-10-tui-state-persistence.md`](../docs/migrations/phase-10-tui-state-persistence.md).
 
 Slices:
 
@@ -1089,9 +1163,20 @@ Manual gate:
 - shell open/input/resize/exit;
 - terminal resize, theme selection, and clean terminal restoration.
 
+Signed off on Windows on 2026-07-26 by
+`apps/tui/tests/terminal_acceptance.rs`: three ignored ConPTY scenarios cover
+the matrix with isolated mock/control providers, real `kxaid` discovery and
+reconnect, manual and automatic compaction, and alternate-screen restoration.
+Run `cargo build -p kxaid` followed by
+`cargo test -p kxai-tui --test terminal_acceptance -- --ignored --nocapture
+--test-threads=1`.
+
 ### Phase 11 — GUI isolation and semantic quarantine
 
 Goal: close the two zero-test package gaps without expanding product scope.
+
+Status: complete on the current Windows toolchain as of 2026-07-26. See
+[`phase-11-gui-semantic-quarantine.md`](../docs/migrations/phase-11-gui-semantic-quarantine.md).
 
 GUI work:
 
@@ -1119,10 +1204,21 @@ Acceptance:
 - semantic cannot return a false empty "analysis succeeded" result;
 - no roadmap item is implemented as part of this phase.
 
+Completed on Windows on 2026-07-26. The acceptance items are covered by the
+explicit-endpoint gateway test, bounded reducer/event tests, disconnect/error
+state tests, semantic unsupported-contract tests, and dependency-source
+enforcement. See
+[`phase-11-gui-semantic-quarantine.md`](../docs/migrations/phase-11-gui-semantic-quarantine.md).
+
 ### Phase 12 — Documentation, compatibility release, and final verification
 
 Goal: make the repository, generated diagrams, docs, migration guide, and
 release evidence agree.
+
+Status: complete on the current Windows toolchain as of 2026-07-26. See
+[`phase-12-compatibility-release.md`](../docs/migrations/phase-12-compatibility-release.md)
+and the
+[`Phase 0/12 performance evidence`](../docs/quality/phase-12-performance-baseline.md).
 
 Work:
 
@@ -1147,6 +1243,16 @@ Acceptance:
 - all benchmark regressions above 10% are explained and accepted, fixed, or
   rolled back;
 - final manual checklist is signed with platform/toolchain information.
+
+Completed on Windows on 2026-07-26. Required/current documentation now carries
+explicit Current, Experimental, Partial, or Future status; the workspace
+dependency graph is generated from Cargo metadata; the consolidated 0.1.0
+migration guide and first repeatable performance/binary baseline are recorded.
+All global gates, 640 workspace tests across 32 suites, four benchmark groups,
+the release workspace build, and three serial hermetic ConPTY scenarios pass.
+The missing pre-refactor measurement artifact is documented rather than
+inventing a regression comparison. See
+[`phase-12-compatibility-release.md`](../docs/migrations/phase-12-compatibility-release.md).
 
 ## Global verification gates
 

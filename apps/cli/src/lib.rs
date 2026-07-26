@@ -1,0 +1,195 @@
+use clap::Parser;
+
+pub mod commands;
+pub mod error;
+pub mod gateway;
+pub mod output;
+
+use error::CliResult;
+use output::format::OutputFormat;
+
+#[derive(Parser)]
+#[command(
+    name = "kxai",
+    bin_name = "kxai",
+    version,
+    about = "Kxai AI orchestration CLI — chat is the default"
+)]
+pub struct Cli {
+    /// Stdout representation for non-interactive commands.
+    #[arg(long, global = true, value_enum, default_value_t)]
+    pub output: OutputFormat,
+
+    #[command(subcommand)]
+    pub command: Option<Command>,
+}
+
+#[derive(clap::Subcommand)]
+pub enum Command {
+    /// Manage tasks (create, list, status, cancel, retry)
+    Task(commands::task::TaskCommand),
+
+    /// Manage agents (list, inspect, kill)
+    Agent(commands::agent::AgentCommand),
+
+    /// Interactive chat with conversational agent (default)
+    Chat(commands::chat::ChatCommand),
+
+    /// Run runtime in daemon mode
+    Start(commands::start::StartCommand),
+
+    /// Show system status
+    Status,
+
+    /// Show trace for a task
+    Trace(commands::trace::TraceCommand),
+
+    /// Show log for a task
+    Log(commands::trace::LogCommand),
+
+    /// Show metrics
+    Metrics,
+
+    /// Manage configuration
+    Config(commands::config::ConfigCommand),
+}
+
+pub async fn run(cli: Cli) -> CliResult<()> {
+    let output = cli.output;
+    match cli.command {
+        Some(Command::Task(command)) => commands::task::handle_task(command, output).await,
+        Some(Command::Agent(command)) => commands::agent::handle_agent(command, output).await,
+        Some(Command::Chat(command)) => {
+            output.require_text("chat")?;
+            commands::chat::handle_chat(command).await
+        }
+        Some(Command::Start(command)) => {
+            output.require_text("start")?;
+            commands::start::handle_start(command).await
+        }
+        Some(Command::Status) => commands::status::handle_status(output).await,
+        Some(Command::Trace(command)) => commands::trace::handle_trace(command, output).await,
+        Some(Command::Log(command)) => commands::trace::handle_log(command, output).await,
+        Some(Command::Metrics) => commands::trace::handle_metrics(output).await,
+        Some(Command::Config(command)) => commands::config::handle_config(command, output).await,
+        None => {
+            output.require_text("chat")?;
+            let command = commands::chat::ChatCommand::parse_from(["kxai"]);
+            commands::chat::handle_chat(command).await
+        }
+    }
+}
+
+/// Initialize process logging. Application configuration owns environment
+/// file loading so CLI and daemon behavior cannot drift.
+pub fn initialize_process() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .try_init();
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::CommandFactory;
+
+    use super::*;
+
+    #[test]
+    fn root_parser_keeps_documented_command_surface() {
+        let command = Cli::command();
+        let names = command
+            .get_subcommands()
+            .map(|command| command.get_name())
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            names,
+            [
+                "task", "agent", "chat", "start", "status", "trace", "log", "metrics", "config"
+            ]
+        );
+    }
+
+    #[test]
+    fn no_command_preserves_chat_default() {
+        let parsed = Cli::try_parse_from(["kxai"]).unwrap();
+
+        assert!(parsed.command.is_none());
+    }
+
+    #[test]
+    fn root_help_matches_snapshot() {
+        let help = Cli::command().render_help().to_string();
+
+        assert_eq!(help, include_str!("help_snapshot.txt"));
+    }
+
+    #[test]
+    fn documented_commands_and_options_remain_parseable() {
+        let invocations = [
+            vec![
+                "kxai",
+                "task",
+                "create",
+                "Refactor CLI",
+                "--targets",
+                "src/lib.rs,README.md",
+                "--kind",
+                "refactor",
+                "--retry-limit",
+                "2",
+                "--timeout",
+                "30",
+                "--connect",
+            ],
+            vec!["kxai", "task", "list"],
+            vec!["kxai", "task", "status", "task-placeholder"],
+            vec!["kxai", "task", "cancel", "task-placeholder"],
+            vec!["kxai", "task", "retry", "task-placeholder"],
+            vec!["kxai", "agent", "list"],
+            vec!["kxai", "agent", "inspect", "agent-placeholder"],
+            vec!["kxai", "agent", "kill", "agent-placeholder"],
+            vec![
+                "kxai",
+                "chat",
+                "--provider",
+                "mock",
+                "--model",
+                "offline",
+                "--temperature",
+                "0.2",
+                "--root",
+                ".",
+                "--workers",
+                "2",
+            ],
+            vec!["kxai", "start", "--workers", "2", "--llm-provider", "mock"],
+            vec!["kxai", "--output", "json", "status"],
+            vec!["kxai", "trace", "task-placeholder"],
+            vec!["kxai", "log", "task-placeholder"],
+            vec!["kxai", "metrics"],
+            vec!["kxai", "config", "show"],
+            vec!["kxai", "config", "validate"],
+        ];
+
+        for invocation in invocations {
+            assert!(
+                Cli::try_parse_from(&invocation).is_ok(),
+                "documented invocation stopped parsing: {invocation:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_output_format_is_invalid_input() {
+        let error = Cli::try_parse_from(["kxai", "--output", "xml", "status"])
+            .err()
+            .expect("xml must not be an accepted output format");
+
+        assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+        assert_eq!(error.exit_code(), 2);
+    }
+}

@@ -3,7 +3,10 @@ use kxai_application::protocol_conversion::{
     chat_failure_to_core, chat_request_from_core, chat_response_to_core, chat_stream_delta_to_core,
 };
 use kxai_client::DaemonClient;
-use kxai_core::chat::{ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta, LlmRequestContext};
+use kxai_core::chat::{
+    CHAT_STREAM_CHANNEL_CAPACITY, ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta,
+    LlmRequestContext,
+};
 use kxai_core::tool::{ChatMessage, ToolDef};
 use kxai_shared::error::{LLMError, ProviderErrorKind};
 use tokio::sync::mpsc;
@@ -77,13 +80,17 @@ impl ChatBackend for DaemonChatBackend {
         system_prompt: Option<&str>,
         tools: &[ToolDef],
         request_context: &LlmRequestContext,
-        stream_tx: mpsc::UnboundedSender<ChatStreamDelta>,
+        stream_tx: mpsc::Sender<ChatStreamDelta>,
     ) -> Result<ChatResponse, ChatFailure> {
         let mut client = self.connect().await?;
-        let (wire_tx, mut wire_rx) = mpsc::unbounded_channel();
+        let (wire_tx, mut wire_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
         let forwarder = tokio::spawn(async move {
             while let Some(delta) = wire_rx.recv().await {
-                if stream_tx.send(chat_stream_delta_to_core(delta)).is_err() {
+                if stream_tx
+                    .send(chat_stream_delta_to_core(delta))
+                    .await
+                    .is_err()
+                {
                     break;
                 }
             }
@@ -294,7 +301,7 @@ mod tests {
         });
         let backend =
             DaemonChatBackend::new(shared_endpoint(DaemonEndpoint::loopback(port)), "architect");
-        let (stream_tx, mut stream_rx) = mpsc::unbounded_channel();
+        let (stream_tx, mut stream_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
 
         let response = backend
             .chat_with_context_stream(

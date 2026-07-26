@@ -8,6 +8,7 @@ members = [
     "crates/agents",
     "crates/client",
     "crates/application",
+    "crates/semantic",
     "apps/cli",
     "apps/kxaid",
     "apps/gui",
@@ -15,7 +16,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.0.10"
+version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
@@ -43,3 +44,4 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 tower-http = { version = "0.6", features = ["cors"] }
 dotenvy = "0.15"
 tempfile = "3"
+criterion = { version = "0.5", features = ["async_tokio"] }

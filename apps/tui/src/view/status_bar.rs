@@ -8,7 +8,7 @@ use ratatui::{
 
 use crate::app::App;
 use crate::model::Mode;
-use crate::view::theme::*;
+use crate::theme::*;
 
 fn format_tokens(n: u64) -> String {
     if n >= 1_000_000 {
@@ -61,12 +61,12 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
 }
 
 fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
-    let connected_color = if app.connected {
+    let connected_color = if app.connection.connected {
         theme().success
     } else {
         theme().warn
     };
-    let mode_hint = if !app.connected && app.mode != Mode::Chat {
+    let mode_hint = if !app.connection.connected && app.mode != Mode::Chat {
         match app.mode {
             Mode::ManualConnect => "[Tab] switch  [Enter] port  [p] path  [Esc] back",
             _ => "[r] retry now  [m] connection  [i] chat  [q] quit",
@@ -84,23 +84,24 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
         }
     };
 
-    let connection_label = if app.connected {
+    let connection_label = if app.connection.connected {
         "Connected"
     } else if app.is_user_connecting() {
         "Connecting"
     } else {
         "Looking for daemon"
     };
-    let status_message = app.status_message.trim();
+    let status_message = app.connection.status_message.trim();
     let mut status_spans = vec![
         Span::styled("●", Style::default().fg(connected_color)),
         Span::raw(" "),
         Span::styled(connection_label, Style::default().fg(connected_color)),
     ];
-    if app.connected {
-        let task_count = app.tasks.tasks.len();
+    if app.connection.connected {
+        let task_count = app.task.list.tasks.len();
         let running = app
-            .tasks
+            .task
+            .list
             .tasks
             .iter()
             .filter(|t| t.state == "running" || t.state == "in_progress")
@@ -122,7 +123,8 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
         Span::raw(" "),
         Span::styled(mode_hint, Style::default().fg(theme().muted)),
     ]);
-    if app.connected && !status_message.is_empty() && status_message != connection_label {
+    if app.connection.connected && !status_message.is_empty() && status_message != connection_label
+    {
         status_spans.push(Span::raw(" "));
         status_spans.push(Span::styled(
             status_message.to_string(),
@@ -156,21 +158,21 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
             chat.context_window,
             chat.last_cache_percent(),
             chat.token_usage,
-            app.statusbar_show_cache,
-            app.statusbar_show_spend,
+            app.overlay.show_cache,
+            app.overlay.show_spend,
         )
     } else {
         token_status_text(
-            app.token_usage,
-            app.daemon.get_context_window(),
+            app.task.token_usage,
+            app.connection.daemon.get_context_window(),
             None,
-            app.token_usage,
-            app.statusbar_show_cache,
-            app.statusbar_show_spend,
+            app.task.token_usage,
+            app.overlay.show_cache,
+            app.overlay.show_spend,
         )
     };
 
-    let dir = &app.current_dir;
+    let dir = &app.session.current_dir;
 
     let left_width = dir.chars().count() as u16;
     let right_width = token_text.chars().count() as u16;
@@ -224,13 +226,13 @@ pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
         Line::from(""),
         option(
             "Cache hit percentage",
-            app.statusbar_show_cache,
-            app.statusbar_preferences_selection == 0,
+            app.overlay.show_cache,
+            app.overlay.preferences_selection == 0,
         ),
         option(
             "Cumulative token spend",
-            app.statusbar_show_spend,
-            app.statusbar_preferences_selection == 1,
+            app.overlay.show_spend,
+            app.overlay.preferences_selection == 1,
         ),
         Line::from(""),
         Line::from(Span::styled(

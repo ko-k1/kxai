@@ -9,6 +9,8 @@ reading_order: 3
 
 # Workflow
 
+Status: **Current code-task validation and commit workflow** as of 2026-07-26.
+
 ## Current execution path
 
 ```text

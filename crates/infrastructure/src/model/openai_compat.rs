@@ -9,7 +9,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::Sender;
 
 use super::http::{
     ClassifiedProviderError, STREAM_IDLE_TIMEOUT, classify_llm_error, classify_reqwest_error,
@@ -252,7 +252,7 @@ impl OpenAiStreamAccumulator {
     fn apply(
         &mut self,
         data: &str,
-        stream_tx: &UnboundedSender<ChatStreamDelta>,
+        stream_tx: &Sender<ChatStreamDelta>,
     ) -> Result<bool, StreamApplyError> {
         if data == "[DONE]" {
             self.terminal = true;
@@ -275,7 +275,11 @@ impl OpenAiStreamAccumulator {
             }
             if let Some(content) = choice.delta.content {
                 self.content.push_str(&content);
-                let _ = stream_tx.send(ChatStreamDelta::content(content));
+                kxai_core::chat::try_send_stream_delta(
+                    stream_tx,
+                    ChatStreamDelta::content(content),
+                )
+                .map_err(|error| StreamApplyError::Protocol(error.to_string()))?;
             }
             if let Some(delta) = choice
                 .delta
@@ -284,7 +288,11 @@ impl OpenAiStreamAccumulator {
                 .filter(|text| !text.is_empty())
             {
                 self.reasoning.push_str(&delta);
-                let _ = stream_tx.send(ChatStreamDelta::reasoning(delta));
+                kxai_core::chat::try_send_stream_delta(
+                    stream_tx,
+                    ChatStreamDelta::reasoning(delta),
+                )
+                .map_err(|error| StreamApplyError::Protocol(error.to_string()))?;
             }
             if let Some(details) = choice.delta.reasoning_details {
                 match details {
@@ -314,8 +322,8 @@ impl OpenAiStreamAccumulator {
 #[derive(Deserialize)]
 struct OpenAiToolCall {
     id: String,
-    #[allow(dead_code)]
-    r#type: Option<String>,
+    #[serde(rename = "type")]
+    _type: Option<String>,
     function: OpenAiFunctionCall,
 }
 
@@ -615,7 +623,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
     async fn think_stream(
         &self,
         conversation: Conversation,
-        stream_tx: UnboundedSender<ChatStreamDelta>,
+        stream_tx: Sender<ChatStreamDelta>,
     ) -> Result<Response, LLMError> {
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
 
@@ -1056,7 +1064,7 @@ mod usage_tests {
         .unwrap();
         assert_eq!(alias.choices[0].delta.reasoning.as_deref(), Some("alias"));
 
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, _rx) = tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let mut accumulator = OpenAiStreamAccumulator::default();
         assert!(
             accumulator
@@ -1083,7 +1091,7 @@ mod usage_tests {
         let (_, _, _, state) = message.into_parts("openrouter").unwrap();
         assert_eq!(state.unwrap().data["reasoning_details"], encrypted);
 
-        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, _rx) = tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let mut accumulator = OpenAiStreamAccumulator::default();
         assert!(accumulator.apply("not json", &tx).is_err());
         assert!(
@@ -1154,7 +1162,8 @@ mod usage_tests {
             temperature: Some(0.7),
         })
         .unwrap();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) =
+            tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
 
         let response = backend
             .think_stream(
@@ -1208,7 +1217,8 @@ mod usage_tests {
             temperature: None,
         })
         .unwrap();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) =
+            tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
 
         let response = backend
             .think_stream(
@@ -1261,7 +1271,8 @@ mod usage_tests {
             temperature: None,
         })
         .unwrap();
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) =
+            tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
 
         let response = backend
             .think_stream(

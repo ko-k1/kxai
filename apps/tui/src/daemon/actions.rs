@@ -1,51 +1,27 @@
-use kxai_protocol::SubmitTaskParams;
 use kxai_shared::id::TaskId;
 
-use super::DaemonHandle;
+use super::service::DaemonCommand;
+use super::{DaemonCommandError, DaemonHandle};
 
 impl DaemonHandle {
-    pub fn cancel_task(&self, id: &TaskId) {
-        if let Some(ref client) = self.client.clone() {
-            let client = client.clone();
-            let id = *id;
-            tokio::spawn(async move {
-                let mut c = client.lock().await;
-                let _ = c.cancel_task(&id).await;
-            });
-        }
+    pub fn cancel_task(&self, id: &TaskId) -> Result<(), DaemonCommandError> {
+        self.service.try_send(DaemonCommand::Cancel(*id))
     }
 
-    pub fn retry_task(&self, id: &TaskId) {
-        if let Some(ref client) = self.client.clone() {
-            let client = client.clone();
-            let id = *id;
-            tokio::spawn(async move {
-                let mut c = client.lock().await;
-                let _ = c.retry_task(&id).await;
-            });
-        }
+    pub fn retry_task(&self, id: &TaskId) -> Result<(), DaemonCommandError> {
+        self.service.try_send(DaemonCommand::Retry(*id))
     }
 
-    pub fn submit_task(&self, description: &str, targets: &str) {
-        if let Some(ref client) = self.client.clone() {
-            let desc = description.to_string();
-            let targets_str = targets.to_string();
-            let client = client.clone();
-            tokio::spawn(async move {
-                let targets_list: Vec<&str> = targets_str
-                    .lines()
-                    .map(|l| l.trim())
-                    .filter(|l| !l.is_empty())
-                    .collect();
-                let mut c = client.lock().await;
-                let _ = c
-                    .submit_task(SubmitTaskParams::new(
-                        &desc,
-                        targets_list.iter().copied(),
-                        "auto",
-                    ))
-                    .await;
-            });
-        }
+    pub fn submit_task(&self, description: &str, targets: &str) -> Result<(), DaemonCommandError> {
+        let targets = targets
+            .lines()
+            .map(str::trim)
+            .filter(|target| !target.is_empty())
+            .map(str::to_owned)
+            .collect();
+        self.service.try_send(DaemonCommand::Submit {
+            description: description.to_owned(),
+            targets,
+        })
     }
 }

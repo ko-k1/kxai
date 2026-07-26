@@ -9,6 +9,8 @@ reading_order: 7
 
 # Testing Strategy
 
+Status: **Current repository policy** as of 2026-07-26.
+
 ## Design Principle
 
 The current repository is tested at two levels:
@@ -38,10 +40,11 @@ Every deterministic component is unit-tested with standard methodology.
 | Code worker | Context validation, permission-specific tools/context, limits, cancellation, provider failure, deterministic changes |
 | Coordinator | Multi-file decomposition, child ownership/outcomes, sibling cleanup, parent shutdown, capacity yielding |
 | Repository | Read/write/snapshot/commit/rollback correctness, isolation |
-| Scheduler | Topological sort, resource allocation, deadlock detection |
+| Scheduler | Priority/aging selection, DAG validation, dependency release/failure, global concurrency |
 | Validation pipeline | Each check in isolation, pass/fail logic |
 | Capability enforcement | Allow/deny for various resource patterns |
 | Protocol | Versioned fixtures, frame limits, typed methods, coded errors |
+| Daemon client/discovery | Endpoint retention, candidate order/diagnostics, strict response IDs/types, reconnect checkpoints, legacy endpoint files |
 | Provider adapters | Wire variants, retry metadata, idle/size limits, redaction |
 | Daemon controllers | TCP/HTTP conformance, stable error mapping, SSE/TCP cursors, shutdown ownership |
 
@@ -79,44 +82,32 @@ connections open during shutdown. These tests assert that subscription counts
 return to zero and every supervised server/runtime task terminates within its
 deadline.
 
-#### Test Scenarios
+Client integration fixtures bind real local TCP listeners—including
+`127.0.0.2`—and assert that request, chat, subscription, reconnect, and resume
+operations preserve the complete endpoint. Deterministic endpoint policies
+cover nearest/parent project state, user-wide state, the default fallback,
+duplicates, malformed files, and stale candidates. Frame fixtures cover
+mismatched IDs, wrong shapes, invalid typed results, unsupported versions,
+malformed/oversized bodies, disconnects, unsubscribe ordering, and terminal
+gaps. Legacy `daemon.json` fixtures must keep decoding while current writes
+remain atomic and instance-safe.
 
-```
-┌─────────────────────────────────────┐
-│  Integration Test Scenarios          │
-│                                     │
-│  1. Happy path:                     │
-│     Task → schedule → spawn →       │
-│     mock AI → validate → merge      │
-│                                     │
-│  2. Validation failure:             │
-│     mock AI returns broken code     │
-│     → validation fails              │
-│     → retry with escalated model    │
-│                                     │
-│  3. Timeout:                        │
-│     mock AI hangs                   │
-│     → timeout                       │
-│     → retry                         │
-│     → escalate to human             │
-│                                     │
-│  4. Capability violation:           │
-│     mock AI returns path outside    │
-│     agent's capability scope        │
-│     → blocked by repository layer   │
-│                                     │
-│  5. Multiple workers:               │
-│     Two independent tasks spawn     │
-│     concurrently                    │
-│     → both complete without         │
-│       interfering                    │
-│                                     │
-│  6. Semantic conflict:              │
-│     Two tasks modify same trait     │
-│     → conflict detected             │
-│     → one merged, one rejected      │
-└─────────────────────────────────────┘
-```
+#### Current integration scenarios
+
+- successful task dispatch, agent execution, validation, and merge;
+- hard validation failure and retryable failure through retry exhaustion;
+- model/request and wall-clock budget failure;
+- missing, duplicate, self, and cyclic dependencies rejected without partial
+  scheduler mutation;
+- dependency success releasing a task exactly once and terminal dependency
+  failure cascading to dependents;
+- out-of-scope repository and process paths rejected;
+- concurrent independent tasks honoring the one global concurrency limit;
+- event lag repaired from retained history or reported as a terminal gap;
+- exact proposed bytes materialized for validation and hash-bound to commit.
+
+Model escalation, human escalation, semantic-conflict arbitration, resource
+domains, and deadlock detection are not current integration contracts.
 
 ### Level 3: AI Quality Evaluation (Manual / Not in CI)
 
@@ -124,20 +115,9 @@ Real-provider quality evaluation is a future/manual activity. It is not
 currently a checked-in automated suite and must not be cited as release
 evidence.
 
-These tests are **not pass/fail** — they measure **confidence scores** against quality criteria:
-
-```rust
-struct AIQualityReport {
-    task_kind: TaskKind,
-    model: String,
-    attempts: u64,
-    validation_pass_rate: f64,  // % of attempts that pass validation
-    avg_tokens: u64,
-    avg_latency: Duration,
-    semantic_score: f64,        // Human review score (0-1)
-    failure_modes: Vec<FailureMode>,
-}
-```
+Such evaluation would record the runtime task-kind string, model, attempts,
+validation pass rate, token and latency distributions, human review score, and
+observed failure modes. No `AIQualityReport` API currently exists.
 
 Quality tests focus on:
 - **Compilation rate** — What % of AI-generated code compiles on first try?
@@ -150,10 +130,12 @@ Quality tests focus on:
 - Every behavior change needs a direct success or failure assertion.
 - State transitions, project paths, protocol compatibility, and persisted
   schema migrations use exhaustive or table-driven coverage.
-- Coverage reports may guide investigation, but the project does not claim an
-  unmeasured global percentage.
-- GUI, CLI, and the experimental semantic crate may not remain at zero
-  meaningful tests by the end of the refactor.
+- Coverage reports guide investigation, but the project does not impose a
+  vanity global threshold. The release evidence records measured line,
+  function, and region coverage and the Windows LLVM branch-export limitation.
+- GUI, CLI, and the experimental semantic crate have deterministic contract
+  suites. GUI reducer/gateway behavior runs independently of GPUI, while the
+  binary remains covered by the all-target compile gate.
 
 ## Deterministic-First Development Workflow
 
@@ -180,6 +162,62 @@ Don't write deterministic tests for:
 
 ## Continuous Integration
 
+### CLI adapter suite
+
+The CLI package is tested at four layers:
+
+1. parser surface and checked-in long-help snapshot;
+2. pure argument mapping, table/JSON rendering, event filtering, and exit
+   category tests;
+3. fake task/agent/status/event gateway use-case tests, including terminal
+   failure and closed-stream paths;
+4. real-binary smoke tests for help, Clap invalid input, explicit unsupported
+   behavior, config validation, and parseable JSON stdout.
+
+Application config conformance tests prove CLI overrides enter the same
+resolver used by the daemon. Client tests prove coded response failures retain
+their `ProtocolErrorCode`; gateway tests prove availability, gaps, coded
+rejections, and uncoded protocol failures map to the intended CLI category.
+All of these use the offline provider or fakes and need no running daemon.
+
+### TUI state, persistence, and backpressure suite
+
+TUI reducer tests dispatch `Action` values into plain state and assert emitted
+`Effect` values without constructing a terminal or daemon. View tests render
+into ratatui test buffers and cover key hints, graph state, chat/tool/overlay
+geometry, themes, shell snapshots, and narrow/expanded layouts. Render-only
+caches and hit areas are asserted through `RenderState`, not domain models.
+
+Session fixtures cover the legacy bare index, unversioned stored messages,
+legacy role/content messages, raw compaction archives, version-1 envelopes,
+future-version rejection, malformed non-empty lines, and Windows transaction
+replay/cleanup. Migration assertions preserve visible messages, cumulative
+usage, telemetry, compact head, per-session compaction override, and archived
+raw history.
+
+Bounded chat tests must run producers and receivers concurrently when a test
+turn can exceed `CHAT_EVENT_CHANNEL_CAPACITY`; producing an entire turn and
+only then receiving is invalid under backpressure. Provider-parser tests
+assert that a full synchronous stream returns `ChatStreamSaturated` and that a
+closed presentation receiver does not invalidate the final RPC result.
+
+The Windows-only ignored
+`apps/tui/tests/terminal_acceptance.rs` suite drives the real `kxai-tui`
+binary through ConPTY and parses its VT output. One isolated real-daemon
+scenario covers endpoint discovery/reconnect, task/graph/chat/session,
+manual+automatic compaction, embedded shell, and resize behavior. A controlled
+local OpenAI-compatible server holds worker/stream requests to prove positive
+cancellation, destructive confirmation, and double-Escape interruption. Each
+scenario gets isolated Windows app-data, uses an explicit Windows PowerShell
+executable, and asserts alternate-screen entry and primary-screen restoration.
+
+Run it explicitly after building the daemon:
+
+```powershell
+cargo build -p kxaid
+cargo test -p kxai-tui --test terminal_acceptance -- --ignored --nocapture --test-threads=1
+```
+
 ```
 CI Pipeline (per commit):
   1. cargo build (or equivalent)
@@ -188,6 +226,18 @@ CI Pipeline (per commit):
 ```
 
 The refactoring phase gate additionally runs formatting, workspace all-target
-checking, strict Clippy, all workspace tests, and a separate `kxai-gui` check.
-Automated coverage thresholds, scheduled real-provider evaluation, and the
-Phase 0 benchmark baseline are not currently configured.
+checking, strict Clippy, all workspace tests, a separate `kxai-gui` check,
+dependency/source enforcement, generated dependency-graph freshness, and
+repository-local Markdown links:
+
+```powershell
+python scripts/check_dependency_boundaries.py
+python scripts/generate_dependency_graph.py --check
+python scripts/check_markdown_links.py
+```
+
+The Phase 0/12 paired Criterion groups, release sizes, retained daemon memory,
+and stable coverage comparison are recorded in the
+[performance evidence](phase-12-performance-baseline.md). Automated percentage
+thresholds and scheduled real-provider evaluation are not currently
+configured.

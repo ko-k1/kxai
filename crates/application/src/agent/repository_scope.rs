@@ -114,7 +114,7 @@ mod tests {
             &task(ToolPermissions {
                 read: false,
                 write: true,
-                execute: false,
+                bash: false,
             }),
             AgentId::new(),
         );

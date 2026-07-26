@@ -7,37 +7,36 @@ mod session;
 mod workspace;
 
 pub use self::agent::AgentType;
+pub(crate) use self::entry::ToolActionState;
 pub use self::entry::{ChatEntry, ChatEntryKind};
-pub(crate) use self::entry::{DetailToggleHitArea, ToolActionState, ToolHeadingCache};
 pub use self::events::PendingConfirmation;
-#[allow(unused_imports)]
 pub use self::input::{
     InputMention, MentionCandidate, MentionKind, PreparedChatTurn, SLASH_COMMANDS,
     displayed_slash_commands, matching_slash_commands,
 };
 pub use self::notifications::ChatNotification;
-pub use self::workspace::{ChatTabId, ChatWorkspace, HitArea, PaneLayout, SpatialDirection};
+pub use self::workspace::{ChatTabId, ChatWorkspace, PaneLayout, SpatialDirection};
 
 use std::cell::Cell;
 use std::sync::Arc;
 use std::time::Instant;
 
 use kxai_core::chat::ChatRetryStatus;
-use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, FailedTurn};
+use kxai_core::chat::{
+    CHAT_EVENT_CHANNEL_CAPACITY, ChatBackend, ChatConfig, ChatEvent, FailedTurn,
+};
 use kxai_core::tool::{ChatMessage, Tool};
 use kxai_shared::context::{ContextManifest, LlmCallTelemetry};
-use ratatui::layout::Rect;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::model::thinking::ThinkingAnimation;
 use crate::session::AutoCompactOverride;
-use crate::view::theme::Theme;
+use crate::theme::Theme;
 
 pub struct ChatModel {
     pub input: String,
     pub cursor: usize,
-    pub last_input_width: usize,
     pub entries: Vec<ChatEntry>,
     pub(crate) visible_entry_start: usize,
     pub notifications: Vec<ChatNotification>,
@@ -53,11 +52,9 @@ pub struct ChatModel {
     pub mention_selection: usize,
     pub(crate) mention_trigger: Option<usize>,
     pub show_help: bool,
-    pub help_area: Rect,
     pub show_agent_picker: bool,
     pub current_agent: AgentType,
     pub agent_picker_selection: usize,
-    pub agent_picker_area: Rect,
     pub show_theme_picker: bool,
     pub theme_picker_selection: usize,
     pub theme_picker_items: Vec<(String, Theme)>,
@@ -68,9 +65,6 @@ pub struct ChatModel {
     pub session_picker_selection: usize,
     pub session_search: String,
     pub pending_session_delete: Option<uuid::Uuid>,
-    pub session_picker_area: Rect,
-    pub scrollbar_area: Rect,
-    pub(crate) detail_toggle_areas: Vec<DetailToggleHitArea>,
     pub max_scroll: usize,
 
     pub messages: Vec<ChatMessage>,
@@ -85,7 +79,7 @@ pub struct ChatModel {
 
     pub last_key_time: Option<Instant>,
 
-    event_rx: mpsc::UnboundedReceiver<ChatEvent>,
+    event_rx: mpsc::Receiver<ChatEvent>,
     result_rx: tokio::sync::oneshot::Receiver<AgentTurnResult>,
     pending_input: Option<String>,
     pending_turn: Option<Vec<ChatMessage>>,
@@ -113,7 +107,6 @@ pub struct ChatModel {
     session_synced_token_usage: u64,
     session_synced_telemetry: Option<LlmCallTelemetry>,
     pending_response_footer: Option<String>,
-    pub(crate) pending_detail_viewport_adjustment: Option<(usize, usize)>,
     pub(crate) pending_history_prepend: usize,
 }
 
@@ -196,13 +189,12 @@ impl ChatModel {
         tools: Vec<Arc<dyn Tool>>,
         config: ChatConfig,
     ) -> Self {
-        let (_tx, rx) = mpsc::unbounded_channel();
+        let (_tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         let (_done_tx, done_rx) = tokio::sync::oneshot::channel::<AgentTurnResult>();
 
         let mut chat = Self {
             input: String::new(),
             cursor: 0,
-            last_input_width: 80,
             entries: Vec::new(),
             visible_entry_start: 0,
             notifications: Vec::new(),
@@ -218,11 +210,9 @@ impl ChatModel {
             mention_selection: 0,
             mention_trigger: None,
             show_help: false,
-            help_area: Rect::default(),
             show_agent_picker: false,
             current_agent: AgentType::Ask,
             agent_picker_selection: 0,
-            agent_picker_area: Rect::default(),
             show_theme_picker: false,
             theme_picker_selection: 0,
             theme_picker_items: Vec::new(),
@@ -233,9 +223,6 @@ impl ChatModel {
             session_picker_selection: 0,
             session_search: String::new(),
             pending_session_delete: None,
-            session_picker_area: Rect::default(),
-            scrollbar_area: Rect::default(),
-            detail_toggle_areas: Vec::new(),
             max_scroll: 0,
             messages: Vec::new(),
             estimated_context_tokens_cache: Cell::new(None),
@@ -272,7 +259,6 @@ impl ChatModel {
             session_synced_token_usage: 0,
             session_synced_telemetry: None,
             pending_response_footer: None,
-            pending_detail_viewport_adjustment: None,
             pending_history_prepend: 0,
         };
         chat.notify_info("kxai chat - type a message and press Enter");
@@ -300,11 +286,6 @@ impl ChatModel {
         };
         let thought =
             matches!(entry.kind, ChatEntryKind::Thought { .. }) && !entry.text.trim().is_empty();
-        let old_toggle_line = if thought {
-            0
-        } else {
-            entry.cached_lines.len().saturating_sub(1)
-        };
         let expanded = if thought {
             let ChatEntryKind::Thought { expanded, .. } = &mut entry.kind else {
                 unreachable!();
@@ -324,9 +305,6 @@ impl ChatModel {
         };
 
         *expanded = !*expanded;
-        entry.render_key = None;
-        entry.cached_lines.clear();
-        self.pending_detail_viewport_adjustment = Some((entry_idx, old_toggle_line));
         true
     }
 
@@ -370,11 +348,17 @@ impl ChatModel {
                 continue;
             }
             *expanded = expand;
-            entry.render_key = None;
-            entry.cached_lines.clear();
             changed = true;
         }
         changed
+    }
+}
+
+impl Drop for ChatModel {
+    fn drop(&mut self) {
+        if let Some(handle) = self.task_handle.take() {
+            handle.abort();
+        }
     }
 }
 
@@ -433,6 +417,19 @@ mod tests {
             auto_compact_override: None,
             last_compaction: None,
         }
+    }
+
+    #[tokio::test]
+    async fn dropping_chat_model_aborts_its_active_turn() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let handle = tokio::spawn(std::future::pending::<()>());
+        let abort_handle = handle.abort_handle();
+        chat.task_handle = Some(handle);
+
+        drop(chat);
+        tokio::task::yield_now().await;
+
+        assert!(abort_handle.is_finished());
     }
 
     #[test]
@@ -539,9 +536,6 @@ mod tests {
             kind: ChatEntryKind::UserMessage,
             text: "old message".into(),
             action: None,
-            render_key: None,
-            cached_lines: Vec::new(),
-            cached_width: 0,
         });
 
         chat.start_new_session();
@@ -713,9 +707,6 @@ mod tests {
                     .join("\n"),
                 expanded: false,
             }),
-            render_key: Some(id),
-            cached_lines: vec![ratatui::text::Line::from("cached")],
-            cached_width: 80,
         };
         chat.entries = vec![
             entry(1),
@@ -727,9 +718,6 @@ mod tests {
                 },
                 text: "checking".into(),
                 action: None,
-                render_key: Some(3),
-                cached_lines: vec![ratatui::text::Line::from("cached")],
-                cached_width: 80,
             },
         ];
 
@@ -738,10 +726,6 @@ mod tests {
             chat.entries[0].action,
             Some(ToolActionState::Finished { expanded: true, .. })
         ));
-        assert!(chat.entries[0].cached_lines.is_empty());
-        assert_eq!(chat.entries[1].render_key, Some(2));
-        assert_eq!(chat.pending_detail_viewport_adjustment, Some((0, 0)));
-
         assert!(chat.toggle_all_details());
         assert!(chat.entries[..2].iter().all(|entry| matches!(
             entry.action,

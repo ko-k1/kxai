@@ -113,8 +113,9 @@ continues to resolve private prompts and provider configuration server-side.
 - a current coded error decoded by a legacy response shape.
 
 These fixtures cover the Phase 4 envelope migration. The broader Phase 0
-golden matrix and performance baselines remain open until the final
-compatibility release gate.
+golden matrix and baseline/current measurements were completed at the final
+compatibility gate; see the
+[Phase 0/12 evidence](../quality/phase-12-performance-baseline.md).
 
 ## Verification
 

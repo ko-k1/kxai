@@ -69,9 +69,6 @@ impl ChatModel {
                 kind: ChatEntryKind::UserMessage,
                 text: prompt.content.clone(),
                 action: None,
-                render_key: None,
-                cached_lines: Vec::new(),
-                cached_width: 0,
             });
             self.input_history.push(prompt.content.clone());
         }
@@ -116,8 +113,6 @@ impl ChatModel {
         self.scroll = 0;
         self.auto_scroll = true;
         self.max_scroll = 0;
-        self.detail_toggle_areas.clear();
-        self.pending_detail_viewport_adjustment = None;
         self.pending_history_prepend = 0;
         self.input_history.clear();
         self.history_index = None;
@@ -204,8 +199,6 @@ impl ChatModel {
         self.visible_entry_start = 0;
         self.last_separator_date = None;
         self.last_separator_text = None;
-        self.detail_toggle_areas.clear();
-        self.pending_detail_viewport_adjustment = None;
         self.pending_history_prepend = 0;
         if stored.is_empty() {
             return;
@@ -240,9 +233,6 @@ impl ChatModel {
                         kind: ChatEntryKind::UserMessage,
                         text: message.content.clone(),
                         action: None,
-                        render_key: None,
-                        cached_lines: Vec::new(),
-                        cached_width: 0,
                     });
                 }
                 ChatRole::Assistant => {
@@ -261,9 +251,6 @@ impl ChatModel {
                             },
                             text: thought,
                             action: None,
-                            render_key: None,
-                            cached_lines: Vec::new(),
-                            cached_width: 0,
                         });
                     }
                     if message.tool_calls.is_empty() && !message.content.trim().is_empty() {
@@ -271,9 +258,6 @@ impl ChatModel {
                             kind: ChatEntryKind::AssistantToken,
                             text: message.content.clone(),
                             action: None,
-                            render_key: None,
-                            cached_lines: Vec::new(),
-                            cached_width: 0,
                         });
                     }
                     for call in &message.tool_calls {
@@ -290,9 +274,6 @@ impl ChatModel {
                             kind: ChatEntryKind::ToolCall,
                             text: format!("[{}] {args}", call.name),
                             action,
-                            render_key: None,
-                            cached_lines: Vec::new(),
-                            cached_width: 0,
                         });
                     }
                 }
@@ -313,9 +294,6 @@ impl ChatModel {
                         },
                         text: output.to_string(),
                         action: None,
-                        render_key: None,
-                        cached_lines: Vec::new(),
-                        cached_width: 0,
                     });
                 }
             }
@@ -368,9 +346,6 @@ impl ChatModel {
             kind: ChatEntryKind::Separator,
             text,
             action: None,
-            render_key: None,
-            cached_lines: Vec::new(),
-            cached_width: 0,
         });
     }
     pub fn apply_persisted_compaction(&mut self, summary: String, kept: Vec<ChatMessage>) {

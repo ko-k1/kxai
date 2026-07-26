@@ -1,0 +1,79 @@
+{
+  "schema": 1,
+  "measured_at": "2026-07-26",
+  "baseline_commit": "fb0b4738b914d0acf8aa97910e83a906630371c7",
+  "release": "0.1.0",
+  "environment": {
+    "os": "Windows NT 10.0.26200.0",
+    "architecture": "AMD64",
+    "cpu": "AMD Ryzen 7 5700X",
+    "physical_cores": 8,
+    "logical_cores": 16,
+    "physical_memory_bytes": 137359908864,
+    "powershell": "5.1.26100.7705",
+    "timezone": "Tokyo Standard Time",
+    "rustc": "1.97.1 (8bab26f4f 2026-07-14)",
+    "cargo": "1.97.1 (c980f4866 2026-06-30)",
+    "llvm": "22.1.6",
+    "criterion": "0.5.1",
+    "cargo_llvm_cov": "0.8.7"
+  },
+  "benchmarks": [
+    {"scenario": "scheduler/select_from_1000_ready", "unit": "us", "baseline": 187.60, "current": 160.20},
+    {"scenario": "event/publish_no_subscriber", "unit": "us", "baseline": 14.437, "current": 15.031},
+    {"scenario": "protocol/request_encode", "unit": "us", "baseline": 1.2399, "current": 1.2174},
+    {"scenario": "protocol/request_decode", "unit": "us", "baseline": 2.2206, "current": 2.1055},
+    {"scenario": "protocol/response_encode", "unit": "ns", "baseline": 525.55, "current": 517.77},
+    {"scenario": "protocol/response_decode", "unit": "ns", "baseline": 886.01, "current": 889.59},
+    {"scenario": "repository/snapshot_64_files", "unit": "ms", "baseline": 50.139, "current": 53.947},
+    {"scenario": "repository/commit_one_file", "unit": "ms", "baseline": 51.300, "current": 52.438},
+    {"scenario": "repository/rollback_one_file", "unit": "ms", "baseline": 26.398, "current": 27.316},
+    {"scenario": "tui/markdown_render_wrap", "unit": "us", "baseline": 375.32, "current": 266.44, "host_frequency_sensitive": true},
+    {"scenario": "tui/compaction_estimate_split", "unit": "us", "baseline": 44.303, "current": 16.347},
+    {"scenario": "tui/local_compaction_summary", "unit": "us", "baseline": 688.00, "current": 528.24, "host_frequency_sensitive": true},
+    {"scenario": "tui/session_load_64", "unit": "us", "baseline": 177.69, "current": 286.92, "accepted_safety_cost": true},
+    {"scenario": "tui/session_append", "unit": "ms", "baseline": 2.9961, "current": 12.198, "accepted_safety_cost": true},
+    {"scenario": "tui/session_compaction", "unit": "ms", "baseline": 5.8469, "current": 14.789, "accepted_safety_cost": true}
+  ],
+  "release_binaries": [
+    {"name": "kxai-cli.exe", "baseline_bytes": 5265920, "current_bytes": 5344256},
+    {"name": "kxaid.exe", "baseline_bytes": 5223424, "current_bytes": 5225984},
+    {"name": "kxai-tui.exe", "baseline_bytes": 3930112, "current_bytes": 4015616},
+    {"name": "kxai-gui.exe", "baseline_bytes": 4929536, "current_bytes": 4944384}
+  ],
+  "daemon_memory_medians": {
+    "workload": {"status_requests": 200, "disconnected_sse_subscriptions": 50},
+    "baseline": {
+      "idle_working_set_bytes": 14065664,
+      "retained_working_set_bytes": 14204928,
+      "idle_private_bytes": 4866048,
+      "retained_private_bytes": 5025792
+    },
+    "current": {
+      "idle_working_set_bytes": 14106624,
+      "retained_working_set_bytes": 14270464,
+      "idle_private_bytes": 4878336,
+      "retained_private_bytes": 5042176
+    }
+  },
+  "source_counts": {
+    "baseline": {"workspace_packages": 11, "rust_files": 236, "rust_lines": 65121},
+    "current": {"workspace_packages": 12, "rust_files": 248, "rust_lines": 68917}
+  },
+  "coverage": {
+    "baseline": {
+      "lines": {"covered": 27978, "count": 42410, "percent": 65.9703},
+      "functions": {"covered": 2952, "count": 4364, "percent": 67.6444},
+      "regions": {"covered": 41608, "count": 63913, "percent": 65.1010}
+    },
+    "current": {
+      "lines": {"covered": 31773, "count": 43672, "percent": 72.7537},
+      "functions": {"covered": 3369, "count": 4618, "percent": 72.9537},
+      "regions": {"covered": 47047, "count": 64926, "percent": 72.4625}
+    },
+    "branches": {
+      "available": false,
+      "reason": "nightly llvm-cov.exe export crashed on Windows with 0xC0000005 after tests passed; reproduced with kxai-core only"
+    }
+  }
+}

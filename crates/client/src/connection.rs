@@ -70,7 +70,10 @@ pub(crate) fn response_result<T: DeserializeOwned>(
         return Err(ClientError::from(details));
     }
     if let Some(error) = response.error {
-        return Err(ClientError::Daemon(error));
+        return Err(ClientError::Daemon {
+            code: response.error_code,
+            message: error,
+        });
     }
     let method = method.to_string();
     let value = response
@@ -209,6 +212,52 @@ mod tests {
 
         assert!(matches!(error, ClientError::ConnectionClosed));
         server.await.unwrap();
+    }
+
+    #[test]
+    fn response_result_rejects_a_missing_typed_result() {
+        let mut response = ResponseEnvelope::ok(12, serde_json::json!("unused"));
+        response.result = None;
+
+        let error = response_result::<String>(response, RpcMethod::DaemonStatus).unwrap_err();
+
+        assert!(matches!(
+            error,
+            ClientError::ProtocolViolation(ProtocolViolation::MissingResult { method })
+                if method == RpcMethod::DaemonStatus.as_str()
+        ));
+    }
+
+    #[test]
+    fn response_result_rejects_an_invalid_typed_result() {
+        let response = ResponseEnvelope::ok(13, serde_json::json!({ "not": "a string" }));
+
+        let error = response_result::<String>(response, RpcMethod::DaemonStatus).unwrap_err();
+
+        assert!(matches!(
+            error,
+            ClientError::ProtocolViolation(ProtocolViolation::InvalidResult { method, .. })
+                if method == RpcMethod::DaemonStatus.as_str()
+        ));
+    }
+
+    #[test]
+    fn response_result_preserves_daemon_error_codes() {
+        let response = ResponseEnvelope::coded_err(
+            14,
+            kxai_protocol::ProtocolErrorCode::NotFound,
+            "task missing",
+        );
+
+        let error = response_result::<String>(response, RpcMethod::GetTask).unwrap_err();
+
+        assert!(matches!(
+            error,
+            ClientError::Daemon {
+                code: Some(kxai_protocol::ProtocolErrorCode::NotFound),
+                message
+            } if message == "task missing"
+        ));
     }
 
     #[tokio::test]

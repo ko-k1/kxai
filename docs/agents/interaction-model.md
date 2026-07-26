@@ -9,9 +9,15 @@ reading_order: 8
 
 # Interaction Model
 
+Status: **Current daemon, CLI, TUI, GUI-task, TCP, and HTTP boundaries** as of
+2026-07-26. Web/GUI graph and GUI chat capabilities are Future.
+
 ## Design Principle
 
-kxai is a **single daemon process** (`kxaid`) that serves multiple consumer clients over TCP and a loopback HTTP server started with the daemon. Clients discover the daemon via a port file (`.kxai/daemon.json`), open a TCP connection, and exchange length-prefixed JSON frames.
+kxai is a **single daemon process** (`kxaid`) that serves multiple consumer
+clients over TCP and a loopback HTTP server started with the daemon. Clients
+discover a complete daemon endpoint through `.kxai/daemon.json` or user-wide
+state, retain that host and port, and exchange length-prefixed JSON frames.
 
 ```
                     ┌──────────────┐
@@ -43,7 +49,8 @@ The daemon listens on `127.0.0.1:42137` (configurable). Frames are length-prefix
 {
     "id": 1,
     "method": "submit_task",
-    "params": { "description": "...", "targets": ["..."], "kind": "implement" }
+    "params": { "description": "...", "targets": ["..."], "kind": "implement" },
+    "protocol_version": 1
 }
 ```
 
@@ -53,11 +60,42 @@ The daemon listens on `127.0.0.1:42137` (configurable). Frames are length-prefix
 {
     "id": 1,
     "result": { "task_id": "task_abc123" },
-    "error": null
+    "protocol_version": 1
 }
 ```
 
-Error responses include an `error` string field instead of `result`.
+Error responses include an `error` string field instead of `result` and may
+include a stable `error_code`. The typed client preserves that code for
+presentation adapters instead of collapsing every daemon rejection to text.
+
+The typed client is single-flight per request connection. It requires the
+response ID to equal the request ID and rejects a wrong frame type,
+unsupported response version, missing/invalid typed result, malformed or
+oversized frame, and disconnect before the response. Chat deltas and
+subscription frames also validate their request/subscription IDs; frames are
+not skipped while searching for a later match.
+
+### Endpoint Discovery
+
+Discovery tries:
+
+1. `.kxai/daemon.json` in the starting directory and every parent, nearest
+   first;
+2. the platform user-wide endpoint;
+3. `127.0.0.1:42137`.
+
+Windows uses `%LOCALAPPDATA%\kxai\daemon.json`, falling back to `%APPDATA%`.
+Unix uses `$XDG_RUNTIME_DIR/kxai/daemon.json`, then
+`$XDG_STATE_HOME/kxai/daemon.json`, then
+`$HOME/.local/state/kxai/daemon.json`. Malformed or unreadable records are
+reported while discovery continues. Duplicate host/port candidates keep the
+highest-precedence source.
+
+Current records contain `host`, `port`, `pid`, daemon `version`,
+`endpoint_version`, optional `protocol_version`, opaque `instance_id`,
+`started_at_unix_ms`, and diagnostic `project_root`. They are atomically
+replaced. Legacy records without `host` or `endpoint_version` remain readable
+as loopback schema 0 records during the migration window.
 
 ### Supported Methods
 
@@ -113,7 +151,11 @@ retained, the daemon sends a terminal frame:
 
 The client must refresh task/status snapshots before reconnecting; continuing
 without a snapshot would falsely present an incomplete event history as
-complete.
+complete. After refreshing, it resumes from exactly `gap.next_cursor`, using
+`SubscriptionCheckpoint::after_resync(...)` and
+`DaemonClient::resume_events(...)`. An ordinary disconnect instead uses
+`EventStream::checkpoint()` or `EventStream::reconnect()`, which resumes at
+the next event not yet delivered on the same endpoint.
 
 ## CLI (`kxai`)
 
@@ -131,14 +173,14 @@ Task Management:
 
 Agent Management:
   kxai agent list
-  kxai agent inspect <agent-id>
+  kxai agent inspect <agent-id>  # explicit unsupported error: no daemon RPC
   kxai agent kill <agent-id>
 
 Interactive:
   kxai chat [--provider <name>] [--allow-destructive]
 
 Daemon Control:
-  kxai start [--port] [--workers] [--repo-path] [--llm-*]
+  kxai start [--workers] [--repo-path] [--llm-*]
 
 System:
   kxai status
@@ -147,14 +189,30 @@ System:
   kxai config show
   kxai config validate
   kxai metrics
+
+Output:
+  kxai --output text <command>  # default
+  kxai --output json <non-interactive-command>
 ```
+
+JSON list/status/config/result commands emit one document. `trace` and `log`
+emit NDJSON event records. Interactive `chat` and `start` reject JSON.
+Process statuses are `0` success, `1` internal, `2` invalid input, `3`
+unavailable, `4` unsupported, and `5` operation failed.
 
 ### Task Creation
 
 Tasks can run in two modes:
 
-- **Self-contained** (default): The CLI initializes its own in-process runtime, executes the task, and exits. No daemon needed.
-- **Daemon mode** (`--connect`): The CLI submits the task to a running `kxaid` and streams events back.
+- **Self-contained** (default): `LocalGateway` initializes the shared
+  application runtime, executes the task, and owns shutdown. No daemon is
+  needed.
+- **Daemon mode** (`--connect`): `DaemonGateway` submits the task to a running
+  `kxaid` and streams events back.
+
+Both modes use one subscribe-before-submit, wait, filter, timeout, and render
+use case. Runtime/provider startup flags are rejected with `--connect`; they
+must configure `kxaid` when it starts.
 
 ```
 # Self-contained (no daemon needed)
@@ -179,7 +237,13 @@ The TUI chat view renders assistant responses with terminal-native rich markdown
 
 ## TUI (`kxai-tui`)
 
-Terminal dashboard built with Ratatui. Connects to a running daemon via auto-discovered port.
+Terminal dashboard built with Ratatui. Connects to a running daemon via its
+auto-discovered endpoint.
+
+Disconnected/manual/task/graph/submit input is reduced through typed actions
+and effects. Connection, task, chat, session, overlay, shell, and render state
+have separate owners. Daemon commands/events and shell input use bounded
+owned services; failures and queue pressure are shown in the UI.
 
 ### Views
 
@@ -195,24 +259,34 @@ Terminal dashboard built with Ratatui. Connects to a running daemon via auto-dis
 | j/k | Navigate task list |
 | Enter | Open task detail |
 | Esc | Back to task list |
-| r | Retry selected task |
+| r | Refresh task snapshot |
 | c | Cancel selected task |
-| t | Toggle to chat mode |
+| t | Retry selected task |
+| i | Open chat mode |
+| n | Open task submit form |
 | q | Quit |
 
-Auto-refreshes every 5 seconds. Disconnect splash on connection loss.
+Auto-refreshes every 5 seconds. Disconnects trigger a supervised reconnect.
+Chat sessions use versioned transactional index/message/archive persistence
+with startup recovery; see the [Phase 10 migration
+guide](../migrations/phase-10-tui-state-persistence.md).
 
 ## GUI (`kxai-gui`)
 
 Desktop application built with Zed's gpui framework. It compiles on the
-current Windows gate, but its behavior isolation and meaningful test suite
-remain incomplete.
+current Windows gate. GPUI-independent model/reducer tests and a fakeable
+gateway cover connection generations, manual endpoints, task operations,
+bounded event/reasoning retention, and visible failures.
 
-### Views (Implemented)
+### Current boundary and views
 
-- App model with `DaemonState` (Disconnected / Connecting / Connected)
-- Task list, task detail, submit form, connection splash
-- GitHub-dark theme
+- `model.rs` owns pure connection/task/form/event state and effects;
+- `gateway.rs` owns the active complete endpoint and typed client operations;
+- `app.rs` translates effects into GPUI tasks and applies typed gateway events;
+- task list, task detail, submit form, and connection splash are implemented;
+- event forwarding is bounded to 256 and retained history to 200 entries;
+- task/connection errors and disconnects are visible;
+- chat and node-graph views are Future.
 
 ## HTTP API (REST + SSE)
 
@@ -259,4 +333,4 @@ history.
 | [Architecture](../architecture/architecture.md) | System topology |
 | [Conversational Agent](conversational-agent.md) | CLI/TUI chat mode implementation |
 | [Configuration](../architecture/configuration.md) | Config file and CLI flags |
-| [Glossary](glossary.md) | Protocol and client terminology |
+| [Glossary](../glossary.md) | Protocol and client terminology |

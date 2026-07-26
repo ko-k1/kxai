@@ -3,9 +3,10 @@ use ratatui::{
     text::{Line, Span},
 };
 
+use crate::app::{ChatEntryRenderCache, ToolHeadingRenderCache};
 use crate::markdown;
-use crate::model::chat::{ChatModel, ToolActionState, ToolHeadingCache};
-use crate::view::theme::*;
+use crate::model::chat::{ChatModel, ToolActionState};
+use crate::theme::*;
 
 use super::{messages::render_labeled_plain_entry, pad_line_to_width, wrap_line, wrap_line_raw};
 
@@ -22,7 +23,7 @@ struct ParsedToolCall<'a> {
 
 struct RenderedToolCall {
     lines: Vec<Line<'static>>,
-    heading_cache: Option<ToolHeadingCache>,
+    heading_cache: Option<ToolHeadingRenderCache>,
 }
 
 fn parse_tool_call_entry(text: &str) -> Option<ParsedToolCall<'_>> {
@@ -53,12 +54,11 @@ pub(super) fn render_tool_call_entry(
 pub(super) fn render_tool_call_entry_cached(
     text: &str,
     avail: usize,
-    action: Option<&mut ToolActionState>,
+    action: Option<&ToolActionState>,
+    cache: &mut ChatEntryRenderCache,
 ) -> Vec<Line<'static>> {
-    let rendered = render_tool_call(text, avail, action.as_deref());
-    if let Some(ToolActionState::Running { heading_cache, .. }) = action {
-        *heading_cache = rendered.heading_cache;
-    }
+    let rendered = render_tool_call(text, avail, action);
+    cache.tool_heading = rendered.heading_cache;
     rendered.lines
 }
 
@@ -91,31 +91,28 @@ fn render_tool_call(
 
 pub(super) fn refresh_running_tool_heading(
     lines: &mut Vec<Line<'static>>,
-    action: Option<&mut ToolActionState>,
+    action: Option<&ToolActionState>,
+    heading_cache: &mut Option<ToolHeadingRenderCache>,
     avail: usize,
 ) -> bool {
     let Some(action) = action else {
         return true;
     };
-    let (content, old_line_count) = match &*action {
-        ToolActionState::Running {
-            heading_cache: Some(cache),
-            ..
-        } => (cache.content.clone(), cache.line_count),
-        ToolActionState::Running { .. } => return false,
+    let (content, old_line_count) = match action {
+        ToolActionState::Running { .. } => match heading_cache.as_ref() {
+            Some(cache) => (cache.content.clone(), cache.line_count),
+            None => return false,
+        },
         ToolActionState::Finished { .. } => return true,
     };
     if old_line_count > lines.len() {
         return false;
     }
 
-    let heading = render_tool_heading(content.clone(), Some(&*action), avail);
+    let heading = render_tool_heading(content.clone(), Some(action), avail);
     let line_count = heading.len();
     lines.splice(..old_line_count, heading);
-    let ToolActionState::Running { heading_cache, .. } = action else {
-        unreachable!();
-    };
-    *heading_cache = Some(ToolHeadingCache {
+    *heading_cache = Some(ToolHeadingRenderCache {
         content,
         line_count,
     });
@@ -140,7 +137,7 @@ fn render_generic_tool_call(
     }
     RenderedToolCall {
         lines,
-        heading_cache: Some(ToolHeadingCache {
+        heading_cache: Some(ToolHeadingRenderCache {
             content: heading_content,
             line_count: heading_line_count,
         }),
@@ -160,7 +157,7 @@ fn render_write_file_tool_call(
         Some(ToolActionState::Finished { duration: None, .. })
     );
     let before = (!historical)
-        .then(|| write_file_before_content(args, path))
+        .then(|| write_file_before_content(args))
         .flatten();
 
     let heading = vec![verb_span("Write"), Span::raw(" "), path_span(path)];
@@ -174,7 +171,7 @@ fn render_write_file_tool_call(
     lines.extend(render_write_file_diff_block(diff_rows, avail, Some(path)));
     Some(RenderedToolCall {
         lines,
-        heading_cache: Some(ToolHeadingCache {
+        heading_cache: Some(ToolHeadingRenderCache {
             content: heading,
             line_count: heading_line_count,
         }),
@@ -254,7 +251,7 @@ fn semantic_tool_heading(parsed: &ParsedToolCall<'_>) -> (Vec<Span<'static>>, bo
         "read_file" => value("path")
             .map(|path| vec![verb_span("Read"), Span::raw(" "), path_span(path)])
             .map(|heading| (heading, false)),
-        "run_command" => value("command")
+        "bash" | "run_command" => value("command")
             .map(str::to_owned)
             .or_else(|| {
                 value("program").map(|program| {
@@ -432,7 +429,7 @@ fn render_success_output(
                 render_schemed_code_block(path, output, avail)
             }
         }
-        "run_command" => render_command_output(output, avail),
+        "bash" | "run_command" => render_command_output(output, avail),
         "grep_code" => render_grep_output(output, avail),
         "search_files" => render_file_search_output(output, avail),
         "write_file" => render_semantic_plain_output(output, avail),
@@ -656,7 +653,7 @@ pub(super) fn is_tool_toggle_line(line: &Line<'_>) -> bool {
     })
 }
 
-fn write_file_before_content(args: &serde_json::Value, path: &str) -> Option<String> {
+fn write_file_before_content(args: &serde_json::Value) -> Option<String> {
     for key in [
         "old_content",
         "previous_content",
@@ -669,7 +666,7 @@ fn write_file_before_content(args: &serde_json::Value, path: &str) -> Option<Str
         }
     }
 
-    std::fs::read_to_string(path).ok()
+    None
 }
 
 fn render_schemed_code_block(label: &str, text: &str, avail: usize) -> Vec<Line<'static>> {
@@ -1230,18 +1227,18 @@ mod tests {
             unreachable!();
         };
         *started_at = Instant::now() - Duration::from_secs(3_599);
+        let mut cache = ChatEntryRenderCache::default();
         let mut lines = render_tool_call_entry_cached(
             r#"[custom_tool] {"command":"cargo test","path":"src/lib.rs"}"#,
             28,
-            Some(&mut action),
+            Some(&action),
+            &mut cache,
         );
-        let heading_lines = match &action {
-            ToolActionState::Running {
-                heading_cache: Some(cache),
-                ..
-            } => cache.line_count,
-            _ => panic!("running action should cache its heading"),
-        };
+        let heading_lines = cache
+            .tool_heading
+            .as_ref()
+            .expect("running action should cache its heading")
+            .line_count;
         let body = lines[heading_lines..].to_vec();
 
         let ToolActionState::Running { started_at, .. } = &mut action else {
@@ -1250,16 +1247,11 @@ mod tests {
         *started_at = Instant::now() - Duration::from_secs(3_600);
         assert!(refresh_running_tool_heading(
             &mut lines,
-            Some(&mut action),
+            Some(&action),
+            &mut cache.tool_heading,
             28
         ));
-        let heading_lines = match &action {
-            ToolActionState::Running {
-                heading_cache: Some(cache),
-                ..
-            } => cache.line_count,
-            _ => unreachable!(),
-        };
+        let heading_lines = cache.tool_heading.as_ref().unwrap().line_count;
         assert!(
             lines_text(&lines[..heading_lines])
                 .join(" ")
@@ -1267,11 +1259,13 @@ mod tests {
         );
         assert_eq!(&lines[heading_lines..], body);
 
-        let mut uncached = ToolActionState::running("missing".into());
+        let uncached = ToolActionState::running("missing".into());
         let mut sentinel = vec![Line::from("body")];
+        let mut missing_heading = None;
         assert!(!refresh_running_tool_heading(
             &mut sentinel,
-            Some(&mut uncached),
+            Some(&uncached),
+            &mut missing_heading,
             28
         ));
         assert_eq!(lines_text(&sentinel), ["body"]);
@@ -1318,6 +1312,10 @@ mod tests {
             ),
             (
                 r#"[run_command] {"command":"cargo test","workdir":"apps/tui"}"#,
+                "tool Run cargo test in apps/tui",
+            ),
+            (
+                r#"[bash] {"command":"cargo test","workdir":"apps/tui"}"#,
                 "tool Run cargo test in apps/tui",
             ),
             (

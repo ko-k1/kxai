@@ -1,285 +1,178 @@
 ---
 title: Event System
-tags: [events, communication, bus, sourcing, errors]
-related: [../architecture/architecture.md, ../agents/agent-model.md, ../core/scheduler.md, ../operations/observability.md, ../quality/error-handling.md]
-glossary: [Event, Event Bus, Event Sourcing, Append-Only Log, Subscription, Reasoning Log, SystemError]
+tags: [events, communication, journal, subscriptions, errors]
+related: [../architecture/architecture.md, ../agents/agent-model.md, scheduler.md, ../operations/observability.md, ../quality/error-handling.md]
+glossary: [Event, Event Bus, Event Journal, Subscription, Reasoning Log, SystemError]
 priority: required
 reading_order: 4
 ---
 
-# Event System
+# Event system
 
-## Design Principle
+Status: **Current single-process observation behavior; durable and distributed
+streams are Future** as of 2026-07-26.
 
-kxai publishes events for observation and interactive clients. Runtime
-correctness uses reliable commands, worker outcomes, and runtime snapshots; it
-does not assume Tokio broadcast delivery is lossless.
+## Contract
 
-## Error Type Definition
+`EventBus` is an observation boundary. Runtime correctness uses its bounded
+command and worker-outcome channels plus `RuntimeHandle` snapshots; a slow or
+disconnected event consumer cannot determine a task transition.
 
-Events carry typed errors. The full error hierarchy:
+Publishing performs these steps in order:
 
-```rust
-/// Top-level system error type
-enum SystemError {
-    // Task execution errors
-    Task(TaskError),
+1. create an `EventRecord`;
+2. append it to the configured `EventJournal`;
+3. broadcast the plain `Event` to filtered in-process observers;
+4. broadcast the cursor-bearing `EventNotification` used by daemon
+   subscriptions.
 
-    // Agent lifecycle errors
-    Agent(AgentError),
+A journal append error makes `publish` fail. Having no live receivers is not
+an error. Tokio broadcast lag is expected and is repaired from retained
+history when possible.
 
-    // Repository / source control errors
-    Repository(RepoError),
+## Owned types
 
-    // Build and validation errors
-    Build(BuildError),
-
-    // LLM invocation errors
-    LLM(LLMError),
-
-    // Consistency / locking errors
-    Consistency(ConsistencyError),
-
-    // Capability violations
-    Capability(CapabilityViolation),
-
-    // Resource exhaustion
-    Resource(ResourceError),
-
-    // Timeout (catches all timed-out operations)
-    Timeout { operation: &'static str, duration: Duration },
-
-    // Internal system error (bugs, invariants)
-    Internal(String),
-}
-
-enum TaskError {
-    DependencyFailed { task_id: TaskId, reason: String },
-    Cancelled { task_id: TaskId },
-    BudgetExceeded { kind: BudgetKind, limit: u64, actual: u64 },
-    InvalidState { expected: TaskState, actual: TaskState },
-    RetryExhausted { attempts: u8, last_error: Box<SystemError> },
-    ValidationFailed { reasons: Vec<String>, is_fatal: bool },
-    Timeout(Duration),
-}
-
-enum AgentError {
-    SpawnFailed(String),
-    MailboxFull { agent_id: AgentId, dropped_messages: u64 },
-    CapabilityViolation(CapabilityViolation),
-    UnexpectedTermination { agent_id: AgentId, exit_code: i32 },
-    MailboxTimeout { agent_id: AgentId, waited: Duration },
-}
-
-enum RepoError {
-    SnapshotStale { snapshot_id: SnapshotId, current_head: CommitId },
-    FileNotFound(PathBuf),
-    WriteDenied { path: PathBuf, agent: AgentId, capability: Capability },
-    MergeConflict { path: PathBuf, details: String },
-    RollbackFailed { snapshot: SnapshotId, reason: String },
-    SemanticConflict { affected_traits: Vec<TraitId>, impacted_agents: Vec<AgentId> },
-}
-
-enum BuildError {
-    Compilation { target: String, errors: Vec<CompileError> },
-    TestFailure { test: String, output: String },
-    LintViolation { file: PathBuf, violations: Vec<LintViolation> },
-    SecurityPolicy { file: PathBuf, policy: String },
-}
-
-enum LLMError {
-    Timeout { model: String, duration: Duration },
-    TokenLimit { requested: u64, max: u64 },
-    ProviderError { provider: String, status_code: u16, message: String },
-    InvalidResponse { reason: String, raw_output: String },
-    ContextOverflow { tokens: u64, limit: u64 },
-    RateLimited { retry_after: Duration },
-}
-
-enum ConsistencyError {
-    DeadlockDetected { agents: Vec<AgentId>, resources: Vec<ResourceId> },
-    LockConflict { resource: ResourceId, held_by: AgentId, requested_by: AgentId },
-    LockTimeout { resource: ResourceId, holder: AgentId, duration: Duration },
-    SnapshotStale { expected: SnapshotId, actual: SnapshotId },
-}
-
-enum CapabilityViolation {
-    InsufficientPermissions { agent: AgentId, required: Capability, actual: Vec<Capability> },
-    ResourceOutOfScope { agent: AgentId, path: PathBuf, task_scope: Vec<PathBuf> },
-    ActionDenied { agent: AgentId, action: Action, resource: String },
-}
-
-enum ResourceError {
-    TokenBudgetExceeded { budget: u64, consumed: u64 },
-    ConcurrencyLimitReached { limit: u64, domain: String },
-    DiskQuotaExceeded { path: PathBuf, quota: u64 },
-    MemoryQuotaExceeded { agent: AgentId, quota: u64 },
-}
-```
-
-## Core Event Types (with Error types resolved)
+Cross-package event values live in `kxai-shared`:
 
 ```rust
-enum Event {
-    // Task lifecycle
-    TaskCreated(TaskId),
-    TaskStarted(TaskId),
-    TaskCompleted(TaskId, Result<(), SystemError>),
-    TaskFailed(TaskId, SystemError),
-    TaskBlocked(TaskId, Vec<TaskId>),
-
-    // Agent lifecycle
-    AgentSpawned(AgentId),
-    AgentReady(AgentId),
-    AgentCompleted(AgentId),
-    AgentFailed(AgentId, AgentError),
-
-    // Repository events
-    SnapshotCreated(RepoSnapshot),
-    ChangeProposed(ChangeProposal),
-    CommitAccepted{ id: CommitId, agent: AgentId },
-    CommitRejected{ id: CommitId, error: RepoError },
-    RollbackInitiated(RepoSnapshot),
-
-    // Build and validation
-    BuildStarted(String),
-    BuildFailed(String, BuildError),
-    BuildPassed(String),
-    TestPassed(String),
-    TestFailed(String, BuildError),
-
-    // Semantic events
-    SchemaChanged(TraitId),
-    InterfaceChanged(InterfaceId),
-    OwnershipChanged(ResourceId),
-
-    // System events
-    LockAcquired(ResourceId, AgentId),
-    LockReleased(ResourceId),
-    ConflictDetected(Conflict),
-    ResourceWarning(ResourceError),
-    Tick,  // Heartbeat
+pub struct EventRecord {
+    pub id: EventId,
+    pub timestamp: DateTime<Utc>,
+    pub agent_id: Option<AgentId>,
+    pub event: Event,
+    pub reasoning: Option<String>,
+    pub parent_id: Option<EventId>,
 }
 ```
 
-## Event Bus Architecture
+The current `Event` enum declares these groups:
 
-```
-Publisher ──► Event Bus ──► Subscribers
-                 │
-            Subscription
-              Manager
-                 │
-           ┌─────┴─────┐
-           ▼           ▼
-        Agent A     Agent B
-        (handler)  (handler)
-```
+- task lifecycle: `TaskCreated`, `TaskStarted`, `TaskCompleted`, `TaskFailed`,
+  and `TaskBlocked`;
+- agent lifecycle: `AgentSpawned`, `AgentReady`, `AgentCompleted`, and
+  `AgentFailed`;
+- graph presentation: `AgentNodeSpawned`, `AgentNodeThinking`,
+  `AgentNodeToolCall`, and `AgentNodeOutput`;
+- model observation: `AIThinkStarted`, `AIThinkCompleted`, `AIThinkToken`, and
+  `LLMCallCompleted`;
+- repository observation: `SnapshotCreated`, `ChangeProposed`,
+  `CommitAccepted`, `CommitRejected`, and `RollbackInitiated`;
+- declared build/test observation: `BuildStarted`, `BuildFailed`,
+  `BuildPassed`, `TestPassed`, and `TestFailed`;
+- declared semantic/resource observation: `SchemaChanged`,
+  `InterfaceChanged`, `OwnershipChanged`, `LockAcquired`, `LockReleased`,
+  `ConflictDetected`, and `ResourceWarning`;
+- `Tick`.
 
-### Current properties
+An enum variant is a serialization contract, not proof of a producer. The
+current production tree does not construct the declared build/test,
+semantic/lock/resource, or rollback variants. Semantic locking, a build-event
+pipeline, and resource-domain scheduling must not be inferred from their
+presence.
 
-- **Append before notification** — Each `EventRecord` enters the in-memory
-  journal before observation broadcasts are attempted.
-- **Monotonic cursor** — Journal entries receive one process-local `u64`
-  cursor.
-- **Bounded retention** — The default journal retains 4096 records and the
-  live broadcast channel retains 256 notifications.
-- **Recoverable lag** — Application subscriptions replay from their next
-  cursor after broadcast lag and de-duplicate replay/live races.
-- **Explicit terminal gap** — If required history has expired, the subscriber
-  receives a gap and must refresh task/status snapshots.
-- **Observational delivery** — The journal is volatile and bounded. It is not
-  an at-least-once durable queue, and task correctness does not depend on it.
+`Event::task_id()` and `Event::agent_id()` provide the current relationship
+lookup used by filters. Repository/build/semantic variants without those
+explicit relationships do not become task- or agent-related automatically.
 
-## Retained event journal
+Events may contain the shared `SystemError` hierarchy. Its authoritative
+definition is `crates/shared/src/error.rs`; the
+[error-handling guide](../quality/error-handling.md) describes the current
+categories. This page intentionally does not copy the enum.
 
-`EventBus` stores each event in an `EventJournal` before sending live
-notifications. The current `InMemoryEventJournal` supports bounded replay,
-oldest/next cursor queries, and retained task/agent lookups. It is used for
-live diagnostics and reconnect repair, not runtime-state reconstruction,
-repository rollback, permanent audit storage, or training-data retention.
+## Bounded journal and live channels
 
-```rust
-struct EventRecord {
-    id: EventId,
-    timestamp: DateTime<Utc>,
-    agent_id: Option<AgentId>,
-    event: Event,
-    reasoning: Option<String>,  // Why this event happened
-    parent_id: Option<EventId>, // Causality chain
-}
-```
+The default `EventBus` uses:
 
-### Reasoning Log
+| Resource | Current bound |
+|---|---:|
+| Plain-event broadcast channel | 256 |
+| Cursor-notification broadcast channel | 256 |
+| `InMemoryEventJournal` retention | 4096 records |
 
-The AI's reasoning is attached to events, not stored separately:
+`EventCursor` is a process-local `u64`. Cursor zero is the first record and
+`next_cursor` is the cursor that will be assigned to the next append.
+`EventJournal` exposes append, replay, oldest cursor, total event count, and
+retained task/agent lookups.
 
-```json
-{
-    "agent": "backend-ai",
-    "action": "modify_trait",
-    "target": "AuthService",
-    "reason": "add oauth support",
-    "parent_event": "evt_abc123"
-}
-```
+The in-memory implementation removes the oldest record after reaching its
+configured retention. Replay returns:
 
-This preserves the full causal chain: **why each change was made, by whom, and what led to it.**
+- retained records plus the next cursor;
+- `HistoryGap` when the requested cursor predates retained history;
+- `CursorAhead` when the request is beyond the next cursor.
 
-## Subscription model
+The journal is volatile. It is not event sourcing for state reconstruction,
+an audit log, a rollback log, a durable queue, or an exactly/at-least-once
+delivery guarantee.
 
-Core in-process observers can use all, any, exact-variant, task-related,
-agent-related, or failure filters. Daemon TCP subscriptions expose all, task,
-and agent filters through `SubscribeFilter`. HTTP SSE currently exposes the
-all-events stream.
+## In-process filters
 
-Daemon subscribers send the cursor of the next event they require. Events
-racing with journal replay remain in the live receiver and are de-duplicated.
-TCP `EventFrame.cursor` and SSE `id` carry the delivered cursor. A terminal
-`EventGap` reports the requested cursor, last delivered cursor, oldest
-available cursor, and current next cursor.
+`EventFilter` supports:
 
-## Event Schema Evolution
+- `All`;
+- nested `Any`;
+- an exact enum discriminant;
+- `TaskRelated(TaskId)`;
+- `AgentRelated(AgentId)`;
+- `FailureEvents`.
 
-RPC envelopes are versioned, and compatible event-field additions should use
-Serde defaults. Individual event variants do not currently carry their own
-schema-version field, and the in-memory journal is not a persistence format.
+`EventSubscription::recv` skips non-matching live events. It still exposes
+Tokio broadcast errors, including lag and closure; it does not replay by
+itself.
 
-## Implementation
+## Daemon subscription protocol
 
-Current single-process shape:
-```rust
-struct EventNotification {
-    cursor: EventCursor,
-    record: EventRecord,
-}
+TCP clients subscribe on a dedicated connection using a validated
+`SubscribeFilter`:
 
-trait EventJournal {
-    async fn append(&self, record: EventRecord) -> Result<EventCursor, EventJournalError>;
-    async fn replay(&self, cursor: EventCursor) -> Result<EventReplay, EventJournalError>;
-}
-```
+- `all`;
+- `task` with a typed `TaskId`;
+- `agent` with a typed `AgentId`.
 
-Possible distributed work (not implemented):
-```
-NATS JetStream or Redis Streams
-- Persistent event log
-- Multiple consumer groups
-- Exactly-once delivery
-- At-least-once delivery
-- Stream replay
-```
+`SubscribeParams.cursor` is the next cursor the client requires. The
+application subscription service:
 
----
+1. replays retained matching records;
+2. consumes cursor-bearing live notifications;
+3. de-duplicates the replay/live race;
+4. retries from the next required cursor after recoverable broadcast lag;
+5. emits a terminal `EventGap` if history cannot repair the stream.
 
-## Related Documents
+`EventFrame.cursor` and HTTP SSE `id` identify the delivered record.
+`EventGap` reports its reason, requested and last-delivered cursors, oldest
+available and next cursors, and `resync_required`. After a terminal gap, a
+client refreshes authoritative task/status snapshots before opening another
+subscription.
 
-| Document | Relationship |
-|----------|-------------|
-| [Architecture](../architecture/architecture.md) | How the event bus fits in the system |
-| [Agent Model](../agents/agent-model.md) | How agents consume and produce events |
-| [Scheduler](../core/scheduler.md) | Event-driven scheduler loop consumes system events |
-| [Observability](../operations/observability.md) | Event sourcing as foundation for tracing |
-| [Error Handling](../quality/error-handling.md) | Error types that appear in events |
-| [Glossary](glossary.md) | Event-related terminology |
-| [ADR-0001](adr/0001-event-driven-runtime.md) | Decision record for event-driven architecture |
+For the current compatibility window, decoding also accepts an event frame
+without `cursor` (defaulting to zero) and both object and bare-number
+unsubscribe parameters. Current writers emit the canonical current shapes.
+
+HTTP SSE exposes the all-events stream. Task/agent filtering is currently a
+TCP subscription feature.
+
+## Versioning
+
+RPC request and response envelopes carry the protocol version. Individual
+`Event` variants and the volatile journal do not carry a separate schema
+version. Compatible wire changes use Serde defaults and golden fixtures;
+incompatible protocol versions fail with a coded unsupported-version error.
+
+## Future work
+
+Not implemented:
+
+- durable journal recovery after process restart;
+- consumer groups or distributed stream ownership;
+- exactly-once or at-least-once durable delivery;
+- using the event journal to reconstruct runtime state or repository history;
+- a separate version on every event variant.
+
+## Related documents
+
+- [Architecture](../architecture/architecture.md)
+- [Scheduler](scheduler.md)
+- [Observability](../operations/observability.md)
+- [Error handling](../quality/error-handling.md)
+- [Glossary](../glossary.md)
+- [ADR-0001](../adr/0001-event-driven-runtime.md)

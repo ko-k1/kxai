@@ -2,9 +2,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Args;
-use tracing::{error, info};
+use tracing::info;
 
 use crate::commands::init::{CliConfig, initialize_runtime};
+use crate::error::{CliError, CliResult};
 
 #[derive(Args)]
 pub struct StartCommand {
@@ -30,7 +31,7 @@ pub struct StartCommand {
     pub llm_temperature: Option<f64>,
 }
 
-pub async fn handle_start(cmd: StartCommand) -> anyhow::Result<()> {
+pub async fn handle_start(cmd: StartCommand) -> CliResult<()> {
     let config = CliConfig {
         llm_provider: cmd.llm_provider,
         llm_api_key: cmd.llm_api_key,
@@ -39,43 +40,45 @@ pub async fn handle_start(cmd: StartCommand) -> anyhow::Result<()> {
         llm_temperature: cmd.llm_temperature,
         repo_path: cmd.repo_path,
         workers: cmd.workers,
-        timeout: None,
-        sandbox: None,
     };
 
-    // Reuse the shared initializer to avoid duplicating runtime setup logic
-    let ctx = initialize_runtime(config).await?;
-    let event_bus = ctx.event_bus.clone();
-    let runtime = ctx.runtime;
-    let runtime_task = ctx.runtime_task;
+    let runtime = initialize_runtime(config).await?;
+    let application = runtime.application();
 
     info!("daemon started, waiting for ctrl-c");
-    let mut interval = tokio::time::interval(Duration::from_secs(30));
-    let mut count = 0u64;
-    loop {
-        tokio::select! {
-            _ = tokio::signal::ctrl_c() => {
-                info!("received ctrl-c, shutting down daemon");
-                break;
-            }
-            _ = interval.tick() => {
-                count += 1;
-                let snapshot = runtime.snapshot().await?;
-                let running = snapshot.running_count();
-                let queued = snapshot.queued_count();
-                let events = event_bus.event_count().await;
-                info!("[heartbeat #{count}] running={running} queued={queued} total_events={events}");
+    let run_result: CliResult<()> = async {
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        let mut count = 0u64;
+        loop {
+            tokio::select! {
+                signal = tokio::signal::ctrl_c() => {
+                    signal.map_err(CliError::internal)?;
+                    info!("received ctrl-c, shutting down daemon");
+                    break;
+                }
+                _ = interval.tick() => {
+                    count += 1;
+                    let status = application.status().await.map_err(CliError::internal)?;
+                    info!(
+                        "[heartbeat #{count}] running={} queued={} total_events={}",
+                        status.running_tasks,
+                        status.queued_tasks,
+                        status.total_events
+                    );
+                }
             }
         }
+        Ok(())
     }
+    .await;
 
-    if let Err(e) = runtime.shutdown().await {
-        error!("failed to send shutdown: {e}");
+    let shutdown_result = runtime.shutdown().await.map_err(CliError::internal);
+    match (run_result, shutdown_result) {
+        (Err(error), _) => Err(error),
+        (Ok(()), Err(error)) => Err(error),
+        (Ok(()), Ok(())) => {
+            info!("runtime shut down cleanly");
+            Ok(())
+        }
     }
-
-    match runtime_task.await {
-        Ok(_) => info!("runtime shut down cleanly"),
-        Err(e) => error!("runtime task failed: {e}"),
-    }
-    Ok(())
 }

@@ -48,7 +48,7 @@ pub(super) fn test_root(name: &str) -> PathBuf {
 
 pub(super) fn test_app(root: &Path) -> App {
     let mut app = App::new_disconnected();
-    app.session_store = SessionStore::new(root);
+    app.session.store = SessionStore::new(root);
 
     let backend = Arc::new(NoopBackend);
     let config = ChatConfig {

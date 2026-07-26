@@ -9,6 +9,9 @@ reading_order: 3
 
 # Agent Model
 
+Status: **Future general-agent design with a limited Current code-worker and
+coordinator subset** as of 2026-07-26.
+
 > **⚠️ Aspirational design document.** The full agent hierarchy (Coordinator, Domain Lead),
 > lifecycle FSM with 8 states, and suspension mechanism described here are **not yet implemented**.
 > Current reality: `CodeWorkerAgent` executes validated one-writable-file code
@@ -283,5 +286,5 @@ END IF
 | [Event System](../core/event-system.md) | Message types and event bus for agent communication |
 | [Security Model](../core/security-model.md) | Capability enforcement and sandbox isolation |
 | [Workflow](../core/workflow.md) | How agents participate in the end-to-end flow |
-| [Glossary](glossary.md) | Agent-related terminology |
-| [ADR-0002](adr/0002-actor-model.md) | Decision record for actor model |
+| [Glossary](../glossary.md) | Agent-related terminology |
+| [ADR-0002](../adr/0002-actor-model.md) | Decision record for actor model |

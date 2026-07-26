@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crate::app::App;
 use crate::model::Mode;
 use crate::session::AutoCompactOverride;
-use crate::view::theme;
+use crate::theme;
 
 const THEME_PREVIEW_DELAY: Duration = Duration::from_millis(500);
 
@@ -13,7 +13,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
-    let current_dir = app.current_dir.clone();
+    let current_dir = app.session.current_dir.clone();
 
     if input == "/new" {
         app.start_new_chat_session();
@@ -21,8 +21,8 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
     }
 
     if input == "/statusbar" {
-        app.statusbar_preferences_open = true;
-        app.statusbar_preferences_selection = 0;
+        app.overlay.preferences_open = true;
+        app.overlay.preferences_selection = 0;
         if let Some(chat) = app.chat_model_mut() {
             chat.show_help = false;
             chat.show_agent_picker = false;
@@ -96,7 +96,8 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
 
     if input == "/context" {
         let compaction = app
-            .session_store
+            .session
+            .store
             .current_info()
             .and_then(|session| session.last_compaction.clone());
         if let Some(chat) = app.chat_model_mut() {
@@ -214,34 +215,9 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             false
         }
         "/init" => {
-            let koteli_dir = std::path::Path::new(&current_dir).join(".koteli");
-            let result = (|| -> std::io::Result<()> {
-                std::fs::create_dir_all(&koteli_dir)?;
-                let toml_path = koteli_dir.join("koteli.toml");
-                if !toml_path.exists() {
-                    std::fs::write(
-                        &toml_path,
-                        r#"# Project init config — overrides .kxai/ defaults
-# Set true to skip confirmation for write_file, run_command, and run_agent_task.
-allow_destructive = false
-"#,
-                    )?;
-                }
-                let ignore_path = koteli_dir.join(".agentignore");
-                if !ignore_path.exists() {
-                    std::fs::write(
-                        &ignore_path,
-                        r#"# Agent ignore patterns (glob syntax, one per line)
-# .git/
-# target/
-# node_modules/
-"#,
-                    )?;
-                }
-                Ok(())
-            })();
+            let result = crate::app::initialize_project_config(std::path::Path::new(&current_dir));
             match result {
-                Ok(_) => chat.notify_info(format!(
+                Ok(koteli_dir) => chat.notify_info(format!(
                     "Created .koteli/ project config at {}",
                     koteli_dir.display()
                 )),
@@ -433,7 +409,7 @@ fn live_tab_summary(app: &App) -> String {
         let display_idx = labels.len() + 1;
         let title = tab
             .session_id
-            .and_then(|id| app.session_store.sessions.iter().find(|info| info.id == id))
+            .and_then(|id| app.session.store.sessions.iter().find(|info| info.id == id))
             .map(|info| {
                 let title = info.title.trim();
                 if title.is_empty() { "Untitled" } else { title }
@@ -482,9 +458,6 @@ mod tests {
                 },
                 text: "checking".into(),
                 action: None,
-                render_key: None,
-                cached_lines: Vec::new(),
-                cached_width: 0,
             },
             ChatEntry {
                 kind: ChatEntryKind::ToolCall,
@@ -495,9 +468,6 @@ mod tests {
                     output: "result".into(),
                     expanded: false,
                 }),
-                render_key: None,
-                cached_lines: Vec::new(),
-                cached_width: 0,
             },
         ];
 
@@ -567,8 +537,8 @@ mod tests {
     fn slash_new_syncs_focused_tab_and_starts_unsaved_blank_session() {
         let root = test_root("syncs-current");
         let mut app = test_app(&root);
-        let existing_id = app.session_store.create_session("Ask", "old-model");
-        let session_count = app.session_store.sessions.len();
+        let existing_id = app.session.store.create_session("Ask", "old-model");
+        let session_count = app.session.store.sessions.len();
 
         {
             let chat = app.chat_model_mut().unwrap();
@@ -584,27 +554,29 @@ mod tests {
 
         assert!(!handle_slash_command(&mut app, "/new"));
 
-        assert_eq!(app.session_store.current_id, None);
+        assert_eq!(app.session.store.current_id, None);
         assert_eq!(app.chat_workspace().unwrap().tab_count(), 2);
         let tab_summary = live_tab_summary(&app);
         assert!(!tab_summary.contains("no saved session tabs"));
         assert!(!tab_summary.contains("New session"));
-        assert_eq!(app.session_store.sessions.len(), session_count + 1);
-        assert!(app.session_store.load_messages(existing_id).is_empty());
+        assert_eq!(app.session.store.sessions.len(), session_count + 1);
+        assert!(app.session.store.load_messages(existing_id).is_empty());
 
         let synced_id = app
-            .session_store
+            .session
+            .store
             .sessions
             .iter()
             .map(|info| info.id)
             .find(|id| *id != existing_id)
             .unwrap();
-        let synced_messages = app.session_store.load_messages(synced_id);
+        let synced_messages = app.session.store.load_messages(synced_id);
         assert_eq!(synced_messages.len(), 2);
         assert_eq!(synced_messages[0].message.content, "old question");
         assert_eq!(synced_messages[1].message.content, "old answer");
         let synced_info = app
-            .session_store
+            .session
+            .store
             .sessions
             .iter()
             .find(|info| info.id == synced_id)
@@ -636,19 +608,20 @@ mod tests {
         app.sync_chat_session();
 
         let new_id = app
-            .session_store
+            .session
+            .store
             .current_id
             .expect("first message in new focused tab creates session");
         assert_ne!(new_id, existing_id);
         assert_ne!(new_id, synced_id);
-        assert_eq!(app.session_store.sessions.len(), session_count + 2);
-        let new_info = app.session_store.current_info().unwrap();
+        assert_eq!(app.session.store.sessions.len(), session_count + 2);
+        let new_info = app.session.store.current_info().unwrap();
         assert_eq!(new_info.id, new_id);
         assert_eq!(new_info.agent, "Refactor");
         assert_eq!(new_info.model, "unit-model");
         assert_eq!(new_info.message_count, 1);
         assert_eq!(new_info.token_usage, 0);
-        let new_messages = app.session_store.load_messages(new_id);
+        let new_messages = app.session.store.load_messages(new_id);
         assert_eq!(new_messages.len(), 1);
         assert_eq!(new_messages[0].message.content, "first saved message");
         assert!(
@@ -667,14 +640,14 @@ mod tests {
 
         let root = test_root("new-from-split");
         let mut app = test_app(&root);
-        let first_session = app.session_store.create_session("Ask", "first-model");
+        let first_session = app.session.store.create_session("Ask", "first-model");
         {
             let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
             tab.session_id = Some(first_session);
             tab.shell_session_id = Some(first_session);
             tab.chat.send("first pane".into());
         }
-        let second_session = app.session_store.create_session("Ask", "second-model");
+        let second_session = app.session.store.create_session("Ask", "second-model");
         let mut second_chat = app
             .chat_model()
             .unwrap()
@@ -709,7 +682,7 @@ mod tests {
                 .iter()
                 .any(|tab| tab.session_id == Some(second_session))
         );
-        assert_eq!(app.session_store.current_id, None);
+        assert_eq!(app.session.store.current_id, None);
 
         let _ = std::fs::remove_dir_all(root);
     }
@@ -718,8 +691,8 @@ mod tests {
     fn slash_new_preserves_busy_agent_in_background_tab() {
         let root = test_root("busy");
         let mut app = test_app(&root);
-        let existing_id = app.session_store.create_session("Ask", "old-model");
-        let session_count = app.session_store.sessions.len();
+        let existing_id = app.session.store.create_session("Ask", "old-model");
+        let session_count = app.session.store.sessions.len();
 
         {
             let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
@@ -736,11 +709,11 @@ mod tests {
 
         assert!(!handle_slash_command(&mut app, "/new"));
 
-        assert_eq!(app.session_store.current_id, None);
+        assert_eq!(app.session.store.current_id, None);
         assert_eq!(app.chat_workspace().unwrap().tab_count(), 2);
-        assert_eq!(app.session_store.sessions.len(), session_count);
-        assert_eq!(app.session_store.load_messages(existing_id).len(), 1);
-        assert_eq!(app.status_message, "Started new session.");
+        assert_eq!(app.session.store.sessions.len(), session_count);
+        assert_eq!(app.session.store.load_messages(existing_id).len(), 1);
+        assert_eq!(app.connection.status_message, "Started new session.");
 
         let workspace = app.chat_workspace().unwrap();
         let busy_chat = &workspace

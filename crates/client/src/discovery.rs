@@ -545,6 +545,30 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_host_port_candidates_keep_the_highest_precedence_source() {
+        let root = test_dir("duplicate");
+        let user_path = root.join("user").join("daemon.json");
+        let project = endpoint(1, "DAEMON.EXAMPLE", 41001, Some("project"));
+        let user = endpoint(2, "daemon.example", 41001, Some("user"));
+        write_endpoint_file(&root, &project).unwrap();
+        write_info_file(&user_path, &user).unwrap();
+
+        let report = DaemonDiscovery::new(
+            Some(user_path),
+            DaemonEndpoint::new("daemon.example", 41001),
+        )
+        .discover(&root);
+
+        assert_eq!(report.candidates.len(), 1);
+        assert_eq!(report.candidates[0].endpoint, project);
+        assert!(matches!(
+            report.candidates[0].source,
+            DiscoverySource::Project(_)
+        ));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn malformed_nearest_project_endpoint_does_not_hide_valid_parent() {
         let root = test_dir("malformed");
         let nested = root.join("nested");

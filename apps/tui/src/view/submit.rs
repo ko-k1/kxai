@@ -8,7 +8,7 @@ use ratatui::{
 
 use crate::app::App;
 use crate::model::FocusField;
-use crate::view::theme::*;
+use crate::theme::*;
 
 pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let chunks = Layout::default()
@@ -21,7 +21,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         .margin(2)
         .split(area);
 
-    let desc_focus = app.submit.focus_field == FocusField::Description;
+    let desc_focus = app.task.submit.focus_field == FocusField::Description;
     let desc_border = if desc_focus {
         theme().accent
     } else {
@@ -37,20 +37,20 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         } else {
             theme().muted
         }));
-    let desc_text = if app.submit.description.is_empty() && !desc_focus {
+    let desc_text = if app.task.submit.description.is_empty() && !desc_focus {
         Span::styled(
             "Describe what you want to accomplish...",
             Style::default().fg(theme().muted),
         )
     } else {
-        Span::raw(&app.submit.description)
+        Span::raw(&app.task.submit.description)
     };
     f.render_widget(
         Paragraph::new(Text::from(Line::from(desc_text))).block(desc_block),
         chunks[0],
     );
 
-    let targets_focus = app.submit.focus_field == FocusField::Targets;
+    let targets_focus = app.task.submit.focus_field == FocusField::Targets;
     let targets_border = if targets_focus {
         theme().accent
     } else {
@@ -66,13 +66,13 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
         } else {
             theme().muted
         }));
-    let targets_text = if app.submit.targets.is_empty() && !targets_focus {
+    let targets_text = if app.task.submit.targets.is_empty() && !targets_focus {
         Span::styled(
             "file1.rs\nfile2.rs\n...",
             Style::default().fg(theme().muted),
         )
     } else {
-        Span::raw(&app.submit.targets)
+        Span::raw(&app.task.submit.targets)
     };
     f.render_widget(
         Paragraph::new(Text::from(Line::from(targets_text))).block(targets_block),
@@ -82,7 +82,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &mut App) {
     let actions = Line::from(vec![
         Span::styled(
             "  [Enter] Submit  ",
-            Style::default().fg(if !app.submit.description.is_empty() {
+            Style::default().fg(if !app.task.submit.description.is_empty() {
                 theme().success
             } else {
                 theme().muted

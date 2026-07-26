@@ -9,7 +9,7 @@ reading_order: 2
 
 # Architecture
 
-Status: **Current** as of 2026-07-25.
+Status: **Current** as of 2026-07-26.
 
 ## Running forms
 
@@ -30,10 +30,11 @@ kxai has both daemon-backed and self-contained execution paths.
 ```
 
 `kxaid` starts the TCP listener and the loopback HTTP server. HTTP is currently
-part of normal daemon startup, not an optional plugin. CLI commands can connect
-to the daemon or assemble a local runtime; CLI chat is self-contained. The TUI
-uses daemon task/status APIs and can use daemon-backed chat child tasks when
-both sides refer to the same canonical project root.
+part of normal daemon startup, not an optional plugin. CLI commands use
+`DaemonGateway` for connected operations or `LocalGateway` over the same
+application services for self-contained tasks/chat. The TUI uses daemon
+task/status APIs and can use daemon-backed chat child tasks when both sides
+refer to the same canonical project root.
 
 ## Core runtime
 
@@ -131,6 +132,20 @@ from profile permissions, and all interactive paths share the project-path
 resolver. Process tools accept structured program/argument values and are
 application-authorized but not OS-sandboxed.
 
+The TUI treats domain, effects, persistence, and rendering as separate state
+boundaries. Pure `Action -> reducer -> Effect` handling does not require a
+terminal or daemon. App-owned services perform daemon, session, compaction,
+configuration, and shell I/O. `RenderState` owns frame-derived transcript
+caches, overlay/input geometry, tab/pane hit areas, and animation state;
+domain `ChatEntry`, `ToolActionState`, and `ChatWorkspace` do not.
+
+Views receive immutable session catalogs and `ShellRenderSnapshot` values,
+never a live `SessionStore` or `ShellSession`. Cross-package chat events use a
+256-item channel and provider/client stream deltas use a 64-item channel.
+Synchronous provider parsers report saturation, while a closed presentation
+receiver does not invalidate the final RPC result. The GUI EventFrame queue is
+the explicit Phase 11 exception.
+
 ## Daemon transports
 
 The daemon exposes:
@@ -167,6 +182,58 @@ shutdown, aborts and joins connection tasks, and explicitly shuts down and
 joins the runtime. Project and user endpoint files are removed only if they
 still identify that daemon.
 
+## Typed client and endpoint discovery
+
+`kxai-client` is a typed adapter over `kxai-protocol`, not a general framing
+library. `DaemonClient` retains the complete `DaemonEndpoint` that completed
+its status handshake. Request, chat, and subscription sockets all use that
+same host and port, so an explicit or discovered non-default host is not
+silently replaced with loopback.
+
+The single-flight request model rejects mismatched response IDs, wrong frame
+shapes, unsupported response protocol versions, missing or invalid typed
+results, and disconnect before a response. Streaming chat similarly rejects a
+delta for another request, while subscription frames validate their
+subscription ID. The client-local transport module has been removed; both
+client and server use the bounded codec owned by `kxai-protocol`.
+
+Discovery evaluates project endpoint records from the starting directory
+through each parent (nearest first), then the platform user-wide endpoint, then
+`127.0.0.1:42137`. Malformed or unreadable records are retained as diagnostics
+instead of hiding lower-precedence candidates. Current endpoint records store
+the bound host/port plus schema, protocol, process, opaque instance, startup,
+and project diagnostics. Writes atomically replace the record; legacy
+port-oriented JSON remains readable as loopback schema 0 during the migration
+window.
+
+## CLI application adapters
+
+`kxai` is a library-backed terminal adapter. Its binary owns only parsing,
+logging, top-level error display, and process exit. Command handlers depend on
+task, chat, status, agent, and event gateway traits; the production adapters
+are the typed daemon client and `DaemonApplication`.
+
+Self-contained and connected task creation share argument mapping, the
+subscribe-before-submit sequence, task-ID event filtering, waiting, timeout
+handling, and rendering. Local runtime ownership is explicit and shutdown is
+attempted on success and error. Chat backend/tool resolution and self-contained
+bootstrap also cross the application boundary rather than reconstructing
+provider/repository state in the command.
+
+The terminal contract has deterministic text tables and structured JSON.
+Non-streaming JSON output is one document; trace/log output is NDJSON.
+Categorized exit statuses distinguish internal, invalid-input, unavailable,
+unsupported, and operation-failed cases. Daemon `ProtocolErrorCode` values are
+retained by the typed client and mapped at the CLI adapter boundary.
+
+`EventStream::checkpoint()` records the next undelivered journal cursor for an
+ordinary disconnect. `EventStream::reconnect()` reuses the stream's endpoint,
+and `DaemonClient::resume_events(...)` resumes a saved checkpoint on the
+active client's endpoint. A terminal `EventGap` instead requires refreshing
+consumer snapshots and then resuming from `gap.next_cursor`; the
+`SubscriptionCheckpoint::after_resync(...)` constructor makes that distinction
+explicit.
+
 ## Current workspace dependency graph
 
 The reusable-crate graph now follows the Phase 3 skeleton:
@@ -189,7 +256,10 @@ protocol imports, client framing in the daemon, and infrastructure imports in
 TUI model/view modules. They also require production wire imports to use
 `kxai-protocol`, keep raw RPC method spellings in `RpcMethod`, and prevent
 provider credential/backend lookup or removed Phase 6 factory/worker symbols
-inside `kxai-agents`.
+inside `kxai-agents`. Phase 10 checks additionally keep filesystem I/O and
+session/shell runtime types out of TUI model/update/view code, frame geometry
+and caches out of domain models, removed prototypes absent, and chat/event
+channels bounded outside the deferred GUI path.
 
 Protocol DTOs are exposed through focused `kxai-protocol` modules. For one
 migration release their definitions remain compatibility-backed by matching
@@ -198,20 +268,21 @@ crate cycle. Core owns a separate provider-neutral conversation model;
 `kxai-application::protocol_conversion` performs explicit conversion at daemon
 and client adapter boundaries.
 
-`crates/semantic` exists but is not a workspace member. Its parsing, query, and
-cache behavior is prototype/stub behavior and has no production integration.
+`crates/semantic` is a non-publishable experimental workspace member. Its
+parsing, query, impact, and cache APIs return explicit `NotImplemented` errors,
+and dependency checks keep it disconnected from production.
 
 ## Consumer status
 
 | Consumer | Current role |
 |---|---|
-| `kxai` CLI | Task commands, status/config/trace operations, self-contained and connected execution, self-contained chat |
-| `kxai-tui` | Daemon task dashboard, event/node views, profile-based chat, sessions/compaction, confirmations, embedded shell |
-| `kxai-gui` | GPUI task client with no conversational-agent integration; currently has no unit-test suite |
+| `kxai` CLI | Tested gateway-backed task/agent/status/config/trace operations, text/JSON contracts, shared self-contained/connected task execution, self-contained chat |
+| `kxai-tui` | Reducer/effect task dashboard with grouped state, bounded daemon/shell services, event/node views, profile chat, versioned recoverable sessions/compaction, confirmations, embedded shell |
+| `kxai-gui` | GPUI task client with a pure tested reducer, active-endpoint gateway, bounded event memory, and no conversational-agent integration |
 
-The GUI implementation is Windows-focused in current development. It should
-not be documented as a completed portable client until platform builds and
-pure model/gateway tests exist.
+The GUI implementation is Windows-focused in current development. Its pure
+model/gateway behavior is tested, but it is not documented as a completed
+portable client until broader platform UI builds exist.
 
 ## Durability and isolation limits
 
@@ -222,8 +293,10 @@ pure model/gateway tests exist.
   residue is reported, not automatically replayed.
 - There is no built-in worktree, container, microVM, syscall, or network
   sandbox.
-- TUI chat/session storage is a separate persistence subsystem and is not part
-  of repository transactions.
+- TUI chat/session storage is a separate versioned persistence subsystem and
+  is not part of repository transactions. Its own append/compaction
+  transactions replay committed partial writes and clean uncommitted stages
+  at startup.
 
 ## Enforced package skeleton
 
@@ -252,4 +325,7 @@ models and renderers should stay behind local or application/core interfaces.
 - [Repository model](../core/repository-model.md)
 - [Workflow](../core/workflow.md)
 - [Conversational agent](../agents/conversational-agent.md)
+- [Phase 8 typed client migration](../migrations/phase-8-typed-client-discovery.md)
+- [Phase 9 CLI adapter migration](../migrations/phase-9-cli-adapters.md)
+- [Phase 10 TUI migration](../migrations/phase-10-tui-state-persistence.md)
 - [Package refactoring plan](../../plans/package-by-package-refactoring-plan.md)

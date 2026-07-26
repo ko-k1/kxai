@@ -1,22 +1,55 @@
+use std::io;
 use std::path::Path;
 
 use chrono::Utc;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::persistence::{atomic_write, recover_transactions};
 use super::{SessionInfo, SessionStore};
 
+const SESSION_INDEX_FORMAT_VERSION: u32 = 1;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct SessionIndexDocument {
+    version: u32,
+    sessions: Vec<SessionInfo>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IndexEncoding {
+    Current,
+    Legacy,
+    Missing,
+}
+
 impl SessionStore {
+    #[cfg(test)]
     pub fn new(project_root: &Path) -> Self {
         Self::from_kxai_dir(&project_root.join(".kxai"))
     }
 
     pub fn from_kxai_dir(kxai_dir: &Path) -> Self {
+        match Self::try_from_kxai_dir(kxai_dir) {
+            Ok(store) => store,
+            Err(error) => {
+                tracing::error!(
+                    path = %kxai_dir.display(),
+                    %error,
+                    "failed to load chat sessions"
+                );
+                Self::empty(kxai_dir)
+            }
+        }
+    }
+
+    pub fn try_from_kxai_dir(kxai_dir: &Path) -> io::Result<Self> {
         let kxai_dir = kxai_dir.to_path_buf();
         let sessions_dir = kxai_dir.join("session");
         let sessions_file = sessions_dir.join("sessions.json");
-        let learnings_file = kxai_dir.join("learnings.jsonl");
-
-        let sessions = Self::load_index(&sessions_file);
+        recover_transactions(&sessions_dir)?;
+        Self::recover_legacy_index_tmp(&sessions_file)?;
+        let (sessions, encoding) = Self::load_index_result(&sessions_file)?;
 
         let mut store = Self {
             kxai_dir,
@@ -24,10 +57,32 @@ impl SessionStore {
             sessions_file,
             sessions,
             current_id: None,
-            learnings_file,
         };
-        store.prune_placeholder_sessions();
-        store
+        if encoding == IndexEncoding::Legacy {
+            store.save_index_result()?;
+        }
+        for session_id in store
+            .sessions
+            .iter()
+            .map(|session| session.id)
+            .collect::<Vec<_>>()
+        {
+            store.migrate_legacy_message_file(session_id)?;
+        }
+        store.prune_placeholder_sessions()?;
+        Ok(store)
+    }
+
+    fn empty(kxai_dir: &Path) -> Self {
+        let kxai_dir = kxai_dir.to_path_buf();
+        let sessions_dir = kxai_dir.join("session");
+        Self {
+            sessions_file: sessions_dir.join("sessions.json"),
+            kxai_dir,
+            sessions_dir,
+            sessions: Vec::new(),
+            current_id: None,
+        }
     }
 
     pub fn kxai_dir(&self) -> &Path {
@@ -38,25 +93,103 @@ impl SessionStore {
         &self.sessions_dir
     }
 
+    #[cfg(test)]
+    #[cfg(test)]
     pub(super) fn load_index(path: &Path) -> Vec<SessionInfo> {
-        std::fs::read_to_string(path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
-    }
-
-    pub(super) fn save_index(&self) {
-        let _ = self.save_index_result();
+        match Self::load_index_result(path) {
+            Ok((sessions, _)) => sessions,
+            Err(error) => {
+                tracing::warn!(path = %path.display(), %error, "failed to read session index");
+                Vec::new()
+            }
+        }
     }
 
     pub(super) fn save_index_result(&self) -> std::io::Result<()> {
-        let contents = serde_json::to_string_pretty(&self.sessions).unwrap_or_default();
-        let tmp = self.sessions_file.with_extension("json.tmp");
-        std::fs::write(&tmp, &contents)?;
-        std::fs::rename(&tmp, &self.sessions_file)
+        self.write_sessions(&self.sessions)
     }
 
-    fn prune_placeholder_sessions(&mut self) {
+    pub(super) fn serialize_index(sessions: &[SessionInfo]) -> io::Result<Vec<u8>> {
+        serde_json::to_vec_pretty(&SessionIndexDocument {
+            version: SESSION_INDEX_FORMAT_VERSION,
+            sessions: sessions.to_vec(),
+        })
+        .map_err(io::Error::other)
+    }
+
+    fn write_sessions(&self, sessions: &[SessionInfo]) -> io::Result<()> {
+        atomic_write(&self.sessions_file, &Self::serialize_index(sessions)?)
+    }
+
+    fn load_index_result(path: &Path) -> io::Result<(Vec<SessionInfo>, IndexEncoding)> {
+        let contents = match std::fs::read(path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok((Vec::new(), IndexEncoding::Missing));
+            }
+            Err(error) => return Err(error),
+        };
+        let value: serde_json::Value = serde_json::from_slice(&contents).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("invalid session index {}: {error}", path.display()),
+            )
+        })?;
+        if value.is_array() {
+            let sessions = serde_json::from_value(value).map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("invalid legacy session index {}: {error}", path.display()),
+                )
+            })?;
+            return Ok((sessions, IndexEncoding::Legacy));
+        }
+
+        let document: SessionIndexDocument = serde_json::from_value(value).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("invalid session index {}: {error}", path.display()),
+            )
+        })?;
+        if document.version != SESSION_INDEX_FORMAT_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "unsupported session index format version {} in {}",
+                    document.version,
+                    path.display()
+                ),
+            ));
+        }
+        Ok((document.sessions, IndexEncoding::Current))
+    }
+
+    fn recover_legacy_index_tmp(path: &Path) -> io::Result<()> {
+        let temporary = path.with_extension("json.tmp");
+        if !temporary.exists() {
+            return Ok(());
+        }
+
+        let temporary_valid = Self::load_index_result(&temporary).is_ok();
+        let destination = Self::load_index_result(path);
+        match (destination, temporary_valid) {
+            (Ok((_, IndexEncoding::Missing)), true) | (Err(_), true) => {
+                let contents = std::fs::read(&temporary)?;
+                atomic_write(path, &contents)?;
+                std::fs::remove_file(temporary)
+            }
+            (Ok(_), _) => std::fs::remove_file(temporary),
+            (Err(destination_error), false) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{destination_error}; legacy temporary index {} is also invalid",
+                    temporary.display()
+                ),
+            )),
+        }
+    }
+
+    fn prune_placeholder_sessions(&mut self) -> io::Result<()> {
         let placeholder_ids: Vec<Uuid> = self
             .sessions
             .iter()
@@ -64,11 +197,16 @@ impl SessionStore {
             .map(|info| info.id)
             .collect();
         if placeholder_ids.is_empty() {
-            return;
+            return Ok(());
         }
 
         for id in &placeholder_ids {
-            let _ = std::fs::remove_dir_all(self.sessions_dir.join(id.to_string()));
+            let path = self.sessions_dir.join(id.to_string());
+            match std::fs::remove_dir_all(&path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
         }
         self.sessions
             .retain(|info| !placeholder_ids.contains(&info.id));
@@ -78,7 +216,7 @@ impl SessionStore {
         {
             self.current_id = None;
         }
-        self.save_index();
+        self.save_index_result()
     }
 
     fn is_placeholder_session(&self, info: &SessionInfo) -> bool {
@@ -115,29 +253,16 @@ impl SessionStore {
             last_compaction: None,
         };
         std::fs::create_dir_all(self.sessions_dir.join(id.to_string()))?;
+        let previous_current = self.current_id;
         self.sessions.push(info);
         self.current_id = Some(id);
         if let Err(error) = self.save_index_result() {
             self.sessions.pop();
-            self.current_id = None;
+            self.current_id = previous_current;
+            let _ = std::fs::remove_dir(self.sessions_dir.join(id.to_string()));
             return Err(error);
         }
         Ok(id)
-    }
-
-    pub fn resume_latest(&mut self) -> Option<Uuid> {
-        let id = self
-            .sessions
-            .iter()
-            .max_by_key(|s| s.updated_at)
-            .map(|s| s.id)?;
-        self.current_id = Some(id);
-        Some(id)
-    }
-
-    pub fn ensure_current_session(&mut self, agent: &str, model: &str) -> Uuid {
-        self.current_id
-            .unwrap_or_else(|| self.create_session(agent, model))
     }
 
     pub fn current_info(&self) -> Option<&SessionInfo> {
@@ -145,21 +270,18 @@ impl SessionStore {
         self.sessions.iter().find(|s| s.id == id)
     }
 
-    pub fn update_agent_model(&mut self, session_id: Uuid, agent: &str, model: &str) {
-        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
-            s.agent = agent.to_string();
-            s.model = model.to_string();
-            s.updated_at = Utc::now();
-            self.save_index();
-        }
-    }
-
-    pub fn set_compact_head(&mut self, session_id: Uuid, new_head: usize) {
-        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
-            s.compact_head = new_head;
-            s.updated_at = Utc::now();
-            self.save_index();
-        }
+    pub fn update_agent_model(
+        &mut self,
+        session_id: Uuid,
+        agent: &str,
+        model: &str,
+    ) -> io::Result<()> {
+        let agent = agent.to_string();
+        let model = model.to_string();
+        self.update_session(session_id, move |session| {
+            session.agent = agent;
+            session.model = model;
+        })
     }
 
     pub fn update_token_usage(&mut self, session_id: Uuid, usage: u64) -> std::io::Result<()> {
@@ -186,13 +308,11 @@ impl SessionStore {
             .ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "session not found")
             })?;
-        let previous = self.sessions[index].clone();
-        update(&mut self.sessions[index]);
-        self.sessions[index].updated_at = Utc::now();
-        if let Err(error) = self.save_index_result() {
-            self.sessions[index] = previous;
-            return Err(error);
-        }
+        let mut sessions = self.sessions.clone();
+        update(&mut sessions[index]);
+        sessions[index].updated_at = Utc::now();
+        self.write_sessions(&sessions)?;
+        self.sessions = sessions;
         Ok(())
     }
 
@@ -200,39 +320,43 @@ impl SessionStore {
         &mut self,
         session_id: Uuid,
         setting: Option<super::AutoCompactOverride>,
-    ) {
-        if let Some(session) = self
-            .sessions
-            .iter_mut()
-            .find(|session| session.id == session_id)
-        {
+    ) -> io::Result<()> {
+        self.update_session(session_id, move |session| {
             session.auto_compact_override = setting;
-            session.updated_at = Utc::now();
-            self.save_index();
-        }
-    }
-
-    pub fn set_title(&mut self, session_id: Uuid, title: &str) {
-        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == session_id) {
-            s.title = title.to_string();
-            s.updated_at = Utc::now();
-            self.save_index();
-        }
+        })
     }
 
     pub fn delete_session(&mut self, session_id: Uuid) -> bool {
-        let before = self.sessions.len();
-        self.sessions.retain(|s| s.id != session_id);
-        if self.sessions.len() == before {
+        let mut sessions = self.sessions.clone();
+        let before = sessions.len();
+        sessions.retain(|session| session.id != session_id);
+        if sessions.len() == before {
             return false;
         }
 
-        let dir = self.sessions_dir.join(session_id.to_string());
-        let _ = std::fs::remove_dir_all(&dir);
+        if let Err(error) = self.write_sessions(&sessions) {
+            tracing::error!(
+                %session_id,
+                %error,
+                "failed to remove session from index"
+            );
+            return false;
+        }
+        self.sessions = sessions;
         if self.current_id == Some(session_id) {
             self.current_id = None;
         }
-        self.save_index();
+        let dir = self.sessions_dir.join(session_id.to_string());
+        if let Err(error) = std::fs::remove_dir_all(&dir)
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            tracing::warn!(
+                %session_id,
+                path = %dir.display(),
+                %error,
+                "session was removed from the index but its directory could not be deleted"
+            );
+        }
         true
     }
 }
