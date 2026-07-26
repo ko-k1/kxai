@@ -11,7 +11,7 @@ pub(super) fn char_width(ch: char) -> usize {
 }
 
 /// Return the terminal display width of a string slice.
-pub(super) fn str_display_width(s: &str) -> usize {
+pub(crate) fn str_display_width(s: &str) -> usize {
     s.chars().map(char_width).sum()
 }
 
@@ -185,7 +185,7 @@ pub(super) fn prefix_width(spans: &[Span<'static>]) -> usize {
         .sum()
 }
 
-pub(super) fn spans_text_width(spans: &[Span<'static>]) -> usize {
+pub(crate) fn spans_text_width(spans: &[Span<'static>]) -> usize {
     spans
         .iter()
         .flat_map(|span| span.content.chars())

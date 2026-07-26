@@ -168,7 +168,7 @@ fn highlight_code_line_with(
         .collect()
 }
 
-pub(super) fn code_block_width(code: &str, label: &str, max_width: usize) -> usize {
+pub(crate) fn code_block_width(code: &str, label: &str, max_width: usize) -> usize {
     let longest_code_line = code
         .lines()
         .map(|line| line.chars().map(char_width).sum::<usize>())
@@ -180,7 +180,7 @@ pub(super) fn code_block_width(code: &str, label: &str, max_width: usize) -> usi
     content_width.max(label_width).max(8).min(max_width.max(4))
 }
 
-pub(super) fn code_block_label(label: &str, width: usize) -> String {
+pub(crate) fn code_block_label(label: &str, width: usize) -> String {
     // The label consists of ASCII box-drawing chars and the language tag.
     // We measure by display width for correctness, then truncate.
     let label_text = format!("─ {label} ");

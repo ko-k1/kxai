@@ -4,7 +4,10 @@ mod table;
 mod wrap;
 
 pub(crate) use self::code::highlight_code_line_spans;
+pub(crate) use self::code::{code_block_label, code_block_width};
 pub(crate) use self::sanitize::strip_terminal_controls;
+pub(crate) use self::wrap::spans_text_width;
+pub(crate) use self::wrap::str_display_width;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
@@ -12,11 +15,11 @@ use ratatui::text::{Line, Span};
 
 use crate::theme::theme;
 
-use self::code::{code_block_label, code_block_width, code_pane_line, highlight_code_lines};
+use self::code::{code_pane_line, highlight_code_lines};
 use self::sanitize::{strip_emojis, strip_html_tags};
 use self::table::{fit_table_width, table_border};
 use self::wrap::{
-    prefix_width, quote_prefix, spans_text_width, str_display_width, trim_blank_edges,
+    prefix_width, quote_prefix, trim_blank_edges,
     wrap_code_line, wrap_spans,
 };
 

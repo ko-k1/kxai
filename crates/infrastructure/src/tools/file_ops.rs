@@ -81,12 +81,7 @@ impl Tool for ReadFile {
                 let selected = &lines[start..end];
                 let line_count = selected.len();
 
-                let numbered: Vec<String> = selected
-                    .iter()
-                    .enumerate()
-                    .map(|(i, line)| format!("{}: {}", start + i + 1, line))
-                    .collect();
-                let display = numbered.join("\n");
+                let display = selected.join("\n");
 
                 let mut footer = String::new();
                 if start > 0 || end < total {
@@ -103,8 +98,7 @@ impl Tool for ReadFile {
                     ));
                 }
 
-                let header = format!("```{}", ext);
-                let summary = format!("{header}\n{display}\n```{footer}");
+                let summary = format!("{display}{footer}");
                 let _ = line_count;
                 ToolResult::Text(summary)
             }
@@ -177,8 +171,8 @@ mod tests {
 
         match result {
             ToolResult::Text(text) => {
-                assert!(text.contains("1: alpha"), "expected line numbers: {text}");
-                assert!(text.contains("2: beta"), "expected line numbers: {text}");
+                assert!(text.contains("alpha"), "expected raw content: {text}");
+                assert!(text.contains("beta"), "expected raw content: {text}");
                 assert!(!text.contains("gamma"), "should be truncated: {text}");
                 assert!(text.contains("lines 1–2 of 3 total"));
                 assert!(text.contains("offset=3"));
@@ -199,8 +193,8 @@ mod tests {
 
         match result {
             ToolResult::Text(text) => {
-                assert!(text.contains("3: line3"), "expected offset: {text}");
-                assert!(text.contains("4: line4"), "expected offset: {text}");
+                assert!(text.contains("line3"), "expected content: {text}");
+                assert!(text.contains("line4"), "expected content: {text}");
                 assert!(!text.contains("line1"), "should not include before offset: {text}");
                 assert!(!text.contains("line5"), "should be truncated: {text}");
                 assert!(text.contains("lines 3–4 of 5 total"));
@@ -222,8 +216,8 @@ mod tests {
 
         match result {
             ToolResult::Text(text) => {
-                assert!(text.contains("1: a"));
-                assert!(text.contains("2: b"));
+                assert!(text.contains("a"));
+                assert!(text.contains("b"));
                 assert!(!text.contains("offset="), "no footer needed for full file: {text}");
             }
             other => panic!("expected text, got: {other:?}"),

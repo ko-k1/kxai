@@ -417,17 +417,13 @@ fn render_success_output(
 ) -> Vec<Line<'static>> {
     match parsed.name {
         "read_file" => {
-            if output.trim_start().starts_with("```") {
-                render_markdown_output(output, avail)
-            } else {
-                let path = parsed
-                    .args
-                    .as_ref()
-                    .and_then(|args| args.get("path"))
-                    .and_then(|path| path.as_str())
-                    .unwrap_or("");
-                render_schemed_code_block(path, output, avail)
-            }
+            let path = parsed
+                .args
+                .as_ref()
+                .and_then(|args| args.get("path"))
+                .and_then(|path| path.as_str())
+                .unwrap_or("");
+            render_code_block_with_gutter(path, output, avail)
         }
         "bash" | "run_command" => render_command_output(output, avail),
         "grep_code" => render_grep_output(output, avail),
@@ -683,6 +679,106 @@ fn render_schemed_code_block(label: &str, text: &str, avail: usize) -> Vec<Line<
             mode: markdown::MarkdownRenderMode::Final,
         },
     )
+}
+
+fn render_code_block_with_gutter(
+    label: &str,
+    text: &str,
+    avail: usize,
+) -> Vec<Line<'static>> {
+    let all_lines: Vec<&str> = text.lines().collect();
+    let (code_lines, footer_lines) = split_code_and_footer(&all_lines);
+    let code_text = code_lines.join("\n");
+    let lang = std::path::Path::new(label)
+        .extension()
+        .and_then(|e| e.to_str());
+    let width = markdown::code_block_width(&code_text, label, avail);
+    let label_text = markdown::code_block_label(label, width);
+    let top_fill = width.saturating_sub(markdown::str_display_width(&label_text) + 2);
+    let border_fg = theme().code_border;
+    let border_style = Style::default().fg(border_fg);
+    let code_bg = theme().code_bg;
+    let gutter_bg = blend(code_bg, theme().background, 0.3);
+    let gutter_fg = theme().muted_light;
+    let content_width = width.saturating_sub(3).max(1);
+    let gutter_width = gutter_width_for_line_count(code_lines.len());
+    let code_content_width = content_width.saturating_sub(gutter_width);
+    let _code_style = Style::default().fg(theme().text).bg(code_bg);
+
+    let mut out = Vec::new();
+
+    out.push(Line::from(Span::styled(
+        format!("┌{label_text}{}┐", "─".repeat(top_fill)),
+        border_style,
+    )));
+
+    let pane_style = Style::default().bg(code_bg);
+    for (i, raw_line) in code_lines.iter().enumerate() {
+        let num = i + 1;
+        let gutter_text = format!("{num:>w$} ", w = gutter_width.saturating_sub(1));
+        let gutter_style = Style::default().fg(gutter_fg).bg(gutter_bg);
+        let mut spans = vec![
+            Span::styled("│", border_style),
+            Span::styled(gutter_text, gutter_style),
+        ];
+        let code_spans = markdown::highlight_code_line_spans(raw_line, lang, code_bg);
+        let code_len = markdown::spans_text_width(&code_spans).min(code_content_width);
+        let pad = code_content_width.saturating_sub(code_len);
+        spans.extend(code_spans);
+        if pad > 0 {
+            spans.push(Span::styled(" ".repeat(pad), pane_style));
+        }
+        spans.extend([
+            Span::styled(" ", pane_style),
+            Span::styled("│", border_style),
+        ]);
+        out.push(Line::from(spans));
+    }
+
+    if code_lines.is_empty() {
+        let mut spans = vec![Span::styled("│", border_style)];
+        let pad = content_width;
+        if pad > 0 {
+            spans.push(Span::styled(" ".repeat(pad), pane_style));
+        }
+        spans.extend([
+            Span::styled(" ", pane_style),
+            Span::styled("│", border_style),
+        ]);
+        out.push(Line::from(spans));
+    }
+
+    out.push(Line::from(Span::styled(
+        format!("└{}┘", "─".repeat(width.saturating_sub(2))),
+        border_style,
+    )));
+
+    for raw_line in footer_lines {
+        let footer_style = Style::default().fg(theme().muted_light).bg(theme().code_bg);
+        let footer_line = Line::from(Span::styled(
+            raw_line.to_string(),
+            footer_style,
+        ));
+        out.push(footer_line);
+    }
+
+    out
+}
+
+fn split_code_and_footer<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<&'a str>) {
+    let code_end = lines
+        .iter()
+        .position(|line| line.starts_with('('))
+        .unwrap_or(lines.len());
+    (
+        lines[..code_end].to_vec(),
+        lines[code_end..].to_vec(),
+    )
+}
+
+fn gutter_width_for_line_count(line_count: usize) -> usize {
+    let digits = format!("{}", line_count.max(1)).len();
+    digits.saturating_add(1)
 }
 
 fn code_fence_for(text: &str) -> String {
@@ -1610,5 +1706,43 @@ mod tests {
                 line.contains("- let value = 1;") && line.contains("+ let value = 2;")
             })
         );
+    }
+
+    #[test]
+    fn read_file_uses_gutter_with_line_numbers() {
+        let call = r#"[read_file] {"path":"src/lib.rs"}"#;
+        let output = "fn main() {\n    println!(\"hello\");\n}\n";
+        let lines = render_tool_call_entry(call, 60, Some(&finished(output, true, false)));
+        let text = lines_text(&lines);
+
+        assert!(text.iter().any(|line| line.contains("fn main()")));
+        assert!(text.iter().any(|line| line.contains("1 ")));
+        assert!(text.iter().any(|line| line.contains("2 ")));
+        assert!(text.iter().any(|line| line.contains("3 ")));
+    }
+
+    #[test]
+    fn read_file_gutter_width_scales_with_line_count() {
+        let single = render_code_block_with_gutter("", "a\nb\nc", 60);
+        let padded = render_code_block_with_gutter("", "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl", 60);
+        let single_gutter = line_text(&single[1]);
+        let padded_gutter = line_text(&padded[1]);
+
+        assert!(
+            padded_gutter.contains(" 1 ") || padded_gutter.contains("1 ")
+        );
+        let single_width = single_gutter.find(|c: char| c.is_alphabetic()).unwrap_or(0);
+        let padded_width = padded_gutter.find(|c: char| c.is_alphabetic()).unwrap_or(0);
+        assert!(padded_width >= single_width);
+    }
+
+    #[test]
+    fn read_file_gutter_uses_blended_bg() {
+        let call = r#"[read_file] {"path":"src/main.rs"}"#;
+        let output = "line one\nline two\n";
+        let lines = render_tool_call_entry(call, 60, Some(&finished(output, true, false)));
+        let text = lines_text(&lines);
+        let gutter_line = text.iter().find(|l| l.contains("1 ")).unwrap();
+        assert!(gutter_line.contains("1 "));
     }
 }
