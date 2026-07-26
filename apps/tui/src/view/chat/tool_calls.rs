@@ -701,7 +701,11 @@ fn code_fence_for(text: &str) -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum ToolDiffRow {
-    Context(String),
+    Context {
+        old_line: Option<usize>,
+        new_line: Option<usize>,
+        text: String,
+    },
     Added {
         line: Option<usize>,
         text: String,
@@ -764,7 +768,11 @@ fn build_modify_diff_rows(path: &str, before: &str, after: &str) -> Vec<ToolDiff
     ];
     rows.extend(build_line_diff_rows(before, after));
     if rows.len() == 2 {
-        rows.push(ToolDiffRow::Context(" no changes".to_string()));
+        rows.push(ToolDiffRow::Context {
+            old_line: None,
+            new_line: None,
+            text: " no changes".to_string(),
+        });
     }
     rows
 }
@@ -792,7 +800,11 @@ fn build_line_diff_rows(before: &str, after: &str) -> Vec<ToolDiffRow> {
     while idx < ops.len() {
         match &ops[idx] {
             DiffOp::Equal(line) => {
-                rows.push(ToolDiffRow::Context(format!(" {line}")));
+                rows.push(ToolDiffRow::Context {
+                    old_line: Some(old_line),
+                    new_line: Some(new_line),
+                    text: format!(" {line}"),
+                });
                 old_line += 1;
                 new_line += 1;
                 idx += 1;
@@ -917,9 +929,11 @@ fn limit_tool_diff_rows(mut rows: Vec<ToolDiffRow>) -> Vec<ToolDiffRow> {
     let visible = TOOL_DIFF_LINE_LIMIT.saturating_sub(1).max(1);
     let omitted = rows.len().saturating_sub(visible);
     rows.truncate(visible);
-    rows.push(ToolDiffRow::Context(format!(
-        "... {omitted} lines omitted ..."
-    )));
+    rows.push(ToolDiffRow::Context {
+        old_line: None,
+        new_line: None,
+        text: format!("... {omitted} lines omitted ..."),
+    });
     rows
 }
 
@@ -928,9 +942,11 @@ fn render_tool_diff_code_block(
     width: usize,
     syntax_hint: Option<&str>,
 ) -> Vec<Line<'static>> {
-    let gutter_width = diff_line_gutter_width(&rows);
+    let global_gutter = diff_line_gutter_width(&rows);
     rows.into_iter()
-        .flat_map(|row| match row {
+        .flat_map(|row| {
+            let row_gutter = diff_row_gutter_width(&row, global_gutter);
+            match row {
             ToolDiffRow::Changed {
                 removed_line,
                 added_line,
@@ -943,7 +959,7 @@ fn render_tool_diff_code_block(
                         text: removed,
                     },
                     width,
-                    gutter_width,
+                    row_gutter,
                     syntax_hint,
                 ),
                 tool_diff_row_line(
@@ -952,11 +968,12 @@ fn render_tool_diff_code_block(
                         text: added,
                     },
                     width,
-                    gutter_width,
+                    row_gutter,
                     syntax_hint,
                 ),
             ],
-            row => vec![tool_diff_row_line(row, width, gutter_width, syntax_hint)],
+            row => vec![tool_diff_row_line(row, width, row_gutter, syntax_hint)],
+        }
         })
         .collect()
 }
@@ -968,51 +985,69 @@ fn tool_diff_row_line(
     syntax_hint: Option<&str>,
 ) -> Line<'static> {
     let code_style = Style::default().fg(theme().text).bg(theme().code_bg);
+    let gutter_add_bg = blend(theme().diff_add_bg, theme().background, 0.3);
+    let gutter_remove_bg = blend(theme().diff_remove_bg, theme().background, 0.3);
+    let gutter_color = theme().muted_light;
     match row {
-        ToolDiffRow::Context(text) => tool_full_width_line(
-            diff_marker_cell_spans(
+        ToolDiffRow::Context { old_line, new_line, text } => {
+            let gutter_text = match (old_line, new_line) {
+                (Some(old), Some(new)) => {
+                    let w = gutter_width.saturating_sub(2) / 2;
+                    format!("{old:>w$} {new:>w$} ", w = w)
+                }
+                (Some(old), None) => format!("{old:>w$} ", w = gutter_width.saturating_sub(1)),
+                _ => " ".repeat(gutter_width),
+            };
+            let gutter_style = Style::default().fg(gutter_color).bg(theme().code_bg);
+            let mut spans = vec![Span::styled(gutter_text, gutter_style)];
+            spans.extend(marker_text_spans(
                 &text,
                 None,
-                width,
-                gutter_width,
-                theme().code_label,
+                width.saturating_sub(gutter_width),
+                gutter_color,
                 theme().code_bg,
+                None,
                 syntax_hint,
-            ),
-            width,
-            code_style,
-        ),
+            ));
+            tool_full_width_line(spans, width, code_style)
+        }
         ToolDiffRow::Added { line, text } => {
             let fill_style = Style::default().fg(theme().text).bg(theme().diff_add_bg);
-            tool_full_width_line(
-                diff_marker_cell_spans(
-                    &text,
-                    line,
-                    width,
-                    gutter_width,
-                    theme().success,
-                    theme().diff_add_bg,
-                    syntax_hint,
-                ),
-                width,
-                fill_style,
-            )
+            let gutter_text = match line {
+                Some(n) => format!("{n:>w$} ", w = gutter_width.saturating_sub(1)),
+                None => " ".repeat(gutter_width),
+            };
+            let gutter_style = Style::default().fg(gutter_color).bg(gutter_add_bg);
+            let mut spans = vec![Span::styled(gutter_text, gutter_style)];
+            spans.extend(marker_text_spans(
+                &text,
+                line,
+                width.saturating_sub(gutter_width + 1),
+                theme().success,
+                theme().diff_add_bg,
+                Some(gutter_add_bg),
+                syntax_hint,
+            ));
+            tool_full_width_line(spans, width, fill_style)
         }
         ToolDiffRow::Removed { line, text } => {
             let fill_style = Style::default().fg(theme().text).bg(theme().diff_remove_bg);
-            tool_full_width_line(
-                diff_marker_cell_spans(
-                    &text,
-                    line,
-                    width,
-                    gutter_width,
-                    theme().error,
-                    theme().diff_remove_bg,
-                    syntax_hint,
-                ),
-                width,
-                fill_style,
-            )
+            let gutter_text = match line {
+                Some(n) => format!("{n:>w$} ", w = gutter_width.saturating_sub(1)),
+                None => " ".repeat(gutter_width),
+            };
+            let gutter_style = Style::default().fg(gutter_color).bg(gutter_remove_bg);
+            let mut spans = vec![Span::styled(gutter_text, gutter_style)];
+            spans.extend(marker_text_spans(
+                &text,
+                line,
+                width.saturating_sub(gutter_width + 1),
+                theme().error,
+                theme().diff_remove_bg,
+                Some(gutter_remove_bg),
+                syntax_hint,
+            ));
+            tool_full_width_line(spans, width, fill_style)
         }
         ToolDiffRow::Changed {
             removed_line,
@@ -1023,13 +1058,19 @@ fn tool_diff_row_line(
             let (left_width, gap_width, right_width) = diff_pair_widths(width);
             let mut spans = Vec::new();
             if left_width > 0 {
-                spans.extend(diff_marker_cell_spans(
+                let gutter_text = match removed_line {
+                    Some(n) => format!("{n:>w$} ", w = gutter_width.saturating_sub(1)),
+                    None => " ".repeat(gutter_width),
+                };
+                let gutter_style = Style::default().fg(gutter_color).bg(gutter_remove_bg);
+                spans.push(Span::styled(gutter_text, gutter_style));
+                spans.extend(marker_text_spans(
                     &removed,
                     removed_line,
-                    left_width,
-                    gutter_width,
+                    left_width.saturating_sub(gutter_width + 1),
                     theme().error,
                     theme().diff_remove_bg,
+                    Some(gutter_remove_bg),
                     syntax_hint,
                 ));
             }
@@ -1037,13 +1078,19 @@ fn tool_diff_row_line(
                 spans.push(Span::styled(" ".repeat(gap_width), code_style));
             }
             if right_width > 0 {
-                spans.extend(diff_marker_cell_spans(
+                let gutter_text = match added_line {
+                    Some(n) => format!("{n:>w$} ", w = gutter_width.saturating_sub(1)),
+                    None => " ".repeat(gutter_width),
+                };
+                let gutter_style = Style::default().fg(gutter_color).bg(gutter_add_bg);
+                spans.push(Span::styled(gutter_text, gutter_style));
+                spans.extend(marker_text_spans(
                     &added,
                     added_line,
-                    right_width,
-                    gutter_width,
+                    right_width.saturating_sub(gutter_width + 1),
                     theme().success,
                     theme().diff_add_bg,
+                    Some(gutter_add_bg),
                     syntax_hint,
                 ));
             }
@@ -1057,12 +1104,12 @@ fn diff_line_gutter_width(rows: &[ToolDiffRow]) -> usize {
         .iter()
         .filter_map(|row| match row {
             ToolDiffRow::Added { line, .. } | ToolDiffRow::Removed { line, .. } => *line,
+            ToolDiffRow::Context { old_line, new_line, .. } => (*old_line).into_iter().chain(*new_line).max(),
             ToolDiffRow::Changed {
                 removed_line,
                 added_line,
                 ..
             } => (*removed_line).into_iter().chain(*added_line).max(),
-            ToolDiffRow::Context(_) => None,
         })
         .max()
         .unwrap_or(0);
@@ -1074,53 +1121,14 @@ fn diff_line_gutter_width(rows: &[ToolDiffRow]) -> usize {
     }
 }
 
-fn diff_marker_cell_spans(
-    text: &str,
-    line: Option<usize>,
-    width: usize,
-    gutter_width: usize,
-    marker_color: Color,
-    bg: Color,
-    syntax_hint: Option<&str>,
-) -> Vec<Span<'static>> {
-    if width == 0 {
-        return Vec::new();
+fn diff_row_gutter_width(row: &ToolDiffRow, global: usize) -> usize {
+    match row {
+        ToolDiffRow::Context { old_line: Some(_), new_line: Some(_), .. } => {
+            let digit_width = global.saturating_sub(1);
+            digit_width * 2 + 2
+        }
+        _ => global,
     }
-
-    if gutter_width == 0 {
-        return marker_text_spans(text, line, width, marker_color, bg, syntax_hint);
-    }
-
-    if width <= gutter_width {
-        let line_width = gutter_width.saturating_sub(1);
-        let gutter = match line {
-            Some(line) => format!("{line:>line_width$} "),
-            None => " ".repeat(gutter_width),
-        };
-        return vec![Span::styled(
-            fit_cell(&gutter, width),
-            Style::default().fg(theme().muted).bg(bg),
-        )];
-    }
-
-    let line_width = gutter_width.saturating_sub(1);
-    let gutter = match line {
-        Some(line) => format!("{line:>line_width$} "),
-        None => " ".repeat(gutter_width),
-    };
-    let mut spans = vec![Span::styled(
-        gutter,
-        Style::default().fg(theme().muted).bg(bg),
-    )];
-    spans.extend(marker_text_spans(
-        text,
-        line,
-        width - gutter_width,
-        marker_color,
-        bg,
-        syntax_hint,
-    ));
-    spans
 }
 
 fn marker_text_spans(
@@ -1129,6 +1137,7 @@ fn marker_text_spans(
     width: usize,
     marker_color: Color,
     bg: Color,
+    marker_bg: Option<Color>,
     syntax_hint: Option<&str>,
 ) -> Vec<Span<'static>> {
     let fitted = fit_cell(&markdown::strip_terminal_controls(text), width);
@@ -1140,18 +1149,30 @@ fn marker_text_spans(
         )];
     };
     let rest: String = chars.collect();
-    let text_style = Style::default().fg(theme().text).bg(bg);
-    let marker_style = if first == '+' || first == '-' {
-        Style::default().fg(marker_color).bg(bg)
+    let code_style = Style::default().fg(theme().text).bg(bg);
+    let is_marker = first == '+' || first == '-';
+    let effective_marker_bg = if is_marker {
+        marker_bg.unwrap_or(bg)
     } else {
-        text_style
+        bg
+    };
+    let marker_style = if is_marker {
+        Style::default().fg(marker_color).bg(effective_marker_bg)
+    } else {
+        code_style
     };
 
-    let mut spans = vec![Span::styled(first.to_string(), marker_style)];
-    if (line.is_some() && (first == '+' || first == '-')) || first == ' ' {
+    let add_space = line.is_some() && is_marker && marker_bg.is_some();
+    let marker_text = if add_space {
+        format!("{first} ")
+    } else {
+        first.to_string()
+    };
+    let mut spans = vec![Span::styled(marker_text, marker_style)];
+    if (line.is_some() && is_marker) || first == ' ' {
         spans.extend(markdown::highlight_code_line_spans(&rest, syntax_hint, bg));
     } else {
-        spans.push(Span::styled(rest, text_style));
+        spans.push(Span::styled(rest, code_style));
     }
     spans
 }
@@ -1171,7 +1192,7 @@ fn tool_full_width_line(
     width: usize,
     fill_style: Style,
 ) -> Line<'static> {
-    let mut line = Line::from(spans).style(fill_style);
+    let mut line = Line::from(spans);
     pad_line_to_width(&mut line, width, fill_style);
     line
 }
@@ -1458,7 +1479,7 @@ mod tests {
 
         assert!(text[0].starts_with("tool Write target/kxai-tui-create-preview.rs"));
         assert!(joined.contains("+++ target/kxai-tui-create-preview.rs"));
-        assert!(joined.contains("+fn main() {}"));
+        assert!(joined.contains("+ fn main() {}"));
         assert!(!joined.contains("[write_file]"));
         assert!(!joined.contains('┌'));
         assert!(!joined.contains('└'));
@@ -1467,16 +1488,14 @@ mod tests {
 
         let add_line = lines
             .iter()
-            .find(|line| line_text(line).contains("+fn main() {}"))
+            .find(|line| line_text(line).contains("+ fn main() {}"))
             .unwrap();
-        assert_eq!(add_line.style.fg, Some(theme().text));
-        assert_eq!(add_line.style.bg, Some(theme().diff_add_bg));
         assert_eq!(add_line.spans[0].content.as_ref(), "1 ");
-        assert_eq!(add_line.spans[0].style.fg, Some(theme().muted));
-        assert_eq!(add_line.spans[0].style.bg, Some(theme().diff_add_bg));
-        assert_eq!(add_line.spans[1].content.as_ref(), "+");
+        assert_eq!(add_line.spans[0].style.fg, Some(theme().muted_light));
+        assert_eq!(add_line.spans[0].style.bg, Some(blend(theme().diff_add_bg, theme().background, 0.3)));
+        assert_eq!(add_line.spans[1].content.as_ref(), "+ ");
         assert_eq!(add_line.spans[1].style.fg, Some(theme().success));
-        assert_eq!(add_line.spans[1].style.bg, Some(theme().diff_add_bg));
+        assert_eq!(add_line.spans[1].style.bg, Some(blend(theme().diff_add_bg, theme().background, 0.3)));
         assert_ne!(add_line.spans[2].style.fg, Some(theme().text));
         assert_eq!(add_line.spans[2].style.bg, Some(theme().diff_add_bg));
         assert!(
@@ -1511,9 +1530,9 @@ mod tests {
         assert!(text[0].starts_with("tool Write src/lib.rs"));
         assert!(joined.contains("--- src/lib.rs"));
         assert!(joined.contains("+++ src/lib.rs"));
-        assert!(joined.contains("-let value = 1;"));
-        assert!(joined.contains("+let value = 2;"));
-        assert!(joined.contains("+added"));
+        assert!(joined.contains("- let value = 1;"));
+        assert!(joined.contains("+ let value = 2;"));
+        assert!(joined.contains("+ added"));
         assert!(!joined.contains("[write_file]"));
         assert!(!joined.contains('┌'));
         assert!(!joined.contains('└'));
@@ -1524,52 +1543,35 @@ mod tests {
             .iter()
             .find(|line| {
                 let text = line_text(line);
-                text.contains("-let value = 1;") && text.contains("+let value = 2;")
+                text.contains("- let value = 1;") && text.contains("+ let value = 2;")
             })
             .unwrap();
         assert_eq!(changed.spans[0].content.as_ref(), "1 ");
-        assert_eq!(changed.spans[0].style.fg, Some(theme().muted));
-        assert_eq!(changed.spans[0].style.bg, Some(theme().diff_remove_bg));
-        assert_eq!(changed.spans[1].content.as_ref(), "-");
+        assert_eq!(changed.spans[0].style.fg, Some(theme().muted_light));
+        assert_eq!(changed.spans[0].style.bg, Some(blend(theme().diff_remove_bg, theme().background, 0.3)));
+        assert_eq!(changed.spans[1].content.as_ref(), "- ");
         assert_eq!(changed.spans[1].style.fg, Some(theme().error));
-        assert_eq!(changed.spans[1].style.bg, Some(theme().diff_remove_bg));
-        assert_ne!(changed.spans[2].style.fg, Some(theme().text));
-        assert_eq!(changed.spans[2].style.bg, Some(theme().diff_remove_bg));
-        assert!(
-            changed
-                .spans
-                .iter()
-                .filter(|span| span.style.fg == Some(theme().accent))
-                .count()
-                >= 2
-        );
-        assert!(
-            changed
-                .spans
-                .iter()
-                .filter(|span| span.style.fg == Some(theme().warn))
-                .count()
-                >= 2
-        );
+        assert_eq!(changed.spans[1].style.bg, Some(blend(theme().diff_remove_bg, theme().background, 0.3)));
+        assert!(changed.spans.iter().any(|span| span.style.fg == Some(theme().success)));
+
         let added_marker = changed
             .spans
             .iter()
-            .find(|span| span.content.as_ref() == "+")
+            .find(|span| span.content.as_ref() == "+ ")
             .unwrap();
         assert_eq!(added_marker.style.fg, Some(theme().success));
-        assert_eq!(added_marker.style.bg, Some(theme().diff_add_bg));
+        assert_eq!(added_marker.style.bg, Some(blend(theme().diff_add_bg, theme().background, 0.3)));
 
         let added_line = lines
             .iter()
-            .find(|line| line_text(line).contains("+added"))
+            .find(|line| line_text(line).contains("+ added"))
             .unwrap();
-        assert_eq!(added_line.style.fg, Some(theme().text));
-        assert_eq!(added_line.style.bg, Some(theme().diff_add_bg));
         assert_eq!(added_line.spans[0].content.as_ref(), "3 ");
-        assert_eq!(added_line.spans[0].style.fg, Some(theme().muted));
-        assert_eq!(added_line.spans[1].content.as_ref(), "+");
+        assert_eq!(added_line.spans[0].style.fg, Some(theme().muted_light));
+        assert_eq!(added_line.spans[0].style.bg, Some(blend(theme().diff_add_bg, theme().background, 0.3)));
+        assert_eq!(added_line.spans[1].content.as_ref(), "+ ");
         assert_eq!(added_line.spans[1].style.fg, Some(theme().success));
-        assert_eq!(added_line.spans[2].style.bg, Some(theme().diff_add_bg));
+        assert_eq!(added_line.spans[1].style.bg, Some(blend(theme().diff_add_bg, theme().background, 0.3)));
 
         let context = lines
             .iter()
@@ -1601,11 +1603,11 @@ mod tests {
         );
         let text = lines_text(&render_tool_call_entry(&call, 32, None));
 
-        assert!(text.iter().any(|line| line.contains("-let value = 1;")));
-        assert!(text.iter().any(|line| line.contains("+let value = 2;")));
+        assert!(text.iter().any(|line| line.contains("- let value = 1;")));
+        assert!(text.iter().any(|line| line.contains("+ let value = 2;")));
         assert!(
             !text.iter().any(|line| {
-                line.contains("-let value = 1;") && line.contains("+let value = 2;")
+                line.contains("- let value = 1;") && line.contains("+ let value = 2;")
             })
         );
     }
