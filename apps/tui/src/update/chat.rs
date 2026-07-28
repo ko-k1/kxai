@@ -942,6 +942,10 @@ mod tests {
             id: saved_tab_id,
             area: Rect::new(0, 0, 8, 1),
         }];
+        app.render.chat_workspace.tab_close_hit_areas = vec![HitArea {
+            id: saved_tab_id,
+            area: Rect::new(7, 0, 1, 1),
+        }];
 
         on_mouse(
             &mut app,

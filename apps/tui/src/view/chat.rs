@@ -14,6 +14,8 @@ use ratatui::{
 };
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::{
     App, ChatEntryRenderCache, ChatPaneRenderState, ChatWorkspaceRenderState, DetailToggleHitArea,
@@ -370,6 +372,7 @@ fn render_tab_bar(
 ) {
     let mut spans = Vec::new();
     let mut hit_areas = Vec::new();
+    let mut close_hit_areas = Vec::new();
     let mut x = area.x;
     let tab_groups = tab_bar_tab_groups(workspace);
     let mut idx = 0;
@@ -382,6 +385,7 @@ fn render_tab_bar(
             push_tab_bar_tab(
                 &mut spans,
                 &mut hit_areas,
+                &mut close_hit_areas,
                 &mut x,
                 TabBarTabInput {
                     area,
@@ -396,6 +400,7 @@ fn render_tab_bar(
     }
 
     workspace_render.tab_hit_areas = hit_areas;
+    workspace_render.tab_close_hit_areas = close_hit_areas;
     if spans.is_empty() {
         spans.push(Span::styled(
             " New ",
@@ -410,12 +415,12 @@ fn render_tab_bar(
         && !tab.chat.agent_busy
         && tab.chat.pending_confirmation.is_none()
         && let Some(hit) = workspace_render
-            .tab_hit_areas
+            .tab_close_hit_areas
             .iter()
-            .find(|hit| hit.id == tab_id && hit.area.width > 0)
+            .find(|hit| hit.id == tab_id)
     {
         f.buffer_mut().set_line(
-            hit.area.right() - 1,
+            hit.area.x,
             hit.area.y,
             &Line::from(Span::styled(
                 "×",
@@ -445,6 +450,7 @@ struct TabBarTabInput<'a> {
 fn push_tab_bar_tab(
     spans: &mut Vec<Span<'static>>,
     hit_areas: &mut Vec<HitArea>,
+    close_hit_areas: &mut Vec<HitArea>,
     x: &mut u16,
     input: TabBarTabInput<'_>,
 ) {
@@ -484,20 +490,32 @@ fn push_tab_bar_tab(
     }
     label.push(' ');
 
-    let width = number.chars().count() as u16
-        + status.as_ref().map_or(0, |text| text.chars().count()) as u16
-        + label.chars().count() as u16;
+    let width = display_width(&number)
+        .saturating_add(status.as_deref().map_or(0, display_width))
+        .saturating_add(display_width(&label)) as u16;
     if *x < area.x.saturating_add(area.width) {
         let available = area.x.saturating_add(area.width).saturating_sub(*x);
+        let visible_width = width.min(available);
         hit_areas.push(HitArea {
             id: tab.id,
             area: Rect {
                 x: *x,
                 y: area.y,
-                width: width.min(available),
+                width: visible_width,
                 height: area.height,
             },
         });
+        if visible_width == width && width > 0 {
+            close_hit_areas.push(HitArea {
+                id: tab.id,
+                area: Rect {
+                    x: (*x).saturating_add(width).saturating_sub(1),
+                    y: area.y,
+                    width: 1,
+                    height: area.height,
+                },
+            });
+        }
     }
     *x = (*x).saturating_add(width);
 
@@ -586,12 +604,30 @@ fn render_collapsed_split_badge(f: &mut Frame, area: Rect) {
     );
 }
 
-fn truncate_tab_title(title: &str, max_chars: usize) -> String {
-    let mut out = title.chars().take(max_chars).collect::<String>();
-    if title.chars().count() > max_chars && max_chars > 1 {
-        out.pop();
-        out.push('…');
+fn display_width(text: &str) -> usize {
+    UnicodeWidthStr::width(text)
+}
+
+fn truncate_tab_title(title: &str, max_width: usize) -> String {
+    if display_width(title) <= max_width {
+        return title.to_string();
     }
+    if max_width == 0 {
+        return String::new();
+    }
+
+    let content_width = max_width.saturating_sub(display_width("…"));
+    let mut out = String::new();
+    let mut used = 0usize;
+    for grapheme in title.graphemes(true) {
+        let width = display_width(grapheme);
+        if used.saturating_add(width) > content_width {
+            break;
+        }
+        out.push_str(grapheme);
+        used = used.saturating_add(width);
+    }
+    out.push('…');
     out
 }
 
@@ -1160,6 +1196,16 @@ mod tests {
         set_theme_preview(&original.0, original.1);
 
         assert_ne!(before, after);
+    }
+
+    #[test]
+    fn tab_title_truncation_uses_display_width_and_preserves_emoji_graphemes() {
+        assert_eq!(truncate_tab_title("日本語abc", 5), "日本…");
+
+        let family = "👨‍👩‍👧‍👦";
+        let truncated = truncate_tab_title(&format!("{family}abc"), 3);
+        assert_eq!(truncated, format!("{family}…"));
+        assert_eq!(display_width(&truncated), 3);
     }
 
     #[test]
@@ -1982,6 +2028,131 @@ mod tests {
         assert_eq!(buffer[(33, 0)].bg, theme().surface);
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn tab_bar_cjk_and_emoji_titles_align_hitboxes_and_close_buttons() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let first_session = Uuid::now_v7();
+        let second_session = Uuid::now_v7();
+        let catalog = SessionCatalogView {
+            sessions: vec![
+                session_info(first_session, "日本"),
+                session_info(second_session, "🙂 Go"),
+            ],
+            current_id: None,
+        };
+        let mut workspace = ChatWorkspace::new(chat());
+        let first_tab = workspace.add_tab(Some(first_session), chat());
+        let second_tab = workspace.add_tab(Some(second_session), chat());
+        workspace.focus_tab(first_tab);
+        let mut workspace_render = ChatWorkspaceRenderState {
+            hovered_tab: Some(first_tab),
+            ..ChatWorkspaceRenderState::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(40, 1)).unwrap();
+
+        terminal
+            .draw(|frame| {
+                render_tab_bar(
+                    frame,
+                    Rect::new(0, 0, 40, 1),
+                    &workspace,
+                    &mut workspace_render,
+                    &catalog,
+                );
+            })
+            .unwrap();
+
+        assert_eq!(
+            workspace_render.tab_hit_areas,
+            vec![
+                HitArea {
+                    id: first_tab,
+                    area: Rect::new(0, 0, 8, 1),
+                },
+                HitArea {
+                    id: second_tab,
+                    area: Rect::new(9, 0, 9, 1),
+                },
+            ]
+        );
+        assert_eq!(
+            workspace_render.tab_close_hit_areas,
+            vec![
+                HitArea {
+                    id: first_tab,
+                    area: Rect::new(7, 0, 1, 1),
+                },
+                HitArea {
+                    id: second_tab,
+                    area: Rect::new(17, 0, 1, 1),
+                },
+            ]
+        );
+        assert_eq!(terminal.backend().buffer()[(7, 0)].symbol(), "×");
+        assert_eq!(
+            workspace_render.close_tab_at(&workspace, ratatui::layout::Position::new(7, 0)),
+            Some(first_tab)
+        );
+        assert_eq!(
+            workspace_render.close_tab_at(&workspace, ratatui::layout::Position::new(6, 0)),
+            None
+        );
+        workspace_render.hovered_tab = None;
+        assert_eq!(
+            workspace_render.close_tab_at(&workspace, ratatui::layout::Position::new(17, 0)),
+            Some(second_tab),
+            "the close hitbox must work even when a terminal omits a prior mouse-move event"
+        );
+    }
+
+    #[test]
+    fn clipped_unicode_tab_does_not_expose_a_false_close_button() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let session_id = Uuid::now_v7();
+        let catalog = SessionCatalogView {
+            sessions: vec![session_info(session_id, "日本")],
+            current_id: None,
+        };
+        let mut workspace = ChatWorkspace::new(chat());
+        let tab_id = workspace.add_tab(Some(session_id), chat());
+        workspace.focus_tab(tab_id);
+        let mut workspace_render = ChatWorkspaceRenderState {
+            hovered_tab: Some(tab_id),
+            ..ChatWorkspaceRenderState::default()
+        };
+        let mut terminal = Terminal::new(TestBackend::new(7, 1)).unwrap();
+
+        terminal
+            .draw(|frame| {
+                render_tab_bar(
+                    frame,
+                    Rect::new(0, 0, 7, 1),
+                    &workspace,
+                    &mut workspace_render,
+                    &catalog,
+                );
+            })
+            .unwrap();
+
+        assert_eq!(
+            workspace_render.tab_hit_areas,
+            vec![HitArea {
+                id: tab_id,
+                area: Rect::new(0, 0, 7, 1),
+            }]
+        );
+        assert!(workspace_render.tab_close_hit_areas.is_empty());
+        assert_ne!(terminal.backend().buffer()[(6, 0)].symbol(), "×");
+        assert_eq!(
+            workspace_render.close_tab_at(&workspace, ratatui::layout::Position::new(6, 0)),
+            None
+        );
     }
 
     #[test]

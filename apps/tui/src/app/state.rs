@@ -139,6 +139,7 @@ pub struct RenderState {
 pub struct ChatWorkspaceRenderState {
     pub hovered_tab: Option<ChatTabId>,
     pub tab_hit_areas: Vec<HitArea>,
+    pub tab_close_hit_areas: Vec<HitArea>,
     pub pane_hit_areas: Vec<HitArea>,
 }
 
@@ -146,6 +147,7 @@ impl ChatWorkspaceRenderState {
     pub fn clear(&mut self) {
         self.hovered_tab = None;
         self.tab_hit_areas.clear();
+        self.tab_close_hit_areas.clear();
         self.pane_hit_areas.clear();
     }
 
@@ -171,15 +173,15 @@ impl ChatWorkspaceRenderState {
     }
 
     pub fn close_tab_at(&self, workspace: &ChatWorkspace, pos: Position) -> Option<ChatTabId> {
-        let tab_id = self.hovered_tab?;
+        let tab_id = self
+            .tab_close_hit_areas
+            .iter()
+            .find(|hit| hit.area.contains(pos))
+            .map(|hit| hit.id)?;
         let tab = workspace.tab(tab_id)?;
-        let hit = self.tab_hit_areas.iter().find(|hit| hit.id == tab_id)?;
         (tab.session_id.is_some()
             && !tab.chat.agent_busy
-            && tab.chat.pending_confirmation.is_none()
-            && hit.area.contains(pos)
-            && hit.area.width > 0
-            && pos.x == hit.area.right().saturating_sub(1))
+            && tab.chat.pending_confirmation.is_none())
         .then_some(tab_id)
     }
 }

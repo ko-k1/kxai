@@ -3246,6 +3246,7 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "tui-term",
+ "unicode-segmentation",
  "unicode-width",
  "uuid",
  "vt100",
