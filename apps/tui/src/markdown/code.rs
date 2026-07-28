@@ -13,7 +13,7 @@ use syntect::util::LinesWithEndings;
 use crate::theme::theme;
 
 use super::sanitize::strip_terminal_controls;
-use super::wrap::{char_width, spans_text_width, wrap_code_spans};
+use super::wrap::{char_width, spans_text_width, truncate_spans_to_width, wrap_code_spans};
 
 // Syntect assigns category markers; syntax_style maps them to the active RGB or ANSI palette.
 const SYNTAX_TEXT: u8 = 1;
@@ -206,8 +206,9 @@ pub(crate) fn code_block_label(label: &str, width: usize) -> String {
 }
 
 pub(super) fn code_pane_line(content: Vec<Span<'static>>, width: usize) -> Line<'static> {
-    let content_width = width.saturating_sub(4).max(1);
-    let content_len = spans_text_width(&content).min(content_width);
+    let content_width = width.saturating_sub(4);
+    let content = truncate_spans_to_width(content, content_width);
+    let content_len = spans_text_width(&content);
     let pad = content_width.saturating_sub(content_len);
     let pane_style = Style::default().bg(theme().code_bg);
 
@@ -230,6 +231,7 @@ pub(super) fn code_pane_line(content: Vec<Span<'static>>, width: usize) -> Line<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ratatui::text::Span;
 
     fn foreground_for(lines: &[Vec<Span<'static>>], text: &str) -> Option<Color> {
         lines
@@ -279,5 +281,38 @@ mod tests {
 
         assert_eq!(foreground_for(&lines, "continued"), Some(theme().muted));
         assert_eq!(foreground_for(&lines, "let"), Some(theme().accent));
+    }
+
+    #[test]
+    fn code_pane_line_truncates_overflow_to_align_right_border() {
+        let long_content: Vec<Span<'static>> = vec![Span::styled(
+            "a".repeat(100),
+            Style::default().fg(Color::Red),
+        )];
+        let line = code_pane_line(long_content, 20);
+        assert_eq!(
+            line.width(),
+            20,
+            "code pane line must fit within the box width"
+        );
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(
+            text.ends_with("│"),
+            "right border must be present and at the end"
+        );
+    }
+
+    #[test]
+    fn code_pane_line_preserves_width_at_minimum_box_size() {
+        let line = code_pane_line(vec![Span::raw("overflow")], 4);
+
+        assert_eq!(line.width(), 4);
+        assert_eq!(
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>(),
+            "│  │"
+        );
     }
 }

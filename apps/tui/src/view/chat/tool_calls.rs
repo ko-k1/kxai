@@ -681,11 +681,7 @@ fn render_schemed_code_block(label: &str, text: &str, avail: usize) -> Vec<Line<
     )
 }
 
-fn render_code_block_with_gutter(
-    label: &str,
-    text: &str,
-    avail: usize,
-) -> Vec<Line<'static>> {
+fn render_code_block_with_gutter(label: &str, text: &str, avail: usize) -> Vec<Line<'static>> {
     let all_lines: Vec<&str> = text.lines().collect();
     let (code_lines, footer_lines) = split_code_and_footer(&all_lines);
     let code_text = code_lines.join("\n");
@@ -700,8 +696,8 @@ fn render_code_block_with_gutter(
     let code_bg = theme().code_bg;
     let gutter_bg = blend(code_bg, theme().background, 0.3);
     let gutter_fg = theme().muted_light;
-    let content_width = width.saturating_sub(3).max(1);
-    let gutter_width = gutter_width_for_line_count(code_lines.len());
+    let content_width = width.saturating_sub(3);
+    let gutter_width = gutter_width_for_line_count(code_lines.len()).min(content_width);
     let code_content_width = content_width.saturating_sub(gutter_width);
     let _code_style = Style::default().fg(theme().text).bg(code_bg);
 
@@ -717,12 +713,15 @@ fn render_code_block_with_gutter(
         let num = i + 1;
         let gutter_text = format!("{num:>w$} ", w = gutter_width.saturating_sub(1));
         let gutter_style = Style::default().fg(gutter_fg).bg(gutter_bg);
-        let mut spans = vec![
-            Span::styled("│", border_style),
-            Span::styled(gutter_text, gutter_style),
-        ];
+        let gutter_spans = markdown::truncate_spans_to_width(
+            vec![Span::styled(gutter_text, gutter_style)],
+            gutter_width,
+        );
+        let mut spans = vec![Span::styled("│", border_style)];
+        spans.extend(gutter_spans);
         let code_spans = markdown::highlight_code_line_spans(raw_line, lang, code_bg);
-        let code_len = markdown::spans_text_width(&code_spans).min(code_content_width);
+        let code_spans = markdown::truncate_spans_to_width(code_spans, code_content_width);
+        let code_len = markdown::spans_text_width(&code_spans);
         let pad = code_content_width.saturating_sub(code_len);
         spans.extend(code_spans);
         if pad > 0 {
@@ -1744,5 +1743,48 @@ mod tests {
         let text = lines_text(&lines);
         let gutter_line = text.iter().find(|l| l.contains("1 ")).unwrap();
         assert!(gutter_line.contains("1 "));
+    }
+
+    #[test]
+    fn read_file_long_line_right_border_stays_aligned() {
+        let path = "src/lib.rs";
+        let long_line = "a".repeat(200);
+        let output = format!("{long_line}\nshort\n");
+        let lines = render_code_block_with_gutter(path, &output, 40);
+
+        for line in &lines {
+            let text = line_text(line);
+            if text.starts_with('│') && text.ends_with('│') {
+                assert_eq!(
+                    line.width(),
+                    40,
+                    "line width should equal box width: {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn read_file_wide_line_right_border_stays_aligned() {
+        let output = format!("{}\nshort\n", "界".repeat(100));
+        let lines = render_code_block_with_gutter("src/lib.rs", &output, 40);
+
+        for line in &lines {
+            let text = line_text(line);
+            if text.starts_with('│') && text.ends_with('│') {
+                assert_eq!(
+                    line.width(),
+                    40,
+                    "wide line should equal box width: {text:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn read_file_box_preserves_minimum_width() {
+        let lines = render_code_block_with_gutter("x", "overflow", 4);
+
+        assert!(lines.iter().all(|line| line.width() == 4));
     }
 }

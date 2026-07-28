@@ -101,6 +101,37 @@ fn render_transcript(f: &mut Frame, area: Rect, entries: &[ChatEntryRenderCache]
     }
 }
 
+fn scrollbar_thumb_geometry(
+    viewport_lines: usize,
+    max_scroll: usize,
+    track_height: usize,
+    scroll_position: usize,
+) -> (usize, usize) {
+    if track_height == 0 {
+        return (0, 0);
+    }
+
+    let total_lines = viewport_lines.saturating_add(max_scroll);
+    let thumb_height = if total_lines == 0 {
+        track_height
+    } else {
+        viewport_lines
+            .saturating_mul(track_height)
+            .checked_div(total_lines)
+            .unwrap_or(0)
+            .max(1)
+            .min(track_height)
+    };
+    let thumb_travel = track_height.saturating_sub(thumb_height);
+    let thumb_position = scroll_position
+        .min(max_scroll)
+        .saturating_mul(thumb_travel)
+        .checked_div(max_scroll)
+        .unwrap_or(0);
+
+    (thumb_height, thumb_position)
+}
+
 fn wrap_line(line: &Line<'static>, max_width: usize) -> Vec<Line<'static>> {
     wrap_line_skip(line, max_width, true)
 }
@@ -858,9 +889,16 @@ fn draw_chat_pane(
         );
     }
 
-    let status_h: u16 = if chat.agent_busy { 1 } else { 0 };
-    let transcript_height = transcript_outer_area.height.saturating_sub(status_h);
-    let widget_lines = transcript_height as usize;
+    let (transcript_track_area, status_area) = if chat.agent_busy {
+        let parts = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(1), Constraint::Length(1)])
+            .split(transcript_outer_area);
+        (parts[0], Some(parts[1]))
+    } else {
+        (transcript_outer_area, None)
+    };
+    let widget_lines = transcript_track_area.height as usize;
     let max_scroll = total_lines.saturating_sub(widget_lines);
     if chat.auto_scroll {
         chat.scroll = max_scroll;
@@ -879,22 +917,16 @@ fn draw_chat_pane(
             Constraint::Min(1),
             Constraint::Length(if has_scrollbar { 1 } else { 0 }),
         ])
-        .split(transcript_outer_area);
+        .split(transcript_track_area);
 
-    let raw_content_area = inner_chunks[0];
-    let scrollbar_area = inner_chunks[if has_scrollbar { 1 } else { 0 }];
+    let content_area = inner_chunks[0];
+    let scrollbar_area = if has_scrollbar {
+        inner_chunks[1]
+    } else {
+        Rect::default()
+    };
 
     pane_render.scrollbar_area = scrollbar_area;
-
-    let (content_area, status_area) = if chat.agent_busy {
-        let parts = Layout::default()
-            .direction(Direction::Vertical)
-            .constraints([Constraint::Min(1), Constraint::Length(1)])
-            .split(raw_content_area);
-        (parts[0], Some(parts[1]))
-    } else {
-        (raw_content_area, None)
-    };
 
     pane_render.detail_toggle_areas = detail_toggle_lines
         .into_iter()
@@ -950,9 +982,8 @@ fn draw_chat_pane(
 
     if has_scrollbar {
         let track_h = scrollbar_area.height as usize;
-        let total_lines = widget_lines + max_scroll;
-        let thumb_h = 1.max(widget_lines * track_h / total_lines).min(track_h);
-        let thumb_pos = (scroll_pos * track_h / max_scroll).min(track_h.saturating_sub(thumb_h));
+        let (thumb_h, thumb_pos) =
+            scrollbar_thumb_geometry(widget_lines, max_scroll, track_h, scroll_pos);
 
         let mut scroll_lines: Vec<Line> = Vec::with_capacity(track_h);
         for i in 0..track_h {
@@ -1129,6 +1160,110 @@ mod tests {
         set_theme_preview(&original.0, original.1);
 
         assert_ne!(before, after);
+    }
+
+    #[test]
+    fn scrollbar_thumb_reaches_both_track_ends() {
+        let (thumb_height, top) = scrollbar_thumb_geometry(10, 90, 10, 0);
+        let (_, middle) = scrollbar_thumb_geometry(10, 90, 10, 45);
+        let (_, bottom) = scrollbar_thumb_geometry(10, 90, 10, 90);
+
+        assert_eq!(thumb_height, 1);
+        assert_eq!(top, 0);
+        assert_eq!(middle, 4);
+        assert_eq!(bottom + thumb_height, 10);
+    }
+
+    #[test]
+    fn busy_chat_scrollbar_stops_above_status_row() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
+        let mut chat = chat();
+        chat.notifications.clear();
+        chat.agent_busy = true;
+        chat.entries = (0..30)
+            .map(|index| ChatEntry {
+                kind: ChatEntryKind::AssistantToken,
+                text: format!("reply {index}"),
+                action: None,
+            })
+            .collect();
+        let mut prepare_shell = |_, _, _| None;
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+
+        terminal
+            .draw(|frame| {
+                draw_chat_pane(
+                    frame,
+                    &mut chat,
+                    &mut pane_render,
+                    &mut prepare_shell,
+                    ChatPaneRenderInput {
+                        area: Rect::new(0, 0, 60, 12),
+                        thinking_wave_phase: 0.0,
+                        sessions: &catalog,
+                        active_shell_session: None,
+                        shell_visible: false,
+                        is_focused: true,
+                    },
+                );
+            })
+            .unwrap();
+
+        assert_eq!(pane_render.scrollbar_area, Rect::new(58, 1, 1, 6));
+        assert_eq!(
+            terminal.backend().buffer()[(58, 7)].symbol(),
+            " ",
+            "the status row must not be part of the scrollbar track"
+        );
+    }
+
+    #[test]
+    fn chat_without_overflow_has_no_scrollbar_hit_area() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
+        let mut chat = chat();
+        chat.notifications.clear();
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::AssistantToken,
+            text: "short reply".into(),
+            action: None,
+        });
+        let mut prepare_shell = |_, _, _| None;
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+
+        terminal
+            .draw(|frame| {
+                draw_chat_pane(
+                    frame,
+                    &mut chat,
+                    &mut pane_render,
+                    &mut prepare_shell,
+                    ChatPaneRenderInput {
+                        area: Rect::new(0, 0, 60, 12),
+                        thinking_wave_phase: 0.0,
+                        sessions: &catalog,
+                        active_shell_session: None,
+                        shell_visible: false,
+                        is_focused: true,
+                    },
+                );
+            })
+            .unwrap();
+
+        assert_eq!(pane_render.scrollbar_area, Rect::default());
     }
 
     #[test]

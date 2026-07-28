@@ -8,6 +8,7 @@ pub(crate) use self::code::{code_block_label, code_block_width};
 pub(crate) use self::sanitize::strip_terminal_controls;
 pub(crate) use self::wrap::spans_text_width;
 pub(crate) use self::wrap::str_display_width;
+pub(crate) use self::wrap::truncate_spans_to_width;
 
 use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
@@ -18,10 +19,7 @@ use crate::theme::theme;
 use self::code::{code_pane_line, highlight_code_lines};
 use self::sanitize::{strip_emojis, strip_html_tags};
 use self::table::{fit_table_width, table_border};
-use self::wrap::{
-    prefix_width, quote_prefix, trim_blank_edges,
-    wrap_code_line, wrap_spans,
-};
+use self::wrap::{prefix_width, quote_prefix, trim_blank_edges, wrap_code_line, wrap_spans};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MarkdownRenderMode {
@@ -609,21 +607,24 @@ mod tests {
             .collect()
     }
 
-    /// Extract code-block lines (those containing ┌ or ┘, but not ┬┼┴).
+    /// Extract every line from the first code-block border through the last.
     fn code_block_lines<'a>(lines: &'a [Line<'static>]) -> Vec<&'a Line<'static>> {
-        lines
-            .iter()
-            .filter(|l| {
-                l.spans
-                    .iter()
-                    .any(|s| s.content.contains('┌') || s.content.contains('┘'))
-                    && !l.spans.iter().any(|s| {
-                        s.content.contains('┬')
-                            || s.content.contains('┼')
-                            || s.content.contains('┴')
-                    })
-            })
-            .collect()
+        let is_code_border = |line: &Line<'static>, border| {
+            line.spans.iter().any(|span| span.content.contains(border))
+                && !line.spans.iter().any(|span| {
+                    span.content.contains('┬')
+                        || span.content.contains('┼')
+                        || span.content.contains('┴')
+                })
+        };
+        let Some(start) = lines.iter().position(|line| is_code_border(line, '┌')) else {
+            return Vec::new();
+        };
+        let Some(end) = lines.iter().rposition(|line| is_code_border(line, '┘')) else {
+            return Vec::new();
+        };
+
+        lines[start..=end].iter().collect()
     }
 
     fn assert_no_terminal_controls(lines: &[Line<'static>]) {

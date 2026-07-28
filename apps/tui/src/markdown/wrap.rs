@@ -30,12 +30,14 @@ pub(super) fn wrap_code_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Ve
                 continue;
             }
 
-            current.push((ch, style));
-            current_width += char_width(ch);
-            if current_width >= width {
+            let ch_width = char_width(ch);
+            if ch_width > 0 && !current.is_empty() && current_width.saturating_add(ch_width) > width
+            {
                 out.push(chars_to_spans(std::mem::take(&mut current)));
                 current_width = 0;
             }
+            current.push((ch, style));
+            current_width = current_width.saturating_add(ch_width);
         }
     }
 
@@ -120,12 +122,13 @@ pub(super) fn wrap_code_line(line: &str, width: usize) -> Vec<String> {
     let mut current = String::new();
     let mut current_width = 0usize;
     for ch in line.chars() {
-        current.push(ch);
-        current_width += char_width(ch);
-        if current_width >= width {
+        let ch_width = char_width(ch);
+        if ch_width > 0 && !current.is_empty() && current_width.saturating_add(ch_width) > width {
             out.push(std::mem::take(&mut current));
             current_width = 0;
         }
+        current.push(ch);
+        current_width = current_width.saturating_add(ch_width);
     }
     if !current.is_empty() {
         out.push(current);
@@ -193,11 +196,105 @@ pub(crate) fn spans_text_width(spans: &[Span<'static>]) -> usize {
         .map(char_width)
         .sum()
 }
+
+pub(crate) fn truncate_spans_to_width(
+    spans: Vec<Span<'static>>,
+    max_width: usize,
+) -> Vec<Span<'static>> {
+    if max_width == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut used = 0usize;
+    for span in spans {
+        if used >= max_width {
+            break;
+        }
+        let span_width = span.content.chars().map(char_width).sum::<usize>();
+        let remaining = max_width.saturating_sub(used);
+        if span_width <= remaining {
+            out.push(span);
+            used += span_width;
+        } else {
+            let mut truncated = String::new();
+            let mut char_width_sum = 0usize;
+            for ch in span.content.chars() {
+                let w = char_width(ch);
+                if char_width_sum + w > remaining {
+                    break;
+                }
+                truncated.push(ch);
+                char_width_sum += w;
+            }
+            if !truncated.is_empty() {
+                out.push(Span::styled(truncated, span.style));
+            }
+            break;
+        }
+    }
+    out
+}
+
 pub(super) fn trim_blank_edges(lines: &mut Vec<Line<'static>>) {
     while lines.first().is_some_and(|line| line.width() == 0) {
         lines.remove(0);
     }
     while lines.last().is_some_and(|line| line.width() == 0) {
         lines.pop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::style::Color;
+
+    fn spans_text(spans: &[Span<'static>]) -> String {
+        spans.iter().map(|span| span.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn code_span_wrapping_preserves_wide_characters_without_overflow() {
+        let input = "abc界def語ghi";
+        let style = Style::default().fg(Color::Cyan);
+        let lines = wrap_code_spans(vec![Span::styled(input, style)], 5);
+
+        assert!(lines.iter().all(|line| spans_text_width(line) <= 5));
+        assert_eq!(
+            lines
+                .iter()
+                .flat_map(|line| line.iter())
+                .map(|span| span.content.as_ref())
+                .collect::<String>(),
+            input
+        );
+        assert!(lines.iter().flatten().all(|span| span.style == style));
+    }
+
+    #[test]
+    fn plain_code_wrapping_preserves_wide_characters_without_overflow() {
+        let input = "abc界def語ghi";
+        let lines = wrap_code_line(input, 5);
+
+        assert!(lines.iter().all(|line| str_display_width(line) <= 5));
+        assert_eq!(lines.concat(), input);
+    }
+
+    #[test]
+    fn span_truncation_respects_display_width_and_styles() {
+        let red = Style::default().fg(Color::Red);
+        let blue = Style::default().fg(Color::Blue);
+        let spans = vec![
+            Span::styled("ab", red),
+            Span::styled("界cd", blue),
+            Span::styled("ignored", red),
+        ];
+
+        let truncated = truncate_spans_to_width(spans, 5);
+
+        assert_eq!(spans_text_width(&truncated), 5);
+        assert_eq!(spans_text(&truncated), "ab界c");
+        assert_eq!(truncated[0].style, red);
+        assert_eq!(truncated[1].style, blue);
     }
 }

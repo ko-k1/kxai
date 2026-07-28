@@ -485,7 +485,15 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
     {
         let row = ev.row.saturating_sub(scrollbar_area.y) as usize;
         let track_h = scrollbar_area.height as usize;
-        if let Some(new_scroll) = row.saturating_mul(chat.max_scroll).checked_div(track_h) {
+        let track_end = track_h.saturating_sub(1);
+        let new_scroll = if track_end == 0 {
+            Some(chat.max_scroll)
+        } else {
+            row.min(track_end)
+                .saturating_mul(chat.max_scroll)
+                .checked_div(track_end)
+        };
+        if let Some(new_scroll) = new_scroll {
             chat.scroll = new_scroll.min(chat.max_scroll);
             chat.auto_scroll = chat.scroll >= chat.max_scroll;
         }
@@ -1183,8 +1191,21 @@ mod tests {
             },
         );
         let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
-        assert_eq!(second.chat.scroll, 50);
+        assert_eq!(second.chat.scroll, 52);
         assert!(!second.chat.auto_scroll);
+
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 79,
+                row: 20,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
+        assert_eq!(second.chat.scroll, 100);
+        assert!(second.chat.auto_scroll);
 
         {
             let second = app
