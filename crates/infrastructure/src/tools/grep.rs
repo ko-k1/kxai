@@ -1,7 +1,7 @@
 //! Capability-aware repository text-search tool adapter.
 
 use async_trait::async_trait;
-use globset::GlobSet;
+use globset::{Glob, GlobSet};
 use kxai_core::tool::{Tool, ToolDef, ToolResult};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -62,6 +62,13 @@ impl Tool for GrepCode {
             .and_then(|v| v.as_u64())
             .unwrap_or(30) as usize;
         let path_filter = args.get("path_glob").and_then(|v| v.as_str());
+        let matcher = match path_filter {
+            Some(filter) => match Glob::new(filter) {
+                Ok(glob) => Some(glob.compile_matcher()),
+                Err(e) => return ToolResult::Error(format!("invalid path_glob: {e}")),
+            },
+            None => None,
+        };
 
         let re = match Regex::new(pattern_str) {
             Ok(r) => r,
@@ -72,7 +79,6 @@ impl Tool for GrepCode {
             Ok(resolver) => resolver,
             Err(error) => return ToolResult::Error(error.to_string()),
         };
-        let mut results = Vec::new();
         let mut files = Vec::new();
         match visit_repository(
             resolver,
@@ -86,6 +92,9 @@ impl Tool for GrepCode {
             },
         ) {
             Ok(_) => {
+                let mut results = Vec::new();
+                let mut skipped = Vec::new();
+                let mut files_scanned = 0;
                 for relative in files {
                     if results.len() >= max_results {
                         break;
@@ -94,8 +103,8 @@ impl Tool for GrepCode {
                         .extension()
                         .and_then(|value| value.to_str())
                         .unwrap_or("");
-                    if let Some(filter) = path_filter
-                        && extension != filter.trim_start_matches("*.")
+                    if let Some(matcher) = &matcher
+                        && !matcher.is_match(&relative)
                     {
                         continue;
                     }
@@ -110,12 +119,21 @@ impl Tool for GrepCode {
                         .enforce_file_size(&path, MAX_GREP_FILE_BYTES)
                         .is_err()
                     {
+                        skipped.push(format!(
+                            "{} (exceeds {}-byte limit)",
+                            relative.display(),
+                            MAX_GREP_FILE_BYTES
+                        ));
                         continue;
                     }
-                    let content = match std::fs::read_to_string(path) {
+                    let content = match std::fs::read_to_string(&path) {
                         Ok(content) => content,
-                        Err(_) => continue,
+                        Err(e) => {
+                            skipped.push(format!("{} ({})", relative.display(), e));
+                            continue;
+                        }
                     };
+                    files_scanned += 1;
                     for (index, line) in content.lines().enumerate() {
                         if results.len() >= max_results {
                             break;
@@ -130,11 +148,24 @@ impl Tool for GrepCode {
                         }
                     }
                 }
-                if results.is_empty() {
-                    ToolResult::Text("No matches found.".into())
+                let mut output = if results.is_empty() {
+                    format!("No matches found across {} files.", files_scanned)
                 } else {
-                    ToolResult::Text(results.join("\n"))
+                    format!(
+                        "{} matches across {} files:\n{}",
+                        results.len(),
+                        files_scanned,
+                        results.join("\n")
+                    )
+                };
+                if !skipped.is_empty() {
+                    output.push_str(&format!(
+                        "\n{} files skipped: {}",
+                        skipped.len(),
+                        skipped.join("; ")
+                    ));
                 }
+                ToolResult::Text(output)
             }
             Err(e) => ToolResult::Error(format!("grep failed: {e}")),
         }

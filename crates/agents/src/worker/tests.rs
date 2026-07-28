@@ -660,3 +660,123 @@ async fn provider_failure_is_returned_as_agent_failure() {
     assert!(error.to_string().contains("backend think error"));
     assert!(error.to_string().contains("offline"));
 }
+
+#[tokio::test]
+async fn worker_executes_grep_code_tool() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn hello() {}\npub fn world() {}\n")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "searching",
+            3,
+            vec![tool_call("grep_code", json!({"pattern": "fn hello"}))],
+        ),
+        response("found", 2, vec![]),
+    ]));
+
+    let (output, bus) = run_worker(task("src/lib.rs"), backend, repo).await;
+
+    assert_eq!(output.reasoning, "found");
+    assert_eq!(output.token_usage, 5);
+    let events = bus.replay(EventCursor::START).await.unwrap().records;
+    assert!(events.iter().any(|record| {
+        matches!(
+            &record.event,
+            Event::AgentNodeToolCall { tool, result, .. }
+                if tool == "grep_code"
+                    && result.contains("lib.rs")
+                    && result.contains("fn hello")
+        )
+    }));
+}
+
+#[tokio::test]
+async fn worker_grep_code_reports_no_matches() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn hello() {}\n")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "searching",
+            3,
+            vec![tool_call("grep_code", json!({"pattern": "nonexistent"}))],
+        ),
+        response("no matches", 2, vec![]),
+    ]));
+
+    let (output, bus) = run_worker(task("src/lib.rs"), backend, repo).await;
+
+    assert_eq!(output.reasoning, "no matches");
+    let events = bus.replay(EventCursor::START).await.unwrap().records;
+    assert!(events.iter().any(|record| {
+        matches!(
+            &record.event,
+            Event::AgentNodeToolCall { tool, result, .. }
+                if tool == "grep_code" && result.contains("No matches found")
+        )
+    }));
+}
+
+#[tokio::test]
+async fn worker_grep_code_reports_invalid_regex() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn hello() {}\n")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "searching",
+            3,
+            vec![tool_call("grep_code", json!({"pattern": "[invalid"}))],
+        ),
+        response("recovered", 2, vec![]),
+    ]));
+
+    let (output, bus) = run_worker(task("src/lib.rs"), backend, repo).await;
+
+    assert_eq!(output.reasoning, "recovered");
+    let events = bus.replay(EventCursor::START).await.unwrap().records;
+    assert!(events.iter().any(|record| {
+        matches!(
+            &record.event,
+            Event::AgentNodeToolCall { tool, result, .. }
+                if tool == "grep_code" && result.contains("invalid regex pattern")
+        )
+    }));
+}
+
+#[tokio::test]
+async fn worker_grep_code_uses_path_glob_filter() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn hello() {}\n")
+        .await
+        .unwrap();
+    repo.write_file(&PathBuf::from("README.md"), b"# Hello World\n")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "searching",
+            3,
+            vec![tool_call("grep_code", json!({"pattern": "hello", "path_glob": "*.rs"}))],
+        ),
+        response("filtered", 2, vec![]),
+    ]));
+
+    let (output, bus) = run_worker(task("src/lib.rs"), backend, repo).await;
+
+    assert_eq!(output.reasoning, "filtered");
+    let events = bus.replay(EventCursor::START).await.unwrap().records;
+    assert!(events.iter().any(|record| {
+        matches!(
+            &record.event,
+            Event::AgentNodeToolCall { tool, result, .. }
+                if tool == "grep_code"
+                    && result.contains("lib.rs")
+                    && !result.contains("README.md")
+        )
+    }));
+}

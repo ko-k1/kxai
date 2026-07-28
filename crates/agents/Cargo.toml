@@ -11,10 +11,10 @@ async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 regex = "1"
+globset = "0.4"
 tracing.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-globset = "0.4"

@@ -14,8 +14,10 @@ impl ResourcePattern {
         if !self.0.contains('*') {
             return self.0 == path;
         }
-        let parts: Vec<&str> = self.0.split('*').collect();
-        let mut remaining = path;
+        let path = path.replace('\\', "/");
+        let pattern = self.0.replace('\\', "/");
+        let parts: Vec<&str> = pattern.split('*').collect();
+        let mut remaining = &path[..];
         for (i, part) in parts.iter().enumerate() {
             if part.is_empty() {
                 continue;
@@ -46,4 +48,33 @@ pub enum Action {
     Write,
     Delete,
     Execute,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_normalizes_windows_path_separators() {
+        let pattern = ResourcePattern("src/**".into());
+        assert!(pattern.matches("src/lib.rs"));
+        assert!(pattern.matches("src\\lib.rs"));
+        assert!(pattern.matches("src\\sub\\mod.rs"));
+        assert!(!pattern.matches("tests/lib.rs"));
+    }
+
+    #[test]
+    fn matches_exact_path_without_wildcards() {
+        let pattern = ResourcePattern("src/lib.rs".into());
+        assert!(pattern.matches("src/lib.rs"));
+        assert!(!pattern.matches("src\\lib.rs"));
+    }
+
+    #[test]
+    fn matches_directory_wildcard() {
+        let pattern = ResourcePattern("src/**".into());
+        assert!(pattern.matches("src/lib.rs"));
+        assert!(pattern.matches("src/sub/mod.rs"));
+        assert!(!pattern.matches("other/lib.rs"));
+    }
 }

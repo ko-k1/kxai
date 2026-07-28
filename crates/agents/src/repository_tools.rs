@@ -12,7 +12,6 @@ use serde_json::{Value, json};
 const MAX_REPOSITORY_TOOL_FILE_BYTES: usize = 1024 * 1024;
 const MAX_SEARCH_RESULTS: usize = 200;
 const MAX_GREP_FILES: usize = 100;
-const MAX_GREP_MATCHES: usize = 50;
 const MAX_GREP_LINE_CHARS: usize = 500;
 
 pub fn code_repository_tools(
@@ -214,14 +213,13 @@ impl Tool for RepositoryGrepCode {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "grep_code".into(),
-            description:
-                "Search file contents for a regex pattern, optionally filtered by a file glob."
-                    .into(),
+            description: "Search file contents for a regex pattern. Returns matching lines with file paths and line numbers.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "pattern": { "type": "string", "description": "Regex pattern" },
-                    "include": { "type": "string", "description": "Optional file glob filter" }
+                    "pattern": { "type": "string", "description": "Regex pattern to search" },
+                    "path_glob": { "type": "string", "description": "Optional file glob filter (e.g. '*.rs')" },
+                    "max_results": { "type": "integer", "description": "Maximum results to return", "default": 30 }
                 },
                 "required": ["pattern"]
             }),
@@ -230,61 +228,96 @@ impl Tool for RepositoryGrepCode {
     }
 
     async fn call(&self, args: Value) -> ToolResult {
-        let Some(pattern) = args.get("pattern").and_then(|value| value.as_str()) else {
-            return ToolResult::Error("missing 'pattern' argument".into());
+        let pattern_str = match args.get("pattern").and_then(|v| v.as_str()) {
+            Some(p) => p,
+            None => return ToolResult::Error("missing 'pattern' argument".into()),
         };
-        let include_glob = args
-            .get("include")
-            .and_then(|value| value.as_str())
-            .unwrap_or("**/*");
-        let re = match regex::Regex::new(pattern) {
+        let max_results = args
+            .get("max_results")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(30) as usize;
+        let path_filter = args.get("path_glob").and_then(|v| v.as_str());
+        let re = match regex::Regex::new(pattern_str) {
             Ok(re) => re,
-            Err(e) => return ToolResult::Error(format!("invalid regex: {e}")),
-        };
-        let paths = match self.repo.glob(include_glob).await {
-            Ok(paths) => paths,
-            Err(e) => return ToolResult::Error(format!("grep_code glob error: {e}")),
+            Err(e) => return ToolResult::Error(format!("invalid regex pattern: {e}")),
         };
 
-        let mut matches = Vec::new();
-        let mut truncated = false;
-        'files: for path in paths.iter().take(MAX_GREP_FILES) {
-            if let Ok(data) = self.repo.read_file(path).await
-                && data.len() <= MAX_REPOSITORY_TOOL_FILE_BYTES
-            {
-                for (index, line) in data.split(|byte| *byte == b'\n').enumerate() {
-                    let line = String::from_utf8_lossy(line);
-                    if re.is_match(&line) {
-                        if matches.len() == MAX_GREP_MATCHES {
-                            truncated = true;
-                            break 'files;
+        let scope = match self.repo.glob("**/*").await {
+            Ok(paths) => paths,
+            Err(e) => {
+                return ToolResult::Error(format!("grep_code failed to enumerate files: {e}"));
+            }
+        };
+        let paths: Vec<_> = if let Some(filter) = path_filter {
+            let matcher = match globset::Glob::new(filter) {
+                Ok(g) => g.compile_matcher(),
+                Err(e) => {
+                    return ToolResult::Error(format!("invalid path_glob pattern: {e}"));
+                }
+            };
+            scope.into_iter().filter(|p| matcher.is_match(p)).collect()
+        } else {
+            scope
+        };
+
+        let mut results = Vec::new();
+        let mut skipped = Vec::new();
+        let mut files_scanned = 0;
+
+        for path in paths.iter().take(MAX_GREP_FILES) {
+            match self.repo.read_file(path).await {
+                Ok(data) if data.len() <= MAX_REPOSITORY_TOOL_FILE_BYTES => {
+                    files_scanned += 1;
+                    let content = String::from_utf8_lossy(&data);
+                    for (line_number, line) in content.lines().enumerate() {
+                        if re.is_match(line) {
+                            results.push(format!(
+                                "{}:{}: {}",
+                                path.display(),
+                                line_number + 1,
+                                truncate_chars(line.trim(), MAX_GREP_LINE_CHARS)
+                            ));
+                            if results.len() >= max_results {
+                                break;
+                            }
                         }
-                        matches.push(format!(
-                            "{}:{}: {}",
-                            path.display(),
-                            index + 1,
-                            truncate_chars(line.trim(), MAX_GREP_LINE_CHARS)
-                        ));
                     }
                 }
+                Ok(_) => {
+                    skipped.push(format!(
+                        "{} (exceeds {}-byte limit)",
+                        path.display(),
+                        MAX_REPOSITORY_TOOL_FILE_BYTES
+                    ));
+                }
+                Err(e) => {
+                    skipped.push(format!("{} ({})", path.display(), e));
+                }
+            }
+            if results.len() >= max_results {
+                break;
             }
         }
 
-        let mut result = format!(
-            "{} matches for '{}' (glob: {}):\n",
-            matches.len(),
-            pattern,
-            include_glob
-        );
-        for item in &matches {
-            result.push_str(&format!("  {item}\n"));
-        }
-        if truncated {
-            result.push_str(&format!(
-                "  ... additional matches omitted after the {MAX_GREP_MATCHES}-result limit\n"
+        let mut output = if results.is_empty() {
+            format!("No matches found across {files_scanned} files.")
+        } else {
+            format!(
+                "{} matches across {files_scanned} files:\n{}",
+                results.len(),
+                results.join("\n")
+            )
+        };
+
+        if !skipped.is_empty() {
+            output.push_str(&format!(
+                "\n{} files skipped: {}",
+                skipped.len(),
+                skipped.join("; ")
             ));
         }
-        ToolResult::Text(result)
+
+        ToolResult::Text(output)
     }
 }
 
@@ -419,14 +452,15 @@ mod tests {
         let result = tool
             .call(serde_json::json!({
                 "pattern": "needle",
-                "include": "**/*.rs"
+                "path_glob": "**/*.rs",
+                "max_results": 50
             }))
             .await;
 
         let ToolResult::Text(message) = result else {
             panic!("expected bounded grep text result");
         };
-        assert!(message.contains("50 matches"));
+        assert!(message.contains("50 matches across"));
         assert_eq!(
             message
                 .lines()
@@ -434,7 +468,6 @@ mod tests {
                 .count(),
             50
         );
-        assert!(message.contains("additional matches omitted"));
         assert!(!message.contains(&"x".repeat(501)));
     }
 }
