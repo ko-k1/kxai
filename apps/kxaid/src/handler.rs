@@ -113,6 +113,12 @@ pub async fn handle_connection(
                     break;
                 }
             }
+            Ok(RpcMethod::ChatSessionAttach) => {
+                let response = chat::attach_session(&request, state.chat(), &writer).await;
+                if send_response(&writer, &response).await.is_err() {
+                    break;
+                }
+            }
             Ok(_) => {
                 let response = dispatch_request(&request, &state).await;
                 if send_response(&writer, &response).await.is_err() {
@@ -135,9 +141,11 @@ pub async fn handle_connection(
 mod tests {
     use std::time::Duration;
 
+    use kxai_client::DaemonClient;
     use kxai_protocol::frame;
     use kxai_protocol::{
-        EventFrame, RequestEnvelope, ResponseEnvelope, RpcMethod, SubscribeFilter, SubscribeParams,
+        ChatCompletionParams, ChatMessage, DaemonEndpoint, EventFrame, LlmRequestContext,
+        RequestEnvelope, ResponseEnvelope, RpcMethod, SubscribeFilter, SubscribeParams,
         SubscribeResult, SubscriptionFrame,
     };
     use kxai_shared::event::Event;
@@ -197,6 +205,74 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(application.events().active_subscriber_count(), 0);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn second_client_resolves_and_attaches_to_same_conversation() {
+        let (runtime, application) = test_support::daemon().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let server = tokio::spawn({
+            let application = application.clone();
+            async move {
+                let mut connections = Vec::new();
+                for _ in 0..3 {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    connections.push(tokio::spawn(handle_connection(
+                        stream,
+                        application.clone(),
+                        shutdown_rx.clone(),
+                    )));
+                }
+                for connection in connections {
+                    connection.await.unwrap();
+                }
+            }
+        });
+        let mut origin = DaemonClient::connect_endpoint(endpoint.clone())
+            .await
+            .unwrap();
+        let started = origin
+            .chat_session_start(ChatCompletionParams {
+                profile_name: None,
+                messages: vec![ChatMessage::user("hello")],
+                system_prompt: None,
+                tools: Vec::new(),
+                request_context: LlmRequestContext {
+                    conversation_id: Some("persisted-session".into()),
+                    ..LlmRequestContext::default()
+                },
+            })
+            .await
+            .unwrap();
+        let mut observer = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        let binding = observer
+            .chat_session_resolve("persisted-session")
+            .await
+            .unwrap();
+        assert_eq!(binding.session_id, started.session_id);
+        assert_eq!(
+            binding.request.request_context.conversation_id.as_deref(),
+            Some("persisted-session")
+        );
+        let (stream_tx, _stream_rx) = tokio::sync::mpsc::channel(8);
+
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            observer.chat_session_attach(binding.session_id, 0, stream_tx),
+        )
+        .await
+        .expect("TUI-style attachment must not hang")
+        .unwrap();
+
+        assert_eq!(result.content, "[mock response to: hello]");
+        shutdown_tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .unwrap()
+            .unwrap();
         runtime.shutdown().await.unwrap();
     }
 }

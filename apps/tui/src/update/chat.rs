@@ -1593,6 +1593,7 @@ mod tests {
                 &mut app,
                 &KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
             ));
+            let session_id = app.session.store.current_id.unwrap().to_string();
             let chat = app.chat_model().unwrap();
             assert!(chat.input.is_empty());
             assert!(chat.messages.is_empty());
@@ -1603,6 +1604,7 @@ mod tests {
                 pending[1].source.as_deref(),
                 Some("repository_file:note file.txt")
             );
+            assert_eq!(chat.bound_conversation_id(), Some(session_id.as_str()));
             let _ = std::fs::remove_dir_all(root);
         }
     }

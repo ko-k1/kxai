@@ -5,11 +5,13 @@ use std::time::Duration;
 
 use kxai_protocol::{
     AgentIdParams, AgentKilledResult, AgentProfileEntry, ChatCompletionDelta, ChatCompletionParams,
-    ChatCompletionResult, ChatStreamDelta, DaemonEndpoint, DaemonStatusResult, RequestEnvelope,
-    RpcMethod, SubmitTaskParams, SubscribeFilter, SubscribeParams, SubscribeResult,
-    TaskCancelledResult, TaskCreatedResult, TaskIdParams, TaskRetriedResult, TaskSummary,
-    WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams,
-    WorkspaceOpenParams, WorkspaceOpenResult,
+    ChatCompletionResult, ChatSessionAttachParams, ChatSessionDeltaFrame, ChatSessionIdParams,
+    ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
+    ChatStreamDelta, DaemonEndpoint, DaemonStatusResult, RequestEnvelope, RpcMethod,
+    SubmitTaskParams, SubscribeFilter, SubscribeParams, SubscribeResult, TaskCancelledResult,
+    TaskCreatedResult, TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams,
+    WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams,
+    WorkspaceOpenResult,
 };
 use kxai_shared::id::{AgentId, TaskId};
 use serde::Serialize;
@@ -22,6 +24,7 @@ use crate::error::{ClientError, ProtocolViolation};
 use crate::subscription::{EventStream, SubscriptionCheckpoint};
 
 const DAEMON_HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(250);
+const CHAT_SESSION_CHANNEL_CAPACITY: usize = 64;
 
 /// Single-flight request client for one fully identified daemon endpoint.
 pub struct DaemonClient {
@@ -334,6 +337,135 @@ impl DaemonClient {
         }
     }
 
+    /// Start a daemon-owned streaming session. Provider execution is not
+    /// coupled to this client's connection after the acknowledgement.
+    pub async fn chat_session_start(
+        &mut self,
+        params: ChatCompletionParams,
+    ) -> Result<ChatSessionStartResult, ClientError> {
+        self.call(RpcMethod::ChatSessionStart, params).await
+    }
+
+    /// Inspect retained state for a running or recently completed session.
+    pub async fn chat_session_get(
+        &mut self,
+        session_id: impl Into<String>,
+    ) -> Result<ChatSessionResult, ClientError> {
+        self.call(
+            RpcMethod::ChatSessionGet,
+            ChatSessionIdParams {
+                session_id: session_id.into(),
+            },
+        )
+        .await
+    }
+
+    /// Resolve the newest provider stream for a persisted conversation.
+    pub async fn chat_session_resolve(
+        &mut self,
+        conversation_id: impl Into<String>,
+    ) -> Result<ChatSessionResolveResult, ClientError> {
+        self.call(
+            RpcMethod::ChatSessionResolve,
+            ChatSessionResolveParams {
+                conversation_id: conversation_id.into(),
+            },
+        )
+        .await
+    }
+
+    /// Attach to a daemon-owned chat stream on an independent connection,
+    /// discarding sequence metadata for callers that only render deltas.
+    pub async fn chat_session_attach(
+        &self,
+        session_id: impl Into<String>,
+        cursor: u64,
+        stream_tx: tokio::sync::mpsc::Sender<ChatStreamDelta>,
+    ) -> Result<ChatCompletionResult, ClientError> {
+        let (sequenced_tx, mut sequenced_rx) =
+            tokio::sync::mpsc::channel(CHAT_SESSION_CHANNEL_CAPACITY);
+        let attach = self.chat_session_attach_sequenced(session_id, cursor, sequenced_tx);
+        let forward = async move {
+            while let Some(delta) = sequenced_rx.recv().await {
+                let _ = stream_tx
+                    .send(ChatStreamDelta {
+                        reasoning: delta.reasoning,
+                        content: delta.content,
+                        retry: delta.retry,
+                    })
+                    .await;
+            }
+        };
+        let (result, ()) = tokio::join!(attach, forward);
+        result
+    }
+
+    /// Attach while retaining sequence cursors for reconnect and handoff.
+    ///
+    /// `cursor` is the first delta the caller still needs. Reattach with the
+    /// last delivered cursor plus one to avoid duplicate output.
+    pub async fn chat_session_attach_sequenced(
+        &self,
+        session_id: impl Into<String>,
+        cursor: u64,
+        stream_tx: tokio::sync::mpsc::Sender<kxai_protocol::ChatSessionDelta>,
+    ) -> Result<ChatCompletionResult, ClientError> {
+        let session_id = session_id.into();
+        let request_id = 1;
+        let mut stream = open_socket(&self.endpoint).await?;
+        let request = RequestEnvelope::new(
+            request_id,
+            RpcMethod::ChatSessionAttach.to_string(),
+            serde_json::to_value(ChatSessionAttachParams {
+                session_id: session_id.clone(),
+                cursor: Some(cursor),
+            })?,
+        );
+        connection::send_frame(&mut stream, &request).await?;
+        let mut next_cursor = cursor;
+
+        loop {
+            let Some(value) = connection::recv_frame(&mut stream).await? else {
+                return Err(ClientError::ConnectionClosed);
+            };
+            if value.get("session_id").is_some() {
+                let frame =
+                    serde_json::from_value::<ChatSessionDeltaFrame>(value).map_err(|_| {
+                        ProtocolViolation::UnexpectedFrame {
+                            expected: "chat session delta or final response",
+                        }
+                    })?;
+                if frame.request_id != request_id {
+                    return Err(ProtocolViolation::ChatDeltaIdMismatch {
+                        expected: request_id,
+                        received: frame.request_id,
+                    }
+                    .into());
+                }
+                if frame.delta.session_id != session_id {
+                    return Err(ProtocolViolation::ChatSessionIdMismatch {
+                        expected: session_id,
+                        received: frame.delta.session_id,
+                    }
+                    .into());
+                }
+                if frame.delta.cursor != next_cursor {
+                    return Err(ProtocolViolation::ChatSessionCursorMismatch {
+                        expected: next_cursor,
+                        received: frame.delta.cursor,
+                    }
+                    .into());
+                }
+                next_cursor = next_cursor.saturating_add(1);
+                let _ = stream_tx.send(frame.delta).await;
+                continue;
+            }
+
+            let response = connection::decode_response(value, request_id)?;
+            return connection::response_result(response, RpcMethod::ChatSessionAttach);
+        }
+    }
+
     // Event subscriptions
 
     /// Subscribe to live events on a dedicated connection.
@@ -418,8 +550,8 @@ mod tests {
     use std::path::PathBuf;
 
     use kxai_protocol::{
-        ChatCompletionParams, ChatStreamDelta, LlmRequestContext, ResponseEnvelope,
-        SubscribeParams, SubscribeResult,
+        ChatCompletionParams, ChatCompletionResult, ChatSessionDelta, ChatSessionDeltaFrame,
+        ChatStreamDelta, LlmRequestContext, ResponseEnvelope, SubscribeParams, SubscribeResult,
     };
     use tokio::net::TcpListener;
 
@@ -681,6 +813,68 @@ mod tests {
             error,
             ClientError::ProtocolViolation(ProtocolViolation::ChatDeltaIdMismatch { .. })
         ));
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn attaches_to_chat_session_on_independent_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut control, _) = listener.accept().await.unwrap();
+            send_status(&mut control).await;
+
+            let (mut attachment, _) = listener.accept().await.unwrap();
+            let request = receive_request(&mut attachment).await;
+            assert_eq!(request.method, RpcMethod::ChatSessionAttach.as_str());
+            assert_eq!(request.params["session_id"], "shared");
+            assert_eq!(request.params["cursor"], 3);
+            connection::send_frame(
+                &mut attachment,
+                &ChatSessionDeltaFrame {
+                    request_id: request.id,
+                    delta: ChatSessionDelta {
+                        session_id: "shared".into(),
+                        cursor: 3,
+                        reasoning: String::new(),
+                        content: "live".into(),
+                        retry: None,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+            connection::send_frame(
+                &mut attachment,
+                &ResponseEnvelope::ok(
+                    request.id,
+                    serde_json::to_value(ChatCompletionResult {
+                        content: "complete".into(),
+                        reasoning: String::new(),
+                        reasoning_signature: None,
+                        provider_state: None,
+                        tool_calls: Vec::new(),
+                        token_usage: 1,
+                        telemetry: None,
+                    })
+                    .unwrap(),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+        let client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        let (stream_tx, mut stream_rx) = tokio::sync::mpsc::channel(8);
+
+        let result = client
+            .chat_session_attach_sequenced("shared", 3, stream_tx)
+            .await
+            .unwrap();
+
+        let delta = stream_rx.recv().await.unwrap();
+        assert_eq!(delta.cursor, 3);
+        assert_eq!(delta.content, "live");
+        assert_eq!(result.content, "complete");
         server.await.unwrap();
     }
 }

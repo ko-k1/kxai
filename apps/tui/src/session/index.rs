@@ -9,6 +9,7 @@ use super::persistence::{atomic_write, recover_transactions};
 use super::{SessionInfo, SessionStore};
 
 const SESSION_INDEX_FORMAT_VERSION: u32 = 1;
+const PLACEHOLDER_GRACE_MINUTES: i64 = 15;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct SessionIndexDocument {
@@ -91,6 +92,27 @@ impl SessionStore {
 
     pub fn sessions_dir(&self) -> &Path {
         &self.sessions_dir
+    }
+
+    /// Reload the shared session catalog so another TUI instance's newly
+    /// created or updated sessions become visible without restarting.
+    pub fn refresh_index(&mut self) -> io::Result<bool> {
+        recover_transactions(&self.sessions_dir)?;
+        let (sessions, _) = Self::load_index_result(&self.sessions_file)?;
+        let changed = sessions.len() != self.sessions.len()
+            || sessions.iter().zip(&self.sessions).any(|(new, old)| {
+                new.id != old.id
+                    || new.updated_at != old.updated_at
+                    || new.message_count != old.message_count
+            });
+        self.sessions = sessions;
+        if self
+            .current_id
+            .is_some_and(|id| !self.sessions.iter().any(|session| session.id == id))
+        {
+            self.current_id = None;
+        }
+        Ok(changed)
     }
 
     #[cfg(test)]
@@ -220,7 +242,9 @@ impl SessionStore {
     }
 
     fn is_placeholder_session(&self, info: &SessionInfo) -> bool {
-        info.title.trim().is_empty()
+        Utc::now().signed_duration_since(info.created_at)
+            >= chrono::Duration::minutes(PLACEHOLDER_GRACE_MINUTES)
+            && info.title.trim().is_empty()
             && info.message_count == 0
             && info.auto_compact_override.is_none()
             && info.last_telemetry.is_none()
@@ -276,6 +300,14 @@ impl SessionStore {
         agent: &str,
         model: &str,
     ) -> io::Result<()> {
+        if self
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .is_some_and(|session| session.agent == agent && session.model == model)
+        {
+            return Ok(());
+        }
         let agent = agent.to_string();
         let model = model.to_string();
         self.update_session(session_id, move |session| {

@@ -188,6 +188,10 @@ pub struct LlmRequestContext {
     /// Stable purpose label used in telemetry and cache manifests.
     #[serde(default)]
     pub purpose: String,
+    /// Optional conversation identity used by presentation adapters to
+    /// correlate independently reconnectable live requests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
     /// Optional provider context-window size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,

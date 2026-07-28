@@ -68,6 +68,7 @@ pub struct ChatModel {
     pub max_scroll: usize,
 
     pub messages: Vec<ChatMessage>,
+    conversation_id: Option<String>,
     estimated_context_tokens_cache: Cell<Option<u64>>,
     pub model_name: String,
     backend: Arc<dyn ChatBackend>,
@@ -108,11 +109,12 @@ pub struct ChatModel {
     session_synced_telemetry: Option<LlmCallTelemetry>,
     pending_response_footer: Option<String>,
     pub(crate) pending_history_prepend: usize,
+    remote_observation: bool,
 }
 
-struct AgentTurnResult {
-    messages: Vec<ChatMessage>,
-    failed_turn: Option<FailedTurn>,
+pub(crate) struct AgentTurnResult {
+    pub(crate) messages: Vec<ChatMessage>,
+    pub(crate) failed_turn: Option<FailedTurn>,
 }
 
 impl ChatModel {
@@ -225,6 +227,7 @@ impl ChatModel {
             pending_session_delete: None,
             max_scroll: 0,
             messages: Vec::new(),
+            conversation_id: None,
             estimated_context_tokens_cache: Cell::new(None),
             model_name: String::new(),
             backend,
@@ -260,6 +263,7 @@ impl ChatModel {
             session_synced_telemetry: None,
             pending_response_footer: None,
             pending_history_prepend: 0,
+            remote_observation: false,
         };
         chat.notify_info("kxai chat - type a message and press Enter");
         chat
@@ -278,6 +282,15 @@ impl ChatModel {
         chat.mark_session_messages_synced();
         chat.mark_session_token_synced();
         chat
+    }
+
+    pub(crate) fn bind_conversation(&mut self, session_id: Option<uuid::Uuid>) {
+        self.conversation_id = session_id.map(|id| id.to_string());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bound_conversation_id(&self) -> Option<&str> {
+        self.conversation_id.as_deref()
     }
 
     pub fn toggle_details(&mut self, entry_idx: usize) -> bool {

@@ -57,6 +57,11 @@ pub(super) struct PendingCompaction {
     _task: OwnedTask,
 }
 
+pub(super) struct PendingLiveObservation {
+    rx: tokio::sync::oneshot::Receiver<Result<Option<crate::daemon::LiveChatObservation>, String>>,
+    _task: OwnedTask,
+}
+
 struct CompactorOutput {
     summary: Option<String>,
     error: Option<String>,
@@ -223,6 +228,7 @@ impl App {
             self.notify_focused_chat(format!("Session write failed: {error}"));
         }
         self.sync_active_shell_session();
+        self.queue_live_chat_observation(session_id, 20);
         self.mode = Mode::Chat;
     }
 
@@ -283,6 +289,7 @@ impl App {
         let token_usage = info.token_usage;
 
         let mut chat = ChatModel::new(backend, tools, config);
+        chat.bind_conversation(Some(session_id));
         chat.current_agent = agent_type;
         chat.model_name = model_name;
         chat.restore_session(
@@ -449,6 +456,7 @@ impl App {
             {
                 if let Some(session_id) = session_id {
                     tab.session_id = Some(session_id);
+                    tab.chat.bind_conversation(Some(session_id));
                 }
                 tab.chat.mark_session_messages_synced_count(written);
                 if token_synced {
@@ -509,15 +517,138 @@ impl App {
         self.session.store = SessionStore::from_kxai_dir(&kxai_dir);
         self.shell.sessions.clear();
         self.shell.active_session = None;
+        self.chat.pending_live_observations.clear();
+        self.chat.live_observation_checks.clear();
         if let Some(workspace) = self.chat.workspace.as_mut() {
             for tab in workspace.tabs_mut() {
                 tab.session_id = None;
+                tab.chat.bind_conversation(None);
                 tab.shell_session_id = None;
                 tab.shell_visible = false;
                 tab.chat.reset_session_sync_tracking();
             }
         }
         self.sync_chat_session();
+    }
+
+    fn queue_live_chat_observation(&mut self, session_id: Uuid, resolve_attempts: usize) {
+        let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
+            return;
+        };
+        let Some((tab_id, known_message_count, busy)) =
+            self.chat.workspace.as_ref().and_then(|workspace| {
+                let tab_id = workspace.tab_for_session(session_id)?;
+                let tab = workspace.tab(tab_id)?;
+                Some((tab_id, tab.chat.messages.len(), tab.chat.agent_busy))
+            })
+        else {
+            return;
+        };
+        if busy || self.chat.pending_live_observations.contains_key(&tab_id) {
+            return;
+        }
+        self.chat
+            .live_observation_checks
+            .insert(tab_id, std::time::Instant::now());
+
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let result = crate::daemon::observe_live_conversation(
+                endpoint,
+                session_id.to_string(),
+                known_message_count,
+                resolve_attempts,
+            )
+            .await;
+            let _ = tx.send(result);
+        });
+        self.chat.pending_live_observations.insert(
+            tab_id,
+            PendingLiveObservation {
+                rx,
+                _task: OwnedTask::new(task),
+            },
+        );
+    }
+
+    pub(crate) fn monitor_focused_live_chat(&mut self) {
+        const CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+        let Some((tab_id, session_id, busy)) = self.chat.workspace.as_ref().and_then(|workspace| {
+            let tab = workspace.focused_tab()?;
+            Some((tab.id, tab.session_id?, tab.chat.agent_busy))
+        }) else {
+            return;
+        };
+        if busy
+            || self.chat.pending_live_observations.contains_key(&tab_id)
+            || self
+                .chat
+                .live_observation_checks
+                .get(&tab_id)
+                .is_some_and(|checked| checked.elapsed() < CHECK_INTERVAL)
+        {
+            return;
+        }
+        self.queue_live_chat_observation(session_id, 1);
+    }
+
+    pub(crate) fn poll_live_chat_observations(&mut self) -> bool {
+        let tab_ids = self
+            .chat
+            .pending_live_observations
+            .keys()
+            .copied()
+            .collect::<Vec<_>>();
+        let mut changed = false;
+        for tab_id in tab_ids {
+            let outcome = self
+                .chat
+                .pending_live_observations
+                .get_mut(&tab_id)
+                .map(|pending| pending.rx.try_recv());
+            let Some(outcome) = outcome else {
+                continue;
+            };
+            match outcome {
+                Ok(Ok(Some(observation))) => {
+                    self.chat.pending_live_observations.remove(&tab_id);
+                    if let Some(tab) = self
+                        .chat
+                        .workspace
+                        .as_mut()
+                        .and_then(|workspace| workspace.tab_mut(tab_id))
+                    {
+                        tab.chat.observe_remote_turn(
+                            observation.initial_messages,
+                            observation.event_rx,
+                            observation.result_rx,
+                            observation.task,
+                        );
+                        tab.chat
+                            .notify_info("Attached to live session from another TUI.");
+                        changed = true;
+                    }
+                }
+                Ok(Ok(None)) | Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
+                    self.chat.pending_live_observations.remove(&tab_id);
+                }
+                Ok(Err(error)) => {
+                    self.chat.pending_live_observations.remove(&tab_id);
+                    if let Some(tab) = self
+                        .chat
+                        .workspace
+                        .as_mut()
+                        .and_then(|workspace| workspace.tab_mut(tab_id))
+                    {
+                        tab.chat
+                            .notify_warn(format!("Live session attach failed: {error}"));
+                        changed = true;
+                    }
+                }
+                Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {}
+            }
+        }
+        changed
     }
 
     pub(super) fn refresh_chat_runtime(&mut self) {
@@ -657,6 +788,8 @@ impl App {
             });
         if let Some(tab_id) = closing_tab_id {
             self.chat.pending_compactions.remove(&tab_id);
+            self.chat.pending_live_observations.remove(&tab_id);
+            self.chat.live_observation_checks.remove(&tab_id);
             self.render.chat_panes.remove(&tab_id);
         }
         let closed = self
@@ -783,6 +916,11 @@ impl App {
 
     pub fn show_chat_session_picker(&mut self, split: bool) {
         self.sync_chat_session();
+        if let Err(error) = self.session.store.refresh_index()
+            && let Some(chat) = self.chat_model_mut()
+        {
+            chat.notify_error(format!("Session refresh failed: {error}"));
+        }
         let split = split && !self.focused_tab_shows_new_session_page();
         let current_id = self.focused_session_id();
         let selection = {
@@ -884,7 +1022,10 @@ impl App {
         if let Some(workspace) = self.chat.workspace.as_mut() {
             for tab in workspace.tabs_mut() {
                 if tab.session_id == Some(session_id) {
+                    self.chat.pending_live_observations.remove(&tab.id);
+                    self.chat.live_observation_checks.remove(&tab.id);
                     tab.session_id = None;
+                    tab.chat.bind_conversation(None);
                     tab.shell_session_id = None;
                     tab.shell_visible = false;
                     tab.chat.clear_deleted_current_session(message.clone());
@@ -948,6 +1089,7 @@ impl App {
                     .and_then(|workspace| workspace.tab_mut(tab_id))
                 {
                     tab.session_id = Some(session_id);
+                    tab.chat.bind_conversation(Some(session_id));
                     tab.shell_session_id = Some(session_id);
                 }
                 session_id

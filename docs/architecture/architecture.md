@@ -152,8 +152,21 @@ The daemon exposes:
 
 - length-prefixed JSON request/response frames over TCP;
 - dedicated TCP event-subscription connections;
+- daemon-owned, cursor-replayable chat streams over dedicated attachment
+  connections;
 - loopback HTTP task/status endpoints;
 - SSE event streaming and the bundled dashboard.
+
+Streaming provider execution belongs to `ChatService`, not to the TCP
+connection that started it. `chat_session.start` returns an opaque session ID,
+`chat_session.attach` replays from the caller's next cursor before following
+live deltas, and `chat_session.get` exposes retained terminal state.
+`chat_session.resolve` maps the TUI's persisted conversation UUID to its newest
+provider stream, allowing another TUI instance opening that conversation to
+replay and follow the live response automatically. Multiple clients may attach
+independently; disconnecting one attachment does not cancel the provider run or
+affect other clients. Completed and failed sessions remain available for 15
+minutes after their most recent access.
 
 `kxai-application::daemon::DaemonApplication` is the immutable facade shared
 by both transports. It owns typed task, agent, chat, event, and status services;

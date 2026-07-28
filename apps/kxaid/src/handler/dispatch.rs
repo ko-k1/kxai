@@ -32,6 +32,9 @@ pub(super) async fn dispatch(
             serialized_response(request.id, state.agents().profiles())
         }
         Ok(RpcMethod::ChatCompletion) => chat::complete(request, state.chat()).await,
+        Ok(RpcMethod::ChatSessionStart) => chat::start_session(request, state.chat()).await,
+        Ok(RpcMethod::ChatSessionGet) => chat::get_session(request, state.chat()).await,
+        Ok(RpcMethod::ChatSessionResolve) => chat::resolve_session(request, state.chat()).await,
         Ok(RpcMethod::DaemonStatus) => match state.status().await {
             Ok(status) => serialized_response(request.id, status),
             Err(error) => service_error_response(request.id, error),
@@ -40,13 +43,16 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::WorkspaceCall) => workspace_call(request, state).await,
         Ok(RpcMethod::WorkspaceCommit) => workspace_commit(request, state).await,
         Ok(RpcMethod::WorkspaceRollback) => workspace_rollback(request, state).await,
-        Ok(RpcMethod::Subscribe | RpcMethod::Unsubscribe | RpcMethod::ChatCompletionStream) => {
-            ResponseEnvelope::coded_err(
-                request.id,
-                kxai_protocol::ProtocolErrorCode::Internal,
-                "connection-scoped method reached regular dispatch",
-            )
-        }
+        Ok(
+            RpcMethod::Subscribe
+            | RpcMethod::Unsubscribe
+            | RpcMethod::ChatCompletionStream
+            | RpcMethod::ChatSessionAttach,
+        ) => ResponseEnvelope::coded_err(
+            request.id,
+            kxai_protocol::ProtocolErrorCode::Internal,
+            "connection-scoped method reached regular dispatch",
+        ),
         Err(_) => method_not_found_response(request),
     }
 }

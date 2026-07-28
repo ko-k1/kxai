@@ -186,19 +186,23 @@ mod tests {
         std::fs::create_dir_all(&sessions_dir).unwrap();
 
         let placeholder_id = Uuid::now_v7();
+        let active_placeholder_id = Uuid::now_v7();
         let message_file_id = Uuid::now_v7();
         let named_empty_id = Uuid::now_v7();
-        let sessions = vec![
+        let mut sessions = vec![
             session_info_for_test(placeholder_id, "", 0),
+            session_info_for_test(active_placeholder_id, "", 0),
             session_info_for_test(message_file_id, "", 0),
             session_info_for_test(named_empty_id, "Saved shell notes", 0),
         ];
+        sessions[0].created_at = Utc::now() - chrono::Duration::minutes(16);
         std::fs::write(
             sessions_dir.join("sessions.json"),
             serde_json::to_string_pretty(&sessions).unwrap(),
         )
         .unwrap();
         std::fs::create_dir_all(sessions_dir.join(placeholder_id.to_string())).unwrap();
+        std::fs::create_dir_all(sessions_dir.join(active_placeholder_id.to_string())).unwrap();
         std::fs::create_dir_all(sessions_dir.join(message_file_id.to_string())).unwrap();
         std::fs::create_dir_all(sessions_dir.join(named_empty_id.to_string())).unwrap();
         std::fs::write(
@@ -213,15 +217,23 @@ mod tests {
         let store = SessionStore::from_kxai_dir(&kxai_dir);
         let ids: Vec<Uuid> = store.sessions.iter().map(|info| info.id).collect();
 
-        assert_eq!(ids, vec![message_file_id, named_empty_id]);
+        assert_eq!(
+            ids,
+            vec![active_placeholder_id, message_file_id, named_empty_id]
+        );
         assert!(!sessions_dir.join(placeholder_id.to_string()).exists());
+        assert!(
+            sessions_dir
+                .join(active_placeholder_id.to_string())
+                .exists()
+        );
         assert!(sessions_dir.join(message_file_id.to_string()).exists());
         assert!(sessions_dir.join(named_empty_id.to_string()).exists());
 
         let saved = SessionStore::load_index(&sessions_dir.join("sessions.json"));
         assert_eq!(
             saved.iter().map(|info| info.id).collect::<Vec<_>>(),
-            vec![message_file_id, named_empty_id]
+            vec![active_placeholder_id, message_file_id, named_empty_id]
         );
     }
 
@@ -681,5 +693,20 @@ mod tests {
         assert!(store.sessions.is_empty());
         assert!(SessionStore::load_index(&store.sessions_file).is_empty());
         assert!(!store.delete_session(sid));
+    }
+
+    #[test]
+    fn running_instance_refreshes_sessions_created_by_another_instance() {
+        let root = test_root();
+        let mut observer = SessionStore::new(&root);
+        let mut origin = SessionStore::new(&root);
+        assert!(observer.sessions.is_empty());
+
+        let session_id = origin.create_session("Ask", "shared-model");
+
+        assert!(observer.sessions.is_empty());
+        assert!(observer.refresh_index().unwrap());
+        assert_eq!(observer.sessions.len(), 1);
+        assert_eq!(observer.sessions[0].id, session_id);
     }
 }

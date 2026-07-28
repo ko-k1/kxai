@@ -311,7 +311,7 @@ impl ChatModel {
         true
     }
 
-    fn rebuild_entries_from_messages(&mut self) {
+    pub(crate) fn rebuild_entries_from_messages(&mut self) {
         let timestamp = Utc::now();
         let stored = self
             .messages

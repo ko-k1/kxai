@@ -6,9 +6,7 @@ use kxai_core::chat::{
     CHAT_EVENT_CHANNEL_CAPACITY, ChatBackend, ChatConfig, ChatEvent, ConfirmationAction,
     ConversationalAgent,
 };
-use kxai_core::tool::AgentToolRuntime;
-#[cfg(test)]
-use kxai_core::tool::ChatMessage;
+use kxai_core::tool::{AgentToolRuntime, ChatMessage};
 use tokio::sync::mpsc;
 
 use crate::model::thinking::{ThinkingAnimation, ThinkingPattern};
@@ -109,9 +107,9 @@ impl ChatModel {
             .map(|t| Self::format_elapsed(t.elapsed()))
             .unwrap_or_else(|| "0s".to_string());
         let model = if self.model_name.is_empty() {
-            "unknown"
+            "unknown".to_string()
         } else {
-            &self.model_name
+            self.model_name.clone()
         };
         self.agent_busy = false;
         self.thinking_anim = None;
@@ -124,6 +122,12 @@ impl ChatModel {
         self.active_turn_had_tool = false;
         self.pending_response_footer = None;
         self.pending_confirmation = None;
+        if self.remote_observation {
+            self.mark_session_messages_synced();
+            self.mark_session_token_synced();
+            self.mark_session_telemetry_synced();
+            self.remote_observation = false;
+        }
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::ResponseFooter,
             text: format!(
@@ -248,6 +252,12 @@ impl ChatModel {
         self.active_failed_turn = None;
         self.active_turn_had_tool = false;
         self.pending_confirmation = None;
+        if self.remote_observation {
+            self.mark_session_messages_synced();
+            self.mark_session_token_synced();
+            self.mark_session_telemetry_synced();
+            self.remote_observation = false;
+        }
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::ResponseFooter,
             text: footer,
@@ -255,6 +265,37 @@ impl ChatModel {
         });
         self.scroll_to_end();
         true
+    }
+
+    pub(crate) fn observe_remote_turn(
+        &mut self,
+        initial_messages: Vec<ChatMessage>,
+        event_rx: mpsc::Receiver<ChatEvent>,
+        result_rx: tokio::sync::oneshot::Receiver<AgentTurnResult>,
+        task_handle: tokio::task::JoinHandle<()>,
+    ) {
+        if self.agent_busy {
+            task_handle.abort();
+            return;
+        }
+        self.messages = initial_messages;
+        self.invalidate_context_token_estimate();
+        self.rebuild_entries_from_messages();
+        self.mark_session_messages_synced();
+        self.event_rx = event_rx;
+        self.result_rx = result_rx;
+        self.agent_busy = true;
+        self.remote_observation = true;
+        self.thinking_started_at = Some(Instant::now());
+        self.retry_status = None;
+        self.stream_attempt_entry_start = None;
+        self.interrupt_arm_at = None;
+        self.thinking_anim = Some(ThinkingAnimation::new(ThinkingPattern::ThinkingSpinner));
+        self.last_seen_token_usage = 0;
+        self.pending_response_footer = None;
+        self.active_failed_turn = None;
+        self.active_turn_had_tool = false;
+        self.task_handle = Some(task_handle);
     }
 
     pub fn poll_events(&mut self) -> bool {
@@ -477,6 +518,7 @@ impl ChatModel {
         let tools = self.tools.clone();
         let config = self.config.clone();
         let previous_manifest = self.last_chat_manifest.clone();
+        let conversation_id = self.conversation_id.clone();
         let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         let (done_tx, done_rx) = tokio::sync::oneshot::channel::<AgentTurnResult>();
 
@@ -502,6 +544,7 @@ impl ChatModel {
             let mut agent = ConversationalAgent::with_runtime(backend, tools, config);
             agent.conversation.messages = messages;
             agent.conversation.request_context.previous_manifest = previous_manifest;
+            agent.conversation.request_context.conversation_id = conversation_id;
             let result = if let Some(failed) = retry {
                 agent.restore_failed_turn(failed);
                 agent.retry_failed_turn(tx.clone()).await
@@ -575,6 +618,7 @@ mod tests {
     use async_trait::async_trait;
     use kxai_core::chat::ChatResponse;
     use kxai_core::chat::ChatRetryStatus;
+    use kxai_core::chat::LlmRequestContext;
     use kxai_core::tool::ToolDef;
     use kxai_shared::error::ProviderErrorKind;
 
@@ -598,6 +642,104 @@ mod tests {
                 telemetry: None,
             })
         }
+    }
+
+    struct ContextBackend {
+        conversation_id: Arc<std::sync::Mutex<Option<String>>>,
+    }
+
+    #[async_trait]
+    impl ChatBackend for ContextBackend {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+            Ok(ChatResponse {
+                content: "ok".into(),
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                tool_calls: Vec::new(),
+                token_usage: 1,
+                telemetry: None,
+            })
+        }
+
+        async fn chat_with_context(
+            &self,
+            messages: &[ChatMessage],
+            system_prompt: Option<&str>,
+            tools: &[ToolDef],
+            request_context: &LlmRequestContext,
+        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+            *self.conversation_id.lock().unwrap() = request_context.conversation_id.clone();
+            self.chat(messages, system_prompt, tools).await
+        }
+    }
+
+    #[tokio::test]
+    async fn bound_persisted_session_reaches_daemon_request_context() {
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        let mut chat = ChatModel::new(
+            Arc::new(ContextBackend {
+                conversation_id: seen.clone(),
+            }),
+            Vec::new(),
+            ChatConfig::default(),
+        );
+        let session_id = uuid::Uuid::now_v7();
+        chat.bind_conversation(Some(session_id));
+        chat.send("question".into());
+        chat.poll_events();
+
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+            chat.poll_events();
+            if !chat.agent_busy {
+                break;
+            }
+        }
+
+        let expected = session_id.to_string();
+        assert_eq!(seen.lock().unwrap().as_deref(), Some(expected.as_str()));
+    }
+
+    #[tokio::test]
+    async fn remote_observation_updates_loaded_chat_without_rewriting_session() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.messages.push(ChatMessage::user("question"));
+        chat.mark_session_messages_synced();
+        let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async {});
+        chat.observe_remote_turn(
+            vec![ChatMessage::user("question")],
+            event_rx,
+            result_rx,
+            task,
+        );
+
+        event_tx
+            .send(ChatEvent::Token("live answer".into()))
+            .await
+            .unwrap();
+        let _ = result_tx.send(AgentTurnResult {
+            messages: vec![
+                ChatMessage::user("question"),
+                ChatMessage::assistant("live answer"),
+            ],
+            failed_turn: None,
+        });
+        event_tx.send(ChatEvent::Done).await.unwrap();
+        chat.poll_events();
+
+        assert!(!chat.agent_busy);
+        assert_eq!(chat.messages.len(), 2);
+        assert_eq!(chat.messages[1].content, "live answer");
+        assert!(chat.entries.iter().any(|entry| entry.text == "live answer"));
+        assert!(chat.pending_session_messages().is_empty());
     }
 
     #[test]

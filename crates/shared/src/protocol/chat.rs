@@ -179,6 +179,8 @@ pub struct LlmRequestContext {
     #[serde(default)]
     pub purpose: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_window: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_manifest: Option<ContextManifest>,
@@ -295,6 +297,91 @@ pub struct ChatCompletionDelta {
     pub retry: Option<ChatRetryStatus>,
 }
 
+/// Lifecycle state of a daemon-owned streaming chat session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatSessionStatus {
+    Running,
+    Completed,
+    Failed,
+}
+
+/// Result returned after starting a daemon-owned chat session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSessionStartResult {
+    pub session_id: String,
+    /// Cursor of the first delta not yet observed by the caller.
+    pub next_cursor: u64,
+    pub status: ChatSessionStatus,
+}
+
+/// Parameters used to attach to a live or retained chat session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSessionAttachParams {
+    pub session_id: String,
+    /// Cursor of the first delta the caller needs. Omission starts at zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<u64>,
+}
+
+/// Parameters used to inspect a daemon-owned chat session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSessionIdParams {
+    pub session_id: String,
+}
+
+/// Parameters used to find the newest stream for a persisted conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSessionResolveParams {
+    pub conversation_id: String,
+}
+
+/// One replayable delta in a daemon-owned chat session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSessionDelta {
+    pub session_id: String,
+    pub cursor: u64,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reasoning: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<ChatRetryStatus>,
+}
+
+/// Out-of-band chat-session delta frame associated with one attach request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSessionDeltaFrame {
+    pub request_id: u64,
+    #[serde(flatten)]
+    pub delta: ChatSessionDelta,
+}
+
+/// Point-in-time state returned by `chat_session.get`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatSessionResult {
+    pub session_id: String,
+    pub status: ChatSessionStatus,
+    /// Cursor immediately after the newest delta produced by the session.
+    pub next_cursor: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<ChatCompletionResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<ChatFailure>,
+}
+
+/// Current stream binding for a persisted conversation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatSessionResolveResult {
+    pub conversation_id: String,
+    pub session_id: String,
+    pub status: ChatSessionStatus,
+    pub next_cursor: u64,
+    /// Request that created the current provider stream. Late observers use
+    /// this to reconstruct complete tool-loop history at terminal delivery.
+    pub request: ChatCompletionParams,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,6 +458,31 @@ mod tests {
         assert_eq!(decoded.profile_name.as_deref(), Some("build"));
         assert_eq!(decoded.messages[0].tool_calls[0].name, "read_file");
         assert_eq!(decoded.tools[0].name, "read_file");
+    }
+
+    #[test]
+    fn chat_session_delta_frame_round_trips_cursor_and_request() {
+        let frame = ChatSessionDeltaFrame {
+            request_id: 11,
+            delta: ChatSessionDelta {
+                session_id: "session-1".into(),
+                cursor: 4,
+                reasoning: String::new(),
+                content: "answer".into(),
+                retry: None,
+            },
+        };
+
+        let encoded = serde_json::to_value(&frame).unwrap();
+        assert_eq!(encoded["request_id"], 11);
+        assert_eq!(encoded["session_id"], "session-1");
+        assert_eq!(encoded["cursor"], 4);
+        assert_eq!(
+            serde_json::from_value::<ChatSessionDeltaFrame>(encoded)
+                .unwrap()
+                .delta,
+            frame.delta
+        );
     }
 
     #[test]

@@ -1,17 +1,27 @@
 use async_trait::async_trait;
 use kxai_application::protocol_conversion::{
-    chat_failure_to_core, chat_request_from_core, chat_response_to_core, chat_stream_delta_to_core,
+    chat_failure_to_core, chat_request_from_core, chat_request_to_core, chat_response_to_core,
+    chat_stream_delta_to_core,
 };
 use kxai_client::DaemonClient;
 use kxai_core::chat::{
-    CHAT_STREAM_CHANNEL_CAPACITY, ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta,
-    LlmRequestContext,
+    CHAT_EVENT_CHANNEL_CAPACITY, CHAT_STREAM_CHANNEL_CAPACITY, ChatBackend, ChatEvent, ChatFailure,
+    ChatResponse, ChatStreamDelta, LlmRequestContext,
 };
 use kxai_core::tool::{ChatMessage, ToolDef};
+use kxai_protocol::{ChatSessionResolveResult, ChatSessionStatus, DaemonEndpoint};
 use kxai_shared::error::{LLMError, ProviderErrorKind};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use super::SharedDaemonEndpoint;
+use crate::model::chat::AgentTurnResult;
+
+pub(crate) struct LiveChatObservation {
+    pub(crate) initial_messages: Vec<ChatMessage>,
+    pub(crate) event_rx: mpsc::Receiver<ChatEvent>,
+    pub(crate) result_rx: oneshot::Receiver<AgentTurnResult>,
+    pub(crate) task: tokio::task::JoinHandle<()>,
+}
 
 pub struct DaemonChatBackend {
     endpoint: SharedDaemonEndpoint,
@@ -95,20 +105,30 @@ impl ChatBackend for DaemonChatBackend {
                 }
             }
         });
-        let result = client
-            .chat_completion_stream(
-                chat_request_from_core(
-                    Some(self.profile_name.clone()),
-                    messages,
-                    system_prompt,
-                    tools,
-                    request_context,
-                ),
-                wire_tx,
-            )
-            .await
-            .map_err(client_failure)
-            .map(chat_response_to_core);
+        let request = chat_request_from_core(
+            Some(self.profile_name.clone()),
+            messages,
+            system_prompt,
+            tools,
+            request_context,
+        );
+        let result = match client.chat_session_start(request.clone()).await {
+            Ok(started) => {
+                client
+                    .chat_session_attach(started.session_id, started.next_cursor, wire_tx)
+                    .await
+            }
+            Err(kxai_client::ClientError::Daemon {
+                code: Some(kxai_protocol::ProtocolErrorCode::MethodNotFound),
+                ..
+            }) => {
+                // Compatibility with daemons predating shared chat sessions.
+                client.chat_completion_stream(request, wire_tx).await
+            }
+            Err(error) => Err(error),
+        }
+        .map_err(client_failure)
+        .map(chat_response_to_core);
         forwarder
             .await
             .map_err(|error| daemon_failure(format!("chat stream forwarder failed: {error}")))?;
@@ -127,13 +147,210 @@ fn daemon_failure(message: impl Into<String>) -> ChatFailure {
     LLMError::provider_error("kxaid", ProviderErrorKind::Network, None, None, message).into()
 }
 
+pub(crate) async fn observe_live_conversation(
+    endpoint: DaemonEndpoint,
+    conversation_id: String,
+    known_message_count: usize,
+    resolve_attempts: usize,
+) -> Result<Option<LiveChatObservation>, String> {
+    let mut client = DaemonClient::connect_endpoint(endpoint)
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut binding = None;
+    let resolve_attempts = resolve_attempts.max(1);
+    for attempt in 0..resolve_attempts {
+        let candidate = match client.chat_session_resolve(&conversation_id).await {
+            Ok(binding) => binding,
+            Err(kxai_client::ClientError::Daemon {
+                code: Some(kxai_protocol::ProtocolErrorCode::MethodNotFound),
+                ..
+            }) => return Ok(None),
+            Err(kxai_client::ClientError::Daemon {
+                code: Some(kxai_protocol::ProtocolErrorCode::NotFound),
+                ..
+            }) if attempt + 1 < resolve_attempts => {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                continue;
+            }
+            Err(kxai_client::ClientError::Daemon {
+                code: Some(kxai_protocol::ProtocolErrorCode::NotFound),
+                ..
+            }) => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        if candidate.status == ChatSessionStatus::Running {
+            binding = Some(candidate);
+            break;
+        }
+        let state = client
+            .chat_session_get(candidate.session_id.clone())
+            .await
+            .map_err(|error| error.to_string())?;
+        let should_replay = state
+            .result
+            .as_ref()
+            .is_some_and(|result| !result.tool_calls.is_empty())
+            || (state.failure.is_some() && known_message_count <= candidate.request.messages.len())
+            || (state.status == ChatSessionStatus::Completed
+                && known_message_count <= candidate.request.messages.len());
+        if should_replay {
+            binding = Some(candidate);
+            break;
+        }
+        if attempt + 1 < resolve_attempts {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    }
+    let Some(binding) = binding else {
+        return Ok(None);
+    };
+
+    let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+    let (result_tx, result_rx) = oneshot::channel();
+    let initial_messages = chat_request_to_core(binding.request.clone()).messages;
+    let task = tokio::spawn(follow_live_conversation(
+        client,
+        conversation_id,
+        binding,
+        event_tx,
+        result_tx,
+    ));
+    Ok(Some(LiveChatObservation {
+        initial_messages,
+        event_rx,
+        result_rx,
+        task,
+    }))
+}
+
+async fn follow_live_conversation(
+    mut client: DaemonClient,
+    conversation_id: String,
+    mut binding: ChatSessionResolveResult,
+    event_tx: mpsc::Sender<ChatEvent>,
+    result_tx: oneshot::Sender<AgentTurnResult>,
+) {
+    let mut total_usage = 0_u64;
+    let mut result_tx = Some(result_tx);
+    loop {
+        let started_at = std::time::Instant::now();
+        let (delta_tx, mut delta_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
+        let attachment = client.chat_session_attach(binding.session_id.clone(), 0, delta_tx);
+        let forward = async {
+            while let Some(delta) = delta_rx.recv().await {
+                let delta = chat_stream_delta_to_core(delta);
+                if let Some(retry) = delta.retry
+                    && event_tx.send(ChatEvent::Retry(retry)).await.is_err()
+                {
+                    return;
+                }
+                if !delta.reasoning.is_empty()
+                    && event_tx
+                        .send(ChatEvent::ThoughtDelta(delta.reasoning))
+                        .await
+                        .is_err()
+                {
+                    return;
+                }
+                if !delta.content.is_empty()
+                    && event_tx
+                        .send(ChatEvent::Token(delta.content))
+                        .await
+                        .is_err()
+                {
+                    return;
+                }
+            }
+        };
+        let (result, ()) = tokio::join!(attachment, forward);
+        let result = match result {
+            Ok(result) => result,
+            Err(error) => {
+                finish_observation_error(&event_tx, result_tx.take(), &binding, error.to_string())
+                    .await;
+                return;
+            }
+        };
+        let response = chat_response_to_core(result);
+        total_usage = total_usage.saturating_add(response.token_usage);
+        if !response.reasoning.trim().is_empty() {
+            let _ = event_tx
+                .send(ChatEvent::ThoughtCompleted {
+                    text: response.reasoning.clone(),
+                    duration: started_at.elapsed(),
+                })
+                .await;
+        }
+        let _ = event_tx.send(ChatEvent::TokenUsage(total_usage)).await;
+        if let Some(telemetry) = response.telemetry.clone() {
+            let _ = event_tx.send(ChatEvent::LlmCallCompleted(telemetry)).await;
+        }
+
+        if response.tool_calls.is_empty() {
+            let mut messages = chat_request_to_core(binding.request).messages;
+            let mut assistant = ChatMessage::assistant(response.content);
+            assistant.reasoning = response.reasoning;
+            assistant.reasoning_signature = response.reasoning_signature;
+            assistant.provider_state = response.provider_state;
+            messages.push(assistant);
+            if let Some(result_tx) = result_tx.take() {
+                let _ = result_tx.send(AgentTurnResult {
+                    messages,
+                    failed_turn: None,
+                });
+            }
+            let _ = event_tx.send(ChatEvent::Done).await;
+            return;
+        }
+
+        let current_session_id = binding.session_id.clone();
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            match client.chat_session_resolve(&conversation_id).await {
+                Ok(next) if next.session_id != current_session_id => {
+                    binding = next;
+                    break;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    finish_observation_error(
+                        &event_tx,
+                        result_tx.take(),
+                        &binding,
+                        error.to_string(),
+                    )
+                    .await;
+                    return;
+                }
+            }
+        }
+    }
+}
+
+async fn finish_observation_error(
+    event_tx: &mpsc::Sender<ChatEvent>,
+    result_tx: Option<oneshot::Sender<AgentTurnResult>>,
+    binding: &ChatSessionResolveResult,
+    error: String,
+) {
+    if let Some(result_tx) = result_tx {
+        let messages = chat_request_to_core(binding.request.clone()).messages;
+        let _ = result_tx.send(AgentTurnResult {
+            messages,
+            failed_turn: None,
+        });
+    }
+    let _ = event_tx.send(ChatEvent::Error(daemon_failure(error))).await;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use kxai_protocol::frame as transport;
     use kxai_protocol::{
-        ChatCompletionDelta, ChatCompletionResult, ChatRetryStatus, DaemonEndpoint,
-        RequestEnvelope, ResponseEnvelope, RpcMethod,
+        ChatCompletionResult, ChatRetryStatus, ChatSessionDelta, ChatSessionDeltaFrame,
+        ChatSessionStartResult, ChatSessionStatus, DaemonEndpoint, RequestEnvelope,
+        ResponseEnvelope, RpcMethod,
     };
     use tokio::net::TcpListener;
 
@@ -218,12 +435,12 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
+            let (mut control, _) = listener.accept().await.unwrap();
             let status: RequestEnvelope =
-                serde_json::from_value(transport::recv_frame(&mut stream).await.unwrap().unwrap())
+                serde_json::from_value(transport::recv_frame(&mut control).await.unwrap().unwrap())
                     .unwrap();
             transport::send_frame(
-                &mut stream,
+                &mut control,
                 &ResponseEnvelope::ok(
                     status.id,
                     serde_json::json!({
@@ -237,45 +454,77 @@ mod tests {
             .await
             .unwrap();
             let request: RequestEnvelope =
+                serde_json::from_value(transport::recv_frame(&mut control).await.unwrap().unwrap())
+                    .unwrap();
+            assert_eq!(request.method, RpcMethod::ChatSessionStart.as_str());
+            transport::send_frame(
+                &mut control,
+                &ResponseEnvelope::ok(
+                    request.id,
+                    serde_json::to_value(ChatSessionStartResult {
+                        session_id: "shared-session".into(),
+                        next_cursor: 0,
+                        status: ChatSessionStatus::Running,
+                    })
+                    .unwrap(),
+                ),
+            )
+            .await
+            .unwrap();
+
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request: RequestEnvelope =
                 serde_json::from_value(transport::recv_frame(&mut stream).await.unwrap().unwrap())
                     .unwrap();
-            assert_eq!(request.method, RpcMethod::ChatCompletionStream.as_str());
+            assert_eq!(request.method, RpcMethod::ChatSessionAttach.as_str());
             transport::send_frame(
                 &mut stream,
-                &ChatCompletionDelta {
+                &ChatSessionDeltaFrame {
                     request_id: request.id,
-                    reasoning: "live thought".into(),
-                    content: String::new(),
-                    retry: None,
+                    delta: ChatSessionDelta {
+                        session_id: "shared-session".into(),
+                        cursor: 0,
+                        reasoning: "live thought".into(),
+                        content: String::new(),
+                        retry: None,
+                    },
                 },
             )
             .await
             .unwrap();
             transport::send_frame(
                 &mut stream,
-                &ChatCompletionDelta {
+                &ChatSessionDeltaFrame {
                     request_id: request.id,
-                    reasoning: String::new(),
-                    content: String::new(),
-                    retry: Some(ChatRetryStatus {
-                        attempt: 2,
-                        max_attempts: 6,
-                        delay_ms: 2_000,
-                        kind: ProviderErrorKind::Network,
-                        message: "network error".into(),
-                        reset_partial: true,
-                    }),
+                    delta: ChatSessionDelta {
+                        session_id: "shared-session".into(),
+                        cursor: 1,
+                        reasoning: String::new(),
+                        content: String::new(),
+                        retry: Some(ChatRetryStatus {
+                            attempt: 2,
+                            max_attempts: 6,
+                            delay_ms: 2_000,
+                            kind: ProviderErrorKind::Network,
+                            message: "network error".into(),
+                            reset_partial: true,
+                        }),
+                    },
                 },
             )
             .await
             .unwrap();
             transport::send_frame(
                 &mut stream,
-                &ChatCompletionDelta {
+                &ChatSessionDeltaFrame {
                     request_id: request.id,
-                    reasoning: String::new(),
-                    content: "live answer".into(),
-                    retry: None,
+                    delta: ChatSessionDelta {
+                        session_id: "shared-session".into(),
+                        cursor: 2,
+                        reasoning: String::new(),
+                        content: "live answer".into(),
+                        retry: None,
+                    },
                 },
             )
             .await
@@ -326,6 +575,147 @@ mod tests {
             Some(ChatStreamDelta::content("live answer"))
         );
         assert_eq!(response.content, "answer");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn second_tui_observes_stream_resolved_from_persisted_session() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut control, _) = listener.accept().await.unwrap();
+            let status: RequestEnvelope =
+                serde_json::from_value(transport::recv_frame(&mut control).await.unwrap().unwrap())
+                    .unwrap();
+            transport::send_frame(
+                &mut control,
+                &ResponseEnvelope::ok(
+                    status.id,
+                    serde_json::json!({
+                        "running_tasks": 0,
+                        "queued_tasks": 0,
+                        "total_events": 0,
+                        "uptime_secs": 0
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+            let early_resolve: RequestEnvelope =
+                serde_json::from_value(transport::recv_frame(&mut control).await.unwrap().unwrap())
+                    .unwrap();
+            assert_eq!(early_resolve.method, RpcMethod::ChatSessionResolve.as_str());
+            transport::send_frame(
+                &mut control,
+                &ResponseEnvelope::coded_err(
+                    early_resolve.id,
+                    kxai_protocol::ProtocolErrorCode::NotFound,
+                    "binding is not registered yet",
+                ),
+            )
+            .await
+            .unwrap();
+            let resolve: RequestEnvelope =
+                serde_json::from_value(transport::recv_frame(&mut control).await.unwrap().unwrap())
+                    .unwrap();
+            assert_eq!(resolve.method, RpcMethod::ChatSessionResolve.as_str());
+            transport::send_frame(
+                &mut control,
+                &ResponseEnvelope::ok(
+                    resolve.id,
+                    serde_json::to_value(ChatSessionResolveResult {
+                        conversation_id: "persisted-session".into(),
+                        session_id: "live-provider-call".into(),
+                        status: ChatSessionStatus::Running,
+                        next_cursor: 0,
+                        request: kxai_protocol::ChatCompletionParams {
+                            profile_name: Some("architect".into()),
+                            messages: vec![kxai_protocol::ChatMessage::user("question")],
+                            system_prompt: None,
+                            tools: Vec::new(),
+                            request_context: kxai_protocol::LlmRequestContext {
+                                conversation_id: Some("persisted-session".into()),
+                                ..Default::default()
+                            },
+                        },
+                    })
+                    .unwrap(),
+                ),
+            )
+            .await
+            .unwrap();
+
+            let (mut attachment, _) = listener.accept().await.unwrap();
+            let attach: RequestEnvelope = serde_json::from_value(
+                transport::recv_frame(&mut attachment)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(attach.method, RpcMethod::ChatSessionAttach.as_str());
+            transport::send_frame(
+                &mut attachment,
+                &ChatSessionDeltaFrame {
+                    request_id: attach.id,
+                    delta: ChatSessionDelta {
+                        session_id: "live-provider-call".into(),
+                        cursor: 0,
+                        reasoning: String::new(),
+                        content: "live answer".into(),
+                        retry: None,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+            transport::send_frame(
+                &mut attachment,
+                &ResponseEnvelope::ok(
+                    attach.id,
+                    serde_json::to_value(ChatCompletionResult {
+                        content: "live answer".into(),
+                        reasoning: String::new(),
+                        reasoning_signature: None,
+                        provider_state: None,
+                        tool_calls: Vec::new(),
+                        token_usage: 4,
+                        telemetry: None,
+                    })
+                    .unwrap(),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+
+        let observation = observe_live_conversation(endpoint, "persisted-session".into(), 1, 20)
+            .await
+            .unwrap()
+            .unwrap();
+        let LiveChatObservation {
+            mut event_rx,
+            result_rx,
+            task,
+            ..
+        } = observation;
+        let mut saw_live_answer = false;
+        loop {
+            match tokio::time::timeout(std::time::Duration::from_secs(2), event_rx.recv())
+                .await
+                .unwrap()
+                .unwrap()
+            {
+                ChatEvent::Token(text) => saw_live_answer |= text == "live answer",
+                ChatEvent::Done => break,
+                _ => {}
+            }
+        }
+        let result = result_rx.await.unwrap();
+        assert!(saw_live_answer);
+        assert_eq!(result.messages.len(), 2);
+        assert_eq!(result.messages[1].content, "live answer");
+        task.await.unwrap();
         server.await.unwrap();
     }
 }

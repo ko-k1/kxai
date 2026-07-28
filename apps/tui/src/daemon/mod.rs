@@ -6,6 +6,7 @@ mod events;
 mod service;
 
 pub use chat::DaemonChatBackend;
+pub(crate) use chat::{LiveChatObservation, observe_live_conversation};
 pub use endpoint::SharedDaemonEndpoint;
 pub use service::DaemonCommandError;
 

@@ -13,7 +13,7 @@ pub use application::{DaemonApplication, DaemonStatusSettings};
 pub use bootstrap::{
     DaemonBootstrapError, DaemonRuntime, DaemonRuntimeShutdownError, bootstrap_daemon_runtime,
 };
-pub use chat::ChatService;
+pub use chat::{ChatService, ChatSessionError};
 pub use config::{
     DEFAULT_AUTO_COMPACT_THRESHOLD, DEFAULT_HTTP_PORT, DEFAULT_PORT, DEFAULT_PROVIDER,
     DEFAULT_WORKERS, DaemonConfigError, DaemonConfigOverrides, DaemonFileConfig, RepositoryMode,

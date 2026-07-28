@@ -24,6 +24,14 @@ pub enum RpcMethod {
     ChatCompletion,
     /// Run a streaming chat completion.
     ChatCompletionStream,
+    /// Start a daemon-owned streaming chat session.
+    ChatSessionStart,
+    /// Attach to a daemon-owned streaming chat session.
+    ChatSessionAttach,
+    /// Inspect a daemon-owned chat session.
+    ChatSessionGet,
+    /// Resolve the newest stream bound to a persisted conversation.
+    ChatSessionResolve,
     /// Fetch a coherent daemon status snapshot.
     DaemonStatus,
     /// Open a task-scoped transactional workspace.
@@ -54,6 +62,10 @@ impl RpcMethod {
             Self::GetAgentProfiles => "get_agent_profiles",
             Self::ChatCompletion => "chat_completion",
             Self::ChatCompletionStream => "chat_completion_stream",
+            Self::ChatSessionStart => "chat_session.start",
+            Self::ChatSessionAttach => "chat_session.attach",
+            Self::ChatSessionGet => "chat_session.get",
+            Self::ChatSessionResolve => "chat_session.resolve",
             Self::DaemonStatus => "daemon_status",
             Self::WorkspaceOpen => "workspace.open",
             Self::WorkspaceCall => "workspace.call",
@@ -91,6 +103,10 @@ impl FromStr for RpcMethod {
             "get_agent_profiles" => Ok(Self::GetAgentProfiles),
             "chat_completion" => Ok(Self::ChatCompletion),
             "chat_completion_stream" => Ok(Self::ChatCompletionStream),
+            "chat_session.start" => Ok(Self::ChatSessionStart),
+            "chat_session.attach" => Ok(Self::ChatSessionAttach),
+            "chat_session.get" => Ok(Self::ChatSessionGet),
+            "chat_session.resolve" => Ok(Self::ChatSessionResolve),
             "daemon_status" => Ok(Self::DaemonStatus),
             "workspace.open" => Ok(Self::WorkspaceOpen),
             "workspace.call" => Ok(Self::WorkspaceCall),
@@ -120,6 +136,10 @@ mod tests {
             RpcMethod::GetAgentProfiles,
             RpcMethod::ChatCompletion,
             RpcMethod::ChatCompletionStream,
+            RpcMethod::ChatSessionStart,
+            RpcMethod::ChatSessionAttach,
+            RpcMethod::ChatSessionGet,
+            RpcMethod::ChatSessionResolve,
             RpcMethod::DaemonStatus,
             RpcMethod::WorkspaceOpen,
             RpcMethod::WorkspaceCall,

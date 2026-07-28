@@ -27,6 +27,8 @@ pub fn maintenance_tick(app: &mut App) -> bool {
     }
     app.auto_reconnect();
 
+    app.monitor_focused_live_chat();
+    visible_changed |= app.poll_live_chat_observations();
     visible_changed |= poll_visible(app, Duration::ZERO, false);
     if let Some(workspace) = app.chat_workspace_mut() {
         for tab in workspace.tabs_mut() {

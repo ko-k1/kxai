@@ -17,6 +17,12 @@ pub enum ProtocolViolation {
     #[error("chat delta ID mismatch: expected {expected}, received {received}")]
     ChatDeltaIdMismatch { expected: u64, received: u64 },
 
+    #[error("chat session mismatch: expected {expected}, received {received}")]
+    ChatSessionIdMismatch { expected: String, received: String },
+
+    #[error("chat session cursor mismatch: expected {expected}, received {received}")]
+    ChatSessionCursorMismatch { expected: u64, received: u64 },
+
     #[error("unsupported response protocol version {received}")]
     UnsupportedProtocolVersion { received: u16 },
 

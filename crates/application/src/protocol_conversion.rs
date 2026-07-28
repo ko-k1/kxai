@@ -225,6 +225,7 @@ fn provider_state_from_core(state: ProviderState) -> wire::ProviderState {
 fn request_context_to_core(context: wire::LlmRequestContext) -> LlmRequestContext {
     LlmRequestContext {
         purpose: context.purpose,
+        conversation_id: context.conversation_id,
         context_window: context.context_window,
         previous_manifest: context.previous_manifest,
         max_output_tokens: context.max_output_tokens,
@@ -234,6 +235,7 @@ fn request_context_to_core(context: wire::LlmRequestContext) -> LlmRequestContex
 fn request_context_from_core(context: LlmRequestContext) -> wire::LlmRequestContext {
     wire::LlmRequestContext {
         purpose: context.purpose,
+        conversation_id: context.conversation_id,
         context_window: context.context_window,
         previous_manifest: context.previous_manifest,
         max_output_tokens: context.max_output_tokens,
@@ -284,6 +286,7 @@ mod tests {
             }],
             request_context: LlmRequestContext {
                 purpose: "chat".into(),
+                conversation_id: Some("conversation-1".into()),
                 context_window: Some(32_000),
                 previous_manifest: None,
                 max_output_tokens: Some(2_000),

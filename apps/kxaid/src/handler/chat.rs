@@ -1,7 +1,10 @@
 //! TCP adaptation for application-owned chat use cases.
 
-use kxai_application::daemon::ChatService;
-use kxai_protocol::{ChatCompletionParams, RequestEnvelope, ResponseEnvelope};
+use kxai_application::daemon::{ChatService, ChatSessionError};
+use kxai_protocol::{
+    ChatCompletionParams, ChatSessionAttachParams, ChatSessionDeltaFrame, ChatSessionIdParams,
+    ChatSessionResolveParams, ProtocolErrorCode, RequestEnvelope, ResponseEnvelope,
+};
 use tokio::sync::mpsc;
 use tracing::warn;
 
@@ -52,6 +55,97 @@ pub(super) async fn complete_stream(
     }
 }
 
+pub(super) async fn start_session(
+    request: &RequestEnvelope,
+    service: &ChatService,
+) -> ResponseEnvelope {
+    let params: ChatCompletionParams = match parse_chat_params(request) {
+        Ok(params) => params,
+        Err(response) => return *response,
+    };
+    serialized_response(request.id, service.start_session(params).await)
+}
+
+pub(super) async fn get_session(
+    request: &RequestEnvelope,
+    service: &ChatService,
+) -> ResponseEnvelope {
+    let params: ChatSessionIdParams = match parse_params(request) {
+        Ok(params) => params,
+        Err(error) => {
+            return ResponseEnvelope::coded_err(
+                request.id,
+                ProtocolErrorCode::InvalidRequest,
+                error.message(),
+            );
+        }
+    };
+    match service.get_session(&params.session_id).await {
+        Ok(result) => serialized_response(request.id, result),
+        Err(error) => session_error_response(request.id, error),
+    }
+}
+
+pub(super) async fn resolve_session(
+    request: &RequestEnvelope,
+    service: &ChatService,
+) -> ResponseEnvelope {
+    let params: ChatSessionResolveParams = match parse_params(request) {
+        Ok(params) => params,
+        Err(error) => {
+            return ResponseEnvelope::coded_err(
+                request.id,
+                ProtocolErrorCode::InvalidRequest,
+                error.message(),
+            );
+        }
+    };
+    match service.resolve_session(&params.conversation_id).await {
+        Ok(result) => serialized_response(request.id, result),
+        Err(error) => session_error_response(request.id, error),
+    }
+}
+
+pub(super) async fn attach_session(
+    request: &RequestEnvelope,
+    service: &ChatService,
+    writer: &SharedWriter,
+) -> ResponseEnvelope {
+    let params: ChatSessionAttachParams = match parse_params(request) {
+        Ok(params) => params,
+        Err(error) => {
+            return ResponseEnvelope::coded_err(
+                request.id,
+                ProtocolErrorCode::InvalidRequest,
+                error.message(),
+            );
+        }
+    };
+    let (output, mut deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
+    let completion = service.attach_session(&params.session_id, params.cursor.unwrap_or(0), output);
+    let forward = async {
+        while let Some(delta) = deltas.recv().await {
+            let frame = ChatSessionDeltaFrame {
+                request_id: request.id,
+                delta,
+            };
+            if let Err(error) = send_message(writer, &frame).await {
+                warn!(
+                    request_id = request.id,
+                    %error,
+                    "failed to forward chat session delta"
+                );
+                break;
+            }
+        }
+    };
+    let (result, ()) = tokio::join!(completion, forward);
+    match result {
+        Ok(result) => serialized_response(request.id, result),
+        Err(error) => session_error_response(request.id, error),
+    }
+}
+
 fn parse_chat_params(
     request: &RequestEnvelope,
 ) -> Result<ChatCompletionParams, Box<ResponseEnvelope>> {
@@ -66,4 +160,24 @@ fn parse_chat_params(
             },
         ))
     })
+}
+
+fn session_error_response(request_id: u64, error: ChatSessionError) -> ResponseEnvelope {
+    match error {
+        error @ ChatSessionError::NotFound => {
+            ResponseEnvelope::coded_err(request_id, ProtocolErrorCode::NotFound, error.to_string())
+        }
+        error @ ChatSessionError::ReplayGap { .. } => {
+            ResponseEnvelope::coded_err(request_id, ProtocolErrorCode::Conflict, error.to_string())
+        }
+        error @ ChatSessionError::CursorAhead { .. } => ResponseEnvelope::coded_err(
+            request_id,
+            ProtocolErrorCode::InvalidRequest,
+            error.to_string(),
+        ),
+        error @ ChatSessionError::Detached => {
+            ResponseEnvelope::coded_err(request_id, ProtocolErrorCode::Internal, error.to_string())
+        }
+        ChatSessionError::Provider(failure) => ResponseEnvelope::chat_err(request_id, failure),
+    }
 }

@@ -72,6 +72,8 @@ impl Default for TaskWorkspaceState {
 pub struct ChatWorkspaceState {
     pub workspace: Option<ChatWorkspace>,
     pub(super) pending_compactions: HashMap<ChatTabId, chat::PendingCompaction>,
+    pub(super) pending_live_observations: HashMap<ChatTabId, chat::PendingLiveObservation>,
+    pub(super) live_observation_checks: HashMap<ChatTabId, std::time::Instant>,
 }
 
 pub struct SessionState {
