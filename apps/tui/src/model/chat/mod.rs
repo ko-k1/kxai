@@ -25,7 +25,7 @@ use kxai_core::chat::ChatRetryStatus;
 use kxai_core::chat::{
     CHAT_EVENT_CHANNEL_CAPACITY, ChatBackend, ChatConfig, ChatEvent, FailedTurn,
 };
-use kxai_core::tool::{ChatMessage, Tool};
+use kxai_core::tool::{AgentToolRuntime, ChatMessage};
 use kxai_shared::context::{ContextManifest, LlmCallTelemetry};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -71,7 +71,7 @@ pub struct ChatModel {
     estimated_context_tokens_cache: Cell<Option<u64>>,
     pub model_name: String,
     backend: Arc<dyn ChatBackend>,
-    tools: Vec<Arc<dyn Tool>>,
+    tools: AgentToolRuntime,
     config: ChatConfig,
     input_history: Vec<String>,
     pub history_index: Option<usize>,
@@ -186,7 +186,7 @@ impl ChatModel {
 
     pub fn new(
         backend: Arc<dyn ChatBackend>,
-        tools: Vec<Arc<dyn Tool>>,
+        tools: impl Into<AgentToolRuntime>,
         config: ChatConfig,
     ) -> Self {
         let (_tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
@@ -228,7 +228,7 @@ impl ChatModel {
             estimated_context_tokens_cache: Cell::new(None),
             model_name: String::new(),
             backend,
-            tools,
+            tools: tools.into(),
             context_window: config.context_window,
             config,
             input_history: Vec::new(),

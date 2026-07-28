@@ -201,7 +201,7 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
 }
 
 pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
-    let popup = super::centered_rect(area, 42, 30);
+    let popup = super::centered_rect(area, 52, 40);
     let option = |label: &str, enabled: bool, selected: bool| {
         Line::from(vec![
             Span::styled(
@@ -222,6 +222,23 @@ pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
             ),
         ])
     };
+    let value = |label: &str, value: String, selected: bool| {
+        Line::from(vec![
+            Span::styled(
+                if selected { "  > " } else { "    " },
+                Style::default().fg(theme().accent),
+            ),
+            Span::styled(
+                format!("{label}: "),
+                Style::default().fg(theme().text).add_modifier(if selected {
+                    Modifier::BOLD
+                } else {
+                    Modifier::default()
+                }),
+            ),
+            Span::styled(value, Style::default().fg(theme().accent)),
+        ])
+    };
     let content = vec![
         Line::from(""),
         option(
@@ -234,9 +251,23 @@ pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
             app.overlay.show_spend,
             app.overlay.preferences_selection == 1,
         ),
+        value(
+            "Frame rate",
+            format!("{} FPS", app.render.preferences.fps),
+            app.overlay.preferences_selection == 2,
+        ),
+        value(
+            "Synchronized output",
+            app.render
+                .preferences
+                .synchronized_output
+                .label()
+                .to_string(),
+            app.overlay.preferences_selection == 3,
+        ),
         Line::from(""),
         Line::from(Span::styled(
-            "  ↑/↓ or j/k select · Enter/Space toggle · Esc close",
+            "  ↑/↓ or j/k select · Enter/Space change · Esc close",
             Style::default().fg(theme().muted),
         )),
     ];
@@ -244,7 +275,7 @@ pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(theme().accent))
-        .title(" Status Bar ")
+        .title(" Preferences ")
         .title_style(
             Style::default()
                 .fg(theme().accent)
@@ -257,6 +288,8 @@ pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::{RenderPreferences, SynchronizedOutputMode};
+    use ratatui::{Terminal, backend::TestBackend};
 
     #[test]
     fn token_meter_matches_compact_display_examples() {
@@ -268,5 +301,34 @@ mod tests {
             token_status_text(12_300, Some(256_000), Some(75), 123_000, true, true),
             "12.3K/256K tokens · cache hit 75% · spent 123K"
         );
+    }
+
+    #[test]
+    fn preferences_popup_displays_custom_render_values() {
+        let mut app = App::new_disconnected();
+        app.overlay.preferences_open = true;
+        app.overlay.preferences_selection = 2;
+        app.apply_render_preferences(RenderPreferences {
+            fps: 73,
+            synchronized_output: SynchronizedOutputMode::On,
+        });
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+
+        terminal
+            .draw(|frame| draw_preferences(frame, frame.area(), &app))
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        let rendered = (0..buffer.area.height)
+            .map(|y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(rendered.contains("Preferences"));
+        assert!(rendered.contains("Frame rate: 73 FPS"));
+        assert!(rendered.contains("Synchronized output: On"));
     }
 }

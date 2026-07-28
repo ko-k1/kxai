@@ -53,6 +53,12 @@ impl ChangeTracker {
         self.writes.insert(path, PendingWrite { content, old_hash });
     }
 
+    pub async fn record_current_write(&mut self, path: PathBuf) {
+        if let Ok(content) = self.repo.read_file(&path).await {
+            self.record_write(path, content).await;
+        }
+    }
+
     pub async fn file_changes(self) -> Vec<FileChange> {
         self.writes
             .into_iter()

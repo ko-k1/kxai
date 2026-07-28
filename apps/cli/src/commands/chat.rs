@@ -1,8 +1,9 @@
-use std::path::Path;
 use std::sync::Arc;
 
 use clap::Parser;
 use kxai_core::chat::{ChatBackend, ChatConfig, ChatEvent, ConversationalAgent};
+use kxai_core::tool::AgentToolRuntime;
+#[cfg(test)]
 use kxai_core::tool::Tool;
 
 use crate::error::{CliError, CliResult};
@@ -103,7 +104,7 @@ async fn run_chat_session(
         ..ChatConfig::default()
     };
 
-    let mut agent = ConversationalAgent::new(backend, tools, config);
+    let mut agent = ConversationalAgent::with_runtime(backend, tools, config);
 
     println!("╭─ kxai chat ─────────────────────────────────╮");
     println!("│  /exit to quit   Ctrl+C to interrupt         │");
@@ -249,16 +250,24 @@ async fn run_chat_session(
 async fn prepare_chat(
     gateway: &mut (impl ChatGateway + StatusGateway),
     root: &str,
-) -> CliResult<(Arc<dyn ChatBackend>, String, Vec<Arc<dyn Tool>>)> {
+) -> CliResult<(Arc<dyn ChatBackend>, String, AgentToolRuntime)> {
     let backend = gateway.chat_backend().await?;
     let provider_name = gateway
         .status()
         .await?
         .llm_provider
         .unwrap_or_else(|| "unknown".into());
-    let ignore_set = kxai_infrastructure::tools::load_agentignore(Path::new(root));
-    let tools = gateway.chat_tools(root, ignore_set);
-    Ok((backend, provider_name, tools))
+    let runtime = kxai_application::chat_tools::per_agent_runtime(
+        root,
+        kxai_shared::task::ToolPermissions {
+            read: true,
+            write: true,
+            bash: false,
+        },
+        None,
+    )
+    .map_err(|error| CliError::OperationFailed(error.to_string()))?;
+    Ok((backend, provider_name, runtime))
 }
 
 #[cfg(test)]

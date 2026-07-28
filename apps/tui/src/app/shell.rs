@@ -35,6 +35,21 @@ impl App {
         })
     }
 
+    pub(crate) fn active_shell_output_generation(&self) -> Option<u64> {
+        let session_id = self.shell.active_session?;
+        self.shell
+            .sessions
+            .get(&session_id)
+            .map(ShellSession::output_generation)
+    }
+
+    pub(crate) fn active_shell_is_alive(&self) -> bool {
+        self.shell
+            .active_session
+            .and_then(|session_id| self.shell.sessions.get(&session_id))
+            .is_some_and(ShellSession::is_alive)
+    }
+
     pub fn open_shell_pane(&mut self) {
         self.sync_chat_session();
 

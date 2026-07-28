@@ -8,7 +8,7 @@ mod test_support;
 
 use std::time::{Duration, Instant};
 
-use crate::app::App;
+use crate::app::{App, RenderPreferences, persist_render_preferences};
 use crate::model::Mode;
 use crate::model::chat::{SpatialDirection, matching_slash_commands};
 
@@ -18,9 +18,30 @@ use session_picker::handle_session_picker_key;
 use shell_trigger::{is_control_c_key, should_open_shell_from_key};
 use slash::{handle_slash_command, handle_theme_picker_key, tick_theme_picker};
 
-pub fn tick(app: &mut App) {
-    tick_theme_picker(app);
+pub fn tick(app: &mut App) -> bool {
+    let notifications_before = app
+        .chat_workspace()
+        .map(|workspace| {
+            workspace
+                .tabs()
+                .iter()
+                .map(|tab| tab.chat.notifications.len())
+                .sum::<usize>()
+        })
+        .unwrap_or(0);
+    let theme_changed = tick_theme_picker(app);
     app.poll_chat_compactions();
+    let notifications_after = app
+        .chat_workspace()
+        .map(|workspace| {
+            workspace
+                .tabs()
+                .iter()
+                .map(|tab| tab.chat.notifications.len())
+                .sum::<usize>()
+        })
+        .unwrap_or(0);
+    theme_changed || notifications_before != notifications_after
 }
 
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
@@ -290,21 +311,61 @@ fn handle_statusbar_preferences_key(
     if !app.overlay.preferences_open {
         return None;
     }
+    const PREFERENCE_ROWS: usize = 4;
     match key.code {
         KeyCode::Esc => app.overlay.preferences_open = false,
         KeyCode::Up | KeyCode::Char('k') => {
-            app.overlay.preferences_selection = (app.overlay.preferences_selection + 1) % 2;
+            app.overlay.preferences_selection =
+                (app.overlay.preferences_selection + PREFERENCE_ROWS - 1) % PREFERENCE_ROWS;
         }
         KeyCode::Down | KeyCode::Char('j') => {
-            app.overlay.preferences_selection = (app.overlay.preferences_selection + 1) % 2;
+            app.overlay.preferences_selection =
+                (app.overlay.preferences_selection + 1) % PREFERENCE_ROWS;
         }
         KeyCode::Enter | KeyCode::Char(' ') => match app.overlay.preferences_selection {
             0 => app.overlay.show_cache = !app.overlay.show_cache,
-            _ => app.overlay.show_spend = !app.overlay.show_spend,
+            1 => app.overlay.show_spend = !app.overlay.show_spend,
+            2 => {
+                let mut candidate = app.render.preferences;
+                candidate.fps = next_frame_rate(candidate.fps);
+                save_render_candidate(app, candidate);
+            }
+            _ => {
+                let mut candidate = app.render.preferences;
+                candidate.synchronized_output = candidate.synchronized_output.next();
+                save_render_candidate(app, candidate);
+            }
         },
         _ => {}
     }
     Some(false)
+}
+
+fn next_frame_rate(current: u16) -> u16 {
+    const FRAME_RATES: [u16; 7] = [10, 30, 60, 90, 120, 144, 240];
+    FRAME_RATES
+        .into_iter()
+        .find(|candidate| *candidate > current)
+        .unwrap_or(FRAME_RATES[0])
+}
+
+fn save_render_candidate(app: &mut App, candidate: RenderPreferences) {
+    save_render_candidate_with(app, candidate, persist_render_preferences);
+}
+
+fn save_render_candidate_with(
+    app: &mut App,
+    candidate: RenderPreferences,
+    persist: impl FnOnce(&RenderPreferences) -> Result<(), String>,
+) {
+    match persist(&candidate) {
+        Ok(()) => app.apply_render_preferences(candidate),
+        Err(error) => {
+            if let Some(chat) = app.chat_model_mut() {
+                chat.notify_error(format!("Failed to save preferences: {error}"));
+            }
+        }
+    }
 }
 
 fn handle_workspace_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
@@ -547,6 +608,43 @@ mod tests {
             &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
         ));
         assert!(!app.overlay.preferences_open);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn render_preferences_apply_only_after_successful_persistence() {
+        use crate::app::SynchronizedOutputMode;
+
+        let root = test_root("render-preferences-save");
+        let mut app = test_app(&root);
+        let original = app.render.preferences;
+        let candidate = RenderPreferences {
+            fps: 144,
+            synchronized_output: SynchronizedOutputMode::On,
+        };
+
+        save_render_candidate_with(&mut app, candidate, |_| Err("disk full".into()));
+        assert_eq!(app.render.preferences, original);
+        assert!(
+            app.chat_model()
+                .unwrap()
+                .notifications
+                .last()
+                .unwrap()
+                .text
+                .contains("disk full")
+        );
+
+        let generation = app.render.preferences_generation;
+        save_render_candidate_with(&mut app, candidate, |_| Ok(()));
+        assert_eq!(app.render.preferences, candidate);
+        assert_eq!(
+            app.render.preferences_generation,
+            generation.wrapping_add(1)
+        );
+        assert_eq!(next_frame_rate(73), 90);
+        assert_eq!(next_frame_rate(240), 10);
 
         let _ = std::fs::remove_dir_all(root);
     }

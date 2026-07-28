@@ -9,29 +9,28 @@ reading_order: 5
 
 # Security Model
 
-Status: **Current application-level controls; OS sandboxing is Future** as of
-2026-07-26.
+Status: **Current transactional workspace with risk-based confirmation and
+optional OCI shell isolation** as of 2026-07-28.
 
 ## Scope and trust assumptions
 
-kxai currently provides application-level authorization and repository
-transaction controls. It does **not** provide an operating-system sandbox.
+kxai provides application-level authorization, repository transactions, a
+Git-compatible project access boundary, risk-based host-command confirmation,
+and optional OCI isolation. Provider execution and kxai itself remain trusted
+host processes.
 
 The following are trusted at the host-process level:
 
 - the kxai binaries and their configuration;
 - the current user account and other same-user processes;
-- executables selected through the host `PATH`;
-- repositories whose build scripts, compiler plugins, and Git hooks are
-  intentionally authorized to run.
+- the configured Docker or Podman client and project-selected local image.
 
 LLM output, task descriptions, mentioned file content, tool arguments, and
 repository paths are untrusted application inputs. They must pass the controls
 below before kxai performs an operation.
 
-For hostile repositories or mutually distrusting users, run kxai inside an
-external container or VM with its own filesystem, network, process, and secret
-policy.
+The OCI boundary is intended for agent shell commands. It is not a tenant
+isolation boundary around the daemon or model provider.
 
 ## Implemented authorization layers
 
@@ -102,13 +101,27 @@ process working directories use this policy.
 These checks do not eliminate time-of-check/time-of-use races against another
 same-user process that changes filesystem entries concurrently.
 
+### Agent ignore boundary
+
+Every workspace loads `.koteli/.agentignore` first and root `.agentignore`
+second. Rules use Git semantics, including comments, negation, anchored
+patterns, directory rules, and `**`; later root rules take precedence. Invalid,
+oversized, or unreadable existing policy files fail workspace activation
+closed.
+
+The policy is enforced by the repository decorator for explicit
+read/write/exists, discovery, snapshots, proposals, diffs, commits, and shell
+materialization. `.git/`, `.kxai/`, `.koteli/`, and the policy files are always
+hidden. Explicit denial uses one generic unavailable-path error and does not
+confirm whether the requested path exists.
+
 ### Size and traversal bounds
 
 The current adapters bound high-risk inputs:
 
 - chat reads, writes, and grep inputs are limited to 1 MiB per file;
 - repository-backed worker read/grep tools reject files over 1 MiB;
-- `.koteli/.agentignore` is limited to 256 KiB;
+- each `.koteli/.agentignore` and root `.agentignore` is limited to 256 KiB;
 - agent config and prompt files are limited to 1 MiB;
 - materialized validation rejects individual files over 16 MiB;
 - search and grep results are count-limited by their tool arguments.
@@ -126,24 +139,27 @@ shell command string. `CommandPolicy::development_tools` currently:
 - rejects response-file arguments and compact escape forms;
 - resolves the working directory through `ProjectPathResolver`.
 
-`run_shell` takes `{ command, workdir, timeout_secs }` and executes the
-command through a platform shell. `ShellPolicy::development_tools` currently:
+Profile `bash` takes `{ command, workdir, timeout_secs }`. It is disabled by
+default. `[agent_shell].mode = "oci"` requires `[agent_sandbox].image`, a
+usable Docker or Podman executable, and that image already present locally.
+Kxai never pulls an image implicitly.
 
-- uses `bash -c` on Unix, `pwsh -Command` or `cmd /C` on Windows;
-- caps requested execution time at 120 seconds;
-- rejects commands containing blocked patterns (e.g., `rm -rf /`);
-- resolves the working directory through `ProjectPathResolver`.
+Each call receives only the filtered overlay at `/workspace`. The container
+uses no network, a read-only root, writable `/workspace`, tmpfs `/tmp`, dropped
+capabilities, `no-new-privileges`, and a PID limit. No host home, environment,
+caches, credentials, Git metadata, or container socket are mounted. Timeout or
+cancellation force-removes the named container. Normal exits, including
+nonzero exits, are diffed back into the overlay.
 
-The child is started directly with `tokio::process::Command` and is killed on
-drop after timeout. Standard output and error are captured and tool-visible
-text is truncated.
-
-This boundary does not restrict network access, inherited environment
-variables, executable lookup, filesystem syscalls made by the child, or
-grandchild lifetime. Cargo build scripts, compiler plugins, and Git hooks may
-execute code with the kxai process's OS permissions. Secrets present in the
-parent environment may be inherited. External sandboxing is required when
-those properties are not acceptable.
+The default `[agent_shell].mode = "transactional_host"` runs known project
+inspection/build/test commands without confirmation. Relative changes in the
+materialized workspace are staged. Unknown, escaping, absolute-path, and
+high-risk commands open the confirmation pane with a warning: the host process
+may access paths, credentials, processes, or network resources outside that
+workspace, and those external effects cannot be detected or rolled back.
+The known-command classifier is a usability policy, not an OS security
+boundary: build and test commands can execute repository-supplied scripts with
+the user's permissions. Projects requiring isolation should select `oci`.
 
 ## Workspace validation and commit binding
 
@@ -215,9 +231,8 @@ tamper-evident audit record of every allowed and denied operation.
 
 Not currently implemented:
 
-- Git worktree, container, microVM, seccomp, or network sandbox isolation;
+- a microVM or syscall sandbox around the daemon/provider process;
 - syscall-level prevention of filesystem races;
-- per-process secret/environment filtering;
 - automatic interrupted-transaction replay;
 - full capability checks on system snapshot/rollback/diff methods;
 - prompt-injection detection guarantees;

@@ -8,15 +8,133 @@ pub use daemon_agent_task::DaemonRunAgentTask;
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use globset::GlobSet;
 use kxai_client::DaemonClient;
-use kxai_core::tool::Tool;
-use kxai_infrastructure::process::ShellPolicy;
-use kxai_infrastructure::tools::{Bash, GrepCode, ReadFile, SearchFiles, WriteFile};
+use kxai_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
+use kxai_core::tool::{AgentToolRuntime, Tool, TurnTransaction};
+use kxai_infrastructure::process::{
+    AgentSandboxConfig, AgentShellMode, OciSandboxRunner, ShellPolicy,
+};
+use kxai_infrastructure::repository::FilesystemRepository;
+use kxai_infrastructure::tools::{
+    AgentIgnorePolicy, AgentIgnoreRepository, Bash, EditFile, GrepCode, ReadFile, SearchFiles,
+    WorkspaceBash, WriteFile,
+};
+use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::task::ToolPermissions;
 use tokio::sync::Mutex;
 
 use crate::daemon::DaemonApplication;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ToolSetupError {
+    #[error("failed to open project repository: {0}")]
+    Repository(String),
+    #[error("failed to load agent access policy: {0}")]
+    Ignore(String),
+    #[error("failed to activate agent shell sandbox: {0}")]
+    Sandbox(String),
+}
+
+/// Build a transactional interactive workspace. File tools and the optional
+/// shell tool share one overlay and commit only when the agent turn succeeds.
+pub fn per_agent_runtime(
+    root_dir: &str,
+    permissions: ToolPermissions,
+    sandbox: Option<&AgentSandboxConfig>,
+) -> Result<AgentToolRuntime, ToolSetupError> {
+    let mode = if sandbox.is_some() {
+        AgentShellMode::Oci
+    } else {
+        AgentShellMode::TransactionalHost
+    };
+    per_agent_runtime_with_shell(root_dir, permissions, mode, sandbox)
+}
+
+pub fn per_agent_runtime_with_shell(
+    root_dir: &str,
+    permissions: ToolPermissions,
+    shell_mode: AgentShellMode,
+    sandbox: Option<&AgentSandboxConfig>,
+) -> Result<AgentToolRuntime, ToolSetupError> {
+    let base: Arc<dyn Repository> = Arc::new(
+        FilesystemRepository::try_create(root_dir.into(), None)
+            .map_err(|error| ToolSetupError::Repository(error.to_string()))?,
+    );
+    let policy = Arc::new(
+        AgentIgnorePolicy::load(std::path::Path::new(root_dir))
+            .map_err(|error| ToolSetupError::Ignore(error.to_string()))?,
+    );
+    let filtered: Arc<dyn Repository> = Arc::new(AgentIgnoreRepository::new(base, policy.clone()));
+    let workspace = Arc::new(WorkspaceRepository::new(filtered));
+    let tool_repository: Arc<dyn Repository> = workspace.clone();
+    let writable_paths = if permissions.write {
+        vec![std::path::PathBuf::from(".")]
+    } else {
+        Vec::new()
+    };
+    let mut tools =
+        kxai_agents::code_repository_tools(tool_repository, permissions.read, writable_paths);
+    if permissions.bash {
+        match shell_mode {
+            AgentShellMode::Disabled => {
+                return Err(ToolSetupError::Sandbox(
+                    "bash permission requires [agent_shell].mode = \"transactional_host\" or \"oci\""
+                        .into(),
+                ));
+            }
+            AgentShellMode::Oci => {
+                let config = sandbox.ok_or_else(|| {
+                    ToolSetupError::Sandbox(
+                        "[agent_sandbox].image is required for OCI shell mode".into(),
+                    )
+                })?;
+                let runner = OciSandboxRunner::detect(config)
+                    .map_err(|error| ToolSetupError::Sandbox(error.to_string()))?;
+                tools.push(Arc::new(WorkspaceBash::new(
+                    workspace.clone(),
+                    policy.clone(),
+                    runner,
+                )));
+            }
+            AgentShellMode::TransactionalHost => tools.push(Arc::new(
+                WorkspaceBash::untrusted_host(workspace.clone(), policy.clone()),
+            )),
+        }
+    }
+    let workspace_transaction = Arc::new(WorkspaceTurnTransaction::new(
+        workspace,
+        TaskId::new(),
+        AgentId::new(),
+    ));
+    let transaction = Arc::new(ReloadingTransaction {
+        policy,
+        inner: workspace_transaction,
+    });
+    Ok(AgentToolRuntime::new(tools, Some(transaction)))
+}
+
+struct ReloadingTransaction {
+    policy: Arc<AgentIgnorePolicy>,
+    inner: Arc<WorkspaceTurnTransaction>,
+}
+
+#[async_trait]
+impl TurnTransaction for ReloadingTransaction {
+    async fn begin(&self) -> Result<(), String> {
+        self.policy.reload().map_err(|error| error.to_string())?;
+        self.inner.begin().await
+    }
+
+    async fn commit(&self) -> Result<(), String> {
+        self.inner.commit().await
+    }
+
+    async fn rollback(&self) -> Result<(), String> {
+        self.inner.rollback().await
+    }
+}
 
 /// Build the baseline read-only project tool catalog.
 pub fn builtin_tools(root_dir: &str, ignore_set: Option<GlobSet>) -> Vec<Arc<dyn Tool>> {
@@ -42,6 +160,7 @@ pub fn per_agent_tools(
         ]);
     }
     if permissions.write {
+        tools.push(Arc::new(EditFile::new(root_dir)));
         tools.push(Arc::new(WriteFile::new(root_dir)));
     }
     if permissions.bash {
@@ -63,6 +182,7 @@ pub fn tools_with_coding(
         Arc::new(SearchFiles::with_ignore(root_dir, ignore_set.clone())),
         Arc::new(GrepCode::with_ignore(root_dir, ignore_set)),
         Arc::new(ReadFile::new(root_dir)),
+        Arc::new(EditFile::new(root_dir)),
         Arc::new(WriteFile::new(root_dir)),
         Arc::new(RunAgentTask::new(application)),
     ]
@@ -85,6 +205,7 @@ pub fn tools_with_daemon_agent(
     }
     if permissions.write {
         tools.push(Arc::new(DaemonRunAgentTask::new(daemon_client)));
+        tools.push(Arc::new(EditFile::new(root_dir)));
         tools.push(Arc::new(WriteFile::new(root_dir)));
     }
     if permissions.bash {
@@ -103,6 +224,7 @@ mod tests {
     #[test]
     fn action_capable_tools_are_destructive_by_default() {
         let tools: Vec<Arc<dyn Tool>> = vec![
+            Arc::new(EditFile::new(".")),
             Arc::new(WriteFile::new(".")),
             Arc::new(Bash::new(".", ShellPolicy::development_tools())),
         ];
@@ -134,6 +256,7 @@ mod tests {
         let names: Vec<_> = tools.iter().map(|tool| tool.def().name).collect();
 
         assert!(!names.iter().any(|name| name == "write_file"));
+        assert!(!names.iter().any(|name| name == "edit_file"));
         assert!(!names.iter().any(|name| name == "bash"));
     }
 
@@ -150,5 +273,43 @@ mod tests {
         );
 
         assert!(tools.is_empty());
+    }
+
+    #[test]
+    fn transactional_host_shell_marks_risky_confirmations_with_warning() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = per_agent_runtime_with_shell(
+            &root.path().to_string_lossy(),
+            ToolPermissions {
+                read: true,
+                write: true,
+                bash: true,
+            },
+            AgentShellMode::TransactionalHost,
+            None,
+        )
+        .unwrap();
+        let bash = runtime
+            .iter()
+            .find(|tool| tool.def().name == "bash")
+            .unwrap()
+            .def();
+
+        assert!(bash.is_destructive);
+        assert!(bash.description.contains("UNTRUSTED HOST COMMAND"));
+        assert!(
+            bash.description
+                .contains("cannot be detected or rolled back")
+        );
+        let bash_tool = runtime
+            .iter()
+            .find(|tool| tool.def().name == "bash")
+            .unwrap();
+        assert!(!bash_tool.requires_confirmation(&serde_json::json!({
+            "command": "cargo test --workspace"
+        })));
+        assert!(bash_tool.requires_confirmation(&serde_json::json!({
+            "command": "rm -rf src"
+        })));
     }
 }

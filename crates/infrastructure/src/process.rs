@@ -1,4 +1,4 @@
-mod sandbox;
+mod oci;
 
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
@@ -9,7 +9,7 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
-pub use sandbox::{SandboxDiff, ShellSandbox};
+pub use oci::{AgentSandboxConfig, AgentShellConfig, AgentShellMode, OciRuntime, OciSandboxRunner};
 
 use crate::project_path::{ProjectPathError, ProjectPathResolver};
 
@@ -137,6 +137,10 @@ pub enum ProcessError {
     Io(String),
     #[error("process timed out after {0:?}")]
     Timeout(Duration),
+    #[error("OCI sandbox runtime is unavailable: {0}")]
+    SandboxRuntimeUnavailable(String),
+    #[error("OCI sandbox image is unavailable locally: {0}")]
+    SandboxImageUnavailable(String),
     #[error("{stream} exceeded the {limit}-byte capture limit")]
     OutputLimitExceeded { stream: &'static str, limit: usize },
 }
@@ -270,86 +274,6 @@ impl ProcessRunner {
             stdout: output.stdout,
             stderr: output.stderr,
         })
-    }
-
-    /// Run a shell command in a sandboxed environment.
-    ///
-    /// Creates a temporary copy of the project, executes the command there,
-    /// and only applies filesystem changes back if the command succeeds (exit 0).
-    /// On failure or timeout, the sandbox is discarded (rollback).
-    pub async fn run_shell_sandboxed(
-        &self,
-        command: &str,
-        workdir: Option<&Path>,
-        requested_timeout: Duration,
-    ) -> Result<ProcessOutput, ProcessError> {
-        let shell_policy = self
-            .shell_policy
-            .as_ref()
-            .ok_or(ProcessError::ShellDenied)?;
-        shell_policy.validate(command)?;
-
-        let real_root = self.paths.root().to_path_buf();
-        let sandbox = ShellSandbox::new(&real_root).await?;
-
-        let sandbox_workdir = if let Some(wd) = workdir {
-            Some(sandbox.resolve_workdir(wd)?)
-        } else {
-            None
-        };
-
-        let timeout = requested_timeout.min(shell_policy.max_timeout);
-
-        #[cfg(unix)]
-        let mut cmd = {
-            let mut cmd = Command::new("bash");
-            cmd.arg("-c").arg(command);
-            cmd
-        };
-
-        #[cfg(windows)]
-        let mut cmd = {
-            if which::which("pwsh").is_ok() {
-                let mut cmd = Command::new("pwsh");
-                cmd.arg("-NoProfile")
-                    .arg("-NonInteractive")
-                    .arg("-Command")
-                    .arg(command);
-                cmd
-            } else {
-                let mut cmd = Command::new("cmd");
-                cmd.arg("/C").arg(command);
-                cmd
-            }
-        };
-
-        cmd.current_dir(sandbox_workdir.as_deref().unwrap_or(sandbox.sandbox_root()))
-            .kill_on_drop(true)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        let output = run_bounded_output(cmd, timeout, MAX_PROCESS_STREAM_BYTES).await?;
-
-        let exit_code = output.status.code().unwrap_or(-1);
-        let mut result = ProcessOutput {
-            exit_code,
-            stdout: output.stdout,
-            stderr: output.stderr,
-        };
-
-        if exit_code == 0 {
-            let diff = sandbox.commit().await?;
-            if !diff.is_empty() {
-                let summary = diff.summary();
-                let note = format!("\n\n[sandbox: {summary}]");
-                result.stdout.extend_from_slice(note.as_bytes());
-            }
-        } else {
-            sandbox.rollback();
-        }
-
-        Ok(result)
     }
 }
 

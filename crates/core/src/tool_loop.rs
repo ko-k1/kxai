@@ -349,7 +349,8 @@ async fn execute_tool_call(
         };
     };
 
-    let def = tool.def();
+    let mut def = tool.def();
+    def.is_destructive = tool.requires_confirmation(&call.args);
     match observer.before_tool_call(call, &def).await {
         ToolDecision::Execute => ToolExecution {
             result: tool.call(call.args.clone()).await,

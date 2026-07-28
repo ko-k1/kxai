@@ -265,12 +265,23 @@ auto_compact_threshold = 80
 # HTTP dashboard port (default 42138)
 # http_port = 42138
 
-# Repository path (default: in-memory repository)
+# Repository mode: project (default) or memory (explicit volatile mode)
+# repository_mode = "project"
+
+# Repository path, resolved relative to the daemon project root in project mode
 # repo_path = "."
 
-# Sandbox limits
+# Repository-store limits (unrelated to process isolation)
 # [sandbox]
 # max_blob_size = 1_048_576
+
+# OCI process sandbox. The image must already exist locally; kxai never pulls it.
+# [agent_shell]
+# mode = "transactional_host" # default; disabled or oci are also available
+#
+# [agent_sandbox]
+# runtime = "auto"
+# image = "project-selected-local-image"
 "#;
         match std::fs::write(&template_path, contents) {
             Ok(_) => tracing::info!(
@@ -279,6 +290,21 @@ auto_compact_threshold = 80
             ),
             Err(e) => tracing::error!("failed to write config template: {e}"),
         }
+    }
+
+    let ignore_path = project_root.join(".agentignore");
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&ignore_path)
+    {
+        Ok(mut file) => {
+            use std::io::Write;
+            file.write_all(crate::tools::DEFAULT_AGENTIGNORE.as_bytes())?;
+            file.sync_all()?;
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
     }
 
     let agents_path = kxai_dir.join("agents.toml");
@@ -308,7 +334,7 @@ temperature = 0.7
 model = "claude-sonnet-4-20250514"
 description = "Build and implement features"
 prompt = { inline = "You are a coding agent that implements features, fixes bugs, and writes tests. You have full read and write access to the codebase. Always explain your plan before making changes." }
-tools = { write = true, read = true, bash = false }
+tools = { write = true, read = true, bash = true }
 
 [agent.planner]
 provider = "openai"
@@ -408,5 +434,22 @@ prompt = { file = "../../../secret.txt" }
 
         assert!(!profiles["reviewer"].prompt.contains("outside prompt"));
         assert!(profiles["reviewer"].prompt.contains("reviewer tasks"));
+    }
+
+    #[test]
+    fn project_template_creates_root_agentignore_without_overwriting_it() {
+        let root = tempfile::tempdir().unwrap();
+        generate_config_template(root.path()).unwrap();
+        let generated = std::fs::read_to_string(root.path().join(".agentignore")).unwrap();
+        assert!(generated.contains(".env.*"));
+        assert!(generated.contains("!.env.example"));
+        assert!(generated.contains("target/"));
+
+        std::fs::write(root.path().join(".agentignore"), "custom-only\n").unwrap();
+        generate_config_template(root.path()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.path().join(".agentignore")).unwrap(),
+            "custom-only\n"
+        );
     }
 }

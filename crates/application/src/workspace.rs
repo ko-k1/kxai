@@ -1,0 +1,332 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use kxai_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
+use kxai_core::tool::{AgentToolRuntime, ToolDef, ToolResult, TurnTransaction};
+use kxai_infrastructure::repository::CapabilityEnforcer;
+use kxai_shared::capability::{Action, Capability, ResourcePattern};
+use kxai_shared::id::{AgentId, TaskId};
+use kxai_shared::task::{ContextKind, Scope, Task, ToolPermissions};
+use serde_json::Value;
+use uuid::Uuid;
+
+const WORKSPACE_TTL: Duration = Duration::from_secs(15 * 60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WorkspaceId(Uuid);
+
+impl WorkspaceId {
+    pub fn as_uuid(self) -> Uuid {
+        self.0
+    }
+}
+
+impl std::fmt::Display for WorkspaceId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(formatter)
+    }
+}
+
+impl std::str::FromStr for WorkspaceId {
+    type Err = uuid::Error;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        value.parse().map(Self)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct WorkspaceOpen {
+    pub id: WorkspaceId,
+    pub tools: Vec<ToolDef>,
+}
+
+pub enum WorkspaceCallOutput {
+    Success(String),
+    Error(String),
+}
+
+struct WorkspaceEntry {
+    runtime: AgentToolRuntime,
+    last_access: Instant,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum WorkspaceServiceError {
+    #[error("workspace is unavailable")]
+    Unavailable,
+    #[error("workspace tool is unavailable")]
+    ToolUnavailable,
+    #[error("workspace transaction failed: {0}")]
+    Transaction(String),
+    #[error("shell-enabled task requires the configured OCI workspace builder")]
+    ShellRequiresOci,
+}
+
+/// Opaque workspace registry for in-process use and typed daemon adapters.
+/// Permissions come from a trusted task rather than workspace-call input.
+pub struct WorkspaceService {
+    base: Arc<dyn Repository>,
+    entries: Mutex<HashMap<WorkspaceId, WorkspaceEntry>>,
+}
+
+impl WorkspaceService {
+    pub fn new(base: Arc<dyn Repository>) -> Self {
+        Self {
+            base,
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub async fn open_task(
+        &self,
+        task: &Task,
+        agent_id: AgentId,
+    ) -> Result<WorkspaceOpen, WorkspaceServiceError> {
+        self.expire_inactive();
+        if task.tool_permissions.bash {
+            return Err(WorkspaceServiceError::ShellRequiresOci);
+        }
+        let scoped: Arc<dyn Repository> = Arc::new(CapabilityEnforcer::new(
+            self.base.clone(),
+            agent_id,
+            task_capabilities(task),
+        ));
+        self.open(
+            scoped,
+            task.tool_permissions,
+            task.writable_paths(),
+            task.id,
+            agent_id,
+        )
+        .await
+    }
+
+    async fn open(
+        &self,
+        base: Arc<dyn Repository>,
+        permissions: ToolPermissions,
+        writable_paths: Vec<PathBuf>,
+        task_id: TaskId,
+        agent_id: AgentId,
+    ) -> Result<WorkspaceOpen, WorkspaceServiceError> {
+        let workspace = Arc::new(WorkspaceRepository::new(base));
+        let repository: Arc<dyn Repository> = workspace.clone();
+        let tools =
+            kxai_agents::code_repository_tools(repository, permissions.read, writable_paths);
+        let transaction: Arc<dyn TurnTransaction> =
+            Arc::new(WorkspaceTurnTransaction::new(workspace, task_id, agent_id));
+        transaction
+            .begin()
+            .await
+            .map_err(WorkspaceServiceError::Transaction)?;
+        let runtime = AgentToolRuntime::new(tools, Some(transaction));
+        let definitions = runtime.iter().map(|tool| tool.def()).collect();
+        let id = WorkspaceId(Uuid::now_v7());
+        self.entries
+            .lock()
+            .map_err(|_| WorkspaceServiceError::Unavailable)?
+            .insert(
+                id,
+                WorkspaceEntry {
+                    runtime,
+                    last_access: Instant::now(),
+                },
+            );
+        Ok(WorkspaceOpen {
+            id,
+            tools: definitions,
+        })
+    }
+
+    pub async fn call(
+        &self,
+        id: WorkspaceId,
+        tool_name: &str,
+        arguments: Value,
+    ) -> Result<WorkspaceCallOutput, WorkspaceServiceError> {
+        self.expire_inactive();
+        let tool = {
+            let mut entries = self
+                .entries
+                .lock()
+                .map_err(|_| WorkspaceServiceError::Unavailable)?;
+            let entry = entries
+                .get_mut(&id)
+                .ok_or(WorkspaceServiceError::Unavailable)?;
+            entry.last_access = Instant::now();
+            entry
+                .runtime
+                .iter()
+                .find(|tool| tool.def().name == tool_name)
+                .cloned()
+                .ok_or(WorkspaceServiceError::ToolUnavailable)?
+        };
+        Ok(match tool.call(arguments).await {
+            ToolResult::Text(output) => WorkspaceCallOutput::Success(output),
+            ToolResult::Error(output) => WorkspaceCallOutput::Error(output),
+        })
+    }
+
+    pub async fn commit(&self, id: WorkspaceId) -> Result<(), WorkspaceServiceError> {
+        let transaction = self.transaction(id)?;
+        transaction
+            .commit()
+            .await
+            .map_err(WorkspaceServiceError::Transaction)?;
+        self.remove(id)?;
+        Ok(())
+    }
+
+    pub async fn rollback(&self, id: WorkspaceId) -> Result<(), WorkspaceServiceError> {
+        let transaction = self.transaction(id)?;
+        transaction
+            .rollback()
+            .await
+            .map_err(WorkspaceServiceError::Transaction)?;
+        self.remove(id)?;
+        Ok(())
+    }
+
+    pub fn expire_inactive(&self) -> usize {
+        let Ok(mut entries) = self.entries.lock() else {
+            return 0;
+        };
+        let before = entries.len();
+        entries.retain(|_, entry| entry.last_access.elapsed() < WORKSPACE_TTL);
+        before - entries.len()
+    }
+
+    fn transaction(
+        &self,
+        id: WorkspaceId,
+    ) -> Result<Arc<dyn TurnTransaction>, WorkspaceServiceError> {
+        let mut entries = self
+            .entries
+            .lock()
+            .map_err(|_| WorkspaceServiceError::Unavailable)?;
+        let entry = entries
+            .get_mut(&id)
+            .ok_or(WorkspaceServiceError::Unavailable)?;
+        entry.last_access = Instant::now();
+        entry
+            .runtime
+            .transaction()
+            .cloned()
+            .ok_or(WorkspaceServiceError::Unavailable)
+    }
+
+    fn remove(&self, id: WorkspaceId) -> Result<(), WorkspaceServiceError> {
+        self.entries
+            .lock()
+            .map_err(|_| WorkspaceServiceError::Unavailable)?
+            .remove(&id);
+        Ok(())
+    }
+}
+
+fn task_capabilities(task: &Task) -> Vec<Capability> {
+    let mut capabilities: Vec<_> = task
+        .context_refs
+        .iter()
+        .filter(|context| matches!(context.kind, ContextKind::File))
+        .filter_map(|context| {
+            let mut actions = Vec::new();
+            if task.tool_permissions.read {
+                actions.push(Action::Read);
+            }
+            if task.tool_permissions.write && context.scope == Scope::ReadWrite {
+                actions.push(Action::Write);
+            }
+            (!actions.is_empty()).then(|| Capability {
+                resource: ResourcePattern(if context.id == "." {
+                    "**".into()
+                } else if context.id.ends_with(['/', '\\']) {
+                    format!("{}*", context.id)
+                } else {
+                    context.id.clone()
+                }),
+                actions,
+            })
+        })
+        .collect();
+    if task.tool_permissions.read {
+        capabilities.push(Capability {
+            resource: ResourcePattern("**".into()),
+            actions: vec![Action::Read],
+        });
+    }
+    capabilities
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+    use kxai_infrastructure::repository::InMemoryRepository;
+    use kxai_shared::id::TaskId;
+    use kxai_shared::task::{ContextRef, TaskBudget, TaskState};
+
+    fn task() -> Task {
+        Task {
+            id: TaskId::new(),
+            description: "workspace service".into(),
+            kind: "implement".into(),
+            state: TaskState::Running,
+            priority: 0,
+            dependencies: Vec::new(),
+            owner: None,
+            context_refs: vec![ContextRef {
+                kind: ContextKind::File,
+                id: ".".into(),
+                scope: Scope::ReadWrite,
+            }],
+            budget: TaskBudget::default(),
+            created_at: Utc::now(),
+            deadline: None,
+            agent_profile: None,
+            tool_permissions: ToolPermissions {
+                read: true,
+                write: true,
+                bash: false,
+            },
+            retry_feedback: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn opaque_workspaces_stage_until_commit_and_are_independent() {
+        let base = Arc::new(InMemoryRepository::new());
+        let repository: Arc<dyn Repository> = base.clone();
+        let service = WorkspaceService::new(repository);
+        let first = service.open_task(&task(), AgentId::new()).await.unwrap();
+        let second = service.open_task(&task(), AgentId::new()).await.unwrap();
+
+        let result = service
+            .call(
+                first.id,
+                "write_file",
+                serde_json::json!({"path":"value.txt","content":"first"}),
+            )
+            .await
+            .unwrap();
+        assert!(matches!(result, WorkspaceCallOutput::Success(_)));
+        assert!(
+            !base
+                .exists(std::path::Path::new("value.txt"))
+                .await
+                .unwrap()
+        );
+
+        service.commit(first.id).await.unwrap();
+        assert_eq!(
+            base.read_file(std::path::Path::new("value.txt"))
+                .await
+                .unwrap(),
+            b"first"
+        );
+        service.rollback(second.id).await.unwrap();
+    }
+}

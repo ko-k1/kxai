@@ -31,7 +31,9 @@ The system is built on a core principle: **deterministic parts belong to the sys
 - **Event-driven actor model** — Agents are stateful actors communicating via message passing over an event bus.
 - **Live orchestration visualization** — Agent node events expose thinking, tool calls, and output. The TUI renders these as a live graph; browser and GUI graph views are future work.
 - **Any knowledge work** — Not just code. Research, OSINT, writing, analysis, design — any task AI can help with.
-- **Capability security** — Agent-facing tools and repository operations use scoped application permissions; process execution is not an OS sandbox.
+- **Capability security** — Agent-facing paths are filtered by a Git-compatible
+  `.agentignore` boundary; commands operate on transactional materializations,
+  with confirmation for unknown/escaping behavior and optional OCI isolation.
 - **Failure-premise design** — Timeouts, retries, rollbacks, and validation gates are built in from day one.
 
 ## Stack
@@ -46,10 +48,12 @@ The system is built on a core principle: **deterministic parts belong to the sys
 
 ## Self-Contained
 
-kxai can run **offline without an external service** when the mock provider and
-in-memory repository are selected. Remote providers require their network
-endpoint and credentials; authorized command tools also rely on host
-executables such as Cargo, Git, or rustc.
+kxai can run **offline without an external service** with the mock provider.
+The real project is the default repository; volatile in-memory mode is
+explicit. Remote providers require their network endpoint and credentials.
+Shell-enabled profiles default to a transactional host materialization:
+known project commands run directly, while unknown or escaping commands require
+confirmation. Docker or Podman remains an optional hardened mode.
 
 | Requirement | Status |
 |-------------|--------|

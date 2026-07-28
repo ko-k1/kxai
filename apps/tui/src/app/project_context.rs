@@ -6,7 +6,9 @@ use std::process::Command;
 use globset::GlobSet;
 use kxai_core::tool::ChatMessage;
 use kxai_infrastructure::project_path::ProjectPathResolver;
-use kxai_infrastructure::tools::{load_agentignore, visit_repository};
+use kxai_infrastructure::tools::{
+    AgentIgnoreError, AgentIgnorePolicy, load_agentignore, visit_repository,
+};
 
 use crate::model::chat::{InputMention, MentionCandidate, MentionKind, PreparedChatTurn};
 
@@ -24,6 +26,7 @@ pub(crate) struct ProjectContext {
     root: PathBuf,
     resolver: Option<ProjectPathResolver>,
     ignore_set: Option<GlobSet>,
+    policy: Result<AgentIgnorePolicy, AgentIgnoreError>,
 }
 
 impl ProjectContext {
@@ -31,10 +34,12 @@ impl ProjectContext {
         let root = root.into();
         let resolver = ProjectPathResolver::new(&root).ok();
         let ignore_set = load_agentignore(&root);
+        let policy = AgentIgnorePolicy::load(&root);
         Self {
             root,
             resolver,
             ignore_set,
+            policy,
         }
     }
 
@@ -63,6 +68,9 @@ impl ProjectContext {
                 Path::new("."),
                 &self.ignore_set,
                 |relative, is_directory| {
+                    if !self.policy_allows(relative, is_directory) {
+                        return true;
+                    }
                     if is_directory {
                         add_candidate(&mut entries, MentionKind::Folder, relative);
                         return true;
@@ -140,7 +148,8 @@ impl ProjectContext {
         entries: &mut BTreeMap<(u8, String), MentionCandidate>,
         relative: &Path,
     ) {
-        if candidate_ignored(relative, &self.ignore_set)
+        if !self.policy_allows(relative, false)
+            || candidate_ignored(relative, &self.ignore_set)
             || self.validated_repository_path(relative).is_none()
         {
             return;
@@ -148,7 +157,8 @@ impl ProjectContext {
         add_candidate(entries, MentionKind::File, relative);
         let mut parent = relative.parent();
         while let Some(path) = parent.filter(|path| !path.as_os_str().is_empty()) {
-            if candidate_ignored(path, &self.ignore_set)
+            if !self.policy_allows(path, true)
+                || candidate_ignored(path, &self.ignore_set)
                 || self.validated_repository_path(path).is_none()
             {
                 break;
@@ -159,7 +169,16 @@ impl ProjectContext {
     }
 
     fn validated_repository_path(&self, relative: &Path) -> Option<PathBuf> {
+        if !self.policy_allows(relative, false) {
+            return None;
+        }
         self.resolver.as_ref()?.resolve_existing(relative).ok()
+    }
+
+    fn policy_allows(&self, relative: &Path, is_directory: bool) -> bool {
+        self.policy
+            .as_ref()
+            .is_ok_and(|policy| policy.allows(relative, is_directory))
     }
 
     fn file_attachment(&self, target: &str, inline_total: &mut u64) -> (ChatMessage, String) {
@@ -273,6 +292,21 @@ impl ProjectContext {
     }
 
     fn directory_attachment(&self, target: &str) -> (ChatMessage, String) {
+        if !self.policy_allows(Path::new(target), true) {
+            let metadata = attachment_metadata(
+                target,
+                None,
+                "unavailable directory",
+                "path is unavailable or outside the repository",
+            );
+            return (
+                ChatMessage::untrusted_user(
+                    metadata.clone(),
+                    format!("repository_directory:{target}"),
+                ),
+                metadata,
+            );
+        }
         let source = format!("repository_directory:{target}");
         let relative = Path::new(target.trim_end_matches(['/', '\\']));
         let Some(resolver) = &self.resolver else {
@@ -290,6 +324,9 @@ impl ProjectContext {
             relative,
             &self.ignore_set,
             |entry, is_directory| {
+                if !self.policy_allows(entry, is_directory) {
+                    return true;
+                }
                 total += 1;
                 let child = entry.strip_prefix(relative).unwrap_or(entry);
                 let depth = child.components().count().saturating_sub(1);

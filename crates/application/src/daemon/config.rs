@@ -3,6 +3,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use kxai_infrastructure::model::provider;
+use kxai_infrastructure::process::{AgentSandboxConfig, AgentShellConfig};
 use kxai_infrastructure::repository::RepositoryStoreConfig;
 use serde::Deserialize;
 
@@ -11,6 +12,14 @@ pub const DEFAULT_WORKERS: usize = 5;
 pub const DEFAULT_HTTP_PORT: u16 = 42138;
 pub const DEFAULT_AUTO_COMPACT_THRESHOLD: u8 = 80;
 pub const DEFAULT_PROVIDER: &str = "mock";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RepositoryMode {
+    #[default]
+    Project,
+    Memory,
+}
 
 /// Optional values read from `.kxai/kxai.toml`.
 #[derive(Clone, Deserialize, Default)]
@@ -26,9 +35,12 @@ pub struct DaemonFileConfig {
     pub context_window: Option<u64>,
     pub auto_compact: Option<bool>,
     pub auto_compact_threshold: Option<u8>,
+    pub repository_mode: Option<RepositoryMode>,
     pub repo_path: Option<PathBuf>,
     pub http_port: Option<u16>,
     pub sandbox: Option<RepositoryStoreConfig>,
+    pub agent_sandbox: Option<AgentSandboxConfig>,
+    pub agent_shell: Option<AgentShellConfig>,
 }
 
 impl fmt::Debug for DaemonFileConfig {
@@ -48,9 +60,12 @@ impl fmt::Debug for DaemonFileConfig {
             .field("context_window", &self.context_window)
             .field("auto_compact", &self.auto_compact)
             .field("auto_compact_threshold", &self.auto_compact_threshold)
+            .field("repository_mode", &self.repository_mode)
             .field("repo_path", &self.repo_path)
             .field("http_port", &self.http_port)
             .field("sandbox", &self.sandbox)
+            .field("agent_sandbox", &self.agent_sandbox)
+            .field("agent_shell", &self.agent_shell)
             .finish()
     }
 }
@@ -61,6 +76,7 @@ pub struct DaemonConfigOverrides {
     pub port: Option<u16>,
     pub workers: Option<usize>,
     pub repo_path: Option<PathBuf>,
+    pub repository_mode: Option<RepositoryMode>,
     pub llm_provider: Option<String>,
     pub llm_api_key: Option<String>,
     pub llm_model: Option<String>,
@@ -77,6 +93,7 @@ impl fmt::Debug for DaemonConfigOverrides {
             .field("port", &self.port)
             .field("workers", &self.workers)
             .field("repo_path", &self.repo_path)
+            .field("repository_mode", &self.repository_mode)
             .field("llm_provider", &self.llm_provider)
             .field(
                 "llm_api_key",
@@ -97,6 +114,7 @@ pub struct ResolvedDaemonConfig {
     pub project_root: PathBuf,
     pub port: u16,
     pub workers: usize,
+    pub repository_mode: RepositoryMode,
     pub repo_path: Option<PathBuf>,
     pub llm_provider: String,
     pub llm_api_key: Option<String>,
@@ -108,6 +126,8 @@ pub struct ResolvedDaemonConfig {
     pub auto_compact_threshold: u8,
     pub http_port: u16,
     pub sandbox: Option<RepositoryStoreConfig>,
+    pub agent_sandbox: Option<AgentSandboxConfig>,
+    pub agent_shell: Option<AgentShellConfig>,
 }
 
 impl fmt::Debug for ResolvedDaemonConfig {
@@ -117,6 +137,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("project_root", &self.project_root)
             .field("port", &self.port)
             .field("workers", &self.workers)
+            .field("repository_mode", &self.repository_mode)
             .field("repo_path", &self.repo_path)
             .field("llm_provider", &self.llm_provider)
             .field(
@@ -131,6 +152,8 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("auto_compact_threshold", &self.auto_compact_threshold)
             .field("http_port", &self.http_port)
             .field("sandbox", &self.sandbox)
+            .field("agent_sandbox", &self.agent_sandbox)
+            .field("agent_shell", &self.agent_shell)
             .finish()
     }
 }
@@ -269,11 +292,34 @@ pub fn resolve_daemon_config(
         ));
     }
 
+    let repository_mode = overrides
+        .repository_mode
+        .or(file.repository_mode)
+        .unwrap_or_default();
+    let configured_repo_path = overrides.repo_path.or(file.repo_path);
+    if repository_mode == RepositoryMode::Memory && configured_repo_path.is_some() {
+        return Err(DaemonConfigError::Invalid(
+            "repo_path is only valid when repository_mode = \"project\"".into(),
+        ));
+    }
+    let repo_path = match repository_mode {
+        RepositoryMode::Memory => None,
+        RepositoryMode::Project => {
+            let path = configured_repo_path.unwrap_or_else(|| PathBuf::from("."));
+            Some(if path.is_absolute() {
+                path
+            } else {
+                project_root.join(path)
+            })
+        }
+    };
+
     Ok(ResolvedDaemonConfig {
         project_root,
         port,
         workers,
-        repo_path: overrides.repo_path.or(file.repo_path),
+        repository_mode,
+        repo_path,
         llm_provider,
         llm_api_key,
         llm_model: overrides.llm_model.or(file.llm_model),
@@ -284,6 +330,8 @@ pub fn resolve_daemon_config(
         auto_compact_threshold,
         http_port,
         sandbox: file.sandbox,
+        agent_sandbox: file.agent_sandbox,
+        agent_shell: file.agent_shell,
     })
 }
 
@@ -314,6 +362,35 @@ mod tests {
 
         assert_eq!(resolved.llm_provider, DEFAULT_PROVIDER);
         assert_eq!(resolved.workers, DEFAULT_WORKERS);
+        assert_eq!(resolved.repository_mode, RepositoryMode::Project);
+        assert_eq!(resolved.repo_path, Some(PathBuf::from("project").join(".")));
+    }
+
+    #[test]
+    fn memory_mode_is_explicit_and_cannot_have_a_path() {
+        let memory = resolve_daemon_config(
+            DaemonConfigOverrides {
+                repository_mode: Some(RepositoryMode::Memory),
+                ..DaemonConfigOverrides::default()
+            },
+            DaemonFileConfig::default(),
+            PathBuf::from("project"),
+        )
+        .unwrap();
+        assert_eq!(memory.repository_mode, RepositoryMode::Memory);
+        assert!(memory.repo_path.is_none());
+
+        let error = resolve_daemon_config(
+            DaemonConfigOverrides {
+                repository_mode: Some(RepositoryMode::Memory),
+                repo_path: Some(PathBuf::from(".")),
+                ..DaemonConfigOverrides::default()
+            },
+            DaemonFileConfig::default(),
+            PathBuf::from("project"),
+        )
+        .unwrap_err();
+        assert!(matches!(error, DaemonConfigError::Invalid(_)));
     }
 
     #[test]

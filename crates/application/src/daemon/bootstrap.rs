@@ -15,7 +15,9 @@ use kxai_core::tool::Tool;
 use kxai_core::validation::ValidationPipeline;
 use kxai_core::workflow::WorkflowDriver;
 use kxai_infrastructure::model::provider;
+use kxai_infrastructure::process::{AgentShellMode, OciSandboxRunner};
 use kxai_infrastructure::repository::{FilesystemRepository, InMemoryRepository};
+use kxai_infrastructure::tools::{AgentIgnorePolicy, AgentIgnoreRepository};
 use kxai_infrastructure::validation::{
     BaselineValidationPipeline, CommandValidationPipeline, ValidationConfig,
 };
@@ -28,6 +30,7 @@ use tracing::info;
 
 use crate::ApplicationBehaviorFactory;
 use crate::agent::RuntimeInstallError;
+use crate::workspace::WorkspaceService;
 
 use super::config::ResolvedDaemonConfig;
 use super::provider_health::{
@@ -99,6 +102,10 @@ pub enum DaemonRuntimeShutdownError {
 pub enum DaemonBootstrapError {
     #[error("failed to initialize repository: {0}")]
     Repository(#[from] RepoError),
+    #[error("failed to load agent access policy: {0}")]
+    AgentIgnore(String),
+    #[error("failed to activate agent shell sandbox: {0}")]
+    AgentSandbox(String),
     #[error("failed to install the runtime: {0}")]
     RuntimeInstall(#[from] RuntimeInstallError),
 }
@@ -143,25 +150,37 @@ pub async fn bootstrap_daemon_runtime(
         config.llm_provider, model_name
     );
 
-    let repository: Arc<dyn Repository> = match &config.repo_path {
-        Some(path) => {
+    let repository: Arc<dyn Repository> = match config.repository_mode {
+        super::RepositoryMode::Project => {
+            let path = config
+                .repo_path
+                .as_ref()
+                .expect("project repository mode resolves a repository path");
             info!("using filesystem repository: {}", path.display());
-            Arc::new(FilesystemRepository::try_create(
+            let repository: Arc<dyn Repository> = Arc::new(FilesystemRepository::try_create(
                 path.clone(),
                 config.sandbox,
-            )?)
+            )?);
+            let policy = Arc::new(
+                AgentIgnorePolicy::load(path)
+                    .map_err(|error| DaemonBootstrapError::AgentIgnore(error.to_string()))?,
+            );
+            Arc::new(AgentIgnoreRepository::new(repository, policy))
         }
-        None => {
+        super::RepositoryMode::Memory => {
             info!("using in-memory repository");
             Arc::new(InMemoryRepository::new())
         }
     };
-    let validation: Arc<dyn ValidationPipeline> = match &config.repo_path {
-        Some(path) => Arc::new(CommandValidationPipeline::new(
-            path.clone(),
+    let validation: Arc<dyn ValidationPipeline> = match config.repository_mode {
+        super::RepositoryMode::Project => Arc::new(CommandValidationPipeline::new(
+            config
+                .repo_path
+                .clone()
+                .expect("project repository mode resolves a repository path"),
             ValidationConfig::default(),
         )),
-        None => Arc::new(BaselineValidationPipeline),
+        super::RepositoryMode::Memory => Arc::new(BaselineValidationPipeline),
     };
     let workflow: Arc<dyn WorkflowDriver> = Arc::new(TransactionalWorkflowDriver::new(
         repository.clone(),
@@ -176,8 +195,42 @@ pub async fn bootstrap_daemon_runtime(
     if !profiles.is_empty() {
         info!("loaded {} agent profiles", profiles.len());
     }
-    let behaviors =
-        create_behavior_factory(backend, repository, model_name.clone(), config, profiles);
+    if profiles
+        .values()
+        .any(|profile| profile.tool_permissions.bash)
+    {
+        match config
+            .agent_shell
+            .as_ref()
+            .map(|shell| shell.mode)
+            .unwrap_or_default()
+        {
+            AgentShellMode::Disabled => {
+                return Err(DaemonBootstrapError::AgentSandbox(
+                    "bash-enabled profile requires [agent_shell].mode = \"transactional_host\" or \"oci\""
+                        .into(),
+                ));
+            }
+            AgentShellMode::Oci => {
+                let sandbox = config.agent_sandbox.as_ref().ok_or_else(|| {
+                    DaemonBootstrapError::AgentSandbox(
+                        "[agent_sandbox].image is required for OCI shell mode".into(),
+                    )
+                })?;
+                OciSandboxRunner::detect(sandbox)
+                    .map_err(|error| DaemonBootstrapError::AgentSandbox(error.to_string()))?;
+            }
+            AgentShellMode::TransactionalHost => {}
+        }
+    }
+    let behaviors = create_behavior_factory(
+        backend,
+        repository.clone(),
+        model_name.clone(),
+        config,
+        profiles,
+    );
+    let workspaces = WorkspaceService::new(repository);
 
     let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone());
     let runtime_handle = runtime.handle();
@@ -188,6 +241,7 @@ pub async fn bootstrap_daemon_runtime(
         EventService::new(event_bus),
         provider_health,
         behaviors,
+        workspaces,
         DaemonStatusSettings {
             project_root: config.project_root.clone(),
             llm_provider: config.llm_provider.clone(),

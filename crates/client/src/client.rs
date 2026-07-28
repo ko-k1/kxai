@@ -8,6 +8,8 @@ use kxai_protocol::{
     ChatCompletionResult, ChatStreamDelta, DaemonEndpoint, DaemonStatusResult, RequestEnvelope,
     RpcMethod, SubmitTaskParams, SubscribeFilter, SubscribeParams, SubscribeResult,
     TaskCancelledResult, TaskCreatedResult, TaskIdParams, TaskRetriedResult, TaskSummary,
+    WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams,
+    WorkspaceOpenParams, WorkspaceOpenResult,
 };
 use kxai_shared::id::{AgentId, TaskId};
 use serde::Serialize;
@@ -179,6 +181,66 @@ impl DaemonClient {
                 RpcMethod::RetryTask,
                 TaskIdParams {
                     task_id: task_id.to_string(),
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn workspace_open(
+        &mut self,
+        task_id: &TaskId,
+    ) -> Result<WorkspaceOpenResult, ClientError> {
+        self.call(
+            RpcMethod::WorkspaceOpen,
+            WorkspaceOpenParams {
+                task_id: task_id.to_string(),
+            },
+        )
+        .await
+    }
+
+    pub async fn workspace_call(
+        &mut self,
+        workspace_id: impl Into<String>,
+        tool: impl Into<String>,
+        arguments: serde_json::Value,
+    ) -> Result<WorkspaceCallResult, ClientError> {
+        self.call(
+            RpcMethod::WorkspaceCall,
+            WorkspaceCallParams {
+                workspace_id: workspace_id.into(),
+                tool: tool.into(),
+                arguments,
+            },
+        )
+        .await
+    }
+
+    pub async fn workspace_commit(
+        &mut self,
+        workspace_id: impl Into<String>,
+    ) -> Result<(), ClientError> {
+        let _: WorkspaceClosedResult = self
+            .call(
+                RpcMethod::WorkspaceCommit,
+                WorkspaceIdParams {
+                    workspace_id: workspace_id.into(),
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn workspace_rollback(
+        &mut self,
+        workspace_id: impl Into<String>,
+    ) -> Result<(), ClientError> {
+        let _: WorkspaceClosedResult = self
+            .call(
+                RpcMethod::WorkspaceRollback,
+                WorkspaceIdParams {
+                    workspace_id: workspace_id.into(),
                 },
             )
             .await?;

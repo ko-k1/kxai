@@ -8,6 +8,7 @@ use kxai_core::runtime::RuntimeHandle;
 use kxai_protocol::DaemonStatusResult;
 
 use crate::ApplicationBehaviorFactory;
+use crate::workspace::WorkspaceService;
 
 use super::tasks::map_runtime_error;
 use super::{
@@ -30,6 +31,7 @@ pub struct DaemonApplication {
     agents: AgentService,
     chat: ChatService,
     events: EventService,
+    workspaces: WorkspaceService,
     provider_health: Arc<ProviderHealth>,
     behaviors: Arc<ApplicationBehaviorFactory>,
     status: DaemonStatusSettings,
@@ -42,6 +44,7 @@ impl DaemonApplication {
         events: EventService,
         provider_health: Arc<ProviderHealth>,
         behaviors: Arc<ApplicationBehaviorFactory>,
+        workspaces: WorkspaceService,
         status: DaemonStatusSettings,
     ) -> Self {
         Self {
@@ -50,6 +53,7 @@ impl DaemonApplication {
             chat: ChatService::new(behaviors.clone()),
             runtime,
             events,
+            workspaces,
             provider_health,
             behaviors,
             status,
@@ -71,6 +75,10 @@ impl DaemonApplication {
 
     pub fn events(&self) -> &EventService {
         &self.events
+    }
+
+    pub fn workspaces(&self) -> &WorkspaceService {
+        &self.workspaces
     }
 
     pub async fn status(&self) -> Result<DaemonStatusResult, DaemonApplicationError> {

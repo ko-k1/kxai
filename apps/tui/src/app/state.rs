@@ -19,6 +19,7 @@ use crate::session::SessionStore;
 use crate::shell::ShellSession;
 use crate::supervisor::OwnedTask;
 
+use super::config::RenderPreferences;
 use super::{chat, connection};
 
 pub struct ConnectionState {
@@ -128,11 +129,32 @@ pub struct ShellWorkspaceState {
     pub active_session: Option<Uuid>,
 }
 
-#[derive(Default)]
 pub struct RenderState {
+    pub preferences: RenderPreferences,
+    pub preferences_generation: u64,
     pub thinking_wave_phase: f64,
     pub chat_workspace: ChatWorkspaceRenderState,
     pub chat_panes: HashMap<ChatTabId, ChatPaneRenderState>,
+    pub last_shell_output_generation: u64,
+}
+
+impl RenderState {
+    pub(super) fn new(preferences: RenderPreferences) -> Self {
+        Self {
+            preferences,
+            preferences_generation: 0,
+            thinking_wave_phase: 0.0,
+            chat_workspace: ChatWorkspaceRenderState::default(),
+            chat_panes: HashMap::new(),
+            last_shell_output_generation: 0,
+        }
+    }
+}
+
+impl Default for RenderState {
+    fn default() -> Self {
+        Self::new(RenderPreferences::default())
+    }
 }
 
 #[derive(Default)]

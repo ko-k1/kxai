@@ -125,12 +125,24 @@ fn render_config(config: &DaemonFileConfig) -> String {
         "auto_compact_threshold",
         config.auto_compact_threshold,
     );
+    if let Some(mode) = config.repository_mode {
+        rows.push(vec![
+            "repository_mode".into(),
+            format!("{mode:?}").to_lowercase(),
+        ]);
+    }
     if let Some(path) = &config.repo_path {
         rows.push(vec!["repo_path".into(), path.display().to_string()]);
     }
     push_option(&mut rows, "http_port", config.http_port);
     if let Some(sandbox) = config.sandbox {
         rows.push(vec!["sandbox".into(), format!("{sandbox:?}")]);
+    }
+    if let Some(sandbox) = &config.agent_sandbox {
+        rows.push(vec!["agent_sandbox".into(), format!("{sandbox:?}")]);
+    }
+    if let Some(shell) = &config.agent_shell {
+        rows.push(vec!["agent_shell".into(), format!("{shell:?}")]);
     }
 
     if rows.is_empty() {
@@ -152,9 +164,12 @@ fn config_json(config: &DaemonFileConfig) -> serde_json::Value {
         "context_window": config.context_window,
         "auto_compact": config.auto_compact,
         "auto_compact_threshold": config.auto_compact_threshold,
+        "repository_mode": config.repository_mode.map(|mode| format!("{mode:?}").to_lowercase()),
         "repo_path": config.repo_path,
         "http_port": config.http_port,
-        "sandbox": config.sandbox.as_ref().map(|sandbox| format!("{sandbox:?}"))
+        "sandbox": config.sandbox.as_ref().map(|sandbox| format!("{sandbox:?}")),
+        "agent_sandbox": config.agent_sandbox.as_ref().map(|sandbox| format!("{sandbox:?}")),
+        "agent_shell": config.agent_shell.as_ref().map(|shell| format!("{shell:?}"))
     })
 }
 

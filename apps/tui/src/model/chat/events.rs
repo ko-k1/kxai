@@ -6,9 +6,9 @@ use kxai_core::chat::{
     CHAT_EVENT_CHANNEL_CAPACITY, ChatBackend, ChatConfig, ChatEvent, ConfirmationAction,
     ConversationalAgent,
 };
+use kxai_core::tool::AgentToolRuntime;
 #[cfg(test)]
 use kxai_core::tool::ChatMessage;
-use kxai_core::tool::Tool;
 use tokio::sync::mpsc;
 
 use crate::model::thinking::{ThinkingAnimation, ThinkingPattern};
@@ -187,12 +187,12 @@ impl ChatModel {
     pub fn switch_agent(
         &mut self,
         backend: Arc<dyn ChatBackend>,
-        tools: Vec<Arc<dyn Tool>>,
+        tools: impl Into<AgentToolRuntime>,
         config: ChatConfig,
         model_name: String,
     ) {
         self.backend = backend;
-        self.tools = tools;
+        self.tools = tools.into();
         self.config = config;
         self.invalidate_context_token_estimate();
         self.context_window = self.config.context_window;
@@ -210,7 +210,7 @@ impl ChatModel {
         ));
     }
 
-    pub fn replace_runtime(&mut self, tools: Vec<Arc<dyn Tool>>, model_name: String) {
+    pub fn replace_runtime(&mut self, tools: AgentToolRuntime, model_name: String) {
         if !self.agent_busy {
             self.tools = tools;
             self.invalidate_context_token_estimate();
@@ -218,9 +218,9 @@ impl ChatModel {
         }
     }
 
-    fn finish_pending_response(&mut self) {
+    fn finish_pending_response(&mut self) -> bool {
         let Some(footer) = self.pending_response_footer.take() else {
-            return;
+            return false;
         };
 
         match self.result_rx.try_recv() {
@@ -231,7 +231,7 @@ impl ChatModel {
             }
             Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
                 self.pending_response_footer = Some(footer);
-                return;
+                return false;
             }
             Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {}
         }
@@ -254,15 +254,19 @@ impl ChatModel {
             action: None,
         });
         self.scroll_to_end();
+        true
     }
 
-    pub fn poll_events(&mut self) {
+    pub fn poll_events(&mut self) -> bool {
+        let mut changed = false;
         if self.pending_input.is_some() && !self.agent_busy {
             self.start_processing();
+            changed = true;
         }
-        self.finish_pending_response();
+        changed |= self.finish_pending_response();
 
         while let Ok(event) = self.event_rx.try_recv() {
+            changed = true;
             match event {
                 ChatEvent::Retry(status) => {
                     if status.reset_partial
@@ -456,7 +460,8 @@ impl ChatModel {
                 }
             }
         }
-        self.finish_pending_response();
+        changed |= self.finish_pending_response();
+        changed
     }
 
     fn start_processing(&mut self) {
@@ -494,7 +499,7 @@ impl ChatModel {
         self.active_turn_had_tool = false;
 
         let handle = tokio::spawn(async move {
-            let mut agent = ConversationalAgent::new(backend, tools, config);
+            let mut agent = ConversationalAgent::with_runtime(backend, tools, config);
             agent.conversation.messages = messages;
             agent.conversation.request_context.previous_manifest = previous_manifest;
             let result = if let Some(failed) = retry {
@@ -515,15 +520,17 @@ impl ChatModel {
         self.task_handle = Some(handle);
     }
 
-    pub fn advance_thinking(&mut self) {
+    pub fn advance_thinking(&mut self, elapsed: Duration) -> bool {
+        let mut changed = false;
         if let Some(ref mut anim) = self.thinking_anim {
-            anim.advance();
+            changed |= anim.advance_elapsed(elapsed);
         }
         for entry in &mut self.entries {
             if let Some(ToolActionState::Running { animation, .. }) = &mut entry.action {
-                animation.advance();
+                changed |= animation.advance_elapsed(elapsed);
             }
         }
+        changed
     }
 
     fn finish_tool_action(&mut self, id: &str, succeeded: bool, output: String) -> bool {
@@ -620,10 +627,11 @@ mod tests {
         chat.max_scroll = 12;
         chat.scroll = 4;
         chat.auto_scroll = false;
+        assert!(!chat.poll_events());
 
         tx.try_send(ChatEvent::Token("first streamed row".into()))
             .unwrap();
-        chat.poll_events();
+        assert!(chat.poll_events());
 
         assert_eq!(chat.scroll, 4);
         assert!(!chat.auto_scroll);
@@ -740,7 +748,7 @@ mod tests {
                 *started_at = Instant::now() - Duration::from_secs(3);
             }
         }
-        chat.advance_thinking();
+        chat.advance_thinking(Duration::from_millis(100));
         assert!(chat.entries.iter().filter_map(|entry| entry.action.as_ref()).all(
             |action| matches!(action, ToolActionState::Running { animation, .. } if animation.current() == "⠛")
         ));

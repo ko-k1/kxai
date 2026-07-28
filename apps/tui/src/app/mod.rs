@@ -5,7 +5,10 @@ mod project_context;
 mod shell;
 mod state;
 
-pub(crate) use self::config::{initialize_project_config, persist_allow_destructive};
+pub(crate) use self::config::{
+    RenderPreferences, SynchronizedOutputMode, initialize_project_config,
+    persist_allow_destructive, persist_render_preferences,
+};
 
 use std::path::PathBuf;
 
@@ -55,8 +58,13 @@ impl App {
             },
             overlay: OverlayState::default(),
             shell: ShellWorkspaceState::default(),
-            render: RenderState::default(),
+            render: RenderState::new(config::load_render_preferences()),
         }
+    }
+
+    pub(crate) fn apply_render_preferences(&mut self, preferences: RenderPreferences) {
+        self.render.preferences = preferences;
+        self.render.preferences_generation = self.render.preferences_generation.wrapping_add(1);
     }
     pub fn chat_model(&self) -> Option<&ChatModel> {
         self.chat

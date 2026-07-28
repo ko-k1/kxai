@@ -8,7 +8,9 @@ use kxai_core::chat::{
     ConfirmationAction, ConversationalAgent,
 };
 use kxai_core::chat::{ChatFailure, ChatRetryStatus, ChatStreamDelta, LlmRequestContext};
-use kxai_core::tool::{ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult};
+use kxai_core::tool::{
+    AgentToolRuntime, ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult, TurnTransaction,
+};
 use kxai_shared::error::ProviderErrorKind;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -829,4 +831,71 @@ async fn uncertain_interruption_disables_retry() {
     let error = agent.retry_failed_turn(tx).await.unwrap_err();
     assert!(error.to_string().contains("side effects"));
     assert!(agent.conversation.messages.is_empty());
+}
+
+#[derive(Default)]
+struct RecordingTransaction {
+    begins: AtomicUsize,
+    commits: AtomicUsize,
+    rollbacks: AtomicUsize,
+}
+
+#[async_trait]
+impl TurnTransaction for RecordingTransaction {
+    async fn begin(&self) -> Result<(), String> {
+        self.begins.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn commit(&self) -> Result<(), String> {
+        self.commits.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    async fn rollback(&self) -> Result<(), String> {
+        self.rollbacks.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn successful_turn_commits_transaction_before_done() {
+    let transaction = Arc::new(RecordingTransaction::default());
+    let runtime = AgentToolRuntime::new(Vec::new(), Some(transaction.clone()));
+    let mut agent = ConversationalAgent::with_runtime(
+        Arc::new(TestBackend::new()),
+        runtime,
+        ChatConfig::default(),
+    );
+    let (tx, mut rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+
+    agent.process_turn("hello".into(), tx).await.unwrap();
+
+    assert_eq!(transaction.begins.load(Ordering::SeqCst), 1);
+    assert_eq!(transaction.commits.load(Ordering::SeqCst), 1);
+    assert_eq!(transaction.rollbacks.load(Ordering::SeqCst), 0);
+    while let Some(event) = rx.recv().await {
+        if matches!(event, ChatEvent::Done) {
+            assert_eq!(transaction.commits.load(Ordering::SeqCst), 1);
+            break;
+        }
+    }
+}
+
+#[tokio::test]
+async fn provider_failure_rolls_back_transaction() {
+    let transaction = Arc::new(RecordingTransaction::default());
+    let runtime = AgentToolRuntime::new(Vec::new(), Some(transaction.clone()));
+    let backend = Arc::new(FailThenSuccessBackend {
+        calls: AtomicUsize::new(0),
+        requests: Mutex::new(Vec::new()),
+    });
+    let mut agent = ConversationalAgent::with_runtime(backend, runtime, ChatConfig::default());
+    let (tx, _rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+
+    assert!(agent.process_turn("hello".into(), tx).await.is_err());
+
+    assert_eq!(transaction.begins.load(Ordering::SeqCst), 1);
+    assert_eq!(transaction.commits.load(Ordering::SeqCst), 0);
+    assert_eq!(transaction.rollbacks.load(Ordering::SeqCst), 1);
 }

@@ -10,20 +10,152 @@ use crate::daemon::{DaemonChatBackend, DaemonHandle, SharedDaemonEndpoint};
 use crate::model::chat::AgentType;
 
 const PROJECT_CONFIG: &str = r#"# Project init config — overrides .kxai/ defaults
-# Set true to skip confirmation for write_file, run_command, and run_agent_task.
+# Set true to skip confirmation for edit_file, write_file, run_command, and run_agent_task.
 allow_destructive = false
 "#;
-const PROJECT_IGNORE: &str = r#"# Agent ignore patterns (glob syntax, one per line)
-# .git/
-# target/
-# node_modules/
-"#;
+const PROJECT_IGNORE: &str = kxai_infrastructure::tools::DEFAULT_AGENTIGNORE;
+
+pub(crate) const MIN_RENDER_FPS: u16 = 10;
+pub(crate) const MAX_RENDER_FPS: u16 = 240;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SynchronizedOutputMode {
+    Auto,
+    On,
+    Off,
+}
+
+impl SynchronizedOutputMode {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::On,
+            Self::On => Self::Off,
+            Self::Off => Self::Auto,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::On => "On",
+            Self::Off => "Off",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RenderPreferences {
+    pub fps: u16,
+    pub synchronized_output: SynchronizedOutputMode,
+}
+
+impl Default for RenderPreferences {
+    fn default() -> Self {
+        Self {
+            fps: 60,
+            synchronized_output: SynchronizedOutputMode::Auto,
+        }
+    }
+}
+
+impl RenderPreferences {
+    pub(crate) fn validate(self) -> Result<Self, String> {
+        if !(MIN_RENDER_FPS..=MAX_RENDER_FPS).contains(&self.fps) {
+            return Err(format!(
+                "render FPS must be in {MIN_RENDER_FPS}..={MAX_RENDER_FPS}, got {}",
+                self.fps
+            ));
+        }
+        Ok(self)
+    }
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct TuiConfig {
+    render: RenderPreferences,
+}
+
+pub(crate) fn load_render_preferences() -> RenderPreferences {
+    static INVALID_CONFIG_WARNING: std::sync::Once = std::sync::Once::new();
+
+    let path = tui_config_path();
+    match load_render_preferences_from(&path) {
+        Ok(preferences) => preferences,
+        Err(error) => {
+            INVALID_CONFIG_WARNING.call_once(|| {
+                tracing::warn!(
+                    path = %path.display(),
+                    %error,
+                    "invalid TUI render configuration; using defaults"
+                );
+            });
+            RenderPreferences::default()
+        }
+    }
+}
+
+pub(crate) fn persist_render_preferences(preferences: &RenderPreferences) -> Result<(), String> {
+    persist_render_preferences_to(&tui_config_path(), preferences)
+}
+
+fn load_render_preferences_from(path: &Path) -> Result<RenderPreferences, String> {
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(RenderPreferences::default());
+        }
+        Err(error) => return Err(format!("could not read configuration: {error}")),
+    };
+    let config = toml::from_str::<TuiConfig>(&contents)
+        .map_err(|error| format!("could not parse configuration: {error}"))?;
+    config.render.validate()
+}
+
+fn persist_render_preferences_to(
+    path: &Path,
+    preferences: &RenderPreferences,
+) -> Result<(), String> {
+    preferences.validate()?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("could not create config directory: {error}"))?;
+    }
+    let contents = toml::to_string_pretty(&TuiConfig {
+        render: *preferences,
+    })
+    .map_err(|error| format!("could not encode configuration: {error}"))?;
+    std::fs::write(path, contents)
+        .map_err(|error| format!("could not save {}: {error}", path.display()))
+}
+
+fn tui_config_path() -> PathBuf {
+    platform_config_root().join("kxai").join("tui.toml")
+}
+
+fn platform_config_root() -> PathBuf {
+    if cfg!(windows) {
+        if let Some(base) = std::env::var_os("APPDATA").or_else(|| std::env::var_os("LOCALAPPDATA"))
+        {
+            return PathBuf::from(base);
+        }
+    } else {
+        if let Some(base) = std::env::var_os("XDG_CONFIG_HOME") {
+            return PathBuf::from(base);
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join(".config");
+        }
+    }
+    std::env::temp_dir().join("kxai-tui-config")
+}
 
 pub(crate) fn initialize_project_config(current_dir: &Path) -> std::io::Result<PathBuf> {
     let koteli_dir = current_dir.join(".koteli");
     std::fs::create_dir_all(&koteli_dir)?;
     write_new_config_file(&koteli_dir.join("koteli.toml"), PROJECT_CONFIG)?;
     write_new_config_file(&koteli_dir.join(".agentignore"), PROJECT_IGNORE)?;
+    write_new_config_file(&current_dir.join(".agentignore"), PROJECT_IGNORE)?;
     Ok(koteli_dir)
 }
 
@@ -119,31 +251,42 @@ pub(super) fn load_agent_tools(
     daemon_client: Option<Arc<Mutex<DaemonClient>>>,
     daemon_project_root: Option<&str>,
     profile_permissions: Option<ToolPermissions>,
-    ignore_set: Option<globset::GlobSet>,
-) -> Vec<Arc<dyn kxai_core::tool::Tool>> {
+    _ignore_set: Option<globset::GlobSet>,
+) -> Result<kxai_core::tool::AgentToolRuntime, String> {
     let permissions = profile_permissions.unwrap_or(ToolPermissions {
         read: true,
         write: agent_type.allows_write(),
-        bash: false,
+        bash: agent_type.allows_write(),
     });
+    let chat_config = load_chat_config(Path::new(root_dir)).unwrap_or_default();
+    let shell_mode = chat_config
+        .agent_shell
+        .map(|config| config.mode)
+        .unwrap_or_default();
+    let mut runtime = kxai_application::chat_tools::per_agent_runtime_with_shell(
+        root_dir,
+        permissions,
+        shell_mode,
+        chat_config.agent_sandbox.as_ref(),
+    )
+    .map_err(|error| error.to_string())?;
     if let Some(client) = daemon_client.filter(|_| {
         daemon_project_root
             .is_some_and(|daemon_root| same_directory(Path::new(root_dir), Path::new(daemon_root)))
-    }) {
-        kxai_application::chat_tools::tools_with_daemon_agent(
-            root_dir,
-            permissions,
-            client,
-            ignore_set,
-        )
-    } else {
-        kxai_application::chat_tools::per_agent_tools(root_dir, permissions, ignore_set)
+    }) && permissions.write
+    {
+        runtime.push_tool(Arc::new(
+            kxai_application::chat_tools::DaemonRunAgentTask::new(client),
+        ));
     }
+    Ok(runtime)
 }
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct ChatCfg {
     allow_destructive: Option<bool>,
+    agent_sandbox: Option<kxai_infrastructure::process::AgentSandboxConfig>,
+    agent_shell: Option<kxai_infrastructure::process::AgentShellConfig>,
 }
 
 fn load_chat_config(project_root: &Path) -> Option<ChatCfg> {
@@ -219,6 +362,63 @@ mod tests {
     }
 
     #[test]
+    fn render_preferences_default_when_configuration_is_missing() {
+        let root = test_dir("render-default");
+        assert_eq!(
+            load_render_preferences_from(&root.join("missing.toml")).unwrap(),
+            RenderPreferences::default()
+        );
+    }
+
+    #[test]
+    fn render_preferences_round_trip_custom_fps() {
+        let root = test_dir("render-round-trip");
+        let path = root.join("tui.toml");
+        let preferences = RenderPreferences {
+            fps: 73,
+            synchronized_output: SynchronizedOutputMode::On,
+        };
+
+        persist_render_preferences_to(&path, &preferences).unwrap();
+        assert_eq!(load_render_preferences_from(&path).unwrap(), preferences);
+        let contents = std::fs::read_to_string(&path).unwrap();
+        assert!(contents.contains("[render]"));
+        assert!(contents.contains("fps = 73"));
+        assert!(contents.contains("synchronized_output = \"on\""));
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn malformed_and_out_of_range_render_preferences_are_rejected() {
+        let root = test_dir("render-errors");
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("tui.toml");
+
+        std::fs::write(&path, "[render]\nfps = \"fast\"\n").unwrap();
+        assert!(load_render_preferences_from(&path).is_err());
+
+        std::fs::write(
+            &path,
+            "[render]\nfps = 241\nsynchronized_output = \"auto\"\n",
+        )
+        .unwrap();
+        assert!(load_render_preferences_from(&path).is_err());
+        assert!(
+            persist_render_preferences_to(
+                &path,
+                &RenderPreferences {
+                    fps: 9,
+                    synchronized_output: SynchronizedOutputMode::Off,
+                }
+            )
+            .is_err()
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn connected_sessions_use_the_daemon_config_directory() {
         let root = test_dir("session-root");
 
@@ -240,10 +440,12 @@ mod tests {
                 bash: false,
             }),
             None,
-        );
+        )
+        .unwrap();
 
         assert!(tools.iter().all(|tool| tool.def().name != "bash"));
         assert!(tools.iter().any(|tool| tool.def().name == "read_file"));
+        assert!(tools.iter().any(|tool| tool.def().name == "edit_file"));
         assert!(tools.iter().any(|tool| tool.def().name == "write_file"));
 
         std::fs::remove_dir_all(root).unwrap();
@@ -291,7 +493,8 @@ mod tests {
             Some(&other_root.to_string_lossy()),
             None,
             None,
-        );
+        )
+        .unwrap();
         assert!(
             different
                 .iter()
@@ -305,7 +508,8 @@ mod tests {
             Some(&local),
             None,
             None,
-        );
+        )
+        .unwrap();
         assert!(same.iter().any(|tool| tool.def().name == "run_agent_task"));
 
         let read_only = load_agent_tools(
@@ -319,7 +523,8 @@ mod tests {
                 bash: false,
             }),
             None,
-        );
+        )
+        .unwrap();
         assert!(
             read_only
                 .iter()

@@ -113,6 +113,14 @@ impl App {
                 .map(|profile| profile.tool_permissions),
             ignore_set,
         );
+        let tools = match tools {
+            Ok(tools) => tools,
+            Err(error) => {
+                self.connection.status_message = error.clone();
+                self.notify_focused_chat(format!("Agent activation failed: {error}"));
+                return;
+            }
+        };
         let allow_destructive =
             resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
         let config = ChatConfig {
@@ -254,7 +262,8 @@ impl App {
                 .get(agent_type.profile_name())
                 .map(|profile| profile.tool_permissions),
             ignore_set,
-        );
+        )
+        .ok()?;
         let allow_destructive =
             resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
         let config = ChatConfig {
@@ -324,6 +333,13 @@ impl App {
                 .map(|profile| profile.tool_permissions),
             ignore_set,
         );
+        let tools = match tools {
+            Ok(tools) => tools,
+            Err(error) => {
+                self.connection.status_message = format!("Agent activation failed: {error}");
+                return;
+            }
+        };
         let allow_destructive =
             resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
         let config = ChatConfig {
@@ -528,6 +544,9 @@ impl App {
                     .map(|profile| profile.tool_permissions),
                 ignore_set.clone(),
             );
+            let Ok(tools) = tools else {
+                continue;
+            };
             let model = profiles
                 .get(agent.profile_name())
                 .map(|profile| profile.model.clone())

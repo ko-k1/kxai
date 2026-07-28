@@ -1,11 +1,11 @@
-use std::io;
+use std::io::{self, BufWriter, IsTerminal, Write};
 use std::time::{Duration, Instant};
 
 use crossterm::{
     cursor::Show,
     event::{
         DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
-        EnableFocusChange, EnableMouseCapture, Event, KeyboardEnhancementFlags,
+        EnableFocusChange, EnableMouseCapture, Event, KeyboardEnhancementFlags, MouseEventKind,
         PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
     },
     execute,
@@ -13,10 +13,17 @@ use crossterm::{
 };
 use ratatui::{Terminal, backend::CrosstermBackend};
 
-use crate::app::App;
+use crate::app::{App, SynchronizedOutputMode};
 use crate::event::{handle_key, handle_mouse, handle_paste};
 
 const DIAGNOSTIC_LOG_INTERVAL: Duration = Duration::from_secs(5);
+const MAINTENANCE_INTERVAL: Duration = Duration::from_millis(100);
+const MIN_TERMINAL_POLL_WAIT: Duration = Duration::from_millis(1);
+const EVENT_BATCH_BUDGET: Duration = Duration::from_millis(2);
+const MAX_EVENT_BATCH: usize = 256;
+const TERMINAL_BUFFER_CAPACITY: usize = 64 * 1024;
+const SYNCHRONIZED_OUTPUT_BEGIN: &[u8] = b"\x1b[?2026h";
+const SYNCHRONIZED_OUTPUT_END: &[u8] = b"\x1b[?2026l";
 #[cfg(windows)]
 const CONSOLE_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -79,6 +86,8 @@ trait TerminalControl {
     fn push_keyboard_enhancement(&mut self) -> io::Result<()>;
     fn pop_keyboard_enhancement(&mut self) -> io::Result<()>;
     fn show_cursor(&mut self) -> io::Result<()>;
+    fn begin_synchronized_output(&mut self) -> io::Result<()>;
+    fn end_synchronized_output(&mut self) -> io::Result<()>;
 
     #[cfg(windows)]
     fn console_input_mode(&mut self) -> io::Result<u32> {
@@ -155,6 +164,18 @@ impl TerminalControl for SystemTerminalControl {
         execute!(io::stdout(), Show)
     }
 
+    fn begin_synchronized_output(&mut self) -> io::Result<()> {
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(SYNCHRONIZED_OUTPUT_BEGIN)?;
+        stdout.flush()
+    }
+
+    fn end_synchronized_output(&mut self) -> io::Result<()> {
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(SYNCHRONIZED_OUTPUT_END)?;
+        stdout.flush()
+    }
+
     #[cfg(windows)]
     fn console_input_mode(&mut self) -> io::Result<u32> {
         windows_console::input_mode()
@@ -213,6 +234,7 @@ struct TerminalSession<C: TerminalControl> {
     control: C,
     completed: CompletedTerminalSteps,
     diagnostics: DiagnosticLogLimiter,
+    synchronized_frame_open: bool,
     #[cfg(windows)]
     next_console_health_check: Instant,
 }
@@ -223,6 +245,7 @@ impl<C: TerminalControl> TerminalSession<C> {
             control,
             completed: CompletedTerminalSteps::default(),
             diagnostics: DiagnosticLogLimiter::default(),
+            synchronized_frame_open: false,
             #[cfg(windows)]
             next_console_health_check: Instant::now() + CONSOLE_HEALTH_CHECK_INTERVAL,
         };
@@ -345,6 +368,16 @@ impl<C: TerminalControl> TerminalSession<C> {
     fn cleanup(&mut self) -> io::Result<()> {
         let mut failures = Vec::new();
 
+        if self.synchronized_frame_open {
+            let result = self.control.end_synchronized_output();
+            Self::finish_cleanup_step(
+                &mut self.synchronized_frame_open,
+                "end synchronized output",
+                result,
+                &mut failures,
+            );
+        }
+
         if self.completed.keyboard_enhancement {
             let result = self.control.pop_keyboard_enhancement();
             Self::finish_cleanup_step(
@@ -444,6 +477,30 @@ impl<C: TerminalControl> TerminalSession<C> {
             failures.push(format!("{name}: {error}"));
         }
     }
+
+    fn synchronized_output<T>(
+        &mut self,
+        enabled: bool,
+        body: impl FnOnce() -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        if !enabled {
+            return body();
+        }
+
+        self.control.begin_synchronized_output()?;
+        self.synchronized_frame_open = true;
+        let result = body();
+        let end_result = self.control.end_synchronized_output();
+        if end_result.is_ok() {
+            self.synchronized_frame_open = false;
+        }
+
+        match (result, end_result) {
+            (Err(error), _) => Err(error),
+            (Ok(_), Err(error)) => Err(error.into()),
+            (Ok(value), Ok(())) => Ok(value),
+        }
+    }
 }
 
 impl<C: TerminalControl> Drop for TerminalSession<C> {
@@ -484,51 +541,370 @@ where
     }
 }
 
+struct FrameSchedule {
+    fps: u16,
+    frame_interval: Duration,
+    next_maintenance: Instant,
+    next_probe: Instant,
+    next_frame: Instant,
+    render_pending: bool,
+    high_frequency: bool,
+}
+
+impl FrameSchedule {
+    fn new(now: Instant, fps: u16) -> Self {
+        Self {
+            fps,
+            frame_interval: frame_interval(fps),
+            next_maintenance: now,
+            next_probe: now,
+            next_frame: now,
+            render_pending: true,
+            high_frequency: false,
+        }
+    }
+
+    fn maintenance_due(&self, now: Instant) -> bool {
+        now >= self.next_maintenance
+    }
+
+    fn maintenance_processed(&mut self, now: Instant) {
+        self.next_maintenance =
+            advance_anchored_deadline(self.next_maintenance, MAINTENANCE_INTERVAL, now);
+    }
+
+    fn set_high_frequency(&mut self, active: bool, now: Instant) {
+        if active && !self.high_frequency {
+            self.next_probe = now;
+        }
+        self.high_frequency = active;
+    }
+
+    fn probe_due(&self, now: Instant) -> bool {
+        self.high_frequency && now >= self.next_probe
+    }
+
+    fn probe_processed(&mut self, now: Instant) {
+        self.next_probe = advance_anchored_deadline(self.next_probe, self.frame_interval, now);
+    }
+
+    fn request_render(&mut self) -> bool {
+        let coalesced = self.render_pending;
+        self.render_pending = true;
+        coalesced
+    }
+
+    fn request_immediate_render(&mut self, now: Instant) -> bool {
+        let coalesced = self.render_pending;
+        self.render_pending = true;
+        self.next_frame = now;
+        coalesced
+    }
+
+    fn frame_due(&self, now: Instant) -> bool {
+        self.render_pending && now >= self.next_frame
+    }
+
+    fn frame_rendered(&mut self, now: Instant) -> u64 {
+        let missed = now.saturating_duration_since(self.next_frame).as_nanos()
+            / self.frame_interval.as_nanos();
+        self.render_pending = false;
+        self.next_frame = advance_anchored_deadline(self.next_frame, self.frame_interval, now);
+        missed.try_into().unwrap_or(u64::MAX)
+    }
+
+    fn reconfigure(&mut self, fps: u16, now: Instant) {
+        if self.fps == fps {
+            return;
+        }
+        self.fps = fps;
+        self.frame_interval = frame_interval(fps);
+        self.next_probe = now;
+        self.next_frame = now;
+        self.render_pending = true;
+    }
+
+    fn wait_timeout(&self, now: Instant) -> Duration {
+        let mut deadline = self.next_maintenance;
+        if self.high_frequency {
+            deadline = deadline.min(self.next_probe);
+        }
+        if self.render_pending {
+            deadline = deadline.min(self.next_frame);
+        }
+        clamp_terminal_poll_wait(deadline.saturating_duration_since(now))
+    }
+}
+
+fn frame_interval(fps: u16) -> Duration {
+    Duration::from_nanos(1_000_000_000_u64.div_ceil(u64::from(fps.max(1))))
+}
+
+fn advance_anchored_deadline(deadline: Instant, interval: Duration, now: Instant) -> Instant {
+    let intervals = now
+        .saturating_duration_since(deadline)
+        .as_nanos()
+        .checked_div(interval.as_nanos())
+        .unwrap_or(0)
+        .saturating_add(1);
+    u32::try_from(intervals).map_or(now + interval, |intervals| {
+        deadline + interval.saturating_mul(intervals)
+    })
+}
+
+fn clamp_terminal_poll_wait(wait: Duration) -> Duration {
+    if !wait.is_zero() && wait < MIN_TERMINAL_POLL_WAIT {
+        MIN_TERMINAL_POLL_WAIT
+    } else {
+        wait
+    }
+}
+
+#[derive(Default)]
+struct EventBatch {
+    events: Vec<Event>,
+    coalesced_events: u64,
+    total_events: usize,
+}
+
+impl EventBatch {
+    fn push(&mut self, event: Event) {
+        self.total_events = self.total_events.saturating_add(1);
+        let replaceable = matches!(
+            event,
+            Event::Mouse(mouse) if mouse.kind == MouseEventKind::Moved
+        ) || matches!(event, Event::Resize(_, _));
+        let replaces_last = replaceable
+            && self.events.last().is_some_and(|previous| {
+                matches!(
+                    (previous, &event),
+                    (Event::Mouse(left), Event::Mouse(right))
+                        if left.kind == MouseEventKind::Moved
+                            && right.kind == MouseEventKind::Moved
+                ) || matches!(
+                    (previous, &event),
+                    (Event::Resize(_, _), Event::Resize(_, _))
+                )
+            });
+        if replaces_last {
+            if let Some(last) = self.events.last_mut() {
+                *last = event;
+                self.coalesced_events = self.coalesced_events.saturating_add(1);
+            }
+        } else {
+            self.events.push(event);
+        }
+    }
+}
+
+fn read_event_batch(first: Event) -> io::Result<EventBatch> {
+    let started = Instant::now();
+    let mut batch = EventBatch::default();
+    batch.push(first);
+    while batch.total_events < MAX_EVENT_BATCH
+        && started.elapsed() < EVENT_BATCH_BUDGET
+        && crossterm::event::poll(Duration::ZERO)?
+    {
+        batch.push(crossterm::event::read()?);
+    }
+    Ok(batch)
+}
+
+struct RenderMetrics {
+    started: Instant,
+    rendered_frames: u64,
+    coalesced_frames: u64,
+    coalesced_events: u64,
+    late_frames: u64,
+    total_draw_time: Duration,
+    max_draw_time: Duration,
+    largest_input_batch: usize,
+}
+
+impl RenderMetrics {
+    fn new(now: Instant) -> Self {
+        Self {
+            started: now,
+            rendered_frames: 0,
+            coalesced_frames: 0,
+            coalesced_events: 0,
+            late_frames: 0,
+            total_draw_time: Duration::ZERO,
+            max_draw_time: Duration::ZERO,
+            largest_input_batch: 0,
+        }
+    }
+
+    fn request(&mut self, coalesced: bool) {
+        self.coalesced_frames += u64::from(coalesced);
+    }
+
+    fn input_batch(&mut self, size: usize, coalesced_events: u64) {
+        self.largest_input_batch = self.largest_input_batch.max(size);
+        self.coalesced_events = self.coalesced_events.saturating_add(coalesced_events);
+    }
+
+    fn frame(&mut self, draw_time: Duration, missed: u64) {
+        self.rendered_frames = self.rendered_frames.saturating_add(1);
+        self.late_frames = self.late_frames.saturating_add(missed);
+        self.total_draw_time = self.total_draw_time.saturating_add(draw_time);
+        self.max_draw_time = self.max_draw_time.max(draw_time);
+    }
+
+    fn log_if_due(&mut self, now: Instant) {
+        if now.saturating_duration_since(self.started) < DIAGNOSTIC_LOG_INTERVAL {
+            return;
+        }
+        let average_draw_us = if self.rendered_frames == 0 {
+            0
+        } else {
+            self.total_draw_time.as_micros() / u128::from(self.rendered_frames)
+        };
+        tracing::debug!(
+            rendered_frames = self.rendered_frames,
+            coalesced_frames = self.coalesced_frames,
+            coalesced_events = self.coalesced_events,
+            late_frames = self.late_frames,
+            average_draw_us,
+            max_draw_us = self.max_draw_time.as_micros(),
+            largest_input_batch = self.largest_input_batch,
+            "TUI render metrics"
+        );
+        *self = Self::new(now);
+    }
+}
+
+type BufferedTerminal = Terminal<CrosstermBackend<BufWriter<io::Stdout>>>;
+
 pub fn run(app: &mut App) -> anyhow::Result<()> {
     with_terminal_session(SystemTerminalControl, |session| {
-        let backend = CrosstermBackend::new(io::stdout());
+        let writer = BufWriter::with_capacity(TERMINAL_BUFFER_CAPACITY, io::stdout());
+        let backend = CrosstermBackend::new(writer);
         let mut terminal = Terminal::new(backend)?;
-        terminal.clear()?;
-        run_loop(&mut terminal, app, Duration::from_millis(100), session)
+        run_loop(&mut terminal, app, session)
     })
 }
 
 fn run_loop<C: TerminalControl>(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    terminal: &mut BufferedTerminal,
     app: &mut App,
-    tick_rate: Duration,
     session: &mut TerminalSession<C>,
 ) -> anyhow::Result<()> {
+    let started = Instant::now();
+    let mut schedule = FrameSchedule::new(started, app.render.preferences.fps);
+    let mut metrics = RenderMetrics::new(started);
+    let mut preferences_generation = app.render.preferences_generation;
+    let mut focused = true;
+    let mut clear_pending = true;
+    let mut last_animation_update = started;
+
     loop {
         session.maintain_console_mode();
-        crate::update::tick(app);
+        let now = Instant::now();
+        if preferences_generation != app.render.preferences_generation {
+            preferences_generation = app.render.preferences_generation;
+            schedule.reconfigure(app.render.preferences.fps, now);
+        }
 
-        terminal.draw(|f| crate::view::draw(f, app))?;
-
-        if crossterm::event::poll(tick_rate)? {
-            let event = crossterm::event::read()?;
-            if recover_for_event(session, &event) {
-                terminal.clear()?;
-                terminal.draw(|f| crate::view::draw(f, app))?;
-                continue;
+        schedule.set_high_frequency(focused && crate::update::has_high_frequency_work(app), now);
+        if schedule.maintenance_due(now) {
+            if crate::update::maintenance_tick(app) {
+                let coalesced = schedule.request_render();
+                metrics.request(coalesced);
             }
+            schedule.maintenance_processed(now);
+        }
+        if schedule.probe_due(now) {
+            let elapsed = now.saturating_duration_since(last_animation_update);
+            last_animation_update = now;
+            if crate::update::poll_visible(app, elapsed, focused) {
+                let coalesced = schedule.request_render();
+                metrics.request(coalesced);
+            }
+            schedule.probe_processed(now);
+        } else if !focused {
+            last_animation_update = now;
+        }
 
-            match event {
-                Event::Key(key) => {
-                    let quit = handle_key(key, app);
-                    if quit {
-                        return Ok(());
+        if crossterm::event::poll(schedule.wait_timeout(Instant::now()))? {
+            let batch = read_event_batch(crossterm::event::read()?)?;
+            metrics.input_batch(batch.total_events, batch.coalesced_events);
+            for event in batch.events {
+                if recover_for_event(session, &event) {
+                    focused = true;
+                    clear_pending = true;
+                    let coalesced = schedule.request_immediate_render(Instant::now());
+                    metrics.request(coalesced);
+                    continue;
+                }
+                match event {
+                    Event::Key(key) => {
+                        let quit = handle_key(key, app);
+                        if quit {
+                            return Ok(());
+                        }
                     }
+                    Event::Mouse(mouse) => {
+                        handle_mouse(mouse, app);
+                    }
+                    Event::Paste(text) => {
+                        handle_paste(&text, app);
+                    }
+                    Event::FocusLost => {
+                        focused = false;
+                        schedule.set_high_frequency(false, Instant::now());
+                    }
+                    Event::FocusGained | Event::Resize(_, _) => {}
                 }
-                Event::Mouse(mouse) => {
-                    handle_mouse(mouse, app);
-                }
-                Event::Paste(text) => {
-                    handle_paste(&text, app);
-                }
-                Event::FocusGained | Event::FocusLost | Event::Resize(_, _) => {}
+                let coalesced = schedule.request_render();
+                metrics.request(coalesced);
             }
         }
+
+        let now = Instant::now();
+        if preferences_generation != app.render.preferences_generation {
+            preferences_generation = app.render.preferences_generation;
+            schedule.reconfigure(app.render.preferences.fps, now);
+        }
+        if schedule.frame_due(now) {
+            // Terminal::draw diffs the new buffer against the previous frame, so only changed
+            // cells are written to the backend. The schedule prevents needless view rebuilds.
+            let synchronized =
+                synchronized_output_enabled(app.render.preferences.synchronized_output);
+            let draw_started = Instant::now();
+            session.synchronized_output(synchronized, || {
+                if clear_pending {
+                    terminal.clear()?;
+                }
+                terminal.draw(|f| crate::view::draw(f, app))?;
+                Ok(())
+            })?;
+            clear_pending = false;
+            let completed = Instant::now();
+            let missed = schedule.frame_rendered(completed);
+            metrics.frame(completed.saturating_duration_since(draw_started), missed);
+        }
+        metrics.log_if_due(Instant::now());
+    }
+}
+
+fn synchronized_output_enabled(mode: SynchronizedOutputMode) -> bool {
+    synchronized_output_enabled_for(
+        mode,
+        io::stdout().is_terminal(),
+        std::env::var("TERM").ok().as_deref(),
+    )
+}
+
+fn synchronized_output_enabled_for(
+    mode: SynchronizedOutputMode,
+    is_terminal: bool,
+    term: Option<&str>,
+) -> bool {
+    match mode {
+        SynchronizedOutputMode::On => true,
+        SynchronizedOutputMode::Off => false,
+        SynchronizedOutputMode::Auto => is_terminal && term != Some("dumb"),
     }
 }
 
@@ -581,6 +957,195 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn frame_schedule_coalesces_event_bursts_without_advancing_maintenance() {
+        let start = Instant::now();
+        let mut schedule = FrameSchedule::new(start, 60);
+
+        assert!(schedule.maintenance_due(start));
+        schedule.maintenance_processed(start);
+        assert!(schedule.frame_due(start));
+        schedule.frame_rendered(start);
+
+        assert!(!schedule.request_render());
+        assert!(schedule.request_render());
+
+        assert!(!schedule.frame_due(start + Duration::from_millis(16)));
+        assert!(schedule.frame_due(start + frame_interval(60)));
+        assert!(!schedule.maintenance_due(start + Duration::from_millis(99)));
+        assert!(schedule.maintenance_due(start + MAINTENANCE_INTERVAL));
+    }
+
+    #[test]
+    fn idle_schedule_waits_only_for_maintenance() {
+        let start = Instant::now();
+        let mut schedule = FrameSchedule::new(start, 60);
+        schedule.maintenance_processed(start);
+        schedule.frame_rendered(start);
+
+        assert_eq!(
+            schedule.wait_timeout(start + Duration::from_millis(10)),
+            Duration::from_millis(90)
+        );
+        assert!(!schedule.render_pending);
+    }
+
+    #[test]
+    fn schedule_uses_custom_fps_and_nearest_probe_deadline() {
+        let start = Instant::now();
+        let mut schedule = FrameSchedule::new(start, 73);
+        schedule.maintenance_processed(start);
+        schedule.frame_rendered(start);
+        schedule.set_high_frequency(true, start);
+        schedule.probe_processed(start);
+        schedule.request_render();
+        assert_eq!(
+            schedule.wait_timeout(start + Duration::from_millis(1)),
+            frame_interval(73).saturating_sub(Duration::from_millis(1))
+        );
+    }
+
+    #[test]
+    fn terminal_recovery_can_force_an_immediate_frame() {
+        let start = Instant::now();
+        let mut schedule = FrameSchedule::new(start, 60);
+        schedule.maintenance_processed(start);
+        schedule.frame_rendered(start);
+        assert!(!schedule.frame_due(start + Duration::from_millis(1)));
+
+        let recovery_time = start + Duration::from_millis(1);
+        schedule.request_immediate_render(recovery_time);
+        assert!(schedule.frame_due(recovery_time));
+    }
+
+    #[test]
+    fn missed_frames_are_skipped_without_deadline_drift() {
+        let start = Instant::now();
+        let mut schedule = FrameSchedule::new(start, 60);
+        schedule.frame_rendered(start);
+        schedule.request_render();
+        let late = start + Duration::from_millis(100);
+        assert!(schedule.frame_due(late));
+        assert!(schedule.frame_rendered(late) > 0);
+        let rebased = schedule.next_frame;
+        assert!(rebased > late);
+        assert_eq!(
+            rebased.saturating_duration_since(start).as_nanos() % frame_interval(60).as_nanos(),
+            0
+        );
+    }
+
+    #[test]
+    fn live_fps_reconfiguration_rebases_immediately() {
+        let start = Instant::now();
+        let mut schedule = FrameSchedule::new(start, 60);
+        schedule.frame_rendered(start);
+        let changed = start + Duration::from_millis(2);
+        schedule.reconfigure(144, changed);
+        assert_eq!(schedule.frame_interval, frame_interval(144));
+        assert!(schedule.frame_due(changed));
+        schedule.frame_rendered(changed);
+        assert_eq!(schedule.next_frame, changed + frame_interval(144));
+    }
+
+    #[test]
+    fn positive_sub_millisecond_poll_wait_is_clamped() {
+        assert_eq!(
+            clamp_terminal_poll_wait(Duration::from_micros(250)),
+            Duration::from_millis(1)
+        );
+        assert_eq!(clamp_terminal_poll_wait(Duration::ZERO), Duration::ZERO);
+    }
+
+    #[test]
+    fn focus_suspension_removes_high_frequency_probe_deadline() {
+        let start = Instant::now();
+        let mut schedule = FrameSchedule::new(start, 240);
+        schedule.maintenance_processed(start);
+        schedule.frame_rendered(start);
+        schedule.set_high_frequency(true, start);
+        assert!(schedule.probe_due(start));
+        schedule.set_high_frequency(false, start);
+        assert!(!schedule.probe_due(start + Duration::from_millis(50)));
+        assert_eq!(
+            schedule.wait_timeout(start + Duration::from_millis(50)),
+            Duration::from_millis(50)
+        );
+    }
+
+    #[test]
+    fn synchronized_output_modes_follow_terminal_capability() {
+        assert!(synchronized_output_enabled_for(
+            SynchronizedOutputMode::On,
+            false,
+            Some("dumb")
+        ));
+        assert!(!synchronized_output_enabled_for(
+            SynchronizedOutputMode::Off,
+            true,
+            Some("xterm-256color")
+        ));
+        assert!(synchronized_output_enabled_for(
+            SynchronizedOutputMode::Auto,
+            true,
+            Some("xterm-256color")
+        ));
+        assert!(synchronized_output_enabled_for(
+            SynchronizedOutputMode::Auto,
+            true,
+            None
+        ));
+        assert!(!synchronized_output_enabled_for(
+            SynchronizedOutputMode::Auto,
+            true,
+            Some("dumb")
+        ));
+        assert!(!synchronized_output_enabled_for(
+            SynchronizedOutputMode::Auto,
+            false,
+            Some("xterm-256color")
+        ));
+    }
+
+    #[test]
+    fn event_batch_coalesces_only_consecutive_replaceable_events() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent};
+
+        let moved = |column| {
+            Event::Mouse(MouseEvent {
+                kind: MouseEventKind::Moved,
+                column,
+                row: 1,
+                modifiers: KeyModifiers::NONE,
+            })
+        };
+        let click = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 3,
+            row: 1,
+            modifiers: KeyModifiers::NONE,
+        });
+        let key = Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+        let mut batch = EventBatch::default();
+        batch.push(moved(1));
+        batch.push(moved(2));
+        batch.push(key.clone());
+        batch.push(Event::Resize(80, 24));
+        batch.push(Event::Resize(120, 40));
+        batch.push(click.clone());
+
+        assert_eq!(batch.coalesced_events, 2);
+        assert_eq!(batch.total_events, 6);
+        assert_eq!(batch.events.len(), 4);
+        assert!(matches!(
+            batch.events[0],
+            Event::Mouse(mouse) if mouse.column == 2
+        ));
+        assert_eq!(batch.events[1], key);
+        assert_eq!(batch.events[2], Event::Resize(120, 40));
+        assert_eq!(batch.events[3], click);
+    }
+
     #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
     enum Operation {
         EnableRaw,
@@ -596,6 +1161,8 @@ mod tests {
         PushKeyboardEnhancement,
         PopKeyboardEnhancement,
         ShowCursor,
+        BeginSynchronizedOutput,
+        EndSynchronizedOutput,
     }
 
     #[derive(Default)]
@@ -690,6 +1257,14 @@ mod tests {
         fn show_cursor(&mut self) -> io::Result<()> {
             self.perform(Operation::ShowCursor)
         }
+
+        fn begin_synchronized_output(&mut self) -> io::Result<()> {
+            self.perform(Operation::BeginSynchronizedOutput)
+        }
+
+        fn end_synchronized_output(&mut self) -> io::Result<()> {
+            self.perform(Operation::EndSynchronizedOutput)
+        }
     }
 
     fn setup_operations() -> Vec<Operation> {
@@ -724,6 +1299,76 @@ mod tests {
         let mut expected = setup_operations();
         expected.extend(cleanup_operations());
         assert_eq!(state.borrow().operations, expected);
+    }
+
+    #[test]
+    fn synchronized_output_balances_markers_after_draw_error() {
+        let (control, state) = RecordingControl::new();
+        let mut session = TerminalSession::start(control).unwrap();
+        state.borrow_mut().operations.clear();
+
+        let result = session.synchronized_output(true, || -> anyhow::Result<()> {
+            Err(anyhow!("draw failed"))
+        });
+
+        assert_eq!(result.unwrap_err().to_string(), "draw failed");
+        assert_eq!(
+            state.borrow().operations,
+            vec![
+                Operation::BeginSynchronizedOutput,
+                Operation::EndSynchronizedOutput
+            ]
+        );
+        assert!(!session.synchronized_frame_open);
+    }
+
+    #[test]
+    fn synchronized_output_is_closed_during_unwind_cleanup() {
+        let (control, state) = RecordingControl::new();
+        let mut session = TerminalSession::start(control).unwrap();
+        state.borrow_mut().operations.clear();
+
+        let unwind = catch_unwind(AssertUnwindSafe(|| {
+            let _ = session.synchronized_output(true, || -> anyhow::Result<()> {
+                panic!("draw panic");
+            });
+        }));
+        assert!(unwind.is_err());
+        assert_eq!(
+            state.borrow().operations,
+            vec![Operation::BeginSynchronizedOutput]
+        );
+
+        state.borrow_mut().operations.clear();
+        drop(session);
+        assert_eq!(
+            state.borrow().operations.first(),
+            Some(&Operation::EndSynchronizedOutput)
+        );
+    }
+
+    #[test]
+    fn synchronized_output_end_is_retried_during_cleanup() {
+        let (control, state) = RecordingControl::new();
+        let mut session = TerminalSession::start(control).unwrap();
+        state.borrow_mut().operations.clear();
+        state
+            .borrow_mut()
+            .failures
+            .insert(Operation::EndSynchronizedOutput, 1);
+
+        assert!(
+            session
+                .synchronized_output(true, || Ok::<_, anyhow::Error>(()))
+                .is_err()
+        );
+        assert!(session.synchronized_frame_open);
+        state.borrow_mut().operations.clear();
+        session.cleanup().unwrap();
+        assert_eq!(
+            state.borrow().operations.first(),
+            Some(&Operation::EndSynchronizedOutput)
+        );
     }
 
     #[test]

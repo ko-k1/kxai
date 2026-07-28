@@ -94,6 +94,16 @@ impl TaskService {
             .ok_or_else(|| DaemonApplicationError::NotFound(format!("task {task_id} not found")))
     }
 
+    pub async fn task_contract(&self, task_id: TaskId) -> Result<Task, DaemonApplicationError> {
+        self.runtime
+            .tasks()
+            .await
+            .map_err(|error| map_runtime_error("get task workspace contract", error))?
+            .into_iter()
+            .find(|task| task.id == task_id)
+            .ok_or_else(|| DaemonApplicationError::NotFound(format!("task {task_id} not found")))
+    }
+
     pub async fn cancel_task(&self, task_id: TaskId) -> Result<(), DaemonApplicationError> {
         info!("daemon application cancelling task: {task_id}");
         self.runtime

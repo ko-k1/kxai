@@ -58,14 +58,16 @@ overwriting one entry.
 
 ### `WorkspaceRepository`
 
-`WorkspaceRepository` is a per-worker in-memory write overlay around another
-`Repository`. Reads fall through to the base and writes remain private. Its
-glob combines matching overlay paths with base paths.
+`WorkspaceRepository` is a per-agent-turn in-memory overlay around another
+`Repository`. Reads observe staged writes immediately, tombstones hide staged
+deletions, and glob merges base and staged paths while removing tombstones.
+The overlay records the original Blake3 hash on first mutation.
 
-Snapshot, proposal, commit, rollback, and diff currently delegate to the base.
-The worker creates its snapshot before tool writes, and `ChangeTracker`
-converts successful overlay writes into create/modify changes with original
-content hashes. The current worker write tool does not expose deletion.
+`WorkspaceTurnTransaction` clears and snapshots the overlay at turn start,
+extracts deterministic create/modify/delete changes on normal completion, and
+feeds them into the existing proposal/commit transaction. Provider failure,
+turn-limit failure, or interruption discards staged state. Optimistic conflicts
+are reported by logical path and leave the project unchanged.
 
 ### `InMemoryRepository`
 

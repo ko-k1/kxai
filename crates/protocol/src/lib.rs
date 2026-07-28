@@ -15,6 +15,7 @@ pub mod provider;
 pub mod status;
 pub mod subscription;
 pub mod task;
+pub mod workspace;
 
 pub use agent::*;
 pub use chat::*;
@@ -26,3 +27,4 @@ pub use provider::*;
 pub use status::*;
 pub use subscription::*;
 pub use task::*;
+pub use workspace::*;

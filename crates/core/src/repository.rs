@@ -4,9 +4,11 @@ use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use kxai_shared::error::RepoError;
-use kxai_shared::event::{ChangeProposal, FileChange, RepoSnapshot};
-use kxai_shared::id::{AgentId, CommitId, ProposalId, SnapshotId};
+use kxai_shared::event::{ChangeProposal, ChangeType, FileChange, RepoSnapshot};
+use kxai_shared::id::{AgentId, CommitId, ProposalId, SnapshotId, TaskId};
 use kxai_shared::task::Task;
+
+use crate::tool::TurnTransaction;
 
 #[async_trait]
 pub trait Repository: Send + Sync {
@@ -26,6 +28,8 @@ pub trait Repository: Send + Sync {
 pub struct WorkspaceRepository {
     base: Arc<dyn Repository>,
     files: RwLock<HashMap<PathBuf, Vec<u8>>>,
+    tombstones: RwLock<HashSet<PathBuf>>,
+    originals: RwLock<HashMap<PathBuf, Option<String>>>,
 }
 
 impl WorkspaceRepository {
@@ -33,8 +37,125 @@ impl WorkspaceRepository {
         Self {
             base,
             files: RwLock::new(HashMap::new()),
+            tombstones: RwLock::new(HashSet::new()),
+            originals: RwLock::new(HashMap::new()),
         }
     }
+
+    async fn remember_original(&self, path: &Path) -> Result<(), RepoError> {
+        if self
+            .originals
+            .read()
+            .map_err(workspace_lock("original read"))?
+            .contains_key(path)
+        {
+            return Ok(());
+        }
+        let original = if self.base.exists(path).await? {
+            Some(content_hash(&self.base.read_file(path).await?))
+        } else {
+            None
+        };
+        self.originals
+            .write()
+            .map_err(workspace_lock("original write"))?
+            .entry(path.to_path_buf())
+            .or_insert(original);
+        Ok(())
+    }
+
+    /// Stage deletion of a repository-relative file.
+    pub async fn delete_file(&self, path: &Path) -> Result<(), RepoError> {
+        let path = validate_workspace_path(path)?;
+        self.remember_original(&path).await?;
+        if self
+            .originals
+            .read()
+            .map_err(workspace_lock("delete original read"))?
+            .get(&path)
+            .is_some_and(Option::is_none)
+        {
+            return Err(RepoError::FileNotFound(path));
+        }
+        self.files
+            .write()
+            .map_err(workspace_lock("delete file write"))?
+            .remove(&path);
+        self.tombstones
+            .write()
+            .map_err(workspace_lock("tombstone write"))?
+            .insert(path);
+        Ok(())
+    }
+
+    /// Return staged create, modify, and delete operations with optimistic
+    /// hashes captured when each path was first changed.
+    pub fn pending_changes(&self) -> Result<Vec<FileChange>, RepoError> {
+        let files = self.files.read().map_err(workspace_lock("pending files"))?;
+        let tombstones = self
+            .tombstones
+            .read()
+            .map_err(workspace_lock("pending tombstones"))?;
+        let originals = self
+            .originals
+            .read()
+            .map_err(workspace_lock("pending originals"))?;
+        let mut paths: HashSet<_> = files.keys().chain(tombstones.iter()).cloned().collect();
+        let mut paths: Vec<_> = paths.drain().collect();
+        paths.sort();
+        let mut changes = Vec::with_capacity(paths.len());
+        for path in paths {
+            let old_hash = originals.get(&path).cloned().flatten();
+            if tombstones.contains(&path) {
+                if old_hash.is_some() {
+                    changes.push(FileChange {
+                        path: path.to_string_lossy().replace('\\', "/"),
+                        old_hash,
+                        new_content: Vec::new(),
+                        change_type: ChangeType::Delete,
+                    });
+                }
+                continue;
+            }
+            let content = files.get(&path).cloned().unwrap_or_default();
+            if old_hash.as_deref() == Some(content_hash(&content).as_str()) {
+                continue;
+            }
+            changes.push(FileChange {
+                path: path.to_string_lossy().replace('\\', "/"),
+                change_type: if old_hash.is_some() {
+                    ChangeType::Modify
+                } else {
+                    ChangeType::Create
+                },
+                old_hash,
+                new_content: content,
+            });
+        }
+        Ok(changes)
+    }
+
+    pub fn clear_pending(&self) -> Result<(), RepoError> {
+        self.files
+            .write()
+            .map_err(workspace_lock("clear files"))?
+            .clear();
+        self.tombstones
+            .write()
+            .map_err(workspace_lock("clear tombstones"))?
+            .clear();
+        self.originals
+            .write()
+            .map_err(workspace_lock("clear originals"))?
+            .clear();
+        Ok(())
+    }
+}
+
+fn workspace_lock<T>(
+    operation: &'static str,
+) -> impl FnOnce(std::sync::PoisonError<T>) -> RepoError {
+    move |error| RepoError::LockPoisoned(format!("workspace {operation} lock poisoned: {error:?}"))
 }
 
 pub fn content_hash(content: &[u8]) -> String {
@@ -146,6 +267,14 @@ fn validate_portable_component(name: &str, path: &Path) -> Result<(), RepoError>
 impl Repository for WorkspaceRepository {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
         let path = validate_workspace_path(path)?;
+        if self
+            .tombstones
+            .read()
+            .map_err(workspace_lock("read tombstone"))?
+            .contains(&path)
+        {
+            return Err(RepoError::FileNotFound(path));
+        }
         if let Some(content) = self
             .files
             .read()
@@ -162,12 +291,15 @@ impl Repository for WorkspaceRepository {
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         let path = validate_workspace_path(path)?;
+        self.remember_original(&path).await?;
         self.files
             .write()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("workspace write lock poisoned: {error:?}"))
-            })?
-            .insert(path, content.to_vec());
+            .map_err(workspace_lock("write"))?
+            .insert(path.clone(), content.to_vec());
+        self.tombstones
+            .write()
+            .map_err(workspace_lock("write tombstone"))?
+            .remove(&path);
         Ok(())
     }
 
@@ -190,6 +322,14 @@ impl Repository for WorkspaceRepository {
     async fn exists(&self, path: &Path) -> Result<bool, RepoError> {
         let path = validate_workspace_path(path)?;
         if self
+            .tombstones
+            .read()
+            .map_err(workspace_lock("exists tombstone"))?
+            .contains(&path)
+        {
+            return Ok(false);
+        }
+        if self
             .files
             .read()
             .map_err(|error| {
@@ -211,6 +351,11 @@ impl Repository for WorkspaceRepository {
             RepoError::LockPoisoned(format!("workspace glob lock poisoned: {error:?}"))
         })?;
         paths.extend(files.keys().filter(|path| matcher.is_match(path)).cloned());
+        let tombstones = self
+            .tombstones
+            .read()
+            .map_err(workspace_lock("glob tombstones"))?;
+        paths.retain(|path| !tombstones.contains(path));
         let mut paths: Vec<_> = paths.into_iter().collect();
         paths.sort();
         Ok(paths)
@@ -218,6 +363,90 @@ impl Repository for WorkspaceRepository {
 
     async fn diff(&self, from: &SnapshotId, to: &SnapshotId) -> Result<Vec<FileChange>, RepoError> {
         self.base.diff(from, to).await
+    }
+}
+
+/// Commits a [`WorkspaceRepository`] at the successful end of an agent turn.
+pub struct WorkspaceTurnTransaction {
+    workspace: Arc<WorkspaceRepository>,
+    task_id: TaskId,
+    agent_id: AgentId,
+    snapshot: tokio::sync::Mutex<Option<RepoSnapshot>>,
+}
+
+impl WorkspaceTurnTransaction {
+    pub fn new(workspace: Arc<WorkspaceRepository>, task_id: TaskId, agent_id: AgentId) -> Self {
+        Self {
+            workspace,
+            task_id,
+            agent_id,
+            snapshot: tokio::sync::Mutex::new(None),
+        }
+    }
+}
+
+#[async_trait]
+impl TurnTransaction for WorkspaceTurnTransaction {
+    async fn begin(&self) -> Result<(), String> {
+        self.workspace
+            .clear_pending()
+            .map_err(|error| error.to_string())?;
+        let snapshot = self
+            .workspace
+            .snapshot(&[])
+            .await
+            .map_err(|error| error.to_string())?;
+        *self.snapshot.lock().await = Some(snapshot);
+        Ok(())
+    }
+
+    async fn commit(&self) -> Result<(), String> {
+        let changes = self
+            .workspace
+            .pending_changes()
+            .map_err(|error| error.to_string())?;
+        if changes.is_empty() {
+            self.workspace
+                .clear_pending()
+                .map_err(|error| error.to_string())?;
+            *self.snapshot.lock().await = None;
+            return Ok(());
+        }
+        let snapshot = self
+            .snapshot
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| "workspace transaction was not begun".to_string())?;
+        let proposal_id = ProposalId::new();
+        self.workspace
+            .propose_change(ChangeProposal {
+                id: proposal_id,
+                task_id: self.task_id,
+                agent_id: self.agent_id,
+                based_on_snapshot: snapshot.id,
+                changes,
+                reasoning: "successful conversational agent turn".into(),
+            })
+            .await
+            .map_err(|error| error.to_string())?;
+        self.workspace
+            .commit(proposal_id)
+            .await
+            .map_err(|error| error.to_string())?;
+        self.workspace
+            .clear_pending()
+            .map_err(|error| error.to_string())?;
+        *self.snapshot.lock().await = None;
+        Ok(())
+    }
+
+    async fn rollback(&self) -> Result<(), String> {
+        self.workspace
+            .clear_pending()
+            .map_err(|error| error.to_string())?;
+        *self.snapshot.lock().await = None;
+        Ok(())
     }
 }
 

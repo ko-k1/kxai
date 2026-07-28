@@ -79,8 +79,8 @@ fn render_tool_call(
         };
     };
 
-    let mut rendered = if parsed.name == "write_file" {
-        render_write_file_tool_call(&parsed, avail, action)
+    let mut rendered = if matches!(parsed.name, "write_file" | "edit_file") {
+        render_file_mutation_tool_call(&parsed, avail, action)
             .unwrap_or_else(|| render_generic_tool_call(&parsed, avail, action))
     } else {
         render_generic_tool_call(&parsed, avail, action)
@@ -144,23 +144,38 @@ fn render_generic_tool_call(
     }
 }
 
-fn render_write_file_tool_call(
+fn render_file_mutation_tool_call(
     parsed: &ParsedToolCall<'_>,
     avail: usize,
     action_state: Option<&ToolActionState>,
 ) -> Option<RenderedToolCall> {
     let args = parsed.args.as_ref()?;
     let path = args.get("path").and_then(|value| value.as_str())?;
-    let content = args.get("content").and_then(|value| value.as_str())?;
-    let historical = matches!(
-        action_state,
-        Some(ToolActionState::Finished { duration: None, .. })
-    );
-    let before = (!historical)
-        .then(|| write_file_before_content(args))
-        .flatten();
+    let (verb, before, content) = if parsed.name == "edit_file" {
+        (
+            "Edit",
+            Some(
+                args.get("old_text")
+                    .and_then(|value| value.as_str())?
+                    .to_string(),
+            ),
+            args.get("new_text").and_then(|value| value.as_str())?,
+        )
+    } else {
+        let historical = matches!(
+            action_state,
+            Some(ToolActionState::Finished { duration: None, .. })
+        );
+        (
+            "Write",
+            (!historical)
+                .then(|| write_file_before_content(args))
+                .flatten(),
+            args.get("content").and_then(|value| value.as_str())?,
+        )
+    };
 
-    let heading = vec![verb_span("Write"), Span::raw(" "), path_span(path)];
+    let heading = vec![verb_span(verb), Span::raw(" "), path_span(path)];
     let mut lines = render_tool_heading(heading.clone(), action_state, avail);
     let heading_line_count = lines.len();
     let diff_rows = before
@@ -428,7 +443,7 @@ fn render_success_output(
         "bash" | "run_command" => render_command_output(output, avail),
         "grep_code" => render_grep_output(output, avail),
         "search_files" => render_file_search_output(output, avail),
-        "write_file" => render_semantic_plain_output(output, avail),
+        "write_file" | "edit_file" => render_semantic_plain_output(output, avail),
         _ => match serde_json::from_str::<serde_json::Value>(output) {
             Ok(json) => render_schemed_code_block(
                 "json",
@@ -688,7 +703,10 @@ fn render_code_block_with_gutter(label: &str, text: &str, avail: usize) -> Vec<L
     let lang = std::path::Path::new(label)
         .extension()
         .and_then(|e| e.to_str());
-    let width = markdown::code_block_width(&code_text, label, avail);
+    let required_gutter_width = gutter_width_for_line_count(code_lines.len());
+    let width = markdown::code_block_width(&code_text, label, avail)
+        .saturating_add(required_gutter_width.saturating_sub(1))
+        .min(avail.max(4));
     let label_text = markdown::code_block_label(label, width);
     let top_fill = width.saturating_sub(markdown::str_display_width(&label_text) + 2);
     let border_fg = theme().code_border;
@@ -697,7 +715,7 @@ fn render_code_block_with_gutter(label: &str, text: &str, avail: usize) -> Vec<L
     let gutter_bg = blend(code_bg, theme().background, 0.3);
     let gutter_fg = theme().muted_light;
     let content_width = width.saturating_sub(3);
-    let gutter_width = gutter_width_for_line_count(code_lines.len()).min(content_width);
+    let gutter_width = required_gutter_width.min(content_width);
     let code_content_width = content_width.saturating_sub(gutter_width);
     let _code_style = Style::default().fg(theme().text).bg(code_bg);
 
@@ -754,10 +772,7 @@ fn render_code_block_with_gutter(label: &str, text: &str, avail: usize) -> Vec<L
 
     for raw_line in footer_lines {
         let footer_style = Style::default().fg(theme().muted_light).bg(theme().code_bg);
-        let footer_line = Line::from(Span::styled(
-            raw_line.to_string(),
-            footer_style,
-        ));
+        let footer_line = Line::from(Span::styled(raw_line.to_string(), footer_style));
         out.push(footer_line);
     }
 
@@ -769,10 +784,7 @@ fn split_code_and_footer<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<&'a str>) 
         .iter()
         .position(|line| line.starts_with('('))
         .unwrap_or(lines.len());
-    (
-        lines[..code_end].to_vec(),
-        lines[code_end..].to_vec(),
-    )
+    (lines[..code_end].to_vec(), lines[code_end..].to_vec())
 }
 
 fn gutter_width_for_line_count(line_count: usize) -> usize {
@@ -1039,9 +1051,7 @@ fn render_tool_diff_code_block(
 ) -> Vec<Line<'static>> {
     let global_gutter = diff_line_gutter_width(&rows);
     rows.into_iter()
-        .flat_map(|row| {
-            let row_gutter = diff_row_gutter_width(&row, global_gutter);
-            match row {
+        .flat_map(|row| match row {
             ToolDiffRow::Changed {
                 removed_line,
                 added_line,
@@ -1054,7 +1064,7 @@ fn render_tool_diff_code_block(
                         text: removed,
                     },
                     width,
-                    row_gutter,
+                    global_gutter,
                     syntax_hint,
                 ),
                 tool_diff_row_line(
@@ -1063,12 +1073,11 @@ fn render_tool_diff_code_block(
                         text: added,
                     },
                     width,
-                    row_gutter,
+                    global_gutter,
                     syntax_hint,
                 ),
             ],
-            row => vec![tool_diff_row_line(row, width, row_gutter, syntax_hint)],
-        }
+            row => vec![tool_diff_row_line(row, width, global_gutter, syntax_hint)],
         })
         .collect()
 }
@@ -1084,14 +1093,14 @@ fn tool_diff_row_line(
     let gutter_remove_bg = blend(theme().diff_remove_bg, theme().background, 0.3);
     let gutter_color = theme().muted_light;
     match row {
-        ToolDiffRow::Context { old_line, new_line, text } => {
-            let gutter_text = match (old_line, new_line) {
-                (Some(old), Some(new)) => {
-                    let w = gutter_width.saturating_sub(2) / 2;
-                    format!("{old:>w$} {new:>w$} ", w = w)
-                }
-                (Some(old), None) => format!("{old:>w$} ", w = gutter_width.saturating_sub(1)),
-                _ => " ".repeat(gutter_width),
+        ToolDiffRow::Context {
+            old_line,
+            new_line,
+            text,
+        } => {
+            let gutter_text = match new_line.or(old_line) {
+                Some(line) => format!("{line:>w$} ", w = gutter_width.saturating_sub(1)),
+                None => " ".repeat(gutter_width),
             };
             let gutter_style = Style::default().fg(gutter_color).bg(theme().code_bg);
             let mut spans = vec![Span::styled(gutter_text, gutter_style)];
@@ -1199,7 +1208,9 @@ fn diff_line_gutter_width(rows: &[ToolDiffRow]) -> usize {
         .iter()
         .filter_map(|row| match row {
             ToolDiffRow::Added { line, .. } | ToolDiffRow::Removed { line, .. } => *line,
-            ToolDiffRow::Context { old_line, new_line, .. } => (*old_line).into_iter().chain(*new_line).max(),
+            ToolDiffRow::Context {
+                old_line, new_line, ..
+            } => (*old_line).into_iter().chain(*new_line).max(),
             ToolDiffRow::Changed {
                 removed_line,
                 added_line,
@@ -1213,16 +1224,6 @@ fn diff_line_gutter_width(rows: &[ToolDiffRow]) -> usize {
         0
     } else {
         max_line.to_string().len() + 1
-    }
-}
-
-fn diff_row_gutter_width(row: &ToolDiffRow, global: usize) -> usize {
-    match row {
-        ToolDiffRow::Context { old_line: Some(_), new_line: Some(_), .. } => {
-            let digit_width = global.saturating_sub(1);
-            digit_width * 2 + 2
-        }
-        _ => global,
     }
 }
 
@@ -1587,10 +1588,16 @@ mod tests {
             .unwrap();
         assert_eq!(add_line.spans[0].content.as_ref(), "1 ");
         assert_eq!(add_line.spans[0].style.fg, Some(theme().muted_light));
-        assert_eq!(add_line.spans[0].style.bg, Some(blend(theme().diff_add_bg, theme().background, 0.3)));
+        assert_eq!(
+            add_line.spans[0].style.bg,
+            Some(blend(theme().diff_add_bg, theme().background, 0.3))
+        );
         assert_eq!(add_line.spans[1].content.as_ref(), "+ ");
         assert_eq!(add_line.spans[1].style.fg, Some(theme().success));
-        assert_eq!(add_line.spans[1].style.bg, Some(blend(theme().diff_add_bg, theme().background, 0.3)));
+        assert_eq!(
+            add_line.spans[1].style.bg,
+            Some(blend(theme().diff_add_bg, theme().background, 0.3))
+        );
         assert_ne!(add_line.spans[2].style.fg, Some(theme().text));
         assert_eq!(add_line.spans[2].style.bg, Some(theme().diff_add_bg));
         assert!(
@@ -1605,6 +1612,27 @@ mod tests {
                 .iter()
                 .any(|span| span.style.fg == Some(theme().accent_alt))
         );
+    }
+
+    #[test]
+    fn edit_file_renders_an_exact_replacement_diff() {
+        let args = serde_json::json!({
+            "path": "src/lib.rs",
+            "old_text": "fn old() {}",
+            "new_text": "fn new() {}"
+        });
+        let call = format!("[edit_file] {args}");
+        let rendered = render_tool_call(&call, 80, None);
+        let text = rendered
+            .lines
+            .iter()
+            .map(line_text)
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        assert!(text.contains("Edit src/lib.rs"));
+        assert!(text.contains("fn old()"));
+        assert!(text.contains("fn new()"));
     }
 
     #[test]
@@ -1643,11 +1671,22 @@ mod tests {
             .unwrap();
         assert_eq!(changed.spans[0].content.as_ref(), "1 ");
         assert_eq!(changed.spans[0].style.fg, Some(theme().muted_light));
-        assert_eq!(changed.spans[0].style.bg, Some(blend(theme().diff_remove_bg, theme().background, 0.3)));
+        assert_eq!(
+            changed.spans[0].style.bg,
+            Some(blend(theme().diff_remove_bg, theme().background, 0.3))
+        );
         assert_eq!(changed.spans[1].content.as_ref(), "- ");
         assert_eq!(changed.spans[1].style.fg, Some(theme().error));
-        assert_eq!(changed.spans[1].style.bg, Some(blend(theme().diff_remove_bg, theme().background, 0.3)));
-        assert!(changed.spans.iter().any(|span| span.style.fg == Some(theme().success)));
+        assert_eq!(
+            changed.spans[1].style.bg,
+            Some(blend(theme().diff_remove_bg, theme().background, 0.3))
+        );
+        assert!(
+            changed
+                .spans
+                .iter()
+                .any(|span| span.style.fg == Some(theme().success))
+        );
 
         let added_marker = changed
             .spans
@@ -1655,7 +1694,10 @@ mod tests {
             .find(|span| span.content.as_ref() == "+ ")
             .unwrap();
         assert_eq!(added_marker.style.fg, Some(theme().success));
-        assert_eq!(added_marker.style.bg, Some(blend(theme().diff_add_bg, theme().background, 0.3)));
+        assert_eq!(
+            added_marker.style.bg,
+            Some(blend(theme().diff_add_bg, theme().background, 0.3))
+        );
 
         let added_line = lines
             .iter()
@@ -1663,15 +1705,23 @@ mod tests {
             .unwrap();
         assert_eq!(added_line.spans[0].content.as_ref(), "3 ");
         assert_eq!(added_line.spans[0].style.fg, Some(theme().muted_light));
-        assert_eq!(added_line.spans[0].style.bg, Some(blend(theme().diff_add_bg, theme().background, 0.3)));
+        assert_eq!(
+            added_line.spans[0].style.bg,
+            Some(blend(theme().diff_add_bg, theme().background, 0.3))
+        );
         assert_eq!(added_line.spans[1].content.as_ref(), "+ ");
         assert_eq!(added_line.spans[1].style.fg, Some(theme().success));
-        assert_eq!(added_line.spans[1].style.bg, Some(blend(theme().diff_add_bg, theme().background, 0.3)));
+        assert_eq!(
+            added_line.spans[1].style.bg,
+            Some(blend(theme().diff_add_bg, theme().background, 0.3))
+        );
 
         let context = lines
             .iter()
             .find(|line| line_text(line).contains(" let keep = 3;"))
             .unwrap();
+        assert_eq!(context.spans[0].content.as_ref(), "2 ");
+        assert!(!line_text(context).starts_with("2 2 "));
         assert!(
             context
                 .spans
@@ -1700,11 +1750,9 @@ mod tests {
 
         assert!(text.iter().any(|line| line.contains("- let value = 1;")));
         assert!(text.iter().any(|line| line.contains("+ let value = 2;")));
-        assert!(
-            !text.iter().any(|line| {
-                line.contains("- let value = 1;") && line.contains("+ let value = 2;")
-            })
-        );
+        assert!(!text.iter().any(|line| {
+            line.contains("- let value = 1;") && line.contains("+ let value = 2;")
+        }));
     }
 
     #[test]
@@ -1727,12 +1775,48 @@ mod tests {
         let single_gutter = line_text(&single[1]);
         let padded_gutter = line_text(&padded[1]);
 
-        assert!(
-            padded_gutter.contains(" 1 ") || padded_gutter.contains("1 ")
-        );
+        assert!(padded_gutter.contains(" 1 ") || padded_gutter.contains("1 "));
         let single_width = single_gutter.find(|c: char| c.is_alphabetic()).unwrap_or(0);
         let padded_width = padded_gutter.find(|c: char| c.is_alphabetic()).unwrap_or(0);
         assert!(padded_width >= single_width);
+    }
+
+    #[test]
+    fn read_file_preserves_longest_line_when_it_fits_with_one_digit_gutter() {
+        let longest_line = "abcdefghij";
+        let lines = render_code_block_with_gutter("", longest_line, 15);
+
+        assert!(
+            line_text(&lines[1]).contains(longest_line),
+            "the final character should remain visible"
+        );
+    }
+
+    #[test]
+    fn read_file_preserves_longest_line_when_it_fits_with_multi_digit_gutter() {
+        let longest_line = "abcdefghij";
+        let output = ["x"; 9]
+            .into_iter()
+            .chain(std::iter::once(longest_line))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let lines = render_code_block_with_gutter("", &output, 16);
+
+        assert!(
+            line_text(&lines[10]).contains(longest_line),
+            "the final character should remain visible with a wider gutter"
+        );
+    }
+
+    #[test]
+    fn read_file_preserves_wide_character_tail_when_it_fits() {
+        let line = "ab界終";
+        let lines = render_code_block_with_gutter("", line, 11);
+
+        assert!(
+            line_text(&lines[1]).contains(line),
+            "the final wide character should remain visible"
+        );
     }
 
     #[test]

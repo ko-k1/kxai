@@ -57,10 +57,13 @@ impl TaskListModel {
         self.thinking_buffer.is_some()
     }
 
-    pub fn advance_thinking(&mut self) {
+    pub fn advance_thinking(&mut self, elapsed: std::time::Duration) -> bool {
         if let Some(ref mut anim) = self.thinking_animation {
+            if !anim.advance_elapsed(elapsed) {
+                return false;
+            }
             self.think_tick += 1;
-            let spinner = anim.advance();
+            let spinner = anim.current();
             let text = self
                 .thinking_display
                 .as_deref()
@@ -71,7 +74,9 @@ impl TaskListModel {
             {
                 self.events[idx] = display;
             }
+            return true;
         }
+        false
     }
 
     pub fn start_thinking(&mut self) {

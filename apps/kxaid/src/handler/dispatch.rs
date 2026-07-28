@@ -1,9 +1,12 @@
 //! Typed request dispatch for non-streaming RPC methods.
 
 use kxai_application::daemon::{DaemonApplication, DaemonApplicationError};
+use kxai_application::workspace::WorkspaceCallOutput;
 use kxai_protocol::{
     AgentIdParams, AgentKilledResult, RequestEnvelope, ResponseEnvelope, RpcMethod,
     SubmitTaskParams, TaskCancelledResult, TaskCreatedResult, TaskIdParams, TaskRetriedResult,
+    WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams,
+    WorkspaceOpenParams, WorkspaceOpenResult, WorkspaceToolDef,
 };
 use kxai_shared::id::{AgentId, TaskId};
 
@@ -33,6 +36,10 @@ pub(super) async fn dispatch(
             Ok(status) => serialized_response(request.id, status),
             Err(error) => service_error_response(request.id, error),
         },
+        Ok(RpcMethod::WorkspaceOpen) => workspace_open(request, state).await,
+        Ok(RpcMethod::WorkspaceCall) => workspace_call(request, state).await,
+        Ok(RpcMethod::WorkspaceCommit) => workspace_commit(request, state).await,
+        Ok(RpcMethod::WorkspaceRollback) => workspace_rollback(request, state).await,
         Ok(RpcMethod::Subscribe | RpcMethod::Unsubscribe | RpcMethod::ChatCompletionStream) => {
             ResponseEnvelope::coded_err(
                 request.id,
@@ -41,6 +48,135 @@ pub(super) async fn dispatch(
             )
         }
         Err(_) => method_not_found_response(request),
+    }
+}
+
+async fn workspace_open(request: &RequestEnvelope, state: &DaemonApplication) -> ResponseEnvelope {
+    let params: WorkspaceOpenParams = match parse_params(request) {
+        Ok(params) => params,
+        Err(error) => return params_error_response(request, error),
+    };
+    let task_id = match params.task_id.parse::<TaskId>() {
+        Ok(task_id) => task_id,
+        Err(error) => {
+            return service_error_response(
+                request.id,
+                DaemonApplicationError::InvalidInput(format!("invalid task_id: {error}")),
+            );
+        }
+    };
+    let task = match state.tasks().task_contract(task_id).await {
+        Ok(task) => task,
+        Err(error) => return service_error_response(request.id, error),
+    };
+    let agent_id = task.owner.unwrap_or_else(AgentId::new);
+    match state.workspaces().open_task(&task, agent_id).await {
+        Ok(opened) => serialized_response(
+            request.id,
+            WorkspaceOpenResult {
+                workspace_id: opened.id.to_string(),
+                tools: opened
+                    .tools
+                    .into_iter()
+                    .map(|tool| WorkspaceToolDef {
+                        name: tool.name,
+                        description: tool.description,
+                        input_schema: tool.input_schema,
+                        is_destructive: tool.is_destructive,
+                    })
+                    .collect(),
+            },
+        ),
+        Err(error) => service_error_response(
+            request.id,
+            DaemonApplicationError::InvalidInput(error.to_string()),
+        ),
+    }
+}
+
+async fn workspace_call(request: &RequestEnvelope, state: &DaemonApplication) -> ResponseEnvelope {
+    let params: WorkspaceCallParams = match parse_params(request) {
+        Ok(params) => params,
+        Err(error) => return params_error_response(request, error),
+    };
+    let workspace_id = match params.workspace_id.parse() {
+        Ok(id) => id,
+        Err(error) => {
+            return service_error_response(
+                request.id,
+                DaemonApplicationError::InvalidInput(format!("invalid workspace_id: {error}")),
+            );
+        }
+    };
+    match state
+        .workspaces()
+        .call(workspace_id, &params.tool, params.arguments)
+        .await
+    {
+        Ok(WorkspaceCallOutput::Success(output)) => serialized_response(
+            request.id,
+            WorkspaceCallResult {
+                success: true,
+                output,
+            },
+        ),
+        Ok(WorkspaceCallOutput::Error(output)) => serialized_response(
+            request.id,
+            WorkspaceCallResult {
+                success: false,
+                output,
+            },
+        ),
+        Err(error) => service_error_response(
+            request.id,
+            DaemonApplicationError::InvalidInput(error.to_string()),
+        ),
+    }
+}
+
+async fn workspace_commit(
+    request: &RequestEnvelope,
+    state: &DaemonApplication,
+) -> ResponseEnvelope {
+    workspace_close(request, state, true).await
+}
+
+async fn workspace_rollback(
+    request: &RequestEnvelope,
+    state: &DaemonApplication,
+) -> ResponseEnvelope {
+    workspace_close(request, state, false).await
+}
+
+async fn workspace_close(
+    request: &RequestEnvelope,
+    state: &DaemonApplication,
+    commit: bool,
+) -> ResponseEnvelope {
+    let params: WorkspaceIdParams = match parse_params(request) {
+        Ok(params) => params,
+        Err(error) => return params_error_response(request, error),
+    };
+    let workspace_id = match params.workspace_id.parse() {
+        Ok(id) => id,
+        Err(error) => {
+            return service_error_response(
+                request.id,
+                DaemonApplicationError::InvalidInput(format!("invalid workspace_id: {error}")),
+            );
+        }
+    };
+    let result = if commit {
+        state.workspaces().commit(workspace_id).await
+    } else {
+        state.workspaces().rollback(workspace_id).await
+    };
+    match result {
+        Ok(()) => serialized_response(request.id, WorkspaceClosedResult { closed: true }),
+        Err(error) => service_error_response(
+            request.id,
+            DaemonApplicationError::InvalidInput(error.to_string()),
+        ),
     }
 }
 

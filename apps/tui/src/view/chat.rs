@@ -1468,7 +1468,7 @@ mod tests {
             .line_count;
         let write_body = write_cache.lines[heading_lines..].to_vec();
 
-        chat.advance_thinking();
+        chat.advance_thinking(Duration::from_millis(100));
         terminal
             .draw(|frame| {
                 draw_chat_pane(
@@ -1822,7 +1822,11 @@ mod tests {
             assert!(buffer[(x, 0)].modifier.contains(Modifier::SLOW_BLINK));
         }
 
-        workspace.tab_mut(busy_tab).unwrap().chat.advance_thinking();
+        workspace
+            .tab_mut(busy_tab)
+            .unwrap()
+            .chat
+            .advance_thinking(Duration::from_millis(100));
         terminal
             .draw(|frame| {
                 render_tab_bar(

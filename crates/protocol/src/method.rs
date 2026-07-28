@@ -26,6 +26,14 @@ pub enum RpcMethod {
     ChatCompletionStream,
     /// Fetch a coherent daemon status snapshot.
     DaemonStatus,
+    /// Open a task-scoped transactional workspace.
+    WorkspaceOpen,
+    /// Invoke one allowed workspace tool.
+    WorkspaceCall,
+    /// Atomically commit a workspace.
+    WorkspaceCommit,
+    /// Discard a workspace.
+    WorkspaceRollback,
     /// Open an event subscription on the current connection.
     Subscribe,
     /// Close an event subscription.
@@ -47,6 +55,10 @@ impl RpcMethod {
             Self::ChatCompletion => "chat_completion",
             Self::ChatCompletionStream => "chat_completion_stream",
             Self::DaemonStatus => "daemon_status",
+            Self::WorkspaceOpen => "workspace.open",
+            Self::WorkspaceCall => "workspace.call",
+            Self::WorkspaceCommit => "workspace.commit",
+            Self::WorkspaceRollback => "workspace.rollback",
             Self::Subscribe => "subscribe",
             Self::Unsubscribe => "unsubscribe",
         }
@@ -80,6 +92,10 @@ impl FromStr for RpcMethod {
             "chat_completion" => Ok(Self::ChatCompletion),
             "chat_completion_stream" => Ok(Self::ChatCompletionStream),
             "daemon_status" => Ok(Self::DaemonStatus),
+            "workspace.open" => Ok(Self::WorkspaceOpen),
+            "workspace.call" => Ok(Self::WorkspaceCall),
+            "workspace.commit" => Ok(Self::WorkspaceCommit),
+            "workspace.rollback" => Ok(Self::WorkspaceRollback),
             "subscribe" => Ok(Self::Subscribe),
             "unsubscribe" => Ok(Self::Unsubscribe),
             _ => Err(UnknownRpcMethod(value.to_owned())),
@@ -105,6 +121,10 @@ mod tests {
             RpcMethod::ChatCompletion,
             RpcMethod::ChatCompletionStream,
             RpcMethod::DaemonStatus,
+            RpcMethod::WorkspaceOpen,
+            RpcMethod::WorkspaceCall,
+            RpcMethod::WorkspaceCommit,
+            RpcMethod::WorkspaceRollback,
             RpcMethod::Subscribe,
             RpcMethod::Unsubscribe,
         ] {

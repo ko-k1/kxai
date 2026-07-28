@@ -28,6 +28,10 @@ pub fn code_repository_tools(
         ]);
     }
     if !writable_paths.is_empty() {
+        tools.push(Arc::new(RepositoryEditFile::new(
+            repo.clone(),
+            writable_paths.clone(),
+        )));
         tools.push(Arc::new(RepositoryWriteFile::new(repo, writable_paths)));
     }
     tools
@@ -73,6 +77,127 @@ impl Tool for RepositoryReadFile {
             )),
             Ok(data) => ToolResult::Text(truncate_text(String::from_utf8_lossy(&data).to_string())),
             Err(e) => ToolResult::Error(format!("read_file error: {e}")),
+        }
+    }
+}
+
+pub struct RepositoryEditFile {
+    repo: Arc<dyn Repository>,
+    writable_paths: Vec<PathBuf>,
+}
+
+impl RepositoryEditFile {
+    pub fn new(repo: Arc<dyn Repository>, writable_paths: Vec<PathBuf>) -> Self {
+        Self {
+            repo,
+            writable_paths,
+        }
+    }
+}
+
+#[async_trait]
+impl Tool for RepositoryEditFile {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "edit_file".into(),
+            description: "Replace exact text in an existing UTF-8 file. By default old_text must occur exactly once; set replace_all to replace every occurrence.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Relative path to the existing file" },
+                    "old_text": { "type": "string", "description": "Exact text to replace; must be non-empty" },
+                    "new_text": { "type": "string", "description": "Replacement text" },
+                    "replace_all": { "type": "boolean", "description": "Replace every occurrence instead of requiring exactly one", "default": false }
+                },
+                "required": ["path", "old_text", "new_text"]
+            }),
+            is_destructive: true,
+        }
+    }
+
+    async fn call(&self, args: Value) -> ToolResult {
+        let Some(path) = path_arg(&args) else {
+            return ToolResult::Error("missing 'path' argument".into());
+        };
+        let Some(old_text) = args.get("old_text").and_then(Value::as_str) else {
+            return ToolResult::Error("missing 'old_text' argument".into());
+        };
+        let Some(new_text) = args.get("new_text").and_then(Value::as_str) else {
+            return ToolResult::Error("missing 'new_text' argument".into());
+        };
+        if old_text.is_empty() {
+            return ToolResult::Error("'old_text' must not be empty".into());
+        }
+        let replace_all = args
+            .get("replace_all")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+
+        if !path_is_writable(&self.writable_paths, &path) {
+            return ToolResult::Error(format!(
+                "path '{}' is not in the writable scope of this task",
+                path.display()
+            ));
+        }
+
+        let data = match self.repo.read_file(&path).await {
+            Ok(data) if data.len() > MAX_REPOSITORY_TOOL_FILE_BYTES => {
+                return ToolResult::Error(format!(
+                    "edit_file error: {} exceeds the {}-byte tool limit",
+                    path.display(),
+                    MAX_REPOSITORY_TOOL_FILE_BYTES
+                ));
+            }
+            Ok(data) => data,
+            Err(error) => return ToolResult::Error(format!("edit_file read error: {error}")),
+        };
+        let content = match String::from_utf8(data) {
+            Ok(content) => content,
+            Err(_) => {
+                return ToolResult::Error(format!(
+                    "edit_file error: {} is not valid UTF-8 text",
+                    path.display()
+                ));
+            }
+        };
+        let occurrences = content.matches(old_text).count();
+        if occurrences == 0 {
+            return ToolResult::Error(format!(
+                "edit_file error: old_text was not found in {}",
+                path.display()
+            ));
+        }
+        if !replace_all && occurrences != 1 {
+            return ToolResult::Error(format!(
+                "edit_file error: old_text occurs {occurrences} times in {}; provide more context or set replace_all",
+                path.display()
+            ));
+        }
+        let replacement_count = if replace_all { occurrences } else { 1 };
+        let edited_len = content
+            .len()
+            .checked_sub(old_text.len().saturating_mul(replacement_count))
+            .and_then(|length| length.checked_add(new_text.len().checked_mul(replacement_count)?));
+        if edited_len.is_none_or(|length| length > MAX_REPOSITORY_TOOL_FILE_BYTES) {
+            return ToolResult::Error(format!(
+                "edit_file error: {} exceeds the {}-byte tool limit after editing",
+                path.display(),
+                MAX_REPOSITORY_TOOL_FILE_BYTES
+            ));
+        }
+        let edited = if replace_all {
+            content.replace(old_text, new_text)
+        } else {
+            content.replacen(old_text, new_text, 1)
+        };
+        match self.repo.write_file(&path, edited.as_bytes()).await {
+            Ok(()) => ToolResult::Text(format!(
+                "edited {} ({} replacement{})",
+                path.display(),
+                occurrences,
+                if occurrences == 1 { "" } else { "s" }
+            )),
+            Err(error) => ToolResult::Error(format!("edit_file write error: {error}")),
         }
     }
 }
@@ -124,11 +249,7 @@ impl Tool for RepositoryWriteFile {
             ));
         }
 
-        if !self
-            .writable_paths
-            .iter()
-            .any(|writable| target_includes_path(&writable.to_string_lossy(), &path))
-        {
+        if !path_is_writable(&self.writable_paths, &path) {
             return ToolResult::Error(format!(
                 "path '{}' is not in the writable scope of this task",
                 path.display()
@@ -144,6 +265,12 @@ impl Tool for RepositoryWriteFile {
             Err(e) => ToolResult::Error(format!("write_file error: {e}")),
         }
     }
+}
+
+fn path_is_writable(writable_paths: &[PathBuf], path: &std::path::Path) -> bool {
+    writable_paths
+        .iter()
+        .any(|writable| target_includes_path(&writable.to_string_lossy(), path))
 }
 
 pub struct RepositorySearchFiles {
@@ -367,8 +494,8 @@ mod tests {
     use crate::test_support::TestRepository;
 
     use super::{
-        RepositoryGrepCode, RepositoryReadFile, RepositorySearchFiles, RepositoryWriteFile,
-        code_repository_tools,
+        RepositoryEditFile, RepositoryGrepCode, RepositoryReadFile, RepositorySearchFiles,
+        RepositoryWriteFile, code_repository_tools,
     };
 
     #[test]
@@ -377,6 +504,7 @@ mod tests {
         let names: Vec<_> = tools.iter().map(|tool| tool.def().name).collect();
 
         assert!(!names.iter().any(|name| name == "write_file"));
+        assert!(!names.iter().any(|name| name == "edit_file"));
     }
 
     #[test]
@@ -388,7 +516,7 @@ mod tests {
         );
         let names: Vec<_> = tools.iter().map(|tool| tool.def().name).collect();
 
-        assert_eq!(names, vec!["write_file"]);
+        assert_eq!(names, vec!["edit_file", "write_file"]);
     }
 
     #[tokio::test]
@@ -415,6 +543,38 @@ mod tests {
             .await;
 
         assert!(matches!(result, ToolResult::Error(message) if message.contains("tool limit")));
+    }
+
+    #[tokio::test]
+    async fn repository_edit_tool_replaces_exact_text_and_enforces_scope() {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(Path::new("src/lib.rs"), b"fn old() {}\n")
+            .await
+            .unwrap();
+        let tool =
+            RepositoryEditFile::new(repo.clone(), vec![Path::new("src/lib.rs").to_path_buf()]);
+
+        let result = tool
+            .call(serde_json::json!({
+                "path": "src/lib.rs",
+                "old_text": "old",
+                "new_text": "new"
+            }))
+            .await;
+        let denied = tool
+            .call(serde_json::json!({
+                "path": "src/other.rs",
+                "old_text": "old",
+                "new_text": "new"
+            }))
+            .await;
+
+        assert!(matches!(result, ToolResult::Text(message) if message.contains("1 replacement")));
+        assert!(matches!(denied, ToolResult::Error(message) if message.contains("writable scope")));
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"fn new() {}\n"
+        );
     }
 
     #[tokio::test]

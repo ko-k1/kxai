@@ -9,7 +9,7 @@ reading_order: 7
 
 # Configuration
 
-Status: **Current** as of 2026-07-26.
+Status: **Current** as of 2026-07-28.
 
 ## Resolution and ownership
 
@@ -41,13 +41,15 @@ configuration, and returns an immutable `ResolvedDaemonConfig`.
 | `http_port` | `42138` |
 | `workers` | `5` |
 | `llm_provider` | `mock` (deterministic offline backend) |
-| `repo_path` | absent (volatile in-memory repository) |
+| `repository_mode` | `project` |
+| `repo_path` | `.` (resolved against the daemon project root) |
 | `auto_compact` | `true` |
 | `auto_compact_threshold` | `80` |
 | model/base URL/temperature/context window | provider default or unset |
 
-No provider, credential, config file, repository directory, network service,
-or environment variable is required to start the default daemon.
+No provider, credential, config file, network service, or environment variable
+is required to start the default daemon. The current project is opened as the
+repository.
 
 ## Project files
 
@@ -70,20 +72,29 @@ auto_compact_threshold = 80
 # http_port = 42138
 # workers = 5
 
-# Omit for the in-memory repository.
+# "project" (default) or explicit volatile "memory"
+# repository_mode = "project"
 # repo_path = "."
 
 # [sandbox]
 # max_blob_size = 1_048_576
+
+# Required only by profiles with bash = true. The image must exist locally.
+# [agent_shell]
+# mode = "transactional_host" # default; disabled or oci are also available
+#
+# [agent_sandbox]
+# runtime = "auto" # auto, docker, or podman
+# image = "project-selected-local-image"
 ```
 
 The accepted top-level fields are exactly:
 
 ```text
-port, http_port, workers, repo_path,
+port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
-llm_temperature, context_window,
-auto_compact, auto_compact_threshold, sandbox
+llm_temperature, context_window, auto_compact, auto_compact_threshold,
+sandbox, agent_shell, agent_sandbox
 ```
 
 Unknown fields and malformed TOML are startup errors. The daemon no longer
@@ -155,11 +166,13 @@ Configuration resolution rejects:
 - a zero context window;
 - a non-finite temperature;
 - `auto_compact_threshold` outside `51..=95`.
+- `repo_path` in `memory` repository mode.
 
 Repository-relative task targets are validated separately by `TaskService`.
-When `repo_path` is configured, `FilesystemRepository` uses the optional
-`[sandbox]` storage limits. These storage limits are not an OS process or
-network sandbox.
+Project mode uses `FilesystemRepository` and the optional `[sandbox]` storage
+limits. These limits remain unrelated to process isolation. `[agent_sandbox]`
+selects Docker or Podman for profile shell execution; kxai inspects the image
+locally and never pulls it implicitly.
 
 ## Other executables
 

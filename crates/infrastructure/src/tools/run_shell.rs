@@ -72,9 +72,10 @@ impl Tool for Bash {
             .unwrap_or(false);
 
         let output = if use_sandbox {
-            runner
-                .run_shell_sandboxed(command, workdir, Duration::from_secs(timeout_secs))
-                .await
+            Err(crate::process::ProcessError::SandboxRuntimeUnavailable(
+                "copy-based host sandbox was removed; use transactional WorkspaceBash with [agent_sandbox]"
+                    .into(),
+            ))
         } else {
             runner
                 .run_shell(command, workdir, Duration::from_secs(timeout_secs))
@@ -135,75 +136,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn sandboxed_runner_commits_on_success() {
+    async fn legacy_copy_sandbox_fails_closed() {
         let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("original.txt"), b"before").unwrap();
-
         let policy = crate::process::ShellPolicy::development_tools().with_sandbox(true);
         let tool = Bash::new(root.path(), policy);
 
         let result = tool
             .call(serde_json::json!({
-                "command": "echo 'hello from sandbox' > output.txt",
-                "workdir": "."
+                "command": "echo hello"
             }))
             .await;
 
-        match &result {
-            ToolResult::Text(text) => {
-                assert!(
-                    text.contains("exit code: 0"),
-                    "expected success, got: {text}"
-                );
-                assert!(
-                    text.contains("[sandbox:"),
-                    "expected sandbox note in output"
-                );
-            }
-            other => panic!("expected success, got: {other:?}"),
-        }
-
-        // File should be created in real project
-        assert!(root.path().join("output.txt").exists());
-        let content = fs::read(root.path().join("output.txt")).unwrap();
-        let content_str = String::from_utf8_lossy(&content);
-        assert!(
-            content_str.contains("hello from sandbox"),
-            "file content should contain 'hello from sandbox', got: {content_str:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn sandboxed_runner_rollback_on_failure() {
-        let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("existing.txt"), b"original").unwrap();
-
-        let policy = crate::process::ShellPolicy::development_tools().with_sandbox(true);
-        let tool = Bash::new(root.path(), policy);
-
-        let result = tool
-            .call(serde_json::json!({
-                "command": "echo modified > existing.txt && exit 1",
-                "workdir": "."
-            }))
-            .await;
-
-        match &result {
-            ToolResult::Text(text) => {
-                assert!(
-                    text.contains("exit code: 1"),
-                    "expected failure, got: {text}"
-                );
-            }
-            other => panic!("expected failure output, got: {other:?}"),
-        }
-
-        // File should NOT be modified in real project
-        let content = fs::read(root.path().join("existing.txt")).unwrap();
-        assert_eq!(
-            content, b"original",
-            "file should not be modified on failure"
-        );
+        assert!(matches!(result, ToolResult::Error(message) if message.contains("WorkspaceBash")));
     }
 
     #[tokio::test]

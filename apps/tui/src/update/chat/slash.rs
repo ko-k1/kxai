@@ -20,7 +20,7 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
-    if input == "/statusbar" {
+    if input == "/preferences" || input == "/statusbar" {
         app.overlay.preferences_open = true;
         app.overlay.preferences_selection = 0;
         if let Some(chat) = app.chat_model_mut() {
@@ -368,14 +368,14 @@ pub(super) fn handle_theme_picker_key(
     Some(false)
 }
 
-pub(super) fn tick_theme_picker(app: &mut App) {
-    tick_theme_picker_at(app, Instant::now());
+pub(super) fn tick_theme_picker(app: &mut App) -> bool {
+    tick_theme_picker_at(app, Instant::now())
 }
 
-fn tick_theme_picker_at(app: &mut App, now: Instant) {
+fn tick_theme_picker_at(app: &mut App, now: Instant) -> bool {
     let preview = {
         let Some(chat) = app.chat_model_mut() else {
-            return;
+            return false;
         };
         if !chat.show_theme_picker {
             chat.theme_picker_preview_at = None;
@@ -394,6 +394,9 @@ fn tick_theme_picker_at(app: &mut App, now: Instant) {
     };
     if let Some((name, colors)) = preview {
         theme::set_theme_preview(&name, colors);
+        true
+    } else {
+        false
     }
 }
 

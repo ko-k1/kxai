@@ -132,6 +132,6 @@ mod tests {
             .await
             .unwrap();
         let tool_names: Vec<_> = prepared.tools.iter().map(|tool| tool.def().name).collect();
-        assert_eq!(tool_names, vec!["write_file"]);
+        assert_eq!(tool_names, vec!["edit_file", "write_file"]);
     }
 }

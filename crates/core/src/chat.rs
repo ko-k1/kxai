@@ -9,7 +9,7 @@ pub use crate::model::{
     ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, LlmRequestContext,
 };
 use crate::tool::ToolResult;
-use crate::tool::{ChatMessage, Tool, ToolCall, ToolDef};
+use crate::tool::{AgentToolRuntime, ChatMessage, ToolCall, ToolDef};
 use crate::tool_loop::{ToolDecision, ToolLoopConfig, ToolLoopObserver, run_tool_loop};
 
 pub const CHAT_EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -171,7 +171,7 @@ impl Conversation {
 
 pub struct ConversationalAgent {
     backend: Arc<dyn ChatBackend>,
-    tools: Vec<Arc<dyn Tool>>,
+    tool_runtime: AgentToolRuntime,
     pub config: ChatConfig,
     pub conversation: Conversation,
     pub token_usage: u64,
@@ -209,14 +209,22 @@ impl FailedTurn {
 impl ConversationalAgent {
     pub fn new(
         backend: Arc<dyn ChatBackend>,
-        tools: Vec<Arc<dyn Tool>>,
+        tools: Vec<Arc<dyn crate::tool::Tool>>,
+        config: ChatConfig,
+    ) -> Self {
+        Self::with_runtime(backend, tools.into(), config)
+    }
+
+    pub fn with_runtime(
+        backend: Arc<dyn ChatBackend>,
+        tool_runtime: AgentToolRuntime,
         config: ChatConfig,
     ) -> Self {
         let system_prompt = Some(config.system_prompt.clone());
         let context_window = config.context_window;
         Self {
             backend,
-            tools,
+            tool_runtime,
             config,
             conversation: Conversation {
                 request_context: LlmRequestContext {
@@ -306,6 +314,15 @@ impl ConversationalAgent {
         prepared: Vec<ChatMessage>,
         events: mpsc::Sender<ChatEvent>,
     ) -> Result<(), ChatFailure> {
+        if let Some(transaction) = self.tool_runtime.transaction()
+            && let Err(error) = transaction.begin().await
+        {
+            self.conversation.messages.truncate(turn_start);
+            self.failed_turn = Some(FailedTurn::prepared(prepared, turn_start));
+            return Err(ChatFailure::invalid(format!(
+                "failed to begin tool transaction: {error}"
+            )));
+        }
         let mut observer = ChatLoopObserver {
             events: events.clone(),
             allow_destructive: self.config.allow_destructive,
@@ -318,7 +335,7 @@ impl ConversationalAgent {
         };
         let result = run_tool_loop(
             self.backend.as_ref(),
-            &self.tools,
+            self.tool_runtime.tools(),
             &mut self.conversation,
             ToolLoopConfig::new(self.config.max_turns)
                 .with_max_continuations(self.config.max_turn_continuations),
@@ -329,13 +346,20 @@ impl ConversationalAgent {
         let outcome = match result {
             Ok(outcome) => outcome,
             Err(failure) => {
-                let checkpoint_len =
-                    if has_completed_tool_batch(&self.conversation.messages[turn_start..]) {
-                        self.conversation.messages.len()
-                    } else {
-                        self.conversation.messages.truncate(turn_start);
-                        turn_start
-                    };
+                let transactional = self.tool_runtime.transaction().is_some();
+                if let Some(transaction) = self.tool_runtime.transaction()
+                    && let Err(error) = transaction.rollback().await
+                {
+                    tracing::error!("failed to roll back tool transaction: {error}");
+                }
+                let checkpoint_len = if !transactional
+                    && has_completed_tool_batch(&self.conversation.messages[turn_start..])
+                {
+                    self.conversation.messages.len()
+                } else {
+                    self.conversation.messages.truncate(turn_start);
+                    turn_start
+                };
                 self.failed_turn = Some(FailedTurn {
                     prepared,
                     turn_start,
@@ -345,6 +369,33 @@ impl ConversationalAgent {
                 return Err(failure);
             }
         };
+        if outcome.hit_turn_limit && self.tool_runtime.transaction().is_some() {
+            if let Some(transaction) = self.tool_runtime.transaction()
+                && let Err(error) = transaction.rollback().await
+            {
+                tracing::error!("failed to roll back turn-limited tool transaction: {error}");
+            }
+            self.conversation.messages.truncate(turn_start);
+            self.failed_turn = Some(FailedTurn::prepared(prepared, turn_start));
+            return Err(ChatFailure::invalid(format!(
+                "tool loop exhausted maximum turn guard after {} model turns",
+                outcome.turns
+            )));
+        }
+        if let Some(transaction) = self.tool_runtime.transaction()
+            && let Err(error) = transaction.commit().await
+        {
+            if let Err(rollback_error) = transaction.rollback().await {
+                tracing::error!(
+                    "tool transaction commit failed ({error}); rollback also failed: {rollback_error}"
+                );
+            }
+            self.conversation.messages.truncate(turn_start);
+            self.failed_turn = Some(FailedTurn::prepared(prepared, turn_start));
+            return Err(ChatFailure::invalid(format!(
+                "failed to commit tool transaction: {error}"
+            )));
+        }
         self.failed_turn = None;
         self.token_usage = self.token_usage.saturating_add(outcome.token_usage);
         let _ = events.send(ChatEvent::Done).await;
@@ -495,7 +546,10 @@ impl ToolLoopObserver for ChatLoopObserver {
             return ToolDecision::Execute;
         }
 
-        let details = format!("{} with args: {}", call.name, call.args);
+        let details = format!(
+            "{}\n\n{} with args: {}",
+            def.description, call.name, call.args
+        );
         let (tx, rx) = tokio::sync::oneshot::channel::<ConfirmationAction>();
         let _ = self
             .events

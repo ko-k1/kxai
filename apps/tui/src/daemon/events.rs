@@ -14,6 +14,7 @@ const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
 pub struct DaemonPollResult {
     pub disconnected: bool,
     pub error: Option<String>,
+    pub visible_changed: bool,
 }
 
 impl DaemonHandle {
@@ -26,6 +27,7 @@ impl DaemonHandle {
             error: self.pending_error.take(),
             ..DaemonPollResult::default()
         };
+        result.visible_changed = result.error.is_some();
         loop {
             let service_event = match self.service.try_recv() {
                 Ok(event) => event,
@@ -35,6 +37,7 @@ impl DaemonHandle {
                     break;
                 }
             };
+            result.visible_changed = true;
             let frame = match service_event {
                 DaemonServiceEvent::DaemonEvent(frame) => frame,
                 DaemonServiceEvent::TasksRefreshed(new_tasks) => {

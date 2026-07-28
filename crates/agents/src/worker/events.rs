@@ -161,6 +161,13 @@ impl ToolLoopObserver for WorkerLoopObserver {
                         .record_write(PathBuf::from(path), content.as_bytes().to_vec())
                         .await;
                 }
+                if call.name == "edit_file"
+                    && let Some(path) = call.args.get("path").and_then(|value| value.as_str())
+                {
+                    self.change_tracker
+                        .record_current_write(PathBuf::from(path))
+                        .await;
+                }
             }
             ToolResult::Error(error) => {
                 warn!(
@@ -174,7 +181,7 @@ impl ToolLoopObserver for WorkerLoopObserver {
     }
 
     async fn before_tool_call(&mut self, call: &ToolCall, _def: &ToolDef) -> ToolDecision {
-        if call.name == "write_file"
+        if matches!(call.name.as_str(), "write_file" | "edit_file")
             && let Some(path) = call.args.get("path").and_then(|value| value.as_str())
         {
             self.change_tracker

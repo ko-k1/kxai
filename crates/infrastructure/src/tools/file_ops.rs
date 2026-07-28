@@ -85,17 +85,10 @@ impl Tool for ReadFile {
 
                 let mut footer = String::new();
                 if start > 0 || end < total {
-                    footer.push_str(&format!(
-                        "\n(lines {}–{} of {total} total)",
-                        start + 1,
-                        end
-                    ));
+                    footer.push_str(&format!("\n(lines {}–{} of {total} total)", start + 1, end));
                 }
                 if end < total {
-                    footer.push_str(&format!(
-                        "\n(use offset={} to read more)",
-                        end + 1
-                    ));
+                    footer.push_str(&format!("\n(use offset={} to read more)", end + 1));
                 }
 
                 let summary = format!("{display}{footer}");
@@ -184,7 +177,11 @@ mod tests {
     #[tokio::test]
     async fn read_tool_offset_starts_from_line() {
         let root = tempfile::tempdir().unwrap();
-        fs::write(root.path().join("b.txt"), "line1\nline2\nline3\nline4\nline5").unwrap();
+        fs::write(
+            root.path().join("b.txt"),
+            "line1\nline2\nline3\nline4\nline5",
+        )
+        .unwrap();
         let tool = ReadFile::new(root.path().to_string_lossy());
 
         let result = tool
@@ -195,7 +192,10 @@ mod tests {
             ToolResult::Text(text) => {
                 assert!(text.contains("line3"), "expected content: {text}");
                 assert!(text.contains("line4"), "expected content: {text}");
-                assert!(!text.contains("line1"), "should not include before offset: {text}");
+                assert!(
+                    !text.contains("line1"),
+                    "should not include before offset: {text}"
+                );
                 assert!(!text.contains("line5"), "should be truncated: {text}");
                 assert!(text.contains("lines 3–4 of 5 total"));
                 assert!(text.contains("offset=5"));
@@ -210,15 +210,16 @@ mod tests {
         fs::write(root.path().join("c.txt"), "a\nb").unwrap();
         let tool = ReadFile::new(root.path().to_string_lossy());
 
-        let result = tool
-            .call(serde_json::json!({ "path": "c.txt" }))
-            .await;
+        let result = tool.call(serde_json::json!({ "path": "c.txt" })).await;
 
         match result {
             ToolResult::Text(text) => {
                 assert!(text.contains("a"));
                 assert!(text.contains("b"));
-                assert!(!text.contains("offset="), "no footer needed for full file: {text}");
+                assert!(
+                    !text.contains("offset="),
+                    "no footer needed for full file: {text}"
+                );
             }
             other => panic!("expected text, got: {other:?}"),
         }

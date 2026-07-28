@@ -1,6 +1,6 @@
 use std::io::{BufWriter, Read, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock, mpsc};
 use std::thread;
 
@@ -29,6 +29,7 @@ pub struct ShellSession {
     master: Option<Box<dyn MasterPty>>,
     process_killer: Box<dyn ChildKiller + Send + Sync>,
     output_received: Arc<AtomicBool>,
+    output_generation: Arc<AtomicU64>,
     exited: Arc<AtomicBool>,
     cancelled: Arc<AtomicBool>,
     workers: Vec<thread::JoinHandle<()>>,
@@ -69,6 +70,7 @@ impl ShellSession {
             TerminalResponder::new(input_tx.clone()),
         )));
         let output_received = Arc::new(AtomicBool::new(false));
+        let output_generation = Arc::new(AtomicU64::new(0));
         let exited = Arc::new(AtomicBool::new(false));
         let cancelled = Arc::new(AtomicBool::new(false));
         let mut workers = Vec::with_capacity(3);
@@ -79,6 +81,7 @@ impl ShellSession {
             .context("failed to clone shell PTY reader")?;
         let reader_parser = parser.clone();
         let reader_output_received = output_received.clone();
+        let reader_output_generation = output_generation.clone();
         workers.push(thread::spawn(move || {
             let mut buf = [0u8; 8192];
             loop {
@@ -88,6 +91,7 @@ impl ShellSession {
                         reader_output_received.store(true, Ordering::Relaxed);
                         if let Ok(mut parser) = reader_parser.write() {
                             parser.process(&buf[..n]);
+                            reader_output_generation.fetch_add(1, Ordering::Release);
                         }
                     }
                     Err(_) => break,
@@ -127,6 +131,7 @@ impl ShellSession {
             master: Some(pair.master),
             process_killer,
             output_received,
+            output_generation,
             exited,
             cancelled,
             workers,
@@ -141,6 +146,10 @@ impl ShellSession {
 
     pub fn has_output(&self) -> bool {
         self.output_received.load(Ordering::Relaxed)
+    }
+
+    pub fn output_generation(&self) -> u64 {
+        self.output_generation.load(Ordering::Acquire)
     }
 
     pub fn send(&self, bytes: Vec<u8>) -> bool {

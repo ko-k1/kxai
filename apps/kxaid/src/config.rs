@@ -8,14 +8,32 @@ use std::fmt;
 use std::path::PathBuf;
 
 use clap::parser::ValueSource;
-use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser};
-use kxai_application::daemon::{DEFAULT_PORT, DEFAULT_WORKERS, DaemonConfigOverrides};
+use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, ValueEnum};
+use kxai_application::daemon::{
+    DEFAULT_PORT, DEFAULT_WORKERS, DaemonConfigOverrides, RepositoryMode,
+};
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum RepositoryModeArg {
+    Project,
+    Memory,
+}
+
+impl From<RepositoryModeArg> for RepositoryMode {
+    fn from(value: RepositoryModeArg) -> Self {
+        match value {
+            RepositoryModeArg::Project => Self::Project,
+            RepositoryModeArg::Memory => Self::Memory,
+        }
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct Cli {
     pub port: Option<u16>,
     pub workers: Option<usize>,
     pub repo_path: Option<PathBuf>,
+    pub repository_mode: Option<RepositoryMode>,
     pub llm_provider: Option<String>,
     pub llm_api_key: Option<String>,
     pub llm_model: Option<String>,
@@ -32,6 +50,7 @@ impl fmt::Debug for Cli {
             .field("port", &self.port)
             .field("workers", &self.workers)
             .field("repo_path", &self.repo_path)
+            .field("repository_mode", &self.repository_mode)
             .field("llm_provider", &self.llm_provider)
             .field(
                 "llm_api_key",
@@ -57,9 +76,13 @@ struct RawCli {
     #[arg(long, default_value_t = DEFAULT_WORKERS)]
     workers: usize,
 
-    /// Filesystem repository path; omit to use the in-memory repository.
+    /// Filesystem repository path (defaults to the daemon project root).
     #[arg(long)]
     repo_path: Option<PathBuf>,
+
+    /// Repository backing mode (project by default, or explicit volatile memory).
+    #[arg(long, value_enum)]
+    repository_mode: Option<RepositoryModeArg>,
 
     /// LLM provider (defaults to offline `mock`).
     #[arg(long)]
@@ -102,6 +125,7 @@ impl Cli {
             port: self.port,
             workers: self.workers,
             repo_path: self.repo_path,
+            repository_mode: self.repository_mode,
             llm_provider: self.llm_provider,
             llm_api_key: self.llm_api_key,
             llm_model: self.llm_model,
@@ -117,6 +141,7 @@ impl Cli {
             port: command_line_value(matches, "port", raw.port),
             workers: command_line_value(matches, "workers", raw.workers),
             repo_path: raw.repo_path,
+            repository_mode: raw.repository_mode.map(Into::into),
             llm_provider: raw.llm_provider,
             llm_api_key: raw.llm_api_key,
             llm_model: raw.llm_model,
@@ -171,6 +196,7 @@ mod tests {
             port: Some(5001),
             workers: Some(3),
             repo_path: Some(PathBuf::from("repo")),
+            repository_mode: Some(RepositoryMode::Project),
             llm_provider: Some("mock".into()),
             llm_api_key: Some("secret".into()),
             llm_model: Some("model".into()),

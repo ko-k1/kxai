@@ -16,7 +16,7 @@ pub use bootstrap::{
 pub use chat::ChatService;
 pub use config::{
     DEFAULT_AUTO_COMPACT_THRESHOLD, DEFAULT_HTTP_PORT, DEFAULT_PORT, DEFAULT_PROVIDER,
-    DEFAULT_WORKERS, DaemonConfigError, DaemonConfigOverrides, DaemonFileConfig,
+    DEFAULT_WORKERS, DaemonConfigError, DaemonConfigOverrides, DaemonFileConfig, RepositoryMode,
     ResolvedDaemonConfig, load_daemon_config, load_daemon_file, resolve_daemon_config,
 };
 pub use error::DaemonApplicationError;

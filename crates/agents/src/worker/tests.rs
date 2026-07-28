@@ -493,6 +493,40 @@ async fn worker_tracks_modified_output_without_mutating_shared_repository() {
 }
 
 #[tokio::test]
+async fn worker_tracks_edit_file_output_without_mutating_shared_repository() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}\n")
+        .await
+        .unwrap();
+    let backend = Arc::new(ScriptedBackend::new(vec![
+        response(
+            "editing",
+            3,
+            vec![tool_call(
+                "edit_file",
+                json!({
+                    "path": "src/lib.rs",
+                    "old_text": "old",
+                    "new_text": "new"
+                }),
+            )],
+        ),
+        response("edited", 2, vec![]),
+    ]));
+
+    let (output, _) = run_worker(task("src/lib.rs"), backend, repo.clone()).await;
+
+    assert_eq!(output.changes.len(), 1);
+    assert_eq!(output.changes[0].change_type, ChangeType::Modify);
+    assert!(output.changes[0].old_hash.is_some());
+    assert_eq!(output.changes[0].new_content, b"pub fn new() {}\n");
+    assert_eq!(
+        repo.read_file(&PathBuf::from("src/lib.rs")).await.unwrap(),
+        b"pub fn old() {}\n"
+    );
+}
+
+#[tokio::test]
 async fn worker_build_rejects_non_file_task_shape_with_typed_error() {
     let repo = Arc::new(TestRepository::new());
     let backend = Arc::new(ScriptedBackend::new(vec![response("unused", 1, vec![])]));
@@ -664,9 +698,12 @@ async fn provider_failure_is_returned_as_agent_failure() {
 #[tokio::test]
 async fn worker_executes_grep_code_tool() {
     let repo = Arc::new(TestRepository::new());
-    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn hello() {}\npub fn world() {}\n")
-        .await
-        .unwrap();
+    repo.write_file(
+        &PathBuf::from("src/lib.rs"),
+        b"pub fn hello() {}\npub fn world() {}\n",
+    )
+    .await
+    .unwrap();
     let backend = Arc::new(ScriptedBackend::new(vec![
         response(
             "searching",
@@ -761,7 +798,10 @@ async fn worker_grep_code_uses_path_glob_filter() {
         response(
             "searching",
             3,
-            vec![tool_call("grep_code", json!({"pattern": "hello", "path_glob": "*.rs"}))],
+            vec![tool_call(
+                "grep_code",
+                json!({"pattern": "hello", "path_glob": "*.rs"}),
+            )],
         ),
         response("filtered", 2, vec![]),
     ]));

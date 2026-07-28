@@ -1,17 +1,25 @@
 //! Project-scoped tool adapters.
 
+mod edit_fs;
 mod file_ops;
 mod grep;
+mod ignore_policy;
 mod run_cmd;
 mod run_shell;
 mod search;
+mod workspace_bash;
 mod write_fs;
 
+pub use edit_fs::EditFile;
 pub use file_ops::ReadFile;
 pub use grep::GrepCode;
+pub use ignore_policy::{
+    AgentIgnoreError, AgentIgnorePolicy, AgentIgnoreRepository, DEFAULT_AGENTIGNORE,
+};
 pub use run_cmd::RunCommand;
 pub use run_shell::Bash;
 pub use search::{SearchFiles, visit_repository};
+pub use workspace_bash::WorkspaceBash;
 pub use write_fs::WriteFile;
 
 use std::path::Path;
