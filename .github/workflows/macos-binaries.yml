@@ -13,6 +13,7 @@ jobs:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: macos-15
@@ -21,11 +22,31 @@ jobs:
             target: x86_64-apple-darwin
 
     steps:
-      - uses: actions/checkout@v6
       - name: Build
         run: cargo build --release --locked --workspace --exclude kxai-gui --target ${{ matrix.target }}
-      - name: Package
-        run: tar -czf "$GITHUB_WORKSPACE/kxai-${{ matrix.target }}.tar.gz" -C "target/${{ matrix.target }}/release" kxai-cli kxaid kxai-tui
+
+      - name: List release dir
+        run: ls -la "target/${{ matrix.target }}/release" || true
+
+      - name: Package (check files first)
+        run: |
+          set -euo pipefail
+          cd "target/${{ matrix.target }}/release"
+          files="kxai-cli kxaid kxai-tui"
+          missing=0
+          for f in $files; do
+            if [ ! -f "$f" ]; then
+              echo "MISSING: $f"
+              missing=1
+            fi
+          done
+          if [ "$missing" -eq 1 ]; then
+            echo "One or more expected binaries are missing; aborting packaging."
+            ls -la
+            exit 1
+          fi
+          tar -czf "$GITHUB_WORKSPACE/kxai-${{ matrix.target }}.tar.gz" $files
+
       - uses: actions/upload-artifact@v7
         with:
           path: kxai-${{ matrix.target }}.tar.gz
