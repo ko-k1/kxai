@@ -1,7 +1,7 @@
 use std::process::Command;
 
 fn binary() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_kxai"))
+    Command::new(env!("CARGO_BIN_EXE_kxai-cli"))
 }
 
 fn normalized(bytes: &[u8]) -> String {
