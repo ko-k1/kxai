@@ -22,6 +22,7 @@ jobs:
             target: x86_64-apple-darwin
 
     steps:
+      - uses: actions/checkout@v6
       - name: Build
         run: cargo build --release --locked --workspace --exclude kxai-gui --target ${{ matrix.target }}
 
