@@ -231,7 +231,6 @@ fn is_reparse_point(_metadata: &std::fs::Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::Path;
 
     use super::{ProjectPathError, ProjectPathResolver};
 
@@ -316,7 +315,7 @@ mod tests {
         let resolver = ProjectPathResolver::new(root.path()).unwrap();
 
         assert!(matches!(
-            resolver.resolve_file(Path::new("outside-link")),
+            resolver.resolve_file(std::path::Path::new("outside-link")),
             Err(ProjectPathError::EscapesRoot { .. })
         ));
     }
