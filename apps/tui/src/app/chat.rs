@@ -14,7 +14,7 @@ use crate::model::{
     },
 };
 use crate::session::SessionStore;
-use crate::session::{AutoCompactOverride, CompactionRecord};
+use crate::session::{AutoCompactOverride, CompactionRecord, normalize_session_title};
 use crate::supervisor::OwnedTask;
 
 use super::App;
@@ -37,6 +37,7 @@ struct ChatSyncJob {
     has_telemetry_update: bool,
     agent: String,
     model: String,
+    title: Option<String>,
     token_usage: u64,
     pending: Vec<ChatMessage>,
     telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
@@ -375,13 +376,29 @@ impl App {
 
         let mut synced = Vec::with_capacity(jobs.len());
         for job in jobs {
+            let mut write_error = None;
             let session_id = match job.session_id {
-                Some(session_id) => session_id,
-                None => match self
-                    .session
-                    .store
-                    .try_create_session(&job.agent, &job.model)
-                {
+                Some(session_id) => {
+                    let title_is_empty = self
+                        .session
+                        .store
+                        .sessions
+                        .iter()
+                        .find(|session| session.id == session_id)
+                        .is_some_and(|session| session.title.trim().is_empty());
+                    if title_is_empty
+                        && let Some(title) = job.title.as_deref()
+                        && let Err(error) = self.session.store.rename_session(session_id, title)
+                    {
+                        write_error = Some(error.to_string());
+                    }
+                    session_id
+                }
+                None => match self.session.store.try_create_session_with_title(
+                    &job.agent,
+                    &job.model,
+                    job.title.as_deref().unwrap_or_default(),
+                ) {
                     Ok(session_id) => session_id,
                     Err(error) => {
                         synced.push((job.tab_id, None, 0, false, false, Some(error.to_string())));
@@ -391,7 +408,6 @@ impl App {
             };
             let pending_len = job.pending.len();
             let mut written = 0;
-            let mut write_error = None;
             for message in job.pending {
                 match self.session.store.append_chat_message(
                     session_id,
@@ -483,8 +499,22 @@ impl App {
             let has_pending_messages = !tab.chat.pending_session_messages().is_empty();
             let has_token_update = tab.chat.session_token_needs_sync();
             let has_telemetry_update = tab.chat.session_telemetry_needs_sync();
-            let needs_session = tab.session_id.is_none() && tab.chat.has_queued_turn();
-            if !has_pending_messages && !has_token_update && !has_telemetry_update && !needs_session
+            let has_queued_turn = tab.chat.has_queued_turn();
+            let needs_session = tab.session_id.is_none() && has_queued_turn;
+            let needs_title = has_queued_turn
+                && tab.session_id.is_some_and(|session_id| {
+                    self.session
+                        .store
+                        .sessions
+                        .iter()
+                        .find(|session| session.id == session_id)
+                        .is_some_and(|session| session.title.trim().is_empty())
+                });
+            if !has_pending_messages
+                && !has_token_update
+                && !has_telemetry_update
+                && !needs_session
+                && !needs_title
             {
                 continue;
             }
@@ -500,6 +530,11 @@ impl App {
                 has_telemetry_update,
                 agent: tab.chat.current_agent.name().to_string(),
                 model: tab.chat.model_name.clone(),
+                title: tab
+                    .chat
+                    .queued_turn_prompt()
+                    .map(normalize_session_title)
+                    .filter(|title| !title.is_empty()),
                 token_usage: tab.chat.token_usage,
                 pending: tab.chat.pending_session_messages().to_vec(),
                 telemetry: tab.chat.last_telemetry.clone(),
@@ -937,6 +972,7 @@ impl App {
             chat.show_session_picker = true;
             chat.session_picker_split = split;
             chat.session_picker_selection = selection;
+            chat.session_rename = None;
             chat.pending_session_delete = None;
             chat.show_help = false;
             chat.show_agent_picker = false;
@@ -1490,6 +1526,7 @@ impl App {
         if let Some(chat) = self.chat_model_mut() {
             chat.show_session_picker = false;
             chat.session_picker_split = false;
+            chat.session_rename = None;
             chat.pending_session_delete = None;
             chat.session_search.clear();
         }

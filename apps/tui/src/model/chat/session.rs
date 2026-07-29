@@ -432,6 +432,78 @@ impl ChatModel {
     }
 }
 
+impl super::SessionRenameState {
+    pub fn new(session_id: uuid::Uuid, input: String) -> Self {
+        let cursor = input.chars().count();
+        Self {
+            session_id,
+            input,
+            cursor,
+        }
+    }
+
+    pub fn insert_char(&mut self, value: char) {
+        let byte_index = self.cursor_byte_index();
+        self.input.insert(byte_index, value);
+        self.cursor += 1;
+    }
+
+    pub fn insert_text(&mut self, value: &str) {
+        for character in value.chars() {
+            if character.is_control() {
+                if character.is_whitespace() {
+                    self.insert_char(' ');
+                }
+            } else {
+                self.insert_char(character);
+            }
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        if self.cursor == 0 {
+            return;
+        }
+        let end = self.cursor_byte_index();
+        self.cursor -= 1;
+        let start = self.cursor_byte_index();
+        self.input.replace_range(start..end, "");
+    }
+
+    pub fn delete(&mut self) {
+        let start = self.cursor_byte_index();
+        let Some((offset, character)) = self.input[start..].char_indices().next() else {
+            return;
+        };
+        let end = start + offset + character.len_utf8();
+        self.input.replace_range(start..end, "");
+    }
+
+    pub fn move_left(&mut self) {
+        self.cursor = self.cursor.saturating_sub(1);
+    }
+
+    pub fn move_right(&mut self) {
+        self.cursor = (self.cursor + 1).min(self.input.chars().count());
+    }
+
+    pub fn move_home(&mut self) {
+        self.cursor = 0;
+    }
+
+    pub fn move_end(&mut self) {
+        self.cursor = self.input.chars().count();
+    }
+
+    fn cursor_byte_index(&self) -> usize {
+        self.input
+            .char_indices()
+            .nth(self.cursor)
+            .map(|(index, _)| index)
+            .unwrap_or(self.input.len())
+    }
+}
+
 fn trailing_tool_checkpoint(messages: &[ChatMessage]) -> Option<kxai_core::chat::FailedTurn> {
     let start = messages
         .iter()
@@ -669,5 +741,25 @@ mod tests {
         );
         assert_eq!(chat.pending_history_prepend, RESTORED_TRANSCRIPT_BATCH_SIZE);
         assert!(!chat.auto_scroll);
+    }
+
+    #[test]
+    fn session_rename_editor_handles_unicode_paste_and_navigation() {
+        let mut rename =
+            super::super::SessionRenameState::new(uuid::Uuid::now_v7(), "界ab".to_string());
+        rename.move_home();
+        rename.move_right();
+        rename.insert_text(" pasted\ntext");
+        assert_eq!(rename.input, "界 pasted textab");
+
+        rename.backspace();
+        assert_eq!(rename.input, "界 pasted texab");
+        rename.delete();
+        assert_eq!(rename.input, "界 pasted texb");
+        rename.move_end();
+        rename.move_left();
+        rename.insert_char('!');
+        assert_eq!(rename.input, "界 pasted tex!b");
+        assert_eq!(rename.cursor, rename.input.chars().count() - 1);
     }
 }

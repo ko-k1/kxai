@@ -10,6 +10,18 @@ use kxai_shared::context::LlmCallTelemetry;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub const MAX_SESSION_TITLE_CHARS: usize = 60;
+
+pub fn normalize_session_title(title: &str) -> String {
+    title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_SESSION_TITLE_CHARS)
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoCompactOverride {
     pub enabled: bool,
@@ -101,6 +113,70 @@ mod tests {
             auto_compact_override: None,
             last_compaction: None,
         }
+    }
+
+    #[test]
+    fn session_titles_normalize_whitespace_and_truncate_unicode_safely() {
+        assert_eq!(
+            normalize_session_title(" \n  first\t prompt   title \r\n"),
+            "first prompt title"
+        );
+        let long = "界".repeat(MAX_SESSION_TITLE_CHARS + 5);
+        let normalized = normalize_session_title(&long);
+        assert_eq!(normalized.chars().count(), MAX_SESSION_TITLE_CHARS);
+        assert_eq!(normalized, "界".repeat(MAX_SESSION_TITLE_CHARS));
+        assert!(normalize_session_title(" \n\t ").is_empty());
+    }
+
+    #[test]
+    fn titled_creation_and_manual_rename_persist_without_message_overwrite() {
+        let root = test_root();
+        let mut store = SessionStore::new(&root);
+        let sid = store
+            .try_create_session_with_title("Ask", "test-model", "  first\n queued\tprompt  ")
+            .unwrap();
+        assert_eq!(store.current_info().unwrap().title, "first queued prompt");
+
+        let renamed = store
+            .rename_session(sid, "  My   durable\n title  ")
+            .unwrap();
+        assert_eq!(renamed, "My durable title");
+        store
+            .append_chat_message(
+                sid,
+                ChatMessage::user("later prompt"),
+                "Ask",
+                "test-model",
+                0,
+            )
+            .unwrap();
+
+        let reloaded = SessionStore::new(&root);
+        assert_eq!(reloaded.sessions[0].title, "My durable title");
+    }
+
+    #[test]
+    fn blank_or_failed_rename_leaves_title_unchanged() {
+        let root = test_root();
+        let mut store = SessionStore::new(&root);
+        let sid = store
+            .try_create_session_with_title("Ask", "test-model", "Original")
+            .unwrap();
+        let sessions_file = store.sessions_file.clone();
+
+        let blank = store.rename_session(sid, " \n\t ").unwrap_err();
+        assert_eq!(blank.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(store.current_info().unwrap().title, "Original");
+
+        let blocked_index = root.join("blocked-index");
+        std::fs::create_dir_all(&blocked_index).unwrap();
+        store.sessions_file = blocked_index;
+        assert!(store.rename_session(sid, "Lost update").is_err());
+        assert_eq!(store.current_info().unwrap().title, "Original");
+        assert_eq!(
+            SessionStore::load_index(&sessions_file)[0].title,
+            "Original"
+        );
     }
 
     #[test]
@@ -708,5 +784,21 @@ mod tests {
         assert!(observer.refresh_index().unwrap());
         assert_eq!(observer.sessions.len(), 1);
         assert_eq!(observer.sessions[0].id, session_id);
+    }
+
+    #[test]
+    fn running_instance_refreshes_titles_renamed_by_another_instance() {
+        let root = test_root();
+        let mut origin = SessionStore::new(&root);
+        let session_id = origin
+            .try_create_session_with_title("Ask", "shared-model", "Before")
+            .unwrap();
+        let mut observer = SessionStore::new(&root);
+
+        origin.rename_session(session_id, "After").unwrap();
+
+        assert_eq!(observer.sessions[0].title, "Before");
+        assert!(observer.refresh_index().unwrap());
+        assert_eq!(observer.sessions[0].title, "After");
     }
 }

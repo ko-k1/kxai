@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::persistence::{Replacement, TransactionTarget, atomic_write, commit_transaction};
-use super::{CompactionRecord, CompactionWrite, SessionStore, StoredMessage};
+use super::{
+    CompactionRecord, CompactionWrite, SessionStore, StoredMessage, normalize_session_title,
+};
 
 const STORED_MESSAGE_FORMAT_VERSION: u32 = 1;
 const COMPACTION_ARCHIVE_FORMAT_VERSION: u32 = 1;
@@ -62,7 +64,7 @@ impl SessionStore {
         token_usage: u64,
     ) -> io::Result<()> {
         let title_candidate = if message.is_direct_user_request() {
-            Some(message.content.chars().take(60).collect::<String>())
+            Some(normalize_session_title(&message.content))
         } else {
             None
         };
@@ -82,7 +84,7 @@ impl SessionStore {
         session.updated_at = Utc::now();
         if session.title.is_empty()
             && let Some(title) = title_candidate
-            && !title.trim().is_empty()
+            && !title.is_empty()
         {
             session.title = title;
         }

@@ -34,6 +34,13 @@ use crate::model::thinking::ThinkingAnimation;
 use crate::session::AutoCompactOverride;
 use crate::theme::Theme;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRenameState {
+    pub session_id: uuid::Uuid,
+    pub input: String,
+    pub cursor: usize,
+}
+
 pub struct ChatModel {
     pub input: String,
     pub cursor: usize,
@@ -64,6 +71,7 @@ pub struct ChatModel {
     pub session_picker_split: bool,
     pub session_picker_selection: usize,
     pub session_search: String,
+    pub session_rename: Option<SessionRenameState>,
     pub pending_session_delete: Option<uuid::Uuid>,
     pub max_scroll: usize,
 
@@ -224,6 +232,7 @@ impl ChatModel {
             session_picker_split: false,
             session_picker_selection: 0,
             session_search: String::new(),
+            session_rename: None,
             pending_session_delete: None,
             max_scroll: 0,
             messages: Vec::new(),

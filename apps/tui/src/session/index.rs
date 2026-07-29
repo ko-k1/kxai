@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::persistence::{atomic_write, recover_transactions};
-use super::{SessionInfo, SessionStore};
+use super::{SessionInfo, SessionStore, normalize_session_title};
 
 const SESSION_INDEX_FORMAT_VERSION: u32 = 1;
 const PLACEHOLDER_GRACE_MINUTES: i64 = 15;
@@ -102,6 +102,7 @@ impl SessionStore {
         let changed = sessions.len() != self.sessions.len()
             || sessions.iter().zip(&self.sessions).any(|(new, old)| {
                 new.id != old.id
+                    || new.title != old.title
                     || new.updated_at != old.updated_at
                     || new.message_count != old.message_count
             });
@@ -260,11 +261,20 @@ impl SessionStore {
     }
 
     pub fn try_create_session(&mut self, agent: &str, model: &str) -> std::io::Result<Uuid> {
+        self.try_create_session_with_title(agent, model, "")
+    }
+
+    pub fn try_create_session_with_title(
+        &mut self,
+        agent: &str,
+        model: &str,
+        title: &str,
+    ) -> std::io::Result<Uuid> {
         let id = Uuid::now_v7();
         let now = Utc::now();
         let info = SessionInfo {
             id,
-            title: String::new(),
+            title: normalize_session_title(title),
             created_at: now,
             updated_at: now,
             compact_head: 0,
@@ -287,6 +297,21 @@ impl SessionStore {
             return Err(error);
         }
         Ok(id)
+    }
+
+    pub fn rename_session(&mut self, session_id: Uuid, title: &str) -> io::Result<String> {
+        let title = normalize_session_title(title);
+        if title.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "session title cannot be blank",
+            ));
+        }
+        let persisted_title = title.clone();
+        self.update_session(session_id, move |session| {
+            session.title = persisted_title;
+        })?;
+        Ok(title)
     }
 
     pub fn current_info(&self) -> Option<&SessionInfo> {

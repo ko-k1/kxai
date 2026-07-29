@@ -810,6 +810,52 @@ mod tests {
     }
 
     #[test]
+    fn queued_first_prompt_creates_a_titled_session_before_turn_execution() {
+        let root = test_root("immediate-first-title");
+        let mut app = test_app(&root);
+        app.chat_model_mut()
+            .unwrap()
+            .send("  First\n queued\tprompt  ".into());
+
+        app.sync_chat_session();
+
+        let session_id = app.session.store.current_id.unwrap();
+        assert_eq!(
+            app.session.store.current_info().unwrap().title,
+            "First queued prompt"
+        );
+        assert!(app.session.store.load_messages(session_id).is_empty());
+        assert!(!app.chat_model().unwrap().agent_busy);
+        let observer = crate::session::SessionStore::new(&root);
+        assert_eq!(observer.sessions[0].title, "First queued prompt");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn queued_prompt_titles_a_legacy_empty_saved_session_immediately() {
+        let root = test_root("legacy-empty-first-title");
+        let mut app = test_app(&root);
+        let session_id = app.session.store.create_session("Ask", "unit-model");
+        {
+            let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
+            tab.session_id = Some(session_id);
+            tab.chat.bind_conversation(Some(session_id));
+            tab.chat.send("Legacy session request".into());
+        }
+
+        app.sync_chat_session();
+
+        assert_eq!(
+            app.session.store.current_info().unwrap().title,
+            "Legacy session request"
+        );
+        assert!(app.session.store.load_messages(session_id).is_empty());
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn closing_last_tab_resets_to_blank_session() {
         use kxai_core::tool::ChatMessage;
 

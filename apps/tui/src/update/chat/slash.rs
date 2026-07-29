@@ -15,6 +15,46 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
 
     let current_dir = app.session.current_dir.clone();
 
+    if input == "/rename" || input.starts_with("/rename ") {
+        let title = input
+            .strip_prefix("/rename")
+            .expect("rename command prefix checked");
+        if crate::session::normalize_session_title(title).is_empty() {
+            if let Some(chat) = app.chat_model_mut() {
+                chat.notify_warn("Usage: /rename <title>");
+                chat.clear_input();
+            }
+            return false;
+        }
+        let session_id = app
+            .chat_workspace()
+            .and_then(|workspace| workspace.focused_tab())
+            .and_then(|tab| tab.session_id);
+        let Some(session_id) = session_id else {
+            if let Some(chat) = app.chat_model_mut() {
+                chat.notify_warn("Save the session by sending a message before renaming it.");
+                chat.clear_input();
+            }
+            return false;
+        };
+        match app.session.store.rename_session(session_id, title) {
+            Ok(title) => {
+                app.connection.status_message = format!("Renamed session to \"{title}\".");
+                if let Some(chat) = app.chat_model_mut() {
+                    chat.notify_info(format!("Renamed session to \"{title}\"."));
+                    chat.clear_input();
+                }
+            }
+            Err(error) => {
+                if let Some(chat) = app.chat_model_mut() {
+                    chat.notify_error(format!("Session rename failed: {error}"));
+                    chat.clear_input();
+                }
+            }
+        }
+        return false;
+    }
+
     if input == "/new" {
         app.start_new_chat_session();
         return false;
@@ -824,6 +864,49 @@ mod tests {
         assert!(chat.entries.is_empty());
         assert_eq!(chat.input, "");
         assert_eq!(chat.cursor, 0);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rename_command_handles_saved_busy_blank_and_unsaved_sessions() {
+        let root = test_root("rename-command");
+        let mut app = test_app(&root);
+
+        assert!(!handle_slash_command(&mut app, "/rename"));
+        assert_eq!(
+            app.chat_model().unwrap().notifications.last().unwrap().text,
+            "Usage: /rename <title>"
+        );
+
+        assert!(!handle_slash_command(&mut app, "/rename New title"));
+        assert_eq!(
+            app.chat_model().unwrap().notifications.last().unwrap().text,
+            "Save the session by sending a message before renaming it."
+        );
+
+        let session_id = app
+            .session
+            .store
+            .try_create_session_with_title("Ask", "unit-model", "Before")
+            .unwrap();
+        {
+            let tab = app.chat_workspace_mut().unwrap().focused_tab_mut().unwrap();
+            tab.session_id = Some(session_id);
+            tab.chat.agent_busy = true;
+        }
+
+        assert!(!handle_slash_command(
+            &mut app,
+            "/rename   Busy\n session\t title "
+        ));
+        assert_eq!(
+            app.session.store.current_info().unwrap().title,
+            "Busy session title"
+        );
+        assert!(app.chat_model().unwrap().agent_busy);
+        let reloaded = crate::session::SessionStore::new(&root);
+        assert_eq!(reloaded.sessions[0].title, "Busy session title");
 
         let _ = std::fs::remove_dir_all(root);
     }

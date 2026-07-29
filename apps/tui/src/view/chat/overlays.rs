@@ -527,6 +527,20 @@ fn render_session_picker(
                 .add_modifier(Modifier::BOLD),
         );
 
+    let (field_line, hint) = if let Some(rename) = chat.session_rename.as_ref() {
+        (
+            session_rename_line(&rename.input, popup_area.width.saturating_sub(4) as usize),
+            "  Enter save · Esc cancel · ←/→ move · Home/End",
+        )
+    } else {
+        (
+            session_search_line(
+                &chat.session_search,
+                popup_area.width.saturating_sub(4) as usize,
+            ),
+            "  ↑/↓ move · Enter open · F2 rename · Ctrl+D delete · Esc close",
+        )
+    };
     let mut content = vec![
         Line::from(""),
         Line::from(Span::styled(
@@ -535,14 +549,8 @@ fn render_session_picker(
                 .fg(theme().accent)
                 .add_modifier(Modifier::BOLD),
         )),
-        session_search_line(
-            &chat.session_search,
-            popup_area.width.saturating_sub(4) as usize,
-        ),
-        Line::from(Span::styled(
-            "  ↑/↓ move · Enter open · Ctrl+D delete · Esc close",
-            Style::default().fg(theme().muted),
-        )),
+        field_line,
+        Line::from(Span::styled(hint, Style::default().fg(theme().muted))),
         Line::from(""),
     ];
 
@@ -623,14 +631,14 @@ fn render_session_picker(
         return;
     }
 
-    let prefix_width = "  Search: ".chars().count() as u16;
-    let search_width = popup_area.width.saturating_sub(4 + prefix_width);
-    let search_cursor = chat
-        .session_search
-        .chars()
-        .count()
-        .min(search_width as usize) as u16;
-    let cursor_col = (popup_area.x + 1 + prefix_width + search_cursor)
+    let (prefix, cursor) = chat.session_rename.as_ref().map_or_else(
+        || ("  Search: ", chat.session_search.chars().count()),
+        |rename| ("  Rename: ", rename.cursor),
+    );
+    let prefix_width = prefix.chars().count() as u16;
+    let field_width = popup_area.width.saturating_sub(4 + prefix_width);
+    let field_cursor = cursor.min(field_width as usize) as u16;
+    let cursor_col = (popup_area.x + 1 + prefix_width + field_cursor)
         .min(popup_area.x + popup_area.width.saturating_sub(2));
     let cursor_row = (popup_area.y + 3).min(popup_area.y + popup_area.height.saturating_sub(2));
     f.set_cursor_position((cursor_col, cursor_row));
@@ -700,6 +708,16 @@ fn session_search_line(query: &str, max_width: usize) -> Line<'static> {
     let prefix = "  Search: ";
     let value_width = max_width.saturating_sub(prefix.chars().count());
     let value = truncate_chars(query, value_width.max(1));
+    Line::from(vec![
+        Span::styled(prefix, Style::default().fg(theme().muted)),
+        Span::styled(value, Style::default().fg(theme().text)),
+    ])
+}
+
+fn session_rename_line(title: &str, max_width: usize) -> Line<'static> {
+    let prefix = "  Rename: ";
+    let value_width = max_width.saturating_sub(prefix.chars().count());
+    let value = truncate_chars(title, value_width.max(1));
     Line::from(vec![
         Span::styled(prefix, Style::default().fg(theme().muted)),
         Span::styled(value, Style::default().fg(theme().text)),

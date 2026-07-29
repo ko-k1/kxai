@@ -40,6 +40,10 @@ impl ChatModel {
         self.pending_input.is_some()
     }
 
+    pub(crate) fn queued_turn_prompt(&self) -> Option<&str> {
+        self.pending_input.as_deref()
+    }
+
     pub fn send_prepared(&mut self, turn: PreparedChatTurn) -> bool {
         if turn.visible_prompt.is_empty() || self.agent_busy {
             return false;

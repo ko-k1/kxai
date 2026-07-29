@@ -1,6 +1,7 @@
 use uuid::Uuid;
 
 use crate::app::App;
+use crate::model::chat::SessionRenameState;
 
 fn session_picker_count(app: &App) -> usize {
     app.chat_model()
@@ -67,6 +68,111 @@ fn handle_session_delete_confirmation(
     }
 }
 
+fn handle_session_rename(app: &mut App, key: &crossterm::event::KeyEvent) -> Option<bool> {
+    use crossterm::event::KeyCode;
+
+    let rename_active = app
+        .chat_model()
+        .is_some_and(|chat| chat.session_rename.is_some());
+    if !rename_active {
+        return None;
+    }
+
+    match key.code {
+        KeyCode::Esc => {
+            if let Some(chat) = app.chat_model_mut() {
+                chat.session_rename = None;
+            }
+        }
+        KeyCode::Enter => {
+            let Some((session_id, title)) = app.chat_model().and_then(|chat| {
+                chat.session_rename
+                    .as_ref()
+                    .map(|rename| (rename.session_id, rename.input.clone()))
+            }) else {
+                return Some(false);
+            };
+            match app.session.store.rename_session(session_id, &title) {
+                Ok(title) => {
+                    app.connection.status_message = format!("Renamed session to \"{title}\".");
+                    if let Some(chat) = app.chat_model_mut() {
+                        chat.session_rename = None;
+                        chat.notify_info(format!("Renamed session to \"{title}\"."));
+                    }
+                    clamp_session_picker_to_filter(app);
+                }
+                Err(error) => {
+                    if let Some(chat) = app.chat_model_mut() {
+                        if error.kind() == std::io::ErrorKind::InvalidInput {
+                            chat.notify_warn("Session title cannot be blank.");
+                        } else {
+                            chat.notify_error(format!("Session rename failed: {error}"));
+                        }
+                    }
+                }
+            }
+        }
+        KeyCode::Backspace => {
+            if let Some(rename) = app
+                .chat_model_mut()
+                .and_then(|chat| chat.session_rename.as_mut())
+            {
+                rename.backspace();
+            }
+        }
+        KeyCode::Delete => {
+            if let Some(rename) = app
+                .chat_model_mut()
+                .and_then(|chat| chat.session_rename.as_mut())
+            {
+                rename.delete();
+            }
+        }
+        KeyCode::Left => {
+            if let Some(rename) = app
+                .chat_model_mut()
+                .and_then(|chat| chat.session_rename.as_mut())
+            {
+                rename.move_left();
+            }
+        }
+        KeyCode::Right => {
+            if let Some(rename) = app
+                .chat_model_mut()
+                .and_then(|chat| chat.session_rename.as_mut())
+            {
+                rename.move_right();
+            }
+        }
+        KeyCode::Home => {
+            if let Some(rename) = app
+                .chat_model_mut()
+                .and_then(|chat| chat.session_rename.as_mut())
+            {
+                rename.move_home();
+            }
+        }
+        KeyCode::End => {
+            if let Some(rename) = app
+                .chat_model_mut()
+                .and_then(|chat| chat.session_rename.as_mut())
+            {
+                rename.move_end();
+            }
+        }
+        KeyCode::Char(character) if !has_text_input_modifiers(key.modifiers) => {
+            if let Some(rename) = app
+                .chat_model_mut()
+                .and_then(|chat| chat.session_rename.as_mut())
+            {
+                rename.insert_char(character);
+            }
+        }
+        _ => {}
+    }
+    Some(false)
+}
+
 pub(super) fn handle_session_picker_key(
     app: &mut App,
     key: &crossterm::event::KeyEvent,
@@ -83,12 +189,32 @@ pub(super) fn handle_session_picker_key(
     if let Some(handled) = handle_session_delete_confirmation(app, key) {
         return Some(handled);
     }
+    if let Some(handled) = handle_session_rename(app, key) {
+        return Some(handled);
+    }
 
     match key.code {
         KeyCode::Esc => {
             if let Some(chat) = app.chat_model_mut() {
                 chat.show_session_picker = false;
                 chat.session_picker_split = false;
+                chat.session_rename = None;
+            }
+            Some(false)
+        }
+        KeyCode::F(2) => {
+            clamp_session_picker_to_filter(app);
+            if let Some(session_id) = selected_session_picker_id(app)
+                && let Some(title) = app
+                    .session
+                    .store
+                    .sessions
+                    .iter()
+                    .find(|session| session.id == session_id)
+                    .map(|session| session.title.clone())
+                && let Some(chat) = app.chat_model_mut()
+            {
+                chat.session_rename = Some(SessionRenameState::new(session_id, title));
             }
             Some(false)
         }
@@ -789,6 +915,97 @@ mod tests {
                 .iter()
                 .any(|notice| notice.text.contains("deleting sessions"))
         );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn f2_rename_saves_in_place_preserves_search_and_reclamps_filter() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("session-picker-rename");
+        let mut app = test_app(&root);
+        let session_id = app
+            .session
+            .store
+            .try_create_session_with_title("Ask", "unit-model", "Old title")
+            .unwrap();
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.show_session_picker = true;
+            chat.session_search = "Old".into();
+            chat.session_picker_selection = 0;
+        }
+
+        for key in [
+            KeyCode::F(2),
+            KeyCode::Home,
+            KeyCode::Delete,
+            KeyCode::Char('N'),
+            KeyCode::Enter,
+        ] {
+            assert_eq!(
+                handle_session_picker_key(&mut app, &KeyEvent::new(key, KeyModifiers::NONE)),
+                Some(false)
+            );
+        }
+
+        assert_eq!(
+            app.session
+                .store
+                .sessions
+                .iter()
+                .find(|session| session.id == session_id)
+                .unwrap()
+                .title,
+            "Nld title"
+        );
+        let chat = app.chat_model().unwrap();
+        assert!(chat.show_session_picker);
+        assert_eq!(chat.session_search, "Old");
+        assert!(chat.session_rename.is_none());
+        assert!(
+            chat.session_picker_ids(&app.session.store.sessions)
+                .is_empty()
+        );
+        assert_eq!(chat.session_picker_selection, 0);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn f2_rename_escape_cancels_without_closing_picker() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("session-picker-rename-cancel");
+        let mut app = test_app(&root);
+        app.session
+            .store
+            .try_create_session_with_title("Ask", "unit-model", "Keep me")
+            .unwrap();
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.show_session_picker = true;
+            chat.session_search = "Keep".into();
+        }
+
+        for key in [
+            KeyCode::F(2),
+            KeyCode::End,
+            KeyCode::Char('!'),
+            KeyCode::Esc,
+        ] {
+            assert_eq!(
+                handle_session_picker_key(&mut app, &KeyEvent::new(key, KeyModifiers::NONE)),
+                Some(false)
+            );
+        }
+
+        assert_eq!(app.session.store.current_info().unwrap().title, "Keep me");
+        let chat = app.chat_model().unwrap();
+        assert!(chat.show_session_picker);
+        assert!(chat.session_rename.is_none());
+        assert_eq!(chat.session_search, "Keep");
 
         let _ = std::fs::remove_dir_all(root);
     }

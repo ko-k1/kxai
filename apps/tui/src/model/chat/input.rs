@@ -113,6 +113,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/help", "Show this help"),
     slash_command("/agent", "Select agent (build/plan/ask/refactor)"),
     slash_command("/new", "New session"),
+    slash_command("/rename", "Rename the current saved session"),
     slash_command("/tabs", "Show live tabs"),
     slash_command("/tab close", "Close focused tab"),
     slash_command("/split", "Open session in split"),
