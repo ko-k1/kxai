@@ -151,7 +151,11 @@ impl ProjectPathResolver {
                     });
                 }
                 Ok(_) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) => {}
                 Err(error) => {
                     return Err(ProjectPathError::Unavailable {
                         path: normalized,
@@ -268,6 +272,18 @@ mod tests {
             resolver.enforce_file_size(&path, 4),
             Err(ProjectPathError::Oversized { .. })
         ));
+    }
+
+    #[test]
+    fn strict_resolution_allows_a_descendant_of_a_file() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("blocked"), b"not a directory").unwrap();
+        let resolver = ProjectPathResolver::new(root.path()).unwrap();
+
+        assert_eq!(
+            resolver.resolve_without_links("blocked/child.txt").unwrap(),
+            resolver.root().join("blocked/child.txt")
+        );
     }
 
     #[cfg(unix)]
