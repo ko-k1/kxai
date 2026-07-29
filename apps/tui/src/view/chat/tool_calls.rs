@@ -181,7 +181,13 @@ fn render_file_mutation_tool_call(
     let diff_rows = before
         .as_deref()
         .filter(|old| *old != content)
-        .map(|old| build_modify_diff_rows(path, old, content))
+        .map(|old| {
+            if parsed.name == "edit_file" {
+                build_edit_diff_rows(path, old, content, &edit_result_source_lines(action_state))
+            } else {
+                build_modify_diff_rows(path, old, content)
+            }
+        })
         .unwrap_or_else(|| build_create_diff_rows(path, content));
     lines.extend(render_write_file_diff_block(diff_rows, avail, Some(path)));
     Some(RenderedToolCall {
@@ -438,7 +444,15 @@ fn render_success_output(
                 .and_then(|args| args.get("path"))
                 .and_then(|path| path.as_str())
                 .unwrap_or("");
-            render_code_block_with_gutter(path, output, avail)
+            let start_line = parsed
+                .args
+                .as_ref()
+                .and_then(|args| args.get("offset"))
+                .and_then(|offset| offset.as_u64())
+                .and_then(|offset| usize::try_from(offset).ok())
+                .unwrap_or(1)
+                .max(1);
+            render_code_block_with_gutter_at(path, output, avail, start_line)
         }
         "bash" | "run_command" => render_command_output(output, avail),
         "grep_code" => render_grep_output(output, avail),
@@ -680,6 +694,33 @@ fn write_file_before_content(args: &serde_json::Value) -> Option<String> {
     None
 }
 
+fn edit_result_source_lines(action: Option<&ToolActionState>) -> Vec<usize> {
+    let Some(ToolActionState::Finished {
+        succeeded: true,
+        output,
+        ..
+    }) = action
+    else {
+        return Vec::new();
+    };
+
+    for marker in [" at lines ", " at line "] {
+        let Some((_, suffix)) = output.rsplit_once(marker) else {
+            continue;
+        };
+        let values = suffix.trim_end_matches(')');
+        let lines = values
+            .split(',')
+            .filter_map(|value| value.trim().parse::<usize>().ok())
+            .filter(|line| *line > 0)
+            .collect::<Vec<_>>();
+        if !lines.is_empty() {
+            return lines;
+        }
+    }
+    Vec::new()
+}
+
 fn render_schemed_code_block(label: &str, text: &str, avail: usize) -> Vec<Line<'static>> {
     let fence = code_fence_for(text);
     let source = if label.trim().is_empty() {
@@ -696,14 +737,25 @@ fn render_schemed_code_block(label: &str, text: &str, avail: usize) -> Vec<Line<
     )
 }
 
+#[cfg(test)]
 fn render_code_block_with_gutter(label: &str, text: &str, avail: usize) -> Vec<Line<'static>> {
+    render_code_block_with_gutter_at(label, text, avail, 1)
+}
+
+fn render_code_block_with_gutter_at(
+    label: &str,
+    text: &str,
+    avail: usize,
+    start_line: usize,
+) -> Vec<Line<'static>> {
     let all_lines: Vec<&str> = text.lines().collect();
     let (code_lines, footer_lines) = split_code_and_footer(&all_lines);
     let code_text = code_lines.join("\n");
     let lang = std::path::Path::new(label)
         .extension()
         .and_then(|e| e.to_str());
-    let required_gutter_width = gutter_width_for_line_count(code_lines.len());
+    let end_line = start_line.saturating_add(code_lines.len().saturating_sub(1));
+    let required_gutter_width = gutter_width_for_line_number(end_line);
     let width = markdown::code_block_width(&code_text, label, avail)
         .saturating_add(required_gutter_width.saturating_sub(1))
         .min(avail.max(4));
@@ -728,7 +780,7 @@ fn render_code_block_with_gutter(label: &str, text: &str, avail: usize) -> Vec<L
 
     let pane_style = Style::default().bg(code_bg);
     for (i, raw_line) in code_lines.iter().enumerate() {
-        let num = i + 1;
+        let num = start_line.saturating_add(i);
         let gutter_text = format!("{num:>w$} ", w = gutter_width.saturating_sub(1));
         let gutter_style = Style::default().fg(gutter_fg).bg(gutter_bg);
         let gutter_spans = markdown::truncate_spans_to_width(
@@ -787,8 +839,8 @@ fn split_code_and_footer<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<&'a str>) 
     (lines[..code_end].to_vec(), lines[code_end..].to_vec())
 }
 
-fn gutter_width_for_line_count(line_count: usize) -> usize {
-    let digits = format!("{}", line_count.max(1)).len();
+fn gutter_width_for_line_number(line_number: usize) -> usize {
+    let digits = line_number.max(1).to_string().len();
     digits.saturating_add(1)
 }
 
@@ -827,6 +879,7 @@ enum ToolDiffRow {
         removed: String,
         added: String,
     },
+    Omitted,
 }
 
 fn render_write_file_diff_block(
@@ -835,6 +888,7 @@ fn render_write_file_diff_block(
     syntax_hint: Option<&str>,
 ) -> Vec<Line<'static>> {
     let width = avail.max(1);
+    let rows = compact_tool_diff_rows(rows, 3);
     render_tool_diff_code_block(limit_tool_diff_rows(rows), width, syntax_hint)
 }
 
@@ -863,7 +917,66 @@ fn build_create_diff_rows(path: &str, content: &str) -> Vec<ToolDiffRow> {
 }
 
 fn build_modify_diff_rows(path: &str, before: &str, after: &str) -> Vec<ToolDiffRow> {
-    let mut rows = vec![
+    build_modify_diff_rows_at(path, before, after, Some(1))
+}
+
+fn build_edit_diff_rows(
+    path: &str,
+    before: &str,
+    after: &str,
+    source_lines: &[usize],
+) -> Vec<ToolDiffRow> {
+    let mut rows = diff_file_headers(path);
+    if source_lines.is_empty() {
+        rows.extend(build_line_diff_rows_at(before, after, None, None));
+    } else {
+        let before_line_count = before.lines().count();
+        let after_line_count = after.lines().count();
+        for (index, source_line) in source_lines.iter().copied().enumerate() {
+            if index > 0 {
+                rows.push(ToolDiffRow::Omitted);
+            }
+            let new_source_line = if after_line_count >= before_line_count {
+                source_line.saturating_add(
+                    after_line_count
+                        .saturating_sub(before_line_count)
+                        .saturating_mul(index),
+                )
+            } else {
+                source_line.saturating_sub(
+                    before_line_count
+                        .saturating_sub(after_line_count)
+                        .saturating_mul(index),
+                )
+            };
+            rows.extend(build_line_diff_rows_at(
+                before,
+                after,
+                Some(source_line),
+                Some(new_source_line),
+            ));
+        }
+    }
+    push_no_changes_row(&mut rows);
+    rows
+}
+
+fn build_modify_diff_rows_at(
+    path: &str,
+    before: &str,
+    after: &str,
+    start_line: Option<usize>,
+) -> Vec<ToolDiffRow> {
+    let mut rows = diff_file_headers(path);
+    rows.extend(build_line_diff_rows_at(
+        before, after, start_line, start_line,
+    ));
+    push_no_changes_row(&mut rows);
+    rows
+}
+
+fn diff_file_headers(path: &str) -> Vec<ToolDiffRow> {
+    vec![
         ToolDiffRow::Removed {
             line: None,
             text: format!("--- {path}"),
@@ -872,8 +985,10 @@ fn build_modify_diff_rows(path: &str, before: &str, after: &str) -> Vec<ToolDiff
             line: None,
             text: format!("+++ {path}"),
         },
-    ];
-    rows.extend(build_line_diff_rows(before, after));
+    ]
+}
+
+fn push_no_changes_row(rows: &mut Vec<ToolDiffRow>) {
     if rows.len() == 2 {
         rows.push(ToolDiffRow::Context {
             old_line: None,
@@ -881,17 +996,14 @@ fn build_modify_diff_rows(path: &str, before: &str, after: &str) -> Vec<ToolDiff
             text: " no changes".to_string(),
         });
     }
-    rows
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum DiffOp {
-    Equal(String),
-    Removed(String),
-    Added(String),
-}
-
-fn build_line_diff_rows(before: &str, after: &str) -> Vec<ToolDiffRow> {
+fn build_line_diff_rows_at(
+    before: &str,
+    after: &str,
+    old_start_line: Option<usize>,
+    new_start_line: Option<usize>,
+) -> Vec<ToolDiffRow> {
     let before_lines: Vec<&str> = before.lines().collect();
     let after_lines: Vec<&str> = after.lines().collect();
     let ops = if before_lines.len().saturating_mul(after_lines.len()) <= 40_000 {
@@ -902,14 +1014,14 @@ fn build_line_diff_rows(before: &str, after: &str) -> Vec<ToolDiffRow> {
 
     let mut rows = Vec::new();
     let mut idx = 0;
-    let mut old_line = 1;
-    let mut new_line = 1;
+    let mut old_line = old_start_line.unwrap_or(1);
+    let mut new_line = new_start_line.unwrap_or(1);
     while idx < ops.len() {
         match &ops[idx] {
             DiffOp::Equal(line) => {
                 rows.push(ToolDiffRow::Context {
-                    old_line: Some(old_line),
-                    new_line: Some(new_line),
+                    old_line: old_start_line.map(|_| old_line),
+                    new_line: new_start_line.map(|_| new_line),
                     text: format!(" {line}"),
                 });
                 old_line += 1;
@@ -922,11 +1034,11 @@ fn build_line_diff_rows(before: &str, after: &str) -> Vec<ToolDiffRow> {
                 while idx < ops.len() {
                     match &ops[idx] {
                         DiffOp::Removed(line) => {
-                            removed.push((old_line, line.clone()));
+                            removed.push((old_start_line.map(|_| old_line), line.clone()));
                             old_line += 1;
                         }
                         DiffOp::Added(line) => {
-                            added.push((new_line, line.clone()));
+                            added.push((new_start_line.map(|_| new_line), line.clone()));
                             new_line += 1;
                         }
                         DiffOp::Equal(_) => break,
@@ -939,6 +1051,13 @@ fn build_line_diff_rows(before: &str, after: &str) -> Vec<ToolDiffRow> {
     }
 
     rows
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum DiffOp {
+    Equal(String),
+    Removed(String),
+    Added(String),
 }
 
 fn lcs_diff_ops(before: &[&str], after: &[&str]) -> Vec<DiffOp> {
@@ -1003,29 +1122,83 @@ fn index_diff_ops(before: &[&str], after: &[&str]) -> Vec<DiffOp> {
 
 fn push_change_rows(
     rows: &mut Vec<ToolDiffRow>,
-    removed: &[(usize, String)],
-    added: &[(usize, String)],
+    removed: &[(Option<usize>, String)],
+    added: &[(Option<usize>, String)],
 ) {
     let len = removed.len().max(added.len());
     for idx in 0..len {
         match (removed.get(idx), added.get(idx)) {
             (Some((old_line, old)), Some((new_line, new))) => rows.push(ToolDiffRow::Changed {
-                removed_line: Some(*old_line),
-                added_line: Some(*new_line),
+                removed_line: *old_line,
+                added_line: *new_line,
                 removed: format!("-{old}"),
                 added: format!("+{new}"),
             }),
             (Some((line, old)), None) => rows.push(ToolDiffRow::Removed {
-                line: Some(*line),
+                line: *line,
                 text: format!("-{old}"),
             }),
             (None, Some((line, new))) => rows.push(ToolDiffRow::Added {
-                line: Some(*line),
+                line: *line,
                 text: format!("+{new}"),
             }),
             (None, None) => {}
         }
     }
+}
+
+fn compact_tool_diff_rows(rows: Vec<ToolDiffRow>, context: usize) -> Vec<ToolDiffRow> {
+    let mut keep = vec![false; rows.len()];
+    for (index, row) in rows.iter().enumerate() {
+        let is_change = matches!(
+            row,
+            ToolDiffRow::Added { line: Some(_), .. }
+                | ToolDiffRow::Removed { line: Some(_), .. }
+                | ToolDiffRow::Changed { .. }
+        );
+        let is_structural = match row {
+            ToolDiffRow::Added { line: None, .. }
+            | ToolDiffRow::Removed { line: None, .. }
+            | ToolDiffRow::Omitted => true,
+            ToolDiffRow::Context {
+                old_line: None,
+                new_line: None,
+                text,
+            } => text == " no changes",
+            _ => false,
+        };
+        if is_structural {
+            keep[index] = true;
+        }
+        if is_change {
+            let start = index.saturating_sub(context);
+            let end = index.saturating_add(context + 1).min(rows.len());
+            keep[start..end].fill(true);
+        }
+    }
+
+    let mut compacted = Vec::new();
+    let mut omitted = false;
+    for (row, keep_row) in rows.into_iter().zip(keep) {
+        if keep_row {
+            if omitted && !matches!(compacted.last(), Some(ToolDiffRow::Omitted)) {
+                compacted.push(ToolDiffRow::Omitted);
+            }
+            omitted = false;
+            if matches!(row, ToolDiffRow::Omitted)
+                && matches!(compacted.last(), Some(ToolDiffRow::Omitted))
+            {
+                continue;
+            }
+            compacted.push(row);
+        } else {
+            omitted = true;
+        }
+    }
+    if omitted && !matches!(compacted.last(), Some(ToolDiffRow::Omitted)) {
+        compacted.push(ToolDiffRow::Omitted);
+    }
+    compacted
 }
 
 fn limit_tool_diff_rows(mut rows: Vec<ToolDiffRow>) -> Vec<ToolDiffRow> {
@@ -1034,13 +1207,10 @@ fn limit_tool_diff_rows(mut rows: Vec<ToolDiffRow>) -> Vec<ToolDiffRow> {
     }
 
     let visible = TOOL_DIFF_LINE_LIMIT.saturating_sub(1).max(1);
-    let omitted = rows.len().saturating_sub(visible);
     rows.truncate(visible);
-    rows.push(ToolDiffRow::Context {
-        old_line: None,
-        new_line: None,
-        text: format!("... {omitted} lines omitted ..."),
-    });
+    if !matches!(rows.last(), Some(ToolDiffRow::Omitted)) {
+        rows.push(ToolDiffRow::Omitted);
+    }
     rows
 }
 
@@ -1091,6 +1261,7 @@ fn tool_diff_row_line(
     let code_style = Style::default().fg(theme().text).bg(theme().code_bg);
     let gutter_add_bg = blend(theme().diff_add_bg, theme().background, 0.3);
     let gutter_remove_bg = blend(theme().diff_remove_bg, theme().background, 0.3);
+    let gutter_context_bg = blend(theme().code_bg, theme().background, 0.3);
     let gutter_color = theme().muted_light;
     match row {
         ToolDiffRow::Context {
@@ -1102,12 +1273,15 @@ fn tool_diff_row_line(
                 Some(line) => format!("{line:>w$} ", w = gutter_width.saturating_sub(1)),
                 None => " ".repeat(gutter_width),
             };
-            let gutter_style = Style::default().fg(gutter_color).bg(theme().code_bg);
-            let mut spans = vec![Span::styled(gutter_text, gutter_style)];
+            let gutter_style = Style::default().fg(gutter_color).bg(gutter_context_bg);
+            let mut spans = vec![
+                Span::styled(gutter_text, gutter_style),
+                Span::styled("  ", gutter_style),
+            ];
             spans.extend(marker_text_spans(
                 &text,
                 None,
-                width.saturating_sub(gutter_width),
+                width.saturating_sub(gutter_width + 2),
                 gutter_color,
                 theme().code_bg,
                 None,
@@ -1200,6 +1374,23 @@ fn tool_diff_row_line(
             }
             tool_full_width_line(spans, width, code_style)
         }
+        ToolDiffRow::Omitted => {
+            let gutter_text = if gutter_width == 0 {
+                String::new()
+            } else {
+                format!("{:>width$} ", "⋮", width = gutter_width.saturating_sub(1))
+            };
+            let gutter_style = Style::default().fg(gutter_color).bg(gutter_context_bg);
+            let spans = vec![
+                Span::styled(gutter_text, gutter_style),
+                Span::styled("  ", gutter_style),
+                Span::styled(
+                    " ".repeat(width.saturating_sub(gutter_width + 2)),
+                    code_style,
+                ),
+            ];
+            tool_full_width_line(spans, width, code_style)
+        }
     }
 }
 
@@ -1216,14 +1407,15 @@ fn diff_line_gutter_width(rows: &[ToolDiffRow]) -> usize {
                 added_line,
                 ..
             } => (*removed_line).into_iter().chain(*added_line).max(),
+            ToolDiffRow::Omitted => None,
         })
         .max()
         .unwrap_or(0);
 
-    if max_line == 0 {
+    if max_line == 0 && !rows.iter().any(|row| matches!(row, ToolDiffRow::Omitted)) {
         0
     } else {
-        max_line.to_string().len() + 1
+        (max_line.to_string().len() + 1).max(2)
     }
 }
 
@@ -1636,6 +1828,90 @@ mod tests {
     }
 
     #[test]
+    fn finished_edit_file_diff_uses_real_source_rows() {
+        let args = serde_json::json!({
+            "path": "src/lib.rs",
+            "old_text": "fn old() {}",
+            "new_text": "fn new() {}"
+        });
+        let call = format!("[edit_file] {args}");
+        let action = finished("edited src/lib.rs (1 replacement at line 40)", true, false);
+        let lines = render_tool_call_entry(&call, 80, Some(&action));
+        let removed = lines
+            .iter()
+            .find(|line| line_text(line).contains("fn old()"))
+            .unwrap();
+
+        assert_eq!(removed.spans[0].content.as_ref(), "40 ");
+        assert!(!lines_text(&lines).iter().any(|line| line.starts_with("1 ")));
+    }
+
+    #[test]
+    fn running_edit_file_diff_suppresses_synthetic_source_rows() {
+        let args = serde_json::json!({
+            "path": "src/lib.rs",
+            "old_text": "fn old() {}",
+            "new_text": "fn new() {}"
+        });
+        let call = format!("[edit_file] {args}");
+        let lines = render_tool_call_entry(&call, 80, None);
+        let removed = lines
+            .iter()
+            .find(|line| line_text(line).contains("fn old()"))
+            .unwrap();
+
+        assert_eq!(removed.spans[0].content.as_ref(), "");
+        assert!(!line_text(removed).starts_with("1 "));
+    }
+
+    #[test]
+    fn mutation_diff_keeps_three_context_rows_and_marks_source_jumps() {
+        let before = (1..=20)
+            .map(|line| format!("line {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let after = (1..=20)
+            .map(|line| {
+                if line == 10 {
+                    "line ten changed".to_string()
+                } else {
+                    format!("line {line}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let call = format!(
+            "[write_file] {}",
+            serde_json::json!({
+                "path": "src/lib.rs",
+                "old_content": before,
+                "content": after
+            })
+        );
+        let lines = render_tool_call_entry(&call, 80, None);
+        let text = lines_text(&lines);
+        let joined = text.join("\n");
+
+        for visible in [7, 8, 9, 11, 12, 13] {
+            assert!(joined.contains(&format!("line {visible}")));
+        }
+        for hidden in [1, 6, 14, 20] {
+            assert!(!joined.contains(&format!("line {hidden}\n")));
+        }
+        assert_eq!(text.iter().filter(|line| line.contains('⋮')).count(), 2);
+
+        let omitted = lines
+            .iter()
+            .find(|line| line_text(line).contains('⋮'))
+            .unwrap();
+        assert_eq!(omitted.spans[1].content.as_ref(), "  ");
+        assert_eq!(
+            omitted.spans[1].style.bg,
+            Some(blend(theme().code_bg, theme().background, 0.3))
+        );
+    }
+
+    #[test]
     fn write_file_modify_uses_side_by_side_full_line_diff_colors() {
         let args = serde_json::json!({
             "path": "src/lib.rs",
@@ -1721,6 +1997,13 @@ mod tests {
             .find(|line| line_text(line).contains(" let keep = 3;"))
             .unwrap();
         assert_eq!(context.spans[0].content.as_ref(), "2 ");
+        assert_eq!(context.spans[1].content.as_ref(), "  ");
+        assert_eq!(
+            context.spans[0].style.bg,
+            Some(blend(theme().code_bg, theme().background, 0.3))
+        );
+        assert_eq!(context.spans[1].style.bg, context.spans[0].style.bg);
+        assert!(line_text(context).starts_with("2    let keep = 3;"));
         assert!(!line_text(context).starts_with("2 2 "));
         assert!(
             context
@@ -1766,6 +2049,23 @@ mod tests {
         assert!(text.iter().any(|line| line.contains("1 ")));
         assert!(text.iter().any(|line| line.contains("2 ")));
         assert!(text.iter().any(|line| line.contains("3 ")));
+    }
+
+    #[test]
+    fn read_file_gutter_starts_at_requested_source_offset() {
+        let call = r#"[read_file] {"path":"src/lib.rs","offset":40,"limit":3}"#;
+        let output = "forty\nforty one\nforty two\n(lines 40–42 of 100 total)";
+        let lines = render_tool_call_entry(call, 60, Some(&finished(output, true, false)));
+        let gutters = lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .map(|span| span.content.as_ref())
+            .collect::<Vec<_>>();
+
+        for expected in ["40 ", "41 ", "42 "] {
+            assert!(gutters.contains(&expected));
+        }
+        assert!(!gutters.contains(&"1 "));
     }
 
     #[test]

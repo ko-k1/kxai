@@ -86,6 +86,17 @@ impl Tool for EditFile {
             ));
         }
         let replacement_count = if replace_all { occurrences } else { 1 };
+        let source_lines = content
+            .match_indices(old_text)
+            .take(replacement_count)
+            .map(|(byte_index, _)| {
+                content[..byte_index]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count()
+                    + 1
+            })
+            .collect::<Vec<_>>();
         let edited_len = content
             .len()
             .checked_sub(old_text.len().saturating_mul(replacement_count))
@@ -102,10 +113,24 @@ impl Tool for EditFile {
             content.replacen(old_text, new_text, 1)
         };
         match tokio::fs::write(&full_path, edited).await {
-            Ok(()) => ToolResult::Text(format!(
-                "edited {path_str} ({occurrences} replacement{})",
-                if occurrences == 1 { "" } else { "s" }
-            )),
+            Ok(()) => {
+                let location = if source_lines.len() == 1 {
+                    format!(" at line {}", source_lines[0])
+                } else {
+                    format!(
+                        " at lines {}",
+                        source_lines
+                            .iter()
+                            .map(usize::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
+                ToolResult::Text(format!(
+                    "edited {path_str} ({occurrences} replacement{}{location})",
+                    if occurrences == 1 { "" } else { "s" }
+                ))
+            }
             Err(error) => ToolResult::Error(format!("edit write error: {error}")),
         }
     }
@@ -136,6 +161,30 @@ mod tests {
             std::fs::read_to_string(root.path().join("lib.rs")).unwrap(),
             "fn new() {}\n"
         );
+    }
+
+    #[tokio::test]
+    async fn edit_file_reports_real_source_line_for_the_replacement() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(
+            root.path().join("lib.rs"),
+            "first\nsecond\nfn old() {}\nfourth\n",
+        )
+        .unwrap();
+        let tool = EditFile::new(root.path().to_string_lossy());
+
+        let result = tool
+            .call(serde_json::json!({
+                "path": "lib.rs",
+                "old_text": "fn old() {}",
+                "new_text": "fn new() {}"
+            }))
+            .await;
+
+        assert!(matches!(
+            result,
+            ToolResult::Text(message) if message.contains("at line 3")
+        ));
     }
 
     #[tokio::test]

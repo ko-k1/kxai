@@ -174,6 +174,17 @@ impl Tool for RepositoryEditFile {
             ));
         }
         let replacement_count = if replace_all { occurrences } else { 1 };
+        let source_lines = content
+            .match_indices(old_text)
+            .take(replacement_count)
+            .map(|(byte_index, _)| {
+                content[..byte_index]
+                    .bytes()
+                    .filter(|byte| *byte == b'\n')
+                    .count()
+                    + 1
+            })
+            .collect::<Vec<_>>();
         let edited_len = content
             .len()
             .checked_sub(old_text.len().saturating_mul(replacement_count))
@@ -191,12 +202,26 @@ impl Tool for RepositoryEditFile {
             content.replacen(old_text, new_text, 1)
         };
         match self.repo.write_file(&path, edited.as_bytes()).await {
-            Ok(()) => ToolResult::Text(format!(
-                "edited {} ({} replacement{})",
-                path.display(),
-                occurrences,
-                if occurrences == 1 { "" } else { "s" }
-            )),
+            Ok(()) => {
+                let location = if source_lines.len() == 1 {
+                    format!(" at line {}", source_lines[0])
+                } else {
+                    format!(
+                        " at lines {}",
+                        source_lines
+                            .iter()
+                            .map(usize::to_string)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    )
+                };
+                ToolResult::Text(format!(
+                    "edited {} ({} replacement{}{location})",
+                    path.display(),
+                    occurrences,
+                    if occurrences == 1 { "" } else { "s" }
+                ))
+            }
             Err(error) => ToolResult::Error(format!("edit_file write error: {error}")),
         }
     }
