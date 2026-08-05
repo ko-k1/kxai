@@ -212,6 +212,34 @@ impl ChatWorkspace {
             .collect()
     }
 
+    pub fn session_tab_groups(&self) -> Vec<Vec<ChatTabId>> {
+        let split_groups = self.split_tab_groups();
+        let grouped_tabs: Vec<_> = split_groups.iter().flatten().copied().collect();
+        let mut groups: Vec<Vec<_>> = split_groups
+            .into_iter()
+            .map(|group| {
+                group
+                    .into_iter()
+                    .filter(|tab_id| {
+                        self.tab(*tab_id)
+                            .is_some_and(|tab| tab.session_id.is_some())
+                    })
+                    .collect()
+            })
+            .filter(|group: &Vec<_>| !group.is_empty())
+            .collect();
+        for tab in self.tabs.iter().filter(|tab| tab.session_id.is_some()) {
+            if !grouped_tabs.contains(&tab.id) {
+                groups.push(vec![tab.id]);
+            }
+        }
+        groups
+    }
+
+    pub fn session_tab_ids(&self) -> Vec<ChatTabId> {
+        self.session_tab_groups().into_iter().flatten().collect()
+    }
+
     pub fn focus_pane(&mut self, tab_id: ChatTabId) -> bool {
         if self.is_tab_visible(tab_id) && self.tab(tab_id).is_some() {
             if let Some(group_index) = self.active_group {
@@ -1001,5 +1029,38 @@ mod tests {
             ws.layout(Rect::new(0, 0, 120, 20)),
             PaneLayout::Collapsed { tab_id, .. } if tab_id == third
         ));
+    }
+
+    #[test]
+    fn session_tab_ids_uses_group_first_order_after_split() {
+        let first_session = Uuid::now_v7();
+        let mut ws = ChatWorkspace::new(chat());
+        ws.tabs_mut()[0].session_id = Some(first_session);
+        let first = ws.focused_tab_id();
+        let hidden = ws.add_tab(Some(Uuid::now_v7()), chat());
+        let third = ws.add_tab(Some(Uuid::now_v7()), chat());
+
+        assert!(ws.split_focused_with_tab(third, Rect::new(0, 0, 120, 30)));
+        assert!(ws.focus_tab(hidden));
+
+        assert_eq!(
+            ws.session_tab_groups(),
+            vec![vec![first, third], vec![hidden]]
+        );
+        assert_eq!(ws.session_tab_ids(), vec![first, third, hidden]);
+    }
+
+    #[test]
+    fn session_tab_ids_excludes_blank_tabs_from_numbering() {
+        let mut ws = ChatWorkspace::new(chat());
+        let _first = ws.focused_tab_id();
+        let blank = ws.add_tab(None, chat());
+        let third = ws.add_tab(Some(Uuid::now_v7()), chat());
+
+        assert!(ws.split_focused_with_tab(third, Rect::new(0, 0, 120, 30)));
+        assert!(ws.focus_tab(blank));
+
+        assert_eq!(ws.session_tab_groups(), vec![vec![third]]);
+        assert_eq!(ws.session_tab_ids(), vec![third]);
     }
 }

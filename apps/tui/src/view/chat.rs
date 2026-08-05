@@ -545,39 +545,11 @@ fn push_tab_bar_tab(
 }
 
 fn tab_bar_tab_ids(workspace: &ChatWorkspace) -> Vec<ChatTabId> {
-    tab_bar_tab_groups(workspace)
-        .into_iter()
-        .flatten()
-        .collect()
+    workspace.session_tab_ids()
 }
 
 fn tab_bar_tab_groups(workspace: &ChatWorkspace) -> Vec<Vec<ChatTabId>> {
-    let split_groups = workspace.split_tab_groups();
-    let grouped_tabs: Vec<_> = split_groups.iter().flatten().copied().collect();
-    let mut groups: Vec<Vec<_>> = split_groups
-        .into_iter()
-        .map(|group| {
-            group
-                .into_iter()
-                .filter(|tab_id| {
-                    workspace
-                        .tab(*tab_id)
-                        .is_some_and(|tab| tab.session_id.is_some())
-                })
-                .collect()
-        })
-        .filter(|group: &Vec<_>| !group.is_empty())
-        .collect();
-    for tab in workspace
-        .tabs()
-        .iter()
-        .filter(|tab| tab.session_id.is_some())
-    {
-        if !grouped_tabs.contains(&tab.id) {
-            groups.push(vec![tab.id]);
-        }
-    }
-    groups
+    workspace.session_tab_groups()
 }
 
 fn render_collapsed_split_badge(f: &mut Frame, area: Rect) {

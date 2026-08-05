@@ -445,11 +445,10 @@ fn live_tab_summary(app: &App) -> String {
         return "Tabs: none".to_string();
     };
     let mut labels = Vec::new();
-    for tab in workspace.tabs() {
-        if tab.session_id.is_none() {
+    for (display_idx, &tab_id) in workspace.session_tab_ids().iter().enumerate() {
+        let Some(tab) = workspace.tab(tab_id) else {
             continue;
-        }
-        let display_idx = labels.len() + 1;
+        };
         let title = tab
             .session_id
             .and_then(|id| app.session.store.sessions.iter().find(|info| info.id == id))
@@ -469,7 +468,7 @@ fn live_tab_summary(app: &App) -> String {
         } else {
             ""
         };
-        labels.push(format!("{focus}{display_idx}:{title}{busy}{pending}"));
+        labels.push(format!("{focus}{}:{title}{busy}{pending}", display_idx + 1));
     }
     if labels.is_empty() {
         return "Tabs: no saved session tabs | /new starts a blank session here".to_string();

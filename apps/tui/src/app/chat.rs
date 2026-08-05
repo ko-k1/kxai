@@ -863,11 +863,9 @@ impl App {
     pub fn focus_chat_tab_index(&mut self, index: usize) {
         let tab_id = self.chat.workspace.as_ref().and_then(|workspace| {
             workspace
-                .tabs()
-                .iter()
-                .filter(|tab| tab.session_id.is_some())
-                .nth(index)
-                .map(|tab| tab.id)
+                .session_tab_ids()
+                .get(index)
+                .copied()
         });
         if let Some(tab_id) = tab_id
             && let Some(workspace) = self.chat.workspace.as_mut()
