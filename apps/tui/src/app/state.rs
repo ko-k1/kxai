@@ -78,6 +78,7 @@ pub struct ChatWorkspaceState {
 
 pub struct SessionState {
     pub current_dir: String,
+    pub terminal_dir: String,
     pub store: SessionStore,
 }
 

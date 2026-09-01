@@ -2,8 +2,9 @@
 
 use kxai_application::daemon::{ChatService, ChatSessionError};
 use kxai_protocol::{
-    ChatCompletionParams, ChatSessionAttachParams, ChatSessionDeltaFrame, ChatSessionIdParams,
-    ChatSessionResolveParams, ProtocolErrorCode, RequestEnvelope, ResponseEnvelope,
+    ChatCompletionParams, ChatSessionAttachParams, ChatSessionCancelParams, ChatSessionDeltaFrame,
+    ChatSessionIdParams, ChatSessionResolveParams, ProtocolErrorCode, RequestEnvelope,
+    ResponseEnvelope,
 };
 use tokio::sync::mpsc;
 use tracing::warn;
@@ -81,6 +82,26 @@ pub(super) async fn get_session(
         }
     };
     match service.get_session(&params.session_id).await {
+        Ok(result) => serialized_response(request.id, result),
+        Err(error) => session_error_response(request.id, error),
+    }
+}
+
+pub(super) async fn cancel_session(
+    request: &RequestEnvelope,
+    service: &ChatService,
+) -> ResponseEnvelope {
+    let params: ChatSessionCancelParams = match parse_params(request) {
+        Ok(params) => params,
+        Err(error) => {
+            return ResponseEnvelope::coded_err(
+                request.id,
+                ProtocolErrorCode::InvalidRequest,
+                error.message(),
+            );
+        }
+    };
+    match service.cancel_session(&params.conversation_id).await {
         Ok(result) => serialized_response(request.id, result),
         Err(error) => session_error_response(request.id, error),
     }

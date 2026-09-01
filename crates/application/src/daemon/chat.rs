@@ -10,8 +10,9 @@ use kxai_core::chat::{
 };
 use kxai_infrastructure::model::SamplingChatBackend;
 use kxai_protocol::{
-    ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult, ChatSessionDelta,
-    ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult, ChatSessionStatus,
+    ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult, ChatSessionCancelledResult,
+    ChatSessionDelta, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
+    ChatSessionStatus,
 };
 use kxai_shared::error::LLMError;
 use tokio::sync::{Mutex, broadcast, mpsc};
@@ -41,6 +42,7 @@ struct ChatSession {
     state: Mutex<ChatSessionState>,
     updates: broadcast::Sender<SessionUpdate>,
     status: AtomicU8,
+    task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 struct ChatSessionState {
@@ -159,20 +161,22 @@ impl ChatService {
 
         let service = self.clone();
         let session_id = session.id.clone();
-        tokio::spawn(async move {
+        let session_for_task = session.clone();
+        let handle = tokio::spawn(async move {
             let (core_tx, mut core_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
             let completion = service.run(params, Some(core_tx));
             let forward = async {
                 while let Some(delta) = core_rx.recv().await {
-                    session.publish(chat_stream_delta_from_core(delta)).await;
+                    session_for_task.publish(chat_stream_delta_from_core(delta)).await;
                 }
             };
             let (result, ()) = tokio::join!(completion, forward);
             let terminal = result
                 .map(chat_response_from_core)
                 .map_err(chat_failure_from_core);
-            session.finish(terminal).await;
+            session_for_task.finish(terminal).await;
         });
+        session.store_task(handle).await;
 
         ChatSessionStartResult {
             session_id,
@@ -241,6 +245,45 @@ impl ChatService {
             next_cursor: state.next_cursor,
             request: session.request.clone(),
         })
+    }
+
+    pub async fn cancel_session(
+        &self,
+        conversation_id: &str,
+    ) -> Result<ChatSessionCancelledResult, ChatSessionError> {
+        let session_id = match self
+            .conversation_sessions
+            .lock()
+            .await
+            .get(conversation_id)
+            .cloned()
+        {
+            Some(id) => id,
+            None => return Ok(ChatSessionCancelledResult { cancelled: false }),
+        };
+        let session = match self.session(&session_id).await {
+            Ok(session) => session,
+            Err(ChatSessionError::NotFound) => {
+                return Ok(ChatSessionCancelledResult { cancelled: false })
+            }
+            Err(error) => return Err(error),
+        };
+        if session.status() != ChatSessionStatus::Running {
+            return Ok(ChatSessionCancelledResult { cancelled: false });
+        }
+        let handle = {
+            let mut task = session.task.lock().await;
+            task.take()
+        };
+        if let Some(handle) = handle {
+            handle.abort();
+        }
+        session
+            .finish(Err(kxai_protocol::ChatFailure::invalid(
+                "chat session interrupted",
+            )))
+            .await;
+        Ok(ChatSessionCancelledResult { cancelled: true })
     }
 
     async fn run(
@@ -324,7 +367,13 @@ impl ChatSession {
             }),
             updates,
             status: AtomicU8::new(0),
+            task: Mutex::new(None),
         }
+    }
+
+    async fn store_task(&self, handle: tokio::task::JoinHandle<()>) {
+        let mut task = self.task.lock().await;
+        *task = Some(handle);
     }
 
     async fn attach(
@@ -400,8 +449,14 @@ impl ChatSession {
 
     async fn finish(&self, terminal: Result<ChatCompletionResult, kxai_protocol::ChatFailure>) {
         let status = if terminal.is_ok() { 1 } else { 2 };
+        if self
+            .status
+            .compare_exchange(0, status, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
         self.state.lock().await.terminal = Some(terminal);
-        self.status.store(status, Ordering::Release);
         let _ = self.updates.send(SessionUpdate::Terminal);
     }
 
@@ -621,5 +676,55 @@ mod tests {
                 oldest: 1
             })
         ));
+    }
+
+    #[tokio::test]
+    async fn finish_is_idempotent_when_called_sequentially() {
+        let session = Arc::new(ChatSession::new("idempotent".into(), request()));
+        let (output, mut deltas) = mpsc::channel(8);
+        let attachment = tokio::spawn({
+            let session = session.clone();
+            async move { session.attach(0, output).await }
+        });
+        tokio::task::yield_now().await;
+
+        session.finish(Ok(completion("first"))).await;
+        session.finish(Ok(completion("second"))).await;
+
+        let result = attachment.await.unwrap().unwrap();
+        assert_eq!(result.content, "first");
+    }
+
+    #[tokio::test]
+    async fn stored_task_abort_publishes_failure_once() {
+        let session = Arc::new(ChatSession::new("cancel".into(), request()));
+        let handle = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(1000)).await;
+        });
+        session.store_task(handle).await;
+
+        let (output, mut deltas) = mpsc::channel(8);
+        let attachment = tokio::spawn({
+            let session = session.clone();
+            async move { session.attach(0, output).await }
+        });
+        tokio::task::yield_now().await;
+
+        let handle = {
+            let mut task = session.task.lock().await;
+            task.take()
+        };
+        if let Some(handle) = handle {
+            handle.abort();
+        }
+        session
+            .finish(Err(kxai_protocol::ChatFailure::invalid(
+                "chat session interrupted",
+            )))
+            .await;
+
+        let result = attachment.await.unwrap();
+        assert!(result.is_err());
+        assert_eq!(session.status(), ChatSessionStatus::Failed);
     }
 }

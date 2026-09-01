@@ -114,6 +114,11 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     };
     chat.last_key_time = Some(now);
 
+    if key.code == KeyCode::Esc && chat.agent_busy && chat.is_interrupt_armed() {
+        app.interrupt_focused_chat();
+        return false;
+    }
+
     match key.code {
         KeyCode::F(1) => {
             chat.show_help = !chat.show_help;
@@ -140,10 +145,6 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         KeyCode::Esc if is_slash => {
             chat.clear_input();
             chat.reset_slash_selection();
-            false
-        }
-        KeyCode::Esc if chat.agent_busy && chat.is_interrupt_armed() => {
-            chat.interrupt();
             false
         }
         KeyCode::Esc if chat.agent_busy => {

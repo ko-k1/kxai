@@ -9,7 +9,7 @@ use kxai_core::chat::{
     ChatResponse, ChatStreamDelta, LlmRequestContext,
 };
 use kxai_core::tool::{ChatMessage, ToolDef};
-use kxai_protocol::{ChatSessionResolveResult, ChatSessionStatus, DaemonEndpoint};
+use kxai_protocol::{ChatSessionCancelledResult, ChatSessionResolveResult, ChatSessionStatus, DaemonEndpoint};
 use kxai_shared::error::{LLMError, ProviderErrorKind};
 use tokio::sync::{mpsc, oneshot};
 
@@ -325,6 +325,19 @@ async fn follow_live_conversation(
             }
         }
     }
+}
+
+pub(crate) async fn cancel_live_conversation(
+    endpoint: DaemonEndpoint,
+    conversation_id: String,
+) -> Result<ChatSessionCancelledResult, String> {
+    let mut client = DaemonClient::connect_endpoint(endpoint)
+        .await
+        .map_err(|error| error.to_string())?;
+    client
+        .chat_session_cancel(conversation_id)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 async fn finish_observation_error(

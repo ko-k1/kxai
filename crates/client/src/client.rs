@@ -5,13 +5,13 @@ use std::time::Duration;
 
 use kxai_protocol::{
     AgentIdParams, AgentKilledResult, AgentProfileEntry, ChatCompletionDelta, ChatCompletionParams,
-    ChatCompletionResult, ChatSessionAttachParams, ChatSessionDeltaFrame, ChatSessionIdParams,
-    ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
-    ChatStreamDelta, DaemonEndpoint, DaemonStatusResult, RequestEnvelope, RpcMethod,
-    SubmitTaskParams, SubscribeFilter, SubscribeParams, SubscribeResult, TaskCancelledResult,
-    TaskCreatedResult, TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams,
-    WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams,
-    WorkspaceOpenResult,
+    ChatCompletionResult, ChatSessionAttachParams, ChatSessionCancelParams, ChatSessionCancelledResult,
+    ChatSessionDeltaFrame, ChatSessionIdParams, ChatSessionResolveParams, ChatSessionResolveResult,
+    ChatSessionResult, ChatSessionStartResult, ChatStreamDelta, DaemonEndpoint, DaemonStatusResult,
+    RequestEnvelope, RpcMethod, SubmitTaskParams, SubscribeFilter, SubscribeParams, SubscribeResult,
+    TaskCancelledResult, TaskCreatedResult, TaskIdParams, TaskRetriedResult, TaskSummary,
+    WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams,
+    WorkspaceOpenParams, WorkspaceOpenResult,
 };
 use kxai_shared::id::{AgentId, TaskId};
 use serde::Serialize;
@@ -466,6 +466,20 @@ impl DaemonClient {
         }
     }
 
+    /// Cancel a daemon-owned chat session by its persisted conversation id.
+    pub async fn chat_session_cancel(
+        &mut self,
+        conversation_id: impl Into<String>,
+    ) -> Result<ChatSessionCancelledResult, ClientError> {
+        self.call(
+            RpcMethod::ChatSessionCancel,
+            ChatSessionCancelParams {
+                conversation_id: conversation_id.into(),
+            },
+        )
+        .await
+    }
+
     // Event subscriptions
 
     /// Subscribe to live events on a dedicated connection.
@@ -550,8 +564,9 @@ mod tests {
     use std::path::PathBuf;
 
     use kxai_protocol::{
-        ChatCompletionParams, ChatCompletionResult, ChatSessionDelta, ChatSessionDeltaFrame,
-        ChatStreamDelta, LlmRequestContext, ResponseEnvelope, SubscribeParams, SubscribeResult,
+        ChatCompletionParams, ChatCompletionResult, ChatSessionCancelParams, ChatSessionDelta,
+        ChatSessionDeltaFrame, ChatSessionStartResult, ChatStreamDelta, LlmRequestContext,
+        ResponseEnvelope, RpcMethod,
     };
     use tokio::net::TcpListener;
 
@@ -875,6 +890,42 @@ mod tests {
         assert_eq!(delta.cursor, 3);
         assert_eq!(delta.content, "live");
         assert_eq!(result.content, "complete");
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn chat_session_cancel_sends_conversation_id() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut control, _) = listener.accept().await.unwrap();
+            send_status(&mut control).await;
+            let request = receive_request(&mut control).await;
+            assert_eq!(request.method, RpcMethod::ChatSessionCancel.as_str());
+            let params: ChatSessionCancelParams =
+                serde_json::from_value(request.params).unwrap();
+            assert_eq!(params.conversation_id, "persisted-session");
+            connection::send_frame(
+                &mut control,
+                &ResponseEnvelope::ok(
+                    request.id,
+                    serde_json::to_value(kxai_protocol::ChatSessionCancelledResult {
+                        cancelled: true,
+                    })
+                    .unwrap(),
+                ),
+            )
+            .await
+            .unwrap();
+        });
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+
+        let result = client
+            .chat_session_cancel("persisted-session")
+            .await
+            .unwrap();
+
+        assert!(result.cancelled);
         server.await.unwrap();
     }
 }

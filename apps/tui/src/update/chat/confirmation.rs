@@ -54,7 +54,8 @@ pub(super) fn handle_confirmation_key(
                         let _ = pc.response_tx.send(ConfirmationAction::AllowSession);
                     }
                     2 => {
-                        crate::app::persist_allow_destructive(&pc.koteli_path);
+                        let koteli_path = chat.project_root.join(".koteli");
+                        crate::app::persist_allow_destructive(&koteli_path);
                         let _ = pc.response_tx.send(ConfirmationAction::AllowDir);
                     }
                     3 => {

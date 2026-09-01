@@ -124,7 +124,8 @@ impl App {
         self.connection.connected = false;
         self.connection.chat_daemon_endpoint.clear();
         self.connection.daemon = DaemonHandle::disconnected();
-        self.start_connection(DaemonHandle::connect());
+        self.session.current_dir = self.session.terminal_dir.clone();
+        self.rebind_session_store_to_daemon();
     }
 }
 
@@ -192,7 +193,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn daemon_disconnect_starts_reconnect() {
+    async fn daemon_disconnect_restores_terminal_dir_and_defers_reconnect() {
         let mut app = App::new_disconnected();
         app.connection.connected = true;
         app.connection.initial = false;
@@ -200,9 +201,10 @@ mod tests {
         app.handle_daemon_disconnect();
 
         assert!(!app.connection.connected);
-        assert!(app.is_connecting());
+        assert!(!app.is_connecting());
         assert!(!app.is_user_connecting());
         assert!(!app.is_starting());
         assert!(app.connection.chat_daemon_endpoint.current().is_none());
+        assert_eq!(app.session.current_dir, app.session.terminal_dir);
     }
 }

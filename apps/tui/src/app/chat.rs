@@ -96,10 +96,7 @@ impl App {
             return;
         }
 
-        let root = std::env::current_dir()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
+        let root = self.session.current_dir.clone();
         let project_root = resolve_project_root(Path::new(&root));
         let (backend, model_name, system_prompt, context_window) = load_agent_backend(
             agent_type,
@@ -140,6 +137,7 @@ impl App {
         let session_id = self.focused_session_id();
         let Some((agent_name, model_name)) = self.chat_model_mut().map(|chat| {
             chat.current_agent = agent_type;
+            chat.project_root = project_root.clone();
             chat.switch_agent(backend, tools, config, model_name);
             (
                 chat.current_agent.name().to_string(),
@@ -245,10 +243,7 @@ impl App {
         let agent_type = agent_type_from_name(&info.agent)
             .or_else(|| self.chat_model().map(|chat| chat.current_agent))
             .unwrap_or(AgentType::Ask);
-        let root = std::env::current_dir()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
+        let root = self.session.current_dir.clone();
         let project_root = resolve_project_root(Path::new(&root));
 
         let (backend, model_name, system_prompt, context_window) = load_agent_backend(
@@ -291,6 +286,7 @@ impl App {
 
         let mut chat = ChatModel::new(backend, tools, config);
         chat.bind_conversation(Some(session_id));
+        chat.project_root = project_root.clone();
         chat.current_agent = agent_type;
         chat.model_name = model_name;
         chat.restore_session(
@@ -317,10 +313,7 @@ impl App {
     }
 
     fn open_chat_with_agent(&mut self, agent_type: AgentType) {
-        let root = std::env::current_dir()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string();
+        let root = self.session.current_dir.clone();
         let project_root = resolve_project_root(Path::new(&root));
         let (backend, model_name, system_prompt, context_window) = load_agent_backend(
             agent_type,
@@ -361,6 +354,7 @@ impl App {
         let mut chat = ChatModel::new(backend, tools, config);
         chat.current_agent = agent_type;
         chat.model_name = model_name;
+        chat.project_root = project_root.clone();
         self.session.store.current_id = None;
         self.shell.active_session = None;
         self.set_chat_model(chat);
@@ -621,10 +615,56 @@ impl App {
                 .live_observation_checks
                 .get(&tab_id)
                 .is_some_and(|checked| checked.elapsed() < CHECK_INTERVAL)
+            || self
+                .chat
+                .workspace
+                .as_ref()
+                .and_then(|workspace| workspace.tab(tab_id))
+                .is_some_and(|tab| tab.chat.live_observation_interrupted)
         {
+            if let Some(tab) = self
+                .chat
+                .workspace
+                .as_mut()
+                .and_then(|workspace| workspace.tab_mut(tab_id))
+            {
+                if tab.chat.live_observation_interrupted && !tab.chat.is_interrupt_armed() {
+                    tab.chat.live_observation_interrupted = false;
+                }
+            }
             return;
         }
         self.queue_live_chat_observation(session_id, 1);
+    }
+
+    pub(crate) fn interrupt_focused_chat(&mut self) -> bool {
+        let Some(workspace) = self.chat.workspace.as_mut() else {
+            return false;
+        };
+        let Some(tab) = workspace.focused_tab_mut() else {
+            return false;
+        };
+        let should_interrupt = tab.chat.agent_busy && tab.chat.is_interrupt_armed();
+        if !should_interrupt {
+            return false;
+        }
+        if tab.chat.remote_observation {
+            if let Some(endpoint) = self.connection.chat_daemon_endpoint.current()
+                && let Some(conversation_id) = tab.chat.conversation_id()
+            {
+                let endpoint = endpoint.clone();
+                let conversation_id = conversation_id.to_string();
+                tab.chat.live_observation_interrupted = true;
+                tokio::spawn(async move {
+                    let _ = crate::daemon::cancel_live_conversation(endpoint, conversation_id)
+                        .await;
+                });
+            }
+            tab.chat.interrupt();
+        } else {
+            tab.chat.interrupt();
+        }
+        true
     }
 
     pub(crate) fn poll_live_chat_observations(&mut self) -> bool {
@@ -699,6 +739,7 @@ impl App {
         };
 
         for tab in workspace.tabs_mut() {
+            tab.chat.project_root = project_root.clone();
             let agent = tab.chat.current_agent;
             let tools = load_agent_tools(
                 agent,

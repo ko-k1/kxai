@@ -32,6 +32,8 @@ pub enum RpcMethod {
     ChatSessionGet,
     /// Resolve the newest stream bound to a persisted conversation.
     ChatSessionResolve,
+    /// Cancel a daemon-owned chat session by conversation id.
+    ChatSessionCancel,
     /// Fetch a coherent daemon status snapshot.
     DaemonStatus,
     /// Open a task-scoped transactional workspace.
@@ -66,6 +68,7 @@ impl RpcMethod {
             Self::ChatSessionAttach => "chat_session.attach",
             Self::ChatSessionGet => "chat_session.get",
             Self::ChatSessionResolve => "chat_session.resolve",
+            Self::ChatSessionCancel => "chat_session.cancel",
             Self::DaemonStatus => "daemon_status",
             Self::WorkspaceOpen => "workspace.open",
             Self::WorkspaceCall => "workspace.call",
@@ -107,6 +110,7 @@ impl FromStr for RpcMethod {
             "chat_session.attach" => Ok(Self::ChatSessionAttach),
             "chat_session.get" => Ok(Self::ChatSessionGet),
             "chat_session.resolve" => Ok(Self::ChatSessionResolve),
+            "chat_session.cancel" => Ok(Self::ChatSessionCancel),
             "daemon_status" => Ok(Self::DaemonStatus),
             "workspace.open" => Ok(Self::WorkspaceOpen),
             "workspace.call" => Ok(Self::WorkspaceCall),
@@ -140,6 +144,7 @@ mod tests {
             RpcMethod::ChatSessionAttach,
             RpcMethod::ChatSessionGet,
             RpcMethod::ChatSessionResolve,
+            RpcMethod::ChatSessionCancel,
             RpcMethod::DaemonStatus,
             RpcMethod::WorkspaceOpen,
             RpcMethod::WorkspaceCall,

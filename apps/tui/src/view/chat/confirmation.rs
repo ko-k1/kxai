@@ -306,7 +306,6 @@ mod tests {
             selection: 0,
             ask_text: String::new(),
             ask_mode,
-            koteli_path: std::path::PathBuf::new(),
         }
     }
 

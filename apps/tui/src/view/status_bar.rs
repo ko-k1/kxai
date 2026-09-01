@@ -172,7 +172,7 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
         )
     };
 
-    let dir = &app.session.current_dir;
+    let dir = &app.session.terminal_dir;
 
     let left_width = dir.chars().count() as u16;
     let right_width = token_text.chars().count() as u16;

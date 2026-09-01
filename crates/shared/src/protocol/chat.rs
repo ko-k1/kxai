@@ -336,6 +336,18 @@ pub struct ChatSessionResolveParams {
     pub conversation_id: String,
 }
 
+/// Parameters used to cancel a daemon-owned chat session by conversation id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSessionCancelParams {
+    pub conversation_id: String,
+}
+
+/// Result returned after attempting to cancel a daemon-owned chat session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatSessionCancelledResult {
+    pub cancelled: bool,
+}
+
 /// One replayable delta in a daemon-owned chat session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatSessionDelta {

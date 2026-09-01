@@ -1,8 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use kxai_client::DaemonClient;
 use kxai_core::chat::ChatBackend;
+use kxai_core::repository::{Repository, content_hash, validate_workspace_path};
+use kxai_shared::error::RepoError;
+use kxai_shared::event::{ChangeProposal, ChangeType, FileChange, FileEntry, RepoSnapshot};
+use kxai_shared::id::{CommitId, ProposalId, SnapshotId};
 use kxai_shared::task::ToolPermissions;
 use tokio::sync::Mutex;
 
@@ -177,13 +182,12 @@ fn write_new_config_file(path: &Path, contents: &str) -> std::io::Result<()> {
 }
 
 pub(super) fn resolve_project_root(current_dir: &Path) -> PathBuf {
-    current_dir.to_path_buf()
+    kxai_client::discovery::find_project_root(current_dir)
+        .unwrap_or_else(|| current_dir.to_path_buf())
 }
 
-pub(super) fn resolve_session_kxai_dir(daemon_project_root: Option<&str>) -> PathBuf {
-    daemon_project_root
-        .map(|root| PathBuf::from(root).join(".kxai"))
-        .unwrap_or_else(user_session_kxai_dir)
+pub(super) fn resolve_session_kxai_dir(_daemon_project_root: Option<&str>) -> PathBuf {
+    user_session_store_dir()
 }
 
 pub(super) fn provider_status_message(
@@ -199,15 +203,15 @@ pub(super) fn provider_status_message(
     Some(format!("LLM {}: {}", status.state, status.provider))
 }
 
-fn user_session_kxai_dir() -> PathBuf {
+fn user_session_store_dir() -> PathBuf {
     if cfg!(windows) {
         if let Some(base) = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))
         {
-            return PathBuf::from(base).join("kxai").join("tui").join(".kxai");
+            return PathBuf::from(base).join("kxai").join("tui").join("sessions");
         }
     } else {
         if let Some(base) = std::env::var_os("XDG_STATE_HOME") {
-            return PathBuf::from(base).join("kxai").join("tui").join(".kxai");
+            return PathBuf::from(base).join("kxai").join("tui").join("sessions");
         }
         if let Some(home) = std::env::var_os("HOME") {
             return PathBuf::from(home)
@@ -215,11 +219,11 @@ fn user_session_kxai_dir() -> PathBuf {
                 .join("state")
                 .join("kxai")
                 .join("tui")
-                .join(".kxai");
+                .join("sessions");
         }
     }
 
-    std::env::temp_dir().join("kxai-tui").join(".kxai")
+    std::env::temp_dir().join("kxai-tui").join("sessions")
 }
 
 pub(super) fn load_agent_backend(
@@ -245,6 +249,382 @@ pub(super) fn load_agent_backend(
     )
 }
 
+#[derive(Debug)]
+pub(super) struct DirectRepository {
+    root: PathBuf,
+    snapshots: std::sync::RwLock<std::collections::HashMap<SnapshotId, DirectSnapshot>>,
+    proposals: std::sync::RwLock<std::collections::HashMap<ProposalId, ChangeProposal>>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct DirectSnapshot {
+    files: std::collections::HashMap<String, (PathBuf, Vec<u8>)>,
+}
+
+impl DirectRepository {
+    pub(super) fn new(root: PathBuf) -> Self {
+        Self {
+            root,
+            snapshots: std::sync::RwLock::new(std::collections::HashMap::new()),
+            proposals: std::sync::RwLock::new(std::collections::HashMap::new()),
+        }
+    }
+
+    fn in_scope(path: &Path, scope: &[PathBuf]) -> bool {
+        if scope.is_empty() {
+            return true;
+        }
+        scope.iter().any(|target| {
+            path == target.as_path() || path.starts_with(target.as_path())
+        })
+    }
+
+    fn snapshot_paths(&self, scope: &[PathBuf]) -> std::collections::HashMap<PathBuf, Vec<u8>> {
+        let mut files = std::collections::HashMap::new();
+        let root = self.root.clone();
+        for entry in walkdir::WalkDir::new(&root) {
+            if let Ok(entry) = entry {
+                if !entry.path().is_file() {
+                    continue;
+                }
+                if let Ok(relative) = entry.path().strip_prefix(&root) {
+                    if relative.as_os_str().is_empty() {
+                        continue;
+                    }
+                    if !Self::in_scope(relative, scope) {
+                        continue;
+                    }
+                    if Self::should_skip(relative) {
+                        continue;
+                    }
+                    if let Ok(data) = std::fs::read(entry.path()) {
+                        files.insert(relative.to_path_buf(), data);
+                    }
+                }
+            }
+        }
+        files
+    }
+
+    fn should_skip(path: &Path) -> bool {
+        let components: Vec<_> = path.components().collect();
+        for component in &components {
+            if let Some(name) = component.as_os_str().to_str() {
+                if name == "target" || name == ".git" || name == "node_modules" || name == ".kxai" {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+#[async_trait]
+impl Repository for DirectRepository {
+    async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
+        let path = validate_workspace_path(path)?;
+        let full = self.root.join(&path);
+        std::fs::read(&full).map_err(|error| RepoError::Io {
+            operation: "read_file".into(),
+            path: full,
+            reason: error.to_string(),
+        })
+    }
+
+    async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
+        let path = validate_workspace_path(path)?;
+        let full = self.root.join(&path);
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| RepoError::Io {
+                operation: "write_file".into(),
+                path: full.clone(),
+                reason: error.to_string(),
+            })?;
+        }
+        std::fs::write(&full, content).map_err(|error| RepoError::Io {
+            operation: "write_file".into(),
+            path: full,
+            reason: error.to_string(),
+        })
+    }
+
+    async fn snapshot(&self, scope: &[PathBuf]) -> Result<RepoSnapshot, RepoError> {
+        let files = self.snapshot_paths(scope);
+        let id = SnapshotId::new();
+        let mut file_map = std::collections::HashMap::new();
+        for (path, content) in &files {
+            let key = path.to_string_lossy().to_string();
+            file_map.insert(key.clone(), FileEntry {
+                hash: content_hash(content),
+                size: content.len() as u64,
+            });
+        }
+        let snapshot = DirectSnapshot {
+            files: files.into_iter().map(|(k, v)| (k.to_string_lossy().to_string(), (k, v))).collect(),
+        };
+        self.snapshots.write().unwrap().insert(id, snapshot);
+        Ok(RepoSnapshot {
+            id,
+            parent: None,
+            files: file_map,
+        })
+    }
+
+    async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError> {
+        let mut proposals = self.proposals.write().unwrap();
+        proposals.insert(proposal.id, proposal);
+        Ok(())
+    }
+
+    async fn commit(&self, proposal_id: ProposalId) -> Result<CommitId, RepoError> {
+        let proposal = {
+            let proposals = self.proposals.read().unwrap();
+            proposals.get(&proposal_id).cloned().ok_or_else(|| RepoError::Io {
+                operation: "commit".into(),
+                path: PathBuf::new(),
+                reason: format!("proposal {proposal_id} not found"),
+            })?
+        };
+        let _snapshots = self.snapshots.read().unwrap();
+        let _snapshot = _snapshots.get(&proposal.based_on_snapshot).ok_or_else(|| RepoError::Io {
+            operation: "commit".into(),
+            path: PathBuf::new(),
+            reason: format!("snapshot {} not found", proposal.based_on_snapshot),
+        })?;
+        let mut seen = std::collections::HashSet::new();
+        for change in &proposal.changes {
+            let path = PathBuf::from(&change.path);
+            let full = self.root.join(&path);
+            if !seen.insert(path.clone()) {
+                return Err(RepoError::InvalidPath {
+                    path,
+                    reason: "duplicate path in proposal".into(),
+                });
+            }
+            match change.change_type {
+                ChangeType::Create => {
+                    if full.exists() {
+                        return Err(RepoError::MergeConflict {
+                            path,
+                            details: "create target already exists".into(),
+                        });
+                    }
+                    if let Some(parent) = full.parent() {
+                        std::fs::create_dir_all(parent).map_err(|error| RepoError::Io {
+                            operation: "commit".into(),
+                            path: full.clone(),
+                            reason: error.to_string(),
+                        })?;
+                    }
+                    std::fs::write(&full, &change.new_content).map_err(|error| RepoError::Io {
+                        operation: "commit".into(),
+                        path: full,
+                        reason: error.to_string(),
+                    })?;
+                }
+                ChangeType::Modify => {
+                    if !full.is_file() {
+                        return Err(RepoError::MergeConflict {
+                            path,
+                            details: "modify target missing".into(),
+                        });
+                    }
+                    let current = std::fs::read(&full).map_err(|error| RepoError::Io {
+                        operation: "commit".into(),
+                        path: full.clone(),
+                        reason: error.to_string(),
+                    })?;
+                    let actual_hash = content_hash(&current);
+                    if let Some(expected) = &change.old_hash {
+                        if actual_hash != *expected {
+                            return Err(RepoError::MergeConflict {
+                                path,
+                                details: format!(
+                                    "content changed since snapshot (expected {expected}, found {actual_hash})"
+                                ),
+                            });
+                        }
+                    }
+                    std::fs::write(&full, &change.new_content).map_err(|error| RepoError::Io {
+                        operation: "commit".into(),
+                        path: full,
+                        reason: error.to_string(),
+                    })?;
+                }
+                ChangeType::Delete => {
+                    if !full.is_file() {
+                        return Err(RepoError::MergeConflict {
+                            path,
+                            details: "delete target missing".into(),
+                        });
+                    }
+                    let current = std::fs::read(&full).map_err(|error| RepoError::Io {
+                        operation: "commit".into(),
+                        path: full.clone(),
+                        reason: error.to_string(),
+                    })?;
+                    let actual_hash = content_hash(&current);
+                    if let Some(expected) = &change.old_hash {
+                        if actual_hash != *expected {
+                            return Err(RepoError::MergeConflict {
+                                path,
+                                details: format!(
+                                    "content changed since snapshot (expected {expected}, found {actual_hash})"
+                                ),
+                            });
+                        }
+                    }
+                    std::fs::remove_file(&full).map_err(|error| RepoError::Io {
+                        operation: "commit".into(),
+                        path: full,
+                        reason: error.to_string(),
+                    })?;
+                }
+                ChangeType::Rename => {
+                    return Err(RepoError::Io {
+                        operation: "commit".into(),
+                        path: PathBuf::new(),
+                        reason: "rename not supported in direct repository".into(),
+                    });
+                }
+            }
+        }
+        Ok(CommitId::new())
+    }
+
+    async fn rollback(&self, snapshot_id: RepoSnapshot) -> Result<(), RepoError> {
+        let snapshot = {
+            let snapshots = self.snapshots.read().unwrap();
+            snapshots.get(&snapshot_id.id).cloned().ok_or_else(|| RepoError::InvalidPath {
+                path: PathBuf::new(),
+                reason: format!("snapshot {} not found", snapshot_id.id),
+            })?
+        };
+        let root = self.root.clone();
+        for entry in std::fs::read_dir(&root).map_err(|error| RepoError::Io {
+            operation: "rollback".into(),
+            path: root.clone(),
+            reason: error.to_string(),
+        })? {
+            let entry = entry.map_err(|error| RepoError::Io {
+                operation: "rollback".into(),
+                path: root.clone(),
+                reason: error.to_string(),
+            })?;
+            let path = entry.path();
+            let relative = path.strip_prefix(&root).map_err(|_| RepoError::InvalidPath {
+                path: path.clone(),
+                reason: "failed to compute relative path".into(),
+            })?;
+            let rel_str = relative.to_string_lossy();
+            if !snapshot.files.contains_key(rel_str.as_ref()) {
+                std::fs::remove_file(&path).map_err(|error| RepoError::Io {
+                    operation: "rollback".into(),
+                    path: path.clone(),
+                    reason: error.to_string(),
+                })?;
+            }
+        }
+        for (_key, (path, content)) in snapshot.files {
+            let full = self.root.join(&path);
+            if let Some(parent) = full.parent() {
+                std::fs::create_dir_all(parent).map_err(|error| RepoError::Io {
+                    operation: "rollback".into(),
+                    path: full.clone(),
+                    reason: error.to_string(),
+                })?;
+            }
+            std::fs::write(&full, content).map_err(|error| RepoError::Io {
+                operation: "rollback".into(),
+                path: full,
+                reason: error.to_string(),
+            })?;
+        }
+        Ok(())
+    }
+
+    async fn exists(&self, path: &Path) -> Result<bool, RepoError> {
+        let path = validate_workspace_path(path)?;
+        let full = self.root.join(&path);
+        Ok(full.exists())
+    }
+
+    async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, RepoError> {
+        let globber = globset::Glob::new(pattern)
+            .map_err(|e| RepoError::InvalidGlobPattern(e.to_string()))?;
+        let matcher = globber.compile_matcher();
+        let mut paths = Vec::new();
+        let root = self.root.clone();
+        for entry in walkdir::WalkDir::new(&root) {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(_) => continue,
+            };
+            let relative = match entry.path().strip_prefix(&root) {
+                Ok(relative) => relative,
+                Err(_) => continue,
+            };
+            if relative.as_os_str().is_empty() {
+                continue;
+            }
+            if Self::should_skip(relative) {
+                continue;
+            }
+            if matcher.is_match(relative) {
+                paths.push(relative.to_path_buf());
+            }
+        }
+        paths.sort();
+        Ok(paths)
+    }
+
+    async fn diff(&self, from: &SnapshotId, to: &SnapshotId) -> Result<Vec<FileChange>, RepoError> {
+        let snapshots = self.snapshots.read().unwrap();
+        let from_snap = snapshots.get(from).ok_or_else(|| RepoError::InvalidPath {
+            path: PathBuf::new(),
+            reason: format!("snapshot {from} not found"),
+        })?;
+        let to_snap = snapshots.get(to).ok_or_else(|| RepoError::InvalidPath {
+            path: PathBuf::new(),
+            reason: format!("snapshot {to} not found"),
+        })?;
+        let mut changes = Vec::new();
+        let all_keys: std::collections::HashSet<_> = from_snap.files.keys().chain(to_snap.files.keys()).collect();
+        for key in all_keys {
+            let from_entry = from_snap.files.get(key).map(|(_, c)| c);
+            let to_entry = to_snap.files.get(key).map(|(_, c)| c);
+            match (from_entry, to_entry) {
+                (None, Some(content)) => {
+                    changes.push(FileChange {
+                        path: key.clone(),
+                        old_hash: None,
+                        new_content: content.clone(),
+                        change_type: ChangeType::Create,
+                    });
+                }
+                (Some(_), None) => {
+                    changes.push(FileChange {
+                        path: key.clone(),
+                        old_hash: from_entry.map(|c| content_hash(c)),
+                        new_content: Vec::new(),
+                        change_type: ChangeType::Delete,
+                    });
+                }
+                (Some(old_content), Some(new_content)) if content_hash(old_content.as_slice()) != content_hash(new_content.as_slice()) => {
+                    changes.push(FileChange {
+                        path: key.clone(),
+                        old_hash: Some(content_hash(old_content.as_slice())),
+                        new_content: new_content.clone(),
+                        change_type: ChangeType::Modify,
+                    });
+                }
+                _ => {}
+            }
+        }
+        Ok(changes)
+    }
+}
+
 pub(super) fn load_agent_tools(
     agent_type: AgentType,
     root_dir: &str,
@@ -263,11 +643,13 @@ pub(super) fn load_agent_tools(
         .agent_shell
         .map(|config| config.mode)
         .unwrap_or_default();
+    let repository: Arc<dyn Repository> = Arc::new(DirectRepository::new(Path::new(root_dir).to_path_buf()));
     let mut runtime = kxai_application::chat_tools::per_agent_runtime_with_shell(
         root_dir,
         permissions,
         shell_mode,
         chat_config.agent_sandbox.as_ref(),
+        Some(repository),
     )
     .map_err(|error| error.to_string())?;
     if let Some(client) = daemon_client.filter(|_| {
@@ -419,10 +801,11 @@ mod tests {
     }
 
     #[test]
-    fn connected_sessions_use_the_daemon_config_directory() {
+    fn connected_sessions_use_the_global_session_directory() {
         let root = test_dir("session-root");
 
-        assert_eq!(resolve_session_kxai_dir(root.to_str()), root.join(".kxai"));
+        assert_eq!(resolve_session_kxai_dir(root.to_str()), user_session_store_dir());
+        assert_eq!(resolve_session_kxai_dir(None), user_session_store_dir());
     }
 
     #[test]

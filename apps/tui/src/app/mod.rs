@@ -45,6 +45,7 @@ impl App {
             .unwrap_or_default()
             .to_string_lossy()
             .to_string();
+        let terminal_dir = current_dir.clone();
         let session_kxai_dir = resolve_session_kxai_dir(None);
 
         Self {
@@ -54,6 +55,7 @@ impl App {
             chat: ChatWorkspaceState::default(),
             session: SessionState {
                 current_dir,
+                terminal_dir,
                 store: SessionStore::from_kxai_dir(&session_kxai_dir),
             },
             overlay: OverlayState::default(),

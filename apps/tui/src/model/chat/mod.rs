@@ -79,6 +79,7 @@ pub struct ChatModel {
     conversation_id: Option<String>,
     estimated_context_tokens_cache: Cell<Option<u64>>,
     pub model_name: String,
+    pub project_root: std::path::PathBuf,
     backend: Arc<dyn ChatBackend>,
     tools: AgentToolRuntime,
     config: ChatConfig,
@@ -117,7 +118,8 @@ pub struct ChatModel {
     session_synced_telemetry: Option<LlmCallTelemetry>,
     pending_response_footer: Option<String>,
     pub(crate) pending_history_prepend: usize,
-    remote_observation: bool,
+    pub(crate) remote_observation: bool,
+    pub(crate) live_observation_interrupted: bool,
 }
 
 pub(crate) struct AgentTurnResult {
@@ -239,6 +241,7 @@ impl ChatModel {
             conversation_id: None,
             estimated_context_tokens_cache: Cell::new(None),
             model_name: String::new(),
+            project_root: std::env::current_dir().unwrap_or_default(),
             backend,
             tools: tools.into(),
             context_window: config.context_window,
@@ -273,6 +276,7 @@ impl ChatModel {
             pending_response_footer: None,
             pending_history_prepend: 0,
             remote_observation: false,
+            live_observation_interrupted: false,
         };
         chat.notify_info("kxai chat - type a message and press Enter");
         chat
@@ -286,6 +290,7 @@ impl ChatModel {
         );
         chat.current_agent = self.current_agent;
         chat.model_name = self.model_name.clone();
+        chat.project_root = self.project_root.clone();
         chat.notifications.clear();
         chat.notify_info(notice);
         chat.mark_session_messages_synced();
@@ -299,6 +304,10 @@ impl ChatModel {
 
     #[cfg(test)]
     pub(crate) fn bound_conversation_id(&self) -> Option<&str> {
+        self.conversation_id.as_deref()
+    }
+
+    pub(crate) fn conversation_id(&self) -> Option<&str> {
         self.conversation_id.as_deref()
     }
 

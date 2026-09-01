@@ -22,7 +22,6 @@ pub struct PendingConfirmation {
     pub selection: usize,
     pub ask_text: String,
     pub ask_mode: bool,
-    pub koteli_path: std::path::PathBuf,
 }
 
 impl ChatModel {
@@ -84,6 +83,9 @@ impl ChatModel {
     pub fn arm_interrupt(&mut self) {
         if self.agent_busy {
             self.interrupt_arm_at = Some(Instant::now());
+            if self.remote_observation {
+                self.live_observation_interrupted = true;
+            }
         }
     }
 
@@ -131,6 +133,7 @@ impl ChatModel {
             self.mark_session_token_synced();
             self.mark_session_telemetry_synced();
             self.remote_observation = false;
+            self.live_observation_interrupted = true;
         }
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::ResponseFooter,
@@ -208,6 +211,7 @@ impl ChatModel {
         self.last_chat_manifest = None;
         self.thinking_started_at = None;
         self.interrupt_arm_at = None;
+        self.live_observation_interrupted = false;
         if let Some(handle) = self.task_handle.take() {
             handle.abort();
         }
@@ -256,6 +260,7 @@ impl ChatModel {
         self.active_failed_turn = None;
         self.active_turn_had_tool = false;
         self.pending_confirmation = None;
+        self.live_observation_interrupted = false;
         if self.remote_observation {
             self.mark_session_messages_synced();
             self.mark_session_token_synced();
@@ -290,6 +295,7 @@ impl ChatModel {
         self.result_rx = result_rx;
         self.agent_busy = true;
         self.remote_observation = true;
+        self.live_observation_interrupted = false;
         self.thinking_started_at = Some(Instant::now());
         self.retry_status = None;
         self.stream_attempt_entry_start = None;
@@ -449,7 +455,6 @@ impl ChatModel {
                     response,
                     ..
                 } => {
-                    let cwd = std::env::current_dir().unwrap_or_default();
                     self.pending_confirmation = Some(PendingConfirmation {
                         details,
                         name,
@@ -457,7 +462,6 @@ impl ChatModel {
                         selection: 0,
                         ask_text: String::new(),
                         ask_mode: false,
-                        koteli_path: cwd.join(".koteli"),
                     });
                 }
                 ChatEvent::Done => {
@@ -533,6 +537,7 @@ impl ChatModel {
         self.retry_status = None;
         self.stream_attempt_entry_start = None;
         self.interrupt_arm_at = None;
+        self.live_observation_interrupted = false;
         self.thinking_anim = Some(ThinkingAnimation::new(ThinkingPattern::ThinkingSpinner));
         self.last_seen_token_usage = 0;
         self.pending_response_footer = None;
@@ -970,5 +975,25 @@ mod tests {
             })
         ));
         assert!(!chat.agent_busy);
+    }
+
+    #[tokio::test]
+    async fn interrupt_sets_live_observation_interrupted_for_remote_observation() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::task::spawn(async {});
+        chat.observe_remote_turn(
+            vec![],
+            event_rx,
+            result_rx,
+            task,
+        );
+        chat.agent_busy = true;
+
+        chat.interrupt();
+
+        assert!(chat.live_observation_interrupted);
+        assert!(!chat.remote_observation);
     }
 }

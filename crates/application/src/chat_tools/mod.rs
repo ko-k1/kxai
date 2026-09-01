@@ -49,7 +49,7 @@ pub fn per_agent_runtime(
     } else {
         AgentShellMode::TransactionalHost
     };
-    per_agent_runtime_with_shell(root_dir, permissions, mode, sandbox)
+    per_agent_runtime_with_shell(root_dir, permissions, mode, sandbox, None)
 }
 
 pub fn per_agent_runtime_with_shell(
@@ -57,11 +57,16 @@ pub fn per_agent_runtime_with_shell(
     permissions: ToolPermissions,
     shell_mode: AgentShellMode,
     sandbox: Option<&AgentSandboxConfig>,
+    repository: Option<Arc<dyn Repository>>,
 ) -> Result<AgentToolRuntime, ToolSetupError> {
-    let base: Arc<dyn Repository> = Arc::new(
-        FilesystemRepository::try_create(root_dir.into(), None)
-            .map_err(|error| ToolSetupError::Repository(error.to_string()))?,
-    );
+    let base: Arc<dyn Repository> = if let Some(repo) = repository {
+        repo
+    } else {
+        Arc::new(
+            FilesystemRepository::try_create(root_dir.into(), None)
+                .map_err(|error| ToolSetupError::Repository(error.to_string()))?,
+        )
+    };
     let policy = Arc::new(
         AgentIgnorePolicy::load(std::path::Path::new(root_dir))
             .map_err(|error| ToolSetupError::Ignore(error.to_string()))?,
@@ -286,6 +291,7 @@ mod tests {
                 bash: true,
             },
             AgentShellMode::TransactionalHost,
+            None,
             None,
         )
         .unwrap();

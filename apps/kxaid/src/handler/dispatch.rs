@@ -35,6 +35,7 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::ChatSessionStart) => chat::start_session(request, state.chat()).await,
         Ok(RpcMethod::ChatSessionGet) => chat::get_session(request, state.chat()).await,
         Ok(RpcMethod::ChatSessionResolve) => chat::resolve_session(request, state.chat()).await,
+        Ok(RpcMethod::ChatSessionCancel) => chat::cancel_session(request, state.chat()).await,
         Ok(RpcMethod::DaemonStatus) => match state.status().await {
             Ok(status) => serialized_response(request.id, status),
             Err(error) => service_error_response(request.id, error),

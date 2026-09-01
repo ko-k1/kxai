@@ -135,6 +135,7 @@ impl ChatModel {
         self.active_turn_had_tool = false;
         self.pending_confirmation = None;
         self.pending_session_delete = None;
+        self.live_observation_interrupted = false;
         self.notify_info(system_message);
         self.scroll_to_end();
     }

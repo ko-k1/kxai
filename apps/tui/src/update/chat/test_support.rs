@@ -75,7 +75,6 @@ pub(super) fn pending_confirmation_for_test(
         selection: 0,
         ask_text: String::new(),
         ask_mode: false,
-        koteli_path: PathBuf::new(),
     });
     response_rx
 }
