@@ -1,6 +1,6 @@
 //! Provider-neutral daemon chat use case.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
@@ -29,6 +29,11 @@ pub struct ChatService {
     behaviors: Arc<ApplicationBehaviorFactory>,
     sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
     conversation_sessions: Arc<Mutex<HashMap<String, String>>>,
+    /// Conversations a client has explicitly interrupted/cancelled. While a
+    /// conversation id is present, automatic agent-loop continuations for it
+    /// are refused so the working agent stops at the next session boundary.
+    /// A fresh user-initiated turn clears the entry.
+    conversation_interrupted: Arc<Mutex<HashSet<String>>>,
 }
 
 struct SessionEntry {
@@ -79,6 +84,7 @@ impl ChatService {
             behaviors,
             sessions: Arc::new(Mutex::new(HashMap::new())),
             conversation_sessions: Arc::new(Mutex::new(HashMap::new())),
+            conversation_interrupted: Arc::new(Mutex::new(HashSet::new())),
         }
     }
 
@@ -116,7 +122,10 @@ impl ChatService {
         params: ChatCompletionParams,
         output: mpsc::Sender<ChatCompletionDelta>,
     ) -> Result<ChatCompletionResult, kxai_protocol::ChatFailure> {
-        let started = self.start_session(params).await;
+        let started = match self.start_session(params).await {
+            Ok(started) => started,
+            Err(error) => return Err(session_error_to_failure(error)),
+        };
         let (session_tx, mut session_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
         let attach = self.attach_session(&started.session_id, 0, session_tx);
         let forward = async move {
@@ -141,7 +150,29 @@ impl ChatService {
 
     /// Start provider execution in a daemon-owned task. The task is
     /// intentionally independent of all client connections.
-    pub async fn start_session(&self, params: ChatCompletionParams) -> ChatSessionStartResult {
+    ///
+    /// Automatic agent-loop continuations for a conversation that has been
+    /// interrupted by any client are refused (returning a "conversation
+    /// interrupted" failure), so the working agent stops at the session
+    /// boundary instead of spawning further turns. A fresh user-initiated
+    /// turn clears the interrupted marker and starts normally.
+    pub async fn start_session(
+        &self,
+        params: ChatCompletionParams,
+    ) -> Result<ChatSessionStartResult, ChatSessionError> {
+        let conversation_id = params.request_context.conversation_id.clone();
+        if continuation_blocked(
+            &self.conversation_interrupted,
+            conversation_id.as_deref(),
+            params.request_context.automatic_continuation,
+        )
+        .await
+        {
+            return Err(ChatSessionError::Provider(
+                kxai_protocol::ChatFailure::invalid("conversation interrupted"),
+            ));
+        }
+
         self.expire_sessions().await;
         let conversation_id = params.request_context.conversation_id.clone();
         let session = Arc::new(ChatSession::new(Uuid::now_v7().to_string(), params.clone()));
@@ -178,11 +209,11 @@ impl ChatService {
         });
         session.store_task(handle).await;
 
-        ChatSessionStartResult {
+        Ok(ChatSessionStartResult {
             session_id,
             next_cursor: 0,
             status: ChatSessionStatus::Running,
-        }
+        })
     }
 
     /// Replay deltas from `cursor`, follow live updates, then return the same
@@ -261,6 +292,15 @@ impl ChatService {
             Some(id) => id,
             None => return Ok(ChatSessionCancelledResult { cancelled: false }),
         };
+        // An interrupt of a known conversation always arms the conversation
+        // interrupt marker, even if no daemon session is currently running
+        // (e.g. the authoring loop is between turns). This guarantees any
+        // automatic agent-loop continuation is refused at the next session
+        // boundary regardless of timing. A fresh user turn clears the marker.
+        self.conversation_interrupted
+            .lock()
+            .await
+            .insert(conversation_id.to_owned());
         let session = match self.session(&session_id).await {
             Ok(session) => session,
             Err(ChatSessionError::NotFound) => {
@@ -497,6 +537,28 @@ impl ChatSession {
     }
 }
 
+/// Returns true when a `start_session` request is an automatic agent-loop
+/// continuation that must be refused because the conversation was interrupted
+/// by any client. A fresh (non-continuation) user turn clears the marker so
+/// the user can resume.
+async fn continuation_blocked(
+    interrupted: &Mutex<HashSet<String>>,
+    conversation_id: Option<&str>,
+    automatic_continuation: bool,
+) -> bool {
+    if automatic_continuation {
+        match conversation_id {
+            Some(id) => interrupted.lock().await.contains(id),
+            None => false,
+        }
+    } else if let Some(id) = conversation_id {
+        interrupted.lock().await.remove(id);
+        false
+    } else {
+        false
+    }
+}
+
 fn expire_session_entries(sessions: &mut HashMap<String, SessionEntry>) {
     let now = Instant::now();
     sessions.retain(|_, entry| {
@@ -726,5 +788,38 @@ mod tests {
         let result = attachment.await.unwrap();
         assert!(result.is_err());
         assert_eq!(session.status(), ChatSessionStatus::Failed);
+    }
+
+    #[tokio::test]
+    async fn continuation_blocked_refuses_interrupted_conversation() {
+        let interrupted: Arc<Mutex<HashSet<String>>> =
+            Arc::new(Mutex::new(HashSet::from(["conv-1".into()])));
+        let blocked = continuation_blocked(&interrupted, Some("conv-1"), true).await;
+        assert!(blocked);
+    }
+
+    #[tokio::test]
+    async fn continuation_not_blocked_for_untouched_conversation() {
+        let interrupted: Arc<Mutex<HashSet<String>>> =
+            Arc::new(Mutex::new(HashSet::from(["conv-1".into()])));
+        let blocked = continuation_blocked(&interrupted, Some("conv-2"), true).await;
+        assert!(!blocked);
+    }
+
+    #[tokio::test]
+    async fn fresh_user_turn_clears_interrupted_marker() {
+        let interrupted: Arc<Mutex<HashSet<String>>> =
+            Arc::new(Mutex::new(HashSet::from(["conv-1".into()])));
+        let blocked = continuation_blocked(&interrupted, Some("conv-1"), false).await;
+        assert!(!blocked);
+        let remaining = interrupted.lock().await.clone();
+        assert!(!remaining.contains("conv-1"));
+    }
+
+    #[tokio::test]
+    async fn continuation_without_conversation_id_is_never_blocked() {
+        let interrupted: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
+        let blocked = continuation_blocked(&interrupted, None, true).await;
+        assert!(!blocked);
     }
 }

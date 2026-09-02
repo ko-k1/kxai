@@ -120,6 +120,8 @@ pub struct ChatModel {
     pub(crate) pending_history_prepend: usize,
     pub(crate) remote_observation: bool,
     pub(crate) live_observation_interrupted: bool,
+    pub(crate) live_observation_suppressed_until: Option<Instant>,
+    pub(crate) live_observation_stopped: bool,
 }
 
 pub(crate) struct AgentTurnResult {
@@ -277,6 +279,8 @@ impl ChatModel {
             pending_history_prepend: 0,
             remote_observation: false,
             live_observation_interrupted: false,
+            live_observation_suppressed_until: None,
+            live_observation_stopped: false,
         };
         chat.notify_info("kxai chat - type a message and press Enter");
         chat

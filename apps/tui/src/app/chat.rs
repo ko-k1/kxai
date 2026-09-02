@@ -2,6 +2,7 @@ use std::path::Path;
 
 use kxai_core::chat::ChatConfig;
 use kxai_core::tool::ChatMessage;
+use kxai_protocol::ChatSessionStatus;
 use ratatui::layout::Rect;
 use uuid::Uuid;
 
@@ -608,30 +609,28 @@ impl App {
         }) else {
             return;
         };
+        let observed = self
+            .chat
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.tab(tab_id));
+        let suppressed = observed
+            .and_then(|tab| tab.chat.live_observation_suppressed_until)
+            .is_some_and(|deadline| std::time::Instant::now() < deadline);
+        // A manual interrupt or completed observation leaves the tab paused:
+        // do not auto re-reattach and re-emit the "Attached" notification.
+        // Only an explicit user action (a new turn, a fresh observation) resumes.
+        let stopped = observed.is_some_and(|tab| tab.chat.live_observation_stopped);
         if busy
+            || stopped
+            || suppressed
             || self.chat.pending_live_observations.contains_key(&tab_id)
             || self
                 .chat
                 .live_observation_checks
                 .get(&tab_id)
                 .is_some_and(|checked| checked.elapsed() < CHECK_INTERVAL)
-            || self
-                .chat
-                .workspace
-                .as_ref()
-                .and_then(|workspace| workspace.tab(tab_id))
-                .is_some_and(|tab| tab.chat.live_observation_interrupted)
         {
-            if let Some(tab) = self
-                .chat
-                .workspace
-                .as_mut()
-                .and_then(|workspace| workspace.tab_mut(tab_id))
-            {
-                if tab.chat.live_observation_interrupted && !tab.chat.is_interrupt_armed() {
-                    tab.chat.live_observation_interrupted = false;
-                }
-            }
             return;
         }
         self.queue_live_chat_observation(session_id, 1);
@@ -655,11 +654,24 @@ impl App {
                 let endpoint = endpoint.clone();
                 let conversation_id = conversation_id.to_string();
                 tab.chat.live_observation_interrupted = true;
+                tab.chat.live_observation_stopped = true;
                 tokio::spawn(async move {
                     let _ = crate::daemon::cancel_live_conversation(endpoint, conversation_id)
                         .await;
                 });
             }
+            tab.chat.interrupt();
+        } else if let Some(endpoint) = self.connection.chat_daemon_endpoint.current()
+            && let Some(conversation_id) = tab.chat.conversation_id()
+        {
+            // Just-interrupted local authoring loop: also cancel at the daemon
+            // conversation level so the orphaned daemon session is aborted and
+            // any automatic continuation is refused at the session boundary.
+            let endpoint = endpoint.clone();
+            let conversation_id = conversation_id.to_string();
+            tokio::spawn(async move {
+                let _ = crate::daemon::cancel_live_conversation(endpoint, conversation_id).await;
+            });
             tab.chat.interrupt();
         } else {
             tab.chat.interrupt();
@@ -693,14 +705,17 @@ impl App {
                         .as_mut()
                         .and_then(|workspace| workspace.tab_mut(tab_id))
                     {
+                        let live = observation.status == ChatSessionStatus::Running;
                         tab.chat.observe_remote_turn(
                             observation.initial_messages,
                             observation.event_rx,
                             observation.result_rx,
                             observation.task,
                         );
-                        tab.chat
-                            .notify_info("Attached to live session from another TUI.");
+                        if live {
+                            tab.chat
+                                .notify_info("Attached to live session from another TUI.");
+                        }
                         changed = true;
                     }
                 }

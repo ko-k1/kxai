@@ -111,6 +111,10 @@ pub async fn run_tool_loop(
 
     for turn in 0..total_turn_limit {
         normalize_tool_call_messages(&mut conversation.messages);
+        // Distinguish the user-initiated first call from automatic agent-loop
+        // continuations so daemon-backed backends can reject a continuation
+        // when the conversation has been interrupted by any client.
+        conversation.request_context.automatic_continuation = turn > 0;
         observer.before_model_turn(turn).await?;
 
         if let Some(window) = conversation
@@ -555,6 +559,35 @@ mod tests {
                 .iter()
                 .any(|message| message.content == "Reached maximum turn limit.")
         );
+    }
+
+    #[tokio::test]
+    async fn continuation_turns_are_marked_as_automatic_continuations() {
+        let backend = ScriptedBackend::new(vec![
+            response("searching once", vec![tool_call("call_1")]),
+            response("searching twice", vec![tool_call("call_2")]),
+            response("finished", vec![]),
+        ]);
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(SearchTool)];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("use tools"));
+        let mut observer = NoopToolLoopObserver;
+
+        assert!(!conversation.request_context.automatic_continuation);
+
+        run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(1).with_max_continuations(2),
+            &mut observer,
+        )
+        .await
+        .unwrap();
+
+        // After the loop the conversation is left flagged as an automatic
+        // continuation (turns after the first). A fresh user turn resets it.
+        assert!(conversation.request_context.automatic_continuation);
     }
 
     #[tokio::test]

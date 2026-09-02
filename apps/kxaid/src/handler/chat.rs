@@ -64,7 +64,10 @@ pub(super) async fn start_session(
         Ok(params) => params,
         Err(response) => return *response,
     };
-    serialized_response(request.id, service.start_session(params).await)
+    match service.start_session(params).await {
+        Ok(result) => serialized_response(request.id, result),
+        Err(error) => session_error_response(request.id, error),
+    }
 }
 
 pub(super) async fn get_session(

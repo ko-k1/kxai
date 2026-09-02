@@ -24,6 +24,12 @@ pub struct PendingConfirmation {
     pub ask_mode: bool,
 }
 
+/// How long a remote session observation stays detached after the user
+/// interrupts it, so the TUI does not immediately re-reattach to the same
+/// (still-live or freshly-cancelled) session and re-emit the
+/// "Attached to live session from another TUI." notification.
+const OBSERVATION_SUPPRESS_WINDOW: Duration = Duration::from_secs(4);
+
 impl ChatModel {
     #[cfg(test)]
     pub fn send(&mut self, input: String) {
@@ -66,6 +72,8 @@ impl ChatModel {
         self.failed_turn = None;
         self.pending_turn = Some(turn.messages);
         self.pending_input = Some(input);
+        self.live_observation_stopped = false;
+        self.live_observation_suppressed_until = None;
         true
     }
 
@@ -85,6 +93,8 @@ impl ChatModel {
             self.interrupt_arm_at = Some(Instant::now());
             if self.remote_observation {
                 self.live_observation_interrupted = true;
+                self.live_observation_suppressed_until =
+                    Some(Instant::now() + OBSERVATION_SUPPRESS_WINDOW);
             }
         }
     }
@@ -134,6 +144,9 @@ impl ChatModel {
             self.mark_session_telemetry_synced();
             self.remote_observation = false;
             self.live_observation_interrupted = true;
+            self.live_observation_stopped = true;
+            self.live_observation_suppressed_until =
+                Some(Instant::now() + OBSERVATION_SUPPRESS_WINDOW);
         }
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::ResponseFooter,
@@ -296,6 +309,8 @@ impl ChatModel {
         self.agent_busy = true;
         self.remote_observation = true;
         self.live_observation_interrupted = false;
+        self.live_observation_stopped = false;
+        self.live_observation_suppressed_until = None;
         self.thinking_started_at = Some(Instant::now());
         self.retry_status = None;
         self.stream_attempt_entry_start = None;
@@ -994,6 +1009,54 @@ mod tests {
         chat.interrupt();
 
         assert!(chat.live_observation_interrupted);
+        assert!(chat.live_observation_stopped);
         assert!(!chat.remote_observation);
+        assert!(
+            chat.live_observation_suppressed_until
+                .is_some_and(|deadline| deadline > Instant::now())
+        );
+    }
+
+    #[tokio::test]
+    async fn arm_interrupt_on_remote_observation_arms_suppression_window() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (_event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let (_result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::task::spawn(async {});
+        chat.observe_remote_turn(vec![], event_rx, result_rx, task);
+        chat.agent_busy = true;
+
+        chat.arm_interrupt();
+
+        assert!(chat.live_observation_interrupted);
+        assert!(
+            chat.live_observation_suppressed_until
+                .is_some_and(|deadline| deadline > Instant::now())
+        );
+    }
+
+    #[tokio::test]
+    async fn new_observation_clears_previous_suppression_window() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.live_observation_suppressed_until = Some(Instant::now() + Duration::from_secs(4));
+        let (_event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let (_result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::task::spawn(async {});
+        chat.observe_remote_turn(vec![], event_rx, result_rx, task);
+
+        assert_eq!(chat.live_observation_suppressed_until, None);
+        assert!(!chat.live_observation_interrupted);
+    }
+
+    #[test]
+    fn sending_local_turn_resumes_stopped_observation() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.live_observation_stopped = true;
+        chat.live_observation_suppressed_until = Some(Instant::now() + Duration::from_secs(4));
+
+        assert!(chat.send_prepared(PreparedChatTurn::text("resume".into())));
+
+        assert!(!chat.live_observation_stopped);
+        assert_eq!(chat.live_observation_suppressed_until, None);
     }
 }

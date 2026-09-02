@@ -186,6 +186,8 @@ pub struct LlmRequestContext {
     pub previous_manifest: Option<ContextManifest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u64>,
+    #[serde(default)]
+    pub automatic_continuation: bool,
 }
 
 /// Final result returned by a chat completion RPC.

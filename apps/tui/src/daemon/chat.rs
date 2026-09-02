@@ -3,7 +3,7 @@ use kxai_application::protocol_conversion::{
     chat_failure_to_core, chat_request_from_core, chat_request_to_core, chat_response_to_core,
     chat_stream_delta_to_core,
 };
-use kxai_client::DaemonClient;
+use kxai_client::{ClientError, DaemonClient};
 use kxai_core::chat::{
     CHAT_EVENT_CHANNEL_CAPACITY, CHAT_STREAM_CHANNEL_CAPACITY, ChatBackend, ChatEvent, ChatFailure,
     ChatResponse, ChatStreamDelta, LlmRequestContext,
@@ -21,6 +21,7 @@ pub(crate) struct LiveChatObservation {
     pub(crate) event_rx: mpsc::Receiver<ChatEvent>,
     pub(crate) result_rx: oneshot::Receiver<AgentTurnResult>,
     pub(crate) task: tokio::task::JoinHandle<()>,
+    pub(crate) status: ChatSessionStatus,
 }
 
 pub struct DaemonChatBackend {
@@ -190,9 +191,9 @@ pub(crate) async fn observe_live_conversation(
             .result
             .as_ref()
             .is_some_and(|result| !result.tool_calls.is_empty())
-            || (state.failure.is_some() && known_message_count <= candidate.request.messages.len())
+            || (state.failure.is_some() && known_message_count < candidate.request.messages.len())
             || (state.status == ChatSessionStatus::Completed
-                && known_message_count <= candidate.request.messages.len());
+                && known_message_count < candidate.request.messages.len());
         if should_replay {
             binding = Some(candidate);
             break;
@@ -208,6 +209,7 @@ pub(crate) async fn observe_live_conversation(
     let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
     let (result_tx, result_rx) = oneshot::channel();
     let initial_messages = chat_request_to_core(binding.request.clone()).messages;
+    let status = binding.status;
     let task = tokio::spawn(follow_live_conversation(
         client,
         conversation_id,
@@ -220,6 +222,7 @@ pub(crate) async fn observe_live_conversation(
         event_rx,
         result_rx,
         task,
+        status,
     }))
 }
 
@@ -265,6 +268,12 @@ async fn follow_live_conversation(
         let (result, ()) = tokio::join!(attachment, forward);
         let result = match result {
             Ok(result) => result,
+            Err(error) if is_interrupted_error(&error) => {
+                // The session ended because the user asked to cancel it.
+                // Detach quietly instead of surfacing a scary provider error.
+                finish_observation_interrupted(&event_tx, result_tx.take(), &binding).await;
+                return;
+            }
             Err(error) => {
                 finish_observation_error(&event_tx, result_tx.take(), &binding, error.to_string())
                     .await;
@@ -338,6 +347,28 @@ pub(crate) async fn cancel_live_conversation(
         .chat_session_cancel(conversation_id)
         .await
         .map_err(|error| error.to_string())
+}
+
+/// The daemon only produces "chat session interrupted" in `cancel_session`,
+/// so an observation hitting this failure means the user asked to cancel it.
+/// Treat it as a clean detach rather than a provider error.
+fn is_interrupted_error(error: &ClientError) -> bool {
+    error.to_string().contains("chat session interrupted")
+}
+
+async fn finish_observation_interrupted(
+    event_tx: &mpsc::Sender<ChatEvent>,
+    result_tx: Option<oneshot::Sender<AgentTurnResult>>,
+    binding: &ChatSessionResolveResult,
+) {
+    if let Some(result_tx) = result_tx {
+        let messages = chat_request_to_core(binding.request.clone()).messages;
+        let _ = result_tx.send(AgentTurnResult {
+            messages,
+            failed_turn: None,
+        });
+    }
+    let _ = event_tx.send(ChatEvent::Done).await;
 }
 
 async fn finish_observation_error(
@@ -730,5 +761,26 @@ mod tests {
         assert_eq!(result.messages[1].content, "live answer");
         task.await.unwrap();
         server.await.unwrap();
+    }
+
+    #[test]
+    fn interrupted_error_detects_user_cancellation_failure() {
+        let chat = ClientError::Chat(Box::new(
+            kxai_protocol::ChatFailure::invalid("chat session interrupted"),
+        ));
+        assert!(is_interrupted_error(&chat));
+    }
+
+    #[test]
+    fn interrupted_error_ignores_unrelated_failures() {
+        let chat = ClientError::Chat(Box::new(kxai_protocol::ChatFailure::invalid(
+            "upstream provider refused",
+        )));
+        assert!(!is_interrupted_error(&chat));
+        let network = ClientError::Daemon {
+            code: None,
+            message: "connection reset".to_string(),
+        };
+        assert!(!is_interrupted_error(&network));
     }
 }

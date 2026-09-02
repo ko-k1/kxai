@@ -201,6 +201,11 @@ pub struct LlmRequestContext {
     /// Optional output-token limit for this request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u64>,
+    /// True when this model call is an automatic continuation of an in-flight
+    /// agent loop (a follow-up turn after tool execution), rather than the
+    /// first call of a user-initiated turn.
+    #[serde(default)]
+    pub automatic_continuation: bool,
 }
 
 /// Structured failure returned by a core chat backend.
