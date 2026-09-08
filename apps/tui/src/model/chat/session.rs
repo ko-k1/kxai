@@ -1,11 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{DateTime, Local, Utc};
 use kxai_core::tool::{ChatMessage, ChatRole};
 
-use crate::session::{AutoCompactOverride, SessionInfo, StoredMessage};
+use crate::session::{
+    AutoCompactOverride, SessionInfo, StagedRetry, StoredMessage, StoredTurnFooter,
+};
 
-use super::{ChatEntry, ChatEntryKind, ChatModel, ToolActionState};
+use super::{
+    ChatEntry, ChatEntryKind, ChatModel, PendingTurnFooter, ToolActionState, message_tail_matches,
+};
 
 const RESTORED_TRANSCRIPT_BATCH_SIZE: usize = 8;
 
@@ -22,13 +26,15 @@ impl ChatModel {
         token_usage: u64,
         last_telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
         auto_compact_override: Option<AutoCompactOverride>,
+        footers: Vec<StoredTurnFooter>,
+        compact_head: usize,
     ) {
         self.input_history = stored
             .iter()
             .filter(|stored| stored.message.is_direct_user_request())
             .map(|stored| stored.message.content.clone())
             .collect();
-        self.rebuild_entries_from_stored_messages(&stored);
+        self.rebuild_entries_from_stored_messages(&stored, &footers, compact_head);
         self.messages = stored.into_iter().map(|stored| stored.message).collect();
         self.invalidate_context_token_estimate();
         self.token_usage = token_usage;
@@ -43,6 +49,12 @@ impl ChatModel {
         self.session_synced_telemetry = last_telemetry;
         self.auto_compact_override = auto_compact_override;
         self.pending_response_footer = None;
+        self.pending_turn_footers.clear();
+        // The on-disk sidecar (if any) is consumed separately by the caller
+        // via `restore_retryable_turn`; nothing staged in memory needs writing.
+        self.pending_retry_turn = None;
+        self.pending_retry_allowed = true;
+        self.retry_turn_synced = true;
         self.pending_turn = None;
         self.failed_turn = trailing_tool_checkpoint(&self.messages);
         self.active_failed_turn = None;
@@ -54,28 +66,54 @@ impl ChatModel {
             .entries
             .len()
             .saturating_sub(RESTORED_TRANSCRIPT_BATCH_SIZE);
+        // Never strand a turn marker above the viewport without its prompt:
+        // back the window start past leading footers to a turn boundary.
+        while self.visible_entry_start > 0
+            && matches!(
+                self.entries.get(self.visible_entry_start),
+                Some(entry) if entry.kind == ChatEntryKind::ResponseFooter
+            )
+        {
+            self.visible_entry_start -= 1;
+        }
     }
 
-    pub fn restore_retryable_turn(&mut self, prepared: Vec<ChatMessage>) {
+    pub fn restore_retryable_turn(&mut self, retry: StagedRetry) {
+        let prepared = retry.messages;
         if prepared.is_empty() {
             return;
         }
-        if let Some(prompt) = prepared
-            .iter()
-            .find(|message| message.is_direct_user_request())
-        {
-            self.push_prompt_separator(Local::now());
-            self.entries.push(ChatEntry {
-                kind: ChatEntryKind::UserMessage,
-                text: prompt.content.clone(),
-                action: None,
+        if message_tail_matches(&self.messages, &prepared) {
+            // The prompt is already visible in history (merged when the turn
+            // was interrupted): offer the retry from the existing tail
+            // without rendering or sending it a second time.
+            let turn_start = self.messages.len() - prepared.len();
+            self.failed_turn = Some(kxai_core::chat::FailedTurn {
+                prepared: Vec::new(),
+                turn_start,
+                checkpoint_len: self.messages.len(),
+                retry_allowed: retry.retry_allowed,
             });
-            self.input_history.push(prompt.content.clone());
+        } else {
+            if let Some(prompt) = prepared
+                .iter()
+                .find(|message| message.is_direct_user_request())
+            {
+                self.push_prompt_separator(Local::now());
+                self.entries.push(ChatEntry {
+                    kind: ChatEntryKind::UserMessage,
+                    text: prompt.content.clone(),
+                    action: None,
+                });
+                self.input_history.push(prompt.content.clone());
+            }
+            self.failed_turn = Some(kxai_core::chat::FailedTurn {
+                prepared,
+                turn_start: self.messages.len(),
+                checkpoint_len: self.messages.len(),
+                retry_allowed: retry.retry_allowed,
+            });
         }
-        self.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
-            prepared,
-            self.messages.len(),
-        ));
         self.notify_warn("Recovered an incomplete turn; use /retry to send it once.");
         self.scroll_to_end();
     }
@@ -128,6 +166,10 @@ impl ChatModel {
         self.last_chat_manifest = None;
         self.auto_compact_override = None;
         self.pending_response_footer = None;
+        self.pending_turn_footers.clear();
+        self.pending_retry_turn = None;
+        self.pending_retry_allowed = true;
+        self.retry_turn_synced = true;
         self.pending_input = None;
         self.pending_turn = None;
         self.failed_turn = None;
@@ -157,6 +199,49 @@ impl ChatModel {
             .session_synced_len
             .saturating_add(count)
             .min(self.messages.len());
+    }
+
+    pub fn pending_turn_footers(&self) -> &[PendingTurnFooter] {
+        &self.pending_turn_footers
+    }
+
+    pub fn pending_retry_turn(&self) -> Option<&[ChatMessage]> {
+        self.pending_retry_turn.as_deref()
+    }
+
+    pub fn pending_retry_allowed(&self) -> bool {
+        self.pending_retry_allowed
+    }
+
+    pub fn retry_turn_needs_sync(&self) -> bool {
+        !self.retry_turn_synced
+    }
+
+    pub fn mark_retry_turn_synced(&mut self) {
+        self.retry_turn_synced = true;
+    }
+
+    /// Stage a retryable prepared turn for the `pending_retry.json` sidecar.
+    /// `None` clears a previously staged turn (completion or abandonment).
+    /// Marks dirty only on an actual change to avoid empty rewrites.
+    pub(crate) fn set_pending_retry_turn(
+        &mut self,
+        retry: Option<Vec<ChatMessage>>,
+        retry_allowed: bool,
+    ) {
+        let retry = retry.filter(|retry| !retry.is_empty());
+        if self.pending_retry_turn != retry {
+            self.pending_retry_turn = retry;
+            self.retry_turn_synced = false;
+        }
+        if self.pending_retry_turn.is_some() {
+            self.pending_retry_allowed = retry_allowed;
+        }
+    }
+
+    pub fn mark_turn_footers_synced(&mut self, count: usize) {
+        let synced = count.min(self.pending_turn_footers.len());
+        self.pending_turn_footers.drain(..synced);
     }
 
     pub fn session_token_needs_sync(&self) -> bool {
@@ -195,13 +280,39 @@ impl ChatModel {
         self.session_synced_telemetry = None;
     }
 
-    fn rebuild_entries_from_stored_messages(&mut self, stored: &[StoredMessage]) {
+    fn rebuild_entries_from_stored_messages(
+        &mut self,
+        stored: &[StoredMessage],
+        footers: &[StoredTurnFooter],
+        compact_head: usize,
+    ) {
         self.entries.clear();
         self.visible_entry_start = 0;
         self.last_separator_date = None;
         self.last_separator_text = None;
         self.pending_history_prepend = 0;
+        // Group durable footers by post-compaction slice position. Footers
+        // below `compact_head` belong to compacted-away history and are
+        // dropped; an anchor exactly at `compact_head` renders at the slice
+        // start so recovered-turn footers are kept. Anchors beyond the slice
+        // end are clamped to the transcript end so a footer is never
+        // silently lost. BTreeMap keeps leftover drain order deterministic.
+        let mut footers_by_pos: BTreeMap<usize, Vec<&StoredTurnFooter>> = BTreeMap::new();
+        for footer in footers {
+            if footer.after_message_count < compact_head {
+                continue;
+            }
+            let pos = (footer.after_message_count - compact_head).min(stored.len());
+            footers_by_pos.entry(pos).or_default().push(footer);
+        }
+        if let Some(group) = footers_by_pos.remove(&0) {
+            push_footer_group(&mut self.entries, group);
+        }
         if stored.is_empty() {
+            for (_, group) in footers_by_pos {
+                push_footer_group(&mut self.entries, group);
+            }
+            self.scroll_to_end();
             return;
         }
 
@@ -222,19 +333,18 @@ impl ChatModel {
             })
             .collect();
 
-        for stored in stored {
+        for (index, stored) in stored.iter().enumerate() {
             let message = &stored.message;
             match message.role {
                 ChatRole::User => {
-                    if !message.is_direct_user_request() {
-                        continue;
+                    if message.is_direct_user_request() {
+                        self.push_prompt_separator(stored.timestamp.with_timezone(&Local));
+                        self.entries.push(ChatEntry {
+                            kind: ChatEntryKind::UserMessage,
+                            text: message.content.clone(),
+                            action: None,
+                        });
                     }
-                    self.push_prompt_separator(stored.timestamp.with_timezone(&Local));
-                    self.entries.push(ChatEntry {
-                        kind: ChatEntryKind::UserMessage,
-                        text: message.content.clone(),
-                        action: None,
-                    });
                 }
                 ChatRole::Assistant => {
                     let thought = if message.reasoning.trim().is_empty() {
@@ -279,25 +389,32 @@ impl ChatModel {
                     }
                 }
                 ChatRole::Tool => {
-                    if message
+                    let attached = message
                         .tool_call_id
                         .as_deref()
-                        .is_some_and(|id| call_ids.contains(id))
-                    {
-                        continue;
+                        .is_some_and(|id| call_ids.contains(id));
+                    if !attached {
+                        let (succeeded, output) = restored_tool_result(&message.content);
+                        self.entries.push(ChatEntry {
+                            kind: if succeeded {
+                                ChatEntryKind::ToolSuccess
+                            } else {
+                                ChatEntryKind::ToolError
+                            },
+                            text: output.to_string(),
+                            action: None,
+                        });
                     }
-                    let (succeeded, output) = restored_tool_result(&message.content);
-                    self.entries.push(ChatEntry {
-                        kind: if succeeded {
-                            ChatEntryKind::ToolSuccess
-                        } else {
-                            ChatEntryKind::ToolError
-                        },
-                        text: output.to_string(),
-                        action: None,
-                    });
                 }
             }
+            if let Some(group) = footers_by_pos.remove(&(index + 1)) {
+                push_footer_group(&mut self.entries, group);
+            }
+        }
+        // Any leftover anchors (e.g. clamped to the end) are emitted here so a
+        // footer is never silently dropped.
+        for (_, group) in footers_by_pos {
+            push_footer_group(&mut self.entries, group);
         }
         self.scroll_to_end();
     }
@@ -326,7 +443,7 @@ impl ChatModel {
                 token_usage: 0,
             })
             .collect::<Vec<_>>();
-        self.rebuild_entries_from_stored_messages(&stored);
+        self.rebuild_entries_from_stored_messages(&stored, &[], 0);
     }
 
     pub(super) fn push_prompt_separator(&mut self, timestamp: DateTime<Local>) {
@@ -361,6 +478,7 @@ impl ChatModel {
         self.mark_session_messages_synced();
         self.mark_session_token_synced();
         self.mark_session_telemetry_synced();
+        self.pending_turn_footers.clear();
     }
     pub fn clear_session_search(&mut self) {
         self.session_search.clear();
@@ -505,6 +623,16 @@ impl super::SessionRenameState {
     }
 }
 
+fn push_footer_group(entries: &mut Vec<ChatEntry>, group: Vec<&StoredTurnFooter>) {
+    for footer in group {
+        entries.push(ChatEntry {
+            kind: ChatEntryKind::ResponseFooter,
+            text: footer.footer_text(),
+            action: None,
+        });
+    }
+}
+
 fn trailing_tool_checkpoint(messages: &[ChatMessage]) -> Option<kxai_core::chat::FailedTurn> {
     let start = messages
         .iter()
@@ -614,7 +742,7 @@ mod tests {
         ];
 
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
-        chat.restore_session(records, 42, None, None);
+        chat.restore_session(records, 42, None, None, Vec::new(), 0);
 
         assert_eq!(chat.messages.len(), 7);
         assert_eq!(chat.token_usage, 42);
@@ -700,7 +828,7 @@ mod tests {
         ];
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
 
-        chat.restore_session(records, 0, None, None);
+        chat.restore_session(records, 0, None, None, Vec::new(), 0);
 
         assert_eq!(chat.messages.len(), 4);
         assert_eq!(
@@ -723,7 +851,7 @@ mod tests {
             .collect::<Vec<_>>();
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
 
-        chat.restore_session(records, 0, None, None);
+        chat.restore_session(records, 0, None, None, Vec::new(), 0);
 
         assert_eq!(chat.messages.len(), 100);
         assert_eq!(chat.entries.len(), 100);
@@ -742,6 +870,104 @@ mod tests {
         );
         assert_eq!(chat.pending_history_prepend, RESTORED_TRANSCRIPT_BATCH_SIZE);
         assert!(!chat.auto_scroll);
+    }
+
+    #[test]
+    fn restoration_reemits_persisted_turn_footers_in_turn_order() {
+        let timestamp = Local::now();
+        let records = vec![
+            stored(timestamp, ChatMessage::user("q1")),
+            stored(timestamp, ChatMessage::assistant("a1")),
+            stored(timestamp, ChatMessage::user("q2")),
+            stored(timestamp, ChatMessage::assistant("a2")),
+        ];
+        let footers = vec![
+            StoredTurnFooter {
+                after_message_count: 2,
+                agent: "Plan".into(),
+                model: "qwen-1".into(),
+                elapsed: "3s".into(),
+                status: None,
+            },
+            StoredTurnFooter {
+                after_message_count: 4,
+                agent: "Plan".into(),
+                model: "qwen-1".into(),
+                elapsed: "5s".into(),
+                status: Some("interrupted".into()),
+            },
+            StoredTurnFooter {
+                after_message_count: 99,
+                agent: "Plan".into(),
+                model: "qwen-1".into(),
+                elapsed: "9s".into(),
+                status: None,
+            },
+        ];
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+
+        chat.restore_session(records, 0, None, None, footers, 0);
+
+        let rendered: Vec<&str> = chat
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == ChatEntryKind::ResponseFooter)
+            .map(|entry| entry.text.as_str())
+            .collect();
+        assert_eq!(
+            rendered,
+            vec![
+                "Plan|qwen-1|3s",
+                "Plan|qwen-1|5s|interrupted",
+                "Plan|qwen-1|9s"
+            ]
+        );
+    }
+
+    #[test]
+    fn restoration_drops_footers_for_compacted_messages() {
+        let timestamp = Local::now();
+        // Raw file had 4 messages; the first two were compacted away.
+        let records = vec![
+            stored(timestamp, ChatMessage::user("q2")),
+            stored(timestamp, ChatMessage::assistant("a2")),
+        ];
+        let footers = vec![
+            StoredTurnFooter {
+                after_message_count: 1,
+                agent: "Plan".into(),
+                model: "qwen-1".into(),
+                elapsed: "2s".into(),
+                status: None,
+            },
+            StoredTurnFooter {
+                after_message_count: 2,
+                agent: "Plan".into(),
+                model: "qwen-1".into(),
+                elapsed: "3s".into(),
+                status: None,
+            },
+            StoredTurnFooter {
+                after_message_count: 4,
+                agent: "Plan".into(),
+                model: "qwen-1".into(),
+                elapsed: "5s".into(),
+                status: None,
+            },
+        ];
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+
+        chat.restore_session(records, 0, None, None, footers, 2);
+
+        let rendered: Vec<&str> = chat
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == ChatEntryKind::ResponseFooter)
+            .map(|entry| entry.text.as_str())
+            .collect();
+        // Strictly-below-head is dropped; at-head renders first so recovered
+        // and boundary markers are never silently lost.
+        assert_eq!(rendered, vec!["Plan|qwen-1|3s", "Plan|qwen-1|5s"]);
     }
 
     #[test]

@@ -253,6 +253,46 @@ impl SessionStore {
             && std::fs::read_to_string(self.get_messages_path(info.id))
                 .map(|contents| contents.trim().is_empty())
                 .unwrap_or(true)
+            // A turn marker or a staged retry is user-meaningful state even
+            // when no message persisted yet (e.g. an errored first turn):
+            // such a session was used and must never be pruned as untouched.
+            && std::fs::read_to_string(self.get_footers_path(info.id))
+                .map(|contents| contents.trim().is_empty())
+                .unwrap_or(true)
+            && self.pending_retry_sidecar_is_empty(info.id)
+    }
+
+    /// Empty means: missing, blank, or an explicit `None`/empty-messages
+    /// document. A corrupt non-empty sidecar counts as *kept*: the session
+    /// holds user-meaningful retry state that failed to parse, and GC must
+    /// not silently delete it (`load_pending_retry` warns and yields `None`,
+    /// which must not imply prunable).
+    fn pending_retry_sidecar_is_empty(&self, id: Uuid) -> bool {
+        if self.load_pending_retry(id).is_some() {
+            return false;
+        }
+        match std::fs::read_to_string(self.get_pending_retry_path(id)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            // Unreadable but present: keep rather than GC a damaged session.
+            Err(_) => false,
+            Ok(contents) if contents.trim().is_empty() => true,
+            Ok(contents) => match serde_json::from_str::<serde_json::Value>(&contents) {
+                // Corrupt JSON -> keep.
+                Err(_) => false,
+                Ok(value) => {
+                    // Unknown future format version -> keep, never GC blindly.
+                    if value.get("version").and_then(|v| v.as_u64()).is_some_and(|v| v != 1) {
+                        return false;
+                    }
+                    // Non-empty bare array that failed ChatMessage parse (schema
+                    // drift) still holds data -> keep.
+                    if value.as_array().is_some_and(|a| !a.is_empty()) {
+                        return false;
+                    }
+                    true
+                }
+            },
+        }
     }
 
     pub fn create_session(&mut self, agent: &str, model: &str) -> Uuid {

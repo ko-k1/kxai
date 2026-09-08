@@ -1,6 +1,8 @@
+mod footers;
 mod index;
 mod messages;
 mod persistence;
+mod retry;
 
 use std::path::PathBuf;
 
@@ -77,6 +79,47 @@ pub struct StoredMessage {
     pub token_usage: u64,
 }
 
+/// Durable record of one agent turn-end meta footer (`Agent · model · elapsed[ · status]`).
+///
+/// `after_message_count` is the raw (pre-compaction) message count in
+/// `messages.jsonl` after the turn's messages were appended. On load, footers
+/// with `after_message_count <= compact_head` are compacted away, and the
+/// remainder is converted to a post-compaction slice index via
+/// `after_message_count - compact_head`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredTurnFooter {
+    pub after_message_count: usize,
+    pub agent: String,
+    pub model: String,
+    pub elapsed: String,
+    #[serde(default)]
+    pub status: Option<String>,
+}
+
+impl StoredTurnFooter {
+    pub fn footer_text(&self) -> String {
+        let mut text = format!("{}|{}|{}", self.agent, self.model, self.elapsed);
+        if let Some(status) = self.status.as_deref().filter(|s| !s.is_empty()) {
+            text.push('|');
+            text.push_str(status);
+        }
+        text
+    }
+}
+
+/// A retryable interrupted/failed turn: prepared messages plus whether a
+/// retry is safe (`false` when tools may already have run).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StagedRetry {
+    pub messages: Vec<ChatMessage>,
+    #[serde(default = "default_retry_allowed")]
+    pub retry_allowed: bool,
+}
+
+fn default_retry_allowed() -> bool {
+    true
+}
+
 pub struct SessionStore {
     kxai_dir: PathBuf,
     sessions_dir: PathBuf,
@@ -88,7 +131,7 @@ pub struct SessionStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kxai_core::tool::{ChatRole, ToolCall};
+    use kxai_core::tool::{ChatMessage, ChatRole, ToolCall};
     use serde_json::json;
 
     fn test_root() -> PathBuf {
@@ -310,6 +353,86 @@ mod tests {
         assert_eq!(
             saved.iter().map(|info| info.id).collect::<Vec<_>>(),
             vec![active_placeholder_id, message_file_id, named_empty_id]
+        );
+    }
+
+    #[test]
+    fn prune_keeps_sessions_holding_only_footers_or_staged_retry() {
+        use super::{StagedRetry, StoredTurnFooter};
+
+        let root = test_root();
+        let mut store = SessionStore::new(&root);
+        let footer_only = store
+            .try_create_session_with_title("Plan", "qwen-1", "")
+            .unwrap();
+        let retry_only = store
+            .try_create_session_with_title("Plan", "qwen-1", "")
+            .unwrap();
+        let empty = store
+            .try_create_session_with_title("Plan", "qwen-1", "")
+            .unwrap();
+        // An outputless first turn: error marker persisted, messages empty,
+        // retry staged — the exact shape the old check deleted.
+        store
+            .append_turn_footers(
+                footer_only,
+                &[StoredTurnFooter {
+                    after_message_count: 0,
+                    agent: "Plan".into(),
+                    model: "qwen-1".into(),
+                    elapsed: "1s".into(),
+                    status: Some("error: boom".into()),
+                }],
+            )
+            .unwrap();
+        store
+            .write_pending_retry(
+                retry_only,
+                Some(&[ChatMessage::user("staged prompt")][..]),
+                true,
+            )
+            .unwrap();
+
+        // Age every session past the placeholder grace window.
+        let raw = std::fs::read_to_string(&store.sessions_file).unwrap();
+        let mut document: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        let sessions = document
+            .get_mut("sessions")
+            .and_then(|sessions| sessions.as_array_mut())
+            .unwrap();
+        assert_eq!(sessions.len(), 3);
+        for info in sessions.iter_mut() {
+            info["created_at"] = serde_json::Value::String(
+                (Utc::now() - chrono::Duration::minutes(16)).to_rfc3339(),
+            );
+        }
+        std::fs::write(
+            &store.sessions_file,
+            serde_json::to_vec_pretty(&document).unwrap(),
+        )
+        .unwrap();
+
+        let reloaded = SessionStore::new(&root);
+        let ids: Vec<Uuid> = reloaded.sessions.iter().map(|info| info.id).collect();
+        assert!(
+            ids.contains(&footer_only),
+            "session with only a turn marker must survive pruning"
+        );
+        assert!(
+            ids.contains(&retry_only),
+            "session with only a staged retry must survive pruning"
+        );
+        assert!(
+            !ids.contains(&empty),
+            "a genuinely untouched session is still pruned"
+        );
+        assert_eq!(reloaded.load_turn_footers(footer_only).len(), 1);
+        assert_eq!(
+            reloaded.load_pending_retry(retry_only),
+            Some(StagedRetry {
+                messages: vec![ChatMessage::user("staged prompt")],
+                retry_allowed: true,
+            })
         );
     }
 

@@ -125,7 +125,22 @@ impl App {
         self.connection.chat_daemon_endpoint.clear();
         self.connection.daemon = DaemonHandle::disconnected();
         self.session.current_dir = self.session.terminal_dir.clone();
+        self.fail_busy_chat_turns();
         self.rebind_session_store_to_daemon();
+    }
+
+    /// Fail fast any locally owned busy turns: their workers hang on the
+    /// dead connection and would otherwise never terminate, losing the
+    /// prompt on close. Remote observations resolve through their own
+    /// attach streams and are left alone.
+    pub(crate) fn fail_busy_chat_turns(&mut self) {
+        if let Some(workspace) = self.chat.workspace.as_mut() {
+            for tab in workspace.tabs_mut() {
+                if tab.chat.agent_busy && !tab.chat.remote_observation {
+                    tab.chat.fail_active_turn("daemon disconnected");
+                }
+            }
+        }
     }
 }
 

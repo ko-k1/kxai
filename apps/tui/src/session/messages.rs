@@ -299,9 +299,11 @@ impl SessionStore {
             .find(|session| session.id == session_id)
             .cloned()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "session not found"))?;
+        let prev_head = info.compact_head;
+        let raw_message_count = self.raw_message_count(session_id);
         self.persist_compaction(CompactionWrite {
             session_id,
-            raw_message_count: self.raw_message_count(session_id),
+            raw_message_count,
             removed: &messages,
             replacement: &valid,
             agent: &info.agent,
@@ -316,6 +318,18 @@ impl SessionStore {
                 method: "legacy_turn_recovery".into(),
             },
         })?;
+        // Keep interruption footers: the recovered prompt's turn footer was
+        // anchored inside the archived region; move it to the end of the kept
+        // slice instead of letting the advanced compact head drop it.
+        // A remap failure must not fail the recovery itself.
+        if let Err(error) = self.remap_footers_for_recovered_turn(
+            session_id,
+            prev_head,
+            raw_message_count,
+            valid.len(),
+        ) {
+            tracing::warn!(%session_id, %error, "failed to remap session footers after turn recovery");
+        }
         Ok(Some(prepared))
     }
 
@@ -464,7 +478,7 @@ impl SessionStore {
         Ok(archive)
     }
 
-    fn session_index(&self, session_id: Uuid) -> io::Result<usize> {
+    pub(super) fn session_index(&self, session_id: Uuid) -> io::Result<usize> {
         self.sessions
             .iter()
             .position(|session| session.id == session_id)

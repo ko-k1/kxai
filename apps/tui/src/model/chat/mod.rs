@@ -116,7 +116,11 @@ pub struct ChatModel {
     session_synced_len: usize,
     session_synced_token_usage: u64,
     session_synced_telemetry: Option<LlmCallTelemetry>,
-    pending_response_footer: Option<String>,
+    pending_response_footer: Option<PendingResponseFooter>,
+    pending_turn_footers: Vec<PendingTurnFooter>,
+    pending_retry_turn: Option<Vec<ChatMessage>>,
+    pending_retry_allowed: bool,
+    retry_turn_synced: bool,
     pub(crate) pending_history_prepend: usize,
     pub(crate) remote_observation: bool,
     pub(crate) live_observation_interrupted: bool,
@@ -127,6 +131,51 @@ pub struct ChatModel {
 pub(crate) struct AgentTurnResult {
     pub(crate) messages: Vec<ChatMessage>,
     pub(crate) failed_turn: Option<FailedTurn>,
+}
+
+/// In-memory form of one turn-end footer awaiting session sync.
+/// `after_local_count` is `messages.len()` at the moment the turn completed.
+#[derive(Debug, Clone)]
+pub struct PendingTurnFooter {
+    pub after_local_count: usize,
+    pub agent: String,
+    pub model: String,
+    pub elapsed: String,
+    pub status: Option<String>,
+}
+
+impl PendingTurnFooter {
+    #[cfg(test)]
+    pub fn footer_text(&self) -> String {
+        let mut text = format!("{}|{}|{}", self.agent, self.model, self.elapsed);
+        if let Some(status) = self.status.as_deref().filter(|s| !s.is_empty()) {
+            text.push('|');
+            text.push_str(status);
+        }
+        text
+    }
+}
+
+/// Whether `prepared` already closes `messages`.
+/// Full equality: same role, content, tool intent, reasoning and trust.
+/// A subset check (role+content only) aliases distinct turns and drops the
+/// resend; a full check fails closed to a harmless duplicate instead.
+pub(crate) fn message_tail_matches(messages: &[ChatMessage], prepared: &[ChatMessage]) -> bool {
+    !prepared.is_empty()
+        && prepared.len() <= messages.len()
+        && messages[messages.len() - prepared.len()..]
+            .iter()
+            .zip(prepared.iter())
+            .all(|(message, prepared)| message == prepared)
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PendingResponseFooter {
+    pub(crate) text: String,
+    pub(crate) agent: String,
+    pub(crate) model: String,
+    pub(crate) elapsed: String,
+    pub(crate) status: Option<String>,
 }
 
 impl ChatModel {
@@ -276,6 +325,10 @@ impl ChatModel {
             session_synced_token_usage: 0,
             session_synced_telemetry: None,
             pending_response_footer: None,
+            pending_turn_footers: Vec::new(),
+            pending_retry_turn: None,
+            pending_retry_allowed: true,
+            retry_turn_synced: true,
             pending_history_prepend: 0,
             remote_observation: false,
             live_observation_interrupted: false,
@@ -403,7 +456,7 @@ mod tests {
     use async_trait::async_trait;
     use chrono::{DateTime, Utc};
     use kxai_core::chat::ChatResponse;
-    use kxai_core::tool::{ChatRole, ToolDef};
+    use kxai_core::tool::{ChatRole, ToolCall, ToolDef};
     use std::time::Duration;
 
     use super::notifications::MAX_CHAT_NOTIFICATIONS;
@@ -785,5 +838,40 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn message_tail_matches_requires_same_tool_intent() {
+        use serde_json::json;
+
+        let tool_call = |id: &str| ToolCall {
+            id: id.into(),
+            name: "read_file".into(),
+            args: json!({"path": "src/lib.rs"}),
+        };
+
+        // Identical text but different tool calls must NOT match.
+        let with_tools = ChatMessage::assistant_with_tool_calls("checking", vec![tool_call("a")]);
+        let with_other_tools =
+            ChatMessage::assistant_with_tool_calls("checking", vec![tool_call("b")]);
+        let history = vec![with_tools];
+        let prepared = vec![with_other_tools];
+        assert!(!message_tail_matches(&history, &prepared));
+
+        // Same tool_call_id on Tool-role messages is required.
+        let history = vec![ChatMessage::tool("call-1", "ok")];
+        let prepared = vec![ChatMessage::tool("call-2", "ok")];
+        assert!(!message_tail_matches(&history, &prepared));
+
+        // Exact intent still matches.
+        let history = vec![
+            ChatMessage::user("hi"),
+            ChatMessage::assistant_with_tool_calls("checking", vec![tool_call("a")]),
+        ];
+        let prepared = vec![ChatMessage::assistant_with_tool_calls(
+            "checking",
+            vec![tool_call("a")],
+        )];
+        assert!(message_tail_matches(&history, &prepared));
     }
 }

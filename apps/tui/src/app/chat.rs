@@ -41,6 +41,10 @@ struct ChatSyncJob {
     title: Option<String>,
     token_usage: u64,
     pending: Vec<ChatMessage>,
+    pending_footers: Vec<crate::model::chat::PendingTurnFooter>,
+    pending_retry: Option<Vec<ChatMessage>>,
+    pending_retry_allowed: bool,
+    has_retry_update: bool,
     telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
 }
 
@@ -62,6 +66,36 @@ pub(super) struct PendingCompaction {
 pub(super) struct PendingLiveObservation {
     rx: tokio::sync::oneshot::Receiver<Result<Option<crate::daemon::LiveChatObservation>, String>>,
     _task: OwnedTask,
+}
+
+struct ChatSyncOutcome {
+    tab_id: ChatTabId,
+    session_id: Option<Uuid>,
+    written: usize,
+    footers_written: usize,
+    retry_synced: bool,
+    token_synced: bool,
+    telemetry_synced: bool,
+    error: Option<String>,
+}
+
+/// Title for a freshly created session: the queued prompt when one exists,
+/// otherwise the staged retry prompt (an outputless turn whose input was
+/// already consumed), otherwise untitled.
+fn session_title_for_job(job: &ChatSyncJob) -> String {
+    job.title
+        .clone()
+        .filter(|title| !title.trim().is_empty())
+        .or_else(|| {
+            job.pending_retry.as_ref().and_then(|retry| {
+                retry
+                    .iter()
+                    .find(|message| message.is_direct_user_request())
+                    .map(|message| normalize_session_title(&message.content))
+            })
+        })
+        .filter(|title| !title.trim().is_empty())
+        .unwrap_or_default()
 }
 
 struct CompactorOutput {
@@ -277,13 +311,13 @@ impl App {
             auto_compact_threshold: self.connection.daemon.get_auto_compact_threshold(),
             ..Default::default()
         };
-        let (recovered_turn, recovery_error) =
-            match self.session.store.recover_legacy_orphaned_turn(session_id) {
-                Ok(turn) => (turn, None),
-                Err(error) => (None, Some(error.to_string())),
-            };
+        // A staged retry sidecar (interrupt/error with no durable output)
+        // wins; the legacy orphan scan only runs when none is staged.
+        let (recovered_turn, recovery_error) = self.session.store.load_recoverable_turn(session_id);
         let messages = self.session.store.load_messages(session_id);
+        let footers = self.session.store.load_turn_footers(session_id);
         let token_usage = info.token_usage;
+        let compact_head = info.compact_head;
 
         let mut chat = ChatModel::new(backend, tools, config);
         chat.bind_conversation(Some(session_id));
@@ -295,9 +329,11 @@ impl App {
             token_usage,
             info.last_telemetry.clone(),
             info.auto_compact_override,
+            footers,
+            compact_head,
         );
-        if let Some(prepared) = recovered_turn {
-            chat.restore_retryable_turn(prepared);
+        if let Some(recovered) = recovered_turn {
+            chat.restore_retryable_turn(recovered);
         }
         if let Some(error) = recovery_error {
             chat.notify_error(format!("Session recovery failed: {error}"));
@@ -362,6 +398,22 @@ impl App {
         self.mode = Mode::Chat;
     }
 
+    /// Final flush for application quit: a turn still running at quit time
+    /// would otherwise be aborted on drop with no footer, no retry sidecar,
+    /// and its prompt only in task memory — losing the user message on
+    /// reopen. Interrupting first terminates every busy turn through the
+    /// normal path so the same tick persists everything.
+    pub fn sync_chat_session_for_quit(&mut self) {
+        if let Some(workspace) = self.chat.workspace.as_mut() {
+            for tab in workspace.tabs_mut() {
+                if tab.chat.agent_busy {
+                    tab.chat.interrupt();
+                }
+            }
+        }
+        self.sync_chat_session();
+    }
+
     pub fn sync_chat_session(&mut self) {
         let jobs = self.collect_chat_sync_jobs();
         if jobs.is_empty() {
@@ -389,14 +441,26 @@ impl App {
                     }
                     session_id
                 }
+                // Prefer the queued prompt for the title; fall back to a
+                // staged retry prompt so outputless first turns (created
+                // after `pending_input` was consumed) are still titled.
                 None => match self.session.store.try_create_session_with_title(
                     &job.agent,
                     &job.model,
-                    job.title.as_deref().unwrap_or_default(),
+                    &session_title_for_job(&job),
                 ) {
                     Ok(session_id) => session_id,
                     Err(error) => {
-                        synced.push((job.tab_id, None, 0, false, false, Some(error.to_string())));
+                        synced.push(ChatSyncOutcome {
+                            tab_id: job.tab_id,
+                            session_id: None,
+                            written: 0,
+                            footers_written: 0,
+                            retry_synced: false,
+                            token_synced: false,
+                            telemetry_synced: false,
+                            error: Some(error.to_string()),
+                        });
                         continue;
                     }
                 },
@@ -419,6 +483,49 @@ impl App {
                 }
             }
             let messages_complete = written == pending_len;
+            let retry_synced = job.has_retry_update
+                && messages_complete
+                && match self.session.store.write_pending_retry(
+                    session_id,
+                    job.pending_retry.as_deref(),
+                    job.pending_retry_allowed,
+                ) {
+                    Ok(()) => true,
+                    Err(error) => {
+                        write_error.get_or_insert_with(|| error.to_string());
+                        false
+                    }
+                };
+            let footers_complete = if messages_complete && !job.pending_footers.is_empty() {
+                let compact_head = self
+                    .session
+                    .store
+                    .sessions
+                    .iter()
+                    .find(|session| session.id == session_id)
+                    .map(|session| session.compact_head)
+                    .unwrap_or(0);
+                let stored: Vec<crate::session::StoredTurnFooter> = job
+                    .pending_footers
+                    .iter()
+                    .map(|footer| crate::session::StoredTurnFooter {
+                        after_message_count: compact_head.saturating_add(footer.after_local_count),
+                        agent: footer.agent.clone(),
+                        model: footer.model.clone(),
+                        elapsed: footer.elapsed.clone(),
+                        status: footer.status.clone(),
+                    })
+                    .collect();
+                match self.session.store.append_turn_footers(session_id, &stored) {
+                    Ok(()) => stored.len(),
+                    Err(error) => {
+                        write_error.get_or_insert_with(|| error.to_string());
+                        0
+                    }
+                }
+            } else {
+                0
+            };
             let token_synced = job.has_token_update
                 && messages_complete
                 && match self
@@ -445,38 +552,44 @@ impl App {
                         false
                     }
                 };
-            synced.push((
-                job.tab_id,
-                Some(session_id),
+            synced.push(ChatSyncOutcome {
+                tab_id: job.tab_id,
+                session_id: Some(session_id),
                 written,
+                footers_written: footers_complete,
+                retry_synced,
                 token_synced,
                 telemetry_synced,
-                write_error,
-            ));
+                error: write_error,
+            });
         }
 
-        for (tab_id, session_id, written, token_synced, telemetry_synced, error) in synced {
-            if let Some(session_id) = session_id {
-                self.rebind_tab_shell_to_session(tab_id, session_id);
+        for outcome in synced {
+            if let Some(session_id) = outcome.session_id {
+                self.rebind_tab_shell_to_session(outcome.tab_id, session_id);
             }
             if let Some(tab) = self
                 .chat
                 .workspace
                 .as_mut()
-                .and_then(|workspace| workspace.tab_mut(tab_id))
+                .and_then(|workspace| workspace.tab_mut(outcome.tab_id))
             {
-                if let Some(session_id) = session_id {
+                if let Some(session_id) = outcome.session_id {
                     tab.session_id = Some(session_id);
                     tab.chat.bind_conversation(Some(session_id));
                 }
-                tab.chat.mark_session_messages_synced_count(written);
-                if token_synced {
+                tab.chat.mark_session_messages_synced_count(outcome.written);
+                tab.chat.mark_turn_footers_synced(outcome.footers_written);
+                if outcome.retry_synced {
+                    tab.chat.mark_retry_turn_synced();
+                }
+                if outcome.token_synced {
                     tab.chat.mark_session_token_synced();
                 }
-                if telemetry_synced {
+                if outcome.telemetry_synced {
                     tab.chat.mark_session_telemetry_synced();
                 }
-                if let Some(error) = error {
+                if let Some(error) = outcome.error {
                     tab.chat
                         .notify_error(format!("Session write failed: {error}"));
                 }
@@ -492,6 +605,8 @@ impl App {
         let mut jobs = Vec::new();
         for tab in workspace.tabs_mut() {
             let has_pending_messages = !tab.chat.pending_session_messages().is_empty();
+            let has_pending_footers = !tab.chat.pending_turn_footers().is_empty();
+            let has_retry_update = tab.chat.retry_turn_needs_sync();
             let has_token_update = tab.chat.session_token_needs_sync();
             let has_telemetry_update = tab.chat.session_telemetry_needs_sync();
             let has_queued_turn = tab.chat.has_queued_turn();
@@ -506,6 +621,8 @@ impl App {
                         .is_some_and(|session| session.title.trim().is_empty())
                 });
             if !has_pending_messages
+                && !has_pending_footers
+                && !has_retry_update
                 && !has_token_update
                 && !has_telemetry_update
                 && !needs_session
@@ -513,7 +630,12 @@ impl App {
             {
                 continue;
             }
-            if tab.session_id.is_none() && !has_pending_messages && !needs_session {
+            if tab.session_id.is_none()
+                && !has_pending_messages
+                && !has_pending_footers
+                && !has_retry_update
+                && !needs_session
+            {
                 tab.chat.mark_session_token_synced();
                 tab.chat.mark_session_telemetry_synced();
                 continue;
@@ -532,6 +654,10 @@ impl App {
                     .filter(|title| !title.is_empty()),
                 token_usage: tab.chat.token_usage,
                 pending: tab.chat.pending_session_messages().to_vec(),
+                pending_footers: tab.chat.pending_turn_footers().to_vec(),
+                pending_retry: tab.chat.pending_retry_turn().map(|retry| retry.to_vec()),
+                pending_retry_allowed: tab.chat.pending_retry_allowed(),
+                has_retry_update,
                 telemetry: tab.chat.last_telemetry.clone(),
             });
         }
@@ -705,6 +831,17 @@ impl App {
                         .as_mut()
                         .and_then(|workspace| workspace.tab_mut(tab_id))
                     {
+                        if !should_attach_live_observation(
+                            observation.status,
+                            observation.initial_messages.len(),
+                            tab.chat.messages.len(),
+                        ) {
+                            // Stale replay: the daemon session ended with
+                            // nothing the tab doesn't already show. Attaching
+                            // would only rebuild the transcript (visible
+                            // flash) and replay a completion already recorded.
+                            continue;
+                        }
                         let live = observation.status == ChatSessionStatus::Running;
                         tab.chat.observe_remote_turn(
                             observation.initial_messages,
@@ -1644,5 +1781,52 @@ fn session_display_title(info: &crate::session::SessionInfo) -> String {
         info.id.to_string()
     } else {
         title.to_string()
+    }
+}
+
+/// Whether an observed daemon conversation is worth attaching to.
+///
+/// A non-running session whose messages the tab already holds brings no new
+/// content: attaching would only rebuild the transcript (visible flash) and
+/// replay a completion the transcript already recorded. Running sessions and
+/// sessions with newer messages always attach.
+fn should_attach_live_observation(
+    status: ChatSessionStatus,
+    initial_len: usize,
+    known_len: usize,
+) -> bool {
+    status == ChatSessionStatus::Running || initial_len > known_len
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kxai_protocol::ChatSessionStatus;
+
+    #[test]
+    fn attach_gate_skips_stale_replays_but_keeps_live_and_newer() {
+        // Genuinely live elsewhere: always attach.
+        assert!(should_attach_live_observation(
+            ChatSessionStatus::Running,
+            3,
+            3
+        ));
+        // Dead session with newer messages: attach to catch up.
+        assert!(should_attach_live_observation(
+            ChatSessionStatus::Completed,
+            5,
+            3
+        ));
+        // Dead session with nothing new: skip (no flash, no replay).
+        for status in [ChatSessionStatus::Completed, ChatSessionStatus::Failed] {
+            assert!(
+                !should_attach_live_observation(status, 3, 3),
+                "stale {status:?} replay must not attach"
+            );
+            assert!(
+                !should_attach_live_observation(status, 2, 3),
+                "shorter dead session must not attach"
+            );
+        }
     }
 }

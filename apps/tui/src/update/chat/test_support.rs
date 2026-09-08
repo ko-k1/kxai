@@ -33,6 +33,36 @@ impl ChatBackend for NoopBackend {
     }
 }
 
+/// A backend whose turns never resolve: interruptible on demand.
+pub(super) struct HangBackend;
+
+#[async_trait]
+impl ChatBackend for HangBackend {
+    async fn chat(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+        std::future::pending().await
+    }
+}
+
+/// A backend whose turns always fail before producing output.
+pub(super) struct FailBackend;
+
+#[async_trait]
+impl ChatBackend for FailBackend {
+    async fn chat(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+        Err(kxai_core::chat::ChatFailure::invalid("boom"))
+    }
+}
+
 pub(super) fn test_root(name: &str) -> PathBuf {
     let suffix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

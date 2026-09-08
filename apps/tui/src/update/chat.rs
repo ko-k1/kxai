@@ -571,7 +571,9 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
 
 #[cfg(test)]
 mod tests {
-    use super::test_support::{pending_confirmation_for_test, test_app, test_root};
+    use super::test_support::{
+        FailBackend, HangBackend, pending_confirmation_for_test, test_app, test_root,
+    };
     use super::*;
 
     use kxai_core::chat::ConfirmationAction;
@@ -755,6 +757,858 @@ mod tests {
         assert_eq!(app.session.store.sessions[0].message_count, 0);
         assert_eq!(tab.chat.pending_model_messages().len(), 1);
         assert!(!tab.chat.agent_busy);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn drive_to_idle(chat: &mut crate::model::chat::ChatModel) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for _ in 0..200 {
+                tokio::task::yield_now().await;
+                chat.poll_events();
+                if !chat.agent_busy {
+                    break;
+                }
+            }
+        });
+    }
+
+    fn live_footer_text(app: &App) -> String {
+        use crate::model::chat::ChatEntryKind;
+        app.chat_model()
+            .unwrap()
+            .entries
+            .iter()
+            .rev()
+            .find(|entry| entry.kind == ChatEntryKind::ResponseFooter)
+            .expect("a turn-end footer should be staged")
+            .text
+            .clone()
+    }
+
+    fn restored_footer_texts(
+        root: &std::path::Path,
+        session_id: uuid::Uuid,
+    ) -> (Vec<String>, crate::session::SessionStore) {
+        use crate::model::chat::{ChatEntryKind, ChatModel};
+        use crate::session::SessionStore;
+        use std::sync::Arc;
+
+        let store = SessionStore::new(root);
+        let info = store
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .unwrap()
+            .clone();
+        let messages = store.load_messages(session_id);
+        let footers = store.load_turn_footers(session_id);
+        let mut reopened = ChatModel::new(
+            Arc::new(super::test_support::NoopBackend),
+            Vec::new(),
+            kxai_core::chat::ChatConfig::default(),
+        );
+        reopened.restore_session(
+            messages,
+            info.token_usage,
+            info.last_telemetry.clone(),
+            info.auto_compact_override,
+            footers,
+            info.compact_head,
+        );
+        let rendered = reopened
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == ChatEntryKind::ResponseFooter)
+            .map(|entry| entry.text.clone())
+            .collect();
+        (rendered, store)
+    }
+
+    #[test]
+    fn completed_turn_footer_survives_close_and_reopen() {
+        let root = test_root("footer-reopen-done");
+        let mut app = test_app(&root);
+        app.chat_model_mut().unwrap().send("hello footer".into());
+        drive_to_idle(app.chat_model_mut().unwrap());
+
+        let live = live_footer_text(&app);
+        assert!(!live.contains("interrupted"));
+        assert!(!live.contains("error:"));
+
+        app.sync_chat_session();
+        let session_id = app.session.store.current_id.expect("session created");
+
+        let (restored, store) = restored_footer_texts(&root, session_id);
+        assert!(!store.load_messages(session_id).is_empty());
+        assert_eq!(restored, vec![live]);
+        // A completed turn leaves no staged retry behind.
+        assert_eq!(store.load_pending_retry(session_id), None);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn queued_turn_survives_close_before_worker_starts() {
+        use crate::model::chat::{ChatEntryKind, ChatModel};
+        use std::sync::Arc;
+
+        let root = test_root("queued-turn-reopen");
+        let mut app = test_app(&root);
+        // Send without polling: the worker never starts, no output exists.
+        app.chat_model_mut().unwrap().send("early prompt".into());
+
+        app.sync_chat_session();
+        let session_id = app.session.store.current_id.expect("session created");
+
+        // The write-ahead sidecar carries the prompt even though the turn
+        // never ran.
+        let mut store = crate::session::SessionStore::new(&root);
+        let staged = store
+            .load_pending_retry(session_id)
+            .expect("queued prompt staged");
+        assert!(staged.messages.iter().any(|m| m.content == "early prompt"));
+
+        // Reopen offers it as retryable.
+        let (recovered, error) = store.load_recoverable_turn(session_id);
+        assert_eq!(error, None);
+        let prepared = recovered.expect("queued prompt recoverable");
+        let mut reopened = ChatModel::new(
+            Arc::new(super::test_support::NoopBackend),
+            Vec::new(),
+            kxai_core::chat::ChatConfig::default(),
+        );
+        reopened.restore_session(
+            store.load_messages(session_id),
+            0,
+            None,
+            None,
+            store.load_turn_footers(session_id),
+            0,
+        );
+        reopened.restore_retryable_turn(prepared);
+        assert!(
+            reopened
+                .entries
+                .iter()
+                .any(|entry| entry.kind == ChatEntryKind::UserMessage
+                    && entry.text == "early prompt")
+        );
+        assert!(
+            reopened
+                .notifications
+                .iter()
+                .any(|notice| notice.text.contains("Recovered an incomplete turn"))
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn daemon_disconnect_fails_busy_turn_and_keeps_retry() {
+        use kxai_core::chat::ChatConfig;
+        use std::sync::Arc;
+
+        let root = test_root("disconnect-busy-turn");
+        let mut app = test_app(&root);
+        let hanging = crate::model::chat::ChatModel::new(
+            Arc::new(HangBackend),
+            Vec::new(),
+            ChatConfig::default(),
+        );
+        app.set_chat_model(hanging);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            app.chat_model_mut().unwrap().send("doomed prompt".into());
+            app.chat_model_mut().unwrap().poll_events();
+            assert!(app.chat_model().unwrap().agent_busy);
+        });
+
+        // `fail_busy_chat_turns` is the disconnect path's turn handling
+        // without the store rebind (which would target the real user dir).
+        app.fail_busy_chat_turns();
+
+        // The hung turn terminates as an error with its retry staged, so a
+        // close right after still reopens retryable.
+        let chat = app.chat_model().unwrap();
+        assert!(!chat.agent_busy);
+        assert!(
+            chat.entries
+                .last()
+                .is_some_and(|entry| entry.text.contains("error: daemon disconnected"))
+        );
+        assert!(chat.retry_turn_needs_sync());
+        assert_eq!(
+            chat.pending_retry_turn(),
+            Some([kxai_core::tool::ChatMessage::user("doomed prompt")].as_slice())
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn error_turn_footer_and_prompt_survive_close_and_reopen() {
+        use kxai_core::chat::ChatConfig;
+        use std::sync::Arc;
+
+        let root = test_root("footer-reopen-error");
+        let mut app = test_app(&root);
+        let failing = crate::model::chat::ChatModel::new(
+            Arc::new(FailBackend),
+            Vec::new(),
+            ChatConfig::default(),
+        );
+        app.set_chat_model(failing);
+        app.chat_model_mut().unwrap().send("failing prompt".into());
+        drive_to_idle(app.chat_model_mut().unwrap());
+
+        let live = live_footer_text(&app);
+        assert!(live.contains("error:"));
+        // The truncated prompt stays out of `messages`, staged for the
+        // retry sidecar instead of an orphan in history.
+        assert!(app.chat_model().unwrap().messages.is_empty());
+        assert!(app.chat_model().unwrap().retry_turn_needs_sync());
+
+        app.sync_chat_session();
+        let session_id = app.session.store.current_id.expect("session created");
+
+        // Close + reopen: error footer on disk, prompt in the sidecar.
+        let (restored, mut store) = restored_footer_texts(&root, session_id);
+        assert_eq!(restored, vec![live.clone()]);
+        assert!(store.load_messages(session_id).is_empty());
+        // Untitled at creation (input already consumed): the title falls
+        // back to the staged retry prompt instead of staying blank.
+        let title = store
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .unwrap()
+            .title
+            .clone();
+        assert_eq!(title, "failing prompt");
+        let staged = store
+            .load_pending_retry(session_id)
+            .expect("errored prompt staged");
+        assert!(
+            staged
+                .messages
+                .iter()
+                .any(|m| m.content == "failing prompt")
+        );
+
+        // Reopen recovery offers the errored prompt as retryable.
+        let (recovered_turn, recovery_error) = store.load_recoverable_turn(session_id);
+        assert_eq!(recovery_error, None);
+        let prepared = recovered_turn.expect("errored prompt is recoverable");
+        assert!(
+            prepared
+                .messages
+                .iter()
+                .any(|m| m.content == "failing prompt")
+        );
+
+        // A second close without retrying still offers the prompt: the
+        // sidecar is only cleared by completion or a new turn.
+        let reloaded = crate::session::SessionStore::new(&root);
+        let again = reloaded
+            .load_pending_retry(session_id)
+            .expect("retry survives repeated reopens");
+        assert!(again.messages.iter().any(|m| m.content == "failing prompt"));
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn interrupted_turn_keeps_footer_and_retryable_prompt_across_reopen() {
+        use kxai_core::chat::ChatConfig;
+        use std::sync::Arc;
+
+        let root = test_root("footer-reopen-interrupt");
+        let mut app = test_app(&root);
+        let hanging = crate::model::chat::ChatModel::new(
+            Arc::new(HangBackend),
+            Vec::new(),
+            ChatConfig::default(),
+        );
+        app.set_chat_model(hanging);
+        // `start_processing` spawns the worker, so the turn start needs a
+        // Tokio context even though the backend never resolves.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            app.chat_model_mut().unwrap().send("hang prompt".into());
+            // Let the worker start, then interrupt mid-turn.
+            app.chat_model_mut().unwrap().poll_events();
+            assert!(app.chat_model().unwrap().agent_busy);
+            app.chat_model_mut().unwrap().interrupt();
+        });
+
+        let live = live_footer_text(&app);
+        assert!(live.ends_with("interrupted"));
+        // The interrupted prompt merges into history immediately (never
+        // stranded outside `messages`), with the sidecar staged for retry.
+        assert_eq!(
+            app.chat_model()
+                .unwrap()
+                .messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>(),
+            vec!["hang prompt"]
+        );
+        assert!(app.chat_model().unwrap().retry_turn_needs_sync());
+
+        app.sync_chat_session();
+        let session_id = app.session.store.current_id.expect("session created");
+
+        // Close + reopen: prompt in history, interrupted footer after it,
+        // retry still staged on disk.
+        let (restored, mut store) = restored_footer_texts(&root, session_id);
+        assert_eq!(restored, vec![live.clone()]);
+        assert!(
+            store
+                .load_messages(session_id)
+                .iter()
+                .any(|s| s.message.content == "hang prompt")
+        );
+        let staged = store
+            .load_pending_retry(session_id)
+            .expect("interrupted prompt staged");
+        assert!(staged.messages.iter().any(|m| m.content == "hang prompt"));
+
+        // Reopen recovery offers the interrupted prompt as retryable.
+        let (recovered_turn, recovery_error) = store.load_recoverable_turn(session_id);
+        assert_eq!(recovery_error, None);
+        let prepared = recovered_turn.expect("interrupted prompt is recoverable");
+        assert!(prepared.messages.iter().any(|m| m.content == "hang prompt"));
+
+        // A second close without retrying still offers the prompt.
+        let again = crate::session::SessionStore::new(&root)
+            .load_pending_retry(session_id)
+            .expect("retry survives repeated reopens");
+        assert!(again.messages.iter().any(|m| m.content == "hang prompt"));
+
+        let info = store
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .unwrap()
+            .clone();
+        let mut reopened = crate::model::chat::ChatModel::new(
+            Arc::new(super::test_support::NoopBackend),
+            Vec::new(),
+            ChatConfig::default(),
+        );
+        reopened.restore_session(
+            store.load_messages(session_id),
+            info.token_usage,
+            info.last_telemetry.clone(),
+            info.auto_compact_override,
+            store.load_turn_footers(session_id),
+            info.compact_head,
+        );
+        reopened.restore_retryable_turn(prepared);
+        use crate::model::chat::ChatEntryKind;
+        let rendered: Vec<String> = reopened
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == ChatEntryKind::ResponseFooter)
+            .map(|entry| entry.text.clone())
+            .collect();
+        assert_eq!(rendered, vec![live]);
+        // The prompt renders once from history; the suffix-aware restore
+        // must not append it a second time.
+        assert_eq!(
+            reopened
+                .entries
+                .iter()
+                .filter(
+                    |entry| entry.kind == ChatEntryKind::UserMessage && entry.text == "hang prompt"
+                )
+                .count(),
+            1
+        );
+        assert!(
+            reopened
+                .notifications
+                .iter()
+                .any(|notice| notice.text.contains("Recovered an incomplete turn"))
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn double_interrupt_with_syncs_keeps_prompt_through_reopens() {
+        use kxai_core::chat::ChatConfig;
+        use std::sync::Arc;
+
+        let root = test_root("double-interrupt-syncs");
+        let mut app = test_app(&root);
+        let hanging = crate::model::chat::ChatModel::new(
+            Arc::new(HangBackend),
+            Vec::new(),
+            ChatConfig::default(),
+        );
+        app.set_chat_model(hanging);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        // Production rhythm: a sync tick runs between every user action.
+        runtime.block_on(async {
+            app.chat_model_mut().unwrap().send("double".into());
+            app.sync_chat_session();
+            app.chat_model_mut().unwrap().poll_events();
+            app.sync_chat_session();
+            app.chat_model_mut().unwrap().interrupt();
+            app.sync_chat_session();
+            app.chat_model_mut().unwrap().retry_last_input();
+            app.sync_chat_session();
+            app.chat_model_mut().unwrap().poll_events();
+            app.sync_chat_session();
+            app.chat_model_mut().unwrap().interrupt();
+            app.sync_chat_session();
+        });
+
+        let session_id = app.session.store.current_id.expect("session created");
+
+        // Both reopens render the prompt once with both interrupted markers,
+        // exactly like load_chat_session_model does.
+        use crate::model::chat::ChatEntryKind;
+        for _ in 0..2 {
+            let mut store = crate::session::SessionStore::new(&root);
+            let info = store
+                .sessions
+                .iter()
+                .find(|s| s.id == session_id)
+                .unwrap()
+                .clone();
+            let (recovered, recovery_error) = store.load_recoverable_turn(session_id);
+            assert_eq!(recovery_error, None);
+            assert!(recovered.is_some());
+            let mut reopened = crate::model::chat::ChatModel::new(
+                Arc::new(super::test_support::NoopBackend),
+                Vec::new(),
+                kxai_core::chat::ChatConfig::default(),
+            );
+            reopened.restore_session(
+                store.load_messages(session_id),
+                info.token_usage,
+                info.last_telemetry.clone(),
+                info.auto_compact_override,
+                store.load_turn_footers(session_id),
+                info.compact_head,
+            );
+            if let Some(retry) = recovered {
+                reopened.restore_retryable_turn(retry);
+            }
+            let texts: Vec<String> = reopened
+                .entries
+                .iter()
+                .filter(|e| {
+                    e.kind == ChatEntryKind::UserMessage || e.kind == ChatEntryKind::ResponseFooter
+                })
+                .map(|e| e.text.clone())
+                .collect();
+            assert_eq!(
+                texts.iter().filter(|t| *t == "double").count(),
+                1,
+                "prompt visible exactly once: {texts:?}"
+            );
+            assert_eq!(
+                texts.iter().filter(|t| t.ends_with("interrupted")).count(),
+                2,
+                "both markers visible: {texts:?}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn continuous_interrupts_keep_every_footer_through_reopen() {
+        use kxai_core::chat::ChatConfig;
+        use std::sync::Arc;
+
+        let root = test_root("continuous-interrupt");
+        let mut app = test_app(&root);
+        let hanging = crate::model::chat::ChatModel::new(
+            Arc::new(HangBackend),
+            Vec::new(),
+            ChatConfig::default(),
+        );
+        app.set_chat_model(hanging);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            // Turn 1 interrupted.
+            app.chat_model_mut().unwrap().send("first".into());
+            app.chat_model_mut().unwrap().poll_events();
+            app.chat_model_mut().unwrap().interrupt();
+            // Retry it, interrupt again.
+            app.chat_model_mut().unwrap().retry_last_input();
+            app.chat_model_mut().unwrap().poll_events();
+            app.chat_model_mut().unwrap().poll_events();
+            app.chat_model_mut().unwrap().interrupt();
+        });
+
+        use crate::model::chat::ChatEntryKind;
+        let live: Vec<String> = app
+            .chat_model()
+            .unwrap()
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == ChatEntryKind::ResponseFooter)
+            .map(|entry| entry.text.clone())
+            .collect();
+        // Both interrupts are recorded; each keeps its status.
+        assert_eq!(live.len(), 2);
+        assert!(live.iter().all(|footer| footer.ends_with("interrupted")));
+
+        app.sync_chat_session();
+        let session_id = app.session.store.current_id.expect("session created");
+        let (restored, _) = restored_footer_texts(&root, session_id);
+        assert_eq!(restored, live);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn interrupted_then_successful_turn_keeps_first_prompt_after_reopen() {
+        use async_trait::async_trait;
+        use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
+        use kxai_core::tool::{ChatMessage, ToolDef};
+        use std::sync::Arc;
+
+        struct HangFirstBackend;
+
+        #[async_trait]
+        impl ChatBackend for HangFirstBackend {
+            async fn chat(
+                &self,
+                messages: &[ChatMessage],
+                _system_prompt: Option<&str>,
+                _tools: &[ToolDef],
+            ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+                // Deterministic regardless of task scheduling: only the
+                // first turn's exact conversation hangs; the merged
+                // second turn ([first, second]) completes.
+                if messages.len() == 1 && messages[0].content == "first prompt" {
+                    std::future::pending().await
+                } else {
+                    Ok(ChatResponse {
+                        content: String::new(),
+                        reasoning: String::new(),
+                        reasoning_signature: None,
+                        provider_state: None,
+                        tool_calls: Vec::new(),
+                        token_usage: 0,
+                        telemetry: None,
+                    })
+                }
+            }
+        }
+
+        let root = test_root("interrupt-then-success");
+        let mut app = test_app(&root);
+        let hanging = crate::model::chat::ChatModel::new(
+            Arc::new(HangFirstBackend),
+            Vec::new(),
+            ChatConfig::default(),
+        );
+        app.set_chat_model(hanging);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            // First turn: sent, then immediately interrupted with no output.
+            app.chat_model_mut().unwrap().send("first prompt".into());
+            app.chat_model_mut().unwrap().poll_events();
+            assert!(app.chat_model().unwrap().agent_busy);
+            app.chat_model_mut().unwrap().interrupt();
+            // Second turn runs normally to completion.
+            app.chat_model_mut().unwrap().send("second prompt".into());
+            for _ in 0..200 {
+                tokio::task::yield_now().await;
+                app.chat_model_mut().unwrap().poll_events();
+                if !app.chat_model().unwrap().agent_busy {
+                    break;
+                }
+            }
+            assert!(!app.chat_model().unwrap().agent_busy);
+        });
+
+        app.sync_chat_session();
+        let session_id = app.session.store.current_id.expect("session created");
+
+        // Both prompts persisted exactly once; the sidecar is clear.
+        let store = crate::session::SessionStore::new(&root);
+        let contents: Vec<String> = store
+            .load_messages(session_id)
+            .iter()
+            .map(|s| s.message.content.clone())
+            .collect();
+        assert_eq!(contents.iter().filter(|c| *c == "first prompt").count(), 1);
+        assert!(contents.contains(&"second prompt".to_string()));
+        assert_eq!(store.load_pending_retry(session_id), None);
+
+        // Reopen renders the first prompt with its interrupted marker,
+        // followed by the successful turn — in order.
+        let (restored, _) = restored_footer_texts(&root, session_id);
+        assert_eq!(restored.len(), 2);
+        assert!(restored[0].ends_with("interrupted"));
+        assert!(!restored[1].contains("interrupted") && !restored[1].contains("error:"));
+        let reopened_messages: Vec<String> = {
+            use crate::model::chat::{ChatEntryKind, ChatModel};
+            let info = store
+                .sessions
+                .iter()
+                .find(|session| session.id == session_id)
+                .unwrap()
+                .clone();
+            let mut reopened = ChatModel::new(
+                Arc::new(super::test_support::NoopBackend),
+                Vec::new(),
+                ChatConfig::default(),
+            );
+            reopened.restore_session(
+                store.load_messages(session_id),
+                info.token_usage,
+                info.last_telemetry.clone(),
+                info.auto_compact_override,
+                store.load_turn_footers(session_id),
+                info.compact_head,
+            );
+            // First prompt, interrupted marker, second prompt, success
+            // marker — in that order, with no duplicated first prompt.
+            let texts: Vec<String> = reopened
+                .entries
+                .iter()
+                .filter(|entry| {
+                    entry.kind == ChatEntryKind::UserMessage
+                        || entry.kind == ChatEntryKind::ResponseFooter
+                })
+                .map(|entry| entry.text.clone())
+                .collect();
+            let first = texts.iter().position(|t| *t == "first prompt").unwrap();
+            let intr = texts
+                .iter()
+                .position(|t| t.ends_with("interrupted"))
+                .unwrap();
+            let second = texts.iter().position(|t| *t == "second prompt").unwrap();
+            assert!(first < intr && intr < second, "order: {texts:?}");
+            assert_eq!(
+                texts.iter().filter(|t| *t == "first prompt").count(),
+                1,
+                "no duplicated first prompt: {texts:?}"
+            );
+            reopened
+                .messages
+                .iter()
+                .map(|m| m.content.clone())
+                .collect()
+        };
+        assert_eq!(
+            reopened_messages
+                .iter()
+                .filter(|c| *c == "first prompt")
+                .count(),
+            1
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn repeated_interrupts_then_success_keep_everything_in_order() {
+        use async_trait::async_trait;
+        use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
+        use kxai_core::tool::{ChatMessage, ToolDef};
+        use std::sync::Arc;
+
+        struct HangShortBackend;
+
+        #[async_trait]
+        impl ChatBackend for HangShortBackend {
+            async fn chat(
+                &self,
+                messages: &[ChatMessage],
+                _system_prompt: Option<&str>,
+                _tools: &[ToolDef],
+            ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+                // Deterministic regardless of task scheduling: conversations
+                // shorter than the full "hello" exchange never resolve, so
+                // the first four single-char turns hang and only the final
+                // five-message turn completes.
+                if messages.len() < 5 {
+                    std::future::pending().await
+                } else {
+                    Ok(ChatResponse {
+                        content: "done".into(),
+                        reasoning: String::new(),
+                        reasoning_signature: None,
+                        provider_state: None,
+                        tool_calls: Vec::new(),
+                        token_usage: 0,
+                        telemetry: None,
+                    })
+                }
+            }
+        }
+
+        let root = test_root("repeated-interrupts");
+        let mut app = test_app(&root);
+        let hanging = crate::model::chat::ChatModel::new(
+            Arc::new(HangShortBackend),
+            Vec::new(),
+            ChatConfig::default(),
+        );
+        app.set_chat_model(hanging);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            for prompt in ["h", "e", "l", "l"] {
+                app.chat_model_mut().unwrap().send(prompt.into());
+                app.chat_model_mut().unwrap().poll_events();
+                assert!(app.chat_model().unwrap().agent_busy);
+                app.chat_model_mut().unwrap().interrupt();
+            }
+            app.chat_model_mut().unwrap().send("o".into());
+            for _ in 0..200 {
+                tokio::task::yield_now().await;
+                app.chat_model_mut().unwrap().poll_events();
+                if !app.chat_model().unwrap().agent_busy {
+                    break;
+                }
+            }
+            assert!(!app.chat_model().unwrap().agent_busy);
+        });
+
+        // Live transcript: each prompt with its interrupted marker, then the
+        // final prompt with the success marker.
+        use crate::model::chat::ChatEntryKind;
+        let live: Vec<(bool, String)> = app
+            .chat_model()
+            .unwrap()
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.kind == ChatEntryKind::UserMessage
+                    || entry.kind == ChatEntryKind::ResponseFooter
+            })
+            .map(|entry| (entry.kind == ChatEntryKind::UserMessage, entry.text.clone()))
+            .collect();
+        let users: Vec<&str> = live
+            .iter()
+            .filter(|(is_user, _)| *is_user)
+            .map(|(_, t)| t.as_str())
+            .collect();
+        assert_eq!(users, vec!["h", "e", "l", "l", "o"]);
+        let footers: Vec<&str> = live
+            .iter()
+            .filter(|(is_user, _)| !is_user)
+            .map(|(_, t)| t.as_str())
+            .collect();
+        assert_eq!(footers.len(), 5);
+        assert!(footers[..4].iter().all(|f| f.ends_with("interrupted")));
+        assert!(!footers[4].contains("interrupted") && !footers[4].contains("error:"));
+
+        app.sync_chat_session();
+        let session_id = app.session.store.current_id.expect("session created");
+
+        // Reopen renders the identical sequence with every prompt exactly once.
+        let store = crate::session::SessionStore::new(&root);
+        let info = store
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .unwrap()
+            .clone();
+        let mut reopened = crate::model::chat::ChatModel::new(
+            Arc::new(super::test_support::NoopBackend),
+            Vec::new(),
+            ChatConfig::default(),
+        );
+        reopened.restore_session(
+            store.load_messages(session_id),
+            info.token_usage,
+            info.last_telemetry.clone(),
+            info.auto_compact_override,
+            store.load_turn_footers(session_id),
+            info.compact_head,
+        );
+        let texts: Vec<(bool, String)> = reopened
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.kind == ChatEntryKind::UserMessage
+                    || entry.kind == ChatEntryKind::ResponseFooter
+            })
+            .map(|entry| (entry.kind == ChatEntryKind::UserMessage, entry.text.clone()))
+            .collect();
+        assert_eq!(texts, live);
+        assert_eq!(store.load_pending_retry(session_id), None);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn quit_flush_interrupts_busy_turn_and_persists_everything() {
+        use kxai_core::chat::ChatConfig;
+        use std::sync::Arc;
+
+        let root = test_root("quit-flush-busy");
+        let mut app = test_app(&root);
+        let hanging = crate::model::chat::ChatModel::new(
+            Arc::new(HangBackend),
+            Vec::new(),
+            ChatConfig::default(),
+        );
+        app.set_chat_model(hanging);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            app.chat_model_mut().unwrap().send("quit prompt".into());
+            app.chat_model_mut().unwrap().poll_events();
+            assert!(app.chat_model().unwrap().agent_busy);
+        });
+
+        // The quit path interrupts first, then flushes in the same tick.
+        app.sync_chat_session_for_quit();
+
+        let session_id = app.session.store.current_id.expect("session created");
+        let store = crate::session::SessionStore::new(&root);
+        assert!(
+            store
+                .load_messages(session_id)
+                .iter()
+                .any(|s| s.message.content == "quit prompt")
+        );
+        let footers = store.load_turn_footers(session_id);
+        assert_eq!(footers.len(), 1);
+        assert_eq!(footers[0].status.as_deref(), Some("interrupted"));
+        assert!(
+            store
+                .load_pending_retry(session_id)
+                .is_some_and(|retry| retry.messages.iter().any(|m| m.content == "quit prompt"))
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }

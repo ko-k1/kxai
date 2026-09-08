@@ -361,6 +361,9 @@ async fn finish_observation_interrupted(
     result_tx: Option<oneshot::Sender<AgentTurnResult>>,
     binding: &ChatSessionResolveResult,
 ) {
+    // A cancelled observation is a cancelled turn, not a completed one:
+    // surfacing `Done` here renders a plain success footer for something the
+    // user interrupted. An explicit interrupted error keeps the marker.
     if let Some(result_tx) = result_tx {
         let messages = chat_request_to_core(binding.request.clone()).messages;
         let _ = result_tx.send(AgentTurnResult {
@@ -368,7 +371,11 @@ async fn finish_observation_interrupted(
             failed_turn: None,
         });
     }
-    let _ = event_tx.send(ChatEvent::Done).await;
+    let _ = event_tx
+        .send(ChatEvent::Error(ChatFailure::invalid(
+            "chat session interrupted",
+        )))
+        .await;
 }
 
 async fn finish_observation_error(
@@ -759,6 +766,121 @@ mod tests {
         assert!(saw_live_answer);
         assert_eq!(result.messages.len(), 2);
         assert_eq!(result.messages[1].content, "live answer");
+        task.await.unwrap();
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelled_observation_surfaces_interrupted_error_not_done() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        let server = tokio::spawn(async move {
+            let (mut control, _) = listener.accept().await.unwrap();
+            // Daemon status probe.
+            let status: RequestEnvelope =
+                serde_json::from_value(transport::recv_frame(&mut control).await.unwrap().unwrap())
+                    .unwrap();
+            transport::send_frame(
+                &mut control,
+                &ResponseEnvelope::ok(
+                    status.id,
+                    serde_json::json!({
+                        "running_tasks": 0,
+                        "queued_tasks": 0,
+                        "total_events": 0,
+                        "uptime_secs": 0
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
+            // Resolve reports a still-running session.
+            let resolve: RequestEnvelope =
+                serde_json::from_value(transport::recv_frame(&mut control).await.unwrap().unwrap())
+                    .unwrap();
+            assert_eq!(resolve.method, RpcMethod::ChatSessionResolve.as_str());
+            transport::send_frame(
+                &mut control,
+                &ResponseEnvelope::ok(
+                    resolve.id,
+                    serde_json::to_value(ChatSessionResolveResult {
+                        conversation_id: "cancelled-session".into(),
+                        session_id: "cancelled-provider-call".into(),
+                        status: ChatSessionStatus::Running,
+                        next_cursor: 0,
+                        request: kxai_protocol::ChatCompletionParams {
+                            profile_name: Some("architect".into()),
+                            messages: vec![kxai_protocol::ChatMessage::user("question")],
+                            system_prompt: None,
+                            tools: Vec::new(),
+                            request_context: kxai_protocol::LlmRequestContext {
+                                conversation_id: Some("cancelled-session".into()),
+                                ..Default::default()
+                            },
+                        },
+                    })
+                    .unwrap(),
+                ),
+            )
+            .await
+            .unwrap();
+
+            // The attach then fails because the session was cancelled.
+            let (mut attachment, _) = listener.accept().await.unwrap();
+            let attach: RequestEnvelope = serde_json::from_value(
+                transport::recv_frame(&mut attachment)
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(attach.method, RpcMethod::ChatSessionAttach.as_str());
+            transport::send_frame(
+                &mut attachment,
+                &ResponseEnvelope::coded_err(
+                    attach.id,
+                    kxai_protocol::ProtocolErrorCode::Conflict,
+                    "chat session interrupted",
+                ),
+            )
+            .await
+            .unwrap();
+        });
+
+        let observation = observe_live_conversation(endpoint, "cancelled-session".into(), 1, 20)
+            .await
+            .unwrap()
+            .unwrap();
+        let LiveChatObservation {
+            mut event_rx,
+            result_rx,
+            task,
+            ..
+        } = observation;
+        let mut saw_interrupted_error = false;
+        let mut saw_done = false;
+        loop {
+            match tokio::time::timeout(std::time::Duration::from_secs(2), event_rx.recv())
+                .await
+                .unwrap()
+            {
+                Some(ChatEvent::Error(error)) => {
+                    saw_interrupted_error |= error.to_string().contains("interrupted");
+                    break;
+                }
+                Some(ChatEvent::Done) => {
+                    saw_done = true;
+                    break;
+                }
+                Some(_) => {}
+                None => break,
+            }
+        }
+        // A cancelled observation must not masquerade as a success footer.
+        assert!(!saw_done);
+        assert!(saw_interrupted_error);
+        let result = result_rx.await.unwrap();
+        assert_eq!(result.messages.len(), 1);
         task.await.unwrap();
         server.await.unwrap();
     }

@@ -841,6 +841,13 @@ fn run_loop<C: TerminalControl>(
                     Event::Key(key) => {
                         let quit = handle_key(key, app);
                         if quit {
+                            // Flush staged session state (messages, turn
+                            // footers, retry sidecar) so a quit right after
+                            // send/interrupt/error still reopens intact.
+                            // Busy turns are interrupted first: aborting them
+                            // on drop would strand their prompts outside any
+                            // persisted state.
+                            app.sync_chat_session_for_quit();
                             return Ok(());
                         }
                     }

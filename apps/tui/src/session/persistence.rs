@@ -31,6 +31,8 @@ struct StagedReplacement {
 pub(super) enum TransactionTarget {
     Index,
     Messages { session_id: Uuid },
+    Footers { session_id: Uuid },
+    PendingRetry { session_id: Uuid },
     CompactionArchive { session_id: Uuid, file_name: String },
 }
 
@@ -185,6 +187,12 @@ fn target_path(sessions_dir: &Path, target: &TransactionTarget) -> io::Result<Pa
         TransactionTarget::Messages { session_id } => Ok(sessions_dir
             .join(session_id.to_string())
             .join("messages.jsonl")),
+        TransactionTarget::Footers { session_id } => Ok(sessions_dir
+            .join(session_id.to_string())
+            .join("footers.jsonl")),
+        TransactionTarget::PendingRetry { session_id } => Ok(sessions_dir
+            .join(session_id.to_string())
+            .join("pending_retry.json")),
         TransactionTarget::CompactionArchive {
             session_id,
             file_name,

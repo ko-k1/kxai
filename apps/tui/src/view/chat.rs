@@ -1368,6 +1368,119 @@ mod tests {
     }
 
     #[test]
+    fn restored_transcript_with_footers_pages_and_reveals_head_intact() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        // Mirrors a reopened session of repeated interrupted turns plus one
+        // completed turn: prompts h/e/l/l/o with an interrupted marker after
+        // each of the first four and a success marker at the end.
+        let timestamp = chrono::Utc::now();
+        let stored = ["h", "e", "l", "l", "o", "done"]
+            .into_iter()
+            .map(|content| crate::session::StoredMessage {
+                timestamp,
+                message: if content == "done" {
+                    ChatMessage::assistant(content)
+                } else {
+                    ChatMessage::user(content)
+                },
+                agent: "Plan".into(),
+                model: "qwen".into(),
+                token_usage: 0,
+            })
+            .collect::<Vec<_>>();
+        let footers = [
+            (1, Some("interrupted".to_string())),
+            (2, Some("interrupted".to_string())),
+            (3, Some("interrupted".to_string())),
+            (4, Some("interrupted".to_string())),
+            (6, None),
+        ]
+        .into_iter()
+        .map(
+            |(after_message_count, status)| crate::session::StoredTurnFooter {
+                after_message_count,
+                agent: "Plan".into(),
+                model: "qwen".into(),
+                elapsed: "0s".into(),
+                status,
+            },
+        )
+        .collect::<Vec<_>>();
+        let mut chat = chat();
+        chat.restore_session(stored, 0, None, None, footers, 0);
+        // The "type a message" notice would overlay the transcript head.
+        chat.notifications.clear();
+
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
+        let mut prepare_shell = |_, _, _| None;
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+        let mut draw = |terminal: &mut Terminal<TestBackend>,
+                        chat: &mut ChatModel,
+                        pane_render: &mut ChatPaneRenderState| {
+            terminal
+                .draw(|frame| {
+                    draw_chat_pane(
+                        frame,
+                        chat,
+                        pane_render,
+                        &mut prepare_shell,
+                        ChatPaneRenderInput {
+                            area: Rect::new(0, 0, 60, 12),
+                            thinking_wave_phase: 0.0,
+                            sessions: &catalog,
+                            active_shell_session: None,
+                            shell_visible: false,
+                            is_focused: true,
+                        },
+                    );
+                })
+                .unwrap();
+        };
+
+        // Initial window shows the tail with the "older" hint: head content
+        // is paged, not lost.
+        draw(&mut terminal, &mut chat, &mut pane_render);
+        let first_screen = terminal_text(&terminal, 60, 12);
+        assert!(first_screen.contains("↑ older"));
+        assert!(first_screen.contains("done"));
+
+        // Scrolling to the top reveals the head prompts with every marker.
+        chat.auto_scroll = false;
+        chat.scroll = 0;
+        while chat.visible_entry_start > 0 {
+            let before = chat.visible_entry_start;
+            chat.scroll_up();
+            assert!(
+                chat.visible_entry_start < before,
+                "scroll-up must keep revealing older entries"
+            );
+        }
+        // The reveal compensates scroll to hold the viewport steady; reset
+        // past it to actually look at the top.
+        chat.pending_history_prepend = 0;
+        chat.scroll = 0;
+        draw(&mut terminal, &mut chat, &mut pane_render);
+        let top_screen = terminal_text(&terminal, 60, 12);
+        // Window reached the very first entry: no older hint, head prompt
+        // and its marker render instead of being lost.
+        assert!(!top_screen.contains("↑ older"));
+        assert!(
+            top_screen.contains("> h"),
+            "head prompt renders: {top_screen:?}"
+        );
+        assert!(
+            top_screen.contains("interrupted"),
+            "head marker renders: {top_screen:?}"
+        );
+    }
+
+    #[test]
     fn transcript_refreshes_animated_generic_and_write_file_actions() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
