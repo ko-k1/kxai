@@ -5,13 +5,14 @@ use std::time::Duration;
 
 use kxai_protocol::{
     AgentIdParams, AgentKilledResult, AgentProfileEntry, ChatCompletionDelta, ChatCompletionParams,
-    ChatCompletionResult, ChatSessionAttachParams, ChatSessionCancelParams, ChatSessionCancelledResult,
-    ChatSessionDeltaFrame, ChatSessionIdParams, ChatSessionResolveParams, ChatSessionResolveResult,
-    ChatSessionResult, ChatSessionStartResult, ChatStreamDelta, DaemonEndpoint, DaemonStatusResult,
-    RequestEnvelope, RpcMethod, SubmitTaskParams, SubscribeFilter, SubscribeParams, SubscribeResult,
-    TaskCancelledResult, TaskCreatedResult, TaskIdParams, TaskRetriedResult, TaskSummary,
-    WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams,
-    WorkspaceOpenParams, WorkspaceOpenResult,
+    ChatCompletionResult, ChatSessionAttachParams, ChatSessionCancelParams,
+    ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
+    ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
+    ChatStreamDelta, DaemonEndpoint, DaemonStatusResult, RequestEnvelope, RpcMethod,
+    SubmitTaskParams, SubscribeFilter, SubscribeParams, SubscribeResult, TaskCancelledResult,
+    TaskCreatedResult, TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams,
+    WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams,
+    WorkspaceOpenResult,
 };
 use kxai_shared::id::{AgentId, TaskId};
 use serde::Serialize;
@@ -902,8 +903,7 @@ mod tests {
             send_status(&mut control).await;
             let request = receive_request(&mut control).await;
             assert_eq!(request.method, RpcMethod::ChatSessionCancel.as_str());
-            let params: ChatSessionCancelParams =
-                serde_json::from_value(request.params).unwrap();
+            let params: ChatSessionCancelParams = serde_json::from_value(request.params).unwrap();
             assert_eq!(params.conversation_id, "persisted-session");
             connection::send_frame(
                 &mut control,

@@ -207,11 +207,17 @@ fn user_session_store_dir() -> PathBuf {
     if cfg!(windows) {
         if let Some(base) = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))
         {
-            return PathBuf::from(base).join("kxai").join("tui").join("sessions");
+            return PathBuf::from(base)
+                .join("kxai")
+                .join("tui")
+                .join("sessions");
         }
     } else {
         if let Some(base) = std::env::var_os("XDG_STATE_HOME") {
-            return PathBuf::from(base).join("kxai").join("tui").join("sessions");
+            return PathBuf::from(base)
+                .join("kxai")
+                .join("tui")
+                .join("sessions");
         }
         if let Some(home) = std::env::var_os("HOME") {
             return PathBuf::from(home)
@@ -274,9 +280,9 @@ impl DirectRepository {
         if scope.is_empty() {
             return true;
         }
-        scope.iter().any(|target| {
-            path == target.as_path() || path.starts_with(target.as_path())
-        })
+        scope
+            .iter()
+            .any(|target| path == target.as_path() || path.starts_with(target.as_path()))
     }
 
     fn snapshot_paths(&self, scope: &[PathBuf]) -> std::collections::HashMap<PathBuf, Vec<u8>> {
@@ -354,13 +360,19 @@ impl Repository for DirectRepository {
         let mut file_map = std::collections::HashMap::new();
         for (path, content) in &files {
             let key = path.to_string_lossy().to_string();
-            file_map.insert(key.clone(), FileEntry {
-                hash: content_hash(content),
-                size: content.len() as u64,
-            });
+            file_map.insert(
+                key.clone(),
+                FileEntry {
+                    hash: content_hash(content),
+                    size: content.len() as u64,
+                },
+            );
         }
         let snapshot = DirectSnapshot {
-            files: files.into_iter().map(|(k, v)| (k.to_string_lossy().to_string(), (k, v))).collect(),
+            files: files
+                .into_iter()
+                .map(|(k, v)| (k.to_string_lossy().to_string(), (k, v)))
+                .collect(),
         };
         self.snapshots.write().unwrap().insert(id, snapshot);
         Ok(RepoSnapshot {
@@ -379,18 +391,24 @@ impl Repository for DirectRepository {
     async fn commit(&self, proposal_id: ProposalId) -> Result<CommitId, RepoError> {
         let proposal = {
             let proposals = self.proposals.read().unwrap();
-            proposals.get(&proposal_id).cloned().ok_or_else(|| RepoError::Io {
-                operation: "commit".into(),
-                path: PathBuf::new(),
-                reason: format!("proposal {proposal_id} not found"),
-            })?
+            proposals
+                .get(&proposal_id)
+                .cloned()
+                .ok_or_else(|| RepoError::Io {
+                    operation: "commit".into(),
+                    path: PathBuf::new(),
+                    reason: format!("proposal {proposal_id} not found"),
+                })?
         };
         let _snapshots = self.snapshots.read().unwrap();
-        let _snapshot = _snapshots.get(&proposal.based_on_snapshot).ok_or_else(|| RepoError::Io {
-            operation: "commit".into(),
-            path: PathBuf::new(),
-            reason: format!("snapshot {} not found", proposal.based_on_snapshot),
-        })?;
+        let _snapshot =
+            _snapshots
+                .get(&proposal.based_on_snapshot)
+                .ok_or_else(|| RepoError::Io {
+                    operation: "commit".into(),
+                    path: PathBuf::new(),
+                    reason: format!("snapshot {} not found", proposal.based_on_snapshot),
+                })?;
         let mut seen = std::collections::HashSet::new();
         for change in &proposal.changes {
             let path = PathBuf::from(&change.path);
@@ -495,10 +513,13 @@ impl Repository for DirectRepository {
     async fn rollback(&self, snapshot_id: RepoSnapshot) -> Result<(), RepoError> {
         let snapshot = {
             let snapshots = self.snapshots.read().unwrap();
-            snapshots.get(&snapshot_id.id).cloned().ok_or_else(|| RepoError::InvalidPath {
-                path: PathBuf::new(),
-                reason: format!("snapshot {} not found", snapshot_id.id),
-            })?
+            snapshots
+                .get(&snapshot_id.id)
+                .cloned()
+                .ok_or_else(|| RepoError::InvalidPath {
+                    path: PathBuf::new(),
+                    reason: format!("snapshot {} not found", snapshot_id.id),
+                })?
         };
         let root = self.root.clone();
         for entry in std::fs::read_dir(&root).map_err(|error| RepoError::Io {
@@ -512,10 +533,12 @@ impl Repository for DirectRepository {
                 reason: error.to_string(),
             })?;
             let path = entry.path();
-            let relative = path.strip_prefix(&root).map_err(|_| RepoError::InvalidPath {
-                path: path.clone(),
-                reason: "failed to compute relative path".into(),
-            })?;
+            let relative = path
+                .strip_prefix(&root)
+                .map_err(|_| RepoError::InvalidPath {
+                    path: path.clone(),
+                    reason: "failed to compute relative path".into(),
+                })?;
             let rel_str = relative.to_string_lossy();
             if !snapshot.files.contains_key(rel_str.as_ref()) {
                 std::fs::remove_file(&path).map_err(|error| RepoError::Io {
@@ -589,7 +612,8 @@ impl Repository for DirectRepository {
             reason: format!("snapshot {to} not found"),
         })?;
         let mut changes = Vec::new();
-        let all_keys: std::collections::HashSet<_> = from_snap.files.keys().chain(to_snap.files.keys()).collect();
+        let all_keys: std::collections::HashSet<_> =
+            from_snap.files.keys().chain(to_snap.files.keys()).collect();
         for key in all_keys {
             let from_entry = from_snap.files.get(key).map(|(_, c)| c);
             let to_entry = to_snap.files.get(key).map(|(_, c)| c);
@@ -610,7 +634,10 @@ impl Repository for DirectRepository {
                         change_type: ChangeType::Delete,
                     });
                 }
-                (Some(old_content), Some(new_content)) if content_hash(old_content.as_slice()) != content_hash(new_content.as_slice()) => {
+                (Some(old_content), Some(new_content))
+                    if content_hash(old_content.as_slice())
+                        != content_hash(new_content.as_slice()) =>
+                {
                     changes.push(FileChange {
                         path: key.clone(),
                         old_hash: Some(content_hash(old_content.as_slice())),
@@ -643,7 +670,8 @@ pub(super) fn load_agent_tools(
         .agent_shell
         .map(|config| config.mode)
         .unwrap_or_default();
-    let repository: Arc<dyn Repository> = Arc::new(DirectRepository::new(Path::new(root_dir).to_path_buf()));
+    let repository: Arc<dyn Repository> =
+        Arc::new(DirectRepository::new(Path::new(root_dir).to_path_buf()));
     let mut runtime = kxai_application::chat_tools::per_agent_runtime_with_shell(
         root_dir,
         permissions,
@@ -804,7 +832,10 @@ mod tests {
     fn connected_sessions_use_the_global_session_directory() {
         let root = test_dir("session-root");
 
-        assert_eq!(resolve_session_kxai_dir(root.to_str()), user_session_store_dir());
+        assert_eq!(
+            resolve_session_kxai_dir(root.to_str()),
+            user_session_store_dir()
+        );
         assert_eq!(resolve_session_kxai_dir(None), user_session_store_dir());
     }
 

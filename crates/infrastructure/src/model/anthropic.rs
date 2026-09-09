@@ -18,7 +18,10 @@ use super::http::{
 };
 use super::secret::SecretString;
 use super::usage::ExactUsage;
-use super::{Conversation, MessageRole, Response, SamplingBackend, SseDecoder, StreamSizeBudget};
+use super::{
+    Conversation, MessageRole, Response, SamplingBackend, SseDecoder, StreamSizeBudget,
+    stream_parse_snippet,
+};
 
 pub(crate) struct AnthropicConfig {
     pub(crate) base_url: String,
@@ -135,6 +138,7 @@ struct AnthropicMessage {
 
 #[derive(Deserialize)]
 struct AnthropicResponse {
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     content: Vec<serde_json::Value>,
     #[serde(default)]
     usage: Option<AnthropicUsage>,
@@ -228,7 +232,14 @@ impl AnthropicStreamAccumulator {
     ) -> Result<(), StreamApplyError> {
         self.size.charge(data.len())?;
         let event: serde_json::Value = serde_json::from_str(data).map_err(|error| {
-            StreamApplyError::Protocol(format!("malformed JSON in Anthropic stream: {error}"))
+            tracing::debug!(
+                provider_chunk = data.chars().take(2000).collect::<String>().as_str(),
+                "Anthropic stream chunk failed to parse"
+            );
+            StreamApplyError::Protocol(format!(
+                "malformed JSON in Anthropic stream: {error}; chunk: {}",
+                stream_parse_snippet(data)
+            ))
         })?;
         match event["type"].as_str().unwrap_or_default() {
             "ping" => {}
@@ -933,5 +944,15 @@ mod usage_tests {
         let mut complete = AnthropicStreamAccumulator::default();
         complete.apply(r#"{"type":"message_stop"}"#, &tx).unwrap();
         assert!(complete.terminal);
+    }
+
+    #[test]
+    fn tolerates_explicit_null_content() {
+        let nulled: AnthropicResponse =
+            serde_json::from_value(serde_json::json!({"content": null})).unwrap();
+        assert!(nulled.content.is_empty());
+
+        let missing: AnthropicResponse = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(missing.content.is_empty());
     }
 }

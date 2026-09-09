@@ -18,7 +18,10 @@ use super::http::{
 };
 use super::secret::SecretString;
 use super::usage::ExactUsage;
-use super::{Conversation, MessageRole, Response, SamplingBackend, SseDecoder, StreamSizeBudget};
+use super::{
+    Conversation, MessageRole, Response, SamplingBackend, SseDecoder, StreamSizeBudget,
+    stream_parse_snippet,
+};
 
 const TIMEOUT_SECS: u64 = 120;
 
@@ -118,6 +121,7 @@ struct Message {
 
 #[derive(Deserialize)]
 struct ChatResponse {
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     choices: Vec<Choice>,
     #[serde(default)]
     usage: Option<Usage>,
@@ -125,12 +129,13 @@ struct ChatResponse {
 
 #[derive(Deserialize)]
 struct Choice {
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     message: ChoiceMessage,
     #[serde(default)]
     finish_reason: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct ChoiceMessage {
     content: Option<String>,
     #[serde(default)]
@@ -139,7 +144,7 @@ struct ChoiceMessage {
     reasoning: Option<String>,
     #[serde(default)]
     reasoning_details: Option<serde_json::Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     tool_calls: Vec<OpenAiToolCall>,
 }
 
@@ -171,7 +176,7 @@ impl ChoiceMessage {
 
 #[derive(Deserialize)]
 struct StreamResponse {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     choices: Vec<StreamChoice>,
     #[serde(default)]
     usage: Option<Usage>,
@@ -181,6 +186,7 @@ struct StreamResponse {
 
 #[derive(Deserialize)]
 struct StreamChoice {
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     delta: StreamDelta,
     #[serde(default)]
     finish_reason: Option<String>,
@@ -196,13 +202,13 @@ struct StreamDelta {
     reasoning: Option<String>,
     #[serde(default)]
     reasoning_details: Option<serde_json::Value>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     tool_calls: Vec<StreamToolCall>,
 }
 
 #[derive(Deserialize)]
 struct StreamToolCall {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     index: usize,
     #[serde(default)]
     id: Option<String>,
@@ -260,7 +266,14 @@ impl OpenAiStreamAccumulator {
         }
         self.size.charge(data.len())?;
         let chunk: StreamResponse = serde_json::from_str(data).map_err(|error| {
-            StreamApplyError::Protocol(format!("malformed JSON in provider stream: {error}"))
+            tracing::debug!(
+                provider_chunk = data.chars().take(2000).collect::<String>().as_str(),
+                "openai-compatible stream chunk failed to parse"
+            );
+            StreamApplyError::Protocol(format!(
+                "malformed JSON in provider stream: {error}; chunk: {}",
+                stream_parse_snippet(data)
+            ))
         })?;
         if let Some(error) = chunk.error {
             return Err(StreamApplyError::Provider(error));
@@ -319,17 +332,21 @@ impl OpenAiStreamAccumulator {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct OpenAiToolCall {
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     id: String,
     #[serde(rename = "type")]
     _type: Option<String>,
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     function: OpenAiFunctionCall,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct OpenAiFunctionCall {
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     name: String,
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     arguments: String,
 }
 
@@ -1101,6 +1118,84 @@ mod usage_tests {
         );
         assert!(parse_tool_call(String::new(), "tool".into(), "{}").is_err());
         assert!(parse_tool_call("id".into(), "tool".into(), "{").is_err());
+    }
+
+    #[test]
+    fn tolerates_explicit_nulls_and_keeps_reasoning_separate_from_answer() {
+        // `#[serde(default)]` alone rejects explicit `null`; gateways like
+        // `opencode-zen/big-pickle` emit `"choices": null` / `"tool_calls": null`.
+        let null_choices: StreamResponse = serde_json::from_str(r#"{"choices":null}"#).unwrap();
+        assert!(null_choices.choices.is_empty());
+
+        let null_delta: StreamResponse =
+            serde_json::from_str(r#"{"choices":[{"delta":null}]}"#).unwrap();
+        assert!(null_delta.choices[0].delta.content.is_none());
+        assert!(null_delta.choices[0].delta.tool_calls.is_empty());
+
+        let null_tools: StreamResponse = serde_json::from_str(
+            r#"{"choices":[{"delta":{"content":"hello","reasoning_content":"think","tool_calls":null}}]}"#,
+        )
+        .unwrap();
+        let delta = &null_tools.choices[0].delta;
+        assert_eq!(delta.content.as_deref(), Some("hello"));
+        assert_eq!(delta.reasoning_content.as_deref(), Some("think"));
+        assert!(delta.tool_calls.is_empty());
+
+        let null_index: StreamResponse =
+            serde_json::from_str(r#"{"choices":[{"delta":{"tool_calls":[{"index":null}]}}]}"#)
+                .unwrap();
+        assert_eq!(null_index.choices[0].delta.tool_calls[0].index, 0);
+
+        let null_non_stream: ChatResponse = serde_json::from_str(r#"{"choices":null}"#).unwrap();
+        assert!(null_non_stream.choices.is_empty());
+
+        let null_msg_tools: ChoiceMessage =
+            serde_json::from_value(serde_json::json!({"content":"hi","tool_calls":null})).unwrap();
+        assert!(null_msg_tools.tool_calls.is_empty());
+
+        // Null tool identity degrades to validation error, not a serde crash.
+        let null_id: ChoiceMessage = serde_json::from_value(serde_json::json!({
+            "content": "hi",
+            "tool_calls": [{"id":null,"function":{"name":"t","arguments":"{}"}}]
+        }))
+        .unwrap();
+        assert!(null_id.into_parts("test").is_err());
+
+        // Reasoning (private) vs answer (visible) streaming stays separated
+        // even when the chunk carries explicit nulls elsewhere.
+        let (tx, mut rx) =
+            tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+        let mut accumulator = OpenAiStreamAccumulator::default();
+        let zen_like = r#"{"id":"chatcmpl-zen-1-abcdef1234567890","object":"chat.completion.chunk","created":1750000000,"model":"big-pickle","system_fingerprint":"fp_zen_big_pickle_1234567890","choices":[{"index":0,"delta":{"role":"assistant","content":"answer-part","reasoning_content":"reason-part","tool_calls":null},"finish_reason":null}]}"#;
+        assert!(zen_like.len() > 265, "repro chunk should cover col 265");
+        assert!(!accumulator.apply(zen_like, &tx).unwrap());
+        assert_eq!(accumulator.content, "answer-part");
+        assert_eq!(accumulator.reasoning, "reason-part");
+        assert!(accumulator.tool_calls.is_empty());
+        let mut saw_content = false;
+        let mut saw_reasoning = false;
+        while let Ok(delta) = rx.try_recv() {
+            if delta.content == "answer-part" {
+                assert!(delta.reasoning.is_empty());
+                saw_content = true;
+            }
+            if delta.reasoning == "reason-part" {
+                assert!(delta.content.is_empty());
+                saw_reasoning = true;
+            }
+        }
+        assert!(saw_content && saw_reasoning);
+
+        // Malformed JSON still errors, but now carries a chunk snippet.
+        let mut accumulator = OpenAiStreamAccumulator::default();
+        let err = accumulator.apply("not json", &tx).unwrap_err();
+        match err {
+            StreamApplyError::Protocol(reason) => {
+                assert!(reason.contains("malformed JSON in provider stream"));
+                assert!(reason.contains("chunk:"));
+            }
+            StreamApplyError::Provider(_) => panic!("expected protocol error"),
+        }
     }
 
     #[tokio::test]

@@ -13,6 +13,39 @@ mod usage;
 pub use self::chat::SamplingChatBackend;
 pub use self::offline::OfflineBackend;
 pub use kxai_core::model::{Conversation, Message, MessageRole, Response, SamplingBackend};
+use serde::Deserialize;
+
+/// Deserialize a `Default` value tolerantly: missing **or explicit `null`** yields
+/// `T::default()`. Plain `#[serde(default)]` only covers the missing case, so
+/// OpenAI-compatible gateways (notably `opencode-zen` / `big-pickle`) that emit
+/// `"choices": null` or `"tool_calls": null` would otherwise fail with
+/// `invalid type: null, expected a sequence`.
+pub(crate) fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + serde::Deserialize<'de>,
+{
+    let opt = Option::<T>::deserialize(deserializer)?;
+    Ok(opt.unwrap_or_default())
+}
+
+/// Truncated, single-line snippet for stream-parse error messages. Keeps the
+/// first `MAX_SNIPPET_CHARS` characters so `malformed JSON in provider stream`
+/// errors carry enough context to identify the offending chunk shape without
+/// dumping multi-megabyte payloads into error strings.
+pub(crate) fn stream_parse_snippet(data: &str) -> String {
+    const MAX_SNIPPET_CHARS: usize = 500;
+    let single_line: String = data
+        .chars()
+        .map(|c| if c.is_control() && c != '\t' { ' ' } else { c })
+        .collect();
+    if single_line.chars().count() > MAX_SNIPPET_CHARS {
+        let truncated: String = single_line.chars().take(MAX_SNIPPET_CHARS).collect();
+        format!("{truncated}…")
+    } else {
+        single_line
+    }
+}
 
 /// Maximum bytes retained while decoding one server-sent event.
 const MAX_SSE_EVENT_BYTES: usize = 1024 * 1024;
@@ -123,7 +156,10 @@ impl SseDecoder {
 
 #[cfg(test)]
 mod sse_tests {
-    use super::{MAX_SSE_EVENT_BYTES, MAX_STREAM_RESPONSE_BYTES, SseDecoder, StreamSizeBudget};
+    use super::{
+        MAX_SSE_EVENT_BYTES, MAX_STREAM_RESPONSE_BYTES, SseDecoder, StreamSizeBudget,
+        stream_parse_snippet,
+    };
 
     #[test]
     fn decodes_data_lines_split_across_utf8_chunks() {
@@ -169,5 +205,38 @@ mod sse_tests {
         let error = budget.charge(1).unwrap_err();
 
         assert!(error.contains("exceeds"));
+    }
+
+    #[test]
+    fn null_default_tolerates_explicit_null_for_defaults() {
+        #[derive(serde::Deserialize, PartialEq, Debug)]
+        struct Probe {
+            #[serde(default, deserialize_with = "super::deserialize_null_default")]
+            items: Vec<String>,
+            #[serde(default, deserialize_with = "super::deserialize_null_default")]
+            count: usize,
+        }
+
+        let missing: Probe = serde_json::from_str("{}").unwrap();
+        assert_eq!(
+            missing,
+            Probe {
+                items: Vec::new(),
+                count: 0
+            }
+        );
+        let nulled: Probe = serde_json::from_str(r#"{"items":null,"count":null}"#).unwrap();
+        assert!(nulled.items.is_empty());
+        assert_eq!(nulled.count, 0);
+    }
+
+    #[test]
+    fn stream_snippet_is_single_line_and_truncated() {
+        assert_eq!(stream_parse_snippet("abc"), "abc");
+        assert_eq!(stream_parse_snippet("a\nb"), "a b");
+        let long = "x".repeat(600);
+        let snippet = stream_parse_snippet(&long);
+        assert!(snippet.ends_with('…'));
+        assert_eq!(snippet.chars().count(), 501);
     }
 }

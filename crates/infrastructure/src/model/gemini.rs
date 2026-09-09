@@ -18,7 +18,10 @@ use super::http::{
 };
 use super::secret::SecretString;
 use super::usage::ExactUsage;
-use super::{Conversation, MessageRole, Response, SamplingBackend, SseDecoder, StreamSizeBudget};
+use super::{
+    Conversation, MessageRole, Response, SamplingBackend, SseDecoder, StreamSizeBudget,
+    stream_parse_snippet,
+};
 
 pub(crate) struct GeminiConfig {
     pub(crate) base_url: String,
@@ -210,7 +213,7 @@ struct GeminiFunctionDecl {
 
 #[derive(Deserialize)]
 struct GeminiResponse {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     candidates: Vec<GeminiCandidate>,
     #[serde(default, rename = "usageMetadata")]
     usage_metadata: Option<GeminiUsageMetadata>,
@@ -222,7 +225,7 @@ struct GeminiResponse {
 
 #[derive(Deserialize)]
 struct GeminiCandidate {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     content: GeminiContentResponse,
     #[serde(default, rename = "finishReason")]
     finish_reason: Option<String>,
@@ -230,7 +233,7 @@ struct GeminiCandidate {
 
 #[derive(Default, Deserialize)]
 struct GeminiContentResponse {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::deserialize_null_default")]
     parts: Vec<serde_json::Value>,
 }
 
@@ -618,11 +621,19 @@ impl SamplingBackend for GeminiBackend {
                         })? {
                             let response =
                                 serde_json::from_str::<GeminiResponse>(&data).map_err(|error| {
+                                    tracing::debug!(
+                                        provider_chunk =
+                                            data.chars().take(2000).collect::<String>().as_str(),
+                                        "Gemini stream chunk failed to parse"
+                                    );
                                     ClassifiedProviderError::terminal(gemini_response_error(
                                         &self.model,
                                         response_request_id.clone(),
                                         attempt,
-                                        format!("malformed JSON in Gemini stream: {error}"),
+                                        format!(
+                                            "malformed JSON in Gemini stream: {error}; chunk: {}",
+                                            stream_parse_snippet(&data)
+                                        ),
                                     ))
                                 })?;
                             apply_stream_response(
@@ -666,11 +677,19 @@ impl SamplingBackend for GeminiBackend {
                         })? {
                             let response =
                                 serde_json::from_str::<GeminiResponse>(&data).map_err(|error| {
+                                    tracing::debug!(
+                                        provider_chunk =
+                                            data.chars().take(2000).collect::<String>().as_str(),
+                                        "Gemini stream chunk failed to parse"
+                                    );
                                     ClassifiedProviderError::terminal(gemini_response_error(
                                         &self.model,
                                         response_request_id.clone(),
                                         attempt,
-                                        format!("malformed JSON in Gemini stream: {error}"),
+                                        format!(
+                                            "malformed JSON in Gemini stream: {error}; chunk: {}",
+                                            stream_parse_snippet(&data)
+                                        ),
                                     ))
                                 })?;
                             apply_stream_response(
@@ -872,5 +891,27 @@ mod usage_tests {
             blocked.candidates[0].finish_reason.as_deref(),
             Some("SAFETY")
         );
+    }
+
+    #[test]
+    fn tolerates_explicit_null_candidates_content_and_parts() {
+        let nulled: GeminiResponse = serde_json::from_value(serde_json::json!({
+            "candidates": null,
+            "usageMetadata": null
+        }))
+        .unwrap();
+        assert!(nulled.candidates.is_empty());
+
+        let null_content: GeminiResponse = serde_json::from_value(serde_json::json!({
+            "candidates": [{"content": null}]
+        }))
+        .unwrap();
+        assert!(null_content.candidates[0].content.parts.is_empty());
+
+        let null_parts: GeminiResponse = serde_json::from_value(serde_json::json!({
+            "candidates": [{"content": {"parts": null}}]
+        }))
+        .unwrap();
+        assert!(null_parts.candidates[0].content.parts.is_empty());
     }
 }

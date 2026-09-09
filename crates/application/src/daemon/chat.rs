@@ -198,7 +198,9 @@ impl ChatService {
             let completion = service.run(params, Some(core_tx));
             let forward = async {
                 while let Some(delta) = core_rx.recv().await {
-                    session_for_task.publish(chat_stream_delta_from_core(delta)).await;
+                    session_for_task
+                        .publish(chat_stream_delta_from_core(delta))
+                        .await;
                 }
             };
             let (result, ()) = tokio::join!(completion, forward);
@@ -304,7 +306,7 @@ impl ChatService {
         let session = match self.session(&session_id).await {
             Ok(session) => session,
             Err(ChatSessionError::NotFound) => {
-                return Ok(ChatSessionCancelledResult { cancelled: false })
+                return Ok(ChatSessionCancelledResult { cancelled: false });
             }
             Err(error) => return Err(error),
         };

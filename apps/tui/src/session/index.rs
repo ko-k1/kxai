@@ -281,7 +281,11 @@ impl SessionStore {
                 Err(_) => false,
                 Ok(value) => {
                     // Unknown future format version -> keep, never GC blindly.
-                    if value.get("version").and_then(|v| v.as_u64()).is_some_and(|v| v != 1) {
+                    if value
+                        .get("version")
+                        .and_then(|v| v.as_u64())
+                        .is_some_and(|v| v != 1)
+                    {
                         return false;
                     }
                     // Non-empty bare array that failed ChatMessage parse (schema
