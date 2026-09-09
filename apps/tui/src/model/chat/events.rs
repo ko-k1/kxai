@@ -1272,8 +1272,8 @@ mod tests {
     #[tokio::test]
     async fn interrupt_detaches_remote_observation_and_pauses_reattach() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
-        let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
-        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let (_event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let (_result_tx, result_rx) = tokio::sync::oneshot::channel();
         let task = tokio::task::spawn(async {});
         chat.observe_remote_turn(vec![], event_rx, result_rx, task);
         chat.agent_busy = true;

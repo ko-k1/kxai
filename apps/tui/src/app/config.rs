@@ -288,24 +288,22 @@ impl DirectRepository {
     fn snapshot_paths(&self, scope: &[PathBuf]) -> std::collections::HashMap<PathBuf, Vec<u8>> {
         let mut files = std::collections::HashMap::new();
         let root = self.root.clone();
-        for entry in walkdir::WalkDir::new(&root) {
-            if let Ok(entry) = entry {
-                if !entry.path().is_file() {
+        for entry in walkdir::WalkDir::new(&root).into_iter().flatten() {
+            if !entry.path().is_file() {
+                continue;
+            }
+            if let Ok(relative) = entry.path().strip_prefix(&root) {
+                if relative.as_os_str().is_empty() {
                     continue;
                 }
-                if let Ok(relative) = entry.path().strip_prefix(&root) {
-                    if relative.as_os_str().is_empty() {
-                        continue;
-                    }
-                    if !Self::in_scope(relative, scope) {
-                        continue;
-                    }
-                    if Self::should_skip(relative) {
-                        continue;
-                    }
-                    if let Ok(data) = std::fs::read(entry.path()) {
-                        files.insert(relative.to_path_buf(), data);
-                    }
+                if !Self::in_scope(relative, scope) {
+                    continue;
+                }
+                if Self::should_skip(relative) {
+                    continue;
+                }
+                if let Ok(data) = std::fs::read(entry.path()) {
+                    files.insert(relative.to_path_buf(), data);
                 }
             }
         }
@@ -315,10 +313,10 @@ impl DirectRepository {
     fn should_skip(path: &Path) -> bool {
         let components: Vec<_> = path.components().collect();
         for component in &components {
-            if let Some(name) = component.as_os_str().to_str() {
-                if name == "target" || name == ".git" || name == "node_modules" || name == ".kxai" {
-                    return true;
-                }
+            if let Some(name) = component.as_os_str().to_str()
+                && (name == "target" || name == ".git" || name == "node_modules" || name == ".kxai")
+            {
+                return true;
             }
         }
         false
@@ -453,15 +451,15 @@ impl Repository for DirectRepository {
                         reason: error.to_string(),
                     })?;
                     let actual_hash = content_hash(&current);
-                    if let Some(expected) = &change.old_hash {
-                        if actual_hash != *expected {
-                            return Err(RepoError::MergeConflict {
-                                path,
-                                details: format!(
-                                    "content changed since snapshot (expected {expected}, found {actual_hash})"
-                                ),
-                            });
-                        }
+                    if let Some(expected) = &change.old_hash
+                        && actual_hash != *expected
+                    {
+                        return Err(RepoError::MergeConflict {
+                            path,
+                            details: format!(
+                                "content changed since snapshot (expected {expected}, found {actual_hash})"
+                            ),
+                        });
                     }
                     std::fs::write(&full, &change.new_content).map_err(|error| RepoError::Io {
                         operation: "commit".into(),
@@ -482,15 +480,15 @@ impl Repository for DirectRepository {
                         reason: error.to_string(),
                     })?;
                     let actual_hash = content_hash(&current);
-                    if let Some(expected) = &change.old_hash {
-                        if actual_hash != *expected {
-                            return Err(RepoError::MergeConflict {
-                                path,
-                                details: format!(
-                                    "content changed since snapshot (expected {expected}, found {actual_hash})"
-                                ),
-                            });
-                        }
+                    if let Some(expected) = &change.old_hash
+                        && actual_hash != *expected
+                    {
+                        return Err(RepoError::MergeConflict {
+                            path,
+                            details: format!(
+                                "content changed since snapshot (expected {expected}, found {actual_hash})"
+                            ),
+                        });
                     }
                     std::fs::remove_file(&full).map_err(|error| RepoError::Io {
                         operation: "commit".into(),

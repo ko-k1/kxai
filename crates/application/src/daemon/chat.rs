@@ -745,7 +745,7 @@ mod tests {
     #[tokio::test]
     async fn finish_is_idempotent_when_called_sequentially() {
         let session = Arc::new(ChatSession::new("idempotent".into(), request()));
-        let (output, mut deltas) = mpsc::channel(8);
+        let (output, _deltas) = mpsc::channel(8);
         let attachment = tokio::spawn({
             let session = session.clone();
             async move { session.attach(0, output).await }
@@ -767,7 +767,7 @@ mod tests {
         });
         session.store_task(handle).await;
 
-        let (output, mut deltas) = mpsc::channel(8);
+        let (output, _deltas) = mpsc::channel(8);
         let attachment = tokio::spawn({
             let session = session.clone();
             async move { session.attach(0, output).await }

@@ -566,8 +566,7 @@ mod tests {
 
     use kxai_protocol::{
         ChatCompletionParams, ChatCompletionResult, ChatSessionCancelParams, ChatSessionDelta,
-        ChatSessionDeltaFrame, ChatSessionStartResult, ChatStreamDelta, LlmRequestContext,
-        ResponseEnvelope, RpcMethod,
+        ChatSessionDeltaFrame, ChatStreamDelta, LlmRequestContext, ResponseEnvelope, RpcMethod,
     };
     use tokio::net::TcpListener;
 
