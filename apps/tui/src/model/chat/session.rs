@@ -107,7 +107,7 @@ impl ChatModel {
                     .iter()
                     .all(|entry| entry.kind == ChatEntryKind::ResponseFooter);
                 let moved_markers: Vec<ChatEntry> = if only_markers {
-                    self.entries.drain(..).collect()
+                    std::mem::take(&mut self.entries)
                 } else {
                     Vec::new()
                 };
