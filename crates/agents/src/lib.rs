@@ -1,5 +1,6 @@
 pub mod coordinator;
 mod repository_tools;
+pub(crate) mod task_shape;
 #[cfg(test)]
 mod test_support;
 pub mod worker;

@@ -5,6 +5,8 @@ last_updated: 2026-07-25
 
 # Phase 7 daemon application migration
 
+Status: **Current migration contract** as of 2026-07-25.
+
 Phase 7 makes `kxaid` a pair of thin TCP/HTTP controllers over one
 application-owned daemon facade. It intentionally changes Rust APIs and event
 stream contracts; task execution, provider selectors, repository formats, and

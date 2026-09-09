@@ -1,5 +1,7 @@
 # Phase 9 CLI adapter migration
 
+Status: **Current migration contract** as of 2026-07-26.
+
 Date: 2026-07-26
 
 Phase 9 makes `kxai` a tested terminal adapter over application services and

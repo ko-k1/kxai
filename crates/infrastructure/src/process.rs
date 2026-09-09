@@ -159,6 +159,16 @@ pub(crate) struct CapturedOutput {
     pub stderr: Vec<u8>,
 }
 
+impl CapturedOutput {
+    fn into_output(self) -> ProcessOutput {
+        ProcessOutput {
+            exit_code: self.status.code().unwrap_or(-1),
+            stdout: self.stdout,
+            stderr: self.stderr,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ProcessRunner {
     paths: ProjectPathResolver,
@@ -199,26 +209,14 @@ impl ProcessRunner {
         requested_timeout: Duration,
     ) -> Result<ProcessOutput, ProcessError> {
         self.policy.validate(program, args)?;
-        let workdir = self
-            .paths
-            .resolve_directory(workdir.unwrap_or_else(|| Path::new(".")))?;
+        let workdir = self.resolve_workdir(workdir)?;
         let timeout = requested_timeout.min(self.policy.max_timeout);
 
         let mut command = Command::new(program);
-        command
-            .args(args)
-            .current_dir(workdir)
-            .kill_on_drop(true)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        command.args(args).current_dir(workdir);
         let output = run_bounded_output(command, timeout, MAX_PROCESS_STREAM_BYTES).await?;
 
-        Ok(ProcessOutput {
-            exit_code: output.status.code().unwrap_or(-1),
-            stdout: output.stdout,
-            stderr: output.stderr,
-        })
+        Ok(output.into_output())
     }
 
     pub async fn run_shell(
@@ -233,9 +231,7 @@ impl ProcessRunner {
             .ok_or(ProcessError::ShellDenied)?;
         shell_policy.validate(command)?;
 
-        let workdir = self
-            .paths
-            .resolve_directory(workdir.unwrap_or_else(|| Path::new(".")))?;
+        let workdir = self.resolve_workdir(workdir)?;
         let timeout = requested_timeout.min(shell_policy.max_timeout);
 
         #[cfg(unix)]
@@ -261,19 +257,17 @@ impl ProcessRunner {
             }
         };
 
-        cmd.current_dir(workdir)
-            .kill_on_drop(true)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.current_dir(workdir);
 
         let output = run_bounded_output(cmd, timeout, MAX_PROCESS_STREAM_BYTES).await?;
 
-        Ok(ProcessOutput {
-            exit_code: output.status.code().unwrap_or(-1),
-            stdout: output.stdout,
-            stderr: output.stderr,
-        })
+        Ok(output.into_output())
+    }
+
+    fn resolve_workdir(&self, workdir: Option<&Path>) -> Result<std::path::PathBuf, ProcessError> {
+        Ok(self
+            .paths
+            .resolve_directory(workdir.unwrap_or_else(|| Path::new(".")))?)
     }
 }
 

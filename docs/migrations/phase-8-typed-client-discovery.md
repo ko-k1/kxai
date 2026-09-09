@@ -5,6 +5,8 @@ last_updated: 2026-07-26
 
 # Phase 8 typed client and discovery migration
 
+Status: **Current migration contract** as of 2026-07-26.
+
 Phase 8 makes daemon communication endpoint-correct and protocol-strict. A
 client now retains the complete `DaemonEndpoint` that it connected to and
 reuses that host and port for request, chat, and subscription sockets.

@@ -1,5 +1,7 @@
 # Phase 10 TUI state and persistence migration
 
+Status: **Current migration contract** as of 2026-07-26.
+
 Date: 2026-07-26
 
 Phase 10 implementation, automated verification, and the Windows interactive

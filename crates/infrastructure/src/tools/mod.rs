@@ -30,6 +30,18 @@ use crate::project_path::ProjectPathResolver;
 
 const MAX_AGENTIGNORE_BYTES: u64 = 256 * 1024;
 
+/// Shared truncation for tool stdout/stderr rendering.
+/// Single implementation for the `run_command`/`bash` processing step.
+pub(crate) fn truncate_tool_output(value: &str, max_chars: usize) -> String {
+    let mut chars = value.chars();
+    let prefix: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{prefix}...\n[output truncated at {max_chars} characters]")
+    } else {
+        prefix
+    }
+}
+
 pub fn load_agentignore(project_root: &Path) -> Option<GlobSet> {
     let resolver = ProjectPathResolver::new(project_root).ok()?;
     let path = resolver.resolve_file(".koteli/.agentignore").ok()?;

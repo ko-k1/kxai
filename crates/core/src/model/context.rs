@@ -1,7 +1,8 @@
 //! Deterministic trust preparation, manifests, and token estimation.
 
 use kxai_shared::context::{
-    ContextComponent, ContextManifest, ContextTrust, serialize_untrusted_data,
+    ContextComponent, ContextManifest, ContextTrust, estimate_tokens, serialize_untrusted_data,
+    untrusted_source_label,
 };
 use kxai_shared::context::{LlmUsage, LlmUsageStatus};
 use serde_json::Value;
@@ -25,7 +26,7 @@ pub fn prepare_conversation(
         message.trust = effective_trust(message.trust, message.role);
         if message.trust == ContextTrust::UntrustedData {
             message.content = serialize_untrusted_data(
-                message.source.as_deref().unwrap_or("untrusted_data"),
+                untrusted_source_label(message.source.as_deref()),
                 &message.content,
             );
         }
@@ -53,7 +54,7 @@ pub fn estimate_request_tokens(
             let role = message.role;
             let content = if effective_trust(message.trust, role) == ContextTrust::UntrustedData {
                 serialize_untrusted_data(
-                    message.source.as_deref().unwrap_or("untrusted_data"),
+                    untrusted_source_label(message.source.as_deref()),
                     &message.content,
                 )
             } else {
@@ -241,10 +242,6 @@ fn canonical_json(value: &Value) -> String {
         ),
         _ => serde_json::to_string(value).expect("serializing a JSON value cannot fail"),
     }
-}
-
-fn estimate_tokens(bytes: usize) -> u64 {
-    bytes.div_ceil(4) as u64
 }
 
 #[cfg(test)]

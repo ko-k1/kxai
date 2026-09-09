@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
+use kxai_shared::context::truncate_chars;
 use kxai_shared::error::{AgentError, SystemError, TaskError};
 use kxai_shared::event::Event;
 use kxai_shared::id::{AgentId, CommitId, TaskId};
@@ -1264,16 +1265,6 @@ impl Runtime {
 
 fn scheduler_system_error(error: SchedulerError) -> SystemError {
     SystemError::Internal(format!("scheduler invariant failed: {error}"))
-}
-
-fn truncate_chars(value: &str, max_chars: usize) -> String {
-    let mut chars = value.chars();
-    let prefix: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{prefix}...")
-    } else {
-        prefix
-    }
 }
 
 #[cfg(test)]

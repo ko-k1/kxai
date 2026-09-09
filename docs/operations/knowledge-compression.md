@@ -9,6 +9,8 @@ reading_order: 7
 
 # Knowledge Compression
 
+Status: **Future compression-pipeline design; no production implementation** as of 2026-07-26. Current bounded eager context lives in the [worker agent](../agents/worker-agent.md) and [workflow](../core/workflow.md).
+
 ## Scope
 
 This page describes deterministic context reduction for task and agent context assembly before an AI invocation. It is not the chat `/compact` slash command.

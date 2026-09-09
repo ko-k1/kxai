@@ -9,12 +9,13 @@ use async_trait::async_trait;
 use kxai_core::agent::{AgentBehavior, AgentOutput};
 use kxai_core::event::EventBus;
 use kxai_core::message::Mailbox;
-use kxai_core::repository::validate_workspace_path;
 use kxai_core::runtime::{RuntimeError, RuntimeHandle};
 use kxai_shared::error::{AgentError, RepoError, SystemError};
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::message::Message as MailboxMessage;
 use kxai_shared::task::{ContextKind, ContextRef, Scope, Task, TaskState};
+
+use crate::task_shape::{FileContextError, validate_file_context_refs};
 use tracing::{info, warn};
 
 const OUTCOME_RECONCILE_INTERVAL: Duration = Duration::from_millis(50);
@@ -267,28 +268,14 @@ impl AgentBehavior for CoordinatorAgent {
 }
 
 fn decompose(task: &Task, owner: AgentId) -> Result<Vec<Task>, CoordinatorBuildError> {
-    if let Some(context) = task
-        .context_refs
-        .iter()
-        .find(|context| !matches!(context.kind, ContextKind::File))
-    {
-        return Err(CoordinatorBuildError::UnsupportedContextKind {
-            kind: context.kind.clone(),
-            id: context.id.clone(),
-        });
-    }
-    for context in &task.context_refs {
-        if context.id == "." {
-            continue;
+    validate_file_context_refs(task).map_err(|error| match error {
+        FileContextError::UnsupportedKind { kind, id } => {
+            CoordinatorBuildError::UnsupportedContextKind { kind, id }
         }
-        let path = PathBuf::from(&context.id);
-        validate_workspace_path(&path).map_err(|source| {
-            CoordinatorBuildError::InvalidContextPath {
-                path,
-                source: Box::new(source),
-            }
-        })?;
-    }
+        FileContextError::InvalidPath { path, source } => {
+            CoordinatorBuildError::InvalidContextPath { path, source }
+        }
+    })?;
 
     let writable_paths: BTreeSet<PathBuf> = task.writable_paths().into_iter().collect();
     if writable_paths.len() < 2 {

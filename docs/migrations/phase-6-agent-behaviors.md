@@ -5,6 +5,8 @@ last_updated: 2026-07-25
 
 # Phase 6 agent behavior migration
 
+Status: **Current migration contract** as of 2026-07-25.
+
 Phase 6 separates application composition from agent behavior. It is a Rust
 API break only: daemon frames, persisted task JSON, tool names, provider
 selectors, and repository formats are unchanged.

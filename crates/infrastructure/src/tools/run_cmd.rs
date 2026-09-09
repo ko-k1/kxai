@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::project_path::ProjectPathResolver;
 
+use super::truncate_tool_output;
+
 pub struct RunCommand {
     runner: Result<ProcessRunner, String>,
 }
@@ -100,29 +102,19 @@ impl Tool for RunCommand {
                 if !output.stdout.is_empty() {
                     parts.push(format!(
                         "stdout:\n{}",
-                        truncate_output(&String::from_utf8_lossy(&output.stdout), 4000)
+                        truncate_tool_output(&String::from_utf8_lossy(&output.stdout), 4000)
                     ));
                 }
                 if !output.stderr.is_empty() {
                     parts.push(format!(
                         "stderr:\n{}",
-                        truncate_output(&String::from_utf8_lossy(&output.stderr), 4000)
+                        truncate_tool_output(&String::from_utf8_lossy(&output.stderr), 4000)
                     ));
                 }
                 ToolResult::Text(parts.join("\n\n"))
             }
             Err(error) => ToolResult::Error(error.to_string()),
         }
-    }
-}
-
-fn truncate_output(value: &str, max_chars: usize) -> String {
-    let mut chars = value.chars();
-    let prefix: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{prefix}...\n[output truncated at {max_chars} characters]")
-    } else {
-        prefix
     }
 }
 

@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_shared::context::{ContextTrust, UNTRUSTED_CONTEXT_RULE, serialize_untrusted_data};
+use kxai_shared::context::{
+    ContextTrust, UNTRUSTED_CONTEXT_RULE, estimate_tokens, serialize_untrusted_data,
+    untrusted_source_label,
+};
 use kxai_shared::error::LLMError;
 
 use crate::chat::{
@@ -306,7 +309,7 @@ fn estimate_conversation_tokens(conversation: &Conversation, tools: &[ToolDef]) 
                             && message.role == ChatRole::Tool);
                     let content_bytes = if untrusted {
                         serialize_untrusted_data(
-                            message.source.as_deref().unwrap_or("untrusted_data"),
+                            untrusted_source_label(message.source.as_deref()),
                             &message.content,
                         )
                         .len()
@@ -332,7 +335,7 @@ fn estimate_conversation_tokens(conversation: &Conversation, tools: &[ToolDef]) 
                 })
                 .sum::<usize>(),
         );
-    bytes.div_ceil(4) as u64
+    estimate_tokens(bytes)
 }
 
 #[derive(Debug, Clone)]

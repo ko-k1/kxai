@@ -5,12 +5,14 @@ use std::sync::Arc;
 
 use kxai_core::chat::LlmRequestContext;
 use kxai_core::model::SamplingBackend;
-use kxai_core::repository::{Repository, validate_workspace_path};
+use kxai_core::repository::Repository;
 use kxai_core::tool::{ChatMessage, Tool};
 use kxai_core::tool_loop::ToolLoopConfig;
 use kxai_shared::error::RepoError;
 use kxai_shared::id::AgentId;
 use kxai_shared::task::{ContextKind, Scope, Task};
+
+use crate::task_shape::{FileContextError, validate_file_context_refs};
 
 use super::clock::WorkerClock;
 use super::prompt::is_binary_target;
@@ -168,28 +170,14 @@ fn validate_task_shape(task: &Task) -> Result<(), CodeWorkerBuildError> {
     if task.description.trim().is_empty() {
         return Err(CodeWorkerBuildError::EmptyDescription);
     }
-    if let Some(context) = task
-        .context_refs
-        .iter()
-        .find(|context| !matches!(context.kind, ContextKind::File))
-    {
-        return Err(CodeWorkerBuildError::UnsupportedContextKind {
-            kind: context.kind.clone(),
-            id: context.id.clone(),
-        });
-    }
-    for context in &task.context_refs {
-        if context.id == "." {
-            continue;
+    validate_file_context_refs(task).map_err(|error| match error {
+        FileContextError::UnsupportedKind { kind, id } => {
+            CodeWorkerBuildError::UnsupportedContextKind { kind, id }
         }
-        let path = PathBuf::from(&context.id);
-        validate_workspace_path(&path).map_err(|source| {
-            CodeWorkerBuildError::InvalidContextPath {
-                path,
-                source: Box::new(source),
-            }
-        })?;
-    }
+        FileContextError::InvalidPath { path, source } => {
+            CodeWorkerBuildError::InvalidContextPath { path, source }
+        }
+    })?;
     if task.target_paths().is_empty() {
         return Err(CodeWorkerBuildError::MissingFileScope);
     }

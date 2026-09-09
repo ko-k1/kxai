@@ -1,5 +1,7 @@
 # Plan: Complete bash tool + add webfetch
 
+Status: **Future proposal, not a Current capability** as of 2026-07-26.
+
 ## Context
 
 The `bash` tool has basic execution + sandbox, but lacks features every major coding

@@ -5,6 +5,8 @@ last_updated: 2026-07-25
 
 # Worker Agent
 
+Status: **Current file-scoped worker/coordinator behavior** as of 2026-07-26.
+
 ## Current Implementation
 
 `CodeWorkerAgent` is the concrete file-scoped model/tool behavior. It accepts

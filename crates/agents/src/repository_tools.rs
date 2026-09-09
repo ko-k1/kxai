@@ -6,6 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use kxai_core::repository::Repository;
 use kxai_core::tool::{Tool, ToolDef, ToolResult};
+use kxai_shared::context::truncate_chars;
 use kxai_shared::task::target_includes_path;
 use serde_json::{Value, json};
 
@@ -496,16 +497,6 @@ fn truncate_text(text: String) -> String {
         &text[..split_at],
         text.len() - split_at
     )
-}
-
-fn truncate_chars(value: &str, max_chars: usize) -> String {
-    let mut chars = value.chars();
-    let prefix: String = chars.by_ref().take(max_chars).collect();
-    if chars.next().is_some() {
-        format!("{prefix}...")
-    } else {
-        prefix
-    }
 }
 
 #[cfg(test)]

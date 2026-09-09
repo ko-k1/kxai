@@ -9,6 +9,8 @@ reading_order: 9
 
 # Future Directions
 
+Status: **Future directions; not implemented** as of 2026-07-26.
+
 ## Overview
 
 Beyond the current roadmap, several advanced concepts extend kxai's orchestration capabilities. These are longer-term directions that fundamentally expand what an AI cluster can do.

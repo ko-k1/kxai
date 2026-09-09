@@ -82,6 +82,15 @@ The `terminal_acceptance` suite is Windows-only ConPTY, ignored by default, one 
 - After manifest changes, regenerate `docs/generated/crate-dependencies.md` via `python scripts/generate_dependency_graph.py` (never edit by hand).
 - Markdown: keep repository-local links valid; docs use `Status: **Current ...**` headers — mark aspirational work as Future, never as shipped.
 
+## Coding restrictions (see `docs/quality/coding-restriction.md`; enforceable subset in `docs/core/security-model.md`)
+
+- Scope: AI must never modify anything outside its assigned scope. Every file write/delete/rename/execution is validated against the agent capability boundary. Task scope = `task.context_refs`; out-of-scope path → deny + log.
+- Limits: max 500 lines per single file write, max 10 files per task, max 2000 lines file-read context. Budgets: 4000 tokens / 120s wall-clock / 3 retries — agents cannot raise their own budget, spawn agents, escalate roles, or modify capabilities/validation/event log.
+- Quality: no secrets in code/comments/docs/logs; no `unsafe` without human approval; no breaking public trait/fn/type signature without coordinator consensus; no file deletion without review; no blind dependency upgrades (must keep tests green).
+- Validation gates (all 6 must pass, no bypass): 1 AST, 2 type check, 3 lint, 4 security policy, 5 existing tests, 6 semantic/interface check. Hard gates (1,2,4,6) reject immediately; 3 validation failures → escalate to human.
+- Forbidden: `eval`/dynamic exec, shell strings (use structured `run_command { program, args, workdir, timeout }` + `CommandPolicy`), direct FS access outside snapshot, secret env reads, `/proc`/`/sys`, socket creation, shared mutable inter-agent state, capability/event-bus mutation, validation skipping, error/capability-log suppression, secrets in logs, external exfiltration beyond the configured LLM API.
+- Comments: every non-trivial process or behavior thing must include a comment explaining the process/behavior and why — state transitions, scheduler/event/protocol decisions, validation/commit binding, capability checks, migration/compat handling, bounds and saturation paths. Document `// WHY:`, `// SAFETY:`, `// INVARIANT:` where applicable; `///` on all public items. Never restate the code; explain the intent and the contract the next reader must preserve.
+
 ## Finalize (required before done)
 
 Run this full gate on Windows before declaring work complete. It covers fmt check, check + clippy strict + test across all packages and all sources, plus boundary/docs enforcement. Do not skip the GUI package locally; Linux CI is the only place that excludes it.

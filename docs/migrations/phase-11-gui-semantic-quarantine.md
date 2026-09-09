@@ -1,5 +1,7 @@
 # Phase 11: GUI isolation and semantic quarantine
 
+Status: **Current migration contract** as of 2026-07-26.
+
 Phase 11 is a refactoring-only checkpoint. It isolates GUI behavior from GPUI,
 fixes endpoint and memory correctness, and makes the experimental semantic API
 honest. It does not add a GUI feature or implement semantic analysis.
