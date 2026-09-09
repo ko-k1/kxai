@@ -8,7 +8,9 @@ use crate::task::Task;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Message {
-    TaskRequest(Task),
+    // Boxed: `Task` is large and `SendError<Message>` must stay small enough
+    // to return by value (`clippy::result_large_err`).
+    TaskRequest(Box<Task>),
     TaskResult(Result<TaskResultPayload, SystemError>),
     CapabilityRequest {
         agent: AgentId,
@@ -24,7 +26,8 @@ pub enum Message {
     LockResponse {
         acquired: bool,
     },
-    Event(Event),
+    // Boxed: `Event` (via `LlmCallTelemetry`) is large; see `TaskRequest`.
+    Event(Box<Event>),
     Shutdown,
 }
 

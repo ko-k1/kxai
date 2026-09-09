@@ -100,7 +100,7 @@ pub fn chat_response_to_core(response: wire::ChatCompletionResult) -> ChatRespon
 pub fn chat_failure_from_core(failure: ChatFailure) -> wire::ChatFailure {
     wire::ChatFailure {
         error: failure.error,
-        manifest: failure.manifest,
+        manifest: failure.manifest.map(|manifest| *manifest),
     }
 }
 
@@ -108,7 +108,7 @@ pub fn chat_failure_from_core(failure: ChatFailure) -> wire::ChatFailure {
 pub fn chat_failure_to_core(failure: wire::ChatFailure) -> ChatFailure {
     ChatFailure {
         error: failure.error,
-        manifest: failure.manifest,
+        manifest: failure.manifest.map(Box::new),
     }
 }
 

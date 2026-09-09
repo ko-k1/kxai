@@ -213,15 +213,20 @@ pub struct LlmRequestContext {
 pub struct ChatFailure {
     /// Provider or validation error.
     pub error: LLMError,
-    /// Prepared-context manifest, when preparation completed.
+    /// Prepared-context manifest, when preparation completed. Boxed so the
+    /// failure itself stays small enough to return by value
+    /// (`clippy::result_large_err`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub manifest: Option<ContextManifest>,
+    pub manifest: Option<Box<ContextManifest>>,
 }
 
 impl ChatFailure {
     /// Construct a chat failure with optional context metadata.
     pub fn new(error: LLMError, manifest: Option<ContextManifest>) -> Self {
-        Self { error, manifest }
+        Self {
+            error,
+            manifest: manifest.map(Box::new),
+        }
     }
 
     /// Construct an invalid-response failure.
