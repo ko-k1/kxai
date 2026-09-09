@@ -207,16 +207,21 @@ pub struct ChatCompletionResult {
 }
 
 /// Structured chat failure transported alongside the compatibility error text.
+/// The manifest is boxed so the failure stays small enough to return by
+/// value (`clippy::result_large_err`); the wire format is unchanged.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatFailure {
     pub error: LLMError,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub manifest: Option<ContextManifest>,
+    pub manifest: Option<Box<ContextManifest>>,
 }
 
 impl ChatFailure {
     pub fn new(error: LLMError, manifest: Option<ContextManifest>) -> Self {
-        Self { error, manifest }
+        Self {
+            error,
+            manifest: manifest.map(Box::new),
+        }
     }
 
     pub fn invalid(reason: impl Into<String>) -> Self {
