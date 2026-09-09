@@ -98,12 +98,12 @@ pub struct StoredTurnFooter {
 
 impl StoredTurnFooter {
     pub fn footer_text(&self) -> String {
-        let mut text = format!("{}|{}|{}", self.agent, self.model, self.elapsed);
-        if let Some(status) = self.status.as_deref().filter(|s| !s.is_empty()) {
-            text.push('|');
-            text.push_str(status);
-        }
-        text
+        crate::model::chat::format_turn_footer(
+            &self.agent,
+            &self.model,
+            &self.elapsed,
+            self.status.as_deref(),
+        )
     }
 }
 

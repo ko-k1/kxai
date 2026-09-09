@@ -1026,6 +1026,42 @@ mod tests {
     }
 
     #[test]
+    fn retry_queue_slot_never_becomes_the_session_title() {
+        use kxai_core::chat::ChatConfig;
+        use std::sync::Arc;
+
+        let root = test_root("retry-title");
+        let mut app = test_app(&root);
+        let failing = crate::model::chat::ChatModel::new(
+            Arc::new(FailBackend),
+            Vec::new(),
+            ChatConfig::default(),
+        );
+        app.set_chat_model(failing);
+        app.chat_model_mut().unwrap().send("real prompt".into());
+        drive_to_idle(app.chat_model_mut().unwrap());
+
+        // Queue "/retry" on the still-untitled session, then sync before the
+        // worker starts: the "retry" slot carries no prompt text, so the
+        // title must fall back to the staged retry prompt.
+        app.chat_model_mut().unwrap().retry_last_input();
+        app.sync_chat_session();
+        let session_id = app.session.store.current_id.expect("session created");
+        let title = app
+            .session
+            .store
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .unwrap()
+            .title
+            .clone();
+        assert_eq!(title, "real prompt");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn interrupted_turn_keeps_footer_and_retryable_prompt_across_reopen() {
         use kxai_core::chat::ChatConfig;
         use std::sync::Arc;

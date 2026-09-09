@@ -123,7 +123,6 @@ pub struct ChatModel {
     retry_turn_synced: bool,
     pub(crate) pending_history_prepend: usize,
     pub(crate) remote_observation: bool,
-    pub(crate) live_observation_interrupted: bool,
     pub(crate) live_observation_suppressed_until: Option<Instant>,
     pub(crate) live_observation_stopped: bool,
 }
@@ -147,13 +146,35 @@ pub struct PendingTurnFooter {
 impl PendingTurnFooter {
     #[cfg(test)]
     pub fn footer_text(&self) -> String {
-        let mut text = format!("{}|{}|{}", self.agent, self.model, self.elapsed);
-        if let Some(status) = self.status.as_deref().filter(|s| !s.is_empty()) {
-            text.push('|');
-            text.push_str(status);
-        }
-        text
+        format_turn_footer(
+            &self.agent,
+            &self.model,
+            &self.elapsed,
+            self.status.as_deref(),
+        )
     }
+}
+
+/// Queued `pending_input` standing in for "/retry": it carries no prompt
+/// text of its own (the worker resumes from `failed_turn`), so title and
+/// prompt derivations must ignore it.
+pub(crate) const RETRY_QUEUED_INPUT: &str = "retry";
+
+/// Single construction site for turn-end footer text
+/// (`agent|model|elapsed[|status]`). An empty status renders nothing, so
+/// success markers stay tripartite.
+pub(crate) fn format_turn_footer(
+    agent: &str,
+    model: &str,
+    elapsed: &str,
+    status: Option<&str>,
+) -> String {
+    let mut text = format!("{agent}|{model}|{elapsed}");
+    if let Some(status) = status.filter(|s| !s.is_empty()) {
+        text.push('|');
+        text.push_str(status);
+    }
+    text
 }
 
 /// Whether `prepared` already closes `messages`.
@@ -171,7 +192,6 @@ pub(crate) fn message_tail_matches(messages: &[ChatMessage], prepared: &[ChatMes
 
 #[derive(Debug, Clone)]
 pub(crate) struct PendingResponseFooter {
-    pub(crate) text: String,
     pub(crate) agent: String,
     pub(crate) model: String,
     pub(crate) elapsed: String,
@@ -331,7 +351,6 @@ impl ChatModel {
             retry_turn_synced: true,
             pending_history_prepend: 0,
             remote_observation: false,
-            live_observation_interrupted: false,
             live_observation_suppressed_until: None,
             live_observation_stopped: false,
         };

@@ -70,13 +70,9 @@ impl ChatModel {
         self.history_index = None;
         self.history_saved_input.clear();
 
-        // Abandoning a staged retry converts it to plain history: the old
-        // prompt must join `messages` exactly once. It lives in neither
-        // `messages` nor any future turn, so dropping it here (as before)
-        // made the first user message vanish on reopen while the new turn
-        // persisted normally. Pending footers at or past the insertion
-        // point shift along with the merged messages. A prompt already
-        // closing history (observation catch-up) is simply dropped.
+        // An abandoned prepared retry joins `messages` exactly once (a prompt
+        // already closing history is simply dropped), shifting pending
+        // footer anchors past the insertion point along with it.
         if let Some(abandoned) = self.failed_turn.take()
             && !abandoned.prepared.is_empty()
             && abandoned.checkpoint_len == abandoned.turn_start
@@ -92,10 +88,8 @@ impl ChatModel {
                 }
             }
         }
-        // Write-ahead for the retry sidecar: the prepared prompt is staged
-        // before the worker even starts, so quitting (or crashing past the
-        // next sync tick) an outputless turn still reopens retryable. A
-        // terminal Done clears it; terminal interrupt/error re-stage it.
+        // Write-ahead staging: quitting mid-turn still reopens retryable.
+        // Completions clear it; interrupt/error re-stage it.
         self.set_pending_retry_turn(Some(turn.messages.clone()), true);
         self.pending_turn = Some(turn.messages);
         self.pending_input = Some(input);
@@ -112,14 +106,13 @@ impl ChatModel {
             self.notify_warn("Nothing to retry.");
             return;
         }
-        self.pending_input = Some("retry".into());
+        self.pending_input = Some(super::RETRY_QUEUED_INPUT.into());
     }
 
     pub fn arm_interrupt(&mut self) {
         if self.agent_busy {
             self.interrupt_arm_at = Some(Instant::now());
             if self.remote_observation {
-                self.live_observation_interrupted = true;
                 self.live_observation_suppressed_until =
                     Some(Instant::now() + OBSERVATION_SUPPRESS_WINDOW);
             }
@@ -134,29 +127,25 @@ impl ChatModel {
         if !self.agent_busy {
             return;
         }
-        if let Some(handle) = self.task_handle.take() {
-            handle.abort();
-        }
-        if let Some(mut failed) = self.active_failed_turn.take() {
-            if self.active_turn_had_tool {
-                failed.retry_allowed = false;
-            }
-            self.failed_turn = Some(failed);
-        }
+        self.abort_active_turn();
         self.terminate_active_turn(Some("interrupted".to_string()));
     }
 
-    /// Fail the active turn because the daemon connection died.
-    ///
-    /// A worker hung on a dead connection would otherwise never terminate
-    /// the turn: no footer, no retry sidecar, and the prompt would vanish on
-    /// close. Failing fast keeps the error marker plus the retryable prompt.
-    /// Remote observations are left alone: their own attach stream errors
-    /// out and terminates them through the normal event path.
+    /// Fail the active turn because the daemon connection died, keeping the
+    /// error marker plus the retryable prompt. Remote observations resolve
+    /// through their own attach stream and are left alone.
     pub fn fail_active_turn(&mut self, reason: impl Into<String>) {
         if !self.agent_busy || self.remote_observation {
             return;
         }
+        self.abort_active_turn();
+        self.terminate_active_turn(Some(format!("error: {}", reason.into())));
+    }
+
+    /// Abort the running worker and adopt its pre-turn snapshot as the
+    /// staged retry, marking the retry unsafe when tools may already
+    /// have run.
+    fn abort_active_turn(&mut self) {
         if let Some(handle) = self.task_handle.take() {
             handle.abort();
         }
@@ -166,11 +155,10 @@ impl ChatModel {
             }
             self.failed_turn = Some(failed);
         }
-        self.terminate_active_turn(Some(format!("error: {}", reason.into())));
     }
 
-    fn terminate_active_turn(&mut self, status: Option<String>) {
-        self.fail_active_tool_actions();
+    /// Agent, model and elapsed text identifying the turn just ended.
+    fn current_turn_identity(&self) -> (String, String, String) {
         let elapsed = self
             .thinking_started_at
             .map(|t| Self::format_elapsed(t.elapsed()))
@@ -180,6 +168,12 @@ impl ChatModel {
         } else {
             self.model_name.clone()
         };
+        (self.current_agent.name().to_string(), model, elapsed)
+    }
+
+    fn terminate_active_turn(&mut self, status: Option<String>) {
+        self.fail_active_tool_actions();
+        let (agent, model, elapsed) = self.current_turn_identity();
         self.agent_busy = false;
         self.thinking_anim = None;
         self.thinking_started_at = None;
@@ -197,14 +191,11 @@ impl ChatModel {
             self.mark_session_token_synced();
             self.mark_session_telemetry_synced();
             self.remote_observation = false;
-            self.live_observation_interrupted = true;
+            self.sever_remote_observation_stream();
         }
-        // A terminated remote observation pauses auto re-observation:
-        // without this the monitor re-attaches to the dying daemon session
-        // on the next tick, rebuilding the transcript (flash) and replaying
-        // its death as a fresh success footer. Only an explicit user action
-        // (next send clears the flags) resumes. Local-only turns never had a
-        // remote session, so don't suppress them.
+        // A terminated observation pauses auto re-observation so the monitor
+        // doesn't re-attach to the dying session and replay its death.
+        // The next send clears the flags; local-only turns never suppress.
         if was_remote {
             self.live_observation_stopped = true;
             self.live_observation_suppressed_until =
@@ -216,12 +207,7 @@ impl ChatModel {
             self.stage_retry_sidecar();
             self.merge_interrupted_prompt();
         }
-        let agent = self.current_agent.name().to_string();
-        let mut text = format!("{agent}|{model}|{elapsed}");
-        if let Some(status) = status.as_deref() {
-            text.push('|');
-            text.push_str(status);
-        }
+        let text = super::format_turn_footer(&agent, &model, &elapsed, status.as_deref());
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::ResponseFooter,
             text,
@@ -239,13 +225,33 @@ impl ChatModel {
         self.scroll_to_end();
     }
 
+    /// Cut a detached observation's channels. The aborted task may still have
+    /// a terminal queued (or send one before it dies); anything arriving
+    /// later would be misattributed to a local turn, stacking a
+    /// daemon-wrapped duplicate marker — staged to footers.jsonl and
+    /// duplicated on every reopen — for the failure just recorded. Queued
+    /// messages are adopted first so the prompt persists in order (rebasing
+    /// the retry onto the adopted tail); late sends land in dropped buffers.
+    /// The locally staged retry is deliberately kept.
+    fn sever_remote_observation_stream(&mut self) {
+        if let Ok(received) = self.result_rx.try_recv() {
+            self.messages = received.messages;
+            self.invalidate_context_token_estimate();
+            self.rebase_failed_turn_onto_observed();
+        }
+        let (_, fresh_events) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        self.event_rx = fresh_events;
+        let (_, fresh_result) = tokio::sync::oneshot::channel();
+        self.result_rx = fresh_result;
+    }
+
     /// Stage the failed turn for the retry sidecar so any number of
     /// close/reopen cycles can still offer the retry.
     /// Prepared-form failures stage their prompt (absent from `messages`);
     /// checkpoint-form failures stage the uncompleted tail (already in
     /// `messages`, re-offered from it on load). Completions have nothing
     /// pending and clear any stale staging.
-    fn stage_retry_sidecar(&mut self) {
+    pub(super) fn stage_retry_sidecar(&mut self) {
         let (retry, retry_allowed) = match &self.failed_turn {
             Some(failed)
                 if !failed.prepared.is_empty()
@@ -269,21 +275,14 @@ impl ChatModel {
         self.set_pending_retry_turn(retry, retry_allowed);
     }
 
-    /// Merge an interrupted prepared prompt into `messages` as plain history.
+    /// Merge an interrupted prepared prompt into `messages` as plain history,
+    /// converting the failed turn to checkpoint form so a retry continues
+    /// from the existing tail instead of sending it twice.
     ///
-    /// An interrupt strands its prompt outside `messages` (only the sidecar
-    /// references it). Without merging, a later turn completes around it:
-    /// the prompt never persists, footers anchor before it, and reopen loses
-    /// it. Merging converts the failed turn to checkpoint form so retrying
-    /// continues from the existing tail instead of sending it twice.
-    ///
-    /// Note: pending footer anchors are deliberately NOT shifted here. This
-    /// runs before the current turn's footer is staged, and every earlier
-    /// footer already sits at or before the insertion point — shifting them
-    /// (as an earlier revision did) bunched all interrupted markers after
-    /// the prompts on reopen. The send-abandon path below is the only place
-    /// where a shift is correct, because there the footer predates the
-    /// merged prompt.
+    /// Anchors stay put: this runs before the current turn's footer is
+    /// staged, so every earlier footer already sits at or before the
+    /// insertion point. (Only the send-abandon path shifts anchors, because
+    /// there the footer predates the merged prompt.)
     fn merge_interrupted_prompt(&mut self) {
         let Some(mut failed) = self.failed_turn.take() else {
             return;
@@ -368,7 +367,6 @@ impl ChatModel {
         self.last_chat_manifest = None;
         self.thinking_started_at = None;
         self.interrupt_arm_at = None;
-        self.live_observation_interrupted = false;
         if let Some(handle) = self.task_handle.take() {
             handle.abort();
         }
@@ -398,11 +396,8 @@ impl ChatModel {
         match self.result_rx.try_recv() {
             Ok(updated) => {
                 self.messages = updated.messages;
-                // An observed completion must not clobber a locally staged
-                // retry (e.g. the user interrupted locally, then a replayed
-                // daemon completion arrives with no failure of its own): the
-                // observer doesn't own retry state, and wiping it would lose
-                // the retry on reopen.
+                // The observer doesn't own retry state: a replayed completion
+                // must not clobber a locally staged retry.
                 if !(was_remote && updated.failed_turn.is_none() && self.failed_turn.is_some()) {
                     self.failed_turn = updated.failed_turn;
                 }
@@ -414,8 +409,7 @@ impl ChatModel {
             }
             Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
                 // The worker died without reporting back: fall back to the
-                // pre-turn snapshot so the prompt stays retryable instead of
-                // vanishing with the task.
+                // pre-turn snapshot so the prompt stays retryable.
                 if self.failed_turn.is_none() {
                     if self.active_turn_had_tool
                         && let Some(failed) = self.active_failed_turn.as_mut()
@@ -441,22 +435,24 @@ impl ChatModel {
         self.active_failed_turn = None;
         self.active_turn_had_tool = false;
         self.pending_confirmation = None;
-        self.live_observation_interrupted = false;
         if self.remote_observation {
             self.mark_session_messages_synced();
             self.mark_session_token_synced();
             self.mark_session_telemetry_synced();
             self.remote_observation = false;
         }
-        if !was_remote {
-            self.stage_retry_sidecar();
-        }
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::ResponseFooter,
-            text: footer.text.clone(),
+            text: super::format_turn_footer(
+                &footer.agent,
+                &footer.model,
+                &footer.elapsed,
+                footer.status.as_deref(),
+            ),
             action: None,
         });
         if !was_remote {
+            self.stage_retry_sidecar();
             self.pending_turn_footers.push(PendingTurnFooter {
                 after_local_count: self.messages.len(),
                 agent: footer.agent,
@@ -470,8 +466,8 @@ impl ChatModel {
     }
 
     /// Drain a trailing retryable-prompt rendering (separator + user message)
-    /// that has no message behind it, so a transcript rebuild can re-append
-    /// it verbatim afterwards instead of losing the visible prompt.
+    /// with no message behind it, for re-append after a transcript rebuild.
+    /// Trailing footers stay put: the caller's footer keep owns them.
     fn take_trailing_retry_prompt(&mut self) -> Vec<ChatEntry> {
         let prompt = match &self.failed_turn {
             Some(failed)
@@ -502,15 +498,16 @@ impl ChatModel {
         if start > 0 && self.entries[start - 1].kind == ChatEntryKind::Separator {
             start -= 1;
         }
-        self.entries.drain(start..).collect()
+        self.entries.drain(start..end).collect()
     }
 
-    /// Rebase a locally staged prepared retry onto observed messages: when
-    /// the observed transcript already ends with the prepared prompt,
-    /// continuing from the existing tail avoids sending it twice on retry.
-    fn rebase_failed_turn_onto_observed(&mut self) {
+    /// Rebase a prepared retry onto observed messages ending with the same
+    /// prompt, so a retry continues from the tail instead of sending it
+    /// twice. Returns whether the retry converted (its moved-aside rendering
+    /// is then stale).
+    fn rebase_failed_turn_onto_observed(&mut self) -> bool {
         let Some(failed) = self.failed_turn.take() else {
-            return;
+            return false;
         };
         let convert = !failed.prepared.is_empty()
             && failed.checkpoint_len == failed.turn_start
@@ -523,8 +520,10 @@ impl ChatModel {
                 checkpoint_len: self.messages.len(),
                 retry_allowed: failed.retry_allowed,
             });
+            true
         } else {
             self.failed_turn = Some(failed);
+            false
         }
     }
 
@@ -539,24 +538,28 @@ impl ChatModel {
             task_handle.abort();
             return;
         }
-        // The rebuild below drops every entry, but persisted turn footers
-        // describe already-completed turns: keep them so attaching to a live
-        // session doesn't flash the transcript footerless. The observed turn
-        // appends its own footer on completion.
+        // Keep completed-turn footers across the rebuild below so attaching
+        // doesn't flash the transcript footerless.
         let kept_footers: Vec<String> = self
             .entries
             .iter()
             .filter(|entry| entry.kind == ChatEntryKind::ResponseFooter)
             .map(|entry| entry.text.clone())
             .collect();
-        // A restored retryable prompt renders as trailing entries with no
-        // message behind them; the rebuild cannot reproduce them, so move
-        // them aside and re-append them afterwards.
+        // A restored retryable prompt has no message behind it, so the
+        // rebuild cannot reproduce it: move it aside and re-append it after.
         let kept_prompt = self.take_trailing_retry_prompt();
         let replaced_len = self.messages.len();
         self.messages = initial_messages;
         self.invalidate_context_token_estimate();
-        self.rebase_failed_turn_onto_observed();
+        // A converted retry lives on as the observed tail, which the rebuild
+        // renders: re-appending the moved-aside prompt would show it twice.
+        let prompt_already_observed = self.rebase_failed_turn_onto_observed();
+        let kept_prompt = if prompt_already_observed {
+            Vec::new()
+        } else {
+            kept_prompt
+        };
         // Pending (unsynced) footers anchor against the replaced transcript:
         // rebase them by the length delta so they keep their relative
         // position instead of pointing at stale indices.
@@ -582,7 +585,6 @@ impl ChatModel {
         self.result_rx = result_rx;
         self.agent_busy = true;
         self.remote_observation = true;
-        self.live_observation_interrupted = false;
         self.live_observation_stopped = false;
         self.live_observation_suppressed_until = None;
         self.thinking_started_at = Some(Instant::now());
@@ -757,19 +759,8 @@ impl ChatModel {
                     self.retry_status = None;
                     self.stream_attempt_entry_start = None;
                     self.fail_active_tool_actions();
-                    let elapsed = self
-                        .thinking_started_at
-                        .map(|t| Self::format_elapsed(t.elapsed()))
-                        .unwrap_or_else(|| "0s".to_string());
-                    let model = if self.model_name.is_empty() {
-                        "unknown".to_string()
-                    } else {
-                        self.model_name.clone()
-                    };
-                    let agent = self.current_agent.name().to_string();
-                    let text = format!("{agent}|{model}|{elapsed}");
+                    let (agent, model, elapsed) = self.current_turn_identity();
                     self.pending_response_footer = Some(PendingResponseFooter {
-                        text,
                         agent,
                         model,
                         elapsed,
@@ -781,16 +772,7 @@ impl ChatModel {
                     self.retry_status = None;
                     self.stream_attempt_entry_start = None;
                     self.fail_active_tool_actions();
-                    let elapsed = self
-                        .thinking_started_at
-                        .map(|t| Self::format_elapsed(t.elapsed()))
-                        .unwrap_or_else(|| "0s".to_string());
-                    let model = if self.model_name.is_empty() {
-                        "unknown".to_string()
-                    } else {
-                        self.model_name.clone()
-                    };
-                    let agent = self.current_agent.name().to_string();
+                    let (agent, model, elapsed) = self.current_turn_identity();
                     // Canonical interrupted status: a cancelled daemon
                     // observation surfaces as `Error("chat session
                     // interrupted")` but is a clean detach, not a provider
@@ -802,9 +784,7 @@ impl ChatModel {
                     } else {
                         format!("error: {e}")
                     };
-                    let text = format!("{agent}|{model}|{elapsed}|{status}");
                     self.pending_response_footer = Some(PendingResponseFooter {
-                        text,
                         agent,
                         model,
                         elapsed,
@@ -850,7 +830,6 @@ impl ChatModel {
         self.retry_status = None;
         self.stream_attempt_entry_start = None;
         self.interrupt_arm_at = None;
-        self.live_observation_interrupted = false;
         self.thinking_anim = Some(ThinkingAnimation::new(ThinkingPattern::ThinkingSpinner));
         self.last_seen_token_usage = 0;
         self.pending_response_footer = None;
@@ -1291,7 +1270,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn interrupt_sets_live_observation_interrupted_for_remote_observation() {
+    async fn interrupt_detaches_remote_observation_and_pauses_reattach() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         let (result_tx, result_rx) = tokio::sync::oneshot::channel();
@@ -1301,7 +1280,6 @@ mod tests {
 
         chat.interrupt();
 
-        assert!(chat.live_observation_interrupted);
         assert!(chat.live_observation_stopped);
         assert!(!chat.remote_observation);
         assert!(
@@ -1321,7 +1299,6 @@ mod tests {
 
         chat.arm_interrupt();
 
-        assert!(chat.live_observation_interrupted);
         assert!(
             chat.live_observation_suppressed_until
                 .is_some_and(|deadline| deadline > Instant::now())
@@ -1338,7 +1315,6 @@ mod tests {
         chat.observe_remote_turn(vec![], event_rx, result_rx, task);
 
         assert_eq!(chat.live_observation_suppressed_until, None);
-        assert!(!chat.live_observation_interrupted);
     }
 
     #[tokio::test]
@@ -1383,6 +1359,74 @@ mod tests {
         assert_eq!(footers, vec!["Plan|qwen-1|3s|interrupted"]);
         assert!(chat.agent_busy);
         assert!(chat.remote_observation);
+    }
+
+    #[tokio::test]
+    async fn observe_remote_turn_with_prompt_already_observed_renders_each_once() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        // State as after a local provider error on a single "hello": prompt
+        // visible, error marker after it, prepared retry staged behind it.
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::Separator,
+            text: "12:00".into(),
+            action: None,
+        });
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::UserMessage,
+            text: "hello".into(),
+            action: None,
+        });
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::ResponseFooter,
+            text: "Ask|big-pickle|0s|error: boom".into(),
+            action: None,
+        });
+        chat.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+            vec![ChatMessage::user("hello")],
+            0,
+        ));
+        let (_event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let (_result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::task::spawn(async {});
+
+        // The daemon already holds the prompt, so the rebuild renders it:
+        // the moved-aside prompt must not come back a second time, and the
+        // trailing error marker must survive exactly once.
+        chat.observe_remote_turn(vec![ChatMessage::user("hello")], event_rx, result_rx, task);
+
+        let kinds: Vec<String> = chat
+            .entries
+            .iter()
+            .map(|entry| format!("{:?}|{}", entry.kind, entry.text))
+            .collect();
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|line| *line == "UserMessage|hello")
+                .count(),
+            1,
+            "prompt rendered twice: {kinds:?}"
+        );
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|line| line.contains("error: boom"))
+                .count(),
+            1,
+            "error marker rendered twice: {kinds:?}"
+        );
+        let prompt_pos = kinds
+            .iter()
+            .position(|line| line == "UserMessage|hello")
+            .unwrap();
+        let footer_pos = kinds
+            .iter()
+            .position(|line| line.contains("error: boom"))
+            .unwrap();
+        assert!(
+            prompt_pos < footer_pos,
+            "marker stays after its prompt: {kinds:?}"
+        );
     }
 
     #[tokio::test]
@@ -1596,6 +1640,215 @@ mod tests {
         assert_eq!(
             chat.pending_retry_turn(),
             Some([ChatMessage::user("retry me")].as_slice())
+        );
+    }
+
+    #[test]
+    fn restore_retryable_turn_mirrors_staged_retry_without_dirtying_sync() {
+        use crate::session::StagedRetry;
+
+        // Prepared branch: the prompt is absent from history, renders once,
+        // and mirrors to the in-memory sidecar as already-synced.
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.restore_retryable_turn(StagedRetry {
+            messages: vec![ChatMessage::user("hi")],
+            retry_allowed: false,
+        });
+        assert_eq!(
+            chat.pending_retry_turn(),
+            Some([ChatMessage::user("hi")].as_slice())
+        );
+        assert!(!chat.pending_retry_allowed());
+        assert!(!chat.retry_turn_needs_sync());
+        assert_eq!(
+            chat.entries
+                .iter()
+                .filter(|entry| entry.kind == ChatEntryKind::UserMessage)
+                .count(),
+            1
+        );
+
+        // Checkpoint branch: the prompt is already visible, renders nothing,
+        // and still mirrors the staged tail as already-synced.
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.messages.push(ChatMessage::user("hi"));
+        chat.restore_retryable_turn(StagedRetry {
+            messages: vec![ChatMessage::user("hi")],
+            retry_allowed: true,
+        });
+        assert_eq!(
+            chat.pending_retry_turn(),
+            Some([ChatMessage::user("hi")].as_slice())
+        );
+        assert!(chat.pending_retry_allowed());
+        assert!(!chat.retry_turn_needs_sync());
+        assert!(chat.entries.is_empty());
+    }
+
+    #[test]
+    fn outputless_restore_renders_prompt_before_its_marker() {
+        use crate::session::{StagedRetry, StoredMessage, StoredTurnFooter};
+
+        // No persisted messages: the error marker belongs to the recovered
+        // prompt and must read below it, not stranded above it.
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.restore_session(
+            Vec::new(),
+            0,
+            None,
+            None,
+            vec![StoredTurnFooter {
+                after_message_count: 0,
+                agent: "Ask".into(),
+                model: "big-pickle".into(),
+                elapsed: "0s".into(),
+                status: Some("error: boom".into()),
+            }],
+            0,
+        );
+        chat.restore_retryable_turn(StagedRetry {
+            messages: vec![ChatMessage::user("hi")],
+            retry_allowed: true,
+        });
+
+        let kinds: Vec<String> = chat
+            .entries
+            .iter()
+            .map(|entry| format!("{:?}|{}", entry.kind, entry.text))
+            .collect();
+        let prompt_pos = kinds
+            .iter()
+            .position(|line| line == "UserMessage|hi")
+            .unwrap();
+        let footer_pos = kinds
+            .iter()
+            .position(|line| line.contains("error: boom"))
+            .unwrap();
+        assert!(
+            prompt_pos < footer_pos,
+            "marker stranded above its prompt: {kinds:?}"
+        );
+
+        // With real history the recovered prompt is the newest turn and
+        // still renders last, below the earlier marker.
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.restore_session(
+            vec![StoredMessage {
+                timestamp: chrono::Utc::now(),
+                message: ChatMessage::user("hi"),
+                agent: "Ask".into(),
+                model: "big-pickle".into(),
+                token_usage: 0,
+            }],
+            0,
+            None,
+            None,
+            vec![StoredTurnFooter {
+                after_message_count: 1,
+                agent: "Ask".into(),
+                model: "big-pickle".into(),
+                elapsed: "0s".into(),
+                status: Some("error: boom".into()),
+            }],
+            0,
+        );
+        chat.restore_retryable_turn(StagedRetry {
+            messages: vec![ChatMessage::user("bye")],
+            retry_allowed: true,
+        });
+
+        let kinds: Vec<String> = chat
+            .entries
+            .iter()
+            .map(|entry| format!("{:?}|{}", entry.kind, entry.text))
+            .collect();
+        assert_eq!(kinds.last().unwrap(), "UserMessage|bye");
+        assert!(kinds.iter().any(|line| line.contains("error: boom")));
+    }
+
+    #[tokio::test]
+    async fn detached_observation_terminal_is_adopted_quietly_not_recorded_twice() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        // State as after a local provider error on "hi": prompt visible,
+        // error marker after it, prepared retry staged, footer pending sync.
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::Separator,
+            text: "12:00".into(),
+            action: None,
+        });
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::UserMessage,
+            text: "hi".into(),
+            action: None,
+        });
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::ResponseFooter,
+            text: "Ask|big-pickle|0s|error: boom".into(),
+            action: None,
+        });
+        chat.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+            vec![ChatMessage::user("hi")],
+            0,
+        ));
+        chat.set_pending_retry_turn(Some(vec![ChatMessage::user("hi")]), true);
+        chat.pending_turn_footers.push(PendingTurnFooter {
+            after_local_count: 0,
+            agent: "Ask".into(),
+            model: "big-pickle".into(),
+            elapsed: "0s".into(),
+            status: Some("error: boom".into()),
+        });
+        // A daemon observation of the same failed turn attaches...
+        let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::task::spawn(async {});
+        chat.observe_remote_turn(vec![], event_rx, result_rx, task);
+        // ...then the user detaches (Esc) while the daemon failure is still
+        // in flight, queued behind the abort.
+        event_tx
+            .try_send(ChatEvent::Error(kxai_core::chat::ChatFailure::invalid(
+                "daemon chat error: boom",
+            )))
+            .unwrap();
+        let _ = result_tx.send(AgentTurnResult {
+            messages: vec![ChatMessage::user("hi")],
+            failed_turn: None,
+        });
+        chat.interrupt();
+
+        // Detach severs the stream: the queued daemon failure must not stack
+        // a second marker under the recorded one...
+        let markers = chat
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.kind == ChatEntryKind::ResponseFooter && entry.text.contains("boom")
+            })
+            .count();
+        assert_eq!(markers, 1, "detached failure recorded twice");
+        assert_eq!(
+            chat.pending_turn_footers.len(),
+            1,
+            "detached failure staged for persistence"
+        );
+        // ...but its messages are adopted so the prompt persists in order,
+        // and the retry continues from the adopted tail instead of resending.
+        assert_eq!(chat.messages, vec![ChatMessage::user("hi")]);
+        let failed = chat.failed_turn.as_ref().expect("retry preserved");
+        assert!(failed.prepared.is_empty());
+        assert_eq!(failed.turn_start, 0);
+        assert_eq!(failed.checkpoint_len, 1);
+        assert!(failed.retry_allowed);
+        // Polling surfaces nothing further from the severed channels.
+        assert!(!chat.poll_events());
+        assert_eq!(
+            chat.entries
+                .iter()
+                .filter(|entry| {
+                    entry.kind == ChatEntryKind::ResponseFooter && entry.text.contains("boom")
+                })
+                .count(),
+            1
         );
     }
 

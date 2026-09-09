@@ -84,8 +84,7 @@ impl ChatModel {
             return;
         }
         if message_tail_matches(&self.messages, &prepared) {
-            // The prompt is already visible in history (merged when the turn
-            // was interrupted): offer the retry from the existing tail
+            // The prompt is already visible: retry from the existing tail
             // without rendering or sending it a second time.
             let turn_start = self.messages.len() - prepared.len();
             self.failed_turn = Some(kxai_core::chat::FailedTurn {
@@ -99,6 +98,19 @@ impl ChatModel {
                 .iter()
                 .find(|message| message.is_direct_user_request())
             {
+                // Outputless restore: with nothing but markers present, move
+                // them below the recovered prompt so it reads in live order
+                // (prompt, then marker). With real history the prompt is the
+                // newest turn and correctly stays last.
+                let only_markers = self
+                    .entries
+                    .iter()
+                    .all(|entry| entry.kind == ChatEntryKind::ResponseFooter);
+                let moved_markers: Vec<ChatEntry> = if only_markers {
+                    self.entries.drain(..).collect()
+                } else {
+                    Vec::new()
+                };
                 self.push_prompt_separator(Local::now());
                 self.entries.push(ChatEntry {
                     kind: ChatEntryKind::UserMessage,
@@ -106,6 +118,7 @@ impl ChatModel {
                     action: None,
                 });
                 self.input_history.push(prompt.content.clone());
+                self.entries.extend(moved_markers);
             }
             self.failed_turn = Some(kxai_core::chat::FailedTurn {
                 prepared,
@@ -114,6 +127,10 @@ impl ChatModel {
                 retry_allowed: retry.retry_allowed,
             });
         }
+        // Mirror the on-disk staged retry in memory (marked synced): the
+        // live monitor's replay skip consults this mirror.
+        self.stage_retry_sidecar();
+        self.mark_retry_turn_synced();
         self.notify_warn("Recovered an incomplete turn; use /retry to send it once.");
         self.scroll_to_end();
     }
@@ -177,7 +194,6 @@ impl ChatModel {
         self.active_turn_had_tool = false;
         self.pending_confirmation = None;
         self.pending_session_delete = None;
-        self.live_observation_interrupted = false;
         self.notify_info(system_message);
         self.scroll_to_end();
     }
@@ -234,9 +250,14 @@ impl ChatModel {
             self.pending_retry_turn = retry;
             self.retry_turn_synced = false;
         }
-        if self.pending_retry_turn.is_some() {
-            self.pending_retry_allowed = retry_allowed;
-        }
+        // No staged retry means no meaningful flag: reset to the default so
+        // a stale `false` from an earlier uncertain turn cannot leak into a
+        // later sync job.
+        self.pending_retry_allowed = if self.pending_retry_turn.is_some() {
+            retry_allowed
+        } else {
+            true
+        };
     }
 
     pub fn mark_turn_footers_synced(&mut self, count: usize) {
@@ -470,6 +491,22 @@ impl ChatModel {
         self.messages.clear();
         self.messages.push(ChatMessage::compacted(summary));
         self.messages.extend(kept);
+        // A compaction boundary invalidates index-based retry state, so a
+        // staged tail converts back to prepared form (flag preserved);
+        // without staged content the retry drops. Prepared prompts survive
+        // untouched: they are content-addressed.
+        if let Some(failed) = self.failed_turn.take()
+            && failed.prepared.is_empty()
+        {
+            let retry = self.pending_retry_turn.clone();
+            self.set_pending_retry_turn(retry.clone(), failed.retry_allowed);
+            self.failed_turn = retry.map(|prepared| kxai_core::chat::FailedTurn {
+                prepared,
+                turn_start: self.messages.len(),
+                checkpoint_len: self.messages.len(),
+                retry_allowed: failed.retry_allowed,
+            });
+        }
         self.invalidate_context_token_estimate();
         self.last_seen_token_usage = 0;
         self.rebuild_entries_from_messages();
@@ -968,6 +1005,73 @@ mod tests {
         // Strictly-below-head is dropped; at-head renders first so recovered
         // and boundary markers are never silently lost.
         assert_eq!(rendered, vec!["Plan|qwen-1|3s", "Plan|qwen-1|5s"]);
+    }
+
+    #[test]
+    fn clearing_staged_retry_resets_allowed_to_default() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.set_pending_retry_turn(Some(vec![ChatMessage::user("risky")]), false);
+        assert!(!chat.pending_retry_allowed());
+        chat.set_pending_retry_turn(None, true);
+        assert!(chat.pending_retry_turn().is_none());
+        assert!(
+            chat.pending_retry_allowed(),
+            "stale uncertain flag must not leak into later syncs"
+        );
+    }
+
+    #[test]
+    fn compaction_drops_index_fragile_checkpoint_retry_but_keeps_prompt() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        for content in ["a", "b", "c", "d"] {
+            chat.messages.push(ChatMessage::user(content));
+        }
+        // Checkpoint retry into the pre-compaction array plus its staged tail.
+        chat.failed_turn = Some(kxai_core::chat::FailedTurn {
+            prepared: Vec::new(),
+            turn_start: 1,
+            checkpoint_len: 3,
+            retry_allowed: false,
+        });
+        chat.set_pending_retry_turn(
+            Some(vec![ChatMessage::user("b"), ChatMessage::user("c")]),
+            false,
+        );
+        chat.mark_retry_turn_synced();
+
+        chat.apply_persisted_compaction("summary".into(), vec![ChatMessage::user("d")]);
+
+        // Index offsets died with the replaced array: the retry continues as
+        // a content-addressed prepared prompt (safety flag preserved)...
+        let failed = chat.failed_turn.as_ref().expect("retry preserved");
+        assert_eq!(
+            failed.prepared,
+            vec![ChatMessage::user("b"), ChatMessage::user("c")]
+        );
+        assert_eq!(failed.turn_start, chat.messages.len());
+        assert_eq!(failed.checkpoint_len, chat.messages.len());
+        assert!(!failed.retry_allowed);
+        // ...still mirrored for the sidecar without dirtying it pointlessly.
+        assert_eq!(
+            chat.pending_retry_turn(),
+            Some([ChatMessage::user("b"), ChatMessage::user("c")].as_slice())
+        );
+
+        // Without staged content there is nothing to convert: the retry drops
+        // instead of indexing into the wrong array.
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        for content in ["a", "b"] {
+            chat.messages.push(ChatMessage::user(content));
+        }
+        chat.failed_turn = Some(kxai_core::chat::FailedTurn {
+            prepared: Vec::new(),
+            turn_start: 0,
+            checkpoint_len: 2,
+            retry_allowed: true,
+        });
+        chat.apply_persisted_compaction("summary".into(), Vec::new());
+        assert!(chat.failed_turn.is_none());
+        assert!(chat.pending_retry_turn().is_none());
     }
 
     #[test]

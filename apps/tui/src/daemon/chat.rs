@@ -9,7 +9,9 @@ use kxai_core::chat::{
     ChatResponse, ChatStreamDelta, LlmRequestContext,
 };
 use kxai_core::tool::{ChatMessage, ToolDef};
-use kxai_protocol::{ChatSessionCancelledResult, ChatSessionResolveResult, ChatSessionStatus, DaemonEndpoint};
+use kxai_protocol::{
+    ChatSessionCancelledResult, ChatSessionResolveResult, ChatSessionStatus, DaemonEndpoint,
+};
 use kxai_shared::error::{LLMError, ProviderErrorKind};
 use tokio::sync::{mpsc, oneshot};
 
@@ -269,14 +271,26 @@ async fn follow_live_conversation(
         let result = match result {
             Ok(result) => result,
             Err(error) if is_interrupted_error(&error) => {
-                // The session ended because the user asked to cancel it.
-                // Detach quietly instead of surfacing a scary provider error.
-                finish_observation_interrupted(&event_tx, result_tx.take(), &binding).await;
+                // The session ended because the user asked to cancel it:
+                // surface it as an interruption marker rather than a
+                // completed turn or a scary provider error.
+                finish_observation_terminal(
+                    &event_tx,
+                    result_tx.take(),
+                    &binding,
+                    ChatFailure::invalid("chat session interrupted"),
+                )
+                .await;
                 return;
             }
             Err(error) => {
-                finish_observation_error(&event_tx, result_tx.take(), &binding, error.to_string())
-                    .await;
+                finish_observation_terminal(
+                    &event_tx,
+                    result_tx.take(),
+                    &binding,
+                    daemon_failure(error.to_string()),
+                )
+                .await;
                 return;
             }
         };
@@ -322,11 +336,11 @@ async fn follow_live_conversation(
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    finish_observation_error(
+                    finish_observation_terminal(
                         &event_tx,
                         result_tx.take(),
                         &binding,
-                        error.to_string(),
+                        daemon_failure(error.to_string()),
                     )
                     .await;
                     return;
@@ -356,33 +370,15 @@ fn is_interrupted_error(error: &ClientError) -> bool {
     error.to_string().contains("chat session interrupted")
 }
 
-async fn finish_observation_interrupted(
+/// Deliver an observation's terminal state: the request messages for state
+/// sync plus a single error event. Callers choose the marker: cancellations
+/// surface as interruptions (never a success footer), other failures wrapped
+/// as daemon errors.
+async fn finish_observation_terminal(
     event_tx: &mpsc::Sender<ChatEvent>,
     result_tx: Option<oneshot::Sender<AgentTurnResult>>,
     binding: &ChatSessionResolveResult,
-) {
-    // A cancelled observation is a cancelled turn, not a completed one:
-    // surfacing `Done` here renders a plain success footer for something the
-    // user interrupted. An explicit interrupted error keeps the marker.
-    if let Some(result_tx) = result_tx {
-        let messages = chat_request_to_core(binding.request.clone()).messages;
-        let _ = result_tx.send(AgentTurnResult {
-            messages,
-            failed_turn: None,
-        });
-    }
-    let _ = event_tx
-        .send(ChatEvent::Error(ChatFailure::invalid(
-            "chat session interrupted",
-        )))
-        .await;
-}
-
-async fn finish_observation_error(
-    event_tx: &mpsc::Sender<ChatEvent>,
-    result_tx: Option<oneshot::Sender<AgentTurnResult>>,
-    binding: &ChatSessionResolveResult,
-    error: String,
+    error: ChatFailure,
 ) {
     if let Some(result_tx) = result_tx {
         let messages = chat_request_to_core(binding.request.clone()).messages;
@@ -391,7 +387,7 @@ async fn finish_observation_error(
             failed_turn: None,
         });
     }
-    let _ = event_tx.send(ChatEvent::Error(daemon_failure(error))).await;
+    let _ = event_tx.send(ChatEvent::Error(error)).await;
 }
 
 #[cfg(test)]
@@ -887,9 +883,9 @@ mod tests {
 
     #[test]
     fn interrupted_error_detects_user_cancellation_failure() {
-        let chat = ClientError::Chat(Box::new(
-            kxai_protocol::ChatFailure::invalid("chat session interrupted"),
-        ));
+        let chat = ClientError::Chat(Box::new(kxai_protocol::ChatFailure::invalid(
+            "chat session interrupted",
+        )));
         assert!(is_interrupted_error(&chat));
     }
 

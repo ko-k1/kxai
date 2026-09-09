@@ -99,6 +99,31 @@ New compaction archives are structured JSON documents with version, session
 identity, counts, agent/model, cumulative usage, telemetry, compaction record,
 and removed messages. Existing raw `.jsonl` archives are preserved unchanged.
 
+## Turn footers and retry sidecar
+
+Each session directory may additionally contain:
+
+- `footers.jsonl`: one versioned `{"version":1,"footer":{...}}` line per
+  completed turn, with the agent name, model, elapsed text, optional status
+  (`interrupted` / `error: ...`), and the raw `messages.jsonl` count the
+  footer follows (`after_message_count`). Footers render as the
+  `Agent · model · elapsed[ · status]` transcript marker and are re-emitted
+  on session load (anchors at or below `compact_head` are dropped; anchors
+  past the end clamp to the transcript end so a marker is never lost).
+- `pending_retry.json`: a single-slot versioned
+  `{"version":1,"retry":{"messages":[...],"retry_allowed":bool}}` document
+  holding an interrupted/failed turn's prepared messages. It survives any
+  number of close/reopen cycles until a later turn completes or a new turn
+  abandons it, at which point it is cleared back to `retry: null`. Older
+  documents without `retry_allowed` load as retry-allowed; missing, empty,
+  or corrupt sidecars load as absent without failing session load.
+
+Interrupted prompts also merge into `messages.jsonl` as plain history at
+interrupt time, so later turns complete around them in order. Placeholder
+pruning never removes a session holding footers or a staged retry, and
+newly created sessions fall back to the staged retry prompt for their title
+when the queued input was already consumed.
+
 Startup dual-reads the old bare index, unversioned `StoredMessage` lines, and
 legacy `{role,content,...}` lines. Successful startup rewrites the index and
 message log to version 1 without changing compact head, token usage,

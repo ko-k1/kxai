@@ -647,9 +647,13 @@ impl App {
                 has_telemetry_update,
                 agent: tab.chat.current_agent.name().to_string(),
                 model: tab.chat.model_name.clone(),
+                // The "/retry" queue slot carries no prompt text (the worker
+                // resumes from the failed turn): never let it become the
+                // session title — fall back to the staged retry prompt.
                 title: tab
                     .chat
                     .queued_turn_prompt()
+                    .filter(|prompt| *prompt != crate::model::chat::RETRY_QUEUED_INPUT)
                     .map(normalize_session_title)
                     .filter(|title| !title.is_empty()),
                 token_usage: tab.chat.token_usage,
@@ -703,6 +707,12 @@ impl App {
         if busy || self.chat.pending_live_observations.contains_key(&tab_id) {
             return;
         }
+        // A compaction is rewriting this tab: attaching now would rebuild
+        // around pre-compaction messages and let a remote completion
+        // overwrite the compacted state. The next tick retries.
+        if self.chat.pending_compactions.contains_key(&tab_id) {
+            return;
+        }
         self.chat
             .live_observation_checks
             .insert(tab_id, std::time::Instant::now());
@@ -743,9 +753,7 @@ impl App {
         let suppressed = observed
             .and_then(|tab| tab.chat.live_observation_suppressed_until)
             .is_some_and(|deadline| std::time::Instant::now() < deadline);
-        // A manual interrupt or completed observation leaves the tab paused:
-        // do not auto re-reattach and re-emit the "Attached" notification.
-        // Only an explicit user action (a new turn, a fresh observation) resumes.
+        // A paused tab stays paused until an explicit user action resumes it.
         let stopped = observed.is_some_and(|tab| tab.chat.live_observation_stopped);
         if busy
             || stopped
@@ -779,11 +787,10 @@ impl App {
             {
                 let endpoint = endpoint.clone();
                 let conversation_id = conversation_id.to_string();
-                tab.chat.live_observation_interrupted = true;
                 tab.chat.live_observation_stopped = true;
                 tokio::spawn(async move {
-                    let _ = crate::daemon::cancel_live_conversation(endpoint, conversation_id)
-                        .await;
+                    let _ =
+                        crate::daemon::cancel_live_conversation(endpoint, conversation_id).await;
                 });
             }
             tab.chat.interrupt();
@@ -833,13 +840,13 @@ impl App {
                     {
                         if !should_attach_live_observation(
                             observation.status,
-                            observation.initial_messages.len(),
-                            tab.chat.messages.len(),
+                            &observation.initial_messages,
+                            &tab.chat.messages,
+                            tab.chat.pending_retry_turn(),
                         ) {
-                            // Stale replay: the daemon session ended with
-                            // nothing the tab doesn't already show. Attaching
-                            // would only rebuild the transcript (visible
-                            // flash) and replay a completion already recorded.
+                            // Stale or already-held replay: attaching would
+                            // only rebuild the transcript (visible flash) and
+                            // re-report a recorded terminal.
                             continue;
                         }
                         let live = observation.status == ChatSessionStatus::Running;
@@ -1054,12 +1061,11 @@ impl App {
     }
 
     pub fn focus_chat_tab_index(&mut self, index: usize) {
-        let tab_id = self.chat.workspace.as_ref().and_then(|workspace| {
-            workspace
-                .session_tab_ids()
-                .get(index)
-                .copied()
-        });
+        let tab_id = self
+            .chat
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.session_tab_ids().get(index).copied());
         if let Some(tab_id) = tab_id
             && let Some(workspace) = self.chat.workspace.as_mut()
         {
@@ -1784,18 +1790,60 @@ fn session_display_title(info: &crate::session::SessionInfo) -> String {
     }
 }
 
-/// Whether an observed daemon conversation is worth attaching to.
+/// Whether attaching to the observed daemon conversation adds anything the
+/// tab doesn't already show.
 ///
-/// A non-running session whose messages the tab already holds brings no new
-/// content: attaching would only rebuild the transcript (visible flash) and
-/// replay a completion the transcript already recorded. Running sessions and
-/// sessions with newer messages always attach.
+/// - Running sessions always attach: live output is worth following.
+/// - Completed sessions attach only with more messages than the tab holds;
+///   a replay without new content only rebuilds the transcript (visible
+///   flash) and re-reports a recorded completion — and unlike a failure it
+///   always carries an answer worth catching up on, so the staged prompt
+///   never counts as held here.
+/// - Failed sessions attach only when their request goes beyond what the tab
+///   holds (sent messages plus the staged retry prompt, which never reached
+///   `messages`): every TUI turn runs on the daemon, so replaying an
+///   already-held failure stacks a daemon-wrapped duplicate marker for a
+///   single provider call.
 fn should_attach_live_observation(
     status: ChatSessionStatus,
-    initial_len: usize,
-    known_len: usize,
+    initial: &[ChatMessage],
+    messages: &[ChatMessage],
+    staged_retry: Option<&[ChatMessage]>,
 ) -> bool {
-    status == ChatSessionStatus::Running || initial_len > known_len
+    match status {
+        ChatSessionStatus::Running => true,
+        ChatSessionStatus::Completed => initial.len() > messages.len(),
+        ChatSessionStatus::Failed => !failed_request_already_held(messages, staged_retry, initial),
+    }
+}
+
+/// Whether the whole failed request is already visible locally: a prefix of
+/// the sent messages plus any staged (not yet tail-matching) retry prompt.
+fn failed_request_already_held(
+    messages: &[ChatMessage],
+    staged_retry: Option<&[ChatMessage]>,
+    request: &[ChatMessage],
+) -> bool {
+    let staged: &[ChatMessage] = match staged_retry {
+        Some(staged)
+            if !staged.is_empty()
+                && !crate::model::chat::message_tail_matches(messages, staged) =>
+        {
+            staged
+        }
+        _ => &[],
+    };
+    if request.len() > messages.len() + staged.len() {
+        return false;
+    }
+    request.iter().enumerate().all(|(index, expected)| {
+        let held = if index < messages.len() {
+            &messages[index]
+        } else {
+            &staged[index - messages.len()]
+        };
+        expected.role == held.role && expected.content == held.content
+    })
 }
 
 #[cfg(test)]
@@ -1803,30 +1851,184 @@ mod tests {
     use super::*;
     use kxai_protocol::ChatSessionStatus;
 
+    #[tokio::test]
+    async fn monitor_skips_tabs_with_pending_compaction() {
+        use async_trait::async_trait;
+        use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
+        use kxai_core::tool::ToolDef;
+        use kxai_protocol::DaemonEndpoint;
+        use std::sync::Arc;
+
+        struct NoopBackend;
+        #[async_trait]
+        impl ChatBackend for NoopBackend {
+            async fn chat(
+                &self,
+                _messages: &[kxai_core::tool::ChatMessage],
+                _system_prompt: Option<&str>,
+                _tools: &[ToolDef],
+            ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+                Ok(ChatResponse {
+                    content: String::new(),
+                    reasoning: String::new(),
+                    reasoning_signature: None,
+                    provider_state: None,
+                    tool_calls: Vec::new(),
+                    token_usage: 0,
+                    telemetry: None,
+                })
+            }
+        }
+
+        let root =
+            std::env::temp_dir().join(format!("kxai-monitor-compact-{}", uuid::Uuid::now_v7()));
+        let mut app = super::super::App::new_disconnected();
+        app.session.store = SessionStore::new(&root);
+        app.set_chat_model(ChatModel::new(
+            Arc::new(NoopBackend),
+            Vec::new(),
+            ChatConfig::default(),
+        ));
+        let tab_id = app.chat.workspace.as_ref().unwrap().focused_tab_id();
+        let session_id = uuid::Uuid::now_v7();
+        app.chat
+            .workspace
+            .as_mut()
+            .unwrap()
+            .tab_mut(tab_id)
+            .unwrap()
+            .session_id = Some(session_id);
+        // Dead port: queueing only spawns the resolver, which is enough to
+        // observe whether the monitor attempted an attach.
+        app.connection
+            .chat_daemon_endpoint
+            .replace(Some(DaemonEndpoint::loopback(1)));
+
+        // Control: idle tab with no compaction queues an observation.
+        app.monitor_focused_live_chat();
+        assert_eq!(app.chat.pending_live_observations.len(), 1);
+        app.chat.pending_live_observations.clear();
+        app.chat.live_observation_checks.clear();
+
+        // With a compaction rewriting the transcript, no attach is queued.
+        let (_compactor_tx, compactor_rx) = tokio::sync::oneshot::channel();
+        app.chat.pending_compactions.insert(
+            tab_id,
+            PendingCompaction {
+                session_id,
+                raw_message_count: 0,
+                removed: Vec::new(),
+                kept: Vec::new(),
+                agent: "Ask".into(),
+                model: "test".into(),
+                queued_turn: None,
+                before_tokens: 0,
+                base_usage: 0,
+                base_telemetry: None,
+                rx: compactor_rx,
+                _task: crate::supervisor::OwnedTask::new(tokio::spawn(async {})),
+            },
+        );
+        app.monitor_focused_live_chat();
+        assert!(
+            app.chat.pending_live_observations.is_empty(),
+            "observation must wait for the compaction to land"
+        );
+
+        // Once the compaction lands, observation resumes.
+        app.chat.pending_compactions.remove(&tab_id);
+        app.monitor_focused_live_chat();
+        assert_eq!(app.chat.pending_live_observations.len(), 1);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
-    fn attach_gate_skips_stale_replays_but_keeps_live_and_newer() {
-        // Genuinely live elsewhere: always attach.
+    fn attach_gate_skips_replays_without_new_content() {
+        use kxai_core::tool::ChatMessage;
+
+        let user = |content: &str| ChatMessage::user(content);
+        // Live elsewhere: always attach, even with nothing new.
         assert!(should_attach_live_observation(
             ChatSessionStatus::Running,
-            3,
-            3
+            &[],
+            &[user("a")],
+            None,
         ));
-        // Dead session with newer messages: attach to catch up.
+        // Completed with newer messages: attach to catch up; without: skip.
         assert!(should_attach_live_observation(
             ChatSessionStatus::Completed,
-            5,
-            3
+            &[user("a"), user("b")],
+            &[user("a")],
+            None,
         ));
-        // Dead session with nothing new: skip (no flash, no replay).
-        for status in [ChatSessionStatus::Completed, ChatSessionStatus::Failed] {
-            assert!(
-                !should_attach_live_observation(status, 3, 3),
-                "stale {status:?} replay must not attach"
-            );
-            assert!(
-                !should_attach_live_observation(status, 2, 3),
-                "shorter dead session must not attach"
-            );
-        }
+        assert!(!should_attach_live_observation(
+            ChatSessionStatus::Completed,
+            &[user("a")],
+            &[user("a")],
+            None,
+        ));
+        assert!(!should_attach_live_observation(
+            ChatSessionStatus::Completed,
+            &[],
+            &[user("a")],
+            None,
+        ));
+        // Failed replay of the staged prompt (never reached `messages`):
+        // skip; with genuinely new content: attach.
+        assert!(!should_attach_live_observation(
+            ChatSessionStatus::Failed,
+            &[user("a")],
+            &[],
+            Some(&[user("a")][..]),
+        ));
+        assert!(should_attach_live_observation(
+            ChatSessionStatus::Failed,
+            &[user("a"), user("b")],
+            &[user("a")],
+            None,
+        ));
+    }
+
+    #[test]
+    fn failed_replay_of_held_request_skips_but_new_failures_attach() {
+        use kxai_core::tool::ChatMessage;
+
+        let hello = || ChatMessage::user("hello");
+        let bye = || ChatMessage::user("bye");
+        // The reported bug: outputless local failure, prompt only in the
+        // staged retry, daemon replaying the same failed request.
+        assert!(failed_request_already_held(
+            &[],
+            Some(&[hello()][..]),
+            &[hello()]
+        ));
+        // Merged prompt (interrupt) with the sidecar tail still staged:
+        // the tail-match keeps the prompt counted exactly once.
+        assert!(failed_request_already_held(
+            &[hello()],
+            Some(&[hello()][..]),
+            &[hello()]
+        ));
+        // Daemon behind the tab: nothing new to report.
+        assert!(failed_request_already_held(
+            &[hello(), bye()],
+            None,
+            &[hello()]
+        ));
+        // Genuinely new failed content: the tab must catch up.
+        assert!(!failed_request_already_held(
+            &[hello()],
+            None,
+            &[hello(), bye()]
+        ));
+        // Same count, different prompt: a different failure, must attach.
+        assert!(!failed_request_already_held(
+            &[],
+            Some(&[hello()][..]),
+            &[bye()]
+        ));
+        // No staged retry and nothing held: nothing to compare against.
+        assert!(!failed_request_already_held(&[], None, &[hello()]));
     }
 }
