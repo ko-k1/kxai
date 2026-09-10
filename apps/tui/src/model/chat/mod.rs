@@ -177,6 +177,12 @@ pub(crate) fn format_turn_footer(
     text
 }
 
+/// Whether a footer rendered by [`format_turn_footer`] carries a status
+/// (interrupted/error) rather than marking a completed turn.
+pub(crate) fn turn_footer_has_status(text: &str) -> bool {
+    text.splitn(4, '|').count() == 4
+}
+
 /// Whether `prepared` already closes `messages`.
 /// Full equality: same role, content, tool intent, reasoning and trust.
 /// A subset check (role+content only) aliases distinct turns and drops the

@@ -817,6 +817,52 @@ async fn retry_after_completed_tool_does_not_execute_tool_twice() {
     assert_eq!(executions.load(Ordering::SeqCst), 1);
 }
 
+struct AlwaysFailBackend;
+
+#[async_trait]
+impl ChatBackend for AlwaysFailBackend {
+    async fn chat(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, ChatFailure> {
+        Err(ChatFailure::invalid("still failing"))
+    }
+}
+
+#[tokio::test]
+async fn failed_checkpoint_retry_keeps_its_prompt_retryable() {
+    // A prompt already in history (merged after an interrupt/error) is
+    // retried from the tail; failing again must not drop it for good.
+    let mut agent = ConversationalAgent::new(
+        Arc::new(AlwaysFailBackend),
+        Vec::new(),
+        ChatConfig::default(),
+    );
+    agent.conversation.messages = vec![
+        ChatMessage::user("earlier"),
+        ChatMessage::assistant("answer"),
+        ChatMessage::user("merged prompt"),
+    ];
+    agent.restore_failed_turn(kxai_core::chat::FailedTurn::checkpoint(2, 3));
+
+    let (tx, _rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+    assert!(agent.retry_failed_turn(tx).await.is_err());
+
+    let failed = agent.failed_turn().expect("retry still offered");
+    let mut recovered = agent.conversation.messages[..failed.turn_start].to_vec();
+    if failed.checkpoint_len == failed.turn_start {
+        recovered.extend(failed.prepared.iter().cloned());
+    } else {
+        recovered = agent.conversation.messages[..failed.checkpoint_len].to_vec();
+    }
+    assert_eq!(
+        recovered.last().map(|message| message.content.as_str()),
+        Some("merged prompt")
+    );
+}
+
 #[tokio::test]
 async fn uncertain_interruption_disables_retry() {
     let backend = Arc::new(TestBackend::new());

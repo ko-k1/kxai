@@ -98,19 +98,9 @@ impl ChatModel {
                 .iter()
                 .find(|message| message.is_direct_user_request())
             {
-                // Outputless restore: with nothing but markers present, move
-                // them below the recovered prompt so it reads in live order
-                // (prompt, then marker). With real history the prompt is the
-                // newest turn and correctly stays last.
-                let only_markers = self
-                    .entries
-                    .iter()
-                    .all(|entry| entry.kind == ChatEntryKind::ResponseFooter);
-                let moved_markers: Vec<ChatEntry> = if only_markers {
-                    std::mem::take(&mut self.entries)
-                } else {
-                    Vec::new()
-                };
+                // Markers that belong to the recovered prompt move below it
+                // so it reads in live order (prompt, then marker).
+                let moved_markers = self.take_recovered_prompt_markers();
                 self.push_prompt_separator(Local::now());
                 self.entries.push(ChatEntry {
                     kind: ChatEntryKind::UserMessage,
@@ -133,6 +123,37 @@ impl ChatModel {
         self.mark_retry_turn_synced();
         self.notify_warn("Recovered an incomplete turn; use /retry to send it once.");
         self.scroll_to_end();
+    }
+
+    /// Drain the markers a prepared (unpersisted) retry prompt owns.
+    ///
+    /// Outputless restore: with nothing but markers present, all of them
+    /// belong to the prompt. With history, only failure markers trailing a
+    /// completed turn's marker do: a success footer closes its turn, so later
+    /// failures at the same anchor can only be the recovered prompt's (the
+    /// shape older sessions persisted before errors merged their prompt).
+    /// Without such a success marker the trailing markers stay put, since
+    /// they may close a merged prompt already in history.
+    fn take_recovered_prompt_markers(&mut self) -> Vec<ChatEntry> {
+        if self
+            .entries
+            .iter()
+            .all(|entry| entry.kind == ChatEntryKind::ResponseFooter)
+        {
+            return std::mem::take(&mut self.entries);
+        }
+        let trailing_start = self
+            .entries
+            .iter()
+            .rposition(|entry| entry.kind != ChatEntryKind::ResponseFooter)
+            .map_or(0, |index| index + 1);
+        let last_success = self.entries[trailing_start..]
+            .iter()
+            .rposition(|entry| !super::turn_footer_has_status(&entry.text));
+        match last_success {
+            Some(offset) => self.entries.split_off(trailing_start + offset + 1),
+            None => Vec::new(),
+        }
     }
 
     #[cfg(test)]

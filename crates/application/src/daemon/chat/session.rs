@@ -1,0 +1,451 @@
+//! One daemon-owned provider stream with bounded replay for many attachments.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use kxai_protocol::{
+    ChatCompletionParams, ChatCompletionResult, ChatFailure, ChatSessionDelta, ChatSessionStatus,
+    ChatStreamDelta,
+};
+use tokio::sync::{Mutex, broadcast, mpsc};
+use tokio::task::JoinHandle;
+
+const CHAT_SESSION_REPLAY_CAPACITY: usize = 4_096;
+const CHAT_SESSION_BROADCAST_CAPACITY: usize = 256;
+
+const STATUS_RUNNING: u8 = 0;
+const STATUS_COMPLETED: u8 = 1;
+const STATUS_FAILED: u8 = 2;
+
+pub(super) type SessionTerminal = Result<ChatCompletionResult, ChatFailure>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ChatSessionError {
+    #[error("chat session is unavailable")]
+    NotFound,
+    #[error(
+        "chat session replay is no longer available at cursor {requested}; oldest retained cursor is {oldest}"
+    )]
+    ReplayGap { requested: u64, oldest: u64 },
+    #[error("chat session cursor {requested} is ahead of next cursor {next}")]
+    CursorAhead { requested: u64, next: u64 },
+    #[error("chat session attachment disconnected")]
+    Detached,
+    #[error("{0}")]
+    Provider(ChatFailure),
+}
+
+/// Consistent point-in-time view of a session, read under one lock.
+pub(super) struct SessionSnapshot {
+    pub status: ChatSessionStatus,
+    pub next_cursor: u64,
+    pub terminal: Option<SessionTerminal>,
+}
+
+pub(super) struct ChatSession {
+    pub id: String,
+    pub request: ChatCompletionParams,
+    state: Mutex<ChatSessionState>,
+    updates: broadcast::Sender<SessionUpdate>,
+    status: AtomicU8,
+    task: Mutex<Option<JoinHandle<()>>>,
+}
+
+struct ChatSessionState {
+    replay: VecDeque<ChatSessionDelta>,
+    next_cursor: u64,
+    terminal: Option<SessionTerminal>,
+}
+
+#[derive(Clone)]
+enum SessionUpdate {
+    Delta(ChatSessionDelta),
+    Terminal,
+}
+
+impl ChatSession {
+    pub(super) fn new(id: String, request: ChatCompletionParams) -> Self {
+        let (updates, _) = broadcast::channel(CHAT_SESSION_BROADCAST_CAPACITY);
+        Self {
+            id,
+            request,
+            state: Mutex::new(ChatSessionState {
+                replay: VecDeque::new(),
+                next_cursor: 0,
+                terminal: None,
+            }),
+            updates,
+            status: AtomicU8::new(STATUS_RUNNING),
+            task: Mutex::new(None),
+        }
+    }
+
+    pub(super) async fn store_task(&self, handle: JoinHandle<()>) {
+        *self.task.lock().await = Some(handle);
+    }
+
+    pub(super) fn status(&self) -> ChatSessionStatus {
+        match self.status.load(Ordering::Acquire) {
+            STATUS_COMPLETED => ChatSessionStatus::Completed,
+            STATUS_FAILED => ChatSessionStatus::Failed,
+            _ => ChatSessionStatus::Running,
+        }
+    }
+
+    pub(super) async fn snapshot(&self) -> SessionSnapshot {
+        let state = self.state.lock().await;
+        let status = match state.terminal.as_ref() {
+            Some(Ok(_)) => ChatSessionStatus::Completed,
+            Some(Err(_)) => ChatSessionStatus::Failed,
+            None => ChatSessionStatus::Running,
+        };
+        SessionSnapshot {
+            status,
+            next_cursor: state.next_cursor,
+            terminal: state.terminal.clone(),
+        }
+    }
+
+    /// Replay deltas from `cursor`, follow live updates, then return the
+    /// terminal result shared by every attachment.
+    pub(super) async fn attach(
+        &self,
+        cursor: u64,
+        output: mpsc::Sender<ChatSessionDelta>,
+    ) -> Result<ChatCompletionResult, ChatSessionError> {
+        let mut updates = self.updates.subscribe();
+        let mut next_cursor = cursor;
+
+        loop {
+            let (replay, terminal) = self.replay_from(next_cursor).await?;
+            for delta in replay {
+                next_cursor = delta.cursor.saturating_add(1);
+                output
+                    .send(delta)
+                    .await
+                    .map_err(|_| ChatSessionError::Detached)?;
+            }
+            if let Some(terminal) = terminal {
+                return terminal.map_err(ChatSessionError::Provider);
+            }
+
+            match updates.recv().await {
+                Ok(SessionUpdate::Delta(delta)) if delta.cursor < next_cursor => {}
+                Ok(SessionUpdate::Delta(delta)) if delta.cursor == next_cursor => {
+                    next_cursor = next_cursor.saturating_add(1);
+                    output
+                        .send(delta)
+                        .await
+                        .map_err(|_| ChatSessionError::Detached)?;
+                }
+                Ok(SessionUpdate::Delta(_))
+                | Ok(SessionUpdate::Terminal)
+                | Err(broadcast::error::RecvError::Lagged(_)) => {
+                    // The next loop iteration recovers missed updates from the
+                    // replay buffer and observes terminal state atomically.
+                }
+                Err(broadcast::error::RecvError::Closed) => {
+                    return Err(ChatSessionError::NotFound);
+                }
+            }
+        }
+    }
+
+    pub(super) async fn publish(&self, delta: ChatStreamDelta) {
+        let sequenced = {
+            let mut state = self.state.lock().await;
+            let sequenced = ChatSessionDelta {
+                session_id: self.id.clone(),
+                cursor: state.next_cursor,
+                reasoning: delta.reasoning,
+                content: delta.content,
+                retry: delta.retry,
+            };
+            state.next_cursor = state.next_cursor.saturating_add(1);
+            state.replay.push_back(sequenced.clone());
+            if state.replay.len() > CHAT_SESSION_REPLAY_CAPACITY {
+                state.replay.pop_front();
+            }
+            sequenced
+        };
+        let _ = self.updates.send(SessionUpdate::Delta(sequenced));
+    }
+
+    /// Record the terminal result once. Returns `false` (and drops
+    /// `terminal`) when another result was already recorded.
+    pub(super) async fn finish(&self, terminal: SessionTerminal) -> bool {
+        let status = if terminal.is_ok() {
+            STATUS_COMPLETED
+        } else {
+            STATUS_FAILED
+        };
+        if self
+            .status
+            .compare_exchange(STATUS_RUNNING, status, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        self.state.lock().await.terminal = Some(terminal);
+        let _ = self.updates.send(SessionUpdate::Terminal);
+        true
+    }
+
+    /// Abort provider execution and fail every attachment. Returns `false`
+    /// when the session reached a terminal state first.
+    pub(super) async fn interrupt(&self) -> bool {
+        if self.status() != ChatSessionStatus::Running {
+            return false;
+        }
+        let handle = self.task.lock().await.take();
+        if let Some(handle) = handle {
+            handle.abort();
+        }
+        self.finish(Err(ChatFailure::invalid("chat session interrupted")))
+            .await
+    }
+
+    async fn replay_from(
+        &self,
+        cursor: u64,
+    ) -> Result<(Vec<ChatSessionDelta>, Option<SessionTerminal>), ChatSessionError> {
+        let state = self.state.lock().await;
+        if cursor > state.next_cursor {
+            return Err(ChatSessionError::CursorAhead {
+                requested: cursor,
+                next: state.next_cursor,
+            });
+        }
+        if let Some(oldest) = state.replay.front().map(|delta| delta.cursor)
+            && cursor < oldest
+        {
+            return Err(ChatSessionError::ReplayGap {
+                requested: cursor,
+                oldest,
+            });
+        }
+        Ok((
+            state
+                .replay
+                .iter()
+                .filter(|delta| delta.cursor >= cursor)
+                .cloned()
+                .collect(),
+            state.terminal.clone(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::*;
+
+    fn request() -> ChatCompletionParams {
+        ChatCompletionParams {
+            profile_name: None,
+            messages: Vec::new(),
+            system_prompt: None,
+            tools: Vec::new(),
+            request_context: Default::default(),
+        }
+    }
+
+    fn completion(content: &str) -> ChatCompletionResult {
+        ChatCompletionResult {
+            content: content.into(),
+            reasoning: String::new(),
+            reasoning_signature: None,
+            provider_state: None,
+            tool_calls: Vec::new(),
+            token_usage: 1,
+            telemetry: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn multiple_attachments_receive_identical_ordered_deltas() {
+        let session = Arc::new(ChatSession::new("shared".into(), request()));
+        let (first_tx, mut first_rx) = mpsc::channel(8);
+        let (second_tx, mut second_rx) = mpsc::channel(8);
+        let first = tokio::spawn({
+            let session = session.clone();
+            async move { session.attach(0, first_tx).await }
+        });
+        let second = tokio::spawn({
+            let session = session.clone();
+            async move { session.attach(0, second_tx).await }
+        });
+        tokio::task::yield_now().await;
+
+        session.publish(ChatStreamDelta::reasoning("thought")).await;
+        session.publish(ChatStreamDelta::content("answer")).await;
+        session.finish(Ok(completion("answer"))).await;
+
+        let first_deltas = vec![
+            first_rx.recv().await.unwrap(),
+            first_rx.recv().await.unwrap(),
+        ];
+        let second_deltas = vec![
+            second_rx.recv().await.unwrap(),
+            second_rx.recv().await.unwrap(),
+        ];
+        assert_eq!(first_deltas, second_deltas);
+        assert_eq!(
+            first_deltas
+                .iter()
+                .map(|delta| delta.cursor)
+                .collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        assert_eq!(first.await.unwrap().unwrap().content, "answer");
+        assert_eq!(second.await.unwrap().unwrap().content, "answer");
+    }
+
+    #[tokio::test]
+    async fn late_attachment_replays_from_cursor_without_duplicates() {
+        let session = Arc::new(ChatSession::new("late".into(), request()));
+        session.publish(ChatStreamDelta::content("zero")).await;
+        session.publish(ChatStreamDelta::content("one")).await;
+        session.finish(Ok(completion("done"))).await;
+
+        let (output, mut deltas) = mpsc::channel(8);
+        let result = session.attach(1, output).await.unwrap();
+        let delta = deltas.recv().await.unwrap();
+        assert_eq!(delta.cursor, 1);
+        assert_eq!(delta.content, "one");
+        assert!(deltas.recv().await.is_none());
+        assert_eq!(result.content, "done");
+    }
+
+    #[tokio::test]
+    async fn detached_client_does_not_terminate_session() {
+        let session = Arc::new(ChatSession::new("survives".into(), request()));
+        let (closed_output, closed_receiver) = mpsc::channel(1);
+        drop(closed_receiver);
+        let detached = tokio::spawn({
+            let session = session.clone();
+            async move { session.attach(0, closed_output).await }
+        });
+        tokio::task::yield_now().await;
+
+        session
+            .publish(ChatStreamDelta::content("before reconnect"))
+            .await;
+        assert!(matches!(
+            detached.await.unwrap(),
+            Err(ChatSessionError::Detached)
+        ));
+        assert_eq!(session.status(), ChatSessionStatus::Running);
+
+        session
+            .publish(ChatStreamDelta::content("after reconnect"))
+            .await;
+        session.finish(Ok(completion("complete"))).await;
+        let (output, mut deltas) = mpsc::channel(8);
+        let result = session.attach(0, output).await.unwrap();
+        assert_eq!(deltas.recv().await.unwrap().content, "before reconnect");
+        assert_eq!(deltas.recv().await.unwrap().content, "after reconnect");
+        assert_eq!(result.content, "complete");
+    }
+
+    #[tokio::test]
+    async fn slow_attachment_does_not_block_delta_production() {
+        let session = Arc::new(ChatSession::new("slow".into(), request()));
+        let (output, receiver) = mpsc::channel(1);
+        let attachment = tokio::spawn({
+            let session = session.clone();
+            async move { session.attach(0, output).await }
+        });
+        tokio::task::yield_now().await;
+
+        tokio::time::timeout(Duration::from_secs(1), async {
+            for index in 0..300 {
+                session
+                    .publish(ChatStreamDelta::content(index.to_string()))
+                    .await;
+            }
+        })
+        .await
+        .expect("slow attachment must not backpressure provider production");
+
+        drop(receiver);
+        assert!(matches!(
+            attachment.await.unwrap(),
+            Err(ChatSessionError::Detached)
+        ));
+    }
+
+    #[tokio::test]
+    async fn replay_gap_is_reported_explicitly() {
+        let session = ChatSession::new("bounded".into(), request());
+        for index in 0..=CHAT_SESSION_REPLAY_CAPACITY {
+            session
+                .publish(ChatStreamDelta::content(index.to_string()))
+                .await;
+        }
+        let (output, _receiver) = mpsc::channel(1);
+
+        assert!(matches!(
+            session.attach(0, output).await,
+            Err(ChatSessionError::ReplayGap {
+                requested: 0,
+                oldest: 1
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn finish_is_idempotent_when_called_sequentially() {
+        let session = Arc::new(ChatSession::new("idempotent".into(), request()));
+        let (output, _deltas) = mpsc::channel(8);
+        let attachment = tokio::spawn({
+            let session = session.clone();
+            async move { session.attach(0, output).await }
+        });
+        tokio::task::yield_now().await;
+
+        assert!(session.finish(Ok(completion("first"))).await);
+        assert!(!session.finish(Ok(completion("second"))).await);
+
+        let result = attachment.await.unwrap().unwrap();
+        assert_eq!(result.content, "first");
+    }
+
+    #[tokio::test]
+    async fn interrupt_aborts_stored_task_and_publishes_failure_once() {
+        let session = Arc::new(ChatSession::new("cancel".into(), request()));
+        let handle = tokio::spawn(async {
+            tokio::time::sleep(Duration::from_secs(1000)).await;
+        });
+        session.store_task(handle).await;
+
+        let (output, _deltas) = mpsc::channel(8);
+        let attachment = tokio::spawn({
+            let session = session.clone();
+            async move { session.attach(0, output).await }
+        });
+        tokio::task::yield_now().await;
+
+        assert!(session.interrupt().await);
+        assert!(!session.interrupt().await);
+
+        let result = attachment.await.unwrap();
+        assert!(result.is_err());
+        assert_eq!(session.status(), ChatSessionStatus::Failed);
+    }
+
+    #[tokio::test]
+    async fn interrupt_after_completion_is_a_no_op() {
+        let session = ChatSession::new("done".into(), request());
+        session.finish(Ok(completion("done"))).await;
+
+        assert!(!session.interrupt().await);
+        assert_eq!(
+            session.snapshot().await.status,
+            ChatSessionStatus::Completed
+        );
+    }
+}

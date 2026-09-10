@@ -205,7 +205,7 @@ impl ChatModel {
         // to checkpoint form, after which there is nothing left to stage.
         if !was_remote {
             self.stage_retry_sidecar();
-            self.merge_interrupted_prompt();
+            self.merge_failed_prompt();
         }
         let text = super::format_turn_footer(&agent, &model, &elapsed, status.as_deref());
         self.entries.push(ChatEntry {
@@ -275,15 +275,17 @@ impl ChatModel {
         self.set_pending_retry_turn(retry, retry_allowed);
     }
 
-    /// Merge an interrupted prepared prompt into `messages` as plain history,
-    /// converting the failed turn to checkpoint form so a retry continues
-    /// from the existing tail instead of sending it twice.
+    /// Merge a failed (interrupted or errored) prepared prompt into
+    /// `messages` as plain history, converting the failed turn to checkpoint
+    /// form so a retry continues from the existing tail instead of sending
+    /// it twice.
     ///
     /// Anchors stay put: this runs before the current turn's footer is
     /// staged, so every earlier footer already sits at or before the
-    /// insertion point. (Only the send-abandon path shifts anchors, because
-    /// there the footer predates the merged prompt.)
-    fn merge_interrupted_prompt(&mut self) {
+    /// insertion point, and the new footer anchors after the prompt. Left
+    /// unmerged, the footer would anchor before its prompt and reopen (or a
+    /// later send merging the abandoned prompt) would render it above it.
+    fn merge_failed_prompt(&mut self) {
         let Some(mut failed) = self.failed_turn.take() else {
             return;
         };
@@ -452,7 +454,9 @@ impl ChatModel {
             action: None,
         });
         if !was_remote {
+            // Stage before merging, as `terminate_active_turn` does.
             self.stage_retry_sidecar();
+            self.merge_failed_prompt();
             self.pending_turn_footers.push(PendingTurnFooter {
                 after_local_count: self.messages.len(),
                 agent: footer.agent,
@@ -1766,6 +1770,65 @@ mod tests {
         assert!(kinds.iter().any(|line| line.contains("error: boom")));
     }
 
+    #[test]
+    fn legacy_error_footer_after_completed_turn_moves_below_recovered_prompt() {
+        use crate::session::{StagedRetry, StoredMessage, StoredTurnFooter};
+
+        // Sessions written before errors merged their prompt: the error
+        // footer shares the completed turn's anchor, ahead of its prompt.
+        let stored = |message: ChatMessage| StoredMessage {
+            timestamp: chrono::Utc::now(),
+            message,
+            agent: "Ask".into(),
+            model: "big-pickle".into(),
+            token_usage: 0,
+        };
+        let footer = |status: Option<&str>| StoredTurnFooter {
+            after_message_count: 2,
+            agent: "Ask".into(),
+            model: "big-pickle".into(),
+            elapsed: "1s".into(),
+            status: status.map(Into::into),
+        };
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.restore_session(
+            vec![
+                stored(ChatMessage::user("first")),
+                stored(ChatMessage::assistant("answer")),
+            ],
+            0,
+            None,
+            None,
+            vec![footer(None), footer(Some("error: boom"))],
+            0,
+        );
+        chat.restore_retryable_turn(StagedRetry {
+            messages: vec![ChatMessage::user("second")],
+            retry_allowed: true,
+        });
+
+        let order: Vec<String> = chat
+            .entries
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.kind,
+                    ChatEntryKind::UserMessage | ChatEntryKind::ResponseFooter
+                )
+            })
+            .map(|entry| entry.text.clone())
+            .collect();
+        assert_eq!(
+            order,
+            vec![
+                "first".to_string(),
+                "Ask|big-pickle|1s".into(),
+                "second".into(),
+                "Ask|big-pickle|1s|error: boom".into(),
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn detached_observation_terminal_is_adopted_quietly_not_recorded_twice() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
@@ -2158,9 +2221,9 @@ mod tests {
         }
 
         assert!(!chat.agent_busy);
-        // The agent truncated back to the turn start: the prompt is absent
-        // from `messages` but staged for the retry sidecar.
-        assert!(chat.messages.is_empty());
+        // The agent truncated back to the turn start; the prompt then joins
+        // history (as on interrupt) and is still staged for the sidecar.
+        assert_eq!(chat.messages, vec![ChatMessage::user("failing prompt")]);
         assert_eq!(
             chat.pending_retry_turn(),
             Some([ChatMessage::user("failing prompt")].as_slice())
@@ -2169,10 +2232,26 @@ mod tests {
         assert_eq!(chat.pending_turn_footers().len(), 1);
         let footer = &chat.pending_turn_footers()[0];
         assert!(footer.status.as_deref().unwrap().starts_with("error:"));
-        assert_eq!(footer.after_local_count, 0);
+        // The error footer anchors after its prompt, never before it.
+        assert_eq!(footer.after_local_count, 1);
         // Retry stays available without duplicating the prompt.
         chat.retry_last_input();
         assert!(chat.has_queued_turn());
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+            chat.poll_events();
+            if !chat.agent_busy && !chat.has_queued_turn() {
+                break;
+            }
+        }
+        assert_eq!(
+            chat.messages
+                .iter()
+                .filter(|message| message.content == "failing prompt")
+                .count(),
+            1,
+            "retry must not resend the merged prompt"
+        );
     }
 
     #[test]

@@ -970,18 +970,27 @@ mod tests {
 
         let live = live_footer_text(&app);
         assert!(live.contains("error:"));
-        // The truncated prompt stays out of `messages`, staged for the
-        // retry sidecar instead of an orphan in history.
-        assert!(app.chat_model().unwrap().messages.is_empty());
+        // The errored prompt merges into history (as on interrupt) so its
+        // footer anchors after it, and is staged for the retry sidecar.
+        assert_eq!(
+            app.chat_model()
+                .unwrap()
+                .messages
+                .iter()
+                .map(|m| m.content.as_str())
+                .collect::<Vec<_>>(),
+            vec!["failing prompt"]
+        );
         assert!(app.chat_model().unwrap().retry_turn_needs_sync());
 
         app.sync_chat_session();
         let session_id = app.session.store.current_id.expect("session created");
 
-        // Close + reopen: error footer on disk, prompt in the sidecar.
+        // Close + reopen: prompt in history, error footer after it, retry
+        // still staged in the sidecar.
         let (restored, mut store) = restored_footer_texts(&root, session_id);
         assert_eq!(restored, vec![live.clone()]);
-        assert!(store.load_messages(session_id).is_empty());
+        assert_eq!(store.load_messages(session_id).len(), 1);
         // Untitled at creation (input already consumed): the title falls
         // back to the staged retry prompt instead of staying blank.
         let title = store
@@ -1462,6 +1471,173 @@ mod tests {
                 .filter(|c| *c == "first prompt")
                 .count(),
             1
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Succeeds every turn except the one whose newest prompt is `second prompt`.
+    struct FailSecondBackend;
+
+    #[async_trait::async_trait]
+    impl kxai_core::chat::ChatBackend for FailSecondBackend {
+        async fn chat(
+            &self,
+            messages: &[kxai_core::tool::ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[kxai_core::tool::ToolDef],
+        ) -> Result<kxai_core::chat::ChatResponse, kxai_core::chat::ChatFailure> {
+            if messages
+                .last()
+                .is_some_and(|message| message.content == "second prompt")
+            {
+                return Err(kxai_core::chat::ChatFailure::invalid("boom"));
+            }
+            Ok(kxai_core::chat::ChatResponse {
+                content: "ok".into(),
+                reasoning: String::new(),
+                reasoning_signature: None,
+                provider_state: None,
+                tool_calls: Vec::new(),
+                token_usage: 0,
+                telemetry: None,
+            })
+        }
+    }
+
+    /// Drive one turn to completion with a sync tick after every step,
+    /// matching the production event loop.
+    async fn run_synced_turn(app: &mut crate::app::App, prompt: &str) {
+        app.chat_model_mut().unwrap().send(prompt.into());
+        app.sync_chat_session();
+        for _ in 0..200 {
+            tokio::task::yield_now().await;
+            app.chat_model_mut().unwrap().poll_events();
+            app.sync_chat_session();
+            if !app.chat_model().unwrap().agent_busy && !app.chat_model().unwrap().has_queued_turn()
+            {
+                break;
+            }
+        }
+        assert!(!app.chat_model().unwrap().agent_busy);
+    }
+
+    /// Reopen exactly like `load_chat_session_model` (including retry
+    /// recovery) and list prompts and footers in render order.
+    fn reopened_prompts_and_footers(root: &std::path::Path, session_id: uuid::Uuid) -> Vec<String> {
+        use crate::model::chat::{ChatEntryKind, ChatModel};
+
+        let mut store = crate::session::SessionStore::new(root);
+        let info = store
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .unwrap()
+            .clone();
+        let (recovered, recovery_error) = store.load_recoverable_turn(session_id);
+        assert_eq!(recovery_error, None);
+        let mut reopened = ChatModel::new(
+            std::sync::Arc::new(super::test_support::NoopBackend),
+            Vec::new(),
+            kxai_core::chat::ChatConfig::default(),
+        );
+        reopened.restore_session(
+            store.load_messages(session_id),
+            info.token_usage,
+            info.last_telemetry.clone(),
+            info.auto_compact_override,
+            store.load_turn_footers(session_id),
+            info.compact_head,
+        );
+        if let Some(retry) = recovered {
+            reopened.restore_retryable_turn(retry);
+        }
+        reopened
+            .entries
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                ChatEntryKind::UserMessage => Some(entry.text.clone()),
+                ChatEntryKind::ResponseFooter if entry.text.contains("error:") => {
+                    Some("<error footer>".into())
+                }
+                ChatEntryKind::ResponseFooter => Some("<footer>".into()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn errored_turn_after_success_keeps_footer_below_its_prompt_after_reopen() {
+        let root = test_root("success-then-error");
+        let mut app = test_app(&root);
+        app.set_chat_model(crate::model::chat::ChatModel::new(
+            std::sync::Arc::new(FailSecondBackend),
+            Vec::new(),
+            kxai_core::chat::ChatConfig::default(),
+        ));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            run_synced_turn(&mut app, "first prompt").await;
+            run_synced_turn(&mut app, "second prompt").await;
+        });
+        let session_id = app.session.store.current_id.expect("session created");
+
+        let expected = vec![
+            "first prompt".to_string(),
+            "<footer>".into(),
+            "second prompt".into(),
+            "<error footer>".into(),
+        ];
+        // Stable across repeated reopens, and the retry is still offered.
+        for _ in 0..2 {
+            assert_eq!(reopened_prompts_and_footers(&root, session_id), expected);
+        }
+        assert!(
+            crate::session::SessionStore::new(&root)
+                .load_pending_retry(session_id)
+                .is_some_and(|retry| retry
+                    .messages
+                    .iter()
+                    .any(|message| message.content == "second prompt"))
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn new_turn_after_errored_turn_keeps_every_footer_in_order_after_reopen() {
+        let root = test_root("error-then-new-turn");
+        let mut app = test_app(&root);
+        app.set_chat_model(crate::model::chat::ChatModel::new(
+            std::sync::Arc::new(FailSecondBackend),
+            Vec::new(),
+            kxai_core::chat::ChatConfig::default(),
+        ));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            run_synced_turn(&mut app, "first prompt").await;
+            run_synced_turn(&mut app, "second prompt").await;
+            // The error footer is already on disk when the next turn starts.
+            run_synced_turn(&mut app, "third prompt").await;
+        });
+        let session_id = app.session.store.current_id.expect("session created");
+
+        assert_eq!(
+            reopened_prompts_and_footers(&root, session_id),
+            vec![
+                "first prompt".to_string(),
+                "<footer>".into(),
+                "second prompt".into(),
+                "<error footer>".into(),
+                "third prompt".into(),
+                "<footer>".into(),
+            ]
         );
 
         let _ = std::fs::remove_dir_all(root);

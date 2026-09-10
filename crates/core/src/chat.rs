@@ -301,10 +301,22 @@ impl ConversationalAgent {
                 "retry disabled because an interrupted tool may have produced side effects",
             ));
         }
-        if failed.checkpoint_len == failed.turn_start {
+        let prepared = if failed.checkpoint_len == failed.turn_start {
             self.conversation.messages.extend(failed.prepared.clone());
-        }
-        self.process_transaction(failed.turn_start, failed.prepared, events)
+            failed.prepared
+        } else if failed.prepared.is_empty() {
+            // A checkpoint with no prepared copy (the prompt lives only in
+            // history): carry the tail so a failure that rolls back to
+            // `turn_start` still has the prompt to offer for retry.
+            self.conversation
+                .messages
+                .get(failed.turn_start..failed.checkpoint_len)
+                .map(<[ChatMessage]>::to_vec)
+                .unwrap_or_default()
+        } else {
+            failed.prepared
+        };
+        self.process_transaction(failed.turn_start, prepared, events)
             .await
     }
 
