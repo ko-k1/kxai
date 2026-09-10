@@ -53,7 +53,7 @@ struct Agent {
 - Positive: Location-transparent — actors can migrate to other processes later
 - Negative: Actor model requires explicit timeout handling for all messages
 - Negative: Debugging message flows is harder than debugging synchronous code
-- Mitigation: Structured tracing (see ADR 0001 for event sourcing)
+- Mitigation: Structured tracing (see ADR-0001 for the observation model)
 
 ## Implementation
 

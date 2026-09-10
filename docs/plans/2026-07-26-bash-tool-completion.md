@@ -1,3 +1,11 @@
+---
+title: "Plan: Complete bash tool + add webfetch"
+tags: [plan, bash, process, webfetch, proposal]
+related: [../agents/worker-agent.md, ../core/workflow.md]
+priority: optional
+reading_order: 10
+---
+
 # Plan: Complete bash tool + add webfetch
 
 Status: **Future proposal, not a Current capability** as of 2026-07-26.

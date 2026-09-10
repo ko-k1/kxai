@@ -1,7 +1,7 @@
 ---
 title: Project Structure
 tags: [project, structure, crates, layout, dependencies]
-related: [architecture.md, configuration.md, ../migrations/phase-3-package-skeleton.md, ../migrations/phase-4-protocol-decomposition.md, ../migrations/phase-5-infrastructure-adapters.md, ../migrations/phase-6-agent-behaviors.md, ../migrations/phase-7-daemon-application.md, ../migrations/phase-8-typed-client-discovery.md, ../migrations/phase-9-cli-adapters.md, ../migrations/phase-10-tui-state-persistence.md, ../migrations/phase-11-gui-semantic-quarantine.md, ../migrations/phase-12-compatibility-release.md]
+related: [architecture.md, configuration.md, ../migrations/phase-12-compatibility-release.md]
 glossary: [Project Structure, Dependency Direction, SamplingBackend, DaemonClient]
 priority: required
 reading_order: 3
@@ -94,6 +94,8 @@ Owns deterministic domain behavior and ports:
 agent.rs       behavior/lifecycle ports
 chat.rs        chat loop contracts
 event.rs       observation bus and journal
+memory/        MemoryLayer/MemoryStore ports (trait only, no implementation)
+message.rs     shared message values
 model/         provider-neutral sampling conversation and context preparation
 repository.rs  Repository port and worker overlay
 runtime.rs     single-writer runtime and RuntimeHandle
@@ -116,8 +118,9 @@ Owns transport-neutral daemon protocol mechanics:
 error.rs   frame/JSON/I/O error categories
 frame.rs   bounded four-byte-length-prefixed JSON codec
 method.rs  typed RpcMethod and stable wire spellings
-chat/envelope/profile/provider/status/subscription/task.rs
-            canonical focused DTO facades
+agent.rs, chat.rs, envelope.rs, profile.rs, provider.rs, status.rs,
+subscription.rs, task.rs, workspace.rs
+           canonical focused DTO facades
 ```
 
 Transport consumers import DTOs from `kxai-protocol`. For one migration
@@ -150,6 +153,7 @@ Implements core ports using concrete resources:
 model/         sampling/chat adapters, provider construction, bounded HTTP
 repository/    in-memory/filesystem adapters and content-addressed stores
 tools/         project-scoped file, search, and structured-process adapters
+agent_profiles.rs profile/prompt loading with size limits
 process.rs     command policy and execution
 project_path.rs canonical project path resolver
 validation.rs  materialized-workspace Cargo validation
@@ -168,6 +172,7 @@ Owns behavior, not composition:
 ```text
 coordinator.rs       multi-file child-task coordination
 repository_tools.rs  repository-port-backed worker tools
+task_shape.rs        shared file-context validation for worker and coordinator
 worker/              validated context, factory, clock, prompt, observation,
                      and deterministic change extraction
 ```
@@ -190,10 +195,12 @@ daemon/
   application.rs     immutable task/agent/chat/event/status facade
   config.rs          file/override resolution and startup validation
   bootstrap.rs       runtime/provider/repository ownership
+  error.rs           typed daemon errors
   events.rs          cursor replay, lag recovery, and terminal gaps
   tasks.rs           typed task use cases and validation
   agents.rs          typed running-agent use cases
   chat.rs            provider-neutral chat use cases
+  provider_health.rs provider readiness tracking
 protocol_conversion.rs explicit wire/core chat conversion boundary
 ```
 
@@ -243,25 +250,7 @@ python scripts/check_dependency_boundaries.py
 cargo check --workspace --all-targets
 ```
 
-See the [Phase 3 migration guide](../migrations/phase-3-package-skeleton.md) and
-[Phase 4 protocol guide](../migrations/phase-4-protocol-decomposition.md) for
-package and protocol changes. See the
-[Phase 5 infrastructure guide](../migrations/phase-5-infrastructure-adapters.md)
-for adapter paths, production type renames, and resource limits. See the
-[Phase 6 behavior guide](../migrations/phase-6-agent-behaviors.md) and
-[Phase 7 daemon guide](../migrations/phase-7-daemon-application.md) for the
-application/agent and application/transport boundaries. See the
-[Phase 8 typed client guide](../migrations/phase-8-typed-client-discovery.md)
-for endpoint, discovery, strict framing, and subscription recovery changes.
-See the [Phase 9 CLI adapter guide](../migrations/phase-9-cli-adapters.md) for
-gateway, bootstrap, output, exit-status, and command compatibility changes.
-See the
-[Phase 10 TUI guide](../migrations/phase-10-tui-state-persistence.md) for
-state/effect ownership, bounded chat delivery, render snapshots, and session
-format/recovery changes. See the
-[Phase 11 GUI and semantic guide](../migrations/phase-11-gui-semantic-quarantine.md)
-for pure GUI behavior, active-client ownership, bounded event state, and the
-experimental semantic quarantine.
-The [Phase 12 compatibility guide](../migrations/phase-12-compatibility-release.md)
-consolidates all supported Rust, wire, endpoint, configuration, and persisted
-session migrations for the 0.1.0 release candidate.
+See the [0.1.0 compatibility migration guide](../migrations/phase-12-compatibility-release.md)
+for the consolidated package, protocol, adapter, agent, daemon, client, CLI,
+TUI, GUI, endpoint, configuration, and session migration contract. The
+per-phase guides (Phases 2–11) were retired after the 0.1.0 sign-off.

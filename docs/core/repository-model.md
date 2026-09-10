@@ -177,4 +177,4 @@ independently scoped agent operations. See the
 - [Workflow](workflow.md)
 - [Security model](security-model.md)
 - [Conversational agent](../agents/conversational-agent.md)
-- [Phase 2 migration guide](../migrations/phase-2-workspace-security.md)
+- [0.1.0 compatibility migration guide](../migrations/phase-12-compatibility-release.md)

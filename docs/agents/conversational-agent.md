@@ -3,6 +3,7 @@ title: Conversational Agent
 tags: [architecture, agent, conversational, tool-use, interactive]
 related: [../core/security-model.md, ../core/workflow.md, ../architecture/architecture.md]
 priority: required
+reading_order: 4
 ---
 
 # Conversational Agent
@@ -11,134 +12,95 @@ Status: **Current CLI/TUI chat behavior** as of 2026-07-26.
 
 ## Current implementation
 
-`ConversationalAgent` is the shared tool loop used by the CLI chat command and
-the TUI chat workspace. The GUI does not currently expose this chat flow.
-
-The implementation is split across these boundaries:
-
-- `crates/core/src/chat.rs` owns conversation state, confirmation events,
-  retries, token/context telemetry, and the shared tool loop.
-- `crates/core/src/tool.rs` owns the transport-neutral `Tool` interface.
-- `crates/infrastructure/src/tools/` implements project file, search, and
-  process adapters.
-- `crates/application/src/chat_tools/` composes local adapters with
-  daemon-backed child-task tools.
-- `apps/cli/src/commands/chat.rs` composes the self-contained CLI chat.
-- `apps/tui/src/app/config.rs` composes TUI tools from the active agent
-  profile's `ToolPermissions`.
-
-Provider-native tool calls are converted to the shared `ToolCall` and
-`ChatEvent` types before either UI renders them.
+`ConversationalAgent` is the shared tool loop behind the CLI chat command and
+the TUI chat workspace (the GUI has no chat flow). Ownership split:
+`core/chat.rs` (conversation state, confirmations, retries, telemetry, shared
+tool loop), `core/tool.rs` (transport-neutral `Tool` interface),
+`infrastructure/tools/` (file/search/process adapters),
+`application/chat_tools/` (local + daemon-backed child-task composition),
+`cli/commands/chat.rs` (self-contained CLI chat), `tui/app/config.rs` (TUI
+catalog from the active profile's `ToolPermissions`). Provider-native calls
+convert to shared `ToolCall`/`ChatEvent` before any UI renders them.
 
 ## Tool availability and authorization
 
-Tool presence is authorization. Confirmation is a separate interaction step:
-
-- `read = false` omits `search_files`, `grep_code`, and `read_file`.
-- `write = false` omits `write_file` and `run_agent_task`.
-- `execute = false` omits `run_command`.
-- A destructive tool that is present still emits `ConfirmRequest` unless the
-  session has already authorized it.
-
-Granting confirmation does not add an omitted tool and cannot override a
-profile permission. TUI profile prompts are loaded with the same profile whose
-permissions compose the tool catalog; fallback prompts only describe their
-fallback catalog.
-
-The self-contained CLI chat currently composes search, read, write, and
-in-process `run_agent_task`. It does not expose `run_command`. The TUI can
-expose daemon-backed `run_agent_task` only when it is connected to the same
-project root and the profile has write permission.
+Presence is authorization; confirmation is a separate step:
+`read = false` omits search/grep/read; `write = false` omits write-file and
+child coding tasks; `execute = false` omits process tools. A present
+destructive tool still emits `ConfirmRequest` until the session authorizes it —
+confirmation never adds an omitted tool or overrides a profile permission.
+TUI prompts load under the same profile that composes the catalog. Self-
+contained CLI chat offers search/read/write plus in-process `run_agent_task`
+(no `run_command`); the TUI offers daemon-backed `run_agent_task` only when
+connected to the same project root with write permission.
 
 ## Built-in tool contracts
 
-| Tool | Current arguments | Boundary |
+| Tool | Arguments | Boundary |
 |---|---|---|
-| `search_files` | `{ pattern, max_results? }` | Returns project-relative paths; ignores Git, session, internal store, and configured agent-ignore entries |
-| `grep_code` | `{ pattern, path_glob?, max_results? }` | Reads bounded regular files under the project |
-| `read_file` | `{ path, max_lines? }` | Reads a bounded regular file under the project |
-| `write_file` | `{ path, content, create_parents? }` | Writes bounded content under the project |
-| `run_command` | `{ program, args?, workdir?, timeout_secs? }` | Runs an allowlisted program directly; no shell command string is accepted |
-| `run_agent_task` | `{ description, targets?, kind?, agent? }` | Submits a child task through the local runtime or same-project daemon |
+| `search_files` | `{ pattern, max_results? }` | Project-relative paths; skips Git, session, internal store, agent-ignore entries |
+| `grep_code` | `{ pattern, path_glob?, max_results? }` | Bounded regular files under the project |
+| `read_file` | `{ path, max_lines? }` | Bounded regular file under the project |
+| `write_file` | `{ path, content, create_parents? }` | Bounded content under the project |
+| `run_command` | `{ program, args?, workdir?, timeout_secs? }` | Allowlisted program, direct exec, no shell string |
+| `run_agent_task` | `{ description, targets?, kind?, agent? }` | Child task via local runtime or same-project daemon |
 
-There is no implemented `ask_llm`, `run_coding_task`, chat undo store, or GUI
-chat tool catalog. Historical TUI sessions may still render old tool names, but
-that renderer compatibility does not make those tools available.
+No `ask_llm`, `run_coding_task`, chat undo store, or GUI chat catalog exists.
+Old TUI sessions may render retired tool names — renderer compatibility never
+makes those tools available.
 
 ## Project path boundary
 
-Interactive file operations use `ProjectPathResolver`:
-
-1. Inputs must be logical project-relative paths.
-2. Parent traversal, absolute/prefixed paths, non-portable path components,
-   and `.kxai/store` are rejected.
-3. Existing paths are canonicalized and must stay under the canonical project
-   root.
-4. Symlink or Windows reparse aliases that escape the root or resolve into
-   `.kxai/store` are rejected.
-5. Repository traversal rejects links and reparse points rather than following
-   them.
-6. Read, grep, prompt, ignore-file, and write inputs have explicit size limits.
-
-Search and grep output is project-relative. Callers that previously parsed
-absolute search output must migrate.
+Interactive file operations use `ProjectPathResolver`: logical
+project-relative inputs only; parent traversal, absolute/prefixed paths,
+non-portable components, and `.kxai/store` rejected; existing paths
+canonicalized under the project root; escaping symlinks/reparse aliases
+rejected; repository traversal never follows links; read/grep/prompt/ignore/
+write inputs size-limited. Search and grep output is project-relative —
+absolute-output parsers must migrate.
 
 ## Process boundary
 
-`run_command` accepts a program plus an argument array. It does not invoke a
-shell, so shell syntax and pipelines are not interpreted. `CommandPolicy`
-currently permits only `cargo`, `git`, and `rustc`, caps the timeout, rejects
-absolute/parent-relative path-bearing arguments, rejects response files, and
-resolves the working directory through `ProjectPathResolver`.
-
-This is an application authorization policy, not an operating-system sandbox.
-An authorized compiler, Cargo build script, Git hook, or executable found via
-the process environment runs with the kxai process's OS permissions and may use
-the network or other host resources. Use an external container/VM boundary for
-untrusted repositories. Confirmation means the user authorized the operation;
-it does not create filesystem, network, credential, or child-process isolation.
+`run_command` takes program plus argument array — no shell, no pipelines.
+`CommandPolicy` currently permits only `cargo`, `git`, and `rustc`, caps the
+timeout, rejects absolute/parent-relative path-bearing arguments and response
+files, and resolves the workdir through `ProjectPathResolver`. This is
+application authorization, not an OS sandbox: authorized compilers, build
+scripts, Git hooks, or PATH executables run with kxai's OS permissions and
+may use network or host resources — use an external container/VM boundary for
+untrusted repositories. Confirmation authorizes the operation; it creates no
+filesystem, network, credential, or child-process isolation.
 
 ## Child-task workflow
 
-Worker writes go to a private `WorkspaceRepository` overlay. The workflow then:
-
-1. forms a validated `WorkspaceView`;
-2. requires original hashes for modifications and deletions;
-3. materializes the base tree plus proposed create/modify/delete operations in
-   a temporary directory;
-4. runs configured validation against that materialized view;
-5. compares the validated proposed-file hashes with the bytes to be committed;
-6. submits the same changes to the repository, whose optimistic hash preflight
-   rejects stale base content;
-7. applies the multi-file transaction or restores all changed files on an
-   ordinary installation failure.
-
-Validation failure leaves the base repository unchanged. An interrupted
-filesystem transaction is preserved under `.kxai/store/transactions` and
-repository startup fails with `RepoError::InterruptedTransaction` so partial
-state is not silently presented as healthy.
+Worker writes land in a private `WorkspaceRepository` overlay; the workflow
+then forms a validated `WorkspaceView` (original hashes required for
+modify/delete), materializes base plus proposal in a temp directory, validates
+there, hash-binds validated bytes to commit bytes, and commits through
+optimistic preflight plus multi-file transaction (full restore on ordinary
+failure). See [Workflow](../core/workflow.md). Validation failure leaves the
+base unchanged; interrupted transactions persist under
+`.kxai/store/transactions` and fail startup with
+`RepoError::InterruptedTransaction` instead of presenting partial state.
 
 ## Events and continuation limits
 
-`ChatEvent` includes streamed tokens and thoughts, retry status, tool calls and
-results, confirmation requests, token/LLM telemetry, context warnings,
-completion, and structured failure.
-
-`ChatConfig::max_turns` is the size of one tool-loop chunk.
-`max_turn_continuations` allows additional chunks before the final loop limit.
-The default is 50 turns per chunk and four continuations. Context capacity is
-tracked separately through the optional model context window and TUI
-compaction settings.
+`ChatEvent` streams tokens and thoughts, retry status, tool calls/results,
+confirmation requests, token/LLM telemetry, context warnings, completion, and
+structured failure. `max_turns` (default 50) sizes one tool-loop chunk;
+`max_turn_continuations` (default 4) allows further chunks before the final
+limit. Context capacity tracks separately via the optional model window and
+TUI compaction settings.
 
 ## Known limits
 
-- File/path checks reduce accidental escape but do not defend against a
-  hostile same-user process racing filesystem entries after validation.
+- Path checks reduce accidental escape but not a hostile same-user process
+  racing entries after validation.
 - Process authorization is not an OS sandbox.
-- Repository crash recovery currently reports and preserves transaction
-  residue; it does not automatically replay a transaction manifest.
-- The TUI session/compaction subsystem remains a separate persistence boundary
-  scheduled for the later TUI refactor phase.
+- Crash recovery reports and preserves transaction residue; no automatic
+  manifest replay.
+- TUI session/compaction persistence is a separate versioned boundary outside
+  repository transactions.
 
 ## Related documents
 
@@ -146,4 +108,4 @@ compaction settings.
 - [Workflow](../core/workflow.md)
 - [Repository model](../core/repository-model.md)
 - [Architecture](../architecture/architecture.md)
-- [Phase 2 migration guide](../migrations/phase-2-workspace-security.md)
+- [0.1.0 compatibility migration guide](../migrations/phase-12-compatibility-release.md)

@@ -1,6 +1,10 @@
 ---
 title: Worker Agent
-last_updated: 2026-07-25
+tags: [agent, worker, coordinator, code-task, tool-loop]
+related: [agent-model.md, ../core/workflow.md, ../core/security-model.md, ../migrations/phase-12-compatibility-release.md]
+priority: required
+reading_order: 5
+last_updated: 2026-09-09
 ---
 
 # Worker Agent
@@ -83,5 +87,5 @@ Coordinator tests cover decomposition, capability/profile/budget propagation,
 completion without events, failure/cancellation cleanup, incomplete queries,
 and one-worker runtime progress.
 
-See the [Phase 6 migration guide](../migrations/phase-6-agent-behaviors.md) for
+See the [0.1.0 compatibility migration guide](../migrations/phase-12-compatibility-release.md) for
 the breaking Rust API mapping.

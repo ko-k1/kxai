@@ -148,4 +148,4 @@ tamper-evident audit log.
 - [Security model](security-model.md)
 - [Task system](task-system.md)
 - [Agent model](../agents/agent-model.md)
-- [Phase 2 migration guide](../migrations/phase-2-workspace-security.md)
+- [0.1.0 compatibility migration guide](../migrations/phase-12-compatibility-release.md)

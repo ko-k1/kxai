@@ -13,175 +13,78 @@ Status: **Future compression-pipeline design; no production implementation** as 
 
 ## Scope
 
-This page describes deterministic context reduction for task and agent context assembly before an AI invocation. It is not the chat `/compact` slash command.
-
-For chat/session compaction behavior, including the currently wired deterministic `/compact` command and the planned smart-compaction helpers, see [Smart Compaction Architecture](../architecture/smart-compaction.md).
+Deterministic context reduction for task/agent context assembly before an AI
+invocation — not the chat `/compact` command. For chat/session compaction
+(the wired `/compact` command and planned helpers), see [Smart Compaction
+Architecture](../architecture/smart-compaction.md).
 
 ## The Problem
 
-The #1 operational cost in AI agent systems is **context**. Every token passed to an LLM costs money, and every irrelevant token degrades response quality.
-
-The naive approach — dump the entire repository into the AI's context — fails for three reasons:
-1. **Token cost** — A medium-sized repo can be 100k+ tokens. That's $1-5 per invocation.
-2. **Reasoning quality** — LLMs perform worse with noisy context (the "needle in a haystack" problem).
-3. **Latency** — More tokens = slower response, regardless of relevance.
-
-The solution is **knowledge compression**: the system side (deterministic) reduces task, memory, and repository information to the minimal semantic subset before invoking AI.
-
-```
-Raw Repository (100k+ tokens)
-    │
-    ▼
-┌─────────────────────────────────────┐
-│        Knowledge Compression        │
-│                                     │
-│  1. Scope Determination             │
-│     └── Dependency Pruning          │
-│  2. Graph Reduction                 │
-│  3. Semantic Retrieval              │
-│  4. Summarization                   │
-│  5. Relevance Scoring               │
-└─────────────────────────────────────┘
-    │
-    ▼
-Compressed Context (2-5k tokens)
-Full coverage of relevant information
-Minimal noise from unrelated code
-```
+Context is the #1 operational cost: every token costs money, and irrelevant
+tokens degrade reasoning (needle-in-a-haystack) while adding latency. Dumping
+a whole repository (100k+ tokens) into context fails on all three axes. The
+system side must deterministically reduce task, memory, and repository
+information to the minimal semantic subset first: 100k+ raw tokens in,
+2–5k covered-but-clean tokens out.
 
 ## Compression Pipeline
 
-### 1. Scope Determination
+```
+Scope Determination (dependency pruning) → Graph Reduction →
+Semantic Retrieval → Summarization → Relevance Scoring
+```
 
-Based on the task, determine what is **in scope** and what is **out of scope**:
+**1. Scope Determination** — from the task spec (target module), dependency
+graph (transitive imports), impact analysis (affected symbols), and ownership
+boundaries:
 
 ```rust
-struct Scope {
-    target_files: Vec<PathBuf>,      // Files this task modifies
-    dependency_files: Vec<PathBuf>,  // Files this task reads
-    relevant_symbols: Vec<SymbolId>, // Symbols this task touches
-    relevant_traits: Vec<TraitId>,   // Traits this task implements
-}
+struct Scope { target_files: Vec<PathBuf>,      // this task modifies
+               dependency_files: Vec<PathBuf>,  // this task reads
+               relevant_symbols: Vec<SymbolId>,
+               relevant_traits: Vec<TraitId> }
 ```
 
-Derived from:
-- Task specification (target module)
-- Dependency graph (transitive imports)
-- Impact analysis (affected symbols)
-- Ownership boundaries
+**2. Dependency Pruning** — keep direct dependencies and used public APIs;
+prune barely-referenced files, unused code paths, and runtime-only concerns
+(e.g. 8 candidate files → 4 loaded).
 
-### 2. Dependency Pruning
+**3. Graph Reduction** — keep only the task-relevant subgraph (e.g. for an
+AuthService change: `auth → db (user queries)`, `auth → models (token)`,
+`auth → cache (session)`), not the full `auth → db → models → cache → api → ui → infra` chain.
 
-Not all dependencies are equal. Prune aggressively:
+**4. Summarization** — full content for files the task modifies; dependency
+files collapse to module path, exports, relevant signatures, and their own
+dependencies.
 
-```
-Full dependency chain:
-  auth/service.rs
-    ├── db/user.rs          (KEEP: direct dependency)
-    ├── cache/session.rs    (KEEP: direct dependency)
-    ├── models/token.rs     (KEEP: direct dependency)
-    ├── config/mod.rs       (PRUNE: only 2 lines referenced)
-    ├── utils/validators.rs (PRUNE: not used in this code path)
-    ├── middleware/logging  (SKIP: runtime concern, no code dependency)
-    └── external/jwt        (KEEP: public API used)
-
-→ Compressed: 4 files instead of 8
-```
-
-### 3. Graph Reduction
-
-Instead of showing the full code graph, reduce to the subgraph relevant to the task:
-
-```
-Full graph:
-  auth → db → models → cache → api → ui → infra
-                    ↓
-Reduced graph (task: modify AuthService):
-  auth → db (user queries)
-  auth → models (token model)
-  auth → cache (session)
-```
-
-### 4. Summarization
-
-For files that are relevant but not directly modified, provide summaries instead of full content:
-
-```
-Full file (src/db/user.rs, 240 lines):
-  ── Complete source ──
-
-Summarized file:
-  ┌─────────────────────────────────────┐
-  │ File: src/db/user.rs                │
-  │ Module: db::user                    │
-  │ Exports: User, UserRepo, find_by_id │
-  │ Relevant functions:                 │
-  │   fn find_by_id(id) -> Result<User> │
-  │   fn find_by_email(e) -> Result<User>│
-  │ Dependencies: models::User, sqlx    │
-  └─────────────────────────────────────┘
-```
-
-### 5. Relevance Scoring
-
-Every piece of context gets a relevance score:
-
-```rust
-struct ContextItem {
-    content: String,
-    relevance: f64,       // 0.0 (irrelevant) to 1.0 (critical)
-    token_cost: u64,
-    source: ContextSource,
-}
-
-// Budget: max 4000 tokens for this task
-// Items sorted by relevance descending
-// Items below relevance threshold are dropped
-// Items that exceed budget are wrapped as "available on request"
-```
+**5. Relevance Scoring** — every item gets `relevance` 0.0–1.0 plus
+`token_cost`; sort descending, drop below threshold, fit the task token
+budget (default 4000), and mark over-budget items "available on request".
 
 ## Compression Strategies by Context Layer
 
-| Layer | Strategy | Compression Ratio |
-|-------|----------|-------------------|
-| Global Rules | Never passed verbatim; compiled into task-specific instructions | 100:1 |
-| Domain Memory | Only relevant conventions extracted; full docs pruned | 50:1 |
-| Task Memory | Full content for target files; summaries for dependencies | 10:1 |
-| Ephemeral | Only current reasoning chain | 1:1 |
+| Layer | Strategy | Ratio |
+|-------|----------|-------|
+| Global Rules | Never verbatim; compiled into task-specific instructions | 100:1 |
+| Domain Memory | Only relevant conventions extracted | 50:1 |
+| Task Memory | Full content for targets; summaries for dependencies | 10:1 |
+| Ephemeral | Current reasoning chain only | 1:1 |
 
 ## Context Assembly Flow
 
-```
-1. Task created → scope determined
-2. Semantic index consulted for affected files/symbols
-3. Dependency graph pruned to minimal subgraph
-4. Relevant files loaded:
-   a. Target files → full content
-   b. Direct dependencies → full content or summary
-   c. Transitive dependencies → summary only
-   d. Out of scope → excluded entirely
-5. Global rules compiled into task-specific instructions
-6. Episodic memory checked for similar past failures
-7. All pieces assembled into Context struct
-8. Token budget tracked; oversize triggers further pruning
-```
-
-This flow is about assembling a future LLM prompt for task execution. It does not rewrite persisted chat history and does not archive chat messages.
-
-## Cache
-
-Assembled contexts are cached by task signature (task kind + target hash):
-
-```rust
-// Cache hit: skip compression, use cached context
-// Cache miss: run full pipeline
-// Invalidation: relevant files changed since cache timestamp
-```
+Task created → scope determined → semantic index consulted → dependency graph
+pruned → files loaded (targets full; direct deps full-or-summary; transitive
+summary-only; out-of-scope excluded) → global rules compiled to instructions
+→ episodic memory checked for similar failures → pieces assembled →
+oversize triggers further pruning. This assembles a future execution prompt;
+it never rewrites persisted chat history or archives messages. Assembled
+contexts cache by task signature (kind + target hash) and invalidate when
+relevant files change.
 
 ## Anti-Patterns
 
-- **Dumping full files when summaries suffice** — Dependency files rarely need full content
-- **Loading transitive dependencies** — Two hops of dependency is rarely needed
-- **Including irrelevant global rules** — Not all rules apply to all tasks
-- **Ignoring token budget** — Without budget enforcement, context grows unbounded
-- **Re-compressing for every task** — Same file + same task kind = same compression
+- Dumping full files when summaries suffice
+- Loading transitive dependencies (two hops is rarely needed)
+- Including irrelevant global rules
+- Ignoring the token budget
+- Re-compressing per task (same file + kind = same compression)

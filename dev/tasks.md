@@ -150,7 +150,7 @@ last_updated: 2026-07-26
 - **Phase 9 acceptance**: Parser/help snapshots, fake-gateway unit tests,
   config conformance, typed daemon error mapping, binary smoke tests, global
   text/JSON output, and stable exit statuses are implemented. See
-  `docs/migrations/phase-9-cli-adapters.md`.
+  `docs/migrations/phase-12-compatibility-release.md`.
 
 ### T-006: Dead code cleanup
 - **Status**: ✅ done | **Priority**: low | **Area**: all

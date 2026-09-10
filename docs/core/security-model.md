@@ -246,4 +246,4 @@ confirmation prompts or the content-addressed store.
 - [Repository model](repository-model.md)
 - [Workflow](workflow.md)
 - [Conversational agent](../agents/conversational-agent.md)
-- [Phase 2 migration guide](../migrations/phase-2-workspace-security.md)
+- [0.1.0 compatibility migration guide](../migrations/phase-12-compatibility-release.md)

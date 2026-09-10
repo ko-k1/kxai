@@ -108,7 +108,7 @@ documentation
   all-target check, strict Clippy, 10 focused GUI tests, 6 semantic tests,
   640 workspace tests across 32 suites with 3 ignored terminal scenarios,
   `kxai-gui` all-target check, and diff hygiene pass. See
-  `../docs/migrations/phase-11-gui-semantic-quarantine.md`.
+  `../docs/migrations/phase-12-compatibility-release.md`.
 - Phase 12 documentation, compatibility, generated dependency/link gates,
   release builds, repeatable benchmarks, and Windows terminal verification
   are complete. The final gate passed formatting, dependency/source rules,
@@ -847,7 +847,7 @@ Goal: validate and commit the same bytes while ensuring every interactive and
 worker I/O path has the same project boundary.
 
 Status: complete on the current Windows toolchain as of 2026-07-25. See
-[`phase-2-workspace-security.md`](../docs/migrations/phase-2-workspace-security.md).
+the [consolidated 0.1.0 migration guide](../docs/migrations/phase-12-compatibility-release.md).
 
 Slices:
 
@@ -894,7 +894,7 @@ Breaking migration:
 Goal: establish dependency direction before deeper package-local cleanup.
 
 Status: complete on the current Windows toolchain as of 2026-07-25. See
-[`phase-3-package-skeleton.md`](../docs/migrations/phase-3-package-skeleton.md).
+the [consolidated 0.1.0 migration guide](../docs/migrations/phase-12-compatibility-release.md).
 
 Work:
 
@@ -924,7 +924,8 @@ Acceptance:
 Goal: small, versioned public contracts with no domain/transport duplication.
 
 Status: complete on the current Windows toolchain as of 2026-07-25. See
-`docs/migrations/phase-4-protocol-decomposition.md`.
+the consolidated 0.1.0 migration guide in
+`docs/migrations/phase-12-compatibility-release.md`.
 
 Work:
 
@@ -955,7 +956,7 @@ Goal: cohesive adapters with explicit failure and resource behavior.
 
 Status: implementation complete on the current Windows toolchain as of
 2026-07-25. See
-`docs/migrations/phase-5-infrastructure-adapters.md`. Performance comparison
+`docs/migrations/phase-12-compatibility-release.md`. Performance comparison
 remains part of the open Phase 0/final compatibility baseline.
 
 Work:
@@ -988,7 +989,8 @@ Acceptance:
 Goal: agents express behavior and depend only on stable ports.
 
 Status: complete on the current Windows toolchain as of 2026-07-25. See
-`docs/migrations/phase-6-agent-behaviors.md`.
+the consolidated 0.1.0 migration guide in
+`docs/migrations/phase-12-compatibility-release.md`.
 
 Work:
 
@@ -1022,7 +1024,8 @@ Goal: a daemon whose transport surfaces are thin adapters over the same use
 cases.
 
 Status: complete on the current Windows toolchain as of 2026-07-25. See
-`docs/migrations/phase-7-daemon-application.md`.
+the consolidated 0.1.0 migration guide in
+`docs/migrations/phase-12-compatibility-release.md`.
 
 Work:
 
@@ -1059,7 +1062,8 @@ Acceptance:
 Goal: strict, endpoint-correct daemon communication.
 
 Status: complete on the current Windows toolchain as of 2026-07-26. See
-`docs/migrations/phase-8-typed-client-discovery.md`.
+the consolidated 0.1.0 migration guide in
+`docs/migrations/phase-12-compatibility-release.md`.
 
 Work:
 
@@ -1088,7 +1092,7 @@ Acceptance:
 Goal: tested terminal adapters with no duplicated runtime assembly.
 
 Status: **complete (2026-07-26)**. See
-[`docs/migrations/phase-9-cli-adapters.md`](../docs/migrations/phase-9-cli-adapters.md).
+the [consolidated 0.1.0 migration guide](../docs/migrations/phase-12-compatibility-release.md).
 
 Work:
 
@@ -1116,7 +1120,7 @@ Goal: preserve the mature TUI behavior while making state/effects testable and
 bounded.
 
 Status: complete on the current Windows toolchain as of 2026-07-26. See
-[`phase-10-tui-state-persistence.md`](../docs/migrations/phase-10-tui-state-persistence.md).
+the [consolidated 0.1.0 migration guide](../docs/migrations/phase-12-compatibility-release.md).
 
 Slices:
 
@@ -1176,7 +1180,7 @@ Run `cargo build -p kxaid` followed by
 Goal: close the two zero-test package gaps without expanding product scope.
 
 Status: complete on the current Windows toolchain as of 2026-07-26. See
-[`phase-11-gui-semantic-quarantine.md`](../docs/migrations/phase-11-gui-semantic-quarantine.md).
+the [consolidated 0.1.0 migration guide](../docs/migrations/phase-12-compatibility-release.md).
 
 GUI work:
 
@@ -1208,7 +1212,7 @@ Completed on Windows on 2026-07-26. The acceptance items are covered by the
 explicit-endpoint gateway test, bounded reducer/event tests, disconnect/error
 state tests, semantic unsupported-contract tests, and dependency-source
 enforcement. See
-[`phase-11-gui-semantic-quarantine.md`](../docs/migrations/phase-11-gui-semantic-quarantine.md).
+the [consolidated 0.1.0 migration guide](../docs/migrations/phase-12-compatibility-release.md).
 
 ### Phase 12 — Documentation, compatibility release, and final verification
 

@@ -80,7 +80,7 @@ The `terminal_acceptance` suite is Windows-only ConPTY, ignored by default, one 
 - GUI `model.rs` stays GPUI/client/tokio/fs/env-free; `app.rs` routes through the gateway, never imports `kxai_client`/`DaemonClient` directly.
 - Production code never depends on `kxai-semantic` and never declares `Mock*` types (fakes live in test code).
 - After manifest changes, regenerate `docs/generated/crate-dependencies.md` via `python scripts/generate_dependency_graph.py` (never edit by hand).
-- Markdown: keep repository-local links valid; docs use `Status: **Current ...**` headers — mark aspirational work as Future, never as shipped.
+- Markdown: keep repository-local links valid; docs use `Status: **Current ...**` headers — mark aspirational work as Future, never as shipped. When creating or modifying docs, follow the document manifest ([docs/document-manifest.md](docs/document-manifest.md)).
 
 ## Coding restrictions (see `docs/quality/coding-restriction.md`; enforceable subset in `docs/core/security-model.md`)
 

@@ -101,10 +101,10 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | Phase | Status | Evidence |
 |---|---|---|
 | 7 — Daemon application services/controllers | ✅ complete | Shared typed services, thin TCP/HTTP controllers, owned shutdown, 504-test gate |
-| 8 — Typed client and discovery | ✅ complete | Complete endpoints, strict framing, atomic discovery records, reconnect/resync coverage, 555-test workspace gate; see `docs/migrations/phase-8-typed-client-discovery.md` |
-| 9 — CLI command/application separation | ✅ complete | Shared local/daemon gateways, one task flow, application bootstrap, text/JSON contracts, stable exits, 602-test gate; see `docs/migrations/phase-9-cli-adapters.md` |
-| 10 — TUI reducer/services/persistence | ✅ complete | Reducer/effects, owned bounded services, transactional sessions, render/domain separation, prototype removal, and explicit Windows terminal matrix pass; see `docs/migrations/phase-10-tui-state-persistence.md` |
-| 11 — GUI isolation/semantic quarantine | ✅ complete | Pure GUI reducer, active-client gateway, bounded history/forwarding, visible failures, 10 GUI tests, and explicit semantic unsupported contracts; see `docs/migrations/phase-11-gui-semantic-quarantine.md` |
+| 8 — Typed client and discovery | ✅ complete | Complete endpoints, strict framing, atomic discovery records, reconnect/resync coverage, 555-test workspace gate; consolidated in `docs/migrations/phase-12-compatibility-release.md` |
+| 9 — CLI command/application separation | ✅ complete | Shared local/daemon gateways, one task flow, application bootstrap, text/JSON contracts, stable exits, 602-test gate; consolidated in `docs/migrations/phase-12-compatibility-release.md` |
+| 10 — TUI reducer/services/persistence | ✅ complete | Reducer/effects, owned bounded services, transactional sessions, render/domain separation, prototype removal, and explicit Windows terminal matrix pass; consolidated in `docs/migrations/phase-12-compatibility-release.md` |
+| 11 — GUI isolation/semantic quarantine | ✅ complete | Pure GUI reducer, active-client gateway, bounded history/forwarding, visible failures, 10 GUI tests, and explicit semantic unsupported contracts; consolidated in `docs/migrations/phase-12-compatibility-release.md` |
 | 12 — Documentation/compatibility verification | ✅ complete | Generated dependency graph, consolidated 0.1.0 migration, local-link gate, repeatable benchmarks, release sizes, and signed Windows verification; see `docs/migrations/phase-12-compatibility-release.md` |
 
 ## Phase Completion (New Roadmap)

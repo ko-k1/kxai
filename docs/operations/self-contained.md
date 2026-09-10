@@ -105,5 +105,5 @@ cargo test --workspace
 
 See [Security Model](../core/security-model.md) for the distinction between
 application authorization and an OS sandbox, and
-[Phase 8 Client Migration](../migrations/phase-8-typed-client-discovery.md) for
+[0.1.0 Compatibility Migration](../migrations/phase-12-compatibility-release.md) for
 endpoint compatibility.

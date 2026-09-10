@@ -2,6 +2,9 @@
 title: Chat Compaction Architecture
 tags: [compaction, chat, tokens, persistence]
 glossary: [Chat Compaction, LLM Session Compaction]
+related: [../agents/interaction-model.md, ../migrations/phase-12-compatibility-release.md]
+priority: required
+reading_order: 3
 ---
 
 # Chat Compaction Architecture
@@ -82,8 +85,8 @@ transaction. Stage files and a committed manifest live temporarily under
 `.kxai/session/.transactions/`. Startup replays a partially applied committed
 transaction and removes an uncommitted staging directory.
 
-See the [Phase 10 migration
-guide](../migrations/phase-10-tui-state-persistence.md) for format and recovery
+See the [0.1.0 compatibility migration
+guide](../migrations/phase-12-compatibility-release.md) for format and recovery
 details.
 
 ## Deliberate absences

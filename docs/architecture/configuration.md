@@ -190,5 +190,4 @@ not parse the daemon config file as a second source of truth.
 | [Architecture](architecture.md) | Runtime and daemon ownership |
 | [Project Structure](project-structure.md) | Package boundaries |
 | [Interaction Model](../agents/interaction-model.md) | TCP, HTTP, and event contracts |
-| [Phase 7 Migration](../migrations/phase-7-daemon-application.md) | Breaking daemon/config changes |
-| [Phase 9 CLI Migration](../migrations/phase-9-cli-adapters.md) | Shared CLI bootstrap and connected-mode behavior |
+| [0.1.0 Compatibility Migration](../migrations/phase-12-compatibility-release.md) | Consolidated daemon/config/CLI migration |

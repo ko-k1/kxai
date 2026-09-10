@@ -12,7 +12,8 @@ reading_order: 1
 Status: **Product vision, not a Current capability matrix** as of 2026-07-26.
 Current behavior is defined by the architecture, package, interaction, and
 roadmap pages. Research/creative tools, general AI decomposition, Web/GUI
-graphs, persistent memory, and OS sandboxing remain Future.
+graphs, persistent memory, a durable reasoning-log audit trail, and OS
+sandboxing remain Future.
 
 ## Core Principle
 
@@ -94,7 +95,7 @@ user chat → AI interprets intent
 - **Live orchestration** — Every agent is a node in a live graph. Click to inspect thinking and output.
 - **Any knowledge work** — Not just code. Research, writing, analysis, design — any task.
 - **AI as pluggable engine** — The LLM backend is a replaceable component behind a `SamplingBackend` trait.
-- **Observability by default** — All AI actions are recorded in an append-only reasoning log. Every decision is traceable.
+- **Observability by default** — Every AI action must be traceable to its decision and context.
 
 ## Non-Goals
 

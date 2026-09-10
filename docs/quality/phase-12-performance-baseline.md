@@ -1,3 +1,11 @@
+---
+title: Phase 0/12 Performance and Release Baseline
+tags: [performance, baseline, benchmark, release, evidence]
+related: [testing-strategy.md, ../generated/crate-dependencies.md]
+priority: required
+reading_order: 8
+---
+
 # Phase 0/12 performance and release evidence
 
 Status: **Current 0.1.0 compatibility-release evidence**, measured on

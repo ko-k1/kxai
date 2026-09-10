@@ -82,7 +82,7 @@ Build a **conversational agent** that runs an interactive LLM-powered loop with 
 - Conversation history grows unboundedly (mitigation: sliding window, `max_turns` limit)
 - Tool call round-trips add latency (mitigation: streaming tokens during LLM response, fast non-destructive tools)
 - CLI REPL doesn't persist conversation across sessions (mitigation: planned for later — `/save` and `/load`)
-- `write_file` undo backups consume disk space (mitigation: auto-clean backups older than 24h, configurable)
+- Destructive chat writes bypass task validation (mitigation: confirmation gates and capability-scoped tools)
 - TUI/GUI chat mode adds UI complexity (mitigation: CLI first, TUI second, GUI last)
 
 ## Alternatives Considered
@@ -104,8 +104,8 @@ Build a **conversational agent** that runs an interactive LLM-powered loop with 
 See [`../agents/conversational-agent.md`](../agents/conversational-agent.md) for the full implementation plan. High-level phases:
 
 1. Core types (`Tool` trait, `ChatEvent`, `ChatConfig`, `ConversationalAgent`)
-2. Backend tool support (`think_with_tools_stream` on `SamplingBackend`)
-3. Non-destructive tools (search, grep, read, ask)
+2. Backend tool support (`think`/`think_stream` on `SamplingBackend`)
+3. Non-destructive tools (search, grep, read)
 4. CLI chat command
 5. Destructive tools (write, run, coding task)
 6. Full provider coverage

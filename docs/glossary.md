@@ -46,7 +46,7 @@ audit.
 
 **Brain** — *(Legacy term)* The original trait that abstracted model invocation. Superseded by the core-owned **SamplingBackend**. Infrastructure adapters include OpenAI-compatible, Anthropic, Gemini, and deterministic offline operation.
 
-**Budget** — Resource limits assigned per task: token budget, time budget, retry budget.
+**Budget** — Resource limits assigned per task: token budget, time budget, retry budget (`TaskBudget`; no complexity dimension exists in code).
 
 ## C
 
@@ -71,11 +71,11 @@ profile, falls back to a structured local summary, retains the current and
 queued turn, and transactionally writes a versioned archive, message log, and
 session index.
 
-**ChatConfig** — *(See ConversationalAgent)* Configuration for the conversational agent: `allow_destructive`, `max_turns`, `max_turn_continuations`, `max_tokens`, and `system_prompt`. `max_turns` is the per-chunk model-turn limit; `max_turn_continuations` controls how many automatic chunks may follow. The final `Reached maximum turn limit.` message is emitted only after the total guard is exhausted.
+**ChatConfig** — *(See ConversationalAgent)* Configuration for the conversational agent (`crates/core/src/chat.rs`): `allow_destructive`, `max_turns`, `max_turn_continuations`, `context_window`, `auto_compact`, `auto_compact_threshold`, and `system_prompt`. `max_turns` is the per-chunk model-turn limit; `max_turn_continuations` controls how many automatic chunks may follow. The final `Reached maximum turn limit.` message is emitted only after the total guard is exhausted.
 
-**ChatEvent** — A typed event emitted by the conversational agent during a conversation turn. Variants: `Token`, `ToolCallMade`, `ToolSuccess`, `ToolError`, `ConfirmRequest`, `Done`. Each UI layer renders these according to its visibility settings.
+**ChatEvent** — A typed event emitted by the conversational agent during a conversation turn (`crates/core/src/chat.rs`): `Retry`, `Token`, `ThoughtDelta`, `ThoughtCompleted`, `ToolCallMade`, `ToolSuccess`, `ToolError`, `ConfirmRequest`, `TokenUsage`, `LlmCallCompleted`, `ContextWarning`, `Done`, `Error`. Each UI layer renders these according to its visibility settings.
 
-**Chat Session** — An interactive conversation between a user and the ConversationalAgent. State includes conversation history and undo backups.
+**Chat Session** — An interactive conversation between a user and the ConversationalAgent. State includes conversation history.
 
 **CLI** — Command-line interface for interacting with the system (`kxai task create`, `kxai chat`, `kxai status`, etc.).
 
@@ -92,7 +92,9 @@ general-purpose knowledge worker.
 
 **Commit** — The act of merging a validated change proposal into the main codebase.
 
-**Complexity Score** — A deterministic score (0.0–1.0) measuring task complexity, used for model routing and priority.
+**Complexity Score** — *(Design / not implemented)* A proposed deterministic
+task-complexity measure for model routing and priority. No complexity field
+exists in code; `TaskBudget` covers tokens, duration, and retries only.
 
 **Consistency Level** — The strength of consistency guarantee for a resource: Strong, Eventual, or Causal.
 
@@ -116,7 +118,7 @@ general-purpose knowledge worker.
 
 **DAG (Directed Acyclic Graph)** — The structure of task dependencies. A task DAG must have no cycles.
 
-**Deadlock** — A state where two agents each hold a lock the other needs. Detected via wait-for graph cycle detection.
+**Deadlock** — A state where two agents each hold a lock the other needs. Wait-for graph cycle detection is Future — no lock graph exists today.
 
 **Dependency Pruning** — Removing unnecessary dependency files from context to reduce token usage.
 
@@ -150,7 +152,7 @@ volatile journal supports observation replay only.
 
 **Failure Mode** — A specific way the system can fail. Each failure mode has defined detection, recovery, and prevention mechanisms.
 
-**Fallback Chain** — The ordered list of models to try when a task fails (e.g., fast → balanced → powerful → human).
+**Fallback Chain** — *(Target policy, not a type in code)* The ordered list of models to try when a task fails (e.g., fast → balanced → powerful → human).
 
 ## G
 
@@ -174,10 +176,7 @@ volatile journal supports observation replay only.
 
 **LLM (Large Language Model)** — The inference engine used by agents for semantic reasoning. Treated as a pluggable component behind the SamplingBackend trait.
 
-**LLM Session Compaction** — *(Implemented in the TUI)* Whole-turn chat
-compaction that asks the daemon `compactor` profile for a shrinking summary,
-uses a structured local fallback, retains the current/queued turn, and
-transactionally persists a versioned archive, message log, and session index.
+**LLM Session Compaction** — See **Chat Compaction** (same implemented TUI whole-turn flow).
 
 **Lock** — A synchronization mechanism. Current repository mutation uses local
 adapter locks and optimistic content hashes; semantic locks are Future.
@@ -239,7 +238,7 @@ client and server. It is distinct from the future MCP design documents.
 
 ## R
 
-**Reasoning Log** — The record of an AI's reasoning for a decision. Attached to events in the event sourcing log.
+**Reasoning Log** — The record of an AI's reasoning for a decision. Attached to events in the bounded observation journal (which supports replay only, not event sourcing).
 
 **Repository** — The source control abstraction layer. Provides read/write/snapshot/commit/rollback without exposing git directly.
 
@@ -249,11 +248,14 @@ client and server. It is distinct from the future MCP design documents.
 
 ## S
 
-**Sampling** — MCP protocol method (sampling/createMessage) for requesting LLM inference from an LLM-enabled node. The SamplingBackend trait serves these requests. Enables dynamic model routing across the cluster.
+**Sampling** — *(Future MCP design)* The `sampling/createMessage` method for requesting LLM inference from an LLM-enabled node. Not part of the current daemon protocol; model invocation today goes through the core-owned `SamplingBackend` trait.
 
 **SamplingBackend** — The core-owned provider-neutral trait that abstracts model invocation. `think` returns a typed `Result<Response, LLMError>` and `think_stream` forwards typed deltas. Infrastructure supplies Anthropic, Gemini, OpenAI-compatible, and `OfflineBackend` adapters behind `model::provider`. Supersedes the legacy **Brain** trait; future MCP sampling may adapt to it but is not the current daemon protocol.
 
-**Sandbox** — The isolation mechanism for worker execution (tempdir, worktree, container, microVM).
+**Sandbox** — *(Not implemented)* No tempdir, worktree, container, microVM,
+or other OS sandbox exists. Worker isolation today is per-worker
+`WorkspaceRepository` overlays plus capability enforcement and confirmation
+policy.
 
 **Scheduler** — The deterministic component that manages task ordering, resource allocation, and execution planning.
 
@@ -310,7 +312,7 @@ Future, not dormant production code.
 
 **Trait Implementation Graph** — A code graph tracking which types implement which traits. Used for semantic conflict detection.
 
-**tree-sitter** — The parser framework used for deterministic AST parsing and semantic analysis.
+**tree-sitter** — *(Proposed)* The parser framework intended for deterministic AST parsing and semantic analysis. Not currently a workspace dependency.
 
 ## V
 
@@ -318,7 +320,7 @@ Future, not dormant production code.
 
 ## W
 
-**WAL (Write-Ahead Log)** — The appendix-only reasoning log, analogous to database WALs. Enables rollback and replay.
+**WAL (Write-Ahead Log)** — *(Future / not implemented)* A proposed append-only reasoning log for rollback and replay. No WAL exists today.
 
 **Worker** — The conceptual ephemeral agent role. The implemented concrete
 behavior is `CodeWorkerAgent`, which accepts one writable file scope.

@@ -30,6 +30,7 @@ Documents are organized into category directories by concern:
 | `quality/` | Testing, error handling, failure modes, coding restrictions |
 | `operations/` | Observability, model routing, knowledge compression, semantic indexing, project management |
 | `migrations/` | Breaking API and behavior migration guides |
+| `plans/` | Point-in-time plans (historical once complete) |
 | `adr/` | Architecture Decision Records |
 
 Cross-references between docs use relative paths (`../category/file.md`). The two root-level files — `INDEX.md` (this file) and `glossary.md` — reference others as `category/file.md`.
@@ -533,7 +534,7 @@ concepts:
   - Task writable-scope enforcement
   - Reliable coordinator child lifecycle
 depends_on: [agents/conversational-agent.md, core/workflow.md, core/security-model.md]
-referenced_by: [dev/tasks.md, migrations/phase-6-agent-behaviors.md]
+referenced_by: [dev/tasks.md]
 contains_decisions: false
 ```
 
@@ -571,6 +572,22 @@ concepts:
   - Current CI and refactor verification gates
 depends_on: [core/workflow.md, agents/agent-model.md]
 referenced_by: [vision/roadmap.md]
+contains_decisions: false
+```
+
+### document-manifest.md
+```yaml
+title: Document Manifest
+task_type: howto
+priority: required
+reading_order: 1
+concepts:
+  - Doc placement and one-file rule
+  - Required frontmatter and Status headers
+  - Per-kind section checklists
+  - Minimal-context rules for LLM consumption
+depends_on: []
+referenced_by: [AGENTS.md, README.md]
 contains_decisions: false
 ```
 
@@ -632,7 +649,7 @@ concepts:
   - Executable composition boundaries
   - Experimental semantic crate quarantine
 depends_on: [architecture/architecture.md]
-referenced_by: [migrations/phase-3-package-skeleton.md, migrations/phase-4-protocol-decomposition.md, migrations/phase-5-infrastructure-adapters.md, migrations/phase-6-agent-behaviors.md, migrations/phase-7-daemon-application.md, migrations/phase-8-typed-client-discovery.md, migrations/phase-9-cli-adapters.md, migrations/phase-10-tui-state-persistence.md, migrations/phase-11-gui-semantic-quarantine.md, migrations/phase-12-compatibility-release.md]
+referenced_by: [migrations/phase-12-compatibility-release.md]
 contains_decisions: true
 ```
 
@@ -652,24 +669,6 @@ contains_decisions: false
 generated_by: scripts/generate_dependency_graph.py
 ```
 
-### migrations/phase-11-gui-semantic-quarantine.md
-```yaml
-title: Phase 11 GUI Isolation and Semantic Quarantine
-task_type: migration
-priority: required
-reading_order: 10
-concepts:
-  - GPUI-independent GUI model, actions, reducer, and effects
-  - Active complete-endpoint daemon gateway
-  - Bounded event forwarding, history, and reasoning retention
-  - Visible GUI connection and task-operation failures
-  - Experimental non-publishable semantic workspace contracts
-  - Explicit NotImplemented analysis results and production isolation
-depends_on: [architecture/architecture.md, architecture/project-structure.md, migrations/phase-10-tui-state-persistence.md]
-referenced_by: [README.md]
-contains_decisions: true
-```
-
 ### migrations/phase-12-compatibility-release.md
 ```yaml
 title: Phase 12 Compatibility Release Migration
@@ -682,7 +681,7 @@ concepts:
   - Protocol and endpoint schema compatibility
   - Mock-default strict configuration
   - Versioned TUI session migration and downgrade warning
-depends_on: [architecture/project-structure.md, architecture/configuration.md, migrations/phase-11-gui-semantic-quarantine.md]
+depends_on: [architecture/project-structure.md, architecture/configuration.md]
 referenced_by: [README.md, architecture/project-structure.md]
 contains_decisions: true
 ```
@@ -729,165 +728,19 @@ referenced_by: []
 contains_decisions: false
 ```
 
-### migrations/phase-2-workspace-security.md
+### plans/2026-07-26-bash-tool-completion.md
 ```yaml
-title: Phase 2 Workspace and Security Migration
-task_type: migration
-priority: required
-reading_order: 1
+title: 'Plan: Complete Bash Tool + Add Webfetch'
+task_type: plan
+priority: optional
+reading_order: 10
 concepts:
-  - Repository, validation, and workflow core port moves
-  - WorkspaceView and required optimistic hashes
-  - ValidationStatus::Skipped
-  - ToolPermissions::execute
-  - Structured run_command
-  - Project-relative search output
-  - Interrupted transaction startup errors
-depends_on: [core/repository-model.md, core/workflow.md, core/security-model.md]
-referenced_by: [agents/conversational-agent.md]
-contains_decisions: true
-```
-
-### migrations/phase-3-package-skeleton.md
-```yaml
-title: Phase 3 Package Skeleton Migration
-task_type: migration
-priority: required
-reading_order: 2
-concepts:
-  - kxai-protocol frame and RpcMethod ownership
-  - kxai-application composition ownership
-  - Provider-neutral model ports in core
-  - Agent and infrastructure dependency inversions removed
-  - Cargo metadata dependency enforcement
-depends_on: [architecture/architecture.md, architecture/project-structure.md]
-referenced_by: [README.md]
-contains_decisions: true
-```
-
-### migrations/phase-4-protocol-decomposition.md
-```yaml
-title: Phase 4 Protocol Decomposition Migration
-task_type: migration
-priority: required
-reading_order: 3
-concepts:
-  - Focused canonical kxai-protocol DTO modules
-  - Legacy version 0 and current version 1 envelope compatibility
-  - Stable optional response error codes
-  - Core-owned conversation model and application boundary conversions
-  - Secret-bearing status and profile field removal
-  - Protocol compatibility fixtures
-depends_on: [architecture/architecture.md, architecture/project-structure.md, migrations/phase-3-package-skeleton.md]
-referenced_by: [README.md]
-contains_decisions: true
-```
-
-### migrations/phase-5-infrastructure-adapters.md
-```yaml
-title: Phase 5 Infrastructure Adapter Migration
-task_type: migration
-priority: required
-reading_order: 4
-concepts:
-  - Canonical model, repository, tools, process, and test-support layout
-  - Production behavior-based type renames
-  - Subprocess and provider response limits
-  - Honest baseline validation status
-  - Provider DTO privacy and secret redaction
-  - Repository/provider/process fault coverage
-depends_on: [architecture/architecture.md, architecture/project-structure.md, migrations/phase-4-protocol-decomposition.md]
-referenced_by: [README.md]
-contains_decisions: true
-```
-
-### migrations/phase-6-agent-behaviors.md
-```yaml
-title: Phase 6 Agent Behavior Migration
-task_type: migration
-priority: required
-reading_order: 5
-concepts:
-  - CodeWorkerAgent and CodeBehaviorFactory
-  - Immutable validated WorkerContext and typed build failures
-  - Application-owned profile, backend, health, and repository composition
-  - Reliable runtime-snapshot coordinator reconciliation
-  - Child cleanup and scheduler-capacity yielding
-  - Worker context and tool resource limits
-depends_on: [agents/worker-agent.md, architecture/architecture.md, architecture/project-structure.md, migrations/phase-5-infrastructure-adapters.md]
-referenced_by: [README.md]
-contains_decisions: true
-```
-
-### migrations/phase-7-daemon-application.md
-```yaml
-title: Phase 7 Daemon Application Migration
-task_type: migration
-priority: required
-reading_order: 6
-concepts:
-  - DaemonApplication typed task, agent, chat, event, and status services
-  - Application-owned daemon configuration and runtime bootstrap
-  - Cursor replay, lag recovery, and explicit terminal gaps
-  - TCP/HTTP conformance and structured errors
-  - Owned graceful shutdown and conditional endpoint cleanup
-depends_on: [architecture/architecture.md, architecture/configuration.md, architecture/project-structure.md, migrations/phase-6-agent-behaviors.md]
-referenced_by: [README.md]
-contains_decisions: true
-```
-
-### migrations/phase-8-typed-client-discovery.md
-```yaml
-title: Phase 8 Typed Client and Discovery Migration
-task_type: migration
-priority: required
-reading_order: 7
-concepts:
-  - Complete DaemonEndpoint retention across every client socket
-  - Deterministic project, user-wide, and default discovery
-  - Atomic diagnostic endpoint records with legacy reads
-  - Strict response/frame/ID/result protocol violations
-  - Ordinary reconnect checkpoints versus post-gap snapshot resynchronization
-depends_on: [architecture/architecture.md, architecture/project-structure.md, agents/interaction-model.md, migrations/phase-7-daemon-application.md]
-referenced_by: [README.md]
-contains_decisions: true
-```
-
-### migrations/phase-9-cli-adapters.md
-```yaml
-title: Phase 9 CLI Adapter Migration
-task_type: migration
-priority: required
-reading_order: 8
-concepts:
-  - Local application and typed daemon gateway boundaries
-  - Shared connected and self-contained task use case
-  - Application-owned CLI and daemon config/bootstrap
-  - Deterministic text, JSON, and NDJSON output contracts
-  - Stable categorized CLI exit statuses and typed RPC error mapping
-depends_on: [architecture/architecture.md, architecture/project-structure.md, agents/interaction-model.md, migrations/phase-8-typed-client-discovery.md]
-referenced_by: [README.md]
-contains_decisions: true
-```
-
-### migrations/phase-10-tui-state-persistence.md
-```yaml
-title: Phase 10 TUI State and Persistence Migration
-task_type: migration
-priority: required
-reading_order: 9
-concepts:
-  - TUI Action, reducer, and Effect flow
-  - Connection, task, chat, session, overlay, shell, and render state ownership
-  - Bounded daemon, shell, chat event, and provider stream services
-  - Render-only caches/geometry and immutable session/shell view snapshots
-  - Versioned session index, message, and compaction archive formats
-  - Transactional persistence and Windows startup recovery
-  - Production compaction prototype removal
-  - Breaking bounded sender, CompactionWrite, and theme-path migrations
-depends_on: [architecture/architecture.md, architecture/project-structure.md, migrations/phase-9-cli-adapters.md]
-referenced_by: [README.md]
-contains_decisions: true
+  - Bash output limits, process groups, background execution
+  - Streaming tool output dispatch
+  - WebFetch tool proposal
+depends_on: [agents/worker-agent.md, core/workflow.md]
+referenced_by: []
+contains_decisions: false
 ```
 
 ---

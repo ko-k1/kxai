@@ -67,5 +67,5 @@ Contract tests prove unsupported methods return named errors, while graph and
 symbol-table tests prove only their actual in-memory behavior. The repository
 boundary checker proves `kxai-semantic` has no production consumers.
 
-See the [Phase 11 migration guide](../migrations/phase-11-gui-semantic-quarantine.md)
+See the [0.1.0 compatibility migration guide](../migrations/phase-12-compatibility-release.md)
 and [Implementation Gaps](../../dev/gaps.md).

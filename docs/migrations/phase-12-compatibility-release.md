@@ -1,7 +1,7 @@
 ---
 title: Phase 12 Compatibility Release Migration
 tags: [migration, compatibility, rust-api, protocol, endpoint, config, session]
-related: [../architecture/project-structure.md, ../architecture/configuration.md, phase-2-workspace-security.md, phase-4-protocol-decomposition.md, phase-8-typed-client-discovery.md, phase-10-tui-state-persistence.md]
+related: [../architecture/project-structure.md, ../architecture/configuration.md]
 priority: required
 reading_order: 9
 ---
@@ -280,16 +280,10 @@ backup.
 
 ## Detailed guides
 
-- [Phase 2 workspace/security](phase-2-workspace-security.md)
-- [Phase 3 package skeleton](phase-3-package-skeleton.md)
-- [Phase 4 protocol](phase-4-protocol-decomposition.md)
-- [Phase 5 infrastructure adapters](phase-5-infrastructure-adapters.md)
-- [Phase 6 agent behaviors](phase-6-agent-behaviors.md)
-- [Phase 7 daemon application](phase-7-daemon-application.md)
-- [Phase 8 typed client/discovery](phase-8-typed-client-discovery.md)
-- [Phase 9 CLI adapters](phase-9-cli-adapters.md)
-- [Phase 10 TUI state/persistence](phase-10-tui-state-persistence.md)
-- [Phase 11 GUI/semantic quarantine](phase-11-gui-semantic-quarantine.md)
+The per-phase migration guides (Phases 2–11) were retired after the 0.1.0
+sign-off. This consolidated guide is the retained migration contract for all
+supported Rust, wire, endpoint, configuration, and persisted session
+migrations.
 
 ## Verification
 

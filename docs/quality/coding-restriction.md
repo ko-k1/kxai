@@ -75,146 +75,73 @@ Coordinator:
 
 ## General Coding Restrictions
 
-### File Size Limits
+Enforced file limits (Current): max 500 lines per single file write, max 10
+files per task, max 2000 lines file-read context. Budgets (Current):
+4000 tokens, 120s wall-clock, 3 retries — agents cannot raise their own.
 
-| Rule | Limit | Enforcement |
-|------|-------|-------------|
-| Max single file write | 500 lines per change | Capability check |
-| Max total files per task | 10 files | Capability check |
-| Max file read context | 2000 lines per file | Context assembly |
-| Generated file max | 1000 lines | Post-creation check |
+Quality constraints: no secrets in code (abstraction strips known patterns);
+no `unsafe` without human review; no public trait/fn/type break without
+coordinator consensus and dependent notification; no file deletion without
+review (every `Delete` change triggers an extra gate); no blind dependency
+upgrades (tests must stay green, no API breakage).
 
-### Code Quality Constraints
-
-- **No secrets in code** — API keys, tokens, passwords, credentials must never appear in file content. The repository abstraction strips known secret patterns.
-- **No `unsafe` without approval** — Rust `unsafe` blocks require human review. Agent must flag them for escalation.
-- **No breaking public API without consensus** — Public trait, function, or type signature changes must go through the coordinator and notify all dependents.
-- **No deleting files without review** — File deletion is always a ⚠️ operation that requires human or coordinator approval.
-- **No blind dependency upgrades** — Changing dependency versions requires validation that existing tests pass and no API breakage occurred.
-- **No unreviewed deletions** — Any `Delete` change type triggers an additional review gate.
-
-### Semantic Integrity Rules
-
-| Rule | Description |
-|------|-------------|
-| Trait changes need consensus | Any modification to a trait definition requires coordinator notification and dependent agent sign-off |
-| Interface breaks are blocked | Changing a public function signature, type, or module export without coordinator approval is denied |
-| Schema changes cascade | Modifying a data schema requires updating all consumers or flagging them |
-| Ownership is exclusive | Only the owning domain lead can mutate resources in its domain. Others must request changes via messages |
-| No orphaned code | If a change removes the last usage of a public symbol, the agent must either remove it or document why it stays |
+Semantic integrity: trait changes need coordinator notification + dependent
+sign-off; public signature/module-export breaks without approval are denied;
+schema changes must update or flag all consumers; only the owning domain lead
+mutates its domain (others request via messages); removing the last usage of
+a public symbol requires removing it or documenting why it stays.
 
 ## Agent-Scope Restrictions
 
-### Task Scope Enforcement
-
-```
-WHEN agent receives a task:
-  1. task_scope = task.context_refs (list of allowed paths)
-  2. agent.capabilities = filter(capabilities, task_scope)
-  3. ALL file operations check: path IN task_scope?
-  4. IF path ∉ task_scope → operation denied + logged
-```
-
-### Cross-Agent Isolation
-
-- Agents cannot read other agents' memory, mailbox, or state
-- Agents cannot see other agents' task outputs until committed
-- Agents cannot communicate with other agents without going through the event bus
-- Agents cannot observe other agents' reasoning logs
-- Agent snapshots are isolated — no two agents share a workspace
-
-### Self-Modification Prohibition
-
-- Agents cannot modify their own capability set
-- Agents cannot modify their own task definition
-- Agents cannot extend their own timeout, budget, or retry limits
-- Agents cannot disable or modify the validation pipeline
-- Agents cannot mark their own task as complete without validation
-
-### Escalation Prohibition
-
-- Workers cannot spawn other workers (only coordinator spawns)
-- Agents cannot escalate their own role (Worker → Lead, etc.)
-- Agents cannot grant capabilities to other agents
-- Agents cannot create or modify event bus subscriptions for other agents
+Task scope = `task.context_refs`; every file operation checks path membership
+— out-of-scope means deny + log. Agents cannot read other agents' memory,
+mailbox, state, outputs (until committed), or reasoning logs; snapshots are
+isolated and all inter-agent traffic goes through the event bus. No
+self-modification: capabilities, task definition, timeout/budget/retries,
+validation pipeline, and self-completion without validation are all denied.
+No escalation: workers never spawn, roles never self-promote, capabilities
+are never granted to others, and no agent touches another's subscriptions.
 
 ## Validation Gates
 
-Every change **must** pass all 6 stages before merge. No gate can be skipped.
+All 6 gates must pass before merge — no bypass (an unrunnable gate blocks the
+change until available):
 
 ```
-Gate 1: AST Validation     ── "Is the syntax valid?"
-Gate 2: Type Check         ── "Do the types align?"
-Gate 3: Lint               ── "Does it follow style conventions?"
-Gate 4: Security Policy    ── "Does it introduce vulnerabilities?"
-Gate 5: Existing Tests     ── "Does it break anything?"
-Gate 6: Semantic Check     ── "Does it break interfaces or traits?"
+Gate 1: AST Validation     ── "Is the syntax valid?"               (hard)
+Gate 2: Type Check         ── "Do the types align?"                (hard)
+Gate 3: Lint               ── "Does it follow style conventions?"  (soft)
+Gate 4: Security Policy    ── "Does it introduce vulnerabilities?" (hard)
+Gate 5: Existing Tests     ── "Does it break anything?"            (soft)
+Gate 6: Semantic Check     ── "Does it break interfaces/traits?"   (hard)
 ```
 
-### Gate Enforcement Rules
-
-- **Hard gates** (1, 2, 4, 6): A failure here means the change is **rejected immediately**. No merge possible.
-- **Soft gates** (3, 5): A failure here requires the agent to fix before re-submitting. Warnings may proceed with coordinator approval.
-- **Gate bypass**: NEVER allowed. If a gate cannot run (e.g., no compiler available), the change is blocked until the gate is available.
-- **Retry limit**: If validation fails 3 times, the task is escalated to human. No further automated retries.
+Hard-gate failure rejects immediately; soft-gate failure must be fixed before
+re-submit (warnings may proceed with coordinator approval). Three validation
+failures escalate the task to a human — no further automated retries.
 
 ## Budget Constraints
 
-Each task has a fixed budget. Agents must respect these limits.
-
 | Budget | Default | Behavior on Exhaustion |
 |--------|---------|------------------------|
-| Token budget | 4000 tokens | Task failed → Retry with escalation → Human |
-| Time budget | 120 seconds | Task suspended → May retry → Human if exhausted |
-| Retry budget | 3 attempts | RetryExhausted → Human escalation |
-| Complexity limit | 10 (out of 255) | Task queued for human review if exceeded |
+| Token budget | 4000 tokens | Stop immediately, report partial results → retry with escalation → human |
+| Time budget | 120 seconds wall-clock (incl. LLM inference) | Suspend → may retry → human if exhausted |
+| Retry budget | 3 attempts | RetryExhausted → human escalation |
 
-### Budget Rules
-
-- Agents cannot increase their own budget
-- Agents cannot borrow budget from other tasks
-- If token budget is exhausted mid-execution, the agent must stop immediately and report partial results
-- Time budget is wall-clock, not CPU time. Includes LLM inference time.
-- Retry budget resets on task re-creation, not on re-queue
+No agent may raise, borrow, or extend budgets; retry budget resets on task
+re-creation, not on re-queue.
 
 ## Forbidden Patterns
 
-These patterns are **never allowed** regardless of agent role or capability:
-
-```
-Category: Code Execution
-  ❌ eval() / exec() / dynamic code execution
-  ❌ Shell command execution (coordinator may use approved commands only)
-  ❌ Loading dynamic libraries / plugins at runtime
-  ❌ Self-modifying code generation
-
-Category: System Access
-  ❌ Direct filesystem access outside assigned snapshot
-  ❌ Reading environment variables containing secrets
-  ❌ Accessing /proc, /sys, or other system files
-  ❌ Network socket creation (unless explicitly permitted)
-  ❌ Writing to temporary or shared directories
-
-Category: State Mutation
-  ❌ Shared mutable state between agents
-  ❌ Global variable modification
-  ❌ Modifying capability or permission structures
-  ❌ Modifying event bus subscriptions
-  ❌ Deleting or modifying event log entries
-
-Category: Bypass
-  ❌ Skipping validation pipeline
-  ❌ Suppressing error events
-  ❌ Silencing capability violation logs
-  ❌ Hiding operations from the event sourcing log
-  ❌ Modifying agent ID or task ID to impersonate another agent
-
-Category: Data
-  ❌ Storing secrets in code, comments, or documentation
-  ❌ Logging sensitive data (tokens, keys, credentials)
-  ❌ Transmitting code or data to external services (only LLM API is permitted)
-  ❌ Caching data beyond the task lifecycle without explicit storage layer
-```
+Never allowed, regardless of role: `eval`/dynamic exec, unapproved shell use,
+runtime-loaded libraries/plugins, self-modifying code; filesystem access
+outside the snapshot, secret env reads, `/proc`/`/sys`, unpermitted sockets,
+shared temp writes; shared mutable inter-agent state, global mutation,
+capability/permission edits, subscription edits, event-log deletion or
+mutation; validation skipping, error/capability-log suppression, hidden
+operations, ID impersonation; secrets in code/comments/docs/logs, sensitive
+log data, exfiltration beyond the configured LLM API, cross-lifecycle caching
+without an explicit storage layer.
 
 ## Stub: Project-Specific Restrictions
 
