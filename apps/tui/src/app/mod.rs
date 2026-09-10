@@ -1,4 +1,5 @@
 mod chat;
+mod chat_runtime;
 mod config;
 mod connection;
 mod project_context;

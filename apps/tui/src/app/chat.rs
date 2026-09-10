@@ -1,6 +1,5 @@
 use std::path::Path;
 
-use kxai_core::chat::ChatConfig;
 use kxai_core::tool::ChatMessage;
 use kxai_protocol::ChatSessionStatus;
 use ratatui::layout::Rect;
@@ -19,10 +18,8 @@ use crate::session::{AutoCompactOverride, CompactionRecord, normalize_session_ti
 use crate::supervisor::OwnedTask;
 
 use super::App;
-use super::config::{
-    load_agent_backend, load_agent_tools, resolve_allow_destructive, resolve_project_root,
-    resolve_session_kxai_dir,
-};
+use super::chat_runtime::{ChatRuntime, build_chat_runtime};
+use super::config::{load_agent_tools, resolve_project_root, resolve_session_kxai_dir};
 use super::project_context::ProjectContext;
 
 #[derive(Clone, Copy)]
@@ -132,42 +129,24 @@ impl App {
         }
 
         let root = self.session.current_dir.clone();
-        let project_root = resolve_project_root(Path::new(&root));
-        let (backend, model_name, system_prompt, context_window) = load_agent_backend(
-            agent_type,
-            &self.connection.daemon,
-            self.connection.chat_daemon_endpoint.clone(),
-        );
-        let ignore_set = kxai_infrastructure::tools::load_agentignore(&project_root);
-        let tools = load_agent_tools(
+        let ChatRuntime {
+            backend,
+            tools,
+            config,
+            model_name,
+            project_root,
+        } = match build_chat_runtime(
             agent_type,
             &root,
-            self.connection.daemon.daemon_client(),
-            self.connection.daemon.get_project_root(),
-            self.connection
-                .daemon
-                .get_agent_profiles()
-                .get(agent_type.profile_name())
-                .map(|profile| profile.tool_permissions),
-            ignore_set,
-        );
-        let tools = match tools {
-            Ok(tools) => tools,
+            &self.connection.daemon,
+            self.connection.chat_daemon_endpoint.clone(),
+        ) {
+            Ok(runtime) => runtime,
             Err(error) => {
                 self.connection.status_message = error.clone();
                 self.notify_focused_chat(format!("Agent activation failed: {error}"));
                 return;
             }
-        };
-        let allow_destructive =
-            resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
-        let config = ChatConfig {
-            allow_destructive,
-            system_prompt,
-            context_window,
-            auto_compact: self.connection.daemon.get_auto_compact(),
-            auto_compact_threshold: self.connection.daemon.get_auto_compact_threshold(),
-            ..Default::default()
         };
         let session_id = self.focused_session_id();
         let Some((agent_name, model_name)) = self.chat_model_mut().map(|chat| {
@@ -279,38 +258,19 @@ impl App {
             .or_else(|| self.chat_model().map(|chat| chat.current_agent))
             .unwrap_or(AgentType::Ask);
         let root = self.session.current_dir.clone();
-        let project_root = resolve_project_root(Path::new(&root));
-
-        let (backend, model_name, system_prompt, context_window) = load_agent_backend(
-            agent_type,
-            &self.connection.daemon,
-            self.connection.chat_daemon_endpoint.clone(),
-        );
-
-        let ignore_set = kxai_infrastructure::tools::load_agentignore(&project_root);
-        let tools = load_agent_tools(
+        let ChatRuntime {
+            backend,
+            tools,
+            config,
+            model_name,
+            project_root,
+        } = build_chat_runtime(
             agent_type,
             &root,
-            self.connection.daemon.daemon_client(),
-            self.connection.daemon.get_project_root(),
-            self.connection
-                .daemon
-                .get_agent_profiles()
-                .get(agent_type.profile_name())
-                .map(|profile| profile.tool_permissions),
-            ignore_set,
+            &self.connection.daemon,
+            self.connection.chat_daemon_endpoint.clone(),
         )
         .ok()?;
-        let allow_destructive =
-            resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
-        let config = ChatConfig {
-            allow_destructive,
-            system_prompt,
-            context_window,
-            auto_compact: self.connection.daemon.get_auto_compact(),
-            auto_compact_threshold: self.connection.daemon.get_auto_compact_threshold(),
-            ..Default::default()
-        };
         // A staged retry sidecar (interrupt/error with no durable output)
         // wins; the legacy orphan scan only runs when none is staged.
         let (recovered_turn, recovery_error) = self.session.store.load_recoverable_turn(session_id);
@@ -351,42 +311,23 @@ impl App {
 
     fn open_chat_with_agent(&mut self, agent_type: AgentType) {
         let root = self.session.current_dir.clone();
-        let project_root = resolve_project_root(Path::new(&root));
-        let (backend, model_name, system_prompt, context_window) = load_agent_backend(
-            agent_type,
-            &self.connection.daemon,
-            self.connection.chat_daemon_endpoint.clone(),
-        );
-        let daemon_client = self.connection.daemon.daemon_client();
-        let ignore_set = kxai_infrastructure::tools::load_agentignore(&project_root);
-        let tools = load_agent_tools(
+        let ChatRuntime {
+            backend,
+            tools,
+            config,
+            model_name,
+            project_root,
+        } = match build_chat_runtime(
             agent_type,
             &root,
-            daemon_client,
-            self.connection.daemon.get_project_root(),
-            self.connection
-                .daemon
-                .get_agent_profiles()
-                .get(agent_type.profile_name())
-                .map(|profile| profile.tool_permissions),
-            ignore_set,
-        );
-        let tools = match tools {
-            Ok(tools) => tools,
+            &self.connection.daemon,
+            self.connection.chat_daemon_endpoint.clone(),
+        ) {
+            Ok(runtime) => runtime,
             Err(error) => {
                 self.connection.status_message = format!("Agent activation failed: {error}");
                 return;
             }
-        };
-        let allow_destructive =
-            resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));
-        let config = ChatConfig {
-            allow_destructive,
-            system_prompt,
-            context_window,
-            auto_compact: self.connection.daemon.get_auto_compact(),
-            auto_compact_threshold: self.connection.daemon.get_auto_compact_threshold(),
-            ..Default::default()
         };
         let mut chat = ChatModel::new(backend, tools, config);
         chat.current_agent = agent_type;
@@ -782,33 +723,22 @@ impl App {
             return false;
         }
         if tab.chat.remote_observation {
-            if let Some(endpoint) = self.connection.chat_daemon_endpoint.current()
-                && let Some(conversation_id) = tab.chat.conversation_id()
-            {
-                let endpoint = endpoint.clone();
-                let conversation_id = conversation_id.to_string();
-                tab.chat.live_observation_stopped = true;
-                tokio::spawn(async move {
-                    let _ =
-                        crate::daemon::cancel_live_conversation(endpoint, conversation_id).await;
-                });
-            }
-            tab.chat.interrupt();
-        } else if let Some(endpoint) = self.connection.chat_daemon_endpoint.current()
+            tab.chat.live_observation_stopped = true;
+        }
+        // Both cases leave a live daemon conversation behind: remote
+        // observation streams and just-interrupted local authoring loops.
+        // Cancelling at the daemon level aborts the orphaned session and
+        // refuses any automatic continuation at the session boundary.
+        if let Some(endpoint) = self.connection.chat_daemon_endpoint.current()
             && let Some(conversation_id) = tab.chat.conversation_id()
         {
-            // Just-interrupted local authoring loop: also cancel at the daemon
-            // conversation level so the orphaned daemon session is aborted and
-            // any automatic continuation is refused at the session boundary.
             let endpoint = endpoint.clone();
             let conversation_id = conversation_id.to_string();
             tokio::spawn(async move {
                 let _ = crate::daemon::cancel_live_conversation(endpoint, conversation_id).await;
             });
-            tab.chat.interrupt();
-        } else {
-            tab.chat.interrupt();
         }
+        tab.chat.interrupt();
         true
     }
 
@@ -2030,5 +1960,74 @@ mod tests {
         ));
         // No staged retry and nothing held: nothing to compare against.
         assert!(!failed_request_already_held(&[], None, &[hello()]));
+    }
+
+    fn sync_job_for_title(
+        title: Option<&str>,
+        retry: Option<Vec<kxai_core::tool::ChatMessage>>,
+    ) -> ChatSyncJob {
+        ChatSyncJob {
+            tab_id: 1,
+            session_id: None,
+            has_token_update: false,
+            has_telemetry_update: false,
+            agent: "Ask".into(),
+            model: "test-model".into(),
+            title: title.map(str::to_string),
+            token_usage: 0,
+            pending: Vec::new(),
+            pending_footers: Vec::new(),
+            pending_retry: retry,
+            pending_retry_allowed: true,
+            has_retry_update: false,
+            telemetry: None,
+        }
+    }
+
+    #[test]
+    fn session_title_prefers_queued_prompt_then_staged_retry() {
+        use kxai_core::tool::ChatMessage;
+
+        let job = sync_job_for_title(Some("queued prompt"), None);
+        assert_eq!(session_title_for_job(&job), "queued prompt");
+
+        let job = sync_job_for_title(
+            Some(" \n\t "),
+            Some(vec![ChatMessage::user("staged retry prompt")]),
+        );
+        assert_eq!(session_title_for_job(&job), "staged retry prompt");
+
+        let job = sync_job_for_title(None, Some(vec![ChatMessage::user("first retry")]));
+        assert_eq!(session_title_for_job(&job), "first retry");
+    }
+
+    #[test]
+    fn session_title_falls_back_to_untitled_without_direct_request() {
+        use kxai_core::tool::ChatMessage;
+
+        let job = sync_job_for_title(Some(" \n\t "), None);
+        assert!(session_title_for_job(&job).is_empty());
+
+        let job = sync_job_for_title(
+            None,
+            Some(vec![ChatMessage::untrusted_user(
+                "file contents",
+                "repository_file:README.md",
+            )]),
+        );
+        assert!(
+            session_title_for_job(&job).is_empty(),
+            "attachment-only retries must not title the session"
+        );
+    }
+
+    #[test]
+    fn interrupt_focused_chat_is_noop_without_busy_turn() {
+        let mut app = super::super::App::new_disconnected();
+        // Fresh start page: idle tab, nothing to interrupt.
+        assert!(!app.interrupt_focused_chat());
+        // No workspace at all: still a clean no-op.
+        app.chat.workspace = None;
+        assert!(!app.interrupt_focused_chat());
     }
 }
