@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime};
 use tokio::sync::mpsc::Sender;
+use uuid::Uuid;
 
 use super::http::{
     ClassifiedProviderError, STREAM_IDLE_TIMEOUT, classify_llm_error, classify_reqwest_error,
@@ -55,6 +56,7 @@ pub(crate) struct OpenAiCompatibleBackend {
     model: String,
     provider_name: String,
     temperature: Option<f64>,
+    session_id: String,
 }
 
 impl OpenAiCompatibleBackend {
@@ -71,7 +73,26 @@ impl OpenAiCompatibleBackend {
             model: config.model,
             provider_name: config.provider_name,
             temperature: config.temperature,
+            // WHY: OpenCode's gateway rejects requests without a routing
+            // session (`MissingSessionID`, enforced since 2026-09-06). One id
+            // per backend instance keeps a daemon's turns routed together for
+            // the whole process lifetime, matching the "stable id per
+            // conversation" contract as closely as the sampling port allows
+            // (it carries no conversation identity).
+            session_id: Uuid::now_v7().to_string(),
         })
+    }
+
+    /// Attach OpenCode gateway routing headers. Scoped to the `opencode*`
+    /// provider family: other gateways must never see client-specific
+    /// headers they did not ask for.
+    fn with_routing_headers(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        if !self.provider_name.starts_with("opencode") {
+            return request;
+        }
+        request
+            .header("x-opencode-session", &self.session_id)
+            .header("x-opencode-client", "kxai")
     }
 
     #[cfg(test)]
@@ -553,6 +574,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                         request = request
                             .header("Authorization", format!("Bearer {}", self.api_key.expose()));
                     }
+                    request = self.with_routing_headers(request);
                     let resp = send_once(
                         &self.provider_name,
                         &self.model,
@@ -619,9 +641,10 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                             "provider returned a terminal response with no output",
                         )));
                     }
-                    let usage = chat_resp.usage.map(Usage::normalized).unwrap_or_else(|| {
-                        LlmUsage::estimated(0, content.len().div_ceil(4) as u64)
-                    });
+                    let usage = chat_resp.usage.map_or_else(
+                        || LlmUsage::estimated(0, content.len().div_ceil(4) as u64),
+                        Usage::normalized,
+                    );
                     Ok(Response {
                         content,
                         reasoning,
@@ -751,6 +774,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                         request = request
                             .header("Authorization", format!("Bearer {}", self.api_key.expose()));
                     }
+                    request = self.with_routing_headers(request);
                     let resp = send_once(
                         &self.provider_name,
                         &self.model,
@@ -919,13 +943,16 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                             "provider returned a terminal stream with no output",
                         )));
                     }
-                    let usage = accumulator.usage.map(Usage::normalized).unwrap_or_else(|| {
-                        LlmUsage::estimated(
-                            0,
-                            (accumulator.content.len() + accumulator.reasoning.len()).div_ceil(4)
-                                as u64,
-                        )
-                    });
+                    let usage = accumulator.usage.map_or_else(
+                        || {
+                            LlmUsage::estimated(
+                                0,
+                                (accumulator.content.len() + accumulator.reasoning.len())
+                                    .div_ceil(4) as u64,
+                            )
+                        },
+                        Usage::normalized,
+                    );
                     let provider_state =
                         (!accumulator.reasoning_details.is_empty()).then(|| ProviderState {
                             provider: self.provider_name.clone(),
@@ -1388,5 +1415,115 @@ mod usage_tests {
         );
         server.await.unwrap();
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    }
+
+    /// Read one full request and return its lowercased header block.
+    async fn capture_request_head(listener: &TcpListener) -> String {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        let mut chunk = [0; 4096];
+        loop {
+            let read = stream.read(&mut chunk).await.unwrap();
+            request.extend_from_slice(&chunk[..read]);
+            let Some(headers) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") else {
+                continue;
+            };
+            let content_length = String::from_utf8_lossy(&request[..headers])
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find_map(|(name, value)| {
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().ok())
+                        .flatten()
+                })
+                .unwrap_or_default();
+            if request.len() >= headers + 4 + content_length {
+                let head = String::from_utf8_lossy(&request[..headers]).to_lowercase();
+                let body = r#"{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+                return head;
+            }
+        }
+    }
+
+    fn header_value<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+        head.lines()
+            .filter_map(|line| line.split_once(':'))
+            .find_map(|(key, value)| key.trim().eq_ignore_ascii_case(name).then(|| value.trim()))
+    }
+
+    fn zen_backend(address: &std::net::SocketAddr, provider: &str) -> OpenAiCompatibleBackend {
+        OpenAiCompatibleBackend::new(OpenAiCompatConfig {
+            base_url: format!("http://{address}"),
+            api_key: String::new(),
+            model: "big-pickle".into(),
+            provider_name: provider.into(),
+            temperature: None,
+        })
+        .unwrap()
+    }
+
+    /// Regression test: since 2026-09-06 the OpenCode gateway rejects
+    /// requests without `x-opencode-session` (`MissingSessionID`), which
+    /// broke the previously working `opencode-zen` path.
+    #[tokio::test]
+    async fn opencode_zen_think_sends_stable_session_routing_headers() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let backend = zen_backend(&address, "opencode-zen");
+        let server = tokio::spawn(async move {
+            let mut heads = Vec::new();
+            for _ in 0..2 {
+                heads.push(capture_request_head(&listener).await);
+            }
+            heads
+        });
+        let conversation = || Conversation::new(None, vec![crate::model::Message::user("hi")], 0);
+        backend.think(conversation()).await.unwrap();
+        backend.think(conversation()).await.unwrap();
+        let heads = server.await.unwrap();
+
+        assert_eq!(heads.len(), 2);
+        for head in &heads {
+            assert_eq!(header_value(head, "x-opencode-client"), Some("kxai"));
+        }
+        let sessions = heads
+            .iter()
+            .map(|head| header_value(head, "x-opencode-session"))
+            .collect::<Vec<_>>();
+        assert!(
+            sessions
+                .iter()
+                .all(|session| session.is_some_and(|value| !value.is_empty()))
+        );
+        assert_eq!(
+            sessions[0], sessions[1],
+            "session id stays stable per backend"
+        );
+    }
+
+    #[tokio::test]
+    async fn unrelated_providers_omit_opencode_routing_headers() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let backend = zen_backend(&address, "openrouter");
+
+        let capture = tokio::spawn(async move { capture_request_head(&listener).await });
+        backend
+            .think(Conversation::new(
+                None,
+                vec![crate::model::Message::user("hi")],
+                0,
+            ))
+            .await
+            .unwrap();
+        let head = capture.await.unwrap();
+
+        assert_eq!(header_value(&head, "x-opencode-session"), None);
+        assert_eq!(header_value(&head, "x-opencode-client"), None);
     }
 }
