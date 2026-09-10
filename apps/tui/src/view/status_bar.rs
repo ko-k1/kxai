@@ -69,15 +69,15 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
     let mode_hint = if !app.connection.connected && app.mode != Mode::Chat {
         match app.mode {
             Mode::ManualConnect => "[Tab] switch  [Enter] port  [p] path  [Esc] back",
-            _ => "[r] retry now  [m] connection  [i] chat  [q] quit",
+            _ => "[r] retry now  [m] connection  [q] quit  [Esc] chat",
         }
     } else {
         match app.mode {
             Mode::TaskList => {
-                "[j/k] nav  [Enter] detail  [n] new  [g] graph  [c] cancel  [r] refresh  [i] chat  [q] quit"
+                "[j/k] nav  [Enter] detail  [n] new  [g] graph  [c] cancel  [r] refresh  [q] quit  [Esc] chat"
             }
-            Mode::TaskDetail(_) => "[Esc] back  [g] graph  [c] cancel  [t] retry  [q] quit",
-            Mode::Graph(_) => "[j/k] nav  [Enter] expand  [Esc] back",
+            Mode::TaskDetail(_) => "[Esc] chat  [g] graph  [c] cancel  [t] retry  [q] quit",
+            Mode::Graph(_) => "[j/k] nav  [Enter] expand  [Esc] chat  [q] quit",
             Mode::Submit => "[Tab] switch  [Enter] submit  [Esc] back",
             Mode::Chat => chat_mode_hint(app),
             Mode::ManualConnect => "[Tab] switch  [Enter] port  [p] path  [Esc] back",
@@ -145,9 +145,9 @@ fn chat_mode_hint(app: &App) -> &'static str {
     });
 
     if landing {
-        "[Enter] send  [Shift+Enter] new line  [Tab] agent  [/] commands  [!] shell  [F1] help  [Esc] back"
+        "[Enter] send  [Shift+Enter] new line  [Tab] agent  [/] commands  [!] shell  [F1] help"
     } else {
-        "[Enter] send  [Esc] back  [/] commands"
+        "[Enter] send  [/] commands"
     }
 }
 

@@ -118,7 +118,10 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/tab close", "Close focused tab"),
     slash_command("/split", "Open session in split"),
     slash_command("/unsplit", "Collapse split panes"),
-    slash_command("/exit", "Back to task list"),
+    slash_command("/tasks", "Show task list"),
+    slash_command("/graph", "Show task graph overview"),
+    slash_command("/exit", "Exit the app"),
+    slash_command("/quit", "Exit the app (alias of /exit)"),
     slash_command("/retry", "Re-send last message"),
     slash_command("/details", "Toggle thoughts and tool details"),
     slash_command("/compact", "Compact conversation or configure auto mode"),
@@ -799,6 +802,23 @@ mod tests {
                 .iter()
                 .any(|command| command.name == "/details")
         );
+    }
+
+    #[test]
+    fn tasks_and_graph_commands_are_available_to_autocomplete_and_help() {
+        let tasks = matching_slash_commands("/ta").collect::<Vec<_>>();
+        assert!(tasks.iter().any(|command| command.name == "/tasks"));
+
+        let graph = matching_slash_commands("/gr").collect::<Vec<_>>();
+        assert_eq!(graph.len(), 1);
+        assert_eq!(graph[0].name, "/graph");
+
+        for name in ["/tasks", "/graph", "/exit", "/quit"] {
+            assert!(
+                SLASH_COMMANDS.iter().any(|command| command.name == name),
+                "missing {name} in help"
+            );
+        }
     }
 
     #[test]

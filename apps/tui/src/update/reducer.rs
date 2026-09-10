@@ -252,6 +252,8 @@ mod tests {
     #[test]
     fn reducer_navigates_without_terminal_or_daemon_effects() {
         let mut app = App::new_disconnected();
+        // WHY: navigation test targets the task list, not the chat start page.
+        app.mode = Mode::TaskList;
         app.task.list.tasks = vec![TaskSummary {
             id: TaskId::new().to_string(),
             description: "work".into(),

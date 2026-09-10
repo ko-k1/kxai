@@ -48,8 +48,8 @@ impl App {
         let terminal_dir = current_dir.clone();
         let session_kxai_dir = resolve_session_kxai_dir(None);
 
-        Self {
-            mode: Mode::TaskList,
+        let mut app = Self {
+            mode: Mode::Chat,
             connection: ConnectionState::disconnected(),
             task: TaskWorkspaceState::default(),
             chat: ChatWorkspaceState::default(),
@@ -61,7 +61,11 @@ impl App {
             overlay: OverlayState::default(),
             shell: ShellWorkspaceState::default(),
             render: RenderState::new(config::load_render_preferences()),
-        }
+        };
+        // WHY: chat is the start page (offline-capable); this keeps the
+        // Chat-mode/workspace invariant so no caller boots half-initialized.
+        app.switch_to_chat();
+        app
     }
 
     pub(crate) fn apply_render_preferences(&mut self, preferences: RenderPreferences) {
@@ -102,5 +106,18 @@ impl App {
 
     pub fn tui_log_dir(&self) -> Option<PathBuf> {
         Some(self.session.store.sessions_dir().to_path_buf())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn disconnected_app_boots_to_agent_chat_start_page() {
+        let app = App::new_disconnected();
+
+        // WHY: agent chat is the start page; tasks/graph need a daemon.
+        assert!(matches!(app.mode, Mode::Chat));
     }
 }

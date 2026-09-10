@@ -51,10 +51,10 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
             Span::raw(" connection options"),
         ]),
         Line::from(vec![
-            Span::styled("i", key_style),
-            Span::raw(" open chat     "),
             Span::styled("q", key_style),
-            Span::raw(" quit"),
+            Span::raw(" quit     "),
+            Span::styled("Esc", key_style),
+            Span::raw(" open chat"),
         ]),
     ]);
 

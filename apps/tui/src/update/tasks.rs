@@ -14,6 +14,8 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     }
 
     match key.code {
+        // WHY: Esc leaves any task menu for chat; `i` was removed as redundant.
+        KeyCode::Esc => dispatch(app, Action::OpenChat),
         KeyCode::Char('q') | KeyCode::Char('Q') if key.modifiers == KeyModifiers::NONE => {
             dispatch(app, Action::Quit)
         }
@@ -21,9 +23,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         KeyCode::Char('j') | KeyCode::Down => dispatch(app, Action::MoveNext),
         KeyCode::Char('k') | KeyCode::Up => dispatch(app, Action::MovePrevious),
         KeyCode::Enter => dispatch(app, Action::ActivateSelection),
-        KeyCode::Esc => dispatch(app, Action::BackToTasks),
         KeyCode::Char('n') => dispatch(app, Action::OpenSubmit),
-        KeyCode::Char('i') => dispatch(app, Action::OpenChat),
         KeyCode::Char('r') => dispatch(app, Action::RefreshTasks),
         KeyCode::Char('c') | KeyCode::Delete => dispatch(app, Action::CancelCurrentTask),
         KeyCode::Char('t') => dispatch(app, Action::RetryCurrentTask),
@@ -42,5 +42,47 @@ pub fn on_mouse(app: &mut App, event: &crossterm::event::MouseEvent) {
             dispatch(app, Action::MoveNext);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn esc_returns_to_chat_and_q_quits_while_legacy_i_is_inert() {
+        let mut app = App::new_disconnected();
+        // WHY: chat is the start page; Esc leaves each task menu for chat.
+        for mode in [
+            Mode::TaskList,
+            Mode::TaskDetail(kxai_shared::id::TaskId::new()),
+            Mode::Graph(None),
+        ] {
+            app.mode = mode;
+            assert!(!on_key(&mut app, &key(KeyCode::Esc)));
+            assert!(matches!(app.mode, Mode::Chat));
+            assert!(app.chat_model().is_some());
+        }
+
+        // WHY: q quits from task menus; Ctrl+C still quits.
+        app.mode = Mode::TaskList;
+        assert!(on_key(&mut app, &key(KeyCode::Char('q'))));
+        app.mode = Mode::Graph(None);
+        assert!(on_key(&mut app, &key(KeyCode::Char('Q'))));
+        app.mode = Mode::TaskList;
+        assert!(on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)
+        ));
+
+        // WHY: the legacy `i` binding is removed; Esc is the way back.
+        app.mode = Mode::TaskList;
+        assert!(!on_key(&mut app, &key(KeyCode::Char('i'))));
+        assert!(matches!(app.mode, Mode::TaskList));
     }
 }

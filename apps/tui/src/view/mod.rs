@@ -88,6 +88,8 @@ mod tests {
     #[tokio::test]
     async fn disconnected_screen_explains_reconnect_and_only_shows_valid_actions() {
         let mut app = App::new_disconnected();
+        // WHY: disconnected screen only applies outside chat (chat is offline-capable).
+        app.mode = Mode::TaskList;
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
         terminal.draw(|frame| draw(frame, &mut app)).unwrap();
 

@@ -151,10 +151,9 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             chat.arm_interrupt();
             false
         }
-        KeyCode::Esc => {
-            app.mode = Mode::TaskList;
-            false
-        }
+        // WHY: chat is the start page; bare Esc stays in chat (it only
+        // dismisses overlays above). Use /tasks or /graph to visit menus.
+        KeyCode::Esc => false,
         KeyCode::Enter => {
             use crossterm::event::KeyModifiers;
             if key
@@ -1599,6 +1598,24 @@ mod tests {
             .collect();
         assert_eq!(texts, live);
         assert_eq!(store.load_pending_retry(session_id), None);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn bare_esc_stays_in_chat_instead_of_opening_tasks() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+        let root = test_root("esc-stays-in-chat");
+        let mut app = test_app(&root);
+        assert!(matches!(app.mode, Mode::Chat));
+
+        // WHY: bare Esc must not leave the chat start page for tasks.
+        assert!(!on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)
+        ));
+        assert!(matches!(app.mode, Mode::Chat));
 
         let _ = std::fs::remove_dir_all(root);
     }

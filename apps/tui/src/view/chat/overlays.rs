@@ -226,7 +226,7 @@ fn render_help_overlay(f: &mut Frame, help_area: &mut Rect, area: Rect) {
         Line::from(""),
         hdr(" Keyboard Shortcuts"),
         k("F1", "Toggle this help"),
-        k("Esc", "Close help / Back to task list"),
+        k("Esc", "Close help"),
         k("Enter", "Send message or command"),
         k("Shift+Enter", "New line"),
         k("Tab", "Rotate agent (slash: complete command)"),

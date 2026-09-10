@@ -13,6 +13,15 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
+    if matches!(input, "/exit" | "/quit") {
+        // WHY: /exit quits the app from chat; use /tasks to visit the list.
+        // Returning true quits via the normal flush path in update/chat on_key.
+        if let Some(chat) = app.chat_model_mut() {
+            chat.clear_input();
+        }
+        return true;
+    }
+
     let current_dir = app.session.current_dir.clone();
 
     if input == "/rename" || input.starts_with("/rename ") {
@@ -219,8 +228,16 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.clear_input();
             false
         }
-        "/exit" | "/quit" => {
+        "/tasks" => {
+            // WHY: chat is the start page; this leaves chat for the task list.
+            chat.clear_input();
             app.mode = Mode::TaskList;
+            false
+        }
+        "/graph" => {
+            // WHY: from chat there is no current task, so open the overview.
+            chat.clear_input();
+            app.mode = Mode::Graph(None);
             false
         }
         "/retry" => {
@@ -968,6 +985,50 @@ mod tests {
         assert!(!app.chat_model().unwrap().show_theme_picker);
         assert_eq!(theme::active_theme_name(), original.0);
         assert_eq!(theme::theme(), original.1);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn run_slash(app: &mut App, command: &str) -> bool {
+        let chat = app.chat_model_mut().unwrap();
+        chat.input = command.into();
+        chat.cursor = chat.input.len();
+        handle_slash_command(app, command)
+    }
+
+    #[test]
+    fn slash_tasks_and_graph_open_menus_and_exit_quits() {
+        let root = test_root("tasks-graph-commands");
+        let mut app = test_app(&root);
+
+        assert!(!run_slash(&mut app, "/tasks"));
+        assert!(matches!(app.mode, Mode::TaskList));
+        // WHY: leaving chat must not strand draft input in the pane.
+        assert_eq!(app.chat_model().unwrap().input, "");
+        app.mode = Mode::Chat;
+
+        assert!(!run_slash(&mut app, "/graph"));
+        // WHY: invoked from chat there is no current task, so open the overview.
+        assert!(matches!(app.mode, Mode::Graph(None)));
+        assert_eq!(app.chat_model().unwrap().input, "");
+        app.mode = Mode::Chat;
+
+        // WHY: /exit and /quit quit the app instead of leaving chat.
+        for command in ["/exit", "/quit"] {
+            assert!(run_slash(&mut app, command));
+            assert!(matches!(app.mode, Mode::Chat));
+            assert_eq!(app.chat_model().unwrap().input, "");
+        }
+
+        assert!(!run_slash(&mut app, "/graph foo"));
+        assert!(matches!(app.mode, Mode::Chat));
+        assert!(
+            app.chat_model()
+                .unwrap()
+                .notifications
+                .iter()
+                .any(|notice| notice.text == "Unknown command: /graph foo. Try /help.")
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }

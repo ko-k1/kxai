@@ -30,6 +30,8 @@ pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
 fn handle_disconnected_key(key: KeyEvent, app: &mut App) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
     match key.code {
+        // WHY: chat works offline, so Esc leaves offline menus for chat.
+        KeyCode::Esc => dispatch(app, Action::OpenChat),
         KeyCode::Char('q') | KeyCode::Char('Q') => {
             if key.modifiers == KeyModifiers::NONE {
                 return dispatch(app, Action::Quit);
@@ -39,7 +41,6 @@ fn handle_disconnected_key(key: KeyEvent, app: &mut App) -> bool {
         KeyCode::Char('c') if key.modifiers == KeyModifiers::CONTROL => dispatch(app, Action::Quit),
         KeyCode::Char('r') | KeyCode::Char('R') => dispatch(app, Action::RetryConnection),
         KeyCode::Char('m') | KeyCode::Char('M') => dispatch(app, Action::OpenManualConnection),
-        KeyCode::Char('i') | KeyCode::Char('I') => dispatch(app, Action::OpenChat),
         _ => false,
     }
 }
@@ -120,15 +121,31 @@ mod tests {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
     #[test]
-    fn disconnected_client_can_open_chat() {
+    fn disconnected_client_returns_to_chat_with_esc() {
         let mut app = App::new_disconnected();
+        // WHY: cover tasks -> chat via Esc; boot default is already chat.
+        app.mode = Mode::TaskList;
 
         assert!(!handle_key(
-            KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE),
+            KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
             &mut app,
         ));
 
         assert!(matches!(app.mode, Mode::Chat));
         assert!(app.chat_model().is_some());
+
+        // WHY: q quits from offline menus; the legacy `i` binding is removed.
+        app.mode = Mode::TaskList;
+        assert!(handle_key(
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::NONE),
+            &mut app,
+        ));
+
+        app.mode = Mode::TaskList;
+        assert!(!handle_key(
+            KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE),
+            &mut app,
+        ));
+        assert!(matches!(app.mode, Mode::TaskList));
     }
 }
