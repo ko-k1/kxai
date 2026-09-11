@@ -399,6 +399,12 @@ pub struct ChatSessionResolveResult {
     /// Request that created the current provider stream. Late observers use
     /// this to reconstruct complete tool-loop history at terminal delivery.
     pub request: ChatCompletionParams,
+    /// A client interrupted this conversation since its last user turn.
+    /// The daemon refuses automatic continuations while set, so a finished
+    /// tool-loop session will never be followed by another: observers
+    /// waiting for one must stop. Absent from older daemons.
+    #[serde(default)]
+    pub interrupted: bool,
 }
 
 #[cfg(test)]

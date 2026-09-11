@@ -94,6 +94,33 @@ pub struct StoredTurnFooter {
     pub elapsed: String,
     #[serde(default)]
     pub status: Option<String>,
+    /// Visible work of a turn that never reached `messages.jsonl`
+    /// (interrupted, failed, rolled back): rendered before the footer so a
+    /// reopened session shows what the agent did. Display-only, never sent
+    /// to the model — the turn's effects were discarded with it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub log: Vec<StoredTurnLogEntry>,
+}
+
+/// One transcript row of an unpersisted turn's work log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StoredTurnLogEntry {
+    Thought {
+        text: String,
+    },
+    Assistant {
+        text: String,
+    },
+    ToolCall {
+        text: String,
+        succeeded: bool,
+        output: String,
+    },
+    ToolResult {
+        succeeded: bool,
+        text: String,
+    },
 }
 
 impl StoredTurnFooter {
@@ -382,6 +409,7 @@ mod tests {
                     model: "qwen-1".into(),
                     elapsed: "1s".into(),
                     status: Some("error: boom".into()),
+                    log: Vec::new(),
                 }],
             )
             .unwrap();

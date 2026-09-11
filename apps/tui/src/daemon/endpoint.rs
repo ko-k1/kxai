@@ -2,18 +2,26 @@ use std::sync::{Arc, RwLock};
 
 use kxai_protocol::DaemonEndpoint;
 
+use super::ChatSessionLedger;
+
 /// Thread-safe endpoint slot shared by long-lived chat backends.
 ///
 /// The TUI replaces the endpoint after each successful daemon connection and
 /// clears it immediately on disconnect. Backends clone the complete endpoint
 /// just before opening a request, so host information is never reduced to a
-/// port-only global.
+/// port-only global. It also carries the process-wide record of the chat
+/// sessions those backends started, which the live monitor must skip.
 #[derive(Debug, Clone, Default)]
 pub struct SharedDaemonEndpoint {
     inner: Arc<RwLock<Option<DaemonEndpoint>>>,
+    sessions: ChatSessionLedger,
 }
 
 impl SharedDaemonEndpoint {
+    pub fn sessions(&self) -> &ChatSessionLedger {
+        &self.sessions
+    }
+
     pub fn current(&self) -> Option<DaemonEndpoint> {
         self.inner
             .read()

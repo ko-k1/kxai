@@ -2,7 +2,7 @@
 
 ## Problem
 
-When a TUI **observes a live session authored by another TUI**, pressing Esc to
+When a TUI **observes a live session authored by another TUI**, pressing esc to
 interrupt does not actually stop the agent. `ChatModel::interrupt`
 (`apps/tui/src/model/chat/events.rs:94`) only calls `task_handle.abort()` on the
 *local* `follow_live_conversation` observation task and marks the local chat as
@@ -34,7 +34,7 @@ rotation in `follow_live_conversation`) and resolve server-side, mirroring
 ### Data flow
 
 ```
-TUI (observing) Esc pressed
+TUI (observing) esc pressed
   -> update/chat.rs -> App::interrupt_focused_chat()
        -> chat_model.remote_observation? 
             -> spawn cancel_live_conversation(endpoint, conversation_id)  // fire-and-forget

@@ -3,11 +3,13 @@ mod chat;
 mod connect;
 mod endpoint;
 mod events;
+mod ledger;
 mod service;
 
 pub use chat::DaemonChatBackend;
 pub(crate) use chat::{LiveChatObservation, cancel_live_conversation, observe_live_conversation};
 pub use endpoint::SharedDaemonEndpoint;
+pub use ledger::ChatSessionLedger;
 pub use service::DaemonCommandError;
 
 use std::collections::HashMap;

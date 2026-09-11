@@ -8,7 +8,8 @@ use crate::session::{
 };
 
 use super::{
-    ChatEntry, ChatEntryKind, ChatModel, PendingTurnFooter, ToolActionState, message_tail_matches,
+    ChatEntry, ChatEntryKind, ChatModel, PendingTurnFooter, ToolActionState, TurnFooterAnchor,
+    message_tail_matches,
 };
 
 const RESTORED_TRANSCRIPT_BATCH_SIZE: usize = 8;
@@ -34,7 +35,9 @@ impl ChatModel {
             .filter(|stored| stored.message.is_direct_user_request())
             .map(|stored| stored.message.content.clone())
             .collect();
-        self.rebuild_entries_from_stored_messages(&stored, &footers, compact_head);
+        let anchors = anchor_stored_footers(&footers, compact_head, stored.len());
+        self.rebuild_entries_from_stored_messages(&stored, &anchors);
+        self.turn_footers = anchors;
         self.messages = stored.into_iter().map(|stored| stored.message).collect();
         self.invalidate_context_token_estimate();
         self.token_usage = token_usage;
@@ -99,8 +102,15 @@ impl ChatModel {
                 .find(|message| message.is_direct_user_request())
             {
                 // Markers that belong to the recovered prompt move below it
-                // so it reads in live order (prompt, then marker).
+                // so it reads in live order (prompt, then marker). Footer
+                // entries mirror `turn_footers` in order, so the moved ones
+                // are its tail: re-anchor them past the unsent prompt.
                 let moved_markers = self.take_recovered_prompt_markers();
+                let moved_from = self.turn_footers.len().saturating_sub(moved_markers.len());
+                let past_prompt = self.messages.len() + prepared.len();
+                for footer in &mut self.turn_footers[moved_from..] {
+                    footer.after_message_count = past_prompt;
+                }
                 self.push_prompt_separator(Local::now());
                 self.entries.push(ChatEntry {
                     kind: ChatEntryKind::UserMessage,
@@ -204,6 +214,7 @@ impl ChatModel {
         self.last_chat_manifest = None;
         self.auto_compact_override = None;
         self.pending_response_footer = None;
+        self.turn_footers.clear();
         self.pending_turn_footers.clear();
         self.pending_retry_turn = None;
         self.pending_retry_allowed = true;
@@ -322,29 +333,21 @@ impl ChatModel {
         self.session_synced_telemetry = None;
     }
 
+    /// Render `stored` with each footer after the message count it anchors
+    /// to (clamped to the transcript end, so a footer is never lost).
     fn rebuild_entries_from_stored_messages(
         &mut self,
         stored: &[StoredMessage],
-        footers: &[StoredTurnFooter],
-        compact_head: usize,
+        footers: &[TurnFooterAnchor],
     ) {
         self.entries.clear();
         self.visible_entry_start = 0;
         self.last_separator_date = None;
         self.last_separator_text = None;
         self.pending_history_prepend = 0;
-        // Group durable footers by post-compaction slice position. Footers
-        // below `compact_head` belong to compacted-away history and are
-        // dropped; an anchor exactly at `compact_head` renders at the slice
-        // start so recovered-turn footers are kept. Anchors beyond the slice
-        // end are clamped to the transcript end so a footer is never
-        // silently lost. BTreeMap keeps leftover drain order deterministic.
-        let mut footers_by_pos: BTreeMap<usize, Vec<&StoredTurnFooter>> = BTreeMap::new();
+        let mut footers_by_pos: BTreeMap<usize, Vec<&TurnFooterAnchor>> = BTreeMap::new();
         for footer in footers {
-            if footer.after_message_count < compact_head {
-                continue;
-            }
-            let pos = (footer.after_message_count - compact_head).min(stored.len());
+            let pos = footer.after_message_count.min(stored.len());
             footers_by_pos.entry(pos).or_default().push(footer);
         }
         if let Some(group) = footers_by_pos.remove(&0) {
@@ -471,11 +474,14 @@ impl ChatModel {
         true
     }
 
-    pub(crate) fn rebuild_entries_from_messages(&mut self) {
+    /// Re-render the whole transcript: `messages`, then any unsent retry
+    /// prompt, with every turn footer back at its anchor.
+    pub(crate) fn render_transcript(&mut self) {
         let timestamp = Utc::now();
         let stored = self
             .messages
             .iter()
+            .chain(self.unsent_retry_prompt())
             .cloned()
             .map(|message| StoredMessage {
                 timestamp,
@@ -485,7 +491,46 @@ impl ChatModel {
                 token_usage: 0,
             })
             .collect::<Vec<_>>();
-        self.rebuild_entries_from_stored_messages(&stored, &[], 0);
+        // Stable: equal anchors keep their recorded order, and the vector
+        // keeps mirroring the rendered footer order.
+        let mut footers = std::mem::take(&mut self.turn_footers);
+        footers.sort_by_key(|footer| footer.after_message_count);
+        self.rebuild_entries_from_stored_messages(&stored, &footers);
+        self.turn_footers = footers;
+    }
+
+    /// A prepared retry whose prompt is not in `messages` yet. It renders
+    /// after history; footers anchored past `messages.len()` follow it.
+    fn unsent_retry_prompt(&self) -> &[ChatMessage] {
+        match &self.failed_turn {
+            Some(failed)
+                if !failed.prepared.is_empty()
+                    && failed.checkpoint_len == failed.turn_start
+                    && !message_tail_matches(&self.messages, &failed.prepared) =>
+            {
+                &failed.prepared
+            }
+            _ => &[],
+        }
+    }
+
+    /// After `messages` was replaced wholesale, move the footers that
+    /// followed the unsent retry prompt (anchored past the replaced
+    /// history) to follow it again: past the new history while it is still
+    /// unsent, or at the end of history once the replacement holds it.
+    /// Anchors inside history stay put; rendering clamps any past the end.
+    pub(super) fn reanchor_unsent_prompt_footers(&mut self, replaced_len: usize) {
+        let history = self.messages.len();
+        let unsent = self.unsent_retry_prompt().len();
+        for footer in &mut self.turn_footers {
+            if let Some(offset) = footer
+                .after_message_count
+                .checked_sub(replaced_len)
+                .filter(|offset| *offset > 0)
+            {
+                footer.after_message_count = history + offset.min(unsent);
+            }
+        }
     }
 
     pub(super) fn push_prompt_separator(&mut self, timestamp: DateTime<Local>) {
@@ -530,7 +575,9 @@ impl ChatModel {
         }
         self.invalidate_context_token_estimate();
         self.last_seen_token_usage = 0;
-        self.rebuild_entries_from_messages();
+        // Anchors index the replaced history: compaction drops its footers.
+        self.turn_footers.clear();
+        self.render_transcript();
         self.notify_info("Conversation compacted.");
         self.scroll_to_end();
         self.mark_session_messages_synced();
@@ -681,11 +728,38 @@ impl super::SessionRenameState {
     }
 }
 
-fn push_footer_group(entries: &mut Vec<ChatEntry>, group: Vec<&StoredTurnFooter>) {
+/// Anchor durable footers in the post-compaction slice of `slice_len`
+/// messages. Footers below `compact_head` belong to compacted-away history
+/// and are dropped; an anchor exactly at `compact_head` renders at the slice
+/// start so recovered-turn footers are kept; anchors beyond the slice end
+/// clamp to it, so a footer is never silently lost. Sorted stably, so the
+/// result mirrors the rendered footer order.
+fn anchor_stored_footers(
+    footers: &[StoredTurnFooter],
+    compact_head: usize,
+    slice_len: usize,
+) -> Vec<TurnFooterAnchor> {
+    let mut anchors: Vec<TurnFooterAnchor> = footers
+        .iter()
+        .filter_map(|footer| {
+            let after = footer.after_message_count.checked_sub(compact_head)?;
+            Some(TurnFooterAnchor {
+                after_message_count: after.min(slice_len),
+                text: footer.footer_text(),
+                log: footer.log.clone(),
+            })
+        })
+        .collect();
+    anchors.sort_by_key(|anchor| anchor.after_message_count);
+    anchors
+}
+
+fn push_footer_group(entries: &mut Vec<ChatEntry>, group: Vec<&TurnFooterAnchor>) {
     for footer in group {
+        super::turn_log::push_turn_log(entries, &footer.log);
         entries.push(ChatEntry {
             kind: ChatEntryKind::ResponseFooter,
-            text: footer.footer_text(),
+            text: footer.text.clone(),
             action: None,
         });
     }
@@ -946,6 +1020,7 @@ mod tests {
                 model: "qwen-1".into(),
                 elapsed: "3s".into(),
                 status: None,
+                log: Vec::new(),
             },
             StoredTurnFooter {
                 after_message_count: 4,
@@ -953,6 +1028,7 @@ mod tests {
                 model: "qwen-1".into(),
                 elapsed: "5s".into(),
                 status: Some("interrupted".into()),
+                log: Vec::new(),
             },
             StoredTurnFooter {
                 after_message_count: 99,
@@ -960,6 +1036,7 @@ mod tests {
                 model: "qwen-1".into(),
                 elapsed: "9s".into(),
                 status: None,
+                log: Vec::new(),
             },
         ];
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
@@ -997,6 +1074,7 @@ mod tests {
                 model: "qwen-1".into(),
                 elapsed: "2s".into(),
                 status: None,
+                log: Vec::new(),
             },
             StoredTurnFooter {
                 after_message_count: 2,
@@ -1004,6 +1082,7 @@ mod tests {
                 model: "qwen-1".into(),
                 elapsed: "3s".into(),
                 status: None,
+                log: Vec::new(),
             },
             StoredTurnFooter {
                 after_message_count: 4,
@@ -1011,6 +1090,7 @@ mod tests {
                 model: "qwen-1".into(),
                 elapsed: "5s".into(),
                 status: None,
+                log: Vec::new(),
             },
         ];
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());

@@ -1,11 +1,11 @@
 use std::io::Write;
 
 use clap::Args;
-use kxai_shared::event::Event;
 
-use crate::commands::status::format_status;
+use crate::commands::ids::parse_task_id;
 use crate::error::{CliError, CliResult};
-use crate::gateway::{DaemonGateway, EventGateway, StatusGateway};
+use crate::gateway::{DaemonGateway, EventGateway};
+use crate::output::events::{format_event_message as display_event, is_terminal_event};
 use crate::output::format::OutputFormat;
 
 #[derive(Args)]
@@ -46,13 +46,6 @@ pub async fn handle_log(args: LogCommand, output: OutputFormat) -> CliResult<()>
     .await
 }
 
-pub async fn handle_metrics(output: OutputFormat) -> CliResult<()> {
-    let mut gateway = DaemonGateway::connect_current_dir().await?;
-    let status = gateway.status().await?;
-    print!("{}", format_status(status, false, output)?);
-    Ok(())
-}
-
 #[derive(Clone, Copy)]
 enum StreamMode {
     Trace,
@@ -87,10 +80,9 @@ async fn stream_task_events(
             return Ok(());
         };
 
-        let terminal = matches!(
-            record.event,
-            Event::TaskFailed(_, _) | Event::TaskCompleted(_, _)
-        );
+        // WHY: termination shares the unified terminal predicate with the
+        // task-create wait loop so both stop on the same events.
+        let terminal = is_terminal_event(&record.event);
         match output_format {
             OutputFormat::Json => {
                 serde_json::to_writer(&mut *output, &record).map_err(CliError::internal)?;
@@ -116,49 +108,12 @@ async fn stream_task_events(
     }
 }
 
-fn parse_task_id(value: &str) -> CliResult<kxai_shared::id::TaskId> {
-    value
-        .trim()
-        .parse()
-        .map_err(|error| CliError::InvalidInput(format!("invalid task id: {error}")))
-}
-
-fn display_event(event: &Event) -> Option<String> {
-    match event {
-        Event::TaskCreated(id) => Some(format!("task {id}: created")),
-        Event::TaskStarted(id) => Some(format!("task {id}: started")),
-        Event::TaskCompleted(id, Ok(())) => Some(format!("task {id}: completed")),
-        Event::TaskCompleted(id, Err(error)) => Some(format!("task {id}: failed {error}")),
-        Event::TaskFailed(id, _) => Some(format!("task {id}: failed")),
-        Event::TaskBlocked(id, dependencies) => {
-            Some(format!("task {id}: blocked by {dependencies:?}"))
-        }
-        Event::AgentSpawned(id) => Some(format!("agent {id}: spawned")),
-        Event::AgentReady(id) => Some(format!("agent {id}: ready")),
-        Event::AgentCompleted(id) => Some(format!("agent {id}: completed")),
-        Event::AgentFailed(id, error) => Some(format!("agent {id}: failed {error}")),
-        Event::AIThinkStarted {
-            agent_id, model, ..
-        } => Some(format!("agent {agent_id}: thinking ({model})")),
-        Event::AIThinkCompleted {
-            agent_id,
-            latency_ms,
-            ..
-        } => Some(format!("agent {agent_id}: done in {latency_ms}ms")),
-        Event::AIThinkToken { token, .. } => Some(token.clone()),
-        Event::SnapshotCreated(_) => Some("snapshot created".into()),
-        Event::CommitAccepted { id, agent } => Some(format!("commit {id} accepted by {agent}")),
-        Event::CommitRejected { id, error } => Some(format!("commit {id} rejected: {error}")),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
 
     use async_trait::async_trait;
-    use kxai_shared::event::EventRecord;
+    use kxai_shared::event::{Event, EventRecord};
     use kxai_shared::id::{EventId, TaskId};
 
     use crate::gateway::EventSubscription;
@@ -293,7 +248,7 @@ mod tests {
     }
 
     #[test]
-    fn completion_payload_errors_are_not_rendered_as_success() {
+    fn trace_shares_the_unified_event_renderer() {
         let task_id = TaskId::new();
         let event = Event::TaskCompleted(
             task_id,
@@ -310,12 +265,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn trace_preserves_invalid_unavailable_and_internal_categories() {
-        assert!(matches!(
-            parse_task_id("invalid"),
-            Err(CliError::InvalidInput(_))
-        ));
-
+    async fn trace_preserves_unavailable_and_internal_categories() {
         assert!(matches!(
             stream_task_events(
                 &UnavailableEventGateway,

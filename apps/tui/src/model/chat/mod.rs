@@ -4,6 +4,7 @@ mod events;
 mod input;
 mod notifications;
 mod session;
+mod turn_log;
 mod workspace;
 
 pub use self::agent::AgentType;
@@ -31,7 +32,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::model::thinking::ThinkingAnimation;
-use crate::session::AutoCompactOverride;
+use crate::session::{AutoCompactOverride, StoredTurnLogEntry};
 use crate::theme::Theme;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,6 +118,7 @@ pub struct ChatModel {
     session_synced_token_usage: u64,
     session_synced_telemetry: Option<LlmCallTelemetry>,
     pending_response_footer: Option<PendingResponseFooter>,
+    turn_footers: Vec<TurnFooterAnchor>,
     pending_turn_footers: Vec<PendingTurnFooter>,
     pending_retry_turn: Option<Vec<ChatMessage>>,
     pending_retry_allowed: bool,
@@ -141,6 +143,7 @@ pub struct PendingTurnFooter {
     pub model: String,
     pub elapsed: String,
     pub status: Option<String>,
+    pub log: Vec<StoredTurnLogEntry>,
 }
 
 impl PendingTurnFooter {
@@ -155,14 +158,55 @@ impl PendingTurnFooter {
     }
 }
 
+/// One rendered turn-end footer, anchored to the message count it follows.
+///
+/// Entries are a projection of `messages`; anchors are what let every
+/// transcript rebuild (live attach, compaction) put each footer back after
+/// its own turn instead of stacking them at the bottom or drifting them by
+/// entry counts (live entries do not match rebuilt ones after tool turns).
+/// Anchors past `messages.len()` follow an unsent retry prompt, which
+/// renders after history until it joins it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TurnFooterAnchor {
+    pub(crate) after_message_count: usize,
+    pub(crate) text: String,
+    /// Work log rendered before the footer (see [`StoredTurnFooter::log`]).
+    ///
+    /// [`StoredTurnFooter::log`]: crate::session::StoredTurnFooter::log
+    pub(crate) log: Vec<StoredTurnLogEntry>,
+}
+
 /// Queued `pending_input` standing in for "/retry": it carries no prompt
 /// text of its own (the worker resumes from `failed_turn`), so title and
 /// prompt derivations must ignore it.
 pub(crate) const RETRY_QUEUED_INPUT: &str = "retry";
 
+/// Footer status of a turn stopped on purpose, by this or another client.
+pub(crate) const INTERRUPTED_STATUS: &str = "interrupted";
+
+/// Whether a failure text reports a client stop rather than a provider
+/// failure: the daemon cancelled the running session ("chat session
+/// interrupted") or refused the tool loop's next continuation after a
+/// cancel landed between sessions ("conversation interrupted").
+pub(crate) fn is_interruption_message(text: &str) -> bool {
+    text.contains("chat session interrupted") || text.contains("conversation interrupted")
+}
+
+/// Footer status for a failed turn: stops render the same canonical
+/// `interrupted` marker as a local interrupt, so grouping stays stable.
+pub(crate) fn turn_failure_status(error: &str) -> String {
+    if is_interruption_message(error) {
+        INTERRUPTED_STATUS.to_string()
+    } else {
+        format!("error: {error}")
+    }
+}
+
 /// Single construction site for turn-end footer text
 /// (`agent|model|elapsed[|status]`). An empty status renders nothing, so
-/// success markers stay tripartite.
+/// success markers stay tripartite. Status text is flattened to one line
+/// with `|` replaced: provider errors carry newlines and JSON, which would
+/// otherwise split into bogus footer fields or break the footer row.
 pub(crate) fn format_turn_footer(
     agent: &str,
     model: &str,
@@ -170,9 +214,12 @@ pub(crate) fn format_turn_footer(
     status: Option<&str>,
 ) -> String {
     let mut text = format!("{agent}|{model}|{elapsed}");
-    if let Some(status) = status.filter(|s| !s.is_empty()) {
+    let status = status
+        .map(|status| status.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|status| !status.is_empty());
+    if let Some(status) = status {
         text.push('|');
-        text.push_str(status);
+        text.push_str(&status.replace('|', "/"));
     }
     text
 }
@@ -351,6 +398,7 @@ impl ChatModel {
             session_synced_token_usage: 0,
             session_synced_telemetry: None,
             pending_response_footer: None,
+            turn_footers: Vec::new(),
             pending_turn_footers: Vec::new(),
             pending_retry_turn: None,
             pending_retry_allowed: true,
@@ -863,6 +911,39 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn footer_status_is_flattened_to_one_field() {
+        let text = format_turn_footer(
+            "Ask",
+            "qwen-3",
+            "2s",
+            Some("error: provider said\n  {\"detail\": \"a|b\"}"),
+        );
+        assert_eq!(
+            text,
+            "Ask|qwen-3|2s|error: provider said {\"detail\": \"a/b\"}"
+        );
+        assert!(turn_footer_has_status(&text));
+        assert_eq!(text.matches('|').count(), 3);
+        assert_eq!(
+            format_turn_footer("Ask", "m", "1s", Some(" \n ")),
+            "Ask|m|1s"
+        );
+    }
+
+    #[test]
+    fn client_stops_map_to_the_canonical_interrupted_status() {
+        assert_eq!(
+            turn_failure_status("chat session interrupted"),
+            "interrupted"
+        );
+        assert_eq!(
+            turn_failure_status("conversation interrupted"),
+            "interrupted"
+        );
+        assert_eq!(turn_failure_status("boom"), "error: boom");
     }
 
     #[test]

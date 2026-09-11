@@ -1,8 +1,11 @@
 //! Provider-neutral daemon chat use case.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+mod session;
+
+pub use session::ChatSessionError;
+
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
 use kxai_core::chat::{
@@ -15,8 +18,10 @@ use kxai_protocol::{
     ChatSessionStatus,
 };
 use kxai_shared::error::LLMError;
-use tokio::sync::{Mutex, broadcast, mpsc};
+use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
+
+use session::ChatSession;
 
 use crate::ApplicationBehaviorFactory;
 use crate::protocol_conversion::{
@@ -39,43 +44,6 @@ pub struct ChatService {
 struct SessionEntry {
     session: Arc<ChatSession>,
     last_access: Instant,
-}
-
-struct ChatSession {
-    id: String,
-    request: ChatCompletionParams,
-    state: Mutex<ChatSessionState>,
-    updates: broadcast::Sender<SessionUpdate>,
-    status: AtomicU8,
-    task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-}
-
-struct ChatSessionState {
-    replay: VecDeque<ChatSessionDelta>,
-    next_cursor: u64,
-    terminal: Option<Result<ChatCompletionResult, kxai_protocol::ChatFailure>>,
-}
-
-#[derive(Clone)]
-enum SessionUpdate {
-    Delta(ChatSessionDelta),
-    Terminal,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum ChatSessionError {
-    #[error("chat session is unavailable")]
-    NotFound,
-    #[error(
-        "chat session replay is no longer available at cursor {requested}; oldest retained cursor is {oldest}"
-    )]
-    ReplayGap { requested: u64, oldest: u64 },
-    #[error("chat session cursor {requested} is ahead of next cursor {next}")]
-    CursorAhead { requested: u64, next: u64 },
-    #[error("chat session attachment disconnected")]
-    Detached,
-    #[error("{0}")]
-    Provider(kxai_protocol::ChatFailure),
 }
 
 impl ChatService {
@@ -236,16 +204,16 @@ impl ChatService {
         session_id: &str,
     ) -> Result<ChatSessionResult, ChatSessionError> {
         let session = self.session(session_id).await?;
-        let state = session.state.lock().await;
-        let (status, result, failure) = match state.terminal.as_ref() {
-            Some(Ok(result)) => (ChatSessionStatus::Completed, Some(result.clone()), None),
-            Some(Err(failure)) => (ChatSessionStatus::Failed, None, Some(failure.clone())),
-            None => (ChatSessionStatus::Running, None, None),
+        let snapshot = session.snapshot().await;
+        let (result, failure) = match snapshot.terminal {
+            Some(Ok(result)) => (Some(result), None),
+            Some(Err(failure)) => (None, Some(failure)),
+            None => (None, None),
         };
         Ok(ChatSessionResult {
             session_id: session.id.clone(),
-            status,
-            next_cursor: state.next_cursor,
+            status: snapshot.status,
+            next_cursor: snapshot.next_cursor,
             result,
             failure,
         })
@@ -265,18 +233,20 @@ impl ChatService {
             .get(conversation_id)
             .cloned()
             .ok_or(ChatSessionError::NotFound)?;
+        let interrupted = self
+            .conversation_interrupted
+            .lock()
+            .await
+            .contains(conversation_id);
         let session = self.session(&session_id).await?;
-        let state = session.state.lock().await;
+        let snapshot = session.snapshot().await;
         Ok(ChatSessionResolveResult {
             conversation_id: conversation_id.to_owned(),
             session_id: session.id.clone(),
-            status: match state.terminal.as_ref() {
-                Some(Ok(_)) => ChatSessionStatus::Completed,
-                Some(Err(_)) => ChatSessionStatus::Failed,
-                None => ChatSessionStatus::Running,
-            },
-            next_cursor: state.next_cursor,
+            status: snapshot.status,
+            next_cursor: snapshot.next_cursor,
             request: session.request.clone(),
+            interrupted,
         })
     }
 
@@ -310,22 +280,9 @@ impl ChatService {
             }
             Err(error) => return Err(error),
         };
-        if session.status() != ChatSessionStatus::Running {
-            return Ok(ChatSessionCancelledResult { cancelled: false });
-        }
-        let handle = {
-            let mut task = session.task.lock().await;
-            task.take()
-        };
-        if let Some(handle) = handle {
-            handle.abort();
-        }
-        session
-            .finish(Err(kxai_protocol::ChatFailure::invalid(
-                "chat session interrupted",
-            )))
-            .await;
-        Ok(ChatSessionCancelledResult { cancelled: true })
+        Ok(ChatSessionCancelledResult {
+            cancelled: session.interrupt().await,
+        })
     }
 
     async fn run(
@@ -392,152 +349,7 @@ impl ChatService {
     }
 }
 
-const CHAT_SESSION_REPLAY_CAPACITY: usize = 4_096;
-const CHAT_SESSION_BROADCAST_CAPACITY: usize = 256;
 const CHAT_SESSION_TTL: Duration = Duration::from_secs(15 * 60);
-
-impl ChatSession {
-    fn new(id: String, request: ChatCompletionParams) -> Self {
-        let (updates, _) = broadcast::channel(CHAT_SESSION_BROADCAST_CAPACITY);
-        Self {
-            id,
-            request,
-            state: Mutex::new(ChatSessionState {
-                replay: VecDeque::new(),
-                next_cursor: 0,
-                terminal: None,
-            }),
-            updates,
-            status: AtomicU8::new(0),
-            task: Mutex::new(None),
-        }
-    }
-
-    async fn store_task(&self, handle: tokio::task::JoinHandle<()>) {
-        let mut task = self.task.lock().await;
-        *task = Some(handle);
-    }
-
-    async fn attach(
-        &self,
-        cursor: u64,
-        output: mpsc::Sender<ChatSessionDelta>,
-    ) -> Result<ChatCompletionResult, ChatSessionError> {
-        let mut updates = self.updates.subscribe();
-        let mut next_cursor = cursor;
-
-        loop {
-            let (replay, terminal) = self.snapshot(next_cursor).await?;
-            for delta in replay {
-                next_cursor = delta.cursor.saturating_add(1);
-                output
-                    .send(delta)
-                    .await
-                    .map_err(|_| ChatSessionError::Detached)?;
-            }
-            if let Some(terminal) = terminal {
-                return terminal.map_err(ChatSessionError::Provider);
-            }
-
-            match updates.recv().await {
-                Ok(SessionUpdate::Delta(delta)) if delta.cursor < next_cursor => {}
-                Ok(SessionUpdate::Delta(delta)) if delta.cursor == next_cursor => {
-                    next_cursor = next_cursor.saturating_add(1);
-                    output
-                        .send(delta)
-                        .await
-                        .map_err(|_| ChatSessionError::Detached)?;
-                }
-                Ok(SessionUpdate::Delta(_))
-                | Ok(SessionUpdate::Terminal)
-                | Err(broadcast::error::RecvError::Lagged(_)) => {
-                    // The next loop iteration recovers missed updates from the
-                    // replay buffer and observes terminal state atomically.
-                }
-                Err(broadcast::error::RecvError::Closed) => {
-                    return Err(ChatSessionError::NotFound);
-                }
-            }
-        }
-    }
-
-    fn status(&self) -> ChatSessionStatus {
-        match self.status.load(Ordering::Acquire) {
-            1 => ChatSessionStatus::Completed,
-            2 => ChatSessionStatus::Failed,
-            _ => ChatSessionStatus::Running,
-        }
-    }
-
-    async fn publish(&self, delta: kxai_protocol::ChatStreamDelta) {
-        let sequenced = {
-            let mut state = self.state.lock().await;
-            let sequenced = ChatSessionDelta {
-                session_id: self.id.clone(),
-                cursor: state.next_cursor,
-                reasoning: delta.reasoning,
-                content: delta.content,
-                retry: delta.retry,
-            };
-            state.next_cursor = state.next_cursor.saturating_add(1);
-            state.replay.push_back(sequenced.clone());
-            if state.replay.len() > CHAT_SESSION_REPLAY_CAPACITY {
-                state.replay.pop_front();
-            }
-            sequenced
-        };
-        let _ = self.updates.send(SessionUpdate::Delta(sequenced));
-    }
-
-    async fn finish(&self, terminal: Result<ChatCompletionResult, kxai_protocol::ChatFailure>) {
-        let status = if terminal.is_ok() { 1 } else { 2 };
-        if self
-            .status
-            .compare_exchange(0, status, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return;
-        }
-        self.state.lock().await.terminal = Some(terminal);
-        let _ = self.updates.send(SessionUpdate::Terminal);
-    }
-
-    async fn snapshot(
-        &self,
-        cursor: u64,
-    ) -> Result<
-        (
-            Vec<ChatSessionDelta>,
-            Option<Result<ChatCompletionResult, kxai_protocol::ChatFailure>>,
-        ),
-        ChatSessionError,
-    > {
-        let state = self.state.lock().await;
-        if cursor > state.next_cursor {
-            return Err(ChatSessionError::CursorAhead {
-                requested: cursor,
-                next: state.next_cursor,
-            });
-        }
-        if let Some(oldest) = state.replay.front().map(|delta| delta.cursor)
-            && cursor < oldest
-        {
-            return Err(ChatSessionError::ReplayGap {
-                requested: cursor,
-                oldest,
-            });
-        }
-        Ok((
-            state
-                .replay
-                .iter()
-                .filter(|delta| delta.cursor >= cursor)
-                .cloned()
-                .collect(),
-            state.terminal.clone(),
-        ))
-    }
-}
 
 /// Returns true when a `start_session` request is an automatic agent-loop
 /// continuation that must be refused because the conversation was interrupted
@@ -579,218 +391,6 @@ fn session_error_to_failure(error: ChatSessionError) -> kxai_protocol::ChatFailu
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn request() -> ChatCompletionParams {
-        ChatCompletionParams {
-            profile_name: None,
-            messages: Vec::new(),
-            system_prompt: None,
-            tools: Vec::new(),
-            request_context: Default::default(),
-        }
-    }
-
-    fn completion(content: &str) -> ChatCompletionResult {
-        ChatCompletionResult {
-            content: content.into(),
-            reasoning: String::new(),
-            reasoning_signature: None,
-            provider_state: None,
-            tool_calls: Vec::new(),
-            token_usage: 1,
-            telemetry: None,
-        }
-    }
-
-    #[tokio::test]
-    async fn multiple_attachments_receive_identical_ordered_deltas() {
-        let session = Arc::new(ChatSession::new("shared".into(), request()));
-        let (first_tx, mut first_rx) = mpsc::channel(8);
-        let (second_tx, mut second_rx) = mpsc::channel(8);
-        let first = tokio::spawn({
-            let session = session.clone();
-            async move { session.attach(0, first_tx).await }
-        });
-        let second = tokio::spawn({
-            let session = session.clone();
-            async move { session.attach(0, second_tx).await }
-        });
-        tokio::task::yield_now().await;
-
-        session
-            .publish(kxai_protocol::ChatStreamDelta::reasoning("thought"))
-            .await;
-        session
-            .publish(kxai_protocol::ChatStreamDelta::content("answer"))
-            .await;
-        session.finish(Ok(completion("answer"))).await;
-
-        let first_deltas = vec![
-            first_rx.recv().await.unwrap(),
-            first_rx.recv().await.unwrap(),
-        ];
-        let second_deltas = vec![
-            second_rx.recv().await.unwrap(),
-            second_rx.recv().await.unwrap(),
-        ];
-        assert_eq!(first_deltas, second_deltas);
-        assert_eq!(
-            first_deltas
-                .iter()
-                .map(|delta| delta.cursor)
-                .collect::<Vec<_>>(),
-            vec![0, 1]
-        );
-        assert_eq!(first.await.unwrap().unwrap().content, "answer");
-        assert_eq!(second.await.unwrap().unwrap().content, "answer");
-    }
-
-    #[tokio::test]
-    async fn late_attachment_replays_from_cursor_without_duplicates() {
-        let session = Arc::new(ChatSession::new("late".into(), request()));
-        session
-            .publish(kxai_protocol::ChatStreamDelta::content("zero"))
-            .await;
-        session
-            .publish(kxai_protocol::ChatStreamDelta::content("one"))
-            .await;
-        session.finish(Ok(completion("done"))).await;
-
-        let (output, mut deltas) = mpsc::channel(8);
-        let result = session.attach(1, output).await.unwrap();
-        let delta = deltas.recv().await.unwrap();
-        assert_eq!(delta.cursor, 1);
-        assert_eq!(delta.content, "one");
-        assert!(deltas.recv().await.is_none());
-        assert_eq!(result.content, "done");
-    }
-
-    #[tokio::test]
-    async fn detached_client_does_not_terminate_session() {
-        let session = Arc::new(ChatSession::new("survives".into(), request()));
-        let (closed_output, closed_receiver) = mpsc::channel(1);
-        drop(closed_receiver);
-        let detached = tokio::spawn({
-            let session = session.clone();
-            async move { session.attach(0, closed_output).await }
-        });
-        tokio::task::yield_now().await;
-
-        session
-            .publish(kxai_protocol::ChatStreamDelta::content("before reconnect"))
-            .await;
-        assert!(matches!(
-            detached.await.unwrap(),
-            Err(ChatSessionError::Detached)
-        ));
-        assert_eq!(session.status(), ChatSessionStatus::Running);
-
-        session
-            .publish(kxai_protocol::ChatStreamDelta::content("after reconnect"))
-            .await;
-        session.finish(Ok(completion("complete"))).await;
-        let (output, mut deltas) = mpsc::channel(8);
-        let result = session.attach(0, output).await.unwrap();
-        assert_eq!(deltas.recv().await.unwrap().content, "before reconnect");
-        assert_eq!(deltas.recv().await.unwrap().content, "after reconnect");
-        assert_eq!(result.content, "complete");
-    }
-
-    #[tokio::test]
-    async fn slow_attachment_does_not_block_delta_production() {
-        let session = Arc::new(ChatSession::new("slow".into(), request()));
-        let (output, receiver) = mpsc::channel(1);
-        let attachment = tokio::spawn({
-            let session = session.clone();
-            async move { session.attach(0, output).await }
-        });
-        tokio::task::yield_now().await;
-
-        tokio::time::timeout(Duration::from_secs(1), async {
-            for index in 0..300 {
-                session
-                    .publish(kxai_protocol::ChatStreamDelta::content(index.to_string()))
-                    .await;
-            }
-        })
-        .await
-        .expect("slow attachment must not backpressure provider production");
-
-        drop(receiver);
-        assert!(matches!(
-            attachment.await.unwrap(),
-            Err(ChatSessionError::Detached)
-        ));
-    }
-
-    #[tokio::test]
-    async fn replay_gap_is_reported_explicitly() {
-        let session = ChatSession::new("bounded".into(), request());
-        for index in 0..=CHAT_SESSION_REPLAY_CAPACITY {
-            session
-                .publish(kxai_protocol::ChatStreamDelta::content(index.to_string()))
-                .await;
-        }
-        let (output, _receiver) = mpsc::channel(1);
-
-        assert!(matches!(
-            session.attach(0, output).await,
-            Err(ChatSessionError::ReplayGap {
-                requested: 0,
-                oldest: 1
-            })
-        ));
-    }
-
-    #[tokio::test]
-    async fn finish_is_idempotent_when_called_sequentially() {
-        let session = Arc::new(ChatSession::new("idempotent".into(), request()));
-        let (output, _deltas) = mpsc::channel(8);
-        let attachment = tokio::spawn({
-            let session = session.clone();
-            async move { session.attach(0, output).await }
-        });
-        tokio::task::yield_now().await;
-
-        session.finish(Ok(completion("first"))).await;
-        session.finish(Ok(completion("second"))).await;
-
-        let result = attachment.await.unwrap().unwrap();
-        assert_eq!(result.content, "first");
-    }
-
-    #[tokio::test]
-    async fn stored_task_abort_publishes_failure_once() {
-        let session = Arc::new(ChatSession::new("cancel".into(), request()));
-        let handle = tokio::spawn(async {
-            tokio::time::sleep(Duration::from_secs(1000)).await;
-        });
-        session.store_task(handle).await;
-
-        let (output, _deltas) = mpsc::channel(8);
-        let attachment = tokio::spawn({
-            let session = session.clone();
-            async move { session.attach(0, output).await }
-        });
-        tokio::task::yield_now().await;
-
-        let handle = {
-            let mut task = session.task.lock().await;
-            task.take()
-        };
-        if let Some(handle) = handle {
-            handle.abort();
-        }
-        session
-            .finish(Err(kxai_protocol::ChatFailure::invalid(
-                "chat session interrupted",
-            )))
-            .await;
-
-        let result = attachment.await.unwrap();
-        assert!(result.is_err());
-        assert_eq!(session.status(), ChatSessionStatus::Failed);
-    }
 
     #[tokio::test]
     async fn continuation_blocked_refuses_interrupted_conversation() {

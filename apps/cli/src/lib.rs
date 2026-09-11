@@ -70,7 +70,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Status) => commands::status::handle_status(output).await,
         Some(Command::Trace(command)) => commands::trace::handle_trace(command, output).await,
         Some(Command::Log(command)) => commands::trace::handle_log(command, output).await,
-        Some(Command::Metrics) => commands::trace::handle_metrics(output).await,
+        Some(Command::Metrics) => commands::status::handle_metrics(output).await,
         Some(Command::Config(command)) => commands::config::handle_config(command, output).await,
         None => {
             output.require_text("chat")?;

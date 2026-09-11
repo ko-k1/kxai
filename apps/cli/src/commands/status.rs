@@ -11,6 +11,15 @@ pub async fn handle_status(output: OutputFormat) -> CliResult<()> {
     Ok(())
 }
 
+/// WHY: metrics is a provider-excluded status view, so it lives with the
+/// status renderer instead of the task-event streaming module.
+pub async fn handle_metrics(output: OutputFormat) -> CliResult<()> {
+    let mut gateway = DaemonGateway::connect_current_dir().await?;
+    let status = gateway.status().await?;
+    print!("{}", format_status(status, false, output)?);
+    Ok(())
+}
+
 pub(crate) fn format_status(
     status: DaemonStatusResult,
     include_provider: bool,

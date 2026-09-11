@@ -2,14 +2,14 @@
 
 ## Problem
 
-When a user interrupts a remotely-observed live chat session, a "Attached to live session from another TUI." notification can appear between the two Esc presses. This happens because:
+When a user interrupts a remotely-observed live chat session, a "Attached to live session from another TUI." notification can appear between the two esc presses. This happens because:
 
-1. First Esc arms the interrupt (`arm_interrupt()` sets `interrupt_arm_at`)
-2. The remote session finishes naturally before the second Esc
+1. First esc arms the interrupt (`arm_interrupt()` sets `interrupt_arm_at`)
+2. The remote session finishes naturally before the second esc
 3. `finish_pending_response()` clears `agent_busy`
 4. `monitor_focused_live_chat()` queues a new observation
 5. New observation attaches → notification appears
-6. User presses Esc again → interrupts the new observation
+6. User presses esc again → interrupts the new observation
 
 The root cause: `arm_interrupt()` does not set `live_observation_interrupted`, so `monitor_focused_live_chat()` cannot distinguish between "user is about to interrupt" and "normal idle state".
 

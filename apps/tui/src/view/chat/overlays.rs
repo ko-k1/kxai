@@ -243,7 +243,7 @@ fn render_help_overlay(f: &mut Frame, help_area: &mut Rect, area: Rect) {
         content.push(k(cmd.name, cmd.description));
     }
     content.push(Line::from(""));
-    content.push(mutd(" Click anywhere or press Esc to close"));
+    content.push(mutd(" Click anywhere or press esc to close"));
 
     let popup_area = super::super::centered_rect(area, 52, 52);
     *help_area = popup_area;

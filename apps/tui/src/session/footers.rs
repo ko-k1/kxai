@@ -225,6 +225,7 @@ mod tests {
                 model: "qwen-1".into(),
                 elapsed: "3s".into(),
                 status: None,
+                log: Vec::new(),
             },
             StoredTurnFooter {
                 after_message_count: 4,
@@ -232,6 +233,7 @@ mod tests {
                 model: "qwen-1".into(),
                 elapsed: "5s".into(),
                 status: Some("interrupted".into()),
+                log: Vec::new(),
             },
         ];
         store.append_turn_footers(session_id, &footers).unwrap();
@@ -273,6 +275,7 @@ mod tests {
                     model: "qwen-1".into(),
                     elapsed: "5s".into(),
                     status: Some("interrupted".into()),
+                    log: Vec::new(),
                 }],
             )
             .unwrap();
@@ -328,6 +331,7 @@ mod tests {
                     model: "qwen-1".into(),
                     elapsed: "3s".into(),
                     status: None,
+                    log: Vec::new(),
                 }],
             )
             .unwrap();
@@ -349,6 +353,7 @@ mod tests {
                     model: "qwen-1".into(),
                     elapsed: "5s".into(),
                     status: Some("interrupted".into()),
+                    log: Vec::new(),
                 }],
             )
             .unwrap();

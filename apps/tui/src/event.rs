@@ -30,7 +30,7 @@ pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
 fn handle_disconnected_key(key: KeyEvent, app: &mut App) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
     match key.code {
-        // WHY: chat works offline, so Esc leaves offline menus for chat.
+        // WHY: chat works offline, so esc leaves offline menus for chat.
         KeyCode::Esc => dispatch(app, Action::OpenChat),
         KeyCode::Char('q') | KeyCode::Char('Q') => {
             if key.modifiers == KeyModifiers::NONE {
@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn disconnected_client_returns_to_chat_with_esc() {
         let mut app = App::new_disconnected();
-        // WHY: cover tasks -> chat via Esc; boot default is already chat.
+        // WHY: cover tasks -> chat via esc; boot default is already chat.
         app.mode = Mode::TaskList;
 
         assert!(!handle_key(

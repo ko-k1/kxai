@@ -10,10 +10,11 @@ use kxai_core::tool::{AgentToolRuntime, ChatMessage};
 use tokio::sync::mpsc;
 
 use crate::model::thinking::{ThinkingAnimation, ThinkingPattern};
+use crate::session::StoredTurnLogEntry;
 
 use super::{
     AgentTurnResult, ChatEntry, ChatEntryKind, ChatModel, PendingResponseFooter, PendingTurnFooter,
-    PreparedChatTurn, ToolActionState,
+    PreparedChatTurn, ToolActionState, TurnFooterAnchor,
 };
 
 pub struct PendingConfirmation {
@@ -128,7 +129,7 @@ impl ChatModel {
             return;
         }
         self.abort_active_turn();
-        self.terminate_active_turn(Some("interrupted".to_string()));
+        self.terminate_active_turn(Some(super::INTERRUPTED_STATUS.to_string()));
     }
 
     /// Fail the active turn because the daemon connection died, keeping the
@@ -157,8 +158,8 @@ impl ChatModel {
         }
     }
 
-    /// Agent, model and elapsed text identifying the turn just ended.
-    fn current_turn_identity(&self) -> (String, String, String) {
+    /// Agent, model and elapsed time identifying the turn being closed.
+    fn turn_outcome(&self, status: Option<String>) -> PendingResponseFooter {
         let elapsed = self
             .thinking_started_at
             .map(|t| Self::format_elapsed(t.elapsed()))
@@ -168,31 +169,20 @@ impl ChatModel {
         } else {
             self.model_name.clone()
         };
-        (self.current_agent.name().to_string(), model, elapsed)
+        PendingResponseFooter {
+            agent: self.current_agent.name().to_string(),
+            model,
+            elapsed,
+            status,
+        }
     }
 
+    /// End the active turn now (user interrupt, dead connection).
     fn terminate_active_turn(&mut self, status: Option<String>) {
         self.fail_active_tool_actions();
-        let (agent, model, elapsed) = self.current_turn_identity();
-        self.agent_busy = false;
-        self.thinking_anim = None;
-        self.thinking_started_at = None;
-        self.retry_status = None;
-        self.stream_attempt_entry_start = None;
-        self.interrupt_arm_at = None;
-        self.pending_input = None;
-        self.pending_turn = None;
-        self.active_turn_had_tool = false;
-        self.pending_response_footer = None;
-        self.pending_confirmation = None;
+        let outcome = self.turn_outcome(status);
         let was_remote = self.remote_observation;
-        if self.remote_observation {
-            self.mark_session_messages_synced();
-            self.mark_session_token_synced();
-            self.mark_session_telemetry_synced();
-            self.remote_observation = false;
-            self.sever_remote_observation_stream();
-        }
+        self.detach_turn_stream(was_remote);
         // A terminated observation pauses auto re-observation so the monitor
         // doesn't re-attach to the dying session and replay its death.
         // The next send clears the flags; local-only turns never suppress.
@@ -201,40 +191,21 @@ impl ChatModel {
             self.live_observation_suppressed_until =
                 Some(Instant::now() + OBSERVATION_SUPPRESS_WINDOW);
         }
-        // Stage the sidecar BEFORE merging: merging converts the failed turn
-        // to checkpoint form, after which there is nothing left to stage.
-        if !was_remote {
-            self.stage_retry_sidecar();
-            self.merge_failed_prompt();
-        }
-        let text = super::format_turn_footer(&agent, &model, &elapsed, status.as_deref());
-        self.entries.push(ChatEntry {
-            kind: ChatEntryKind::ResponseFooter,
-            text,
-            action: None,
-        });
-        if !was_remote {
-            self.pending_turn_footers.push(PendingTurnFooter {
-                after_local_count: self.messages.len(),
-                agent,
-                model,
-                elapsed,
-                status,
-            });
-        }
-        self.scroll_to_end();
+        self.close_turn(outcome);
     }
 
-    /// Cut a detached observation's channels. The aborted task may still have
-    /// a terminal queued (or send one before it dies); anything arriving
-    /// later would be misattributed to a local turn, stacking a
-    /// daemon-wrapped duplicate marker — staged to footers.jsonl and
-    /// duplicated on every reopen — for the failure just recorded. Queued
-    /// messages are adopted first so the prompt persists in order (rebasing
-    /// the retry onto the adopted tail); late sends land in dropped buffers.
-    /// The locally staged retry is deliberately kept.
-    fn sever_remote_observation_stream(&mut self) {
-        if let Ok(received) = self.result_rx.try_recv() {
+    /// Cut the ended turn's channels. The aborted worker or observation may
+    /// still have events queued (or send some before it dies): tokens would
+    /// land below the marker, and a late `Done`/`Error` would close the same
+    /// turn a second time — a duplicate footer, staged to footers.jsonl and
+    /// duplicated on every reopen. Late sends land in dropped buffers.
+    ///
+    /// A detached observation first adopts an already-queued result so its
+    /// transcript stays current (rebasing the retry onto the adopted tail);
+    /// the locally staged retry is deliberately kept. An interrupted local
+    /// worker's result is dropped: the interrupt wins.
+    fn detach_turn_stream(&mut self, adopt_observed_result: bool) {
+        if adopt_observed_result && let Ok(received) = self.result_rx.try_recv() {
             self.messages = received.messages;
             self.invalidate_context_token_estimate();
             self.rebase_failed_turn_onto_observed();
@@ -243,6 +214,86 @@ impl ChatModel {
         self.event_rx = fresh_events;
         let (_, fresh_result) = tokio::sync::oneshot::channel();
         self.result_rx = fresh_result;
+    }
+
+    /// Close the active turn with its single footer. Every turn end —
+    /// completion, failure, interrupt, disconnect, local or observed — goes
+    /// through here, so busy state, retry staging and footer recording can
+    /// never diverge between paths.
+    fn close_turn(&mut self, outcome: PendingResponseFooter) {
+        let was_remote = self.remote_observation;
+        self.agent_busy = false;
+        self.thinking_anim = None;
+        self.thinking_started_at = None;
+        self.retry_status = None;
+        self.stream_attempt_entry_start = None;
+        self.interrupt_arm_at = None;
+        self.task_handle = None;
+        self.pending_input = None;
+        self.pending_turn = None;
+        self.pending_response_footer = None;
+        self.active_failed_turn = None;
+        self.active_turn_had_tool = false;
+        self.pending_confirmation = None;
+        if was_remote {
+            // The observed turn's owner persists its history: an observer
+            // must never write it a second time.
+            self.mark_session_messages_synced();
+            self.mark_session_token_synced();
+            self.mark_session_telemetry_synced();
+            self.remote_observation = false;
+        } else {
+            // Stage the sidecar BEFORE merging: merging converts the failed
+            // turn to checkpoint form, after which there is nothing to stage.
+            self.stage_retry_sidecar();
+            self.merge_failed_prompt();
+        }
+        let log = if was_remote {
+            Vec::new()
+        } else {
+            self.discarded_turn_log()
+        };
+        self.record_turn_footer(outcome, log, !was_remote);
+        self.scroll_to_end();
+    }
+
+    /// Render one turn-end footer, anchor it (with the work log of a turn
+    /// whose messages were discarded) for transcript rebuilds and, for
+    /// locally owned turns, stage it for persistence. The anchor is taken
+    /// after any failed-prompt merge, so the footer follows its prompt.
+    fn record_turn_footer(
+        &mut self,
+        outcome: PendingResponseFooter,
+        log: Vec<StoredTurnLogEntry>,
+        persist: bool,
+    ) {
+        let text = super::format_turn_footer(
+            &outcome.agent,
+            &outcome.model,
+            &outcome.elapsed,
+            outcome.status.as_deref(),
+        );
+        let after_message_count = self.messages.len();
+        self.entries.push(ChatEntry {
+            kind: ChatEntryKind::ResponseFooter,
+            text: text.clone(),
+            action: None,
+        });
+        self.turn_footers.push(TurnFooterAnchor {
+            after_message_count,
+            text,
+            log: log.clone(),
+        });
+        if persist {
+            self.pending_turn_footers.push(PendingTurnFooter {
+                after_local_count: after_message_count,
+                agent: outcome.agent,
+                model: outcome.model,
+                elapsed: outcome.elapsed,
+                status: outcome.status,
+                log,
+            });
+        }
     }
 
     /// Stage the failed turn for the retry sidecar so any number of
@@ -387,8 +438,22 @@ impl ChatModel {
         }
     }
 
+    /// A terminal event arrived: record the outcome, then close the turn as
+    /// soon as the worker's result lands. Only an open turn can close, and
+    /// only once: anything else would render a second footer for it.
+    fn begin_turn_close(&mut self, status: Option<String>) {
+        if !self.agent_busy || self.pending_response_footer.is_some() {
+            return;
+        }
+        self.retry_status = None;
+        self.stream_attempt_entry_start = None;
+        self.fail_active_tool_actions();
+        self.pending_response_footer = Some(self.turn_outcome(status));
+        self.finish_pending_response();
+    }
+
     fn finish_pending_response(&mut self) -> bool {
-        let Some(footer) = self.pending_response_footer.take() else {
+        let Some(outcome) = self.pending_response_footer.take() else {
             return false;
         };
         // Captured before `remote_observation` is cleared below: observed
@@ -406,7 +471,7 @@ impl ChatModel {
                 self.invalidate_context_token_estimate();
             }
             Err(tokio::sync::oneshot::error::TryRecvError::Empty) => {
-                self.pending_response_footer = Some(footer);
+                self.pending_response_footer = Some(outcome);
                 return false;
             }
             Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
@@ -425,93 +490,16 @@ impl ChatModel {
             }
         }
 
-        self.agent_busy = false;
-        self.thinking_anim = None;
-        self.thinking_started_at = None;
-        self.retry_status = None;
-        self.stream_attempt_entry_start = None;
-        self.interrupt_arm_at = None;
-        self.task_handle = None;
-        self.pending_input = None;
-        self.pending_turn = None;
-        self.active_failed_turn = None;
-        self.active_turn_had_tool = false;
-        self.pending_confirmation = None;
-        if self.remote_observation {
-            self.mark_session_messages_synced();
-            self.mark_session_token_synced();
-            self.mark_session_telemetry_synced();
-            self.remote_observation = false;
-        }
-        self.entries.push(ChatEntry {
-            kind: ChatEntryKind::ResponseFooter,
-            text: super::format_turn_footer(
-                &footer.agent,
-                &footer.model,
-                &footer.elapsed,
-                footer.status.as_deref(),
-            ),
-            action: None,
-        });
-        if !was_remote {
-            // Stage before merging, as `terminate_active_turn` does.
-            self.stage_retry_sidecar();
-            self.merge_failed_prompt();
-            self.pending_turn_footers.push(PendingTurnFooter {
-                after_local_count: self.messages.len(),
-                agent: footer.agent,
-                model: footer.model,
-                elapsed: footer.elapsed,
-                status: footer.status,
-            });
-        }
-        self.scroll_to_end();
+        self.close_turn(outcome);
         true
-    }
-
-    /// Drain a trailing retryable-prompt rendering (separator + user message)
-    /// with no message behind it, for re-append after a transcript rebuild.
-    /// Trailing footers stay put: the caller's footer keep owns them.
-    fn take_trailing_retry_prompt(&mut self) -> Vec<ChatEntry> {
-        let prompt = match &self.failed_turn {
-            Some(failed)
-                if !failed.prepared.is_empty() && failed.checkpoint_len == failed.turn_start =>
-            {
-                failed
-                    .prepared
-                    .iter()
-                    .find(|message| message.is_direct_user_request())
-                    .map(|message| message.content.clone())
-            }
-            _ => None,
-        };
-        let Some(prompt) = prompt else {
-            return Vec::new();
-        };
-        let mut end = self.entries.len();
-        while end > 0 && self.entries[end - 1].kind == ChatEntryKind::ResponseFooter {
-            end -= 1;
-        }
-        if end == 0
-            || self.entries[end - 1].kind != ChatEntryKind::UserMessage
-            || self.entries[end - 1].text != prompt
-        {
-            return Vec::new();
-        }
-        let mut start = end - 1;
-        if start > 0 && self.entries[start - 1].kind == ChatEntryKind::Separator {
-            start -= 1;
-        }
-        self.entries.drain(start..end).collect()
     }
 
     /// Rebase a prepared retry onto observed messages ending with the same
     /// prompt, so a retry continues from the tail instead of sending it
-    /// twice. Returns whether the retry converted (its moved-aside rendering
-    /// is then stale).
-    fn rebase_failed_turn_onto_observed(&mut self) -> bool {
+    /// twice.
+    fn rebase_failed_turn_onto_observed(&mut self) {
         let Some(failed) = self.failed_turn.take() else {
-            return false;
+            return;
         };
         let convert = !failed.prepared.is_empty()
             && failed.checkpoint_len == failed.turn_start
@@ -524,10 +512,8 @@ impl ChatModel {
                 checkpoint_len: self.messages.len(),
                 retry_allowed: failed.retry_allowed,
             });
-            true
         } else {
             self.failed_turn = Some(failed);
-            false
         }
     }
 
@@ -542,47 +528,17 @@ impl ChatModel {
             task_handle.abort();
             return;
         }
-        // Keep completed-turn footers across the rebuild below so attaching
-        // doesn't flash the transcript footerless.
-        let kept_footers: Vec<String> = self
-            .entries
-            .iter()
-            .filter(|entry| entry.kind == ChatEntryKind::ResponseFooter)
-            .map(|entry| entry.text.clone())
-            .collect();
-        // A restored retryable prompt has no message behind it, so the
-        // rebuild cannot reproduce it: move it aside and re-append it after.
-        let kept_prompt = self.take_trailing_retry_prompt();
         let replaced_len = self.messages.len();
         self.messages = initial_messages;
         self.invalidate_context_token_estimate();
-        // A converted retry lives on as the observed tail, which the rebuild
-        // renders: re-appending the moved-aside prompt would show it twice.
-        let prompt_already_observed = self.rebase_failed_turn_onto_observed();
-        let kept_prompt = if prompt_already_observed {
-            Vec::new()
-        } else {
-            kept_prompt
-        };
-        // Pending (unsynced) footers anchor against the replaced transcript:
-        // rebase them by the length delta so they keep their relative
-        // position instead of pointing at stale indices.
-        let delta = self.messages.len() as i64 - replaced_len as i64;
-        if delta != 0 {
-            for footer in &mut self.pending_turn_footers {
-                let rebased = footer.after_local_count as i64 + delta;
-                footer.after_local_count = rebased.max(0) as usize;
-            }
-        }
-        self.rebuild_entries_from_messages();
-        for text in kept_footers {
-            self.entries.push(ChatEntry {
-                kind: ChatEntryKind::ResponseFooter,
-                text,
-                action: None,
-            });
-        }
-        self.entries.extend(kept_prompt);
+        // A converted retry lives on as the observed tail, which the
+        // rebuild renders as history instead of as an unsent prompt.
+        self.rebase_failed_turn_onto_observed();
+        self.reanchor_unsent_prompt_footers(replaced_len);
+        // Pending (unsynced) footers keep their anchors: they count messages
+        // in the persisted transcript, which the daemon view replaces only
+        // in memory (it is marked synced below, never written).
+        self.render_transcript();
         self.scroll_to_end();
         self.mark_session_messages_synced();
         self.event_rx = event_rx;
@@ -759,42 +715,11 @@ impl ChatModel {
                         ask_mode: false,
                     });
                 }
-                ChatEvent::Done => {
-                    self.retry_status = None;
-                    self.stream_attempt_entry_start = None;
-                    self.fail_active_tool_actions();
-                    let (agent, model, elapsed) = self.current_turn_identity();
-                    self.pending_response_footer = Some(PendingResponseFooter {
-                        agent,
-                        model,
-                        elapsed,
-                        status: None,
-                    });
-                    self.finish_pending_response();
-                }
-                ChatEvent::Error(ref e) => {
-                    self.retry_status = None;
-                    self.stream_attempt_entry_start = None;
-                    self.fail_active_tool_actions();
-                    let (agent, model, elapsed) = self.current_turn_identity();
-                    // Canonical interrupted status: a cancelled daemon
-                    // observation surfaces as `Error("chat session
-                    // interrupted")` but is a clean detach, not a provider
-                    // failure. Keep the error channel (callers match on it)
-                    // while rendering the same `|interrupted` marker as a
-                    // local interrupt so UI grouping/filters stay stable.
-                    let status = if e.to_string().contains("chat session interrupted") {
-                        "interrupted".to_string()
-                    } else {
-                        format!("error: {e}")
-                    };
-                    self.pending_response_footer = Some(PendingResponseFooter {
-                        agent,
-                        model,
-                        elapsed,
-                        status: Some(status),
-                    });
-                    self.finish_pending_response();
+                ChatEvent::Done => self.begin_turn_close(None),
+                // Cancellations arrive on the error channel (callers match
+                // on it) but render the canonical `interrupted` marker.
+                ChatEvent::Error(error) => {
+                    self.begin_turn_close(Some(super::turn_failure_status(&error.to_string())));
                 }
             }
         }
@@ -926,6 +851,20 @@ mod tests {
     use kxai_core::chat::LlmRequestContext;
     use kxai_core::tool::ToolDef;
     use kxai_shared::error::ProviderErrorKind;
+
+    /// Render a footer together with its anchor, as a closed turn does.
+    fn push_footer(chat: &mut ChatModel, after_message_count: usize, text: &str) {
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::ResponseFooter,
+            text: text.into(),
+            action: None,
+        });
+        chat.turn_footers.push(TurnFooterAnchor {
+            after_message_count,
+            text: text.into(),
+            log: Vec::new(),
+        });
+    }
 
     struct NoopBackend;
 
@@ -1336,11 +1275,7 @@ mod tests {
             text: "a".into(),
             action: None,
         });
-        chat.entries.push(ChatEntry {
-            kind: ChatEntryKind::ResponseFooter,
-            text: "Plan|qwen-1|3s|interrupted".into(),
-            action: None,
-        });
+        push_footer(&mut chat, 2, "Plan|qwen-1|3s|interrupted");
         let (_event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         let (_result_tx, result_rx) = tokio::sync::oneshot::channel();
         let task = tokio::task::spawn(async {});
@@ -1380,11 +1315,7 @@ mod tests {
             text: "hello".into(),
             action: None,
         });
-        chat.entries.push(ChatEntry {
-            kind: ChatEntryKind::ResponseFooter,
-            text: "Ask|big-pickle|0s|error: boom".into(),
-            action: None,
-        });
+        push_footer(&mut chat, 1, "Ask|big-pickle|0s|error: boom");
         chat.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("hello")],
             0,
@@ -1448,11 +1379,7 @@ mod tests {
             text: "retry me".into(),
             action: None,
         });
-        chat.entries.push(ChatEntry {
-            kind: ChatEntryKind::ResponseFooter,
-            text: "Plan|qwen-1|3s|interrupted".into(),
-            action: None,
-        });
+        push_footer(&mut chat, 0, "Plan|qwen-1|3s|interrupted");
         chat.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("retry me")],
             0,
@@ -1485,7 +1412,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn observe_remote_turn_rebases_pending_footer_anchors() {
+    async fn observe_remote_turn_keeps_pending_footer_anchors() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         chat.messages.push(ChatMessage::user("q"));
         // A footer staged but not yet synced, anchored at local len 1.
@@ -1495,12 +1422,16 @@ mod tests {
             model: "qwen-1".into(),
             elapsed: "3s".into(),
             status: Some("interrupted".into()),
+            log: Vec::new(),
         });
         let (_event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         let (_result_tx, result_rx) = tokio::sync::oneshot::channel();
         let task = tokio::task::spawn(async {});
 
-        // The daemon view carries 2 extra messages: the anchor must follow.
+        // The daemon view carries 2 extra messages from another client's new
+        // turn. The anchor counts persisted messages ("after q"), which the
+        // in-memory view does not rewrite: shifting it would persist the
+        // marker after the other turn's partial answer instead.
         chat.observe_remote_turn(
             vec![
                 ChatMessage::user("q"),
@@ -1514,7 +1445,7 @@ mod tests {
 
         assert_eq!(chat.messages.len(), 3);
         assert_eq!(chat.pending_turn_footers().len(), 1);
-        assert_eq!(chat.pending_turn_footers()[0].after_local_count, 3);
+        assert_eq!(chat.pending_turn_footers()[0].after_local_count, 1);
     }
 
     #[tokio::test]
@@ -1707,6 +1638,7 @@ mod tests {
                 model: "big-pickle".into(),
                 elapsed: "0s".into(),
                 status: Some("error: boom".into()),
+                log: Vec::new(),
             }],
             0,
         );
@@ -1753,6 +1685,7 @@ mod tests {
                 model: "big-pickle".into(),
                 elapsed: "0s".into(),
                 status: Some("error: boom".into()),
+                log: Vec::new(),
             }],
             0,
         );
@@ -1789,6 +1722,7 @@ mod tests {
             model: "big-pickle".into(),
             elapsed: "1s".into(),
             status: status.map(Into::into),
+            log: Vec::new(),
         };
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         chat.restore_session(
@@ -1844,11 +1778,7 @@ mod tests {
             text: "hi".into(),
             action: None,
         });
-        chat.entries.push(ChatEntry {
-            kind: ChatEntryKind::ResponseFooter,
-            text: "Ask|big-pickle|0s|error: boom".into(),
-            action: None,
-        });
+        push_footer(&mut chat, 1, "Ask|big-pickle|0s|error: boom");
         chat.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("hi")],
             0,
@@ -1860,13 +1790,14 @@ mod tests {
             model: "big-pickle".into(),
             elapsed: "0s".into(),
             status: Some("error: boom".into()),
+            log: Vec::new(),
         });
         // A daemon observation of the same failed turn attaches...
         let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         let (result_tx, result_rx) = tokio::sync::oneshot::channel();
         let task = tokio::task::spawn(async {});
         chat.observe_remote_turn(vec![], event_rx, result_rx, task);
-        // ...then the user detaches (Esc) while the daemon failure is still
+        // ...then the user detaches (esc) while the daemon failure is still
         // in flight, queued behind the abort.
         event_tx
             .try_send(ChatEvent::Error(kxai_core::chat::ChatFailure::invalid(
@@ -1954,6 +1885,7 @@ mod tests {
         chat.event_rx = rx;
         chat.model_name = "qwen-3".into();
         chat.current_agent = crate::model::chat::AgentType::Plan;
+        chat.agent_busy = true;
         chat.thinking_started_at = Some(Instant::now());
 
         tx.try_send(ChatEvent::Done).unwrap();
@@ -1981,6 +1913,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         chat.event_rx = rx;
         chat.model_name = "qwen-3".into();
+        chat.agent_busy = true;
         chat.thinking_started_at = Some(Instant::now());
 
         tx.try_send(ChatEvent::Error(kxai_core::chat::ChatFailure::invalid(
@@ -2001,6 +1934,7 @@ mod tests {
         let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         chat.event_rx = rx;
         chat.model_name = "qwen-3".into();
+        chat.agent_busy = true;
         chat.thinking_started_at = Some(Instant::now());
 
         tx.try_send(ChatEvent::Error(kxai_core::chat::ChatFailure::invalid(
@@ -2393,6 +2327,310 @@ mod tests {
         );
     }
 
+    /// Drive one turn to completion through the event channel, as a worker
+    /// would: user entry, streamed events, then `Done` with its result.
+    fn close_scripted_turn(
+        chat: &mut ChatModel,
+        prompt: &str,
+        events: Vec<ChatEvent>,
+        messages: Vec<ChatMessage>,
+    ) {
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::UserMessage,
+            text: prompt.into(),
+            action: None,
+        });
+        let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        chat.event_rx = event_rx;
+        chat.result_rx = result_rx;
+        chat.agent_busy = true;
+        for event in events {
+            event_tx.try_send(event).unwrap();
+        }
+        event_tx.try_send(ChatEvent::Done).unwrap();
+        let _ = result_tx.send(AgentTurnResult {
+            messages,
+            failed_turn: None,
+        });
+        chat.poll_events();
+        assert!(!chat.agent_busy, "scripted turn must close: {prompt}");
+    }
+
+    fn prompts_and_footers(chat: &ChatModel) -> Vec<String> {
+        chat.entries
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                ChatEntryKind::UserMessage => Some(format!("user:{}", entry.text)),
+                ChatEntryKind::ResponseFooter => Some("footer".to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn footer_count(chat: &ChatModel) -> usize {
+        chat.entries
+            .iter()
+            .filter(|entry| entry.kind == ChatEntryKind::ResponseFooter)
+            .count()
+    }
+
+    #[test]
+    fn late_worker_terminal_after_interrupt_does_not_close_the_turn_twice() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.model_name = "qwen-3".into();
+        let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        chat.event_rx = event_rx;
+        chat.result_rx = result_rx;
+        chat.agent_busy = true;
+        chat.active_failed_turn = Some(FailedTurn::prepared(vec![ChatMessage::user("q")], 0));
+        chat.thinking_started_at = Some(Instant::now());
+        // The worker finished (or streamed more) between the last poll and
+        // the interrupt: its events are still queued behind the abort.
+        event_tx.try_send(ChatEvent::Token("late".into())).unwrap();
+        event_tx.try_send(ChatEvent::Done).unwrap();
+        let _ = result_tx.send(AgentTurnResult {
+            messages: vec![ChatMessage::user("q"), ChatMessage::assistant("late")],
+            failed_turn: None,
+        });
+
+        chat.interrupt();
+        chat.poll_events();
+
+        assert_eq!(footer_count(&chat), 1, "{:?}", prompts_and_footers(&chat));
+        assert_eq!(chat.pending_turn_footers().len(), 1);
+        assert_eq!(
+            chat.pending_turn_footers()[0].status.as_deref(),
+            Some("interrupted")
+        );
+        assert!(
+            chat.entries.iter().all(|entry| entry.text != "late"),
+            "queued tokens must not land below the marker"
+        );
+        assert_eq!(
+            chat.entries.last().unwrap().kind,
+            ChatEntryKind::ResponseFooter
+        );
+    }
+
+    #[test]
+    fn terminal_events_close_only_an_open_turn_and_only_once() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = event_rx;
+        // No open turn: nothing to close.
+        event_tx.try_send(ChatEvent::Done).unwrap();
+        chat.poll_events();
+        assert_eq!(footer_count(&chat), 0);
+
+        // Error and Done for the same turn (result not landed yet): the
+        // first terminal wins, the second must not stack another footer.
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        chat.result_rx = result_rx;
+        chat.agent_busy = true;
+        event_tx
+            .try_send(ChatEvent::Error(kxai_core::chat::ChatFailure::invalid(
+                "boom",
+            )))
+            .unwrap();
+        event_tx.try_send(ChatEvent::Done).unwrap();
+        chat.poll_events();
+        assert!(chat.agent_busy, "waits for the worker result");
+        let _ = result_tx.send(AgentTurnResult {
+            messages: Vec::new(),
+            failed_turn: None,
+        });
+        chat.poll_events();
+
+        assert!(!chat.agent_busy);
+        assert_eq!(footer_count(&chat), 1);
+        let footer = &chat.entries.last().unwrap().text;
+        assert!(
+            footer.contains("|error: ") && footer.contains("boom"),
+            "{footer}"
+        );
+    }
+
+    #[test]
+    fn refused_continuation_after_remote_cancel_renders_interrupted() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+        chat.event_rx = event_rx;
+        chat.result_rx = result_rx;
+        chat.agent_busy = true;
+        // Another client cancelled while this TUI ran tools: the tool loop's
+        // next provider call is refused at the daemon session boundary.
+        event_tx
+            .try_send(ChatEvent::Error(kxai_core::chat::ChatFailure::invalid(
+                "conversation interrupted",
+            )))
+            .unwrap();
+        let _ = result_tx.send(AgentTurnResult {
+            messages: Vec::new(),
+            failed_turn: None,
+        });
+        chat.poll_events();
+
+        assert_eq!(
+            chat.pending_turn_footers()[0].status.as_deref(),
+            Some("interrupted")
+        );
+    }
+
+    #[tokio::test]
+    async fn attach_after_live_tool_turns_keeps_each_footer_after_its_turn() {
+        use kxai_core::tool::ToolCall;
+
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let mut with_tools = ChatMessage::assistant_with_tool_calls(
+            "checking",
+            vec![ToolCall {
+                id: "call-1".into(),
+                name: "read_file".into(),
+                args: serde_json::json!({}),
+            }],
+        );
+        with_tools.reasoning = "plan".into();
+        let first_turn = vec![
+            ChatMessage::user("first"),
+            with_tools,
+            ChatMessage::tool("call-1", "ok"),
+            ChatMessage::assistant("answer one"),
+        ];
+        // Live rendering differs from a rebuild (streamed reasoning and
+        // pre-tool content are separate rows live, one thought rebuilt), so
+        // any entry-count placement drifts the footer into the next turn.
+        close_scripted_turn(
+            &mut chat,
+            "first",
+            vec![
+                ChatEvent::ThoughtDelta("plan".into()),
+                ChatEvent::Token("checking".into()),
+                ChatEvent::ToolCallMade {
+                    id: "call-1".into(),
+                    name: "read_file".into(),
+                    args: serde_json::json!({}),
+                },
+                ChatEvent::ToolSuccess {
+                    id: "call-1".into(),
+                    output: "ok".into(),
+                },
+                ChatEvent::Token("answer one".into()),
+            ],
+            first_turn.clone(),
+        );
+        let mut both_turns = first_turn;
+        both_turns.push(ChatMessage::user("second"));
+        both_turns.push(ChatMessage::assistant("answer two"));
+        close_scripted_turn(
+            &mut chat,
+            "second",
+            vec![ChatEvent::Token("answer two".into())],
+            both_turns.clone(),
+        );
+
+        // Another client starts a third turn on the same conversation.
+        let mut observed = both_turns;
+        observed.push(ChatMessage::user("third"));
+        let (_event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let (_result_tx, result_rx) = tokio::sync::oneshot::channel();
+        chat.observe_remote_turn(observed, event_rx, result_rx, tokio::spawn(async {}));
+
+        assert_eq!(
+            prompts_and_footers(&chat),
+            vec![
+                "user:first".to_string(),
+                "footer".into(),
+                "user:second".into(),
+                "footer".into(),
+                "user:third".into(),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn observe_remote_turn_keeps_existing_footers_after_their_turns() {
+        use crate::session::{StoredMessage, StoredTurnFooter};
+
+        let timestamp = chrono::Utc::now();
+        let stored_message = |message: ChatMessage| StoredMessage {
+            timestamp,
+            message,
+            agent: "Ask".into(),
+            model: "qwen-3".into(),
+            token_usage: 0,
+        };
+        let stored_footer = |after_message_count: usize| StoredTurnFooter {
+            after_message_count,
+            agent: "Ask".into(),
+            model: "qwen-3".into(),
+            elapsed: "1s".into(),
+            status: None,
+            log: Vec::new(),
+        };
+        let live_messages = vec![
+            ChatMessage::user("first"),
+            ChatMessage::assistant("answer one"),
+            ChatMessage::user("second"),
+            ChatMessage::assistant("answer two"),
+        ];
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.restore_session(
+            live_messages
+                .clone()
+                .into_iter()
+                .map(stored_message)
+                .collect(),
+            0,
+            None,
+            None,
+            vec![stored_footer(2), stored_footer(4)],
+            0,
+        );
+        let order_before: Vec<String> = chat
+            .entries
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                ChatEntryKind::UserMessage => Some(format!("user:{}", entry.text)),
+                ChatEntryKind::ResponseFooter => Some("footer".to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            order_before,
+            vec![
+                "user:first".to_string(),
+                "footer".to_string(),
+                "user:second".to_string(),
+                "footer".to_string(),
+            ],
+            "precondition: restored footers interleave"
+        );
+
+        // Attach to the same live transcript: the already-placed markers
+        // must not be ripped out and stacked at the session bottom.
+        let (_event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        let (_result_tx, result_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async {});
+        chat.observe_remote_turn(live_messages, event_rx, result_rx, task);
+
+        let order_after: Vec<String> = chat
+            .entries
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                ChatEntryKind::UserMessage => Some(format!("user:{}", entry.text)),
+                ChatEntryKind::ResponseFooter => Some("footer".to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            order_after, order_before,
+            "attaching must preserve footer placement: {order_after:?}"
+        );
+    }
+
     #[tokio::test]
     async fn retry_after_interrupt_sends_prompt_once() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
@@ -2430,5 +2668,47 @@ mod tests {
         // The completed retry clears the staged sidecar.
         assert_eq!(chat.pending_retry_turn(), None);
         assert!(chat.retry_turn_needs_sync());
+    }
+
+    #[tokio::test]
+    async fn consecutive_completed_turns_keep_each_footer_after_its_own_turn() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.model_name = "qwen-3".into();
+
+        for prompt in ["first prompt", "second prompt"] {
+            chat.send(prompt.into());
+            for _ in 0..100 {
+                tokio::task::yield_now().await;
+                chat.poll_events();
+                if !chat.agent_busy {
+                    break;
+                }
+            }
+            assert!(!chat.agent_busy, "turn must complete: {prompt}");
+        }
+
+        let order: Vec<String> = chat
+            .entries
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                ChatEntryKind::UserMessage => Some(format!("user:{}", entry.text)),
+                ChatEntryKind::ResponseFooter => Some(format!("footer:{}", entry.text)),
+                _ => None,
+            })
+            .collect();
+        // Each agent end-turn marks exactly one meta footer, inline after
+        // its own turn — never stacked at the session bottom.
+        assert_eq!(order.len(), 4, "two prompts plus two footers: {order:?}");
+        assert_eq!(order[0], "user:first prompt");
+        assert!(
+            order[1].starts_with("footer:"),
+            "first footer follows its turn: {order:?}"
+        );
+        assert_eq!(order[2], "user:second prompt");
+        assert!(
+            order[3].starts_with("footer:"),
+            "second footer follows its turn: {order:?}"
+        );
+        assert_eq!(chat.pending_turn_footers().len(), 2);
     }
 }

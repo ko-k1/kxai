@@ -455,6 +455,7 @@ impl App {
                         model: footer.model.clone(),
                         elapsed: footer.elapsed.clone(),
                         status: footer.status.clone(),
+                        log: footer.log.clone(),
                     })
                     .collect();
                 match self.session.store.append_turn_footers(session_id, &stored) {
@@ -636,6 +637,7 @@ impl App {
         let Some(endpoint) = self.connection.chat_daemon_endpoint.current() else {
             return;
         };
+        let ledger = self.connection.chat_daemon_endpoint.sessions().clone();
         let Some((tab_id, known_message_count, busy)) =
             self.chat.workspace.as_ref().and_then(|workspace| {
                 let tab_id = workspace.tab_for_session(session_id)?;
@@ -662,6 +664,7 @@ impl App {
         let task = tokio::spawn(async move {
             let result = crate::daemon::observe_live_conversation(
                 endpoint,
+                ledger,
                 session_id.to_string(),
                 known_message_count,
                 resolve_attempts,
@@ -762,36 +765,41 @@ impl App {
             match outcome {
                 Ok(Ok(Some(observation))) => {
                     self.chat.pending_live_observations.remove(&tab_id);
-                    if let Some(tab) = self
+                    let Some(tab) = self
                         .chat
                         .workspace
                         .as_mut()
                         .and_then(|workspace| workspace.tab_mut(tab_id))
-                    {
-                        if !should_attach_live_observation(
-                            observation.status,
-                            &observation.initial_messages,
-                            &tab.chat.messages,
-                            tab.chat.pending_retry_turn(),
-                        ) {
-                            // Stale or already-held replay: attaching would
-                            // only rebuild the transcript (visible flash) and
-                            // re-report a recorded terminal.
-                            continue;
-                        }
-                        let live = observation.status == ChatSessionStatus::Running;
-                        tab.chat.observe_remote_turn(
-                            observation.initial_messages,
-                            observation.event_rx,
-                            observation.result_rx,
-                            observation.task,
-                        );
-                        if live {
-                            tab.chat
-                                .notify_info("Attached to live session from another TUI.");
-                        }
-                        changed = true;
+                    else {
+                        observation.task.abort();
+                        continue;
+                    };
+                    if !should_attach_live_observation(
+                        observation.status,
+                        &observation.initial_messages,
+                        &tab.chat.messages,
+                        tab.chat.pending_retry_turn(),
+                    ) {
+                        // Stale or already-held replay: attaching would only
+                        // rebuild the transcript (visible flash) and
+                        // re-report a recorded terminal. Its follower must
+                        // not outlive the decision: it would keep polling
+                        // the daemon for a continuation that never comes.
+                        observation.task.abort();
+                        continue;
                     }
+                    let live = observation.status == ChatSessionStatus::Running;
+                    tab.chat.observe_remote_turn(
+                        observation.initial_messages,
+                        observation.event_rx,
+                        observation.result_rx,
+                        observation.task,
+                    );
+                    if live {
+                        tab.chat
+                            .notify_info("Attached to live session from another TUI.");
+                    }
+                    changed = true;
                 }
                 Ok(Ok(None)) | Err(tokio::sync::oneshot::error::TryRecvError::Closed) => {
                     self.chat.pending_live_observations.remove(&tab_id);

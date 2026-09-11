@@ -48,6 +48,58 @@ impl ChatBackend for HangBackend {
     }
 }
 
+/// A backend that runs one `probe` tool call, then hangs: its turn is
+/// interruptible after visible tool work.
+#[derive(Default)]
+pub(super) struct ProbeThenHangBackend {
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+#[async_trait]
+impl ChatBackend for ProbeThenHangBackend {
+    async fn chat(
+        &self,
+        _messages: &[ChatMessage],
+        _system_prompt: Option<&str>,
+        _tools: &[ToolDef],
+    ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+        if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
+            return std::future::pending().await;
+        }
+        Ok(ChatResponse {
+            content: String::new(),
+            reasoning: "planning the probe".into(),
+            reasoning_signature: None,
+            provider_state: None,
+            tool_calls: vec![kxai_core::tool::ToolCall {
+                id: "call-probe".into(),
+                name: "probe".into(),
+                args: serde_json::json!({}),
+            }],
+            token_usage: 0,
+            telemetry: None,
+        })
+    }
+}
+
+pub(super) struct ProbeTool;
+
+#[async_trait]
+impl kxai_core::tool::Tool for ProbeTool {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "probe".into(),
+            description: "probe".into(),
+            input_schema: serde_json::json!({"type": "object"}),
+            is_destructive: false,
+        }
+    }
+
+    async fn call(&self, _args: serde_json::Value) -> kxai_core::tool::ToolResult {
+        kxai_core::tool::ToolResult::Text("probe output".into())
+    }
+}
+
 /// A backend whose turns always fail before producing output.
 pub(super) struct FailBackend;
 

@@ -1,6 +1,6 @@
 use clap::Args;
-use kxai_shared::id::AgentId;
 
+use crate::commands::ids::parse_agent_id;
 use crate::error::{CliError, CliResult};
 use crate::gateway::{AgentGateway, DaemonGateway};
 use crate::output::format::{self, OutputFormat};
@@ -62,15 +62,10 @@ async fn list_agents(gateway: &mut impl AgentGateway, output: OutputFormat) -> C
     Ok(format::render_table(&["Agent ID"], &rows))
 }
 
-fn parse_agent_id(agent_id: &str) -> CliResult<AgentId> {
-    agent_id
-        .parse()
-        .map_err(|_| CliError::InvalidInput(format!("invalid agent id: {agent_id}")))
-}
-
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
+    use kxai_shared::id::AgentId;
 
     use super::*;
 
@@ -117,13 +112,6 @@ mod tests {
 
         assert!(output.contains(&agent_id.to_string()));
         assert_eq!(gateway.killed, [agent_id]);
-    }
-
-    #[test]
-    fn invalid_agent_id_has_invalid_input_exit_category() {
-        let error = parse_agent_id("not-an-agent").unwrap_err();
-        assert!(matches!(error, CliError::InvalidInput(_)));
-        assert_eq!(error.exit_status(), 2);
     }
 
     #[tokio::test]

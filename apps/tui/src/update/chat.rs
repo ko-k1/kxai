@@ -571,7 +571,8 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
 #[cfg(test)]
 mod tests {
     use super::test_support::{
-        FailBackend, HangBackend, pending_confirmation_for_test, test_app, test_root,
+        FailBackend, HangBackend, ProbeThenHangBackend, ProbeTool, pending_confirmation_for_test,
+        test_app, test_root,
     };
     use super::*;
 
@@ -829,6 +830,66 @@ mod tests {
     }
 
     #[test]
+    fn two_completed_turns_restore_each_footer_after_its_own_turn() {
+        use crate::model::chat::{ChatEntryKind, ChatModel};
+        use crate::session::SessionStore;
+        use std::sync::Arc;
+
+        let root = test_root("footer-reopen-two-turns");
+        let mut app = test_app(&root);
+        for prompt in ["first", "second"] {
+            app.chat_model_mut().unwrap().send(prompt.into());
+            drive_to_idle(app.chat_model_mut().unwrap());
+        }
+        app.sync_chat_session();
+        let session_id = app.session.store.current_id.expect("session created");
+
+        let store = SessionStore::new(&root);
+        let info = store
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .unwrap()
+            .clone();
+        let mut reopened = ChatModel::new(
+            Arc::new(super::test_support::NoopBackend),
+            Vec::new(),
+            kxai_core::chat::ChatConfig::default(),
+        );
+        reopened.restore_session(
+            store.load_messages(session_id),
+            info.token_usage,
+            info.last_telemetry.clone(),
+            info.auto_compact_override,
+            store.load_turn_footers(session_id),
+            info.compact_head,
+        );
+        let order: Vec<String> = reopened
+            .entries
+            .iter()
+            .filter_map(|entry| match entry.kind {
+                ChatEntryKind::UserMessage => Some(format!("user:{}", entry.text)),
+                ChatEntryKind::ResponseFooter => Some("footer".to_string()),
+                _ => None,
+            })
+            .collect();
+        // Each agent end-turn marker stays with its own turn after reopen —
+        // never stacked at the session bottom.
+        assert_eq!(
+            order,
+            vec![
+                "user:first".to_string(),
+                "footer".to_string(),
+                "user:second".to_string(),
+                "footer".to_string(),
+            ],
+            "reopened entry order: {order:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn completed_turn_footer_survives_close_and_reopen() {
         let root = test_root("footer-reopen-done");
         let mut app = test_app(&root);
@@ -1065,6 +1126,83 @@ mod tests {
             .title
             .clone();
         assert_eq!(title, "real prompt");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn quit_mid_turn_keeps_the_turn_work_log_across_reopen() {
+        use crate::model::chat::{ChatEntryKind, ChatModel, ToolActionState};
+        use kxai_core::chat::ChatConfig;
+        use std::sync::Arc;
+
+        let root = test_root("work-log-reopen-quit");
+        let mut app = test_app(&root);
+        let tools: Vec<Arc<dyn kxai_core::tool::Tool>> = vec![Arc::new(ProbeTool)];
+        app.set_chat_model(ChatModel::new(
+            Arc::new(ProbeThenHangBackend::default()),
+            tools,
+            ChatConfig::default(),
+        ));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            app.chat_model_mut().unwrap().send("inspect".into());
+            for _ in 0..200 {
+                tokio::task::yield_now().await;
+                let chat = app.chat_model_mut().unwrap();
+                chat.poll_events();
+                if chat
+                    .entries
+                    .iter()
+                    .any(|entry| matches!(entry.action, Some(ToolActionState::Finished { .. })))
+                {
+                    break;
+                }
+            }
+            // Quitting interrupts the busy turn and flushes it to disk.
+            app.sync_chat_session_for_quit();
+        });
+        let session_id = app.session.store.current_id.expect("session created");
+
+        let store = crate::session::SessionStore::new(&root);
+        let footers = store.load_turn_footers(session_id);
+        assert_eq!(footers.len(), 1);
+        assert!(
+            !footers[0].log.is_empty(),
+            "work log persisted: {footers:?}"
+        );
+        let mut reopened = ChatModel::new(
+            Arc::new(super::test_support::NoopBackend),
+            Vec::new(),
+            ChatConfig::default(),
+        );
+        reopened.restore_session(store.load_messages(session_id), 0, None, None, footers, 0);
+
+        let rows: Vec<String> = reopened
+            .entries
+            .iter()
+            .filter_map(|entry| match (&entry.kind, &entry.action) {
+                (ChatEntryKind::UserMessage, _) => Some(format!("user:{}", entry.text)),
+                (ChatEntryKind::Thought { .. }, _) => Some(format!("thought:{}", entry.text)),
+                (ChatEntryKind::ToolCall, Some(ToolActionState::Finished { output, .. })) => {
+                    Some(format!("tool:{output}"))
+                }
+                (ChatEntryKind::ResponseFooter, _) => Some("footer".into()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                "user:inspect",
+                "thought:planning the probe",
+                "tool:probe output",
+                "footer",
+            ]
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }

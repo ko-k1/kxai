@@ -4,7 +4,7 @@ use std::time::Duration;
 use clap::Args;
 use tracing::info;
 
-use crate::commands::init::{CliConfig, initialize_runtime};
+use crate::commands::init::{CliConfig, initialize_runtime, join_run_and_shutdown};
 use crate::error::{CliError, CliResult};
 
 #[derive(Args)]
@@ -72,13 +72,11 @@ pub async fn handle_start(cmd: StartCommand) -> CliResult<()> {
     }
     .await;
 
-    let shutdown_result = runtime.shutdown().await.map_err(CliError::internal);
-    match (run_result, shutdown_result) {
-        (Err(error), _) => Err(error),
-        (Ok(()), Err(error)) => Err(error),
-        (Ok(()), Ok(())) => {
-            info!("runtime shut down cleanly");
-            Ok(())
-        }
-    }
+    join_run_and_shutdown(
+        run_result,
+        runtime.shutdown().await.map_err(CliError::internal),
+    )
+    .map(|()| {
+        info!("runtime shut down cleanly");
+    })
 }

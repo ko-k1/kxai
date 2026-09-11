@@ -328,6 +328,14 @@ impl Repository for DirectRepository {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
         let path = validate_workspace_path(path)?;
         let full = self.root.join(&path);
+        // Windows reports reading a directory as "Access is denied", which misleads the model.
+        if full.is_dir() {
+            return Err(RepoError::InvalidPath {
+                path,
+                reason: "path is a directory, not a file; use search_files to list its contents"
+                    .into(),
+            });
+        }
         std::fs::read(&full).map_err(|error| RepoError::Io {
             operation: "read_file".into(),
             path: full,
@@ -767,6 +775,21 @@ mod tests {
                 .unwrap_or_default()
                 .as_nanos()
         ))
+    }
+
+    #[tokio::test]
+    async fn direct_repository_read_file_rejects_directory_with_clear_reason() {
+        let root = test_dir("read-directory");
+        std::fs::create_dir_all(root.join("temp")).unwrap();
+        let repo = DirectRepository::new(root.clone());
+
+        let error = repo.read_file(Path::new("temp")).await.unwrap_err();
+
+        assert!(
+            error.to_string().contains("is a directory"),
+            "unexpected error: {error}"
+        );
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -972,9 +972,9 @@ fn draw_chat_pane(
                     if rem > 0.0 { rem } else { 0.0 }
                 })
                 .unwrap_or(0.0);
-            format!("■ Esc {remaining:.1}s")
+            format!("■ esc to confirm {remaining:.1}s")
         } else {
-            "■ Esc to interrupt".to_string()
+            "■ esc to interrupt".to_string()
         };
         let right_text = elapsed;
         let pad = status_rect
@@ -1405,6 +1405,7 @@ mod tests {
                 model: "qwen".into(),
                 elapsed: "0s".into(),
                 status,
+                log: Vec::new(),
             },
         )
         .collect::<Vec<_>>();

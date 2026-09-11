@@ -59,6 +59,23 @@ fn resolve_runtime_config(
     load_daemon_config(config.into(), project_root).map_err(map_config_error)
 }
 
+/// Join a command run with the shutdown of the runtime it built.
+///
+/// WHY: every self-contained command (`task create`, `chat`, `start`) builds
+/// a runtime, runs, then shuts it down; three copies of this match disagreed
+/// about precedence. A run failure outranks a shutdown failure so teardown
+/// noise never masks the root cause.
+pub fn join_run_and_shutdown(
+    run_result: CliResult<()>,
+    shutdown_result: CliResult<()>,
+) -> CliResult<()> {
+    match (run_result, shutdown_result) {
+        (Err(error), _) => Err(error),
+        (Ok(()), Err(error)) => Err(error),
+        (Ok(()), Ok(())) => Ok(()),
+    }
+}
+
 fn map_config_error(error: DaemonConfigError) -> CliError {
     match error {
         DaemonConfigError::Environment { .. }
@@ -114,6 +131,22 @@ mod tests {
         assert_eq!(resolved.llm_provider, "mock");
         assert_eq!(resolved.llm_model.as_deref(), Some("from-file"));
         assert_eq!(resolved.project_root, root.path());
+    }
+
+    #[test]
+    fn run_failures_outrank_shutdown_failures() {
+        let run_error = || CliError::OperationFailed("run failed".into());
+        let shutdown_error = || CliError::Unavailable("shutdown failed".into());
+
+        assert!(matches!(
+            join_run_and_shutdown(Err(run_error()), Err(shutdown_error())),
+            Err(CliError::OperationFailed(_))
+        ));
+        assert!(matches!(
+            join_run_and_shutdown(Ok(()), Err(shutdown_error())),
+            Err(CliError::Unavailable(_))
+        ));
+        assert!(join_run_and_shutdown(Ok(()), Ok(())).is_ok());
     }
 
     #[test]
