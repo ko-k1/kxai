@@ -3,5 +3,9 @@ pub mod handler;
 pub mod http;
 pub mod server;
 
+pub(crate) mod endpoint;
+
+pub(crate) mod shutdown;
+
 #[cfg(test)]
 mod test_support;

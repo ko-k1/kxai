@@ -1,19 +1,17 @@
 //! Daemon process lifecycle and owned transport supervision.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use kxai_application::daemon::{DaemonApplication, bootstrap_daemon_runtime, load_daemon_config};
-use kxai_client::discovery;
-use kxai_protocol::{CURRENT_ENDPOINT_VERSION, CURRENT_PROTOCOL_VERSION, DaemonEndpoint};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
-use tracing::{error, info, warn};
+use tracing::{error, info};
 
 use crate::config::Cli;
+use crate::endpoint::{EndpointFiles, build_daemon_endpoint};
 use crate::handler::handle_connection;
 
 pub async fn run(cli: Cli) -> anyhow::Result<()> {
@@ -30,22 +28,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
 
     let runtime = bootstrap_daemon_runtime(&config).await?;
     let application = runtime.application();
-    let started_at_unix_ms = current_unix_time_ms();
-    let daemon_endpoint = DaemonEndpoint {
-        host: tcp_address.ip().to_string(),
-        port: tcp_address.port(),
-        pid: std::process::id(),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
-        endpoint_version: CURRENT_ENDPOINT_VERSION,
-        protocol_version: Some(CURRENT_PROTOCOL_VERSION),
-        instance_id: Some(format!(
-            "{}-{}",
-            std::process::id(),
-            current_unix_time_nanos()
-        )),
-        started_at_unix_ms: Some(started_at_unix_ms),
-        project_root: Some(config.project_root.to_string_lossy().into_owned()),
-    };
+    let daemon_endpoint = build_daemon_endpoint(tcp_address, &config.project_root);
     let endpoint_files = match EndpointFiles::publish(&config.project_root, daemon_endpoint) {
         Ok(files) => files,
         Err(error) => {
@@ -121,21 +104,6 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     }
 }
 
-fn current_unix_time_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis()
-        .min(u128::from(u64::MAX)) as u64
-}
-
-fn current_unix_time_nanos() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos()
-}
-
 pub(crate) async fn serve_tcp(
     listener: TcpListener,
     application: Arc<DaemonApplication>,
@@ -143,14 +111,11 @@ pub(crate) async fn serve_tcp(
 ) -> std::io::Result<()> {
     let mut connections = JoinSet::new();
     let result = loop {
-        if *shutdown.borrow() {
-            break Ok(());
-        }
+        // WHY: `requested()` is a cancel-safe level (covers prior request +
+        // dropped sender), so one branch replaces the borrow/changed pair.
         tokio::select! {
-            changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() {
-                    break Ok(());
-                }
+            () = crate::shutdown::requested(&mut shutdown) => {
+                break Ok(());
             }
             accepted = listener.accept() => {
                 match accepted {
@@ -240,49 +205,6 @@ async fn join_server(
     }
 }
 
-struct EndpointFiles {
-    project_root: PathBuf,
-    endpoint: DaemonEndpoint,
-    user_endpoint_written: bool,
-}
-
-impl EndpointFiles {
-    fn publish(project_root: &Path, endpoint: DaemonEndpoint) -> anyhow::Result<Self> {
-        discovery::write_endpoint_file(project_root, &endpoint)?;
-        info!(
-            "project daemon endpoint written to {}",
-            discovery::daemon_endpoint_path(project_root).display()
-        );
-        let mut files = Self {
-            project_root: project_root.to_path_buf(),
-            endpoint,
-            user_endpoint_written: false,
-        };
-        match discovery::write_user_endpoint_file(&files.endpoint) {
-            Ok(Some(path)) => {
-                files.user_endpoint_written = true;
-                info!("user daemon endpoint written to {}", path.display());
-            }
-            Ok(None) => {
-                warn!("user daemon endpoint unavailable: no user data directory");
-            }
-            Err(error) => {
-                warn!("failed to write user daemon endpoint: {error}");
-            }
-        }
-        Ok(files)
-    }
-}
-
-impl Drop for EndpointFiles {
-    fn drop(&mut self) {
-        discovery::remove_endpoint_file_if_matches(&self.project_root, &self.endpoint);
-        if self.user_endpoint_written {
-            discovery::remove_user_endpoint_file(&self.endpoint);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -358,51 +280,6 @@ mod tests {
 
         drop(client);
         runtime.shutdown().await.unwrap();
-    }
-
-    #[test]
-    fn endpoint_guard_preserves_a_replacement_endpoint() {
-        let root = std::env::temp_dir().join(format!(
-            "kxaid-endpoint-guard-{}",
-            kxai_shared::id::TaskId::new()
-        ));
-        let owned = DaemonEndpoint {
-            host: "127.0.0.1".to_owned(),
-            port: 41_001,
-            pid: 10,
-            version: "owned".into(),
-            endpoint_version: CURRENT_ENDPOINT_VERSION,
-            protocol_version: Some(CURRENT_PROTOCOL_VERSION),
-            instance_id: Some("owned".to_owned()),
-            started_at_unix_ms: Some(10),
-            project_root: Some(root.to_string_lossy().into_owned()),
-        };
-        let replacement = DaemonEndpoint {
-            host: "127.0.0.1".to_owned(),
-            port: 41_002,
-            pid: 11,
-            version: "replacement".into(),
-            endpoint_version: CURRENT_ENDPOINT_VERSION,
-            protocol_version: Some(CURRENT_PROTOCOL_VERSION),
-            instance_id: Some("replacement".to_owned()),
-            started_at_unix_ms: Some(11),
-            project_root: Some(root.to_string_lossy().into_owned()),
-        };
-        discovery::write_endpoint_file(&root, &owned).unwrap();
-        let guard = EndpointFiles {
-            project_root: root.clone(),
-            endpoint: owned,
-            user_endpoint_written: false,
-        };
-        discovery::write_endpoint_file(&root, &replacement).unwrap();
-
-        drop(guard);
-
-        let actual =
-            discovery::read_endpoint_file(&discovery::daemon_endpoint_path(&root)).unwrap();
-        assert_eq!(actual, replacement);
-        discovery::remove_endpoint_file_if_matches(&root, &replacement);
-        let _ = std::fs::remove_dir_all(root);
     }
 
     async fn wait_for_subscribers(application: &DaemonApplication, expected: usize) {

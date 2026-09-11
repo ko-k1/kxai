@@ -2,6 +2,7 @@ mod chat;
 mod dispatch;
 mod response;
 mod subscription;
+mod workspace;
 
 use std::sync::Arc;
 
@@ -37,17 +38,13 @@ pub async fn handle_connection(
     let mut subscriptions = SubscriptionSet::new();
 
     loop {
-        if *shutdown.borrow() {
-            break;
-        }
+        // WHY: level-based `requested()` covers prior request + dropped
+        // sender, so the borrow/changed pair collapses to one branch.
         subscriptions.reap_finished().await;
         let frame = tokio::select! {
-            changed = shutdown.changed() => {
-                if changed.is_err() || *shutdown.borrow() {
-                    info!("closing client connection for daemon shutdown");
-                    break;
-                }
-                continue;
+            () = crate::shutdown::requested(&mut shutdown) => {
+                info!("closing client connection for daemon shutdown");
+                break;
             }
             frame = transport::recv_frame(&mut reader) => frame,
         };

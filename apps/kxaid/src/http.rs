@@ -348,14 +348,9 @@ impl ApiError {
 }
 
 async fn wait_for_shutdown(mut shutdown: watch::Receiver<bool>) {
-    if *shutdown.borrow() {
-        return;
-    }
-    while shutdown.changed().await.is_ok() {
-        if *shutdown.borrow() {
-            return;
-        }
-    }
+    // WHY: single level-based helper shared with TCP/connection tasks;
+    // a dropped sender counts as shutdown so no task outlives the supervisor.
+    crate::shutdown::requested(&mut shutdown).await;
 }
 
 #[cfg(test)]
