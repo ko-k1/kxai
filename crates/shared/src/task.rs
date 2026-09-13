@@ -9,6 +9,13 @@ pub struct ToolPermissions {
     pub read: bool,
     #[serde(default, alias = "execute", alias = "shell")]
     pub bash: bool,
+    /// Outbound network access: `web_search` and `web_fetch`.
+    #[serde(default = "default_web", alias = "network")]
+    pub web: bool,
+}
+
+fn default_web() -> bool {
+    true
 }
 
 impl Default for ToolPermissions {
@@ -17,6 +24,7 @@ impl Default for ToolPermissions {
             write: true,
             read: true,
             bash: false,
+            web: true,
         }
     }
 }

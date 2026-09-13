@@ -115,6 +115,7 @@ mod tests {
                 read: false,
                 write: true,
                 bash: false,
+                web: true,
             }),
             AgentId::new(),
         );

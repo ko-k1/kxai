@@ -37,6 +37,8 @@ struct RawToolPermissions {
     read: Option<bool>,
     #[serde(alias = "execute", alias = "shell")]
     bash: Option<bool>,
+    #[serde(alias = "network")]
+    web: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -191,6 +193,11 @@ pub fn load_agent_profiles(project_root: &Path) -> HashMap<String, AgentProfile>
                 .as_ref()
                 .and_then(|tools| tools.bash)
                 .unwrap_or(false),
+            web: entry
+                .tools
+                .as_ref()
+                .and_then(|tools| tools.web)
+                .unwrap_or(true),
         };
 
         profiles.insert(
@@ -334,7 +341,7 @@ temperature = 0.7
 model = "claude-sonnet-4-20250514"
 description = "Build and implement features"
 prompt = { inline = "You are a coding agent that implements features, fixes bugs, and writes tests. You have full read and write access to the codebase. Always explain your plan before making changes." }
-tools = { write = true, read = true, bash = true }
+tools = { write = true, read = true, bash = true, web = true }
 
 [agent.planner]
 provider = "openai"

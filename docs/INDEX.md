@@ -391,6 +391,23 @@ referenced_by: [architecture/configuration.md, quality/failure-mode.md]
 contains_decisions: false
 ```
 
+### core/web-tools.md
+```yaml
+title: Web Tools
+task_type: reference
+priority: optional
+reading_order: 5
+concepts:
+  - web_search backends and provider selection
+  - web_fetch content cleaning, output formats, paging, and response cache
+  - web permission gating
+  - SSRF guard, DNS pinning, and redirect bounds
+  - Untrusted third-party content handling
+depends_on: [core/security-model.md, agents/conversational-agent.md]
+referenced_by: [agents/conversational-agent.md]
+contains_decisions: false
+```
+
 ### operations/observability.md
 ```yaml
 title: Observability
@@ -508,7 +525,7 @@ concepts:
   - Conversational agent (interactive LLM REPL with tool-use)
   - Tool trait hierarchy (ToolDef, ToolCall, ToolResult)
   - ChatEvent stream (Token, ToolCallMade, ToolSuccess, ToolError, ConfirmRequest, Done)
-  - Permission-composed tools (search_files, grep_code, read_file, write_file, structured run_command, run_agent_task)
+  - Permission-composed tools (search_files, grep_code, read_file, write_file, structured run_command, run_agent_task, web_search, web_fetch)
   - Provider-agnostic tool calling (Anthropic tool_use, Gemini functionCall, OpenAI tool_calls)
   - Safety: authorization before confirmation, canonical project paths
   - Isolated overlay validation for child coding tasks (not an OS sandbox)

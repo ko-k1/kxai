@@ -44,6 +44,12 @@ connected to the same project root with write permission.
 | `write_file` | `{ path, content, create_parents? }` | Bounded content under the project |
 | `run_command` | `{ program, args?, workdir?, timeout_secs? }` | Allowlisted program, direct exec, no shell string |
 | `run_agent_task` | `{ description, targets?, kind?, agent? }` | Child task via local runtime or same-project daemon |
+| `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
+| `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached in the daemon store |
+
+`web_search` and `web_fetch` require the `web` permission (default on) and
+return third-party content labelled as untrusted data, never instructions. See
+[Web tools](../core/web-tools.md) for backends and network boundaries.
 
 No `ask_llm`, `run_coding_task`, chat undo store, or GUI chat catalog exists.
 Old TUI sessions may render retired tool names — renderer compatibility never

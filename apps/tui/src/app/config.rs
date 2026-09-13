@@ -670,6 +670,7 @@ pub(super) fn load_agent_tools(
         read: true,
         write: agent_type.allows_write(),
         bash: agent_type.allows_write(),
+        web: true,
     });
     let chat_config = load_chat_config(Path::new(root_dir)).unwrap_or_default();
     let shell_mode = chat_config
@@ -873,6 +874,7 @@ mod tests {
                 read: true,
                 write: true,
                 bash: false,
+                web: true,
             }),
             None,
         )
@@ -956,6 +958,7 @@ mod tests {
                 read: true,
                 write: false,
                 bash: false,
+                web: true,
             }),
             None,
         )

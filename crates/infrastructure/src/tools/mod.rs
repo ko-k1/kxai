@@ -7,6 +7,7 @@ mod ignore_policy;
 mod run_cmd;
 mod run_shell;
 mod search;
+mod web;
 mod workspace_bash;
 mod write_fs;
 
@@ -19,6 +20,7 @@ pub use ignore_policy::{
 pub use run_cmd::RunCommand;
 pub use run_shell::Bash;
 pub use search::{SearchFiles, visit_repository};
+pub use web::{WebFetch, WebSearch};
 pub use workspace_bash::WorkspaceBash;
 pub use write_fs::WriteFile;
 

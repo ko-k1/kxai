@@ -104,6 +104,7 @@ async fn prepare_chat(
             read: true,
             write: true,
             bash: false,
+            web: true,
         },
         None,
     )

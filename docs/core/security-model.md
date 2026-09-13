@@ -220,6 +220,14 @@ Provider credentials are resolved by configuration/application code and are
 not intentionally inserted into prompts or public provider-status DTOs, but
 authorized child processes can inherit environment variables.
 
+Agent-initiated egress is limited to the `web_search` and `web_fetch` tools,
+which are composed only under the `web` permission. Both reject non-http(s)
+schemes, URL credentials, and hosts that resolve to non-public addresses, pin
+the checked addresses against DNS rebinding, bound redirects, and cap response
+size and time. Their output is third-party data and is labelled untrusted; it
+carries the same prompt-injection exposure described above. See
+[Web tools](web-tools.md).
+
 Review provider, endpoint, retention, and environment policy before using
 remote models with sensitive code.
 

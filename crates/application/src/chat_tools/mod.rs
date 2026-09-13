@@ -19,7 +19,7 @@ use kxai_infrastructure::process::{
 use kxai_infrastructure::repository::FilesystemRepository;
 use kxai_infrastructure::tools::{
     AgentIgnorePolicy, AgentIgnoreRepository, Bash, EditFile, GrepCode, ReadFile, SearchFiles,
-    WorkspaceBash, WriteFile,
+    WebFetch, WebSearch, WorkspaceBash, WriteFile,
 };
 use kxai_shared::id::{AgentId, TaskId};
 use kxai_shared::task::ToolPermissions;
@@ -81,6 +81,7 @@ pub fn per_agent_runtime_with_shell(
     };
     let mut tools =
         kxai_agents::code_repository_tools(tool_repository, permissions.read, writable_paths);
+    tools.extend(web_tools(permissions.web, root_dir));
     if permissions.bash {
         match shell_mode {
             AgentShellMode::Disabled => {
@@ -143,10 +144,26 @@ impl TurnTransaction for ReloadingTransaction {
 
 /// Build the baseline read-only project tool catalog.
 pub fn builtin_tools(root_dir: &str, ignore_set: Option<GlobSet>) -> Vec<Arc<dyn Tool>> {
-    vec![
+    let mut tools: Vec<Arc<dyn Tool>> = vec![
         Arc::new(SearchFiles::with_ignore(root_dir, ignore_set.clone())),
         Arc::new(GrepCode::with_ignore(root_dir, ignore_set)),
         Arc::new(ReadFile::new(root_dir)),
+    ];
+    tools.extend(web_tools(true, root_dir));
+    tools
+}
+
+/// Read-only web access, enabled only when the profile grants network egress.
+///
+/// `web_fetch` caches responses under the project's daemon store, so paging
+/// through a long page and re-reading it later cost one request.
+fn web_tools(enabled: bool, root_dir: &str) -> Vec<Arc<dyn Tool>> {
+    if !enabled {
+        return Vec::new();
+    }
+    vec![
+        Arc::new(WebSearch::new()) as Arc<dyn Tool>,
+        Arc::new(WebFetch::with_cache(root_dir)),
     ]
 }
 
@@ -174,6 +191,7 @@ pub fn per_agent_tools(
             ShellPolicy::development_tools(),
         )));
     }
+    tools.extend(web_tools(permissions.web, root_dir));
     tools
 }
 
@@ -183,14 +201,16 @@ pub fn tools_with_coding(
     application: Arc<DaemonApplication>,
     ignore_set: Option<GlobSet>,
 ) -> Vec<Arc<dyn Tool>> {
-    vec![
+    let mut tools: Vec<Arc<dyn Tool>> = vec![
         Arc::new(SearchFiles::with_ignore(root_dir, ignore_set.clone())),
         Arc::new(GrepCode::with_ignore(root_dir, ignore_set)),
         Arc::new(ReadFile::new(root_dir)),
         Arc::new(EditFile::new(root_dir)),
         Arc::new(WriteFile::new(root_dir)),
         Arc::new(RunAgentTask::new(application)),
-    ]
+    ];
+    tools.extend(web_tools(true, root_dir));
+    tools
 }
 
 /// Build chat tools with child-task delegation through a daemon client.
@@ -219,6 +239,7 @@ pub fn tools_with_daemon_agent(
             ShellPolicy::development_tools(),
         )));
     }
+    tools.extend(web_tools(permissions.web, root_dir));
     tools
 }
 
@@ -255,6 +276,7 @@ mod tests {
                 read: true,
                 write: false,
                 bash: false,
+                web: true,
             },
             None,
         );
@@ -273,11 +295,52 @@ mod tests {
                 read: false,
                 write: false,
                 bash: false,
+                web: false,
             },
             None,
         );
 
         assert!(tools.is_empty());
+    }
+
+    #[test]
+    fn web_tools_follow_the_web_permission() {
+        let granted = per_agent_tools(
+            ".",
+            ToolPermissions {
+                read: true,
+                write: false,
+                bash: false,
+                web: true,
+            },
+            None,
+        );
+        let denied = per_agent_tools(
+            ".",
+            ToolPermissions {
+                read: true,
+                write: false,
+                bash: false,
+                web: false,
+            },
+            None,
+        );
+        let names =
+            |tools: &[Arc<dyn Tool>]| tools.iter().map(|tool| tool.def().name).collect::<Vec<_>>();
+
+        assert!(names(&granted).contains(&"web_search".to_string()));
+        assert!(names(&granted).contains(&"web_fetch".to_string()));
+        assert!(!names(&denied).iter().any(|name| name.starts_with("web_")));
+    }
+
+    #[test]
+    fn web_tools_are_read_only_and_need_no_confirmation() {
+        for tool in web_tools(true, ".") {
+            let def = tool.def();
+
+            assert!(!def.is_destructive, "{} must not be destructive", def.name);
+            assert!(!tool.requires_confirmation(&serde_json::json!({})));
+        }
     }
 
     #[test]
@@ -289,6 +352,7 @@ mod tests {
                 read: true,
                 write: true,
                 bash: true,
+                web: true,
             },
             AgentShellMode::TransactionalHost,
             None,

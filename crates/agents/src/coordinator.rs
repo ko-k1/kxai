@@ -468,6 +468,7 @@ mod tests {
                 read: true,
                 write: true,
                 bash: false,
+                web: true,
             },
             retry_feedback: vec!["preserve API".into()],
         }
