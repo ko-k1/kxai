@@ -22,6 +22,20 @@ fn thinking_color(angle: f64) -> Color {
     blend(theme().muted, theme().text, weight)
 }
 
+/// `text` as one span per character on the busy-input colour wave; `offset` is
+/// the column the text starts at, so adjacent runs continue the same wave.
+pub(super) fn thinking_wave_spans(text: &str, phase: f64, offset: usize) -> Vec<Span<'static>> {
+    text.chars()
+        .enumerate()
+        .map(|(index, character)| {
+            Span::styled(
+                character.to_string(),
+                Style::default().fg(thinking_color(phase + (offset + index) as f64 * 0.2)),
+            )
+        })
+        .collect()
+}
+
 fn styled_input_line(chat: &ChatModel) -> Line<'static> {
     let mut spans = Vec::new();
     let mut cursor = 0;
@@ -68,29 +82,17 @@ fn chat_input_lines(
         .as_ref()
         .map(|animation| animation.current())
         .unwrap_or("⠸⠉");
-    let mut spans = spinner
-        .chars()
-        .enumerate()
-        .map(|(index, character)| {
-            Span::styled(
-                character.to_string(),
-                Style::default().fg(thinking_color(thinking_wave_phase + index as f64 * 0.2)),
-            )
-        })
-        .collect::<Vec<_>>();
+    let mut spans = thinking_wave_spans(spinner, thinking_wave_phase, 0);
     spans.push(Span::raw(" "));
     if chat.input.is_empty() {
         let status = chat
             .retry_status_text()
             .unwrap_or_else(|| "Thinking...".into());
-        spans.extend(status.chars().enumerate().map(|(index, character)| {
-            Span::styled(
-                character.to_string(),
-                Style::default().fg(thinking_color(
-                    thinking_wave_phase + (spinner.len() + 1 + index) as f64 * 0.2,
-                )),
-            )
-        }));
+        spans.extend(thinking_wave_spans(
+            &status,
+            thinking_wave_phase,
+            spinner.len() + 1,
+        ));
     } else {
         spans.extend(styled_input_line(chat).spans);
     }

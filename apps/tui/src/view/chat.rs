@@ -29,8 +29,8 @@ use uuid::Uuid;
 
 use confirmation::{confirmation_pane_height, render_confirmation_pane};
 use messages::{
-    render_assistant_message, render_labeled_plain_entry, render_notification_pane,
-    render_response_footer, render_thought, render_user_message,
+    LiveThought, render_assistant_message, render_labeled_plain_entry, render_notification_pane,
+    render_response_footer, render_thought, render_thought_heading, render_user_message,
 };
 use overlays::{
     render_chat_overlays, render_input_with_focus, render_mention_pane, render_slash_pane,
@@ -46,10 +46,12 @@ use tool_calls::{
 fn render_cache_key(
     entry: &crate::model::chat::ChatEntry,
     mode: markdown::MarkdownRenderMode,
+    thinking: bool,
 ) -> u64 {
     let mut hasher = DefaultHasher::new();
     theme_revision().hash(&mut hasher);
     (mode == markdown::MarkdownRenderMode::Streaming).hash(&mut hasher);
+    thinking.hash(&mut hasher);
     format!("{:?}", entry.kind).hash(&mut hasher);
     entry.text.hash(&mut hasher);
     match entry.action.as_ref() {
@@ -745,6 +747,13 @@ fn draw_chat_pane(
         .entries
         .iter()
         .rposition(|entry| entry.kind == ChatEntryKind::AssistantToken);
+    // Thought deltas only ever extend the newest entry, so only it can still be streaming.
+    let last_entry_idx = chat.entries.len().checked_sub(1);
+    let thought_elapsed = chat
+        .thought_started_at
+        .or(chat.thinking_started_at)
+        .map(|started| started.elapsed())
+        .unwrap_or_default();
     pane_render
         .entry_caches
         .resize_with(chat.entries.len(), ChatEntryRenderCache::default);
@@ -766,7 +775,18 @@ fn draw_chat_pane(
         } else {
             markdown::MarkdownRenderMode::Final
         };
-        let render_key = render_cache_key(entry, markdown_mode);
+        let live_thought = match entry.kind {
+            ChatEntryKind::Thought { duration: None, .. }
+                if agent_busy && Some(entry_idx) == last_entry_idx =>
+            {
+                Some(LiveThought {
+                    phase: thinking_wave_phase,
+                    elapsed: thought_elapsed,
+                })
+            }
+            _ => None,
+        };
+        let render_key = render_cache_key(entry, markdown_mode, live_thought.is_some());
         // Collapsed tool calls and thoughts are anchored on their heading row, so
         // expanding grows the entry downwards and leaves the clicked row in place.
         let old_toggle_line = 0;
@@ -790,7 +810,7 @@ fn draw_chat_pane(
                     render_assistant_message(&entry.text, avail, markdown_mode)
                 }
                 ChatEntryKind::Thought { duration, expanded } => {
-                    render_thought(&entry.text, avail, *duration, *expanded)
+                    render_thought(&entry.text, avail, *duration, *expanded, live_thought)
                 }
                 ChatEntryKind::ToolCall => {
                     render_tool_call_entry_cached(&entry.text, avail, entry.action.as_ref(), cache)
@@ -828,6 +848,14 @@ fn draw_chat_pane(
             cache.lines = entry_lines;
             cache.key = Some(render_key);
             cache.width = chat_area.width;
+        }
+        // The streaming heading's colour wave and elapsed count move every frame;
+        // the body stays cached.
+        if let (Some(live), ChatEntryKind::Thought { duration, expanded }) =
+            (live_thought, &entry.kind)
+            && let Some(heading) = cache.lines.first_mut()
+        {
+            *heading = render_thought_heading(*duration, *expanded, Some(live));
         }
 
         // The heading row toggles the entry; an expanded tool call also keeps its
@@ -967,12 +995,19 @@ fn draw_chat_pane(
         })
         .collect();
 
-    // The row under the cursor is underlined so the toggle reads as clickable.
+    // A hovered tool toggle row is underlined so it reads as clickable; thought
+    // headings stay plain.
     let hovered_toggle_row = pane_render.hovered_position.and_then(|position| {
         pane_render
             .detail_toggle_areas
             .iter()
             .find(|hit| hit.area.contains(position))
+            .filter(|hit| {
+                !matches!(
+                    chat.entries.get(hit.entry_idx).map(|entry| &entry.kind),
+                    Some(ChatEntryKind::Thought { .. })
+                )
+            })
             .map(|hit| hit.area.y)
     });
     render_transcript(
@@ -1185,10 +1220,10 @@ mod tests {
             text: "cache key".into(),
             action: None,
         };
-        let before = render_cache_key(&entry, markdown::MarkdownRenderMode::Final);
+        let before = render_cache_key(&entry, markdown::MarkdownRenderMode::Final, false);
 
         set_theme_preview("cache-test", original.1);
-        let after = render_cache_key(&entry, markdown::MarkdownRenderMode::Final);
+        let after = render_cache_key(&entry, markdown::MarkdownRenderMode::Final, false);
         set_theme_preview(&original.0, original.1);
 
         assert_ne!(before, after);
@@ -1430,6 +1465,7 @@ mod tests {
                 elapsed: "0s".into(),
                 status,
                 log: Vec::new(),
+                tool_durations_ms: Default::default(),
             },
         )
         .collect::<Vec<_>>();
@@ -1561,8 +1597,8 @@ mod tests {
             })
             .unwrap();
         let first = terminal_text(&terminal, 100, 24);
-        assert!(first.contains("⠉ Run ls · 00:03"));
-        assert!(first.contains("⠉ Write src/action.rs · +1 · 00:04"));
+        assert!(first.contains("⠉ Running ls · 3s"));
+        assert!(first.contains("⠉ Writing src/action.rs · +1 · 4s"));
         assert!(
             pane_render
                 .entry_caches
@@ -1598,7 +1634,7 @@ mod tests {
             })
             .unwrap();
         let animated = terminal_text(&terminal, 100, 24);
-        assert!(animated.contains("⠛ Run ls · 00:03"));
+        assert!(animated.contains("⠛ Running ls · 3s"));
         assert_ne!(pane_render.entry_caches[0].lines[0], first_heading);
         let write_cache = &pane_render.entry_caches[1];
         let heading_lines = write_cache
@@ -1639,8 +1675,8 @@ mod tests {
             })
             .unwrap();
         let finished = terminal_text(&terminal, 100, 24);
-        assert!(finished.contains("✓ Run ls · 3s"));
-        assert!(finished.contains("✗ Write src/action.rs · +1 · 4s"));
+        assert!(finished.contains("✓ Ran ls · 3s"));
+        assert!(finished.contains("✗ Wrote src/action.rs · +1 · 4s"));
 
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1850,7 +1886,97 @@ mod tests {
         assert_eq!(pane_render.detail_toggle_areas[0].area.y, hit_y);
         assert_eq!(chat.scroll, old_scroll);
 
+        let hit = pane_render.detail_toggle_areas[0].area;
+        pane_render.hovered_position = Some(ratatui::layout::Position::new(hit.x + 2, hit.y));
+        draw(&mut terminal, &mut chat, &mut pane_render);
+        assert!(
+            !terminal.backend().buffer()[(hit.x, hit.y)]
+                .style()
+                .add_modifier
+                .contains(ratatui::style::Modifier::UNDERLINED),
+            "hovered thought heading is not underlined"
+        );
+
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn streaming_thought_reads_thinking_on_a_moving_wave_until_it_completes() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
+        let mut chat = chat();
+        chat.notifications.clear();
+        chat.agent_busy = true;
+        chat.thought_started_at = Some(Instant::now() - Duration::from_secs(4));
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::Thought {
+                duration: None,
+                expanded: true,
+            },
+            text: "Inspecting repository".into(),
+            action: None,
+        });
+        let mut prepare_shell = |_, _, _| None;
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+        let mut draw = |terminal: &mut Terminal<TestBackend>,
+                        chat: &mut ChatModel,
+                        pane_render: &mut ChatPaneRenderState,
+                        phase: f64| {
+            terminal
+                .draw(|frame| {
+                    draw_chat_pane(
+                        frame,
+                        chat,
+                        pane_render,
+                        &mut prepare_shell,
+                        ChatPaneRenderInput {
+                            area: Rect::new(0, 0, 60, 12),
+                            thinking_wave_phase: phase,
+                            sessions: &catalog,
+                            active_shell_session: None,
+                            shell_visible: false,
+                            is_focused: true,
+                        },
+                    );
+                })
+                .unwrap();
+        };
+
+        draw(&mut terminal, &mut chat, &mut pane_render, 0.0);
+        let text = terminal_text(&terminal, 60, 12);
+        assert!(text.contains("▼ Thinking · 4s"), "{text}");
+        assert!(!text.contains("Thought"), "{text}");
+        let hit = pane_render.detail_toggle_areas[0].area;
+        let label_color = |terminal: &Terminal<TestBackend>| {
+            terminal.backend().buffer()[(hit.x + 2, hit.y)].style().fg
+        };
+        let resting = label_color(&terminal);
+
+        draw(
+            &mut terminal,
+            &mut chat,
+            &mut pane_render,
+            std::f64::consts::FRAC_PI_2,
+        );
+        assert_ne!(
+            label_color(&terminal),
+            resting,
+            "the wave moves between frames"
+        );
+
+        chat.entries[0].kind = ChatEntryKind::Thought {
+            duration: Some(Duration::from_secs(2)),
+            expanded: false,
+        };
+        draw(&mut terminal, &mut chat, &mut pane_render, 0.0);
+        let text = terminal_text(&terminal, 60, 12);
+        assert!(text.contains("▶ Thought · 2s"), "{text}");
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::time::Duration;
 
 use chrono::{DateTime, Local, Utc};
 use kxai_core::tool::{ChatMessage, ChatRole};
@@ -36,6 +37,7 @@ impl ChatModel {
             .map(|stored| stored.message.content.clone())
             .collect();
         let anchors = anchor_stored_footers(&footers, compact_head, stored.len());
+        self.turn_tool_durations_ms.clear();
         self.rebuild_entries_from_stored_messages(&stored, &anchors);
         self.turn_footers = anchors;
         self.messages = stored.into_iter().map(|stored| stored.message).collect();
@@ -216,6 +218,8 @@ impl ChatModel {
         self.pending_response_footer = None;
         self.turn_footers.clear();
         self.pending_turn_footers.clear();
+        self.turn_tool_durations_ms.clear();
+        self.thought_started_at = None;
         self.pending_retry_turn = None;
         self.pending_retry_allowed = true;
         self.retry_turn_synced = true;
@@ -377,6 +381,22 @@ impl ChatModel {
                     .map(|id| (id, restored_tool_result(&stored.message.content)))
             })
             .collect();
+        // A message's tool calls were timed by the first footer anchored after it
+        // (call ids may repeat across turns); the open turn's are still in memory.
+        let mut duration_scopes: Vec<(usize, &BTreeMap<String, u64>)> = footers
+            .iter()
+            .map(|footer| (footer.after_message_count, &footer.tool_durations_ms))
+            .collect();
+        duration_scopes.sort_by_key(|(after, _)| *after);
+        let open_turn_durations = self.turn_tool_durations_ms.clone();
+        let tool_duration = |message_index: usize, call_id: &str| {
+            let scope = duration_scopes.partition_point(|(after, _)| *after <= message_index);
+            duration_scopes
+                .get(scope)
+                .map_or(&open_turn_durations, |(_, durations)| *durations)
+                .get(call_id)
+                .map(|millis| Duration::from_millis(*millis))
+        };
 
         for (index, stored) in stored.iter().enumerate() {
             let message = &stored.message;
@@ -418,17 +438,18 @@ impl ChatModel {
                     }
                     for call in &message.tool_calls {
                         let args = serde_json::to_string_pretty(&call.args).unwrap_or_default();
+                        let text = format!("[{}] {args}", call.name);
                         let action = results.get(call.id.as_str()).map(|(succeeded, output)| {
                             ToolActionState::Finished {
-                                duration: None,
+                                duration: tool_duration(index, &call.id),
                                 succeeded: *succeeded,
                                 output: (*output).to_string(),
-                                expanded: false,
+                                expanded: super::tool_expanded_by_default(&text),
                             }
                         });
                         self.entries.push(ChatEntry {
                             kind: ChatEntryKind::ToolCall,
-                            text: format!("[{}] {args}", call.name),
+                            text,
                             action,
                         });
                     }
@@ -747,6 +768,7 @@ fn anchor_stored_footers(
                 after_message_count: after.min(slice_len),
                 text: footer.footer_text(),
                 log: footer.log.clone(),
+                tool_durations_ms: footer.tool_durations_ms.clone(),
             })
         })
         .collect();
@@ -825,6 +847,119 @@ mod tests {
             model: "test".into(),
             token_usage: 0,
         }
+    }
+
+    #[test]
+    fn restoration_applies_footer_tool_durations_and_opens_file_mutations() {
+        let now = Local::now();
+        let assistant = ChatMessage::assistant_with_tool_calls(
+            "",
+            vec![
+                ToolCall {
+                    id: "call-read".into(),
+                    name: "read_file".into(),
+                    args: json!({"path": "src/lib.rs"}),
+                },
+                ToolCall {
+                    id: "call-write".into(),
+                    name: "write_file".into(),
+                    args: json!({"path": "src/lib.rs", "content": "x"}),
+                },
+            ],
+        );
+        let records = vec![
+            stored(now, ChatMessage::user("go")),
+            stored(now, assistant),
+            stored(now, ChatMessage::tool("call-read", "fn main() {}")),
+            stored(now, ChatMessage::tool("call-write", "wrote src/lib.rs")),
+        ];
+        let footer = StoredTurnFooter {
+            after_message_count: 4,
+            agent: "Ask".into(),
+            model: "test".into(),
+            elapsed: "5s".into(),
+            status: None,
+            log: Vec::new(),
+            tool_durations_ms: BTreeMap::from([("call-read".to_string(), 1_500)]),
+        };
+
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.restore_session(records, 0, None, None, vec![footer], 0);
+
+        let actions: Vec<_> = chat
+            .entries
+            .iter()
+            .filter_map(|entry| entry.action.as_ref())
+            .collect();
+        assert!(matches!(
+            actions[0],
+            ToolActionState::Finished {
+                duration: Some(duration),
+                expanded: false,
+                ..
+            } if *duration == Duration::from_millis(1_500)
+        ));
+        // Footers written before durations were recorded still restore, untimed.
+        assert!(matches!(
+            actions[1],
+            ToolActionState::Finished {
+                duration: None,
+                expanded: true,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn restored_durations_stay_with_their_turn_when_call_ids_repeat() {
+        let now = Local::now();
+        let turn = |prompt: &str| {
+            [
+                stored(now, ChatMessage::user(prompt)),
+                stored(
+                    now,
+                    ChatMessage::assistant_with_tool_calls(
+                        "",
+                        vec![ToolCall {
+                            id: "call_0".into(),
+                            name: "read_file".into(),
+                            args: json!({"path": "src/lib.rs"}),
+                        }],
+                    ),
+                ),
+                stored(now, ChatMessage::tool("call_0", "fn main() {}")),
+            ]
+        };
+        let footer = |after_message_count, millis| StoredTurnFooter {
+            after_message_count,
+            agent: "Ask".into(),
+            model: "test".into(),
+            elapsed: "1s".into(),
+            status: None,
+            log: Vec::new(),
+            tool_durations_ms: BTreeMap::from([("call_0".to_string(), millis)]),
+        };
+        let records = turn("first").into_iter().chain(turn("second")).collect();
+
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.restore_session(
+            records,
+            0,
+            None,
+            None,
+            vec![footer(3, 1_000), footer(6, 7_000)],
+            0,
+        );
+
+        let durations: Vec<_> = chat
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.action {
+                Some(ToolActionState::Finished { duration, .. }) => *duration,
+                _ => None,
+            })
+            .collect();
+        assert_eq!(durations, [Duration::from_secs(1), Duration::from_secs(7)]);
     }
 
     #[test]
@@ -1021,6 +1156,7 @@ mod tests {
                 elapsed: "3s".into(),
                 status: None,
                 log: Vec::new(),
+                tool_durations_ms: Default::default(),
             },
             StoredTurnFooter {
                 after_message_count: 4,
@@ -1029,6 +1165,7 @@ mod tests {
                 elapsed: "5s".into(),
                 status: Some("interrupted".into()),
                 log: Vec::new(),
+                tool_durations_ms: Default::default(),
             },
             StoredTurnFooter {
                 after_message_count: 99,
@@ -1037,6 +1174,7 @@ mod tests {
                 elapsed: "9s".into(),
                 status: None,
                 log: Vec::new(),
+                tool_durations_ms: Default::default(),
             },
         ];
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
@@ -1075,6 +1213,7 @@ mod tests {
                 elapsed: "2s".into(),
                 status: None,
                 log: Vec::new(),
+                tool_durations_ms: Default::default(),
             },
             StoredTurnFooter {
                 after_message_count: 2,
@@ -1083,6 +1222,7 @@ mod tests {
                 elapsed: "3s".into(),
                 status: None,
                 log: Vec::new(),
+                tool_durations_ms: Default::default(),
             },
             StoredTurnFooter {
                 after_message_count: 4,
@@ -1091,6 +1231,7 @@ mod tests {
                 elapsed: "5s".into(),
                 status: None,
                 log: Vec::new(),
+                tool_durations_ms: Default::default(),
             },
         ];
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());

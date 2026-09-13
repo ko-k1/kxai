@@ -7,6 +7,8 @@
 //! log keeps those rows with the turn's footer — display-only, so the model
 //! never sees work that did not happen.
 
+use std::time::Duration;
+
 use kxai_core::tool::{ChatMessage, ChatRole};
 use kxai_shared::context::truncate_chars;
 
@@ -68,16 +70,24 @@ fn log_entry(entry: &ChatEntry) -> Option<StoredTurnLogEntry> {
             Some(StoredTurnLogEntry::Assistant { text })
         }
         ChatEntryKind::ToolCall => {
-            let (succeeded, output) = match &entry.action {
+            let (succeeded, output, duration_ms) = match &entry.action {
                 Some(ToolActionState::Finished {
-                    succeeded, output, ..
-                }) => (*succeeded, truncate_chars(output, MAX_LOG_TEXT_CHARS)),
-                _ => (false, String::new()),
+                    succeeded,
+                    output,
+                    duration,
+                    ..
+                }) => (
+                    *succeeded,
+                    truncate_chars(output, MAX_LOG_TEXT_CHARS),
+                    duration.map(super::duration_to_millis),
+                ),
+                _ => (false, String::new(), None),
             };
             Some(StoredTurnLogEntry::ToolCall {
                 text,
                 succeeded,
                 output,
+                duration_ms,
             })
         }
         ChatEntryKind::ToolSuccess => Some(StoredTurnLogEntry::ToolResult {
@@ -116,14 +126,15 @@ pub(super) fn push_turn_log(entries: &mut Vec<ChatEntry>, log: &[StoredTurnLogEn
             text,
             succeeded,
             output,
+            duration_ms,
         } => ChatEntry {
             kind: ChatEntryKind::ToolCall,
             text: text.clone(),
             action: Some(ToolActionState::Finished {
-                duration: None,
+                duration: duration_ms.map(Duration::from_millis),
                 succeeded: *succeeded,
                 output: output.clone(),
-                expanded: false,
+                expanded: super::tool_expanded_by_default(text),
             }),
         },
         StoredTurnLogEntry::ToolResult { succeeded, text } => ChatEntry {
@@ -306,6 +317,7 @@ mod tests {
                 elapsed: footer.elapsed.clone(),
                 status: footer.status.clone(),
                 log: footer.log.clone(),
+                tool_durations_ms: Default::default(),
             })
             .collect();
         let mut reopened = chat_with(ToolTurnBackend::new(AfterTool::Answer), false);
@@ -442,6 +454,7 @@ mod tests {
             elapsed: "1s".into(),
             status: None,
             log: Vec::new(),
+            tool_durations_ms: Default::default(),
         };
         let encoded = serde_json::to_string(&footer).unwrap();
         assert!(!encoded.contains("log"));

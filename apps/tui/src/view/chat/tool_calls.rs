@@ -90,12 +90,13 @@ fn render_tool_call(
         Some(ToolActionState::Finished { expanded: true, .. })
     );
     let render_body = !collapsible || expanded;
+    let finished = !matches!(action, Some(ToolActionState::Running { .. }));
 
     let body = if matches!(parsed.name, "write_file" | "edit_file") {
         build_file_mutation_body(&parsed, avail, action, render_body)
-            .unwrap_or_else(|| build_generic_body(&parsed, avail, render_body))
+            .unwrap_or_else(|| build_generic_body(&parsed, avail, render_body, finished))
     } else {
-        build_generic_body(&parsed, avail, render_body)
+        build_generic_body(&parsed, avail, render_body, finished)
     };
     let output = build_tool_output(&parsed, action, avail, render_body);
 
@@ -175,8 +176,13 @@ struct ToolCallBody {
     summary: Option<String>,
 }
 
-fn build_generic_body(parsed: &ParsedToolCall<'_>, avail: usize, render: bool) -> ToolCallBody {
-    let (heading, show_args) = semantic_tool_heading(parsed);
+fn build_generic_body(
+    parsed: &ParsedToolCall<'_>,
+    avail: usize,
+    render: bool,
+    finished: bool,
+) -> ToolCallBody {
+    let (heading, show_args) = semantic_tool_heading(parsed, finished);
     let args_text = parsed.args_text.trim();
     let lines = if render && show_args && !args_text.is_empty() {
         render_schemed_code_block("json", args_text, avail)
@@ -198,9 +204,10 @@ fn build_file_mutation_body(
 ) -> Option<ToolCallBody> {
     let args = parsed.args.as_ref()?;
     let path = args.get("path").and_then(|value| value.as_str())?;
+    let finished = !matches!(action_state, Some(ToolActionState::Running { .. }));
     let (verb, before, content) = if parsed.name == "edit_file" {
         (
-            "Edit",
+            tense(finished, "Editing", "Edited"),
             Some(
                 args.get("old_text")
                     .and_then(|value| value.as_str())?
@@ -214,7 +221,7 @@ fn build_file_mutation_body(
             Some(ToolActionState::Finished { duration: None, .. })
         );
         (
-            "Write",
+            tense(finished, "Writing", "Wrote"),
             (!historical)
                 .then(|| write_file_before_content(args))
                 .flatten(),
@@ -286,7 +293,7 @@ fn render_tool_heading(
         }) => (
             animation.current().to_string(),
             theme().warn,
-            Some(ChatModel::format_elapsed_short(started_at.elapsed())),
+            Some(ChatModel::format_elapsed(started_at.elapsed())),
         ),
         Some(ToolActionState::Finished {
             duration,
@@ -335,7 +342,16 @@ fn render_tool_heading(
         .collect()
 }
 
-fn semantic_tool_heading(parsed: &ParsedToolCall<'_>) -> (Vec<Span<'static>>, bool) {
+/// Heading verb tense: progressive while the call runs, past once it has finished.
+fn tense(finished: bool, running: &'static str, done: &'static str) -> &'static str {
+    if finished { done } else { running }
+}
+
+fn semantic_tool_heading(
+    parsed: &ParsedToolCall<'_>,
+    finished: bool,
+) -> (Vec<Span<'static>>, bool) {
+    let verb = |running, done| verb_span(tense(finished, running, done));
     let args = parsed.args.as_ref();
     let value = |key| {
         args.and_then(|args| args.get(key))
@@ -344,7 +360,7 @@ fn semantic_tool_heading(parsed: &ParsedToolCall<'_>) -> (Vec<Span<'static>>, bo
 
     match parsed.name {
         "read_file" => value("path")
-            .map(|path| vec![verb_span("Read"), Span::raw(" "), path_span(path)])
+            .map(|path| vec![verb("Reading", "Read"), Span::raw(" "), path_span(path)])
             .map(|heading| (heading, false)),
         "bash" | "run_command" => value("command")
             .map(str::to_owned)
@@ -366,7 +382,11 @@ fn semantic_tool_heading(parsed: &ParsedToolCall<'_>) -> (Vec<Span<'static>>, bo
                 })
             })
             .map(|command| {
-                let mut heading = vec![verb_span("Run"), Span::raw(" "), command_span(&command)];
+                let mut heading = vec![
+                    verb("Running", "Ran"),
+                    Span::raw(" "),
+                    command_span(&command),
+                ];
                 if let Some(workdir) = value("workdir") {
                     heading.extend([
                         Span::styled(" in ", Style::default().fg(theme().muted)),
@@ -376,7 +396,11 @@ fn semantic_tool_heading(parsed: &ParsedToolCall<'_>) -> (Vec<Span<'static>>, bo
                 (heading, false)
             }),
         "grep_code" => value("pattern").map(|pattern| {
-            let mut heading = vec![verb_span("Search"), Span::raw(" "), pattern_span(pattern)];
+            let mut heading = vec![
+                verb("Searching", "Searched"),
+                Span::raw(" "),
+                pattern_span(pattern),
+            ];
             if let Some(path) = value("path_glob") {
                 heading.extend([
                     Span::styled(" in ", Style::default().fg(theme().muted)),
@@ -386,24 +410,42 @@ fn semantic_tool_heading(parsed: &ParsedToolCall<'_>) -> (Vec<Span<'static>>, bo
             (heading, false)
         }),
         "search_files" => value("pattern")
-            .map(|pattern| vec![verb_span("Find"), Span::raw(" "), pattern_span(pattern)])
+            .map(|pattern| {
+                vec![
+                    verb("Finding", "Found"),
+                    Span::raw(" "),
+                    pattern_span(pattern),
+                ]
+            })
             .map(|heading| (heading, false)),
         "run_agent_task" => value("description")
             .map(|description| {
                 vec![
-                    verb_span("Delegate"),
+                    verb("Delegating", "Delegated"),
                     Span::raw(" "),
                     primary_span(description),
                 ]
             })
             .map(|heading| (heading, false)),
         "learn_add" => value("content")
-            .map(|content| vec![verb_span("Remember"), Span::raw(" "), primary_span(content)])
+            .map(|content| {
+                vec![
+                    verb("Remembering", "Remembered"),
+                    Span::raw(" "),
+                    primary_span(content),
+                ]
+            })
             .map(|heading| (heading, false)),
         "learn_search" => value("query")
-            .map(|query| vec![verb_span("Recall"), Span::raw(" "), pattern_span(query)])
+            .map(|query| {
+                vec![
+                    verb("Recalling", "Recalled"),
+                    Span::raw(" "),
+                    pattern_span(query),
+                ]
+            })
             .map(|heading| (heading, false)),
-        "learn_consolidate" => Some((vec![verb_span("Consolidate")], false)),
+        "learn_consolidate" => Some((vec![verb("Consolidating", "Consolidated")], false)),
         _ => None,
     }
     .unwrap_or_else(|| {
@@ -1800,7 +1842,7 @@ mod tests {
         assert!(
             lines_text(&lines[..heading_lines])
                 .join(" ")
-                .contains("1:00:00")
+                .contains("1h 00m 00s")
         );
         assert_eq!(&lines[heading_lines..], body);
 
@@ -1857,30 +1899,33 @@ mod tests {
             ),
             (
                 r#"[run_command] {"command":"cargo test","workdir":"apps/tui"}"#,
-                "tool Run cargo test in apps/tui",
+                "tool Ran cargo test in apps/tui",
             ),
             (
                 r#"[bash] {"command":"cargo test","workdir":"apps/tui"}"#,
-                "tool Run cargo test in apps/tui",
+                "tool Ran cargo test in apps/tui",
             ),
             (
                 r#"[grep_code] {"pattern":"ChatModel","path_glob":"*.rs"}"#,
-                "tool Search ChatModel in *.rs",
+                "tool Searched ChatModel in *.rs",
             ),
             (
                 r#"[search_files] {"pattern":"**/*.rs"}"#,
-                "tool Find **/*.rs",
+                "tool Found **/*.rs",
             ),
             (
                 r#"[run_agent_task] {"description":"fix the parser"}"#,
-                "tool Delegate fix the parser",
+                "tool Delegated fix the parser",
             ),
             (
                 r#"[learn_add] {"content":"prefer stdlib"}"#,
-                "tool Remember prefer stdlib",
+                "tool Remembered prefer stdlib",
             ),
-            (r#"[learn_search] {"query":"parser"}"#, "tool Recall parser"),
-            (r#"[learn_consolidate] {}"#, "tool Consolidate"),
+            (
+                r#"[learn_search] {"query":"parser"}"#,
+                "tool Recalled parser",
+            ),
+            (r#"[learn_consolidate] {}"#, "tool Consolidated"),
         ];
 
         for (call, expected) in cases {
@@ -1903,6 +1948,46 @@ mod tests {
     }
 
     #[test]
+    fn heading_verbs_are_progressive_while_running_and_past_once_finished() {
+        let cases = [
+            (
+                r#"[read_file] {"path":"a.rs"}"#,
+                "Reading a.rs",
+                "Read a.rs",
+            ),
+            (r#"[bash] {"command":"ls"}"#, "Running ls", "Ran ls"),
+            (
+                r#"[write_file] {"path":"a.rs","content":"x"}"#,
+                "Writing a.rs",
+                "Wrote a.rs",
+            ),
+            (
+                r#"[edit_file] {"path":"a.rs","old_text":"x","new_text":"y"}"#,
+                "Editing a.rs",
+                "Edited a.rs",
+            ),
+            (
+                r#"[grep_code] {"pattern":"x"}"#,
+                "Searching x",
+                "Searched x",
+            ),
+            (r#"[custom_tool] {}"#, "Custom tool", "Custom tool"),
+        ];
+
+        for (call, running, done) in cases {
+            let active = ToolActionState::running("call".into());
+            let running_heading = line_text(&render_tool_call_entry(call, 80, Some(&active))[0]);
+            assert!(
+                running_heading.contains(running),
+                "{call}: {running_heading:?}"
+            );
+            let done_heading =
+                line_text(&render_tool_call_entry(call, 80, Some(&finished("ok", true, false)))[0]);
+            assert!(done_heading.contains(done), "{call}: {done_heading:?}");
+        }
+    }
+
+    #[test]
     fn finished_tools_collapse_to_a_single_heading_line_with_a_summary() {
         let cases = [
             (
@@ -1918,7 +2003,7 @@ mod tests {
             (
                 r#"[search_files] {"pattern":"**/*.rs"}"#,
                 "src/lib.rs\nsrc/main.rs\nsrc/app/mod.rs",
-                "Find **/*.rs · 3 matches",
+                "Found **/*.rs · 3 matches",
             ),
             (
                 r#"[bash] {"command":"ls"}"#,
@@ -2022,7 +2107,7 @@ mod tests {
         );
         let heading = line_text(&render_tool_call_entry(&call, 80, None)[0]);
 
-        assert!(heading.contains("Write src/lib.rs · +1 −2"), "{heading:?}");
+        assert!(heading.contains("Wrote src/lib.rs · +1 −2"), "{heading:?}");
     }
 
     #[test]
@@ -2127,7 +2212,7 @@ mod tests {
         let text = lines_text(&lines);
         let joined = text.join("\n");
 
-        assert!(joined.starts_with("tool Write"), "{joined}");
+        assert!(joined.starts_with("tool Wrote"), "{joined}");
         assert!(joined.contains("target/kxai-tui-create-preview.rs · +2"));
         assert!(joined.contains("+++ target/kxai-tui-create-preview.rs"));
         assert!(joined.contains("+ fn main() {}"));
@@ -2185,7 +2270,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
 
-        assert!(text.contains("Edit src/lib.rs"));
+        assert!(text.contains("Edited src/lib.rs"));
         assert!(text.contains("fn old()"));
         assert!(text.contains("fn new()"));
     }
@@ -2289,7 +2374,7 @@ mod tests {
         let text = lines_text(&lines);
         let joined = text.join("\n");
 
-        assert!(text[0].starts_with("tool Write src/lib.rs"));
+        assert!(text[0].starts_with("tool Wrote src/lib.rs"));
         assert!(joined.contains("--- src/lib.rs"));
         assert!(joined.contains("+++ src/lib.rs"));
         assert!(joined.contains("- let value = 1;"));

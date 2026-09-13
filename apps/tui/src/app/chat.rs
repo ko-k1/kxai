@@ -456,6 +456,7 @@ impl App {
                         elapsed: footer.elapsed.clone(),
                         status: footer.status.clone(),
                         log: footer.log.clone(),
+                        tool_durations_ms: footer.tool_durations_ms.clone(),
                     })
                     .collect();
                 match self.session.store.append_turn_footers(session_id, &stored) {

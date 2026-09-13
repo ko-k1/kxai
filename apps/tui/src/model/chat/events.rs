@@ -225,6 +225,7 @@ impl ChatModel {
         self.agent_busy = false;
         self.thinking_anim = None;
         self.thinking_started_at = None;
+        self.thought_started_at = None;
         self.retry_status = None;
         self.stream_attempt_entry_start = None;
         self.interrupt_arm_at = None;
@@ -274,6 +275,7 @@ impl ChatModel {
             outcome.status.as_deref(),
         );
         let after_message_count = self.messages.len();
+        let tool_durations_ms = std::mem::take(&mut self.turn_tool_durations_ms);
         self.entries.push(ChatEntry {
             kind: ChatEntryKind::ResponseFooter,
             text: text.clone(),
@@ -283,6 +285,7 @@ impl ChatModel {
             after_message_count,
             text,
             log: log.clone(),
+            tool_durations_ms: tool_durations_ms.clone(),
         });
         if persist {
             self.pending_turn_footers.push(PendingTurnFooter {
@@ -292,6 +295,7 @@ impl ChatModel {
                 elapsed: outcome.elapsed,
                 status: outcome.status,
                 log,
+                tool_durations_ms,
             });
         }
     }
@@ -614,6 +618,7 @@ impl ChatModel {
                         continue;
                     }
                     if !text.is_empty() {
+                        self.thought_started_at = Some(Instant::now());
                         self.entries.push(ChatEntry {
                             kind: ChatEntryKind::Thought {
                                 duration: None,
@@ -818,25 +823,31 @@ impl ChatModel {
         let Some(ToolActionState::Running { started_at, .. }) = &entry.action else {
             return false;
         };
+        let duration = started_at.elapsed();
         entry.action = Some(ToolActionState::Finished {
-            duration: Some(started_at.elapsed()),
+            duration: Some(duration),
             succeeded,
             output,
-            expanded: false,
+            expanded: super::tool_expanded_by_default(&entry.text),
         });
+        self.turn_tool_durations_ms
+            .insert(id.to_string(), super::duration_to_millis(duration));
         true
     }
 
     fn fail_active_tool_actions(&mut self) {
         for entry in &mut self.entries {
-            let Some(ToolActionState::Running { started_at, .. }) = &entry.action else {
+            let Some(ToolActionState::Running { id, started_at, .. }) = &entry.action else {
                 continue;
             };
+            let duration = started_at.elapsed();
+            self.turn_tool_durations_ms
+                .insert(id.clone(), super::duration_to_millis(duration));
             entry.action = Some(ToolActionState::Finished {
-                duration: Some(started_at.elapsed()),
+                duration: Some(duration),
                 succeeded: false,
                 output: String::new(),
-                expanded: false,
+                expanded: super::tool_expanded_by_default(&entry.text),
             });
         }
     }
@@ -863,6 +874,7 @@ mod tests {
             after_message_count,
             text: text.into(),
             log: Vec::new(),
+            tool_durations_ms: Default::default(),
         });
     }
 
@@ -1210,6 +1222,21 @@ mod tests {
             })
         ));
         assert!(!chat.agent_busy);
+
+        // Every call the turn ran, finished or cut off, is timed on the footer
+        // that gets persisted, so a reopened session can show the durations.
+        let footer = chat
+            .pending_turn_footers
+            .last()
+            .expect("interrupt stages a footer");
+        let timed: Vec<_> = footer
+            .tool_durations_ms
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(timed, ["call-a", "call-b", "call-c"]);
+        assert!(footer.tool_durations_ms["call-b"] >= 3_000);
+        assert!(chat.turn_tool_durations_ms.is_empty());
     }
 
     #[tokio::test]
@@ -1423,6 +1450,7 @@ mod tests {
             elapsed: "3s".into(),
             status: Some("interrupted".into()),
             log: Vec::new(),
+            tool_durations_ms: Default::default(),
         });
         let (_event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
         let (_result_tx, result_rx) = tokio::sync::oneshot::channel();
@@ -1639,6 +1667,7 @@ mod tests {
                 elapsed: "0s".into(),
                 status: Some("error: boom".into()),
                 log: Vec::new(),
+                tool_durations_ms: Default::default(),
             }],
             0,
         );
@@ -1686,6 +1715,7 @@ mod tests {
                 elapsed: "0s".into(),
                 status: Some("error: boom".into()),
                 log: Vec::new(),
+                tool_durations_ms: Default::default(),
             }],
             0,
         );
@@ -1723,6 +1753,7 @@ mod tests {
             elapsed: "1s".into(),
             status: status.map(Into::into),
             log: Vec::new(),
+            tool_durations_ms: Default::default(),
         };
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         chat.restore_session(
@@ -1791,6 +1822,7 @@ mod tests {
             elapsed: "0s".into(),
             status: Some("error: boom".into()),
             log: Vec::new(),
+            tool_durations_ms: Default::default(),
         });
         // A daemon observation of the same failed turn attaches...
         let (event_tx, event_rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
@@ -2569,6 +2601,7 @@ mod tests {
             elapsed: "1s".into(),
             status: None,
             log: Vec::new(),
+            tool_durations_ms: Default::default(),
         };
         let live_messages = vec![
             ChatMessage::user("first"),

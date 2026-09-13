@@ -226,6 +226,7 @@ mod tests {
                 elapsed: "3s".into(),
                 status: None,
                 log: Vec::new(),
+                tool_durations_ms: Default::default(),
             },
             StoredTurnFooter {
                 after_message_count: 4,
@@ -233,7 +234,13 @@ mod tests {
                 model: "qwen-1".into(),
                 elapsed: "5s".into(),
                 status: Some("interrupted".into()),
-                log: Vec::new(),
+                log: vec![crate::session::StoredTurnLogEntry::ToolCall {
+                    text: "[bash] {}".into(),
+                    succeeded: false,
+                    output: String::new(),
+                    duration_ms: Some(900),
+                }],
+                tool_durations_ms: [("call-1".to_string(), 1_250)].into(),
             },
         ];
         store.append_turn_footers(session_id, &footers).unwrap();
@@ -276,6 +283,7 @@ mod tests {
                     elapsed: "5s".into(),
                     status: Some("interrupted".into()),
                     log: Vec::new(),
+                    tool_durations_ms: Default::default(),
                 }],
             )
             .unwrap();
@@ -332,6 +340,7 @@ mod tests {
                     elapsed: "3s".into(),
                     status: None,
                     log: Vec::new(),
+                    tool_durations_ms: Default::default(),
                 }],
             )
             .unwrap();
@@ -354,6 +363,7 @@ mod tests {
                     elapsed: "5s".into(),
                     status: Some("interrupted".into()),
                     log: Vec::new(),
+                    tool_durations_ms: Default::default(),
                 }],
             )
             .unwrap();

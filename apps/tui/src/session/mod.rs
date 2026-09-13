@@ -4,6 +4,7 @@ mod messages;
 mod persistence;
 mod retry;
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
@@ -100,6 +101,10 @@ pub struct StoredTurnFooter {
     /// to the model — the turn's effects were discarded with it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub log: Vec<StoredTurnLogEntry>,
+    /// Milliseconds each tool call of the turn ran, keyed by call id, so a
+    /// reopened session still shows how long its tools took.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tool_durations_ms: BTreeMap<String, u64>,
 }
 
 /// One transcript row of an unpersisted turn's work log.
@@ -116,6 +121,8 @@ pub enum StoredTurnLogEntry {
         text: String,
         succeeded: bool,
         output: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duration_ms: Option<u64>,
     },
     ToolResult {
         succeeded: bool,
@@ -410,6 +417,7 @@ mod tests {
                     elapsed: "1s".into(),
                     status: Some("error: boom".into()),
                     log: Vec::new(),
+                    tool_durations_ms: Default::default(),
                 }],
             )
             .unwrap();

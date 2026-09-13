@@ -125,34 +125,58 @@ pub(super) fn render_assistant_message(
         .collect()
 }
 
-pub(super) fn render_thought(
-    text: &str,
-    avail: usize,
+/// A thought that is still streaming: the colour-wave phase and how long it has run.
+#[derive(Clone, Copy)]
+pub(super) struct LiveThought {
+    pub(super) phase: f64,
+    pub(super) elapsed: Duration,
+}
+
+/// Thought heading row. While `live` is set the label reads "Thinking" on the
+/// busy-input colour wave, followed by a running elapsed count.
+pub(super) fn render_thought_heading(
     duration: Option<Duration>,
     expanded: bool,
-) -> Vec<Line<'static>> {
+    live: Option<LiveThought>,
+) -> Line<'static> {
     let mut heading = vec![
         Span::styled(
             if expanded { "▼" } else { "▶" },
             Style::default().fg(theme().accent),
         ),
-        Span::styled(
-            " Thought",
+        Span::raw(" "),
+    ];
+    match live {
+        Some(live) => heading.extend(super::overlays::thinking_wave_spans(
+            "Thinking", live.phase, 0,
+        )),
+        None => heading.push(Span::styled(
+            "Thought",
             Style::default()
                 .fg(theme().muted_light)
                 .add_modifier(Modifier::BOLD),
-        ),
-    ];
-    if let Some(duration) = duration {
+        )),
+    }
+    if let Some(elapsed) = live.map(|live| live.elapsed).or(duration) {
         heading.extend([
             Span::styled(" · ", Style::default().fg(theme().muted)),
             Span::styled(
-                ChatModel::format_elapsed(duration),
+                ChatModel::format_elapsed(elapsed),
                 Style::default().fg(theme().muted),
             ),
         ]);
     }
-    let mut lines = vec![Line::from(heading)];
+    Line::from(heading)
+}
+
+pub(super) fn render_thought(
+    text: &str,
+    avail: usize,
+    duration: Option<Duration>,
+    expanded: bool,
+    live: Option<LiveThought>,
+) -> Vec<Line<'static>> {
+    let mut lines = vec![render_thought_heading(duration, expanded, live)];
     if expanded {
         let width = avail.saturating_sub(ASSISTANT_RAIL.chars().count()).max(1);
         let rail_style = Style::default().fg(theme().muted);

@@ -8,8 +8,8 @@ mod turn_log;
 mod workspace;
 
 pub use self::agent::AgentType;
-pub(crate) use self::entry::ToolActionState;
 pub use self::entry::{ChatEntry, ChatEntryKind};
+pub(crate) use self::entry::{ToolActionState, duration_to_millis, tool_expanded_by_default};
 pub use self::events::PendingConfirmation;
 pub use self::input::{
     InputMention, MentionCandidate, MentionKind, PreparedChatTurn, SLASH_COMMANDS,
@@ -19,6 +19,7 @@ pub use self::notifications::ChatNotification;
 pub use self::workspace::{ChatTabId, ChatWorkspace, PaneLayout, SpatialDirection};
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -101,6 +102,8 @@ pub struct ChatModel {
     pub thinking_started_at: Option<Instant>,
     retry_status: Option<(ChatRetryStatus, Instant)>,
     stream_attempt_entry_start: Option<usize>,
+    /// When the streaming thought (the newest entry) received its first delta.
+    pub(crate) thought_started_at: Option<Instant>,
     pub interrupt_arm_at: Option<Instant>,
     task_handle: Option<JoinHandle<()>>,
     pub last_separator_date: Option<String>,
@@ -120,6 +123,8 @@ pub struct ChatModel {
     pending_response_footer: Option<PendingResponseFooter>,
     turn_footers: Vec<TurnFooterAnchor>,
     pending_turn_footers: Vec<PendingTurnFooter>,
+    /// Durations of tool calls finished since the last turn footer, keyed by call id.
+    turn_tool_durations_ms: BTreeMap<String, u64>,
     pending_retry_turn: Option<Vec<ChatMessage>>,
     pending_retry_allowed: bool,
     retry_turn_synced: bool,
@@ -144,6 +149,7 @@ pub struct PendingTurnFooter {
     pub elapsed: String,
     pub status: Option<String>,
     pub log: Vec<StoredTurnLogEntry>,
+    pub tool_durations_ms: BTreeMap<String, u64>,
 }
 
 impl PendingTurnFooter {
@@ -174,6 +180,10 @@ pub(crate) struct TurnFooterAnchor {
     ///
     /// [`StoredTurnFooter::log`]: crate::session::StoredTurnFooter::log
     pub(crate) log: Vec<StoredTurnLogEntry>,
+    /// Tool call durations of the turn (see [`StoredTurnFooter::tool_durations_ms`]).
+    ///
+    /// [`StoredTurnFooter::tool_durations_ms`]: crate::session::StoredTurnFooter::tool_durations_ms
+    pub(crate) tool_durations_ms: BTreeMap<String, u64>,
 }
 
 /// Queued `pending_input` standing in for "/retry": it carries no prompt
@@ -384,6 +394,7 @@ impl ChatModel {
             thinking_started_at: None,
             retry_status: None,
             stream_attempt_entry_start: None,
+            thought_started_at: None,
             interrupt_arm_at: None,
             task_handle: None,
             last_separator_date: None,
@@ -400,6 +411,7 @@ impl ChatModel {
             pending_response_footer: None,
             turn_footers: Vec::new(),
             pending_turn_footers: Vec::new(),
+            turn_tool_durations_ms: BTreeMap::new(),
             pending_retry_turn: None,
             pending_retry_allowed: true,
             retry_turn_synced: true,
