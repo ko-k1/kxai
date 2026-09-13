@@ -74,7 +74,21 @@ fn render_cache_key(
     hasher.finish()
 }
 
-fn render_transcript(f: &mut Frame, area: Rect, entries: &[ChatEntryRenderCache], scroll: usize) {
+/// A finished tool call with output collapses to its heading, so the heading toggles it.
+fn tool_call_is_expandable(entry: &crate::model::chat::ChatEntry) -> bool {
+    matches!(
+        &entry.action,
+        Some(crate::model::chat::ToolActionState::Finished { output, .. }) if !output.is_empty()
+    )
+}
+
+fn render_transcript(
+    f: &mut Frame,
+    area: Rect,
+    entries: &[ChatEntryRenderCache],
+    scroll: usize,
+    hovered_row: Option<u16>,
+) {
     if area.is_empty() {
         return;
     }
@@ -96,7 +110,14 @@ fn render_transcript(f: &mut Frame, area: Rect, entries: &[ChatEntryRenderCache]
         let start = scroll.saturating_sub(offset);
         let end = visible_end.saturating_sub(offset).min(entry.lines.len());
         for line in &entry.lines[start..end] {
-            f.buffer_mut().set_line(area.x, y, line, area.width);
+            if Some(y) == hovered_row {
+                let hovered = line
+                    .clone()
+                    .patch_style(Style::default().add_modifier(Modifier::UNDERLINED));
+                f.buffer_mut().set_line(area.x, y, &hovered, area.width);
+            } else {
+                f.buffer_mut().set_line(area.x, y, line, area.width);
+            }
             y += 1;
         }
         offset = entry_end;
@@ -746,11 +767,9 @@ fn draw_chat_pane(
             markdown::MarkdownRenderMode::Final
         };
         let render_key = render_cache_key(entry, markdown_mode);
-        let old_toggle_line = match &entry.kind {
-            ChatEntryKind::Thought { .. } => 0,
-            ChatEntryKind::ToolCall => cache.lines.len().saturating_sub(1),
-            _ => 0,
-        };
+        // Collapsed tool calls and thoughts are anchored on their heading row, so
+        // expanding grows the entry downwards and leaves the clicked row in place.
+        let old_toggle_line = 0;
 
         if cache.key == Some(render_key)
             && cache.width == chat_area.width
@@ -804,31 +823,27 @@ fn draw_chat_pane(
                 }
             };
             if pane_render.pending_detail_viewport_adjustment == Some(entry_idx) {
-                let new_toggle_line = match &entry.kind {
-                    ChatEntryKind::Thought { .. } => 0,
-                    ChatEntryKind::ToolCall
-                        if entry_lines.last().is_some_and(is_tool_toggle_line) =>
-                    {
-                        entry_lines.len().saturating_sub(1)
-                    }
-                    _ => old_toggle_line,
-                };
-                viewport_delta = new_toggle_line as isize - old_toggle_line as isize;
+                viewport_delta = 0 - old_toggle_line as isize;
             }
             cache.lines = entry_lines;
             cache.key = Some(render_key);
             cache.width = chat_area.width;
         }
 
-        let toggle_line = match &entry.kind {
-            ChatEntryKind::Thought { .. } if !entry.text.trim().is_empty() => Some(0),
-            ChatEntryKind::ToolCall if cache.lines.last().is_some_and(is_tool_toggle_line) => {
-                Some(cache.lines.len().saturating_sub(1))
-            }
-            _ => None,
+        // The heading row toggles the entry; an expanded tool call also keeps its
+        // trailing "show less" row clickable.
+        let heading_toggles = match &entry.kind {
+            ChatEntryKind::Thought { .. } => !entry.text.trim().is_empty(),
+            ChatEntryKind::ToolCall => tool_call_is_expandable(entry),
+            _ => false,
         };
-        if let Some(toggle_line) = toggle_line {
-            detail_toggle_lines.push((entry_idx, total_lines + toggle_line));
+        if heading_toggles {
+            detail_toggle_lines.push((entry_idx, total_lines));
+        }
+        if entry.kind == ChatEntryKind::ToolCall
+            && cache.lines.last().is_some_and(is_tool_toggle_line)
+        {
+            detail_toggle_lines.push((entry_idx, total_lines + cache.lines.len() - 1));
         }
         if visible_idx < pending_history_prepend {
             prepended_history_lines += cache.lines.len();
@@ -952,11 +967,20 @@ fn draw_chat_pane(
         })
         .collect();
 
+    // The row under the cursor is underlined so the toggle reads as clickable.
+    let hovered_toggle_row = pane_render.hovered_position.and_then(|position| {
+        pane_render
+            .detail_toggle_areas
+            .iter()
+            .find(|hit| hit.area.contains(position))
+            .map(|hit| hit.area.y)
+    });
     render_transcript(
         f,
         content_area,
         &pane_render.entry_caches[visible_entry_start..],
         scroll_pos,
+        hovered_toggle_row,
     );
 
     if let Some(status_rect) = status_area {
@@ -1538,7 +1562,7 @@ mod tests {
             .unwrap();
         let first = terminal_text(&terminal, 100, 24);
         assert!(first.contains("⠉ Run ls · 00:03"));
-        assert!(first.contains("⠉ Write src/action.rs · 00:04"));
+        assert!(first.contains("⠉ Write src/action.rs · +1 · 00:04"));
         assert!(
             pane_render
                 .entry_caches
@@ -1616,7 +1640,7 @@ mod tests {
             .unwrap();
         let finished = terminal_text(&terminal, 100, 24);
         assert!(finished.contains("✓ Run ls · 3s"));
-        assert!(finished.contains("✗ Write src/action.rs · 4s"));
+        assert!(finished.contains("✗ Write src/action.rs · +1 · 4s"));
 
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1634,11 +1658,11 @@ mod tests {
         let mut chat = chat();
         chat.entries.push(ChatEntry {
             kind: ChatEntryKind::ToolCall,
-            text: r#"[search_files] {"pattern":"**/*.rs"}"#.into(),
+            text: r#"[bash] {"command":"ls"}"#.into(),
             action: Some(ToolActionState::Finished {
                 duration: None,
                 succeeded: true,
-                output: (1..=13)
+                output: (1..=12)
                     .map(|line| format!("src/file_{line}.rs"))
                     .collect::<Vec<_>>()
                     .join("\n"),
@@ -1680,7 +1704,83 @@ mod tests {
         draw(&mut terminal, &mut chat, &mut pane_render);
 
         assert_eq!(pane_render.detail_toggle_areas[0].area.y, hit_y);
-        assert_eq!(chat.scroll, old_scroll + 1);
+        assert_eq!(chat.scroll, old_scroll);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn hovering_a_toggle_row_underlines_it() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::layout::Position;
+        use ratatui::style::Modifier;
+
+        let root = std::env::temp_dir().join(format!("kxai-toggle-hover-{}", Uuid::now_v7()));
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
+        let mut chat = chat();
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::ToolCall,
+            text: r#"[search_files] {"pattern":"**/*.rs"}"#.into(),
+            action: Some(ToolActionState::Finished {
+                duration: None,
+                succeeded: true,
+                output: "src/lib.rs\nsrc/main.rs".into(),
+                expanded: false,
+            }),
+        });
+        let mut prepare_shell = |_, _, _| None;
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+        let mut draw = |terminal: &mut Terminal<TestBackend>,
+                        chat: &mut ChatModel,
+                        pane_render: &mut ChatPaneRenderState| {
+            terminal
+                .draw(|frame| {
+                    draw_chat_pane(
+                        frame,
+                        chat,
+                        pane_render,
+                        &mut prepare_shell,
+                        ChatPaneRenderInput {
+                            area: Rect::new(0, 0, 60, 12),
+                            thinking_wave_phase: 0.0,
+                            sessions: &catalog,
+                            active_shell_session: None,
+                            shell_visible: false,
+                            is_focused: true,
+                        },
+                    );
+                })
+                .unwrap();
+        };
+
+        draw(&mut terminal, &mut chat, &mut pane_render);
+        let hit = pane_render.detail_toggle_areas[0].area;
+        let underlined = |terminal: &Terminal<TestBackend>, y: u16| {
+            terminal.backend().buffer()[(hit.x, y)]
+                .style()
+                .add_modifier
+                .contains(Modifier::UNDERLINED)
+        };
+        assert!(
+            !underlined(&terminal, hit.y),
+            "resting row is not underlined"
+        );
+
+        pane_render.hovered_position = Some(Position::new(hit.x + 2, hit.y));
+        draw(&mut terminal, &mut chat, &mut pane_render);
+        assert!(underlined(&terminal, hit.y), "hovered row is underlined");
+
+        pane_render.hovered_position = Some(Position::new(hit.x + 2, hit.y + 1));
+        draw(&mut terminal, &mut chat, &mut pane_render);
+        assert!(
+            !underlined(&terminal, hit.y),
+            "hovering another row clears the underline"
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }

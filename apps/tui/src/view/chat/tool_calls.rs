@@ -10,7 +10,7 @@ use crate::theme::*;
 
 use super::{messages::render_labeled_plain_entry, pad_line_to_width, wrap_line, wrap_line_raw};
 
-const TOOL_OUTPUT_PREVIEW_ROWS: usize = 12;
+const TOOL_SUMMARY_MAX_CHARS: usize = 60;
 const TOOL_DIFF_LINE_LIMIT: usize = 160;
 const SIDE_BY_SIDE_DIFF_MIN_WIDTH: usize = 48;
 
@@ -79,14 +79,63 @@ fn render_tool_call(
         };
     };
 
-    let mut rendered = if matches!(parsed.name, "write_file" | "edit_file") {
-        render_file_mutation_tool_call(&parsed, avail, action)
-            .unwrap_or_else(|| render_generic_tool_call(&parsed, avail, action))
+    // A finished tool with output collapses to its heading alone: the heading is the
+    // toggle target, and the body renders only once expanded.
+    let collapsible = matches!(
+        action,
+        Some(ToolActionState::Finished { output, .. }) if !output.is_empty()
+    );
+    let expanded = matches!(
+        action,
+        Some(ToolActionState::Finished { expanded: true, .. })
+    );
+    let render_body = !collapsible || expanded;
+
+    let body = if matches!(parsed.name, "write_file" | "edit_file") {
+        build_file_mutation_body(&parsed, avail, action, render_body)
+            .unwrap_or_else(|| build_generic_body(&parsed, avail, render_body))
     } else {
-        render_generic_tool_call(&parsed, avail, action)
+        build_generic_body(&parsed, avail, render_body)
     };
-    append_tool_output(&mut rendered.lines, &parsed, action, avail);
-    rendered
+    let output = build_tool_output(&parsed, action, avail, render_body);
+
+    let mut heading = body.heading;
+    let summary = [
+        body.summary,
+        output.as_ref().and_then(|out| out.summary.clone()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
+    if !summary.is_empty() {
+        heading.push(Span::styled(
+            format!(" · {summary}"),
+            Style::default().fg(theme().muted),
+        ));
+    }
+
+    let heading_content = heading.clone();
+    let mut lines = render_tool_heading(heading, action, avail);
+    let heading_line_count = lines.len();
+
+    if render_body {
+        lines.extend(body.lines);
+        if let Some(output) = output {
+            lines.extend(output.lines);
+        }
+    }
+    if collapsible && expanded {
+        lines.push(tool_toggle_line("show less"));
+    }
+
+    RenderedToolCall {
+        lines,
+        heading_cache: Some(ToolHeadingRenderCache {
+            content: heading_content,
+            line_count: heading_line_count,
+        }),
+    }
 }
 
 pub(super) fn refresh_running_tool_heading(
@@ -119,36 +168,34 @@ pub(super) fn refresh_running_tool_heading(
     true
 }
 
-fn render_generic_tool_call(
-    parsed: &ParsedToolCall<'_>,
-    avail: usize,
-    action: Option<&ToolActionState>,
-) -> RenderedToolCall {
+/// Heading plus the collapsible body rendered from the tool arguments.
+struct ToolCallBody {
+    heading: Vec<Span<'static>>,
+    lines: Vec<Line<'static>>,
+    summary: Option<String>,
+}
+
+fn build_generic_body(parsed: &ParsedToolCall<'_>, avail: usize, render: bool) -> ToolCallBody {
     let (heading, show_args) = semantic_tool_heading(parsed);
-    let heading_content = heading.clone();
-    let mut lines = render_tool_heading(heading, action, avail);
-    let heading_line_count = lines.len();
-    if show_args && !parsed.args_text.trim().is_empty() {
-        lines.extend(render_schemed_code_block(
-            "json",
-            parsed.args_text.trim(),
-            avail,
-        ));
-    }
-    RenderedToolCall {
+    let args_text = parsed.args_text.trim();
+    let lines = if render && show_args && !args_text.is_empty() {
+        render_schemed_code_block("json", args_text, avail)
+    } else {
+        Vec::new()
+    };
+    ToolCallBody {
+        heading,
         lines,
-        heading_cache: Some(ToolHeadingRenderCache {
-            content: heading_content,
-            line_count: heading_line_count,
-        }),
+        summary: None,
     }
 }
 
-fn render_file_mutation_tool_call(
+fn build_file_mutation_body(
     parsed: &ParsedToolCall<'_>,
     avail: usize,
     action_state: Option<&ToolActionState>,
-) -> Option<RenderedToolCall> {
+    render: bool,
+) -> Option<ToolCallBody> {
     let args = parsed.args.as_ref()?;
     let path = args.get("path").and_then(|value| value.as_str())?;
     let (verb, before, content) = if parsed.name == "edit_file" {
@@ -175,9 +222,6 @@ fn render_file_mutation_tool_call(
         )
     };
 
-    let heading = vec![verb_span(verb), Span::raw(" "), path_span(path)];
-    let mut lines = render_tool_heading(heading.clone(), action_state, avail);
-    let heading_line_count = lines.len();
     let diff_rows = before
         .as_deref()
         .filter(|old| *old != content)
@@ -189,14 +233,44 @@ fn render_file_mutation_tool_call(
             }
         })
         .unwrap_or_else(|| build_create_diff_rows(path, content));
-    lines.extend(render_write_file_diff_block(diff_rows, avail, Some(path)));
-    Some(RenderedToolCall {
+    let summary = diff_rows_summary(&diff_rows);
+    let lines = if render {
+        render_write_file_diff_block(diff_rows, avail, Some(path))
+    } else {
+        Vec::new()
+    };
+    Some(ToolCallBody {
+        heading: vec![verb_span(verb), Span::raw(" "), path_span(path)],
         lines,
-        heading_cache: Some(ToolHeadingRenderCache {
-            content: heading,
-            line_count: heading_line_count,
-        }),
+        summary,
     })
+}
+
+/// `+12 −3`, counting only real content rows so the `--- path` headers stay out of it.
+fn diff_rows_summary(rows: &[ToolDiffRow]) -> Option<String> {
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    for row in rows {
+        match row {
+            ToolDiffRow::Added { line: Some(_), .. } => added += 1,
+            ToolDiffRow::Removed { line: Some(_), .. } => removed += 1,
+            ToolDiffRow::Changed {
+                removed_line,
+                added_line,
+                ..
+            } => {
+                added += usize::from(added_line.is_some());
+                removed += usize::from(removed_line.is_some());
+            }
+            _ => {}
+        }
+    }
+    match (added, removed) {
+        (0, 0) => None,
+        (added, 0) => Some(format!("+{added}")),
+        (0, removed) => Some(format!("−{removed}")),
+        (added, removed) => Some(format!("+{added} −{removed}")),
+    }
 }
 
 fn render_tool_heading(
@@ -388,47 +462,110 @@ fn humanize_tool_name(name: &str) -> String {
     }
 }
 
-fn append_tool_output(
-    lines: &mut Vec<Line<'static>>,
+/// The finished tool result: its rendered body plus the one-line heading summary.
+struct ToolOutput {
+    lines: Vec<Line<'static>>,
+    summary: Option<String>,
+}
+
+fn build_tool_output(
     parsed: &ParsedToolCall<'_>,
     action: Option<&ToolActionState>,
     avail: usize,
-) {
-    let Some(ToolActionState::Finished {
-        succeeded,
-        output,
-        expanded,
-        ..
-    }) = action
+    render: bool,
+) -> Option<ToolOutput> {
+    let ToolActionState::Finished {
+        succeeded, output, ..
+    } = action?
     else {
-        return;
+        return None;
     };
     if output.is_empty() {
-        return;
+        return None;
     }
 
     let clean = markdown::strip_terminal_controls(output);
-    let mut output_lines = if *succeeded {
-        render_success_output(parsed, &clean, avail)
+    let (lines, summary) = if *succeeded {
+        (
+            render.then(|| render_success_output(parsed, &clean, avail)),
+            success_output_summary(parsed, &clean),
+        )
     } else {
-        render_labeled_plain_entry("error", theme().error, &clean, avail)
+        (
+            render.then(|| render_labeled_plain_entry("error", theme().error, &clean, avail)),
+            failure_output_summary(&clean),
+        )
     };
-    if output_lines.len() <= TOOL_OUTPUT_PREVIEW_ROWS {
-        lines.extend(output_lines);
-        return;
-    }
+    let lines = lines.unwrap_or_default();
+    Some(ToolOutput { lines, summary })
+}
 
-    if *expanded {
-        lines.extend(output_lines);
-        lines.push(tool_toggle_line("show less"));
-    } else {
-        let omitted = output_lines.len() - TOOL_OUTPUT_PREVIEW_ROWS;
-        output_lines.truncate(TOOL_OUTPUT_PREVIEW_ROWS);
-        lines.extend(output_lines);
-        lines.push(tool_toggle_line(&format!(
-            "… {omitted} more lines · show more"
-        )));
+/// One-line description of the hidden tool result, shown in the heading.
+fn success_output_summary(parsed: &ParsedToolCall<'_>, output: &str) -> Option<String> {
+    let non_empty = || {
+        output
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .count()
+    };
+    let summary = match parsed.name {
+        // The paging footer describes the file; it is not lines of it.
+        "read_file" => count_summary(
+            kxai_shared::text_window::split_footer(output)
+                .0
+                .lines()
+                .count(),
+            "line",
+            "lines",
+        ),
+        "grep_code" => count_summary(non_empty(), "match", "matches"),
+        "search_files" => count_summary(parse_search_file_paths(output).len(), "match", "matches"),
+        "bash" | "run_command" => command_output_summary(output),
+        _ => count_summary(non_empty(), "line", "lines"),
+    };
+    Some(summary)
+}
+
+fn failure_output_summary(output: &str) -> Option<String> {
+    let first = output
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
+    Some(truncate_summary(first, TOOL_SUMMARY_MAX_CHARS))
+}
+
+fn command_output_summary(output: &str) -> String {
+    let mut exit_code = None;
+    let mut rows = 0usize;
+    for line in output.lines() {
+        if let Some(code) = line.strip_prefix("exit code:") {
+            exit_code = Some(code.trim().to_string());
+        } else if line == "stdout:" || line == "stderr:" || line.trim().is_empty() {
+            continue;
+        } else {
+            rows += 1;
+        }
     }
+    let rows = count_summary(rows, "line", "lines");
+    match exit_code {
+        Some(code) if code != "0" => format!("exit {code} · {rows}"),
+        _ => rows,
+    }
+}
+
+fn count_summary(count: usize, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
+fn truncate_summary(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let kept = text
+        .chars()
+        .take(max_chars.saturating_sub(1))
+        .collect::<String>();
+    format!("{}…", kept.trim_end())
 }
 
 fn render_success_output(
@@ -612,23 +749,128 @@ fn split_search_match(line: &str) -> Option<(&str, &str, &str)> {
     None
 }
 
-fn render_file_search_output(output: &str, avail: usize) -> Vec<Line<'static>> {
+/// Directory/file tree built from `search_files` output paths.
+#[derive(Default)]
+struct FileTreeNode {
+    children: std::collections::BTreeMap<String, FileTreeNode>,
+}
+
+impl FileTreeNode {
+    fn is_blob(&self) -> bool {
+        self.children.is_empty()
+    }
+
+    fn insert(&mut self, path: &str) {
+        let mut node = self;
+        for segment in path
+            .split(['/', '\\'])
+            .filter(|part| !part.is_empty() && *part != ".")
+        {
+            node = node.children.entry(segment.to_string()).or_default();
+        }
+    }
+}
+
+fn is_search_note_line(trimmed: &str) -> bool {
+    trimmed.is_empty()
+        || trimmed.starts_with("No ")
+        || trimmed.starts_with("...")
+        || trimmed.contains(" matches for ")
+}
+
+fn parse_search_file_paths(output: &str) -> Vec<String> {
     output
         .lines()
-        .flat_map(|line| {
-            let trimmed = line.trim();
-            let styled = if trimmed.is_empty()
-                || trimmed.starts_with("No ")
-                || trimmed.starts_with("...")
-                || trimmed.contains(" matches for ")
-            {
-                semantic_url_spans(line, Style::default().fg(theme().muted_light))
-            } else {
-                vec![path_span(trimmed)]
-            };
-            wrap_line_raw(&Line::from(styled), avail.max(1))
-        })
+        .map(str::trim)
+        .filter(|line| !is_search_note_line(line))
+        .map(|line| line.to_string())
         .collect()
+}
+
+fn render_file_search_output(output: &str, avail: usize) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line<'static>> = output
+        .lines()
+        .filter(|line| is_search_note_line(line.trim()) && !line.trim().is_empty())
+        .flat_map(|line| {
+            wrap_line_raw(
+                &Line::from(semantic_url_spans(
+                    line.trim(),
+                    Style::default().fg(theme().muted_light),
+                )),
+                avail.max(1),
+            )
+        })
+        .collect();
+
+    let mut root = FileTreeNode::default();
+    for path in parse_search_file_paths(output) {
+        root.insert(&path);
+    }
+    render_file_tree_node(&root, "", avail, &mut lines);
+    lines
+}
+
+fn render_file_tree_node(
+    node: &FileTreeNode,
+    prefix: &str,
+    avail: usize,
+    lines: &mut Vec<Line<'static>>,
+) {
+    let mut entries: Vec<(&String, &FileTreeNode)> = node.children.iter().collect();
+    entries.sort_by(|(left_name, left), (right_name, right)| {
+        left.is_blob()
+            .cmp(&right.is_blob())
+            .then_with(|| left_name.cmp(right_name))
+    });
+
+    let last_idx = entries.len().saturating_sub(1);
+    for (idx, (name, child)) in entries.into_iter().enumerate() {
+        let is_last = idx == last_idx;
+        let (branch, child_prefix) = if is_last {
+            ("└─ ", "   ")
+        } else {
+            ("├─ ", "│  ")
+        };
+
+        // Collapse single-child directory chains (`a/ > b/ > c.rs` renders as `a/b/`).
+        let mut label = name.clone();
+        let mut node = child;
+        while !node.is_blob() && node.children.len() == 1 {
+            let (child_name, grandchild) = node
+                .children
+                .iter()
+                .next()
+                .expect("single-child directory has one entry");
+            if grandchild.is_blob() {
+                break;
+            }
+            label = format!("{label}/{child_name}");
+            node = grandchild;
+        }
+
+        let name_span = if node.is_blob() {
+            path_span(&label)
+        } else {
+            Span::styled(
+                format!("{label}/"),
+                Style::default()
+                    .fg(theme().accent)
+                    .add_modifier(Modifier::BOLD),
+            )
+        };
+        let line = Line::from(vec![
+            Span::styled(
+                format!("{prefix}{branch}"),
+                Style::default().fg(theme().muted),
+            ),
+            name_span,
+        ]);
+        lines.extend(wrap_line_raw(&line, avail.max(1)));
+
+        if !node.is_blob() {
+            render_file_tree_node(node, &format!("{prefix}{child_prefix}"), avail, lines);
+        }
+    }
 }
 
 fn render_semantic_plain_output(output: &str, avail: usize) -> Vec<Line<'static>> {
@@ -662,12 +904,11 @@ fn semantic_url_spans(text: &str, base_style: Style) -> Vec<Span<'static>> {
         .collect()
 }
 
+/// Underlining is reserved for the hovered row, so the resting state is colour only.
 fn tool_toggle_line(text: &str) -> Line<'static> {
     Line::from(Span::styled(
         text.to_string(),
-        Style::default()
-            .fg(theme().accent)
-            .add_modifier(Modifier::UNDERLINED),
+        Style::default().fg(theme().accent),
     ))
 }
 
@@ -748,8 +989,11 @@ fn render_code_block_with_gutter_at(
     avail: usize,
     start_line: usize,
 ) -> Vec<Line<'static>> {
-    let all_lines: Vec<&str> = text.lines().collect();
-    let (code_lines, footer_lines) = split_code_and_footer(&all_lines);
+    // Only the exact paging footer `read_file` appends is set apart from the
+    // code; a source line that merely starts with `(` is still a source line.
+    let (code, footer) = kxai_shared::text_window::split_footer(text);
+    let code_lines: Vec<&str> = code.lines().collect();
+    let footer_lines: Vec<&str> = footer.map_or_else(Vec::new, |footer| footer.lines().collect());
     let code_text = code_lines.join("\n");
     let lang = std::path::Path::new(label)
         .extension()
@@ -829,14 +1073,6 @@ fn render_code_block_with_gutter_at(
     }
 
     out
-}
-
-fn split_code_and_footer<'a>(lines: &[&'a str]) -> (Vec<&'a str>, Vec<&'a str>) {
-    let code_end = lines
-        .iter()
-        .position(|line| line.starts_with('('))
-        .unwrap_or(lines.len());
-    (lines[..code_end].to_vec(), lines[code_end..].to_vec())
 }
 
 fn gutter_width_for_line_number(line_number: usize) -> usize {
@@ -1667,29 +1903,155 @@ mod tests {
     }
 
     #[test]
-    fn tool_output_previews_twelve_rows_and_toggles() {
-        let output = (1..=13)
-            .map(|line| format!("src/file_{line}.rs"))
-            .collect::<Vec<_>>()
-            .join("\n");
+    fn finished_tools_collapse_to_a_single_heading_line_with_a_summary() {
+        let cases = [
+            (
+                r#"[read_file] {"path":"src/lib.rs"}"#,
+                "fn main() {}\nfn other() {}",
+                "Read src/lib.rs · 2 lines",
+            ),
+            (
+                r#"[grep_code] {"pattern":"value"}"#,
+                "src/lib.rs:12: let value = true;",
+                "· 1 match",
+            ),
+            (
+                r#"[search_files] {"pattern":"**/*.rs"}"#,
+                "src/lib.rs\nsrc/main.rs\nsrc/app/mod.rs",
+                "Find **/*.rs · 3 matches",
+            ),
+            (
+                r#"[bash] {"command":"ls"}"#,
+                "exit code: 0\nstdout:\none\ntwo",
+                "· 2 lines",
+            ),
+            (
+                r#"[bash] {"command":"false"}"#,
+                "exit code: 3\nstdout:\nnope",
+                "· exit 3 · 1 line",
+            ),
+            ("[custom_tool] {}", r#"{"enabled":true}"#, "· 1 line"),
+        ];
+
+        for (call, output, summary) in cases {
+            let collapsed = render_tool_call_entry(call, 80, Some(&finished(output, true, false)));
+            assert_eq!(collapsed.len(), 1, "{call} should collapse to one line");
+            assert!(
+                line_text(&collapsed[0]).contains(summary),
+                "{call} heading should carry {summary:?}: {:?}",
+                line_text(&collapsed[0])
+            );
+
+            let expanded = render_tool_call_entry(call, 80, Some(&finished(output, true, true)));
+            assert!(expanded.len() > 1, "{call} should expand");
+            assert!(line_text(&expanded[0]).contains(summary));
+            assert_eq!(line_text(expanded.last().unwrap()), "show less");
+        }
+    }
+
+    #[test]
+    fn a_paged_read_counts_only_file_lines_in_its_summary() {
+        let call = r#"[read_file] {"path":"src/lib.rs","offset":3,"limit":2}"#;
+        let output = "line3\nline4\n(lines 3–4 of 9 total)\n(use offset=5 to read more)";
+
+        let collapsed = render_tool_call_entry(call, 80, Some(&finished(output, true, false)));
+
+        assert!(
+            line_text(&collapsed[0]).contains("· 2 lines"),
+            "{:?}",
+            line_text(&collapsed[0])
+        );
+    }
+
+    #[test]
+    fn a_paged_read_numbers_only_file_lines_and_keeps_the_footer_outside_the_box() {
+        let output = "line3\nline4\n(lines 3–4 of 9 total)\n(use offset=5 to read more)";
+
+        let lines = render_code_block_with_gutter_at("src/lib.rs", output, 60, 3);
+        let text: Vec<String> = lines.iter().map(line_text).collect();
+
+        let boxed: Vec<&String> = text.iter().filter(|line| line.starts_with('│')).collect();
+        assert_eq!(
+            boxed.len(),
+            2,
+            "only the two file lines are boxed: {text:#?}"
+        );
+        assert!(
+            boxed[0].contains("3 line3") && boxed[1].contains("4 line4"),
+            "{text:#?}"
+        );
+        assert_eq!(text[text.len() - 2], "(lines 3–4 of 9 total)");
+        assert_eq!(text[text.len() - 1], "(use offset=5 to read more)");
+    }
+
+    #[test]
+    fn a_source_line_starting_with_a_parenthesis_stays_in_the_code_block() {
+        let output = "(defun square (x)\n  (* x x))\n(square 4)";
+
+        let lines = render_code_block_with_gutter_at("sq.lisp", output, 60, 1);
+        let boxed = lines
+            .iter()
+            .map(line_text)
+            .filter(|line| line.starts_with('│'))
+            .count();
+
+        assert_eq!(boxed, 3, "every source line belongs in the box");
+    }
+
+    #[test]
+    fn failed_tool_heading_summarises_the_error() {
+        let lines = render_tool_call_entry(
+            r#"[read_file] {"path":"src/missing.rs"}"#,
+            80,
+            Some(&finished("no such file: src/missing.rs", false, false)),
+        );
+
+        assert_eq!(lines.len(), 1);
+        assert!(line_text(&lines[0]).contains("· no such file: src/missing.rs"));
+    }
+
+    #[test]
+    fn write_file_heading_summarises_the_diff() {
+        let call = format!(
+            "[write_file] {}",
+            serde_json::json!({
+                "path": "src/lib.rs",
+                "old_content": "let value = 1;\ndrop(value);\n",
+                "content": "let value = 2;\n"
+            })
+        );
+        let heading = line_text(&render_tool_call_entry(&call, 80, None)[0]);
+
+        assert!(heading.contains("Write src/lib.rs · +1 −2"), "{heading:?}");
+    }
+
+    #[test]
+    fn tools_without_output_stay_expanded() {
+        let call = r#"[read_file] {"path":"src/lib.rs"}"#;
+        let lines = render_tool_call_entry(call, 80, Some(&finished("", true, false)));
+
+        assert_eq!(lines.len(), 1);
+        assert!(!lines.iter().any(is_tool_toggle_line));
+    }
+
+    #[test]
+    fn expanded_search_files_output_renders_a_file_tree() {
         let call = r#"[search_files] {"pattern":"**/*.rs"}"#;
+        let output = "2 matches for '**/*.rs':
+  crates/core/src/lib.rs
+  crates/core/src/tool.rs
+  README.md";
+        let lines = render_tool_call_entry(call, 80, Some(&finished(output, true, true)));
+        let text = lines_text(&lines);
 
-        let short = (1..=12)
-            .map(|line| format!("src/file_{line}.rs"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let short_lines = render_tool_call_entry(call, 80, Some(&finished(short, true, false)));
-        assert!(!short_lines.iter().any(is_tool_toggle_line));
-
-        let collapsed = render_tool_call_entry(call, 80, Some(&finished(&output, true, false)));
-        let collapsed_text = lines_text(&collapsed).join("\n");
-        assert!(collapsed_text.contains("… 1 more lines · show more"));
-        assert!(!collapsed_text.contains("src/file_13.rs"));
-
-        let expanded = render_tool_call_entry(call, 80, Some(&finished(output, true, true)));
-        let expanded_text = lines_text(&expanded).join("\n");
-        assert!(expanded_text.contains("src/file_13.rs"));
-        assert_eq!(line_text(expanded.last().unwrap()), "show less");
+        assert!(text.iter().any(|line| line.contains("2 matches for")));
+        assert!(
+            text.iter().any(|line| line.contains("├─ crates/core/src/")),
+            "single-child directory chains collapse: {text:?}"
+        );
+        assert!(text.iter().any(|line| line.contains("│  ├─ lib.rs")));
+        assert!(text.iter().any(|line| line.contains("│  └─ tool.rs")));
+        assert!(text.iter().any(|line| line.contains("└─ README.md")));
     }
 
     #[test]
@@ -1697,7 +2059,7 @@ mod tests {
         let grep = render_tool_call_entry(
             r#"[grep_code] {"pattern":"value"}"#,
             80,
-            Some(&finished("src/lib.rs:12: let value = true;", true, false)),
+            Some(&finished("src/lib.rs:12: let value = true;", true, true)),
         );
         let match_line = grep
             .iter()
@@ -1715,7 +2077,7 @@ mod tests {
         let json = render_tool_call_entry(
             "[custom_tool] {}",
             40,
-            Some(&finished(r#"{"enabled":true,"count":2}"#, true, false)),
+            Some(&finished(r#"{"enabled":true,"count":2}"#, true, true)),
         );
         let json_text = lines_text(&json).join("\n");
         assert!(json_text.contains("\"enabled\""));
@@ -1725,7 +2087,7 @@ mod tests {
         let code = render_tool_call_entry(
             "[custom_tool] {}",
             40,
-            Some(&finished("```rust\nfn main() {}\n```", true, false)),
+            Some(&finished("```rust\nfn main() {}\n```", true, true)),
         );
         assert!(lines_text(&code).join("\n").contains("fn main() {}"));
 
@@ -1743,7 +2105,7 @@ mod tests {
         let url = render_tool_call_entry(
             r#"[write_file] {"path":"out.txt","content":"ok"}"#,
             80,
-            Some(&finished("saved https://example.com/out", true, false)),
+            Some(&finished("saved https://example.com/out", true, true)),
         );
         assert!(url.iter().flat_map(|line| &line.spans).any(|span| {
             span.content.as_ref().contains("https://example.com/out")
@@ -1765,7 +2127,8 @@ mod tests {
         let text = lines_text(&lines);
         let joined = text.join("\n");
 
-        assert!(text[0].starts_with("tool Write target/kxai-tui-create-preview.rs"));
+        assert!(joined.starts_with("tool Write"), "{joined}");
+        assert!(joined.contains("target/kxai-tui-create-preview.rs · +2"));
         assert!(joined.contains("+++ target/kxai-tui-create-preview.rs"));
         assert!(joined.contains("+ fn main() {}"));
         assert!(!joined.contains("[write_file]"));
@@ -1835,7 +2198,7 @@ mod tests {
             "new_text": "fn new() {}"
         });
         let call = format!("[edit_file] {args}");
-        let action = finished("edited src/lib.rs (1 replacement at line 40)", true, false);
+        let action = finished("edited src/lib.rs (1 replacement at line 40)", true, true);
         let lines = render_tool_call_entry(&call, 80, Some(&action));
         let removed = lines
             .iter()
@@ -2042,7 +2405,7 @@ mod tests {
     fn read_file_uses_gutter_with_line_numbers() {
         let call = r#"[read_file] {"path":"src/lib.rs"}"#;
         let output = "fn main() {\n    println!(\"hello\");\n}\n";
-        let lines = render_tool_call_entry(call, 60, Some(&finished(output, true, false)));
+        let lines = render_tool_call_entry(call, 60, Some(&finished(output, true, true)));
         let text = lines_text(&lines);
 
         assert!(text.iter().any(|line| line.contains("fn main()")));
@@ -2055,7 +2418,7 @@ mod tests {
     fn read_file_gutter_starts_at_requested_source_offset() {
         let call = r#"[read_file] {"path":"src/lib.rs","offset":40,"limit":3}"#;
         let output = "forty\nforty one\nforty two\n(lines 40–42 of 100 total)";
-        let lines = render_tool_call_entry(call, 60, Some(&finished(output, true, false)));
+        let lines = render_tool_call_entry(call, 60, Some(&finished(output, true, true)));
         let gutters = lines
             .iter()
             .flat_map(|line| &line.spans)
@@ -2123,7 +2486,7 @@ mod tests {
     fn read_file_gutter_uses_blended_bg() {
         let call = r#"[read_file] {"path":"src/main.rs"}"#;
         let output = "line one\nline two\n";
-        let lines = render_tool_call_entry(call, 60, Some(&finished(output, true, false)));
+        let lines = render_tool_call_entry(call, 60, Some(&finished(output, true, true)));
         let text = lines_text(&lines);
         let gutter_line = text.iter().find(|l| l.contains("1 ")).unwrap();
         assert!(gutter_line.contains("1 "));

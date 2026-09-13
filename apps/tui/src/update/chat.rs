@@ -434,6 +434,9 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
 
     if matches!(ev.kind, MouseEventKind::Moved) {
         app.render.chat_workspace.hovered_tab = app.render.chat_workspace.tab_at(pos);
+        for render in app.render.chat_panes.values_mut() {
+            render.hovered_position = Some(pos);
+        }
         return;
     }
 
@@ -2600,6 +2603,23 @@ mod tests {
             entry_idx: 0,
             area: Rect::new(45, 5, 20, 1),
         }];
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::Moved,
+                column: 50,
+                row: 5,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+        assert_eq!(
+            app.render
+                .chat_panes
+                .get(&second_id)
+                .and_then(|render| render.hovered_position),
+            Some(ratatui::layout::Position::new(50, 5)),
+            "a moved event records the hover position so the row can be underlined"
+        );
         on_mouse(
             &mut app,
             &MouseEvent {

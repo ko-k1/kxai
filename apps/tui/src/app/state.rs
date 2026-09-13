@@ -226,6 +226,8 @@ pub struct ChatPaneRenderState {
     pub scrollbar_area: Rect,
     pub detail_toggle_areas: Vec<DetailToggleHitArea>,
     pub pending_detail_viewport_adjustment: Option<usize>,
+    /// Last known mouse position, so a hovered toggle row can be underlined.
+    pub hovered_position: Option<ratatui::layout::Position>,
 }
 
 impl Default for ChatPaneRenderState {
@@ -239,6 +241,7 @@ impl Default for ChatPaneRenderState {
             scrollbar_area: Rect::default(),
             detail_toggle_areas: Vec::new(),
             pending_detail_viewport_adjustment: None,
+            hovered_position: None,
         }
     }
 }

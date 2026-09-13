@@ -584,19 +584,25 @@ impl Repository for DirectRepository {
         let matcher = globber.compile_matcher();
         let mut paths = Vec::new();
         let root = self.root.clone();
-        for entry in walkdir::WalkDir::new(&root) {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => continue,
-            };
-            let relative = match entry.path().strip_prefix(&root) {
-                Ok(relative) => relative,
-                Err(_) => continue,
-            };
-            if relative.as_os_str().is_empty() {
+        let entries = walkdir::WalkDir::new(&root)
+            .into_iter()
+            .filter_entry(|entry| {
+                entry
+                    .path()
+                    .strip_prefix(&root)
+                    .is_ok_and(|relative| !Self::should_skip(relative))
+            })
+            .flatten();
+        // Callers such as the workspace shell read every match, so the contract
+        // matches `FilesystemRepository::glob`: regular files with valid paths only.
+        for entry in entries {
+            if !entry.file_type().is_file() {
                 continue;
             }
-            if Self::should_skip(relative) {
+            let Ok(relative) = entry.path().strip_prefix(&root) else {
+                continue;
+            };
+            if validate_workspace_path(relative).is_err() {
                 continue;
             }
             if matcher.is_match(relative) {
@@ -790,6 +796,63 @@ mod tests {
             error.to_string().contains("is a directory"),
             "unexpected error: {error}"
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn direct_repository_glob_returns_only_readable_files() {
+        let root = test_dir("glob-files");
+        std::fs::create_dir_all(root.join("src/nested")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), b"lib").unwrap();
+        std::fs::write(root.join("src/nested/mod.rs"), b"mod").unwrap();
+        let repo = DirectRepository::new(root.clone());
+
+        let paths = repo.glob("**/*").await.unwrap();
+
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from("src/lib.rs"),
+                PathBuf::from("src/nested/mod.rs")
+            ]
+        );
+        for path in &paths {
+            repo.read_file(path).await.unwrap();
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn bash_tool_runs_in_project_with_subdirectories() {
+        let root = test_dir("bash-subdirectories");
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), b"lib").unwrap();
+        let tools = load_agent_tools(
+            AgentType::Build,
+            &root.to_string_lossy(),
+            None,
+            None,
+            Some(ToolPermissions {
+                read: true,
+                write: true,
+                bash: true,
+                web: true,
+            }),
+            None,
+        )
+        .unwrap();
+        let bash = tools.iter().find(|tool| tool.def().name == "bash").unwrap();
+
+        let result = bash
+            .call(serde_json::json!({ "command": "echo kxai-bash-ok" }))
+            .await;
+
+        match result {
+            kxai_core::tool::ToolResult::Text(text) => {
+                assert!(text.contains("kxai-bash-ok"), "unexpected output: {text}");
+            }
+            other => panic!("bash failed: {other:?}"),
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 
