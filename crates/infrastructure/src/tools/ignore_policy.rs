@@ -63,10 +63,21 @@ impl AgentIgnorePolicy {
 
     pub fn allows(&self, path: &Path, is_dir: bool) -> bool {
         !reserved(path)
-            && self
-                .matcher
-                .read()
-                .is_ok_and(|matcher| !matcher.matched(path, is_dir).is_ignore())
+            && self.matcher.read().is_ok_and(|matcher| {
+                // Directory rules such as `secrets/` must also hide nested files.
+                // The parent-aware matcher panics outside its root, so rooted
+                // paths keep direct matching and are rejected by path validation.
+                let matched = if path.has_root()
+                    || path
+                        .components()
+                        .any(|component| matches!(component, Component::Prefix(_)))
+                {
+                    matcher.matched(path, is_dir)
+                } else {
+                    matcher.matched_path_or_any_parents(path, is_dir)
+                };
+                !matched.is_ignore()
+            })
     }
 
     pub fn require(&self, path: &Path, is_dir: bool) -> Result<(), RepoError> {
@@ -226,6 +237,22 @@ mod tests {
         assert!(policy.allows(Path::new("visible.txt"), false));
         assert!(!policy.allows(Path::new("hidden.txt"), false));
         assert!(!policy.allows(Path::new("build"), true));
+    }
+
+    #[test]
+    fn directory_rules_hide_nested_files() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join(".agentignore"), "secrets/\n/build/\n").unwrap();
+
+        let policy = AgentIgnorePolicy::load(root.path()).unwrap();
+
+        assert!(!policy.allows(Path::new("secrets/api.txt"), false));
+        assert!(!policy.allows(Path::new("app/secrets/deep/api.txt"), false));
+        assert!(!policy.allows(Path::new("build/out/bundle.js"), false));
+        assert!(policy.allows(Path::new("src/build/mod.rs"), false));
+        // Rooted paths must not panic the parent-aware matcher.
+        let _ = policy.allows(Path::new("/etc/passwd"), false);
+        let _ = policy.allows(&root.path().join("secrets/api.txt"), false);
     }
 
     #[test]
