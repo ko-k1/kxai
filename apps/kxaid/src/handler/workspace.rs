@@ -73,7 +73,7 @@ pub(super) async fn workspace_call(
     };
     let workspace_id = match parse_workspace_id(request.id, &params.workspace_id) {
         Ok(id) => id,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     match state
         .workspaces()
@@ -128,7 +128,7 @@ async fn close_inner(
     };
     let workspace_id = match parse_workspace_id(request.id, &params.workspace_id) {
         Ok(id) => id,
-        Err(response) => return response,
+        Err(response) => return *response,
     };
     let result = if commit {
         state.workspaces().commit(workspace_id).await
@@ -144,11 +144,12 @@ async fn close_inner(
     }
 }
 
-fn parse_workspace_id(request_id: u64, raw: &str) -> Result<WorkspaceId, ResponseEnvelope> {
+// Boxed: `ResponseEnvelope` is large enough to trip `clippy::result_large_err`.
+fn parse_workspace_id(request_id: u64, raw: &str) -> Result<WorkspaceId, Box<ResponseEnvelope>> {
     raw.parse().map_err(|error| {
-        service_error_response(
+        Box::new(service_error_response(
             request_id,
             DaemonApplicationError::InvalidInput(format!("invalid workspace_id: {error}")),
-        )
+        ))
     })
 }

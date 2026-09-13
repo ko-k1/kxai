@@ -70,6 +70,12 @@ RPC_METHOD_SPELLINGS = (
 RAW_RPC_METHOD = re.compile(
     r'["\'](?:' + "|".join(map(re.escape, RPC_METHOD_SPELLINGS)) + r')["\']'
 )
+# Literals that share an RPC spelling but are not request methods, keyed by
+# (path, literal). Keep entries exact so a real method string still fails.
+RAW_RPC_METHOD_EXEMPTIONS = {
+    # HTML class/id word marking newsletter chrome in readable-page extraction.
+    ("crates/infrastructure/src/tools/web/readable.rs", '"subscribe"'),
+}
 PRODUCTION_MOCK_TYPE = re.compile(
     r"\b(?:struct|enum|union|trait|type)\s+(Mock[A-Za-z0-9_]*)\b"
 )
@@ -236,6 +242,8 @@ def raw_rpc_method_errors() -> list[str]:
             for match in RAW_RPC_METHOD.finditer(production_source):
                 line = production_source.count("\n", 0, match.start()) + 1
                 display_path = path.relative_to(ROOT).as_posix()
+                if (display_path, match.group(0)) in RAW_RPC_METHOD_EXEMPTIONS:
+                    continue
                 errors.append(
                     f"{display_path}:{line} contains raw RPC method {match.group(0)}; "
                     "use kxai_protocol::RpcMethod"

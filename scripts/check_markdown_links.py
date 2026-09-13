@@ -17,6 +17,11 @@ SKIPPED_DIRECTORIES = {
     "target",
 }
 LINK_PATTERN = re.compile(r"!?\[[^\]]*]\(([^)\n]+)\)")
+# Fenced blocks and inline code spans hold literal text, never links.
+CODE_PATTERN = re.compile(
+    r"^(?P<fence>```|~~~).*?^(?P=fence)[^\n]*$|(?P<ticks>`+)[^\n]*?(?P=ticks)",
+    re.MULTILINE | re.DOTALL,
+)
 
 
 def markdown_files() -> list[Path]:
@@ -52,13 +57,21 @@ def local_target(source: Path, raw: str) -> Path | None:
     return source.parent / decoded
 
 
+def without_code(text: str) -> str:
+    """Blank out code so its contents are not read as links.
+
+    Offsets and line numbers are unchanged, so reported lines stay accurate.
+    """
+    return CODE_PATTERN.sub(lambda match: re.sub(r"[^\n]", " ", match.group(0)), text)
+
+
 def main() -> int:
     broken: list[str] = []
     checked_links = 0
     files = markdown_files()
 
     for source in files:
-        text = source.read_text(encoding="utf-8")
+        text = without_code(source.read_text(encoding="utf-8"))
         for match in LINK_PATTERN.finditer(text):
             target = local_target(source, match.group(1))
             if target is None:
