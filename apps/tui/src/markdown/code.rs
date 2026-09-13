@@ -175,15 +175,15 @@ pub(crate) fn code_block_width(code: &str, label: &str, max_width: usize) -> usi
         .max()
         .unwrap_or(0);
     let content_width = longest_code_line + 4;
-    let label_width = format!("─ {label} ").chars().map(char_width).sum::<usize>() + 2;
+    let label_width = format!("▁ {label} ").chars().map(char_width).sum::<usize>() + 2;
 
     content_width.max(label_width).max(8).min(max_width.max(4))
 }
 
 pub(crate) fn code_block_label(label: &str, width: usize) -> String {
-    // The label consists of ASCII box-drawing chars and the language tag.
+    // The label begins with the custom top-border glyph and the language tag.
     // We measure by display width for correctness, then truncate.
-    let label_text = format!("─ {label} ");
+    let label_text = format!("▁ {label} ");
     let label_display_width: usize = label_text.chars().map(char_width).sum();
     let max_display_width = width.saturating_sub(2);
 
@@ -211,9 +211,11 @@ pub(super) fn code_pane_line(content: Vec<Span<'static>>, width: usize) -> Line<
     let content_len = spans_text_width(&content);
     let pad = content_width.saturating_sub(content_len);
     let pane_style = Style::default().bg(theme().code_bg);
+    // Side borders share the pane background so the block reads as one surface.
+    let border_style = pane_style.fg(theme().code_border);
 
     let mut spans = vec![
-        Span::styled("│", Style::default().fg(theme().code_border)),
+        Span::styled("▏", border_style),
         Span::styled(" ", pane_style),
     ];
     spans.extend(content);
@@ -222,7 +224,7 @@ pub(super) fn code_pane_line(content: Vec<Span<'static>>, width: usize) -> Line<
     }
     spans.extend([
         Span::styled(" ", pane_style),
-        Span::styled("│", Style::default().fg(theme().code_border)),
+        Span::styled("▕", border_style),
     ]);
 
     Line::from(spans)
@@ -297,7 +299,7 @@ mod tests {
         );
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(
-            text.ends_with("│"),
+            text.ends_with("▕"),
             "right border must be present and at the end"
         );
     }
@@ -312,7 +314,7 @@ mod tests {
                 .iter()
                 .map(|span| span.content.as_ref())
                 .collect::<String>(),
-            "│  │"
+            "▏  ▕"
         );
     }
 }

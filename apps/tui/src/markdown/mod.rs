@@ -417,7 +417,7 @@ impl Renderer {
         let label_text = code_block_label(label, width);
         let top_fill = width.saturating_sub(str_display_width(&label_text) + 2);
         self.lines.push(Line::from(Span::styled(
-            format!("┌{label_text}{}┐", "─".repeat(top_fill)),
+            format!("▁{label_text}{}▁", "▁".repeat(top_fill)),
             Style::default().fg(theme().code_border),
         )));
 
@@ -448,7 +448,7 @@ impl Renderer {
         }
 
         self.lines.push(Line::from(Span::styled(
-            format!("└{}┘", "─".repeat(width.saturating_sub(2))),
+            format!("▔{}▔", "▔".repeat(width.saturating_sub(2))),
             Style::default().fg(theme().code_border),
         )));
     }
@@ -617,10 +617,10 @@ mod tests {
                         || span.content.contains('┴')
                 })
         };
-        let Some(start) = lines.iter().position(|line| is_code_border(line, '┌')) else {
+        let Some(start) = lines.iter().position(|line| is_code_border(line, '▁')) else {
             return Vec::new();
         };
-        let Some(end) = lines.iter().rposition(|line| is_code_border(line, '┘')) else {
+        let Some(end) = lines.iter().rposition(|line| is_code_border(line, '▔')) else {
             return Vec::new();
         };
 
@@ -764,9 +764,9 @@ mod tests {
         );
         let text = plain(&lines);
         assert!(text.iter().all(|line| line.chars().count() == 16));
-        assert!(text.first().is_some_and(|line| line.starts_with('┌')));
-        assert!(text.last().is_some_and(|line| line.starts_with('└')));
-        assert!(text.iter().any(|line| line.ends_with('│')));
+        assert!(text.first().is_some_and(|line| line.starts_with('▁')));
+        assert!(text.last().is_some_and(|line| line.starts_with('▔')));
+        assert!(text.iter().any(|line| line.ends_with('▕')));
         assert!(text.iter().any(|line| line.contains("    abcdefgh")));
     }
 
@@ -782,11 +782,11 @@ mod tests {
         let text = plain(&lines);
         assert!(
             text.iter()
-                .any(|line| line.starts_with('┌') && line.chars().count() == 9)
+                .any(|line| line.starts_with('▁') && line.chars().count() == 9)
         );
         assert!(
             text.iter()
-                .any(|line| line.starts_with('└') && line.chars().count() == 9)
+                .any(|line| line.starts_with('▔') && line.chars().count() == 9)
         );
         assert!(
             text.iter()

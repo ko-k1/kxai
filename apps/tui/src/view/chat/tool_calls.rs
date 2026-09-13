@@ -1050,6 +1050,8 @@ fn render_code_block_with_gutter_at(
     let border_fg = theme().code_border;
     let border_style = Style::default().fg(border_fg);
     let code_bg = theme().code_bg;
+    // Side borders share the pane background so the block reads as one surface.
+    let side_border_style = border_style.bg(code_bg);
     let gutter_bg = blend(code_bg, theme().background, 0.3);
     let gutter_fg = theme().muted_light;
     let content_width = width.saturating_sub(3);
@@ -1060,7 +1062,7 @@ fn render_code_block_with_gutter_at(
     let mut out = Vec::new();
 
     out.push(Line::from(Span::styled(
-        format!("┌{label_text}{}┐", "─".repeat(top_fill)),
+        format!("▁{label_text}{}▁", "▁".repeat(top_fill)),
         border_style,
     )));
 
@@ -1073,7 +1075,7 @@ fn render_code_block_with_gutter_at(
             vec![Span::styled(gutter_text, gutter_style)],
             gutter_width,
         );
-        let mut spans = vec![Span::styled("│", border_style)];
+        let mut spans = vec![Span::styled("▏", side_border_style)];
         spans.extend(gutter_spans);
         let code_spans = markdown::highlight_code_line_spans(raw_line, lang, code_bg);
         let code_spans = markdown::truncate_spans_to_width(code_spans, code_content_width);
@@ -1085,26 +1087,26 @@ fn render_code_block_with_gutter_at(
         }
         spans.extend([
             Span::styled(" ", pane_style),
-            Span::styled("│", border_style),
+            Span::styled("▕", side_border_style),
         ]);
         out.push(Line::from(spans));
     }
 
     if code_lines.is_empty() {
-        let mut spans = vec![Span::styled("│", border_style)];
+        let mut spans = vec![Span::styled("▏", side_border_style)];
         let pad = content_width;
         if pad > 0 {
             spans.push(Span::styled(" ".repeat(pad), pane_style));
         }
         spans.extend([
             Span::styled(" ", pane_style),
-            Span::styled("│", border_style),
+            Span::styled("▕", side_border_style),
         ]);
         out.push(Line::from(spans));
     }
 
     out.push(Line::from(Span::styled(
-        format!("└{}┘", "─".repeat(width.saturating_sub(2))),
+        format!("▔{}▔", "▔".repeat(width.saturating_sub(2))),
         border_style,
     )));
 
@@ -1868,16 +1870,16 @@ mod tests {
         assert!(joined.contains("json"));
         assert!(joined.contains("\"command\""));
         assert!(!joined.contains("[custom_tool]"));
-        assert!(joined.contains('┌'));
-        assert!(joined.contains('└'));
-        assert!(joined.contains('│'));
+        assert!(joined.contains('▁'));
+        assert!(joined.contains('▔'));
+        assert!(joined.contains('▏'));
         assert!(lines.iter().all(|line| line.width() <= 60));
 
         let code_lines: Vec<&Line<'static>> = lines
             .iter()
             .filter(|line| {
                 let text = line_text(line);
-                text.starts_with('┌') || text.starts_with('│') || text.starts_with('└')
+                text.starts_with('▏') || text.starts_with('▁') || text.starts_with('▔')
             })
             .collect();
         assert!(!code_lines.is_empty());
@@ -2055,7 +2057,7 @@ mod tests {
         let lines = render_code_block_with_gutter_at("src/lib.rs", output, 60, 3);
         let text: Vec<String> = lines.iter().map(line_text).collect();
 
-        let boxed: Vec<&String> = text.iter().filter(|line| line.starts_with('│')).collect();
+        let boxed: Vec<&String> = text.iter().filter(|line| line.starts_with('▏')).collect();
         assert_eq!(
             boxed.len(),
             2,
@@ -2077,7 +2079,7 @@ mod tests {
         let boxed = lines
             .iter()
             .map(line_text)
-            .filter(|line| line.starts_with('│'))
+            .filter(|line| line.starts_with('▏'))
             .count();
 
         assert_eq!(boxed, 3, "every source line belongs in the box");
@@ -2167,7 +2169,7 @@ mod tests {
         let json_text = lines_text(&json).join("\n");
         assert!(json_text.contains("\"enabled\""));
         assert!(json_text.contains("true"));
-        assert!(json.iter().any(|line| line_text(line).contains("┌")));
+        assert!(json.iter().any(|line| line_text(line).contains("▁")));
 
         let code = render_tool_call_entry(
             "[custom_tool] {}",
@@ -2586,7 +2588,7 @@ mod tests {
 
         for line in &lines {
             let text = line_text(line);
-            if text.starts_with('│') && text.ends_with('│') {
+            if text.starts_with('▏') && text.ends_with('▕') {
                 assert_eq!(
                     line.width(),
                     40,
@@ -2603,7 +2605,7 @@ mod tests {
 
         for line in &lines {
             let text = line_text(line);
-            if text.starts_with('│') && text.ends_with('│') {
+            if text.starts_with('▏') && text.ends_with('▕') {
                 assert_eq!(
                     line.width(),
                     40,
