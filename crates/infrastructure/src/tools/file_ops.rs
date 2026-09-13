@@ -2,6 +2,7 @@
 
 use async_trait::async_trait;
 use kxai_core::tool::{Tool, ToolDef, ToolResult};
+use kxai_shared::text_window::{DEFAULT_LINE_LIMIT, LineWindow, MAX_LINE_LIMIT};
 use serde_json::{Value, json};
 
 use crate::project_path::{ProjectPathError, ProjectPathResolver};
@@ -31,7 +32,7 @@ impl Tool for ReadFile {
                 "properties": {
                     "path": { "type": "string", "description": "Relative path to the file" },
                     "offset": { "type": "integer", "description": "1-indexed line number to start reading from", "default": 1 },
-                    "limit": { "type": "integer", "description": "Maximum lines to return (default 200, max 2000)", "default": 200 }
+                    "limit": { "type": "integer", "description": format!("Maximum lines to return (default {DEFAULT_LINE_LIMIT}, max {MAX_LINE_LIMIT})"), "default": DEFAULT_LINE_LIMIT }
                 },
                 "required": ["path"]
             }),
@@ -44,16 +45,10 @@ impl Tool for ReadFile {
             Some(p) => p,
             None => return ToolResult::Error("missing 'path' argument".into()),
         };
-        let offset = args
-            .get("offset")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(1)
-            .max(1) as usize;
-        let limit = args
-            .get("limit")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(200)
-            .min(2000) as usize;
+        let window = LineWindow::new(
+            args.get("offset").and_then(Value::as_u64),
+            args.get("limit").and_then(Value::as_u64),
+        );
 
         let resolver = match &self.resolver {
             Ok(resolver) => resolver,
@@ -73,28 +68,7 @@ impl Tool for ReadFile {
         }
 
         match tokio::fs::read_to_string(&full_path).await {
-            Ok(content) => {
-                let lines: Vec<&str> = content.lines().collect();
-                let total = lines.len();
-                let start = (offset - 1).min(total);
-                let end = (start + limit).min(total);
-                let selected = &lines[start..end];
-                let line_count = selected.len();
-
-                let display = selected.join("\n");
-
-                let mut footer = String::new();
-                if start > 0 || end < total {
-                    footer.push_str(&format!("\n(lines {}–{} of {total} total)", start + 1, end));
-                }
-                if end < total {
-                    footer.push_str(&format!("\n(use offset={} to read more)", end + 1));
-                }
-
-                let summary = format!("{display}{footer}");
-                let _ = line_count;
-                ToolResult::Text(summary)
-            }
+            Ok(content) => ToolResult::Text(window.render(&content)),
             Err(e) => ToolResult::Error(format!("read error: {e}")),
         }
     }

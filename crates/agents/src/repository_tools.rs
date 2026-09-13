@@ -8,6 +8,7 @@ use kxai_core::repository::Repository;
 use kxai_core::tool::{Tool, ToolDef, ToolResult};
 use kxai_shared::context::truncate_chars;
 use kxai_shared::task::target_includes_path;
+use kxai_shared::text_window::{DEFAULT_LINE_LIMIT, LineWindow, MAX_LINE_LIMIT};
 use serde_json::{Value, json};
 
 const MAX_REPOSITORY_TOOL_FILE_BYTES: usize = 1024 * 1024;
@@ -53,11 +54,13 @@ impl Tool for RepositoryReadFile {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "read_file".into(),
-            description: "Read the contents of a file and return it as text.".into(),
+            description: "Read the contents of a file and return it as text. Supports offset (1-indexed line to start from) and limit (max lines to return). Use offset+limit to paginate large files.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "path": { "type": "string", "description": "Relative path to the file" }
+                    "path": { "type": "string", "description": "Relative path to the file" },
+                    "offset": { "type": "integer", "description": "1-indexed line number to start reading from", "default": 1 },
+                    "limit": { "type": "integer", "description": format!("Maximum lines to return (default {DEFAULT_LINE_LIMIT}, max {MAX_LINE_LIMIT})"), "default": DEFAULT_LINE_LIMIT }
                 },
                 "required": ["path"]
             }),
@@ -69,6 +72,10 @@ impl Tool for RepositoryReadFile {
         let Some(path) = path_arg(&args) else {
             return ToolResult::Error("missing 'path' argument".into());
         };
+        let window = LineWindow::new(
+            args.get("offset").and_then(Value::as_u64),
+            args.get("limit").and_then(Value::as_u64),
+        );
 
         match self.repo.read_file(&path).await {
             Ok(data) if data.len() > MAX_REPOSITORY_TOOL_FILE_BYTES => ToolResult::Error(format!(
@@ -76,7 +83,9 @@ impl Tool for RepositoryReadFile {
                 path.display(),
                 MAX_REPOSITORY_TOOL_FILE_BYTES
             )),
-            Ok(data) => ToolResult::Text(truncate_text(String::from_utf8_lossy(&data).to_string())),
+            Ok(data) => ToolResult::Text(truncate_text(
+                window.render(&String::from_utf8_lossy(&data)),
+            )),
             Err(e) => ToolResult::Error(format!("read_file error: {e}")),
         }
     }
@@ -546,6 +555,68 @@ mod tests {
         let result = tool.call(serde_json::json!({ "path": "large.txt" })).await;
 
         assert!(matches!(result, ToolResult::Error(message) if message.contains("tool limit")));
+    }
+
+    #[tokio::test]
+    async fn repository_read_tool_returns_whole_small_file_without_paging_footer() {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(Path::new("a.txt"), b"alpha\nbeta\ngamma")
+            .await
+            .unwrap();
+        let tool = RepositoryReadFile::new(repo);
+
+        let result = tool.call(serde_json::json!({ "path": "a.txt" })).await;
+
+        let ToolResult::Text(message) = result else {
+            panic!("expected text result");
+        };
+        assert_eq!(message, "alpha\nbeta\ngamma");
+    }
+
+    #[tokio::test]
+    async fn repository_read_tool_pages_with_offset_and_limit() {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(Path::new("b.txt"), b"line1\nline2\nline3\nline4\nline5")
+            .await
+            .unwrap();
+        let tool = RepositoryReadFile::new(repo);
+
+        let result = tool
+            .call(serde_json::json!({ "path": "b.txt", "offset": 3, "limit": 2 }))
+            .await;
+
+        let ToolResult::Text(message) = result else {
+            panic!("expected text result");
+        };
+        assert!(message.starts_with("line3\nline4"), "got: {message}");
+        assert!(!message.contains("line1"), "got: {message}");
+        assert!(!message.contains("line5"), "got: {message}");
+        assert!(message.contains("lines 3–4 of 5 total"), "got: {message}");
+        assert!(message.contains("offset=5"), "got: {message}");
+    }
+
+    #[tokio::test]
+    async fn repository_read_tool_truncates_beyond_default_limit() {
+        let repo = Arc::new(TestRepository::new());
+        let content = (1..=250)
+            .map(|index| format!("line{index}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        repo.write_file(Path::new("long.txt"), content.as_bytes())
+            .await
+            .unwrap();
+        let tool = RepositoryReadFile::new(repo);
+
+        let result = tool.call(serde_json::json!({ "path": "long.txt" })).await;
+
+        let ToolResult::Text(message) = result else {
+            panic!("expected text result");
+        };
+        assert!(
+            message.contains("lines 1–200 of 250 total"),
+            "got: {message}"
+        );
+        assert!(message.contains("offset=201"), "got: {message}");
     }
 
     #[tokio::test]

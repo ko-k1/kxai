@@ -6,3 +6,4 @@ pub mod id;
 pub mod message;
 pub mod protocol;
 pub mod task;
+pub mod text_window;
