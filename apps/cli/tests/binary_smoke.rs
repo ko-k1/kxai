@@ -15,7 +15,7 @@ fn help_output_matches_the_parser_snapshot() {
     assert!(output.status.success());
     assert_eq!(
         normalized(&output.stdout),
-        include_str!("../src/help_snapshot.txt")
+        normalized(include_str!("../src/help_snapshot.txt").as_bytes())
     );
     assert!(output.stderr.is_empty());
 }

@@ -124,7 +124,13 @@ mod tests {
     fn root_help_matches_snapshot() {
         let help = Cli::command().render_help().to_string();
 
-        assert_eq!(help, include_str!("help_snapshot.txt"));
+        // `render_help` always emits LF, so the snapshot is normalised too:
+        // otherwise the test would fail wherever git checks the file out with
+        // CRLF rather than testing anything about the help text.
+        assert_eq!(
+            help,
+            include_str!("help_snapshot.txt").replace("\r\n", "\n")
+        );
     }
 
     #[test]
