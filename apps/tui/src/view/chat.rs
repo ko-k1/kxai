@@ -30,7 +30,8 @@ use uuid::Uuid;
 use confirmation::{confirmation_pane_height, render_confirmation_pane};
 use messages::{
     LiveThought, render_assistant_message, render_labeled_plain_entry, render_notification_pane,
-    render_response_footer, render_thought, render_thought_heading, render_user_message,
+    render_response_footer, render_sticky_user_line, render_thought, render_thought_heading,
+    render_user_message,
 };
 use overlays::{
     render_chat_overlays, render_input_with_focus, render_mention_pane, render_slash_pane,
@@ -507,7 +508,7 @@ fn push_tab_bar_tab(
         None
     };
     let number = format!(" {}", index + 1);
-    let mut label = format!(" {}", truncate_tab_title(title, 18));
+    let mut label = format!(" {}", truncate_to_width(title, 18));
     if !tab.chat.input.is_empty() {
         label.push_str(" D");
     }
@@ -603,9 +604,12 @@ fn display_width(text: &str) -> usize {
     UnicodeWidthStr::width(text)
 }
 
-fn truncate_tab_title(title: &str, max_width: usize) -> String {
-    if display_width(title) <= max_width {
-        return title.to_string();
+/// Truncates `text` to `max_width` display columns, appending an ellipsis when
+/// it does not fit. Grapheme-aware, so wide and combining characters never
+/// overshoot the budget.
+pub(super) fn truncate_to_width(text: &str, max_width: usize) -> String {
+    if display_width(text) <= max_width {
+        return text.to_string();
     }
     if max_width == 0 {
         return String::new();
@@ -614,7 +618,7 @@ fn truncate_tab_title(title: &str, max_width: usize) -> String {
     let content_width = max_width.saturating_sub(display_width("…"));
     let mut out = String::new();
     let mut used = 0usize;
-    for grapheme in title.graphemes(true) {
+    for grapheme in text.graphemes(true) {
         let width = display_width(grapheme);
         if used.saturating_add(width) > content_width {
             break;
@@ -624,6 +628,15 @@ fn truncate_tab_title(title: &str, max_width: usize) -> String {
     }
     out.push('…');
     out
+}
+
+/// Line range a user message occupies in the transcript, relative to
+/// `visible_entry_start` — the same basis as [`ChatModel::scroll`].
+#[derive(Clone, Copy)]
+struct UserMessageRange {
+    entry_idx: usize,
+    line_start: usize,
+    line_end: usize,
 }
 
 struct ChatPaneRenderInput<'a> {
@@ -736,6 +749,11 @@ fn draw_chat_pane(
     let mut total_lines = 0;
     let mut detail_toggle_lines = Vec::new();
     let mut viewport_delta = 0isize;
+    // WHY: Record the line range of every user message so we can find the *most
+    // recently scrolled-past* one for the sticky header, not just the very last
+    // one in the transcript. Offsets are relative to `visible_entry_start`, the
+    // same basis as `chat.scroll`.
+    let mut user_msg_ranges: Vec<UserMessageRange> = Vec::new();
 
     let agent_busy = chat.agent_busy;
     let visible_entry_start = chat.visible_entry_start.min(chat.entries.len());
@@ -873,6 +891,13 @@ fn draw_chat_pane(
         {
             detail_toggle_lines.push((entry_idx, total_lines + cache.lines.len() - 1));
         }
+        if entry.kind == ChatEntryKind::UserMessage && !cache.lines.is_empty() {
+            user_msg_ranges.push(UserMessageRange {
+                entry_idx,
+                line_start: total_lines,
+                line_end: total_lines + cache.lines.len(),
+            });
+        }
         if visible_idx < pending_history_prepend {
             prepended_history_lines += cache.lines.len();
         }
@@ -949,17 +974,51 @@ fn draw_chat_pane(
     } else {
         (transcript_outer_area, None)
     };
-    let widget_lines = transcript_track_area.height as usize;
-    let max_scroll = total_lines.saturating_sub(widget_lines);
-    if chat.auto_scroll {
-        chat.scroll = max_scroll;
-    } else {
-        chat.scroll = chat.scroll.min(max_scroll);
-    }
+    let track_lines = transcript_track_area.height as usize;
+
+    // The header names the prompt the *top visible line* belongs to, and only
+    // when that prompt has itself scrolled out of sight. Taking the prompt
+    // governing the top line (rather than any prompt above it) is what stops a
+    // stale header hanging over the next prompt once that one reaches the top.
+    let pinned_at = |scroll: usize| -> Option<UserMessageRange> {
+        user_msg_ranges
+            .iter()
+            .rev()
+            .find(|range| range.line_start <= scroll)
+            .filter(|range| range.line_end <= scroll)
+            .copied()
+    };
+    // WHY: The header costs a transcript row, so the scroll clamp depends on
+    // whether it is shown — while whether it is shown depends on the resulting
+    // scroll position. Lay out both ways and keep the one that agrees with
+    // itself, preferring the header when both do.
+    let layout = |reserve_header: bool| {
+        let viewport = track_lines - usize::from(reserve_header);
+        let max_scroll = total_lines.saturating_sub(viewport);
+        let scroll = if chat.auto_scroll {
+            max_scroll
+        } else {
+            chat.scroll.min(max_scroll)
+        };
+        (max_scroll, scroll, pinned_at(scroll))
+    };
+
+    // A one-row transcript has no row to give up, so it never pins a header.
+    let header_layout = (track_lines > 1).then(|| layout(true));
+    let (max_scroll, scroll_pos, pinned) = match header_layout {
+        Some(resolved @ (_, _, Some(_))) => resolved,
+        // Reserving the row scrolled us onto the next prompt, which needs no
+        // header after all — fall back to the full-height layout.
+        _ => {
+            let (max_scroll, scroll, _) = layout(false);
+            (max_scroll, scroll, None)
+        }
+    };
+
+    chat.scroll = scroll_pos;
     if chat.scroll >= max_scroll {
         chat.auto_scroll = true;
     }
-    let scroll_pos = chat.scroll;
     chat.max_scroll = max_scroll;
     let has_scrollbar = max_scroll > 0;
     let inner_chunks = Layout::default()
@@ -979,16 +1038,42 @@ fn draw_chat_pane(
 
     pane_render.scrollbar_area = scrollbar_area;
 
+    let sticky_line = pinned.map(|range| {
+        render_sticky_user_line(
+            &chat.entries[range.entry_idx].text,
+            content_area.width as usize,
+        )
+    });
+    // The header takes the top row of the content area; the transcript gets the
+    // rest. `pinned` is only ever set when there is a row to spare.
+    let (sticky_area, transcript_content_area) = if pinned.is_some() {
+        let sticky = Rect {
+            height: 1,
+            ..content_area
+        };
+        let transcript = Rect {
+            y: content_area.y + 1,
+            height: content_area.height.saturating_sub(1),
+            ..content_area
+        };
+        (Some(sticky), transcript)
+    } else {
+        (None, content_area)
+    };
+    // Hit area + scroll target for click-to-jump in the update layer.
+    pane_render.sticky_user_msg_area = sticky_area;
+    pane_render.sticky_user_msg_scroll_target = pinned.map(|range| range.line_start);
+
     pane_render.detail_toggle_areas = detail_toggle_lines
         .into_iter()
         .filter_map(|(entry_idx, line_idx)| {
             let visible_row = line_idx.checked_sub(scroll_pos)?;
-            (visible_row < content_area.height as usize).then_some(DetailToggleHitArea {
+            (visible_row < transcript_content_area.height as usize).then_some(DetailToggleHitArea {
                 entry_idx,
                 area: Rect {
-                    x: content_area.x,
-                    y: content_area.y + visible_row as u16,
-                    width: content_area.width,
+                    x: transcript_content_area.x,
+                    y: transcript_content_area.y + visible_row as u16,
+                    width: transcript_content_area.width,
                     height: 1,
                 },
             })
@@ -1010,9 +1095,28 @@ fn draw_chat_pane(
             })
             .map(|hit| hit.area.y)
     });
+
+    // The pinned prompt is clickable, so hovering it underlines the row the same
+    // way a hovered tool toggle does.
+    if let Some(line) = &sticky_line {
+        let hovered = pane_render
+            .hovered_position
+            .zip(sticky_area)
+            .is_some_and(|(position, area)| area.contains(position));
+        let line = if hovered {
+            &line
+                .clone()
+                .patch_style(Style::default().add_modifier(Modifier::UNDERLINED))
+        } else {
+            line
+        };
+        f.buffer_mut()
+            .set_line(content_area.x, content_area.y, line, content_area.width);
+    }
+
     render_transcript(
         f,
-        content_area,
+        transcript_content_area,
         &pane_render.entry_caches[visible_entry_start..],
         scroll_pos,
         hovered_toggle_row,
@@ -1049,8 +1153,12 @@ fn draw_chat_pane(
 
     if has_scrollbar {
         let track_h = scrollbar_area.height as usize;
-        let (thumb_h, thumb_pos) =
-            scrollbar_thumb_geometry(widget_lines, max_scroll, track_h, scroll_pos);
+        let (thumb_h, thumb_pos) = scrollbar_thumb_geometry(
+            transcript_content_area.height as usize,
+            max_scroll,
+            track_h,
+            scroll_pos,
+        );
 
         let mut scroll_lines: Vec<Line> = Vec::with_capacity(track_h);
         for i in 0..track_h {
@@ -1069,7 +1177,7 @@ fn draw_chat_pane(
         f.render_widget(Paragraph::new(Text::from(scroll_lines)), scrollbar_area);
     }
 
-    render_notification_pane(f, &chat.notifications, content_area);
+    render_notification_pane(f, &chat.notifications, transcript_content_area);
 
     if let Some(confirmation_area) = confirmation_area {
         render_confirmation_pane(f, chat, confirmation_area);
@@ -1230,11 +1338,11 @@ mod tests {
     }
 
     #[test]
-    fn tab_title_truncation_uses_display_width_and_preserves_emoji_graphemes() {
-        assert_eq!(truncate_tab_title("日本語abc", 5), "日本…");
+    fn truncation_uses_display_width_and_preserves_emoji_graphemes() {
+        assert_eq!(truncate_to_width("日本語abc", 5), "日本…");
 
         let family = "👨‍👩‍👧‍👦";
-        let truncated = truncate_tab_title(&format!("{family}abc"), 3);
+        let truncated = truncate_to_width(&format!("{family}abc"), 3);
         assert_eq!(truncated, format!("{family}…"));
         assert_eq!(display_width(&truncated), 3);
     }
@@ -2475,5 +2583,241 @@ mod tests {
         let workspace = ChatWorkspace::new(chat());
 
         assert!(tab_bar_tab_ids(&workspace).is_empty());
+    }
+
+    #[test]
+    fn sticky_user_message_row_supports_multiple_prompts() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
+        let mut chat = chat();
+        chat.notifications.clear();
+        // Two user messages interleaved with assistant replies.
+        // Line layout (each user msg = 3 lines, each assistant = 1 line):
+        //   lines 0-2:  user "first prompt"
+        //   line 3:   assistant "reply 0"
+        //   lines 4-6:  user "second prompt"
+        //   lines 7-26: assistant "reply 1".."reply 20"  → 27 total lines
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::UserMessage,
+            text: "first prompt".into(),
+            action: None,
+        });
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::AssistantToken,
+            text: "reply 0".into(),
+            action: None,
+        });
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::UserMessage,
+            text: "second prompt".into(),
+            action: None,
+        });
+        chat.entries.extend((1..=20).map(|index| ChatEntry {
+            kind: ChatEntryKind::AssistantToken,
+            text: format!("reply {index}"),
+            action: None,
+        }));
+
+        let mut prepare_shell = |_, _, _| None;
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+
+        let mut draw = |terminal: &mut Terminal<TestBackend>,
+                        chat: &mut ChatModel,
+                        pane_render: &mut ChatPaneRenderState| {
+            terminal
+                .draw(|frame| {
+                    draw_chat_pane(
+                        frame,
+                        chat,
+                        pane_render,
+                        &mut prepare_shell,
+                        ChatPaneRenderInput {
+                            area: Rect::new(0, 0, 60, 12),
+                            thinking_wave_phase: 0.0,
+                            sessions: &catalog,
+                            active_shell_session: None,
+                            shell_visible: false,
+                            is_focused: true,
+                        },
+                    );
+                })
+                .unwrap();
+        };
+
+        // Pinned to the bottom while a long reply streams in is exactly when the
+        // prompt is out of sight, so the sticky row shows there too.
+        draw(&mut terminal, &mut chat, &mut pane_render);
+        let following = terminal_text(&terminal, 60, 12);
+        assert!(
+            following.contains("> second prompt"),
+            "sticky row should pin the latest prompt while auto-scrolling: {following:?}"
+        );
+        assert!(
+            chat.auto_scroll,
+            "pinning a prompt must not knock the transcript out of auto-scroll"
+        );
+        assert!(
+            following.contains("reply 20"),
+            "the newest line stays visible once the header takes a row: {following:?}"
+        );
+
+        // Scroll past the latest user message (ends at line 7): sticky shows
+        // the most recently scrolled-past prompt ("second prompt").
+        chat.auto_scroll = false;
+        chat.scroll = 7;
+        draw(&mut terminal, &mut chat, &mut pane_render);
+        let second_sticky = terminal_text(&terminal, 60, 12);
+        assert!(
+            second_sticky.contains("> second prompt"),
+            "sticky row should show the most recently scrolled-past prompt: {second_sticky:?}"
+        );
+        assert_eq!(terminal.backend().buffer()[(1, 1)].symbol(), ">");
+        assert_eq!(
+            pane_render.sticky_user_msg_scroll_target,
+            Some(4),
+            "clicking sticky row should jump to the second prompt's line offset"
+        );
+
+        // Keep scrolling up into the second prompt (lines 4-6): it now governs
+        // the top of the viewport without having scrolled past, so the older
+        // prompt must let go of the header instead of hanging over it.
+        for scroll in [6, 5, 4] {
+            chat.scroll = scroll;
+            draw(&mut terminal, &mut chat, &mut pane_render);
+            let rendered = terminal_text(&terminal, 60, 12);
+            assert!(
+                pane_render.sticky_user_msg_area.is_none(),
+                "scroll {scroll}: header pinned to a prompt the viewport moved past: {rendered:?}"
+            );
+            assert!(
+                !rendered.contains("> first prompt"),
+                "scroll {scroll}: stale prompt rendered over the newer one: {rendered:?}"
+            );
+        }
+
+        // Scroll further past the older user message (ends at line 3):
+        // sticky row switches to "first prompt".
+        chat.scroll = 3;
+        draw(&mut terminal, &mut chat, &mut pane_render);
+        let first_sticky = terminal_text(&terminal, 60, 12);
+        assert!(
+            first_sticky.contains("> first prompt"),
+            "sticky row should switch to the older prompt: {first_sticky:?}"
+        );
+        assert_eq!(terminal.backend().buffer()[(1, 1)].symbol(), ">");
+        assert_eq!(
+            pane_render.sticky_user_msg_scroll_target,
+            Some(0),
+            "clicking sticky row should jump to the first prompt's line offset"
+        );
+
+        // Hovering underlines the row, the same cue tool toggles use, so the
+        // jump is discoverable rather than a hidden hotspot.
+        let sticky_row = pane_render.sticky_user_msg_area.unwrap();
+        let underlined = |terminal: &Terminal<TestBackend>| {
+            terminal.backend().buffer()[(sticky_row.x + 1, sticky_row.y)]
+                .style()
+                .add_modifier
+                .contains(Modifier::UNDERLINED)
+        };
+        assert!(!underlined(&terminal), "unhovered sticky row stays plain");
+
+        pane_render.hovered_position = Some(ratatui::layout::Position::new(
+            sticky_row.x + 1,
+            sticky_row.y,
+        ));
+        draw(&mut terminal, &mut chat, &mut pane_render);
+        assert!(underlined(&terminal), "hovered sticky row underlines");
+        pane_render.hovered_position = None;
+
+        // Partial scroll: only part of the most recent fully-scrolled-past
+        // prompt is off-screen — no sticky row yet.
+        chat.scroll = 2;
+        draw(&mut terminal, &mut chat, &mut pane_render);
+        assert_eq!(
+            terminal.backend().buffer()[(1, 1)].symbol(),
+            " ",
+            "no sticky row when the most recent prompt is only partially scrolled off"
+        );
+        assert!(pane_render.sticky_user_msg_area.is_none());
+
+        // A transcript short enough to fit has nothing scrolled past to pin.
+        chat.entries.truncate(1);
+        chat.auto_scroll = true;
+        draw(&mut terminal, &mut chat, &mut pane_render);
+        assert!(pane_render.sticky_user_msg_area.is_none());
+    }
+
+    #[test]
+    fn sticky_user_message_row_never_starves_the_transcript_on_short_panes() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
+
+        // Squeeze the pane down a row at a time. However little room is left,
+        // pinning a prompt must never cost the transcript its last row — the
+        // newest line has to stay on screen.
+        let mut pinned_at_some_height = false;
+        for height in 4..=14u16 {
+            let mut chat = chat();
+            chat.notifications.clear();
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::UserMessage,
+                text: "prompt".into(),
+                action: None,
+            });
+            chat.entries.extend((1..=20).map(|index| ChatEntry {
+                kind: ChatEntryKind::AssistantToken,
+                text: format!("reply {index}"),
+                action: None,
+            }));
+
+            let mut prepare_shell = |_, _, _| None;
+            let mut pane_render = ChatPaneRenderState::default();
+            let mut terminal = Terminal::new(TestBackend::new(60, height)).unwrap();
+            terminal
+                .draw(|frame| {
+                    draw_chat_pane(
+                        frame,
+                        &mut chat,
+                        &mut pane_render,
+                        &mut prepare_shell,
+                        ChatPaneRenderInput {
+                            area: Rect::new(0, 0, 60, height),
+                            thinking_wave_phase: 0.0,
+                            sessions: &catalog,
+                            active_shell_session: None,
+                            shell_visible: false,
+                            is_focused: true,
+                        },
+                    );
+                })
+                .unwrap();
+
+            if pane_render.sticky_user_msg_area.is_none() {
+                continue;
+            }
+            pinned_at_some_height = true;
+            let rendered = terminal_text(&terminal, 60, height);
+            assert!(
+                rendered.contains("reply 20"),
+                "height {height}: newest line pushed off by the sticky header: {rendered:?}"
+            );
+        }
+
+        assert!(
+            pinned_at_some_height,
+            "sweep never pinned a header, so it proved nothing"
+        );
     }
 }

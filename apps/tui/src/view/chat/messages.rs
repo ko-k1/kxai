@@ -11,7 +11,7 @@ use crate::markdown;
 use crate::model::chat::{AgentType, ChatModel, ChatNotification};
 use crate::theme::*;
 
-use super::{pad_line_to_width, wrap_line, wrap_line_raw};
+use super::{pad_line_to_width, truncate_to_width, wrap_line, wrap_line_raw};
 
 const USER_HORIZONTAL_PADDING: usize = 1;
 const USER_PREFIX: &str = "> ";
@@ -21,6 +21,23 @@ const ASSISTANT_RAIL: &str = "│  ";
 const NOTIFICATION_MAX_WIDTH: u16 = 54;
 const NOTIFICATION_MIN_WIDTH: u16 = 18;
 const NOTIFICATION_MAX_HEIGHT: u16 = 10;
+
+/// The three styles that make up a user-message row, so the full block and the
+/// sticky header always read as the same surface.
+struct UserStyles {
+    prefix: Style,
+    content: Style,
+    pane: Style,
+}
+
+fn user_styles() -> UserStyles {
+    let pane = Style::default().bg(theme().user_bg);
+    UserStyles {
+        prefix: pane.fg(theme().accent).add_modifier(Modifier::BOLD),
+        content: pane.fg(theme().text),
+        pane,
+    }
+}
 
 pub(super) fn render_user_message(text: &str, avail: usize) -> Vec<Line<'static>> {
     let prefix_width = USER_PREFIX.chars().count();
@@ -32,12 +49,11 @@ pub(super) fn render_user_message(text: &str, avail: usize) -> Vec<Line<'static>
     let content_width = avail
         .saturating_sub(prefix_width + horizontal_padding * 2)
         .max(1);
-    let content_style = Style::default().fg(theme().text).bg(theme().user_bg);
-    let prefix_style = Style::default()
-        .fg(theme().accent)
-        .bg(theme().user_bg)
-        .add_modifier(Modifier::BOLD);
-    let pane_style = Style::default().bg(theme().user_bg);
+    let UserStyles {
+        prefix: prefix_style,
+        content: content_style,
+        pane: pane_style,
+    } = user_styles();
 
     let mut lines = Vec::new();
     for _ in 0..USER_VERTICAL_PADDING {
@@ -75,6 +91,27 @@ pub(super) fn render_user_message(text: &str, avail: usize) -> Vec<Line<'static>
     }
 
     lines
+}
+
+/// Renders a single compact line of a user message for the sticky header.
+/// The text is truncated to fit `width` with a `>` prefix and the user
+/// background, so it reads at a glance when pinned while scrolling.
+pub(super) fn render_sticky_user_line(text: &str, width: usize) -> Line<'static> {
+    let styles = user_styles();
+    let content_width = width.saturating_sub(USER_PREFIX.chars().count()).max(1);
+    // A prompt that opens with blank lines would otherwise pin an empty row.
+    let summary = text
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("");
+
+    let spans = vec![
+        Span::styled(USER_PREFIX, styles.prefix),
+        Span::styled(truncate_to_width(summary, content_width), styles.content),
+    ];
+    let mut line = Line::from(spans).style(styles.pane);
+    pad_line_to_width(&mut line, width, styles.pane);
+    line
 }
 
 fn prefix_rich_line(
