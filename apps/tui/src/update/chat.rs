@@ -535,6 +535,28 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         return;
     }
 
+    // WHY: Clicking the sticky user-message header scrolls back to the prompt
+    // so the full message (and the assistant reply below it) is in view.
+    if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left)) {
+        let sticky_target = app.render.chat_panes.get(&target_tab).and_then(|r| {
+            match (r.sticky_user_msg_area, r.sticky_user_msg_scroll_target) {
+                (Some(area), Some(target)) if area.contains(pos) => Some(target),
+                _ => None,
+            }
+        });
+        if let Some(scroll_target) = sticky_target {
+            if let Some(chat) = app
+                .chat_workspace_mut()
+                .and_then(|workspace| workspace.tab_mut(target_tab))
+                .map(|tab| &mut tab.chat)
+            {
+                chat.scroll = scroll_target;
+                chat.auto_scroll = false;
+            }
+            return;
+        }
+    }
+
     let Some(chat) = app
         .chat_workspace_mut()
         .and_then(|workspace| workspace.tab_mut(target_tab))
@@ -2995,6 +3017,98 @@ mod tests {
         assert_eq!(chat.input, "/agent");
         assert_eq!(chat.cursor, "/agent".len());
         assert_eq!(chat.current_agent, AgentType::Ask);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Drives a real frame so the click is aimed at the coordinates the view
+    /// actually wrote, rather than a hand-built hit area that could drift from
+    /// it without either layer noticing.
+    #[test]
+    fn sticky_row_click_jumps_to_scrolled_past_user_message() {
+        use crate::model::chat::{ChatEntry, ChatEntryKind};
+        use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        const WIDTH: u16 = 80;
+        const HEIGHT: u16 = 24;
+
+        let root = test_root("sticky-click-jump");
+        let mut app = test_app(&root);
+        let tab_id = app.chat_workspace().unwrap().focused_tab_id();
+
+        // A reply long enough to push both prompts off the top of the viewport.
+        {
+            let workspace = app.chat_workspace_mut().unwrap();
+            let chat = &mut workspace.tab_mut(tab_id).unwrap().chat;
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::UserMessage,
+                text: "first prompt".into(),
+                action: None,
+            });
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::AssistantToken,
+                text: "reply 0".into(),
+                action: None,
+            });
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::UserMessage,
+                text: "second prompt".into(),
+                action: None,
+            });
+            chat.entries.extend((1..=40).map(|index| ChatEntry {
+                kind: ChatEntryKind::AssistantToken,
+                text: format!("reply {index}"),
+                action: None,
+            }));
+            chat.auto_scroll = true;
+        }
+
+        let mut terminal = Terminal::new(TestBackend::new(WIDTH, HEIGHT)).unwrap();
+        terminal.draw(|f| crate::view::draw(f, &mut app)).unwrap();
+
+        let pane = &app.render.chat_panes[&tab_id];
+        let sticky = pane
+            .sticky_user_msg_area
+            .expect("a prompt scrolled out of view should pin a header");
+        let scroll_target = pane
+            .sticky_user_msg_scroll_target
+            .expect("a pinned header carries the prompt's line offset");
+
+        on_mouse(
+            &mut app,
+            &MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: sticky.x + sticky.width / 2,
+                row: sticky.y,
+                modifiers: KeyModifiers::NONE,
+            },
+        );
+
+        {
+            let chat = &app.chat_workspace().unwrap().tab(tab_id).unwrap().chat;
+            assert_eq!(
+                chat.scroll, scroll_target,
+                "clicking the sticky row jumps scroll to the pinned prompt"
+            );
+            assert!(!chat.auto_scroll, "jumping to a prompt stops following");
+        }
+
+        // The jump is only useful if the prompt is on screen afterwards.
+        terminal.draw(|f| crate::view::draw(f, &mut app)).unwrap();
+        let buffer = terminal.backend().buffer();
+        let mut rendered = String::new();
+        for y in 0..HEIGHT {
+            for x in 0..WIDTH {
+                rendered.push_str(buffer[(x, y)].symbol());
+            }
+            rendered.push('\n');
+        }
+        assert!(
+            rendered.contains("second prompt"),
+            "the prompt jumped to should be visible: {rendered:?}"
+        );
 
         let _ = std::fs::remove_dir_all(root);
     }

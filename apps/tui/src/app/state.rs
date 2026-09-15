@@ -226,6 +226,12 @@ pub struct ChatPaneRenderState {
     pub scrollbar_area: Rect,
     pub detail_toggle_areas: Vec<DetailToggleHitArea>,
     pub pending_detail_viewport_adjustment: Option<usize>,
+    /// WHY: When the most recent user message is scrolled fully out of view,
+    /// its first line is pinned as a sticky header at the top of the transcript.
+    /// These fields store the clickable hit area and the scroll target so the
+    /// update layer can jump back to the message on click.
+    pub sticky_user_msg_area: Option<Rect>,
+    pub sticky_user_msg_scroll_target: Option<usize>,
     /// Last known mouse position, so a hovered toggle row can be underlined.
     pub hovered_position: Option<ratatui::layout::Position>,
 }
@@ -241,6 +247,8 @@ impl Default for ChatPaneRenderState {
             scrollbar_area: Rect::default(),
             detail_toggle_areas: Vec::new(),
             pending_detail_viewport_adjustment: None,
+            sticky_user_msg_area: None,
+            sticky_user_msg_scroll_target: None,
             hovered_position: None,
         }
     }
