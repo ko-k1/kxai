@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use kxai_shared::error::SystemError;
-use kxai_shared::event::{Event, EventRecord};
-use kxai_shared::id::{AgentId, EventId, TaskId};
+use koteli_shared::error::SystemError;
+use koteli_shared::event::{Event, EventRecord};
+use koteli_shared::id::{AgentId, EventId, TaskId};
 use tokio::sync::broadcast;
 
 const CHANNEL_CAPACITY: usize = 256;
@@ -328,7 +328,7 @@ impl EventBus {
 
 #[cfg(test)]
 mod tests {
-    use kxai_shared::id::TaskId;
+    use koteli_shared::id::TaskId;
 
     use super::*;
 

@@ -8,66 +8,66 @@ Direct workspace dependencies from `cargo metadata --no-deps`:
 
 | Package | Direct workspace dependencies |
 |---|---|
-| `kxai-agents` | `kxai-core`, `kxai-shared` |
-| `kxai-application` | `kxai-agents`, `kxai-client`, `kxai-core`, `kxai-infrastructure`, `kxai-protocol`, `kxai-shared` |
-| `kxai-cli` | `kxai-application`, `kxai-client`, `kxai-core`, `kxai-infrastructure`, `kxai-protocol`, `kxai-shared` |
-| `kxai-client` | `kxai-protocol`, `kxai-shared` |
-| `kxai-core` | `kxai-shared` |
-| `kxai-gui` | `kxai-client`, `kxai-protocol`, `kxai-shared` |
-| `kxai-infrastructure` | `kxai-core`, `kxai-shared` |
-| `kxai-protocol` | `kxai-shared` |
-| `kxai-semantic` | _(none)_ |
-| `kxai-shared` | _(none)_ |
-| `kxai-tui` | `kxai-application`, `kxai-client`, `kxai-core`, `kxai-infrastructure`, `kxai-protocol`, `kxai-shared` |
-| `kxaid` | `kxai-application`, `kxai-client`, `kxai-protocol`, `kxai-shared` |
+| `koteli-agents` | `koteli-core`, `koteli-shared` |
+| `koteli-application` | `koteli-agents`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` |
+| `koteli-cli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` |
+| `koteli-client` | `koteli-protocol`, `koteli-shared` |
+| `koteli-core` | `koteli-shared` |
+| `koteli-gui` | `koteli-client`, `koteli-protocol`, `koteli-shared` |
+| `koteli-infrastructure` | `koteli-core`, `koteli-shared` |
+| `koteli-protocol` | `koteli-shared` |
+| `koteli-semantic` | _(none)_ |
+| `koteli-shared` | _(none)_ |
+| `koteli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` |
+| `kotelid` | `koteli-application`, `koteli-client`, `koteli-protocol`, `koteli-shared` |
 
 ```mermaid
 graph TD
-    kxai_agents["kxai-agents"]
-    kxai_application["kxai-application"]
-    kxai_cli["kxai-cli"]
-    kxai_client["kxai-client"]
-    kxai_core["kxai-core"]
-    kxai_gui["kxai-gui"]
-    kxai_infrastructure["kxai-infrastructure"]
-    kxai_protocol["kxai-protocol"]
-    kxai_semantic["kxai-semantic"]
-    kxai_shared["kxai-shared"]
-    kxai_tui["kxai-tui"]
-    kxaid["kxaid"]
-    kxai_core --> kxai_agents
-    kxai_shared --> kxai_agents
-    kxai_agents --> kxai_application
-    kxai_client --> kxai_application
-    kxai_core --> kxai_application
-    kxai_infrastructure --> kxai_application
-    kxai_protocol --> kxai_application
-    kxai_shared --> kxai_application
-    kxai_application --> kxai_cli
-    kxai_client --> kxai_cli
-    kxai_core --> kxai_cli
-    kxai_infrastructure --> kxai_cli
-    kxai_protocol --> kxai_cli
-    kxai_shared --> kxai_cli
-    kxai_protocol --> kxai_client
-    kxai_shared --> kxai_client
-    kxai_shared --> kxai_core
-    kxai_client --> kxai_gui
-    kxai_protocol --> kxai_gui
-    kxai_shared --> kxai_gui
-    kxai_core --> kxai_infrastructure
-    kxai_shared --> kxai_infrastructure
-    kxai_shared --> kxai_protocol
-    kxai_application --> kxai_tui
-    kxai_client --> kxai_tui
-    kxai_core --> kxai_tui
-    kxai_infrastructure --> kxai_tui
-    kxai_protocol --> kxai_tui
-    kxai_shared --> kxai_tui
-    kxai_application --> kxaid
-    kxai_client --> kxaid
-    kxai_protocol --> kxaid
-    kxai_shared --> kxaid
+    koteli_agents["koteli-agents"]
+    koteli_application["koteli-application"]
+    koteli_cli["koteli-cli"]
+    koteli_client["koteli-client"]
+    koteli_core["koteli-core"]
+    koteli_gui["koteli-gui"]
+    koteli_infrastructure["koteli-infrastructure"]
+    koteli_protocol["koteli-protocol"]
+    koteli_semantic["koteli-semantic"]
+    koteli_shared["koteli-shared"]
+    koteli["koteli"]
+    kotelid["kotelid"]
+    koteli_core --> koteli_agents
+    koteli_shared --> koteli_agents
+    koteli_agents --> koteli_application
+    koteli_client --> koteli_application
+    koteli_core --> koteli_application
+    koteli_infrastructure --> koteli_application
+    koteli_protocol --> koteli_application
+    koteli_shared --> koteli_application
+    koteli_application --> koteli_cli
+    koteli_client --> koteli_cli
+    koteli_core --> koteli_cli
+    koteli_infrastructure --> koteli_cli
+    koteli_protocol --> koteli_cli
+    koteli_shared --> koteli_cli
+    koteli_protocol --> koteli_client
+    koteli_shared --> koteli_client
+    koteli_shared --> koteli_core
+    koteli_client --> koteli_gui
+    koteli_protocol --> koteli_gui
+    koteli_shared --> koteli_gui
+    koteli_core --> koteli_infrastructure
+    koteli_shared --> koteli_infrastructure
+    koteli_shared --> koteli_protocol
+    koteli_application --> koteli
+    koteli_client --> koteli
+    koteli_core --> koteli
+    koteli_infrastructure --> koteli
+    koteli_protocol --> koteli
+    koteli_shared --> koteli
+    koteli_application --> kotelid
+    koteli_client --> kotelid
+    koteli_protocol --> kotelid
+    koteli_shared --> kotelid
 ```
 
 An arrow points from a direct dependency to its consumer. External

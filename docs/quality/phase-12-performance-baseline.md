@@ -39,28 +39,28 @@ Create the baseline beside the current checkout so the preserved adapter can
 refer to the release benchmark sources:
 
 ```powershell
-git worktree add C:\src\kxai-phase0-baseline fb0b4738b914d0acf8aa97910e83a906630371c7
-Set-Location C:\src\kxai-phase0-baseline
-git apply C:\src\kxai\docs\generated\phase-0-baseline-harness.patch
+git worktree add C:\src\koteli-phase0-baseline fb0b4738b914d0acf8aa97910e83a906630371c7
+Set-Location C:\src\koteli-phase0-baseline
+git apply C:\src\koteli\docs\generated\phase-0-baseline-harness.patch
 cargo generate-lockfile
 ```
 
 Use one Criterion target directory for the paired samples:
 
 ```powershell
-$env:CARGO_TARGET_DIR = 'C:\src\kxai\target\phase0-comparison'
+$env:CARGO_TARGET_DIR = 'C:\src\koteli\target\phase0-comparison'
 
-Set-Location C:\src\kxai-phase0-baseline
-cargo bench -p kxai-core --bench phase0 -- --noplot --save-baseline before
-cargo bench -p kxai-protocol --bench phase0 -- --noplot --save-baseline before
-cargo bench -p kxai-infrastructure --bench phase0 -- --noplot --save-baseline before
-cargo bench -p kxai-tui --bench phase0 --features phase0-bench,phase0-baseline -- --noplot --save-baseline before
+Set-Location C:\src\koteli-phase0-baseline
+cargo bench -p koteli-core --bench phase0 -- --noplot --save-baseline before
+cargo bench -p koteli-protocol --bench phase0 -- --noplot --save-baseline before
+cargo bench -p koteli-infrastructure --bench phase0 -- --noplot --save-baseline before
+cargo bench -p koteli --bench phase0 --features phase0-bench,phase0-baseline -- --noplot --save-baseline before
 
-Set-Location C:\src\kxai
-cargo bench -p kxai-core --bench phase0 -- --noplot --baseline before
-cargo bench -p kxai-protocol --bench phase0 -- --noplot --baseline before
-cargo bench -p kxai-infrastructure --bench phase0 -- --noplot --baseline before
-cargo bench -p kxai-tui --bench phase0 --features phase0-bench -- --noplot --baseline before
+Set-Location C:\src\koteli
+cargo bench -p koteli-core --bench phase0 -- --noplot --baseline before
+cargo bench -p koteli-protocol --bench phase0 -- --noplot --baseline before
+cargo bench -p koteli-infrastructure --bench phase0 -- --noplot --baseline before
+cargo bench -p koteli --bench phase0 --features phase0-bench -- --noplot --baseline before
 ```
 
 The reported point estimates came from warmed, immediately paired runs on the
@@ -114,10 +114,10 @@ cargo build --release --workspace
 
 | Executable | Baseline bytes | 0.1.0 bytes | Change |
 |---|---:|---:|---:|
-| `kxai-cli.exe` | 5,265,920 | 5,344,256 | +1.49% |
-| `kxaid.exe` | 5,223,424 | 5,225,984 | +0.05% |
-| `kxai-tui.exe` | 3,930,112 | 4,015,616 | +2.18% |
-| `kxai-gui.exe` | 4,929,536 | 4,944,384 | +0.30% |
+| `koteli-cli.exe` | 5,265,920 | 5,344,256 | +1.49% |
+| `kotelid.exe` | 5,223,424 | 5,225,984 | +0.05% |
+| `koteli.exe` | 3,930,112 | 4,015,616 | +2.18% |
+| `koteli-gui.exe` | 4,929,536 | 4,944,384 | +0.30% |
 
 No binary increased by 10%.
 
@@ -130,9 +130,9 @@ verifies the process path before stopping the spawned PID.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure_daemon_memory.ps1 `
-  -Executable C:\src\kxai-b0\release\kxaid.exe -TcpPort <unused-port> -HttpPort <unused-port>
+  -Executable C:\src\koteli-b0\release\kotelid.exe -TcpPort <unused-port> -HttpPort <unused-port>
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure_daemon_memory.ps1 `
-  -Executable C:\src\kxai-b1\release\kxaid.exe -TcpPort <unused-port> -HttpPort <unused-port>
+  -Executable C:\src\koteli-b1\release\kotelid.exe -TcpPort <unused-port> -HttpPort <unused-port>
 ```
 
 | Median metric | Baseline | 0.1.0 | Change |
@@ -155,7 +155,7 @@ replay gaps, and channel saturation/closure behavior.
 | Rust lines | 65,121 | 68,917 |
 
 The added package is the non-publishable, production-disconnected
-`kxai-semantic` quarantine. Source growth includes the protocol/application
+`koteli-semantic` quarantine. Source growth includes the protocol/application
 ownership split, safety code, compatibility fixtures, and tests; it is not a
 new product feature.
 
@@ -178,12 +178,12 @@ Branch coverage is unavailable on this Windows toolchain. Stable Rust
 correctly rejects `-Z coverage-options=branch`. With nightly Rust and its
 matching LLVM tools, all instrumented workspace tests passed, but
 `llvm-cov.exe export` crashed with access violation `0xC0000005`. A narrowed
-`kxai-core` run also passed all 53 tests and reproduced the same exporter
+`koteli-core` run also passed all 53 tests and reproduced the same exporter
 crash:
 
 ```powershell
 rustup run nightly target\tools\bin\cargo-llvm-cov.exe llvm-cov `
-  --package kxai-core --branch --json --summary-only `
+  --package koteli-core --branch --json --summary-only `
   --output-path target\coverage-branch-core.json
 ```
 

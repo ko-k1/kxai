@@ -8,7 +8,7 @@ use crate::task::ToolPermissions;
 /// process-local configuration and cannot be represented by this DTO.
 ///
 /// ```compile_fail
-/// use kxai_shared::protocol::AgentProfileEntry;
+/// use koteli_shared::protocol::AgentProfileEntry;
 /// let mut profile: AgentProfileEntry = serde_json::from_str("{}").unwrap();
 /// profile.api_key = "secret".into();
 /// ```

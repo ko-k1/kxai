@@ -1,11 +1,11 @@
 use async_trait::async_trait;
-use kxai_shared::capability::Capability;
-use kxai_shared::error::{AgentError, SystemError};
-use kxai_shared::event::FileChange;
-use kxai_shared::id::AgentId;
-use kxai_shared::id::TaskId;
-use kxai_shared::message::Message;
-use kxai_shared::task::{Task, ToolPermissions};
+use koteli_shared::capability::Capability;
+use koteli_shared::error::{AgentError, SystemError};
+use koteli_shared::event::FileChange;
+use koteli_shared::id::AgentId;
+use koteli_shared::id::TaskId;
+use koteli_shared::message::Message;
+use koteli_shared::task::{Task, ToolPermissions};
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use tokio::sync::mpsc;
@@ -102,7 +102,7 @@ pub struct AgentOutput {
     pub token_usage: u64,
     pub latency_ms: u64,
     pub model: String,
-    pub snapshot_id: kxai_shared::id::SnapshotId,
+    pub snapshot_id: koteli_shared::id::SnapshotId,
 }
 
 #[async_trait]
@@ -182,7 +182,7 @@ impl Agent {
 #[cfg(test)]
 mod tests {
     use super::AgentProfile;
-    use kxai_shared::task::ToolPermissions;
+    use koteli_shared::task::ToolPermissions;
 
     #[test]
     fn agent_profile_debug_redacts_api_key() {

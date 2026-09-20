@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_core::tool::{Tool, ToolDef, ToolResult};
-use kxai_protocol::SubmitTaskParams;
-use kxai_shared::event::Event;
+use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_protocol::SubmitTaskParams;
+use koteli_shared::event::Event;
 use serde_json::Value;
 use tracing::info;
 

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use kxai_shared::id::TaskId;
+use koteli_shared::id::TaskId;
 use ratatui::{
     layout::{Position, Rect},
     text::{Line, Span},
@@ -39,7 +39,7 @@ impl ConnectionState {
     pub(super) fn disconnected() -> Self {
         Self {
             connected: false,
-            status_message: "Daemon not found — start kxaid".into(),
+            status_message: "Daemon not found — start kotelid".into(),
             daemon: DaemonHandle::disconnected(),
             chat_daemon_endpoint: SharedDaemonEndpoint::default(),
             manual_port: String::new(),

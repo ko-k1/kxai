@@ -1,6 +1,6 @@
 //! `web_fetch`: retrieve one URL and return it as model-readable text.
 //!
-//! The pipeline is entirely local: fetch (or serve from the daemon's cache),
+//! The pipeline is entirely local: fetch (or serve from the caller's cache),
 //! strip the page's chrome, reduce what is left to Markdown, then render it in
 //! the shape the caller asked for. No model is consulted along the way, so the
 //! same URL always yields the same text and paging over it is stable.
@@ -8,7 +8,7 @@
 use std::path::Path;
 
 use async_trait::async_trait;
-use kxai_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use reqwest::{Method, Url};
 use serde_json::{Value, json};
 
@@ -66,12 +66,16 @@ impl WebFetch {
         Self { cache: None }
     }
 
-    /// Build the tool backed by the daemon store under `root`, so repeated
-    /// reads of one page — paging through it, or re-reading it later in the
-    /// session — are served from disk.
-    pub fn with_cache(root: impl AsRef<Path>) -> Self {
+    /// Build the tool backed by the cache directory `dir`, so repeated reads of
+    /// one page — paging through it, or re-reading it later in the session —
+    /// are served from disk.
+    ///
+    /// The caller chooses `dir`: the daemon its project store, a client its own
+    /// session store. Nothing here derives a project path, so a chat started in
+    /// a directory without a daemon creates no `.koteli`.
+    pub fn with_cache(dir: impl AsRef<Path>) -> Self {
         Self {
-            cache: FetchCache::open(root.as_ref()),
+            cache: FetchCache::open(dir.as_ref()),
         }
     }
 }

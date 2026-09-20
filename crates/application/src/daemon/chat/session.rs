@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use kxai_protocol::{
+use koteli_protocol::{
     ChatCompletionParams, ChatCompletionResult, ChatFailure, ChatSessionDelta, ChatSessionStatus,
     ChatStreamDelta,
 };

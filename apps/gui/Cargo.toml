@@ -1,12 +1,12 @@
 [package]
-name = "kxai-gui"
+name = "koteli-gui"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-kxai-shared = { path = "../../crates/shared" }
-kxai-protocol = { path = "../../crates/protocol" }
-kxai-client = { path = "../../crates/client" }
+koteli-shared = { path = "../../crates/shared" }
+koteli-protocol = { path = "../../crates/protocol" }
+koteli-client = { path = "../../crates/client" }
 gpui = { version = "0.2", default-features = false }
 tokio.workspace = true
 async-trait.workspace = true

@@ -1,7 +1,7 @@
-use kxai_protocol::TaskSummary;
+use koteli_protocol::TaskSummary;
 use std::future::Future;
 
-use kxai_client::ClientError;
+use koteli_client::ClientError;
 
 use crate::daemon::DaemonHandle;
 use crate::model::{Mode, tasks::TaskListModel};

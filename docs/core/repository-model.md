@@ -14,7 +14,7 @@ Status: **Current** as of 2026-07-26.
 ## Ownership
 
 The repository port is defined in `crates/core/src/repository.rs`. Concrete
-filesystem and in-memory adapters live in `kxai-infrastructure`.
+filesystem and in-memory adapters live in `koteli-infrastructure`.
 
 ```rust
 #[async_trait]
@@ -44,7 +44,7 @@ Every repository path is a portable, project-relative logical path. The shared
 validator rejects:
 
 - empty, absolute, prefixed, or parent-relative paths;
-- `.kxai/store` with ASCII case-insensitive matching;
+- `.koteli/store` with ASCII case-insensitive matching;
 - non-Unicode components;
 - Windows device/alternate-stream names and other non-portable components.
 
@@ -89,7 +89,7 @@ It is volatile and is not a durability substitute for the filesystem adapter.
 
 `FilesystemRepository` stores project files at the configured root and keeps
 content-addressed blobs, trees, commit records, and transaction staging below
-`.kxai/store`.
+`.koteli/store`.
 
 - Blob and tree IDs are 64-character hexadecimal Blake3 hashes.
 - Loaded blob bytes and tree JSON are verified against their IDs.
@@ -132,7 +132,7 @@ bytes materialized for validation.
 For a filesystem commit:
 
 1. validate all paths, operation types, original hashes, and blob limits;
-2. stage all new file bytes under `.kxai/store/transactions/<id>`;
+2. stage all new file bytes under `.koteli/store/transactions/<id>`;
 3. move every modified/deleted original into that transaction directory;
 4. install every staged file;
 5. snapshot and record the resulting tree;

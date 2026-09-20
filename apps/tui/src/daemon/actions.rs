@@ -1,4 +1,4 @@
-use kxai_shared::id::TaskId;
+use koteli_shared::id::TaskId;
 
 use super::service::DaemonCommand;
 use super::{DaemonCommandError, DaemonHandle};

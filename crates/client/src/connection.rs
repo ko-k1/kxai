@@ -1,4 +1,4 @@
-use kxai_protocol::{RequestEnvelope, ResponseEnvelope, RpcMethod, frame};
+use koteli_protocol::{RequestEnvelope, ResponseEnvelope, RpcMethod, frame};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -92,7 +92,7 @@ pub(crate) fn response_result<T: DeserializeOwned>(
 
 #[cfg(test)]
 mod tests {
-    use kxai_protocol::{CURRENT_PROTOCOL_VERSION, ResponseEnvelope, frame::MAX_FRAME_BYTES};
+    use koteli_protocol::{CURRENT_PROTOCOL_VERSION, ResponseEnvelope, frame::MAX_FRAME_BYTES};
     use tokio::io::{AsyncWriteExt, duplex};
 
     use super::*;
@@ -245,7 +245,7 @@ mod tests {
     fn response_result_preserves_daemon_error_codes() {
         let response = ResponseEnvelope::coded_err(
             14,
-            kxai_protocol::ProtocolErrorCode::NotFound,
+            koteli_protocol::ProtocolErrorCode::NotFound,
             "task missing",
         );
 
@@ -254,7 +254,7 @@ mod tests {
         assert!(matches!(
             error,
             ClientError::Daemon {
-                code: Some(kxai_protocol::ProtocolErrorCode::NotFound),
+                code: Some(koteli_protocol::ProtocolErrorCode::NotFound),
                 message
             } if message == "task missing"
         ));

@@ -23,12 +23,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use kxai_core::chat::ChatRetryStatus;
-use kxai_core::chat::{
+use koteli_core::chat::ChatRetryStatus;
+use koteli_core::chat::{
     CHAT_EVENT_CHANNEL_CAPACITY, ChatBackend, ChatConfig, ChatEvent, FailedTurn,
 };
-use kxai_core::tool::{AgentToolRuntime, ChatMessage};
-use kxai_shared::context::{ContextManifest, LlmCallTelemetry};
+use koteli_core::tool::{AgentToolRuntime, ChatMessage};
+use koteli_shared::context::{ContextManifest, LlmCallTelemetry};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
@@ -269,7 +269,7 @@ impl ChatModel {
         if let Some(tokens) = self.estimated_context_tokens_cache.get() {
             return tokens;
         }
-        let tokens = kxai_core::model::context::estimate_request_tokens(
+        let tokens = koteli_core::model::context::estimate_request_tokens(
             Some(&self.config.system_prompt),
             &self.messages,
             &self.tools.iter().map(|tool| tool.def()).collect::<Vec<_>>(),
@@ -285,7 +285,7 @@ impl ChatModel {
     pub fn projected_context_tokens_for(&self, turn: &[ChatMessage]) -> u64 {
         let mut messages = self.messages.clone();
         messages.extend_from_slice(turn);
-        kxai_core::model::context::estimate_request_tokens(
+        koteli_core::model::context::estimate_request_tokens(
             Some(&self.config.system_prompt),
             &messages,
             &self.tools.iter().map(|tool| tool.def()).collect::<Vec<_>>(),
@@ -294,7 +294,7 @@ impl ChatModel {
 
     pub fn compaction_message_target(&self) -> Option<u64> {
         let window = self.context_window?;
-        let fixed = kxai_core::model::context::estimate_request_tokens(
+        let fixed = koteli_core::model::context::estimate_request_tokens(
             Some(&self.config.system_prompt),
             &[],
             &self.tools.iter().map(|tool| tool.def()).collect::<Vec<_>>(),
@@ -420,7 +420,7 @@ impl ChatModel {
             live_observation_suppressed_until: None,
             live_observation_stopped: false,
         };
-        chat.notify_info("kxai chat - type a message and press Enter");
+        chat.notify_info("koteli chat - type a message and press Enter");
         chat
     }
 
@@ -540,8 +540,8 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use chrono::{DateTime, Utc};
-    use kxai_core::chat::ChatResponse;
-    use kxai_core::tool::{ChatRole, ToolCall, ToolDef};
+    use koteli_core::chat::ChatResponse;
+    use koteli_core::tool::{ChatRole, ToolCall, ToolDef};
     use std::time::Duration;
 
     use super::notifications::MAX_CHAT_NOTIFICATIONS;
@@ -556,7 +556,7 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+        ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
             Ok(ChatResponse {
                 content: "ok".into(),
                 reasoning: String::new(),

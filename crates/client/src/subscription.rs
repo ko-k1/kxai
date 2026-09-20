@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use kxai_protocol::{
+use koteli_protocol::{
     DaemonEndpoint, EventFrame, EventGap, RequestEnvelope, RpcMethod, SubscribeFilter,
     SubscriptionFrame, UnsubscribeParams, UnsubscribeResult,
 };
@@ -175,11 +175,11 @@ impl EventStream {
 
 #[cfg(test)]
 mod tests {
-    use kxai_protocol::{
+    use koteli_protocol::{
         EventGap, EventGapFrame, EventGapReason, ResponseEnvelope, SubscribeParams, SubscribeResult,
     };
-    use kxai_shared::event::{Event, EventRecord};
-    use kxai_shared::id::EventId;
+    use koteli_shared::event::{Event, EventRecord};
+    use koteli_shared::id::EventId;
     use tokio::net::TcpListener;
 
     use super::*;

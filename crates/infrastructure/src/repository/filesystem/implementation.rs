@@ -4,11 +4,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use kxai_core::repository::Repository;
-use kxai_core::validation::WorkspaceView;
-use kxai_shared::error::RepoError;
-use kxai_shared::event::{ChangeProposal, ChangeType, FileChange, FileEntry, RepoSnapshot};
-use kxai_shared::id::{CommitId, ProposalId, SnapshotId};
+use koteli_core::repository::Repository;
+use koteli_core::validation::WorkspaceView;
+use koteli_shared::error::RepoError;
+use koteli_shared::event::{ChangeProposal, ChangeType, FileChange, FileEntry, RepoSnapshot};
+use koteli_shared::id::{CommitId, ProposalId, SnapshotId};
 
 use crate::repository::store::{BlobId, TreeDiffKind};
 
@@ -72,7 +72,7 @@ impl Repository for FilesystemRepository {
                 Self::io_error("creating repository file parent", parent, error)
             })?;
         }
-        let tmp_path = resolved.with_extension(format!("kxai-tmp-{}", SnapshotId::new()));
+        let tmp_path = resolved.with_extension(format!("koteli-tmp-{}", SnapshotId::new()));
         tokio::fs::write(&tmp_path, content)
             .await
             .map_err(|error| {
@@ -240,7 +240,7 @@ impl Repository for FilesystemRepository {
 
         let transaction_dir = self
             .base_path
-            .join(".kxai/store/transactions")
+            .join(".koteli/store/transactions")
             .join(SnapshotId::new().to_string());
         tokio::fs::create_dir_all(&transaction_dir)
             .await
@@ -498,7 +498,7 @@ impl Repository for FilesystemRepository {
 
         let transaction_dir = self
             .base_path
-            .join(".kxai/store/transactions")
+            .join(".koteli/store/transactions")
             .join(SnapshotId::new().to_string());
         tokio::fs::create_dir_all(&transaction_dir)
             .await

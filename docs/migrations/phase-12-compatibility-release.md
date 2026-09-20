@@ -24,7 +24,7 @@ the source for behavior rationale and tests.
 | Validation | `WorkspaceView` plus hash-bearing `ValidationReport` | The task-only validation contract is removed |
 | RPC envelope | protocol version 1 | Versionless version-0 envelopes remain readable |
 | Endpoint record | endpoint schema 1 | Legacy port records remain readable as loopback endpoints |
-| Daemon config | strict `.kxai/kxai.toml`; provider defaults to `mock` | No silent fallback for malformed/unknown config |
+| Daemon config | strict `.koteli/koteli.toml`; provider defaults to `mock` | No silent fallback for malformed/unknown config |
 | TUI session | schema version 1 | Bare index and legacy message lines migrate on successful load |
 
 ## Rust package and type paths
@@ -33,24 +33,24 @@ the source for behavior rationale and tests.
 
 | Removed/old path | Current path |
 |---|---|
-| `kxai_infrastructure::repository::Repository` | `kxai_core::repository::Repository` |
-| `kxai_infrastructure::repository::WorkspaceRepository` | `kxai_core::repository::WorkspaceRepository` |
-| `kxai_infrastructure::validation::{ValidationPipeline, ValidationReport}` | `kxai_core::validation::{ValidationPipeline, ValidationReport}` |
-| `kxai_infrastructure::workflow::{WorkflowDriver, WorkflowResult}` | `kxai_core::workflow::{WorkflowDriver, WorkflowResult}` |
-| `kxai_infrastructure::llm::{SamplingBackend, Conversation, Message, MessageRole, Response}` | `kxai_core::model::{SamplingBackend, Conversation, Message, MessageRole, Response}` |
-| `kxai_infrastructure::llm::context::*` | `kxai_core::model::context::*` |
-| infrastructure-owned chat DTOs | `kxai_core::chat` and `kxai_core::tool` |
+| `koteli_infrastructure::repository::Repository` | `koteli_core::repository::Repository` |
+| `koteli_infrastructure::repository::WorkspaceRepository` | `koteli_core::repository::WorkspaceRepository` |
+| `koteli_infrastructure::validation::{ValidationPipeline, ValidationReport}` | `koteli_core::validation::{ValidationPipeline, ValidationReport}` |
+| `koteli_infrastructure::workflow::{WorkflowDriver, WorkflowResult}` | `koteli_core::workflow::{WorkflowDriver, WorkflowResult}` |
+| `koteli_infrastructure::llm::{SamplingBackend, Conversation, Message, MessageRole, Response}` | `koteli_core::model::{SamplingBackend, Conversation, Message, MessageRole, Response}` |
+| `koteli_infrastructure::llm::context::*` | `koteli_core::model::context::*` |
+| infrastructure-owned chat DTOs | `koteli_core::chat` and `koteli_core::tool` |
 
 ### Concrete adapters
 
 | Removed path/name | Current path/name |
 |---|---|
-| `kxai_infrastructure::llm::*` | `kxai_infrastructure::model::*` |
-| `kxai_infrastructure::chat::SamplingChatBackend` | `kxai_infrastructure::model::SamplingChatBackend` |
-| `kxai_infrastructure::chat_tools::*` | `kxai_infrastructure::tools::*` |
-| `kxai_infrastructure::fs_repo::FilesystemRepository` | `kxai_infrastructure::repository::FilesystemRepository` |
-| `kxai_infrastructure::capability::CapabilityEnforcer` | `kxai_infrastructure::repository::CapabilityEnforcer` |
-| `kxai_infrastructure::sandbox::*` | `kxai_infrastructure::repository::store::*` |
+| `koteli_infrastructure::llm::*` | `koteli_infrastructure::model::*` |
+| `koteli_infrastructure::chat::SamplingChatBackend` | `koteli_infrastructure::model::SamplingChatBackend` |
+| `koteli_infrastructure::chat_tools::*` | `koteli_infrastructure::tools::*` |
+| `koteli_infrastructure::fs_repo::FilesystemRepository` | `koteli_infrastructure::repository::FilesystemRepository` |
+| `koteli_infrastructure::capability::CapabilityEnforcer` | `koteli_infrastructure::repository::CapabilityEnforcer` |
+| `koteli_infrastructure::sandbox::*` | `koteli_infrastructure::repository::store::*` |
 | `SandboxConfig` | `RepositoryStoreConfig` |
 | `MockRepository` | `InMemoryRepository` |
 | `MockValidationPipeline` | `BaselineValidationPipeline` |
@@ -65,12 +65,12 @@ under `cfg(test)`/`test_support`.
 
 | Removed API | Current API |
 |---|---|
-| `kxai_agents::AppBehaviorFactory` | `kxai_application::ApplicationBehaviorFactory` |
-| `kxai_agents::WorkerAgent` | `kxai_agents::CodeWorkerAgent` |
+| `koteli_agents::AppBehaviorFactory` | `koteli_application::ApplicationBehaviorFactory` |
+| `koteli_agents::WorkerAgent` | `koteli_agents::CodeWorkerAgent` |
 | `WorkerAgent::new_with_prepared_repository(...)` | `CodeBehaviorFactory::create(CodeWorkerInput)` |
 | `factory.set_runtime(runtime, event_bus)` | one-shot `factory.install_runtime(runtime)?` |
 | chat-backend tuple | `ResolvedChatBackend` |
-| executable-owned daemon bootstrap | `kxai_application::daemon::bootstrap_daemon_runtime(...)` |
+| executable-owned daemon bootstrap | `koteli_application::daemon::bootstrap_daemon_runtime(...)` |
 | public daemon state fields/controllers | `DaemonApplication` services |
 
 `CodeWorkerInput` must be complete and valid at construction. Callers no
@@ -80,13 +80,13 @@ state afterward.
 ### Protocol DTO ownership
 
 Transport consumers import request/response/task/status/profile/provider and
-subscription DTOs from `kxai_protocol`. The current focused protocol modules
-are definition-compatible with matching `kxai_shared::protocol` modules to
+subscription DTOs from `koteli_protocol`. The current focused protocol modules
+are definition-compatible with matching `koteli_shared::protocol` modules to
 avoid a crate cycle during this migration release. New production consumers
-must use `kxai_protocol`; the dependency checker rejects the old shared path
+must use `koteli_protocol`; the dependency checker rejects the old shared path
 outside the compatibility owner.
 
-Raw RPC strings outside `kxai-protocol::RpcMethod` are unsupported in
+Raw RPC strings outside `koteli-protocol::RpcMethod` are unsupported in
 production code.
 
 ## Runtime handle migration
@@ -171,7 +171,7 @@ history were complete.
 
 ## Endpoint record schema 1
 
-The canonical record is `.kxai/daemon.json`:
+The canonical record is `.koteli/daemon.json`:
 
 ```json
 {
@@ -211,8 +211,8 @@ The endpoint helper aliases below are deprecated for this migration release:
 
 ## Configuration migration
 
-The canonical file is `.kxai/kxai.toml`; the earlier
-`.kxai/config.toml` path is not read. Rename the file before starting 0.1.0.
+The canonical file is `.koteli/koteli.toml`; the earlier
+`.koteli/config.toml` path is not read. Rename the file before starting 0.1.0.
 All fields are optional and the built-in provider default is `mock`, so an
 empty project starts with deterministic offline model behavior and an
 in-memory repository.
@@ -220,10 +220,10 @@ in-memory repository.
 Precedence is:
 
 1. explicitly supplied CLI options;
-2. `.kxai/kxai.toml`;
+2. `.koteli/koteli.toml`;
 3. built-in defaults.
 
-Unknown keys, malformed TOML, malformed `.kxai/.env`, zero workers/ports,
+Unknown keys, malformed TOML, malformed `.koteli/.env`, zero workers/ports,
 equal TCP/HTTP ports, invalid thresholds/temperature/context windows, and
 unsafe repository paths fail startup clearly. They do not warn and silently
 fall back. Remote providers still require valid provider settings and
@@ -232,7 +232,7 @@ stays available.
 
 ## TUI session schema 1
 
-Back up `.kxai/session/` before upgrading if downgrade is possible.
+Back up `.koteli/session/` before upgrading if downgrade is possible.
 
 The session index is now:
 
@@ -268,8 +268,8 @@ backup.
 
 ## CLI and UI behavior notes
 
-- The Cargo package is `kxai-cli`; its installed executable is `kxai`.
-  Workspace invocations use `cargo run -p kxai-cli -- ...`.
+- The Cargo package is `koteli-cli`; its installed executable is `koteli`.
+  Workspace invocations use `cargo run -p koteli-cli -- ...`.
 - CLI exits are stable: `0` success, `1` internal, `2` invalid input, `3`
   unavailable daemon/stream, `4` unsupported, `5` operation/task failure.
 - TUI chat/event/provider streams now use bounded channels; callers must
@@ -291,9 +291,9 @@ Signed off on Microsoft Windows 11 Pro 10.0.26200 with Rust/Cargo 1.97.1
 (`x86_64-pc-windows-msvc`) on 2026-07-26:
 
 - `cargo test --workspace`: 640 passed, 3 ignored, across 32 suites;
-- `cargo test -p kxai-cli --all-targets`: 47 passed across 3 suites;
-- `cargo test -p kxai-gui --all-targets`: 10 passed;
-- `cargo test -p kxai-semantic`: 6 passed across 2 suites;
+- `cargo test -p koteli-cli --all-targets`: 47 passed across 3 suites;
+- `cargo test -p koteli-gui --all-targets`: 10 passed;
+- `cargo test -p koteli-semantic`: 6 passed across 2 suites;
 - workspace all-target check and strict Clippy with project warnings denied;
 - release workspace build and four Criterion benchmark groups;
 - dependency/source boundaries and generated dependency graph freshness;

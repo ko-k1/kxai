@@ -3,9 +3,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use kxai_client::discovery;
-use kxai_client::{ClientError, DaemonClient};
-use kxai_protocol::{DaemonEndpoint, DaemonStatusResult, SubscribeFilter, TaskSummary};
+use koteli_client::discovery;
+use koteli_client::{ClientError, DaemonClient};
+use koteli_protocol::{DaemonEndpoint, DaemonStatusResult, SubscribeFilter, TaskSummary};
 use tokio::sync::Mutex;
 
 use super::DaemonHandle;

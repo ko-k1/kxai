@@ -10,10 +10,10 @@ use output::format::OutputFormat;
 
 #[derive(Parser)]
 #[command(
-    name = "kxai",
-    bin_name = "kxai",
+    name = "koteli",
+    bin_name = "koteli",
     version,
-    about = "Kxai AI orchestration CLI — chat is the default"
+    about = "Koteli AI orchestration CLI — chat is the default"
 )]
 pub struct Cli {
     /// Stdout representation for non-interactive commands.
@@ -74,7 +74,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
         Some(Command::Config(command)) => commands::config::handle_config(command, output).await,
         None => {
             output.require_text("chat")?;
-            let command = commands::chat::ChatCommand::parse_from(["kxai"]);
+            let command = commands::chat::ChatCommand::parse_from(["koteli"]);
             commands::chat::handle_chat(command).await
         }
     }
@@ -115,7 +115,7 @@ mod tests {
 
     #[test]
     fn no_command_preserves_chat_default() {
-        let parsed = Cli::try_parse_from(["kxai"]).unwrap();
+        let parsed = Cli::try_parse_from(["koteli"]).unwrap();
 
         assert!(parsed.command.is_none());
     }
@@ -137,7 +137,7 @@ mod tests {
     fn documented_commands_and_options_remain_parseable() {
         let invocations = [
             vec![
-                "kxai",
+                "koteli",
                 "task",
                 "create",
                 "Refactor CLI",
@@ -151,15 +151,15 @@ mod tests {
                 "30",
                 "--connect",
             ],
-            vec!["kxai", "task", "list"],
-            vec!["kxai", "task", "status", "task-placeholder"],
-            vec!["kxai", "task", "cancel", "task-placeholder"],
-            vec!["kxai", "task", "retry", "task-placeholder"],
-            vec!["kxai", "agent", "list"],
-            vec!["kxai", "agent", "inspect", "agent-placeholder"],
-            vec!["kxai", "agent", "kill", "agent-placeholder"],
+            vec!["koteli", "task", "list"],
+            vec!["koteli", "task", "status", "task-placeholder"],
+            vec!["koteli", "task", "cancel", "task-placeholder"],
+            vec!["koteli", "task", "retry", "task-placeholder"],
+            vec!["koteli", "agent", "list"],
+            vec!["koteli", "agent", "inspect", "agent-placeholder"],
+            vec!["koteli", "agent", "kill", "agent-placeholder"],
             vec![
-                "kxai",
+                "koteli",
                 "chat",
                 "--provider",
                 "mock",
@@ -172,13 +172,20 @@ mod tests {
                 "--workers",
                 "2",
             ],
-            vec!["kxai", "start", "--workers", "2", "--llm-provider", "mock"],
-            vec!["kxai", "--output", "json", "status"],
-            vec!["kxai", "trace", "task-placeholder"],
-            vec!["kxai", "log", "task-placeholder"],
-            vec!["kxai", "metrics"],
-            vec!["kxai", "config", "show"],
-            vec!["kxai", "config", "validate"],
+            vec![
+                "koteli",
+                "start",
+                "--workers",
+                "2",
+                "--llm-provider",
+                "mock",
+            ],
+            vec!["koteli", "--output", "json", "status"],
+            vec!["koteli", "trace", "task-placeholder"],
+            vec!["koteli", "log", "task-placeholder"],
+            vec!["koteli", "metrics"],
+            vec!["koteli", "config", "show"],
+            vec!["koteli", "config", "validate"],
         ];
 
         for invocation in invocations {
@@ -191,7 +198,7 @@ mod tests {
 
     #[test]
     fn unknown_output_format_is_invalid_input() {
-        let error = Cli::try_parse_from(["kxai", "--output", "xml", "status"])
+        let error = Cli::try_parse_from(["koteli", "--output", "xml", "status"])
             .err()
             .expect("xml must not be an accepted output format");
 

@@ -3,11 +3,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use kxai_core::repository::Repository;
-use kxai_shared::capability::{Action, Capability, ResourcePattern};
-use kxai_shared::error::RepoError;
-use kxai_shared::event::{ChangeProposal, ChangeType, FileChange};
-use kxai_shared::id::{AgentId, ProposalId, TaskId};
+use koteli_core::repository::Repository;
+use koteli_shared::capability::{Action, Capability, ResourcePattern};
+use koteli_shared::error::RepoError;
+use koteli_shared::event::{ChangeProposal, ChangeType, FileChange};
+use koteli_shared::id::{AgentId, ProposalId, TaskId};
 
 use crate::repository::CapabilityEnforcer;
 use crate::repository::store::{ContentStore, FsContentStore, FsSnapshotStore, FsTreeStore};
@@ -16,7 +16,7 @@ use super::*;
 
 fn test_repo() -> (tempfile::TempDir, FilesystemRepository) {
     let dir = tempfile::tempdir().unwrap();
-    let data_dir = dir.path().join(".kxai");
+    let data_dir = dir.path().join(".koteli");
     std::fs::create_dir_all(&data_dir).unwrap();
     let base = dir.path().join("repo");
     std::fs::create_dir_all(&base).unwrap();
@@ -99,7 +99,7 @@ async fn rollback_uses_repository_snapshot_not_caller_supplied_files() {
 
     snapshot.files.insert(
         "../escaped.txt".into(),
-        kxai_shared::event::FileEntry {
+        koteli_shared::event::FileEntry {
             hash: blake3::hash(b"attacker content").to_hex().to_string(),
             size: 16,
         },
@@ -123,7 +123,7 @@ async fn rollback_preflight_failure_leaves_repository_unchanged() {
     let original_hash = blake3::hash(b"before").to_hex().to_string();
     std::fs::write(
         dir.path()
-            .join(".kxai/blobs/blobs")
+            .join(".koteli/blobs/blobs")
             .join(format!("{original_hash}.blob")),
         b"corrupt",
     )
@@ -166,7 +166,7 @@ async fn commit_rejects_parent_traversal_before_writing() {
         id: ProposalId::new(),
         task_id: TaskId::new(),
         agent_id: AgentId::new(),
-        based_on_snapshot: kxai_shared::id::SnapshotId::new(),
+        based_on_snapshot: koteli_shared::id::SnapshotId::new(),
         changes: vec![FileChange {
             path: "missing/../../escaped.txt".into(),
             old_hash: None,
@@ -193,7 +193,7 @@ async fn proposal_rejects_unsupported_change_before_mutating_files() {
             id: proposal_id,
             task_id: TaskId::new(),
             agent_id: AgentId::new(),
-            based_on_snapshot: kxai_shared::id::SnapshotId::new(),
+            based_on_snapshot: koteli_shared::id::SnapshotId::new(),
             changes: vec![
                 FileChange {
                     path: "target.txt".into(),
@@ -234,7 +234,7 @@ async fn commit_preflight_failure_is_atomic_across_multiple_changes() {
         id: proposal_id,
         task_id: TaskId::new(),
         agent_id: AgentId::new(),
-        based_on_snapshot: kxai_shared::id::SnapshotId::new(),
+        based_on_snapshot: koteli_shared::id::SnapshotId::new(),
         changes: vec![
             FileChange {
                 path: "target.txt".into(),
@@ -276,7 +276,7 @@ async fn commit_install_failure_restores_every_mutated_file() {
         id: proposal_id,
         task_id: TaskId::new(),
         agent_id: AgentId::new(),
-        based_on_snapshot: kxai_shared::id::SnapshotId::new(),
+        based_on_snapshot: koteli_shared::id::SnapshotId::new(),
         changes: vec![
             FileChange {
                 path: "original.txt".into(),
@@ -307,7 +307,7 @@ async fn commit_install_failure_restores_every_mutated_file() {
         repo.read_file(Path::new("blocked")).await.unwrap(),
         b"parent-is-a-file"
     );
-    let transaction_root = dir.path().join(".kxai/store/transactions");
+    let transaction_root = dir.path().join(".koteli/store/transactions");
     assert!(
         !transaction_root.exists()
             || std::fs::read_dir(transaction_root)
@@ -322,7 +322,7 @@ fn repository_open_reports_interrupted_transaction_state() {
     let dir = tempfile::tempdir().unwrap();
     let interrupted = dir
         .path()
-        .join(".kxai/store/transactions/interrupted-commit");
+        .join(".koteli/store/transactions/interrupted-commit");
     std::fs::create_dir_all(&interrupted).unwrap();
     std::fs::write(interrupted.join("backup-0"), b"preserved bytes").unwrap();
     let canonical_interrupted = std::fs::canonicalize(&interrupted).unwrap();
@@ -351,7 +351,7 @@ async fn full_snapshot_excludes_internal_store() {
         snapshot
             .files
             .keys()
-            .all(|path| !path.starts_with(".kxai/store"))
+            .all(|path| !path.starts_with(".koteli/store"))
     );
 }
 
@@ -360,7 +360,7 @@ async fn repository_reserves_internal_storage_case_insensitively() {
     let (_dir, repo) = test_repo();
 
     let error = repo
-        .write_file(Path::new(".KXAI/STORE/secret"), b"blocked")
+        .write_file(Path::new(".KOTELI/STORE/secret"), b"blocked")
         .await
         .unwrap_err();
 

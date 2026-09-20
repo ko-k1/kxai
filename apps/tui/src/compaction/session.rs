@@ -1,4 +1,4 @@
-use kxai_core::tool::{ChatMessage, ChatRole};
+use koteli_core::tool::{ChatMessage, ChatRole};
 
 pub fn estimate_messages_tokens(messages: &[ChatMessage]) -> u64 {
     messages.iter().map(estimate_message_tokens).sum()

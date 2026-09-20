@@ -307,7 +307,7 @@ mod tests {
     use super::super::test_support::{session_info_for_test, test_app, test_root};
     use super::*;
     use chrono::{TimeZone, Utc};
-    use kxai_core::tool::ChatMessage;
+    use koteli_core::tool::ChatMessage;
 
     #[test]
     fn ctrl_enter_from_new_session_page_focuses_existing_session_without_split() {

@@ -1,8 +1,8 @@
 use async_trait::async_trait;
-use kxai_shared::error::SystemError;
-use kxai_shared::event::FileChange;
-use kxai_shared::id::{AgentId, CommitId, SnapshotId};
-use kxai_shared::task::Task;
+use koteli_shared::error::SystemError;
+use koteli_shared::event::FileChange;
+use koteli_shared::id::{AgentId, CommitId, SnapshotId};
+use koteli_shared::task::Task;
 
 use crate::validation::ValidationResult;
 

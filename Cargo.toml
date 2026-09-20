@@ -10,7 +10,7 @@ members = [
     "crates/application",
     "crates/semantic",
     "apps/cli",
-    "apps/kxaid",
+    "apps/kotelid",
     "apps/gui",
     "apps/tui",
 ]

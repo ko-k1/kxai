@@ -17,7 +17,7 @@ are not part of the current contract.
 
 ## Task contract
 
-`kxai_shared::task::Task` is the serialized task value shared by the runtime
+`koteli_shared::task::Task` is the serialized task value shared by the runtime
 and protocol adapters. Its current fields are:
 
 - a typed `TaskId`, free-form description and `kind`;

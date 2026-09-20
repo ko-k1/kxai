@@ -3,10 +3,10 @@ use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
-use kxai_core::repository::Repository;
-use kxai_shared::error::RepoError;
-use kxai_shared::event::{ChangeProposal, FileChange, RepoSnapshot};
-use kxai_shared::id::{CommitId, ProposalId, SnapshotId};
+use koteli_core::repository::Repository;
+use koteli_shared::error::RepoError;
+use koteli_shared::event::{ChangeProposal, FileChange, RepoSnapshot};
+use koteli_shared::id::{CommitId, ProposalId, SnapshotId};
 
 use crate::project_path::ProjectPathResolver;
 
@@ -124,7 +124,7 @@ fn reserved(path: &Path) -> bool {
     });
     first.is_some_and(|name| {
         name.eq_ignore_ascii_case(".git")
-            || name.eq_ignore_ascii_case(".kxai")
+            || name.eq_ignore_ascii_case(".koteli")
             || name.eq_ignore_ascii_case(".koteli")
             || name.eq_ignore_ascii_case(".agentignore")
     })
@@ -262,7 +262,7 @@ mod tests {
 
         for path in [
             ".git/config",
-            ".kxai/kxai.toml",
+            ".koteli/koteli.toml",
             ".koteli/koteli.toml",
             ".agentignore",
         ] {

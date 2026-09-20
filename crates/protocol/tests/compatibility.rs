@@ -1,4 +1,4 @@
-use kxai_protocol::{
+use koteli_protocol::{
     CURRENT_ENDPOINT_VERSION, CURRENT_PROTOCOL_VERSION, DaemonEndpoint, LEGACY_ENDPOINT_VERSION,
     LEGACY_PROTOCOL_VERSION, ProtocolErrorCode, RequestEnvelope, ResponseEnvelope, RpcMethod,
 };

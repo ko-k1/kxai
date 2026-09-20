@@ -1,7 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use kxai_core::tool::ChatMessage;
+use koteli_core::tool::ChatMessage;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -137,7 +137,7 @@ mod tests {
     use super::*;
 
     fn test_root() -> PathBuf {
-        let root = std::env::temp_dir().join(format!("kxai-retry-test-{}", Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!("koteli-retry-test-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&root).unwrap();
         root
     }

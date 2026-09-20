@@ -2,12 +2,12 @@
 
 use std::sync::Arc;
 
-use kxai_core::repository::{Repository, WorkspaceRepository};
-use kxai_core::tool::Tool;
-use kxai_infrastructure::repository::CapabilityEnforcer;
-use kxai_shared::capability::{Action, Capability, ResourcePattern};
-use kxai_shared::id::AgentId;
-use kxai_shared::task::{ContextKind, Scope, Task};
+use koteli_core::repository::{Repository, WorkspaceRepository};
+use koteli_core::tool::Tool;
+use koteli_infrastructure::repository::CapabilityEnforcer;
+use koteli_shared::capability::{Action, Capability, ResourcePattern};
+use koteli_shared::id::AgentId;
+use koteli_shared::task::{ContextKind, Scope, Task};
 
 pub(crate) struct PreparedCodeRepository {
     pub(crate) repository: Arc<dyn Repository>,
@@ -55,7 +55,7 @@ pub(crate) fn prepare_code_repository(
         Vec::new()
     };
     let tools =
-        kxai_agents::code_repository_tools(repository.clone(), permissions.read, writable_paths);
+        koteli_agents::code_repository_tools(repository.clone(), permissions.read, writable_paths);
     PreparedCodeRepository { repository, tools }
 }
 
@@ -72,10 +72,10 @@ fn resource_pattern(id: &str) -> ResourcePattern {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use kxai_core::repository::Repository;
-    use kxai_infrastructure::repository::InMemoryRepository;
-    use kxai_shared::id::TaskId;
-    use kxai_shared::task::{ContextRef, TaskBudget, TaskState, ToolPermissions};
+    use koteli_core::repository::Repository;
+    use koteli_infrastructure::repository::InMemoryRepository;
+    use koteli_shared::id::TaskId;
+    use koteli_shared::task::{ContextRef, TaskBudget, TaskState, ToolPermissions};
     use std::path::Path;
 
     use super::*;

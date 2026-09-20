@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use kxai_shared::error::TaskError;
-use kxai_shared::id::TaskId;
-use kxai_shared::task::{Task, TaskState};
+use koteli_shared::error::TaskError;
+use koteli_shared::id::TaskId;
+use koteli_shared::task::{Task, TaskState};
 
 pub struct TaskStateMachine;
 
@@ -223,8 +223,8 @@ impl Dag {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use kxai_shared::id::TaskId;
-    use kxai_shared::task::{Task, TaskBudget, TaskState, ToolPermissions};
+    use koteli_shared::id::TaskId;
+    use koteli_shared::task::{Task, TaskBudget, TaskState, ToolPermissions};
 
     use super::{Dag, TaskStateMachine};
 

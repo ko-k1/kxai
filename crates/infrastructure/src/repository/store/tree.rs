@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use kxai_core::repository::validate_workspace_path;
-use kxai_shared::error::RepoError;
-use kxai_shared::id::SnapshotId;
+use koteli_core::repository::validate_workspace_path;
+use koteli_shared::error::RepoError;
+use koteli_shared::id::SnapshotId;
 use serde::{Deserialize, Serialize};
 
 use super::content::BlobId;
@@ -105,8 +105,8 @@ pub struct FsTreeStore {
 
 impl FsTreeStore {
     pub fn new(data_dir: PathBuf) -> std::io::Result<Self> {
+        // WHY: created by the first tree written, not by opening the store.
         let trees_path = data_dir.join("trees");
-        std::fs::create_dir_all(&trees_path)?;
         Ok(Self { trees_path })
     }
 
@@ -131,6 +131,13 @@ impl TreeStore for FsTreeStore {
         if path.exists() {
             self.load_tree(&id).await?;
         } else {
+            tokio::fs::create_dir_all(&self.trees_path)
+                .await
+                .map_err(|error| RepoError::Io {
+                    operation: "creating tree store".into(),
+                    path: self.trees_path.clone(),
+                    reason: error.to_string(),
+                })?;
             let temporary = self.trees_path.join(format!(".{}.tmp", SnapshotId::new()));
             tokio::fs::write(&temporary, &json)
                 .await
@@ -278,7 +285,7 @@ mod tests {
     #[tokio::test]
     async fn rejects_escaping_and_reserved_tree_entries() {
         let (_dir, store) = test_store();
-        for path in ["../outside", ".KXAI/STORE/blob"] {
+        for path in ["../outside", ".KOTELI/STORE/blob"] {
             let mut entries = BTreeMap::new();
             entries.insert(PathBuf::from(path), BlobId::new(b"value"));
 

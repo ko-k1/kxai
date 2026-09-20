@@ -32,13 +32,13 @@ marked Design, Planned, Future, or Not implemented are not capability claims.
 task-owned agent execution. The general suspend/destroy lifecycle design is
 not fully implemented.
 
-**Application Layer** — The `kxai-application` crate, which composes agents,
+**Application Layer** — The `koteli-application` crate, which composes agents,
 provider backends, repositories, clients, and interactive tool catalogs. It is
 the permitted convergence point for lower-layer dependencies and contains no
 transport controller or UI rendering.
 
 **Append-Only Log** — *(Future)* A durable ordered event store suitable for
-audit or state reconstruction. Current kxai has only a bounded volatile
+audit or state reconstruction. Current koteli has only a bounded volatile
 `EventJournal` for observation replay; it does not provide rollback or durable
 audit.
 
@@ -77,14 +77,14 @@ session index.
 
 **Chat Session** — An interactive conversation between a user and the ConversationalAgent. State includes conversation history.
 
-**CLI** — Command-line interface for interacting with the system (`kxai task create`, `kxai chat`, `kxai status`, etc.).
+**CLI** — Command-line interface for interacting with the system (`koteli task create`, `koteli chat`, `koteli status`, etc.).
 
 **Code Graph** — *(Experimental)* The in-memory node/edge collection in the
-quarantined `kxai-semantic` workspace crate. Its collection helpers are real,
+quarantined `koteli-semantic` workspace crate. Its collection helpers are real,
 but parsing, indexing, querying, impact analysis, and persistence are not
 implemented and return explicit `NotImplemented` errors.
 
-**CodeWorkerAgent** — The concrete `kxai-agents` behavior for a validated
+**CodeWorkerAgent** — The concrete `koteli-agents` behavior for a validated
 file-scoped code task. It consumes an immutable `WorkerContext`, runs the
 shared model/tool loop against a capability-scoped repository, and returns
 deterministically ordered file changes. It is intentionally not a
@@ -106,11 +106,11 @@ exists in code; `TaskBudget` covers tokens, duration, and retries only.
 
 **ConfirmRequest** — A ChatEvent variant emitted when the conversational agent wants to perform a destructive operation (`write_file`, `run_command`) and `allow_destructive` is false. The UI pauses and prompts the user to accept or deny.
 
-**ConversationalAgent** — An interactive AI agent that runs a REPL loop with tool-use capability. Users drive kxai through natural language: ask questions, search code, read/write files, run commands, or spawn coding child agents. Emits a `ChatEvent` stream that UI layers render. Uses `SamplingBackend` for LLM inference and a `Tool` registry for tool execution.
+**ConversationalAgent** — An interactive AI agent that runs a REPL loop with tool-use capability. Users drive koteli through natural language: ask questions, search code, read/write files, run commands, or spawn coding child agents. Emits a `ChatEvent` stream that UI layers render. Uses `SamplingBackend` for LLM inference and a `Tool` registry for tool execution.
 
 **Conversation Turn** — A single user message and the resulting assistant response in a chat session. May involve multiple tool call/result round-trips within one turn.
 
-**Coordinator** — The `kxai-agents` behavior that decomposes a multi-file task into child tasks and observes their outcomes. Validation and commit are separate responsibilities of `TransactionalWorkflowDriver`.
+**Coordinator** — The `koteli-agents` behavior that decomposes a multi-file task into child tasks and observes their outcomes. Validation and commit are separate responsibilities of `TransactionalWorkflowDriver`.
 
 **CRDT (Conflict-Free Replicated Data Type)** — A data structure that allows concurrent edits that mathematically guarantee convergence without coordination.
 
@@ -145,7 +145,7 @@ commands and worker outcomes use separate reliable channels; correctness does
 not depend on live event delivery.
 
 **Event Sourcing** — *(Future)* Storing all authoritative state changes as an
-append-only sequence. Current kxai does not use event sourcing; its bounded
+append-only sequence. Current koteli does not use event sourcing; its bounded
 volatile journal supports observation replay only.
 
 ## F
@@ -188,7 +188,7 @@ No Log Store or `log/*` MCP tools exist today.
 
 **Mailbox** — An agent's message queue. Incoming messages are buffered and processed asynchronously.
 
-**MCP (Model Context Protocol)** — *(Design / not yet implemented in this form)* A protocol layer for AI tools. Current kxai uses a simpler TCP IPC protocol (length-prefixed JSON) for daemon-client communication and a `SamplingBackend` trait for LLM abstraction. MCP integration is planned for the distributed phase.
+**MCP (Model Context Protocol)** — *(Design / not yet implemented in this form)* A protocol layer for AI tools. Current koteli uses a simpler TCP IPC protocol (length-prefixed JSON) for daemon-client communication and a `SamplingBackend` trait for LLM abstraction. MCP integration is planned for the distributed phase.
 
 **Memory Hierarchy** — *(Design / not yet implemented)* Planned 4-layer memory structure. Only `MemoryStore` trait interface exists.
 
@@ -208,7 +208,7 @@ No Log Store or `log/*` MCP tools exist today.
 
 **Negotiation Protocol** — A future mechanism for resolving disagreements between agents (voting, arbitration, compromise).
 
-**Node** — *(Design / not yet implemented)* A process in the planned distributed kxai cluster. Current architecture is single-process (`kxaid`).
+**Node** — *(Design / not yet implemented)* A process in the planned distributed koteli cluster. Current architecture is single-process (`kotelid`).
 
 **NodeId** — *(Design / not yet implemented)* A planned identifier for distributed nodes. Not used in current single-process architecture.
 
@@ -226,7 +226,7 @@ No Log Store or `log/*` MCP tools exist today.
 
 **Priority** — A numeric value (0–255) determining task ordering in the queue.
 
-**Protocol Crate** — The `kxai-protocol` crate. It owns canonical daemon RPC
+**Protocol Crate** — The `koteli-protocol` crate. It owns canonical daemon RPC
 method identifiers and the bounded length-prefixed JSON frame codec shared by
 client and server. It is distinct from the future MCP design documents.
 
@@ -262,7 +262,7 @@ policy.
 **Semantic Conflict** — A conflict where a change breaks a meaning-level contract (trait, interface, schema) even if no file lines overlap.
 
 **Semantic Index** — *(Experimental / not implemented)* The proposed
-deterministic code-understanding layer. The non-publishable `kxai-semantic`
+deterministic code-understanding layer. The non-publishable `koteli-semantic`
 workspace crate exposes quarantined contracts and tested in-memory graph and
 symbol-table helpers, but every analysis pipeline entry point returns an
 explicit `NotImplemented` error and production packages cannot depend on it.

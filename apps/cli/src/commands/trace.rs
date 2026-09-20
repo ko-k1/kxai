@@ -113,8 +113,8 @@ mod tests {
     use std::collections::VecDeque;
 
     use async_trait::async_trait;
-    use kxai_shared::event::{Event, EventRecord};
-    use kxai_shared::id::{EventId, TaskId};
+    use koteli_shared::event::{Event, EventRecord};
+    use koteli_shared::id::{EventId, TaskId};
 
     use crate::gateway::EventSubscription;
 
@@ -252,7 +252,7 @@ mod tests {
         let task_id = TaskId::new();
         let event = Event::TaskCompleted(
             task_id,
-            Err(kxai_shared::error::SystemError::Internal(
+            Err(koteli_shared::error::SystemError::Internal(
                 "worker failed".into(),
             )),
         );

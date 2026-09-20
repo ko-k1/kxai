@@ -14,42 +14,42 @@ ROOT = Path(__file__).resolve().parents[1]
 # These are the only direct workspace dependencies allowed for reusable crates.
 # General-purpose crates from crates.io are intentionally outside this map.
 ALLOWED_INTERNAL_DEPENDENCIES: dict[str, set[str]] = {
-    "kxai-shared": set(),
-    "kxai-core": {"kxai-shared"},
-    "kxai-protocol": {"kxai-shared"},
-    "kxai-client": {"kxai-shared", "kxai-protocol"},
-    "kxai-semantic": set(),
-    "kxai-infrastructure": {"kxai-shared", "kxai-core"},
-    "kxai-agents": {"kxai-shared", "kxai-core"},
-    "kxai-application": {
-        "kxai-shared",
-        "kxai-core",
-        "kxai-protocol",
-        "kxai-client",
-        "kxai-infrastructure",
-        "kxai-agents",
+    "koteli-shared": set(),
+    "koteli-core": {"koteli-shared"},
+    "koteli-protocol": {"koteli-shared"},
+    "koteli-client": {"koteli-shared", "koteli-protocol"},
+    "koteli-semantic": set(),
+    "koteli-infrastructure": {"koteli-shared", "koteli-core"},
+    "koteli-agents": {"koteli-shared", "koteli-core"},
+    "koteli-application": {
+        "koteli-shared",
+        "koteli-core",
+        "koteli-protocol",
+        "koteli-client",
+        "koteli-infrastructure",
+        "koteli-agents",
     },
-    "kxai-semantic": set(),
+    "koteli-semantic": set(),
 }
 
 # Metadata cannot identify which module supplied a symbol. These narrow source
 # checks protect the Phase 3 composition boundaries that matter at symbol level.
 FORBIDDEN_SOURCE_IMPORTS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("crates/agents/src", ("kxai_infrastructure",)),
-    ("crates/infrastructure/src", ("kxai_client", "kxai_protocol")),
-    ("crates/client/src", ("kxai_shared::protocol",)),
-    ("crates/core/src", ("kxai_shared::protocol",)),
-    ("crates/agents/src", ("kxai_shared::protocol",)),
-    ("crates/infrastructure/src", ("kxai_shared::protocol",)),
-    ("crates/application/src", ("kxai_shared::protocol",)),
-    ("apps/cli/src", ("kxai_shared::protocol",)),
-    ("apps/kxaid/src", ("kxai_shared::protocol",)),
-    ("apps/tui/src", ("kxai_shared::protocol",)),
-    ("apps/gui/src", ("kxai_shared::protocol",)),
-    ("apps/kxaid/src", ("kxai_client::transport",)),
-    ("apps/kxaid/src", ("kxai_core", "kxai_infrastructure")),
-    ("apps/tui/src/model", ("kxai_infrastructure",)),
-    ("apps/tui/src/view", ("kxai_infrastructure",)),
+    ("crates/agents/src", ("koteli_infrastructure",)),
+    ("crates/infrastructure/src", ("koteli_client", "koteli_protocol")),
+    ("crates/client/src", ("koteli_shared::protocol",)),
+    ("crates/core/src", ("koteli_shared::protocol",)),
+    ("crates/agents/src", ("koteli_shared::protocol",)),
+    ("crates/infrastructure/src", ("koteli_shared::protocol",)),
+    ("crates/application/src", ("koteli_shared::protocol",)),
+    ("apps/cli/src", ("koteli_shared::protocol",)),
+    ("apps/kotelid/src", ("koteli_shared::protocol",)),
+    ("apps/tui/src", ("koteli_shared::protocol",)),
+    ("apps/gui/src", ("koteli_shared::protocol",)),
+    ("apps/kotelid/src", ("koteli_client::transport",)),
+    ("apps/kotelid/src", ("koteli_core", "koteli_infrastructure")),
+    ("apps/tui/src/model", ("koteli_infrastructure",)),
+    ("apps/tui/src/view", ("koteli_infrastructure",)),
 )
 
 RPC_METHOD_SPELLINGS = (
@@ -80,12 +80,12 @@ PRODUCTION_MOCK_TYPE = re.compile(
     r"\b(?:struct|enum|union|trait|type)\s+(Mock[A-Za-z0-9_]*)\b"
 )
 REMOVED_INFRASTRUCTURE_PATHS = (
-    "kxai_infrastructure::capability",
-    "kxai_infrastructure::chat",
-    "kxai_infrastructure::chat_tools",
-    "kxai_infrastructure::fs_repo",
-    "kxai_infrastructure::llm",
-    "kxai_infrastructure::sandbox",
+    "koteli_infrastructure::capability",
+    "koteli_infrastructure::chat",
+    "koteli_infrastructure::chat_tools",
+    "koteli_infrastructure::fs_repo",
+    "koteli_infrastructure::llm",
+    "koteli_infrastructure::sandbox",
 )
 REMOVED_AGENT_SYMBOL = re.compile(
     r"\b(?:AppBehaviorFactory|WorkerAgent|new_with_prepared_repository)\b"
@@ -156,7 +156,7 @@ FORBIDDEN_WORKSPACE_RENDER_FIELDS = (
 )
 GUI_PURE_MODEL_FORBIDDEN = (
     "gpui",
-    "kxai_client",
+    "koteli_client",
     "tokio::",
     "std::fs",
     "std::env",
@@ -209,9 +209,9 @@ def dependency_errors(graph: dict[str, set[str]]) -> list[str]:
         for dependency in sorted(unexpected):
             errors.append(f"{package} must not depend on {dependency}")
     for package, dependencies in graph.items():
-        if package != "kxai-semantic" and "kxai-semantic" in dependencies:
+        if package != "koteli-semantic" and "koteli-semantic" in dependencies:
             errors.append(
-                f"{package} must not depend on quarantined kxai-semantic"
+                f"{package} must not depend on quarantined koteli-semantic"
             )
     return errors
 
@@ -246,7 +246,7 @@ def raw_rpc_method_errors() -> list[str]:
                     continue
                 errors.append(
                     f"{display_path}:{line} contains raw RPC method {match.group(0)}; "
-                    "use kxai_protocol::RpcMethod"
+                    "use koteli_protocol::RpcMethod"
                 )
     return errors
 
@@ -301,7 +301,7 @@ def agent_composition_errors() -> list[str]:
             ),
             (
                 AGENT_PROVIDER_LOOKUP,
-                "performs provider credential/backend lookup in kxai-agents",
+                "performs provider credential/backend lookup in koteli-agents",
             ),
         ):
             for match in pattern.finditer(production_source):
@@ -378,7 +378,7 @@ def cli_composition_errors() -> list[str]:
         if symbol not in init_source:
             errors.append(
                 "apps/cli/src/commands/init.rs must delegate through "
-                f"kxai-application::{symbol}"
+                f"koteli-application::{symbol}"
             )
     return errors
 
@@ -479,7 +479,7 @@ def gui_boundary_errors() -> list[str]:
 
     app_path = gui_root / "app.rs"
     app_source = app_path.read_text(encoding="utf-8") if app_path.exists() else ""
-    if "DaemonClient" in app_source or "kxai_client" in app_source:
+    if "DaemonClient" in app_source or "koteli_client" in app_source:
         errors.append(
             "apps/gui/src/app.rs imports client infrastructure directly; route daemon "
             "operations and streams through the Phase 11 gateway"
@@ -502,9 +502,9 @@ def semantic_boundary_errors(graph: dict[str, set[str]]) -> list[str]:
     """Keep the experimental semantic crate disconnected from production."""
     errors: list[str] = []
     for package, dependencies in graph.items():
-        if package != "kxai-semantic" and "kxai-semantic" in dependencies:
+        if package != "koteli-semantic" and "koteli-semantic" in dependencies:
             errors.append(
-                f"{package} depends on experimental kxai-semantic; "
+                f"{package} depends on experimental koteli-semantic; "
                 "keep it disconnected from production packages"
             )
     return errors

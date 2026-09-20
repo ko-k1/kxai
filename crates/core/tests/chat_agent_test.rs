@@ -3,15 +3,15 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
-use kxai_core::chat::{
+use koteli_core::chat::{
     CHAT_EVENT_CHANNEL_CAPACITY, ChatBackend, ChatConfig, ChatEvent, ChatResponse,
     ConfirmationAction, ConversationalAgent,
 };
-use kxai_core::chat::{ChatFailure, ChatRetryStatus, ChatStreamDelta, LlmRequestContext};
-use kxai_core::tool::{
+use koteli_core::chat::{ChatFailure, ChatRetryStatus, ChatStreamDelta, LlmRequestContext};
+use koteli_core::tool::{
     AgentToolRuntime, ChatMessage, ChatRole, Tool, ToolCall, ToolDef, ToolResult, TurnTransaction,
 };
-use kxai_shared::error::ProviderErrorKind;
+use koteli_shared::error::ProviderErrorKind;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -845,7 +845,7 @@ async fn failed_checkpoint_retry_keeps_its_prompt_retryable() {
         ChatMessage::assistant("answer"),
         ChatMessage::user("merged prompt"),
     ];
-    agent.restore_failed_turn(kxai_core::chat::FailedTurn::checkpoint(2, 3));
+    agent.restore_failed_turn(koteli_core::chat::FailedTurn::checkpoint(2, 3));
 
     let (tx, _rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
     assert!(agent.retry_failed_turn(tx).await.is_err());
@@ -867,7 +867,7 @@ async fn failed_checkpoint_retry_keeps_its_prompt_retryable() {
 async fn uncertain_interruption_disables_retry() {
     let backend = Arc::new(TestBackend::new());
     let mut agent = ConversationalAgent::new(backend, Vec::new(), ChatConfig::default());
-    agent.restore_failed_turn(kxai_core::chat::FailedTurn::prepared(
+    agent.restore_failed_turn(koteli_core::chat::FailedTurn::prepared(
         vec![ChatMessage::user("possibly ran a tool")],
         0,
     ));

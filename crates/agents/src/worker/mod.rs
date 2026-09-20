@@ -1,11 +1,11 @@
 use async_trait::async_trait;
-use kxai_core::agent::{AgentBehavior, AgentOutput};
-use kxai_core::chat::Conversation;
-use kxai_core::event::EventBus;
-use kxai_core::message::Mailbox;
-use kxai_core::tool_loop::run_tool_loop;
-use kxai_shared::error::{AgentError, BudgetKind, LLMError, SystemError, TaskError};
-use kxai_shared::event::Event;
+use koteli_core::agent::{AgentBehavior, AgentOutput};
+use koteli_core::chat::Conversation;
+use koteli_core::event::EventBus;
+use koteli_core::message::Mailbox;
+use koteli_core::tool_loop::run_tool_loop;
+use koteli_shared::error::{AgentError, BudgetKind, LLMError, SystemError, TaskError};
+use koteli_shared::event::Event;
 use tracing::{error, info};
 
 mod backend;

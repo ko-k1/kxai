@@ -4,7 +4,7 @@ pub mod submit;
 pub mod tasks;
 pub mod thinking;
 
-use kxai_shared::id::TaskId;
+use koteli_shared::id::TaskId;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Mode {

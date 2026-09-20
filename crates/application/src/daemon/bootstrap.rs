@@ -1,29 +1,30 @@
 //! Application-owned daemon runtime assembly.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use globset::GlobSet;
-use kxai_core::agent::AgentProfile;
-use kxai_core::event::EventBus;
-use kxai_core::model::SamplingBackend;
-use kxai_core::repository::Repository;
-use kxai_core::runtime::Runtime;
-use kxai_core::scheduler::Scheduler;
-use kxai_core::tool::Tool;
-use kxai_core::validation::ValidationPipeline;
-use kxai_core::workflow::WorkflowDriver;
-use kxai_infrastructure::model::provider;
-use kxai_infrastructure::process::{AgentShellMode, OciSandboxRunner};
-use kxai_infrastructure::repository::{FilesystemRepository, InMemoryRepository};
-use kxai_infrastructure::tools::{AgentIgnorePolicy, AgentIgnoreRepository};
-use kxai_infrastructure::validation::{
+use koteli_core::agent::AgentProfile;
+use koteli_core::event::EventBus;
+use koteli_core::model::SamplingBackend;
+use koteli_core::repository::Repository;
+use koteli_core::runtime::Runtime;
+use koteli_core::scheduler::Scheduler;
+use koteli_core::tool::Tool;
+use koteli_core::validation::ValidationPipeline;
+use koteli_core::workflow::WorkflowDriver;
+use koteli_infrastructure::model::provider;
+use koteli_infrastructure::process::{AgentShellMode, OciSandboxRunner};
+use koteli_infrastructure::repository::{FilesystemRepository, InMemoryRepository};
+use koteli_infrastructure::tools::{AgentIgnorePolicy, AgentIgnoreRepository};
+use koteli_infrastructure::validation::{
     BaselineValidationPipeline, CommandValidationPipeline, ValidationConfig,
 };
-use kxai_infrastructure::workflow::TransactionalWorkflowDriver;
-use kxai_protocol::ProviderReadinessState;
-use kxai_shared::error::{ProviderErrorKind, RepoError};
+use koteli_infrastructure::workflow::TransactionalWorkflowDriver;
+use koteli_protocol::ProviderReadinessState;
+use koteli_shared::error::{ProviderErrorKind, RepoError};
 use tokio::sync::RwLock;
 use tokio::task::JoinHandle;
 use tracing::info;
@@ -50,12 +51,21 @@ impl DaemonRuntime {
 
     /// Build local interactive tools without exposing runtime or event-bus
     /// handles to an executable composition root.
+    ///
+    /// The web cache lands in the project store: this runtime owns `.koteli`,
+    /// having created it while loading its configuration.
     pub fn local_chat_tools(
         &self,
         root_dir: &str,
         ignore_set: Option<GlobSet>,
     ) -> Vec<Arc<dyn Tool>> {
-        crate::chat_tools::tools_with_coding(root_dir, self.application.clone(), ignore_set)
+        let web_cache_dir = koteli_infrastructure::tools::daemon_web_cache_dir(Path::new(root_dir));
+        crate::chat_tools::tools_with_coding(
+            root_dir,
+            self.application.clone(),
+            ignore_set,
+            Some(&web_cache_dir),
+        )
     }
 
     pub async fn shutdown(mut self) -> Result<(), DaemonRuntimeShutdownError> {
@@ -122,7 +132,7 @@ pub async fn bootstrap_daemon_runtime(
         .or_else(|| provider::provider_default_model(&config.llm_provider).map(str::to_owned));
     let missing_api_key = provider::provider_needs_api_key(&config.llm_provider)
         && provider::resolve_api_key(&config.llm_provider, config.llm_api_key.clone()).is_none()
-        && std::env::var("KXAI_LLM_API_KEY")
+        && std::env::var("KOTELI_LLM_API_KEY")
             .ok()
             .filter(|key| !key.trim().is_empty())
             .is_none();
@@ -137,7 +147,7 @@ pub async fn bootstrap_daemon_runtime(
         missing_api_key.then_some(ProviderErrorKind::Auth),
         missing_api_key.then(|| {
             format!(
-                "API key required for '{}'. Provide --llm-api-key or set KXAI_LLM_API_KEY",
+                "API key required for '{}'. Provide --llm-api-key or set KOTELI_LLM_API_KEY",
                 config.llm_provider
             )
         }),
@@ -187,8 +197,7 @@ pub async fn bootstrap_daemon_runtime(
         validation,
     ));
 
-    let mut profiles =
-        kxai_infrastructure::agent_profiles::load_agent_profiles(&config.project_root);
+    let mut profiles = koteli_infrastructure::agent_profiles::load_user_agent_profiles();
     for profile in profiles.values_mut() {
         profile.context_window = profile.context_window.or(config.context_window);
     }
@@ -350,7 +359,7 @@ mod tests {
         let application = runtime.application();
         application
             .tasks()
-            .submit_task(kxai_protocol::SubmitTaskParams::new(
+            .submit_task(koteli_protocol::SubmitTaskParams::new(
                 "status snapshot",
                 ["src/lib.rs"],
                 "test",

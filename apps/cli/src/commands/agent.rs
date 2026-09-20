@@ -65,7 +65,7 @@ async fn list_agents(gateway: &mut impl AgentGateway, output: OutputFormat) -> C
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use kxai_shared::id::AgentId;
+    use koteli_shared::id::AgentId;
 
     use super::*;
 

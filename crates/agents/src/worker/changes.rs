@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use kxai_core::repository::{Repository, content_hash};
-use kxai_shared::event::{ChangeType, FileChange, RepoSnapshot};
+use koteli_core::repository::{Repository, content_hash};
+use koteli_shared::event::{ChangeType, FileChange, RepoSnapshot};
 
 pub struct ChangeTracker {
     repo: Arc<dyn Repository>,

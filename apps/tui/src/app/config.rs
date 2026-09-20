@@ -2,23 +2,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_client::DaemonClient;
-use kxai_core::chat::ChatBackend;
-use kxai_core::repository::{Repository, content_hash, validate_workspace_path};
-use kxai_shared::error::RepoError;
-use kxai_shared::event::{ChangeProposal, ChangeType, FileChange, FileEntry, RepoSnapshot};
-use kxai_shared::id::{CommitId, ProposalId, SnapshotId};
-use kxai_shared::task::ToolPermissions;
+use koteli_client::DaemonClient;
+use koteli_core::chat::ChatBackend;
+use koteli_core::repository::{Repository, content_hash, validate_workspace_path};
+use koteli_shared::config_dir;
+use koteli_shared::error::RepoError;
+use koteli_shared::event::{ChangeProposal, ChangeType, FileChange, FileEntry, RepoSnapshot};
+use koteli_shared::id::{CommitId, ProposalId, SnapshotId};
+use koteli_shared::task::ToolPermissions;
 use tokio::sync::Mutex;
 
 use crate::daemon::{DaemonChatBackend, DaemonHandle, SharedDaemonEndpoint};
 use crate::model::chat::AgentType;
-
-const PROJECT_CONFIG: &str = r#"# Project init config — overrides .kxai/ defaults
-# Set true to skip confirmation for edit_file, write_file, run_command, and run_agent_task.
-allow_destructive = false
-"#;
-const PROJECT_IGNORE: &str = kxai_infrastructure::tools::DEFAULT_AGENTIGNORE;
 
 pub(crate) const MIN_RENDER_FPS: u16 = 10;
 pub(crate) const MAX_RENDER_FPS: u16 = 240;
@@ -134,60 +129,52 @@ fn persist_render_preferences_to(
         .map_err(|error| format!("could not save {}: {error}", path.display()))
 }
 
+/// The user's TUI settings file.
 fn tui_config_path() -> PathBuf {
-    platform_config_root().join("kxai").join("tui.toml")
+    user_dir().join("tui.toml")
 }
 
-fn platform_config_root() -> PathBuf {
-    if cfg!(windows) {
-        if let Some(base) = std::env::var_os("APPDATA").or_else(|| std::env::var_os("LOCALAPPDATA"))
-        {
-            return PathBuf::from(base);
-        }
-    } else {
-        if let Some(base) = std::env::var_os("XDG_CONFIG_HOME") {
-            return PathBuf::from(base);
-        }
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join(".config");
-        }
-    }
-    std::env::temp_dir().join("kxai-tui-config")
+/// The TUI's own directory: `~/.koteli` on every platform.
+///
+/// One location, whatever the operating system, so settings written on one
+/// machine are found on the next and there is a single place to look when a
+/// preference does not stick. A missing home directory leaves nowhere durable
+/// to write, so the session falls back to a temporary copy rather than failing.
+fn user_dir() -> PathBuf {
+    config_dir::home().unwrap_or_else(|| std::env::temp_dir().join(config_dir::DIR_NAME))
 }
 
+/// Create the project's `.koteli` with the same templates the daemon writes.
+///
+/// WHY: `/init` used to write a three-line `koteli.toml` of its own, so a
+/// project initialized from the TUI documented none of the settings a project
+/// initialized any other way did. One generator, one set of contents.
 pub(crate) fn initialize_project_config(current_dir: &Path) -> std::io::Result<PathBuf> {
-    let koteli_dir = current_dir.join(".koteli");
-    std::fs::create_dir_all(&koteli_dir)?;
-    write_new_config_file(&koteli_dir.join("koteli.toml"), PROJECT_CONFIG)?;
-    write_new_config_file(&koteli_dir.join(".agentignore"), PROJECT_IGNORE)?;
-    write_new_config_file(&current_dir.join(".agentignore"), PROJECT_IGNORE)?;
-    Ok(koteli_dir)
-}
-
-fn write_new_config_file(path: &Path, contents: &str) -> std::io::Result<()> {
-    use std::io::Write;
-
-    match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-    {
-        Ok(mut file) => {
-            file.write_all(contents.as_bytes())?;
-            file.sync_all()
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error),
-    }
+    koteli_infrastructure::agent_profiles::generate_project_config_template(current_dir)?;
+    Ok(config_dir::project(current_dir))
 }
 
 pub(super) fn resolve_project_root(current_dir: &Path) -> PathBuf {
-    kxai_client::discovery::find_project_root(current_dir)
+    koteli_client::discovery::find_project_root(current_dir)
         .unwrap_or_else(|| current_dir.to_path_buf())
 }
 
-pub(super) fn resolve_session_kxai_dir(_daemon_project_root: Option<&str>) -> PathBuf {
-    user_session_store_dir()
+/// The directory the session store lives in, whatever project is open.
+///
+/// Sessions follow the user, not the checkout: the same history is there
+/// whichever directory the TUI is started from, and a project never gains a
+/// `.koteli` just because someone chatted in it.
+pub(super) fn resolve_session_koteli_dir(_daemon_project_root: Option<&str>) -> PathBuf {
+    user_dir()
+}
+
+/// Where the chat's `web_fetch` keeps cached responses.
+///
+/// A project's `.koteli` belongs to the daemon, and chatting in a directory
+/// that has no daemon must not create one. Cached pages therefore live beside
+/// the sessions they were read for, in the user's own directory.
+fn web_cache_dir() -> PathBuf {
+    user_dir().join("web-cache")
 }
 
 pub(super) fn provider_status_message(
@@ -201,35 +188,6 @@ pub(super) fn provider_status_message(
         return Some(format!("LLM {}: {message}", status.state));
     }
     Some(format!("LLM {}: {}", status.state, status.provider))
-}
-
-fn user_session_store_dir() -> PathBuf {
-    if cfg!(windows) {
-        if let Some(base) = std::env::var_os("LOCALAPPDATA").or_else(|| std::env::var_os("APPDATA"))
-        {
-            return PathBuf::from(base)
-                .join("kxai")
-                .join("tui")
-                .join("sessions");
-        }
-    } else {
-        if let Some(base) = std::env::var_os("XDG_STATE_HOME") {
-            return PathBuf::from(base)
-                .join("kxai")
-                .join("tui")
-                .join("sessions");
-        }
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home)
-                .join(".local")
-                .join("state")
-                .join("kxai")
-                .join("tui")
-                .join("sessions");
-        }
-    }
-
-    std::env::temp_dir().join("kxai-tui").join("sessions")
 }
 
 pub(super) fn load_agent_backend(
@@ -314,7 +272,10 @@ impl DirectRepository {
         let components: Vec<_> = path.components().collect();
         for component in &components {
             if let Some(name) = component.as_os_str().to_str()
-                && (name == "target" || name == ".git" || name == "node_modules" || name == ".kxai")
+                && (name == "target"
+                    || name == ".git"
+                    || name == "node_modules"
+                    || name == ".koteli")
             {
                 return true;
             }
@@ -671,7 +632,7 @@ pub(super) fn load_agent_tools(
     daemon_project_root: Option<&str>,
     profile_permissions: Option<ToolPermissions>,
     _ignore_set: Option<globset::GlobSet>,
-) -> Result<kxai_core::tool::AgentToolRuntime, String> {
+) -> Result<koteli_core::tool::AgentToolRuntime, String> {
     let permissions = profile_permissions.unwrap_or(ToolPermissions {
         read: true,
         write: agent_type.allows_write(),
@@ -685,12 +646,14 @@ pub(super) fn load_agent_tools(
         .unwrap_or_default();
     let repository: Arc<dyn Repository> =
         Arc::new(DirectRepository::new(Path::new(root_dir).to_path_buf()));
-    let mut runtime = kxai_application::chat_tools::per_agent_runtime_with_shell(
+    let web_cache_dir = web_cache_dir();
+    let mut runtime = koteli_application::chat_tools::per_agent_runtime_with_shell(
         root_dir,
         permissions,
         shell_mode,
         chat_config.agent_sandbox.as_ref(),
         Some(repository),
+        Some(&web_cache_dir),
     )
     .map_err(|error| error.to_string())?;
     if let Some(client) = daemon_client.filter(|_| {
@@ -699,7 +662,7 @@ pub(super) fn load_agent_tools(
     }) && permissions.write
     {
         runtime.push_tool(Arc::new(
-            kxai_application::chat_tools::DaemonRunAgentTask::new(client),
+            koteli_application::chat_tools::DaemonRunAgentTask::new(client),
         ));
     }
     Ok(runtime)
@@ -708,13 +671,24 @@ pub(super) fn load_agent_tools(
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct ChatCfg {
     allow_destructive: Option<bool>,
-    agent_sandbox: Option<kxai_infrastructure::process::AgentSandboxConfig>,
-    agent_shell: Option<kxai_infrastructure::process::AgentShellConfig>,
+    agent_sandbox: Option<koteli_infrastructure::process::AgentSandboxConfig>,
+    agent_shell: Option<koteli_infrastructure::process::AgentShellConfig>,
 }
 
+/// Chat settings from `koteli.toml`: the user's defaults, then the project's.
+///
+/// Merged by top-level key exactly as the daemon merges the same file, so one
+/// file and one rule explain the settings a client and the daemon each read.
 fn load_chat_config(project_root: &Path) -> Option<ChatCfg> {
-    let contents = std::fs::read_to_string(project_root.join(".kxai/kxai.toml")).ok()?;
-    toml::from_str(&contents).ok()
+    let mut merged = toml::value::Table::new();
+    for path in config_dir::config_files(project_root) {
+        if let Ok(contents) = std::fs::read_to_string(&path)
+            && let Ok(table) = toml::from_str::<toml::value::Table>(&contents)
+        {
+            merged.extend(table);
+        }
+    }
+    toml::Value::Table(merged).try_into().ok()
 }
 
 fn same_directory(left: &Path, right: &Path) -> bool {
@@ -723,23 +697,14 @@ fn same_directory(left: &Path, right: &Path) -> bool {
     left == right
 }
 
-fn read_project_cfg(project_root: &Path) -> Option<ProjectCfg> {
-    let path = project_root.join(".koteli/koteli.toml");
-    let contents = std::fs::read_to_string(path).ok()?;
-    toml::from_str(&contents).ok()
-}
-
 pub(super) fn resolve_allow_destructive(
     _agent_default: bool,
     project_root: Option<&PathBuf>,
 ) -> bool {
-    let kxai_val = project_root
-        .and_then(|pr| load_chat_config(pr))
-        .and_then(|c| c.allow_destructive);
-    let project_val = project_root
-        .and_then(|pr| read_project_cfg(pr))
-        .and_then(|c| c.allow_destructive);
-    project_val.or(kxai_val).unwrap_or(false)
+    project_root
+        .and_then(|root| load_chat_config(root))
+        .and_then(|cfg| cfg.allow_destructive)
+        .unwrap_or(false)
 }
 
 pub(crate) fn persist_allow_destructive(koteli_path: &Path) {
@@ -747,35 +712,34 @@ pub(crate) fn persist_allow_destructive(koteli_path: &Path) {
         tracing::error!("failed to create koteli dir: {e}");
         return;
     }
-    let toml_path = koteli_path.join("koteli.toml");
-    let mut cfg = if toml_path.exists() {
-        std::fs::read_to_string(&toml_path)
-            .ok()
-            .and_then(|s| toml::from_str::<ProjectCfg>(&s).ok())
-            .unwrap_or_default()
-    } else {
-        ProjectCfg::default()
-    };
-    cfg.allow_destructive = Some(true);
-    let contents = toml::to_string_pretty(&cfg).unwrap_or_default();
-    let _ = std::fs::write(&toml_path, contents);
-}
-
-#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
-struct ProjectCfg {
-    allow_destructive: Option<bool>,
+    let toml_path = koteli_path.join(config_dir::CONFIG_FILE);
+    // Edit the table in place: `koteli.toml` also holds the provider, model,
+    // and sandbox settings, and answering one prompt must not erase them.
+    let mut cfg = std::fs::read_to_string(&toml_path)
+        .ok()
+        .and_then(|contents| toml::from_str::<toml::value::Table>(&contents).ok())
+        .unwrap_or_default();
+    cfg.insert("allow_destructive".into(), toml::Value::Boolean(true));
+    match toml::to_string_pretty(&toml::Value::Table(cfg)) {
+        Ok(contents) => {
+            if let Err(e) = std::fs::write(&toml_path, contents) {
+                tracing::error!("failed to write {}: {e}", toml_path.display());
+            }
+        }
+        Err(e) => tracing::error!("failed to serialize {}: {e}", toml_path.display()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kxai_protocol::frame as transport;
-    use kxai_protocol::{DaemonEndpoint, RequestEnvelope, ResponseEnvelope, RpcMethod};
+    use koteli_protocol::frame as transport;
+    use koteli_protocol::{DaemonEndpoint, RequestEnvelope, ResponseEnvelope, RpcMethod};
     use tokio::net::TcpListener;
 
     fn test_dir(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
-            "kxai-tui-tools-{name}-{}-{}",
+            "koteli-tools-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -844,12 +808,12 @@ mod tests {
         let bash = tools.iter().find(|tool| tool.def().name == "bash").unwrap();
 
         let result = bash
-            .call(serde_json::json!({ "command": "echo kxai-bash-ok" }))
+            .call(serde_json::json!({ "command": "echo koteli-bash-ok" }))
             .await;
 
         match result {
-            kxai_core::tool::ToolResult::Text(text) => {
-                assert!(text.contains("kxai-bash-ok"), "unexpected output: {text}");
+            koteli_core::tool::ToolResult::Text(text) => {
+                assert!(text.contains("koteli-bash-ok"), "unexpected output: {text}");
             }
             other => panic!("bash failed: {other:?}"),
         }
@@ -917,11 +881,24 @@ mod tests {
     fn connected_sessions_use_the_global_session_directory() {
         let root = test_dir("session-root");
 
-        assert_eq!(
-            resolve_session_kxai_dir(root.to_str()),
-            user_session_store_dir()
+        assert_eq!(resolve_session_koteli_dir(root.to_str()), user_dir());
+        assert_eq!(resolve_session_koteli_dir(None), user_dir());
+    }
+
+    #[test]
+    fn the_web_cache_stays_in_the_tui_store_and_out_of_the_project() {
+        let cache = web_cache_dir();
+
+        // The project's `.koteli` is the daemon's to create; a client reading a
+        // page in a directory without a daemon must not bring one into being,
+        // so its cache sits in the user's own store instead.
+        assert!(cache.starts_with(user_dir()));
+        let project = std::env::current_dir().unwrap();
+        assert!(
+            !cache.starts_with(&project),
+            "cache belongs outside the project: {}",
+            cache.display()
         );
-        assert_eq!(resolve_session_kxai_dir(None), user_session_store_dir());
     }
 
     #[test]

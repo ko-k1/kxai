@@ -161,8 +161,8 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
                 lines.push(format!(
                     "Last {} request ({}): input {} · output {} · total {}",
                     match usage.status {
-                        kxai_shared::context::LlmUsageStatus::Exact => "exact",
-                        kxai_shared::context::LlmUsageStatus::Estimated => "estimated",
+                        koteli_shared::context::LlmUsageStatus::Exact => "exact",
+                        koteli_shared::context::LlmUsageStatus::Estimated => "estimated",
                     },
                     telemetry.manifest.purpose,
                     usage
@@ -500,7 +500,7 @@ fn live_tab_summary(app: &App) -> String {
 mod tests {
     use super::super::test_support::{test_app, test_root};
     use super::*;
-    use kxai_core::tool::ChatMessage;
+    use koteli_core::tool::ChatMessage;
 
     use crate::model::chat::{ChatEntry, ChatEntryKind, ToolActionState};
 
@@ -553,22 +553,22 @@ mod tests {
             let chat = app.chat_model_mut().unwrap();
             chat.token_usage = 42;
             chat.context_window = None;
-            chat.last_telemetry = Some(kxai_shared::context::LlmCallTelemetry {
-                manifest: kxai_shared::context::ContextManifest {
+            chat.last_telemetry = Some(koteli_shared::context::LlmCallTelemetry {
+                manifest: koteli_shared::context::ContextManifest {
                     purpose: "chat".into(),
                     estimated_input_tokens: 5,
-                    components: vec![kxai_shared::context::ContextComponent {
+                    components: vec![koteli_shared::context::ContextComponent {
                         source_label: "message:0:user_request".into(),
                         role: "user".into(),
-                        trust: kxai_shared::context::ContextTrust::UserInstruction,
+                        trust: koteli_shared::context::ContextTrust::UserInstruction,
                         bytes: 12,
                         estimated_tokens: 3,
                         digest: "abcdef0123456789".into(),
                     }],
                     ..Default::default()
                 },
-                usage: kxai_shared::context::LlmUsage {
-                    status: kxai_shared::context::LlmUsageStatus::Exact,
+                usage: koteli_shared::context::LlmUsage {
+                    status: koteli_shared::context::LlmUsageStatus::Exact,
                     input_tokens: Some(5),
                     output_tokens: Some(2),
                     total_tokens: Some(7),
@@ -663,7 +663,7 @@ mod tests {
         app.chat_model_mut()
             .unwrap()
             .messages
-            .push(kxai_core::tool::ChatMessage::user("first saved message"));
+            .push(koteli_core::tool::ChatMessage::user("first saved message"));
         app.sync_chat_session();
 
         let new_id = app

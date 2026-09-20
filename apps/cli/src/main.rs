@@ -4,8 +4,8 @@ use std::process::ExitCode;
 async fn main() -> ExitCode {
     use clap::Parser;
 
-    kxai_cli::initialize_process();
-    match kxai_cli::run(kxai_cli::Cli::parse()).await {
+    koteli_cli::initialize_process();
+    match koteli_cli::run(koteli_cli::Cli::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error}");

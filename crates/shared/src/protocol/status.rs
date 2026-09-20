@@ -10,7 +10,7 @@ use super::ProviderStatus;
 /// representable by this DTO.
 ///
 /// ```compile_fail
-/// use kxai_shared::protocol::DaemonStatusResult;
+/// use koteli_shared::protocol::DaemonStatusResult;
 /// let mut status: DaemonStatusResult = serde_json::from_str("{}").unwrap();
 /// status.llm_api_key = Some("secret".into());
 /// ```

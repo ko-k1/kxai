@@ -1,13 +1,13 @@
 [package]
-name = "kxaid"
+name = "kotelid"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-kxai-shared = { path = "../../crates/shared" }
-kxai-client = { path = "../../crates/client" }
-kxai-protocol = { path = "../../crates/protocol" }
-kxai-application = { path = "../../crates/application" }
+koteli-shared = { path = "../../crates/shared" }
+koteli-client = { path = "../../crates/client" }
+koteli-protocol = { path = "../../crates/protocol" }
+koteli-application = { path = "../../crates/application" }
 tokio = { workspace = true, features = ["full"] }
 clap = { version = "4", features = ["derive"] }
 serde.workspace = true

@@ -1,4 +1,4 @@
-use kxai_shared::id::TaskId;
+use koteli_shared::id::TaskId;
 
 use crate::app::App;
 use crate::model::{ManualConnectField, Mode};
@@ -245,7 +245,7 @@ pub fn dispatch(app: &mut App, action: Action) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use kxai_protocol::TaskSummary;
+    use koteli_protocol::TaskSummary;
 
     use super::*;
 

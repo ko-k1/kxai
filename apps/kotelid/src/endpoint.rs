@@ -9,8 +9,9 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use kxai_client::discovery;
-use kxai_protocol::{CURRENT_ENDPOINT_VERSION, CURRENT_PROTOCOL_VERSION, DaemonEndpoint};
+use koteli_client::discovery;
+use koteli_protocol::{CURRENT_ENDPOINT_VERSION, CURRENT_PROTOCOL_VERSION, DaemonEndpoint};
+use koteli_shared::config_dir;
 use tracing::{info, warn};
 
 /// Build the endpoint DTO published for CLI/TUI/GUI discovery.
@@ -43,20 +44,35 @@ pub(crate) fn build_daemon_endpoint(
 pub(crate) struct EndpointFiles {
     project_root: PathBuf,
     endpoint: DaemonEndpoint,
+    project_endpoint_written: bool,
     user_endpoint_written: bool,
 }
 
 impl EndpointFiles {
-    /// Publish project (required) + user (best-effort) endpoint files.
+    /// Publish the project endpoint when the project has a `.koteli`, and the
+    /// user endpoint best-effort.
+    ///
+    /// WHY: a project that never asked to be configured should not acquire a
+    /// `.koteli` merely because a daemon started in it. Clients still find the
+    /// daemon through `~/.koteli/daemon.json`, which carries the project root.
     pub(crate) fn publish(project_root: &Path, endpoint: DaemonEndpoint) -> anyhow::Result<Self> {
-        discovery::write_endpoint_file(project_root, &endpoint)?;
-        info!(
-            "project daemon endpoint written to {}",
-            discovery::daemon_endpoint_path(project_root).display()
-        );
+        let project_endpoint_written = config_dir::project(project_root).is_dir();
+        if project_endpoint_written {
+            discovery::write_endpoint_file(project_root, &endpoint)?;
+            info!(
+                "project daemon endpoint written to {}",
+                discovery::daemon_endpoint_path(project_root).display()
+            );
+        } else {
+            info!(
+                "project daemon endpoint skipped: {} does not exist",
+                config_dir::project(project_root).display()
+            );
+        }
         let mut files = Self {
             project_root: project_root.to_path_buf(),
             endpoint,
+            project_endpoint_written,
             user_endpoint_written: false,
         };
         match discovery::write_user_endpoint_file(&files.endpoint) {
@@ -77,7 +93,9 @@ impl EndpointFiles {
 
 impl Drop for EndpointFiles {
     fn drop(&mut self) {
-        discovery::remove_endpoint_file_if_matches(&self.project_root, &self.endpoint);
+        if self.project_endpoint_written {
+            discovery::remove_endpoint_file_if_matches(&self.project_root, &self.endpoint);
+        }
         if self.user_endpoint_written {
             discovery::remove_user_endpoint_file(&self.endpoint);
         }
@@ -106,8 +124,8 @@ mod tests {
     #[test]
     fn endpoint_guard_preserves_a_replacement_endpoint() {
         let root = std::env::temp_dir().join(format!(
-            "kxaid-endpoint-guard-{}",
-            kxai_shared::id::TaskId::new()
+            "kotelid-endpoint-guard-{}",
+            koteli_shared::id::TaskId::new()
         ));
         let owned = DaemonEndpoint {
             host: "127.0.0.1".to_owned(),
@@ -135,6 +153,7 @@ mod tests {
         let guard = EndpointFiles {
             project_root: root.clone(),
             endpoint: owned,
+            project_endpoint_written: true,
             user_endpoint_written: false,
         };
         discovery::write_endpoint_file(&root, &replacement).unwrap();

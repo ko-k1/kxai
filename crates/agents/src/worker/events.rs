@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 
 use async_trait::async_trait;
-use kxai_core::chat::ChatFailure;
-use kxai_core::chat::ChatResponse;
-use kxai_core::event::EventBus;
-use kxai_core::tool::{ToolCall, ToolDef, ToolResult};
-use kxai_core::tool_loop::{ToolDecision, ToolLoopObserver, tool_result_message};
-use kxai_shared::event::Event;
-use kxai_shared::id::{AgentId, TaskId};
-use kxai_shared::message::Message as MailboxMessage;
+use koteli_core::chat::ChatFailure;
+use koteli_core::chat::ChatResponse;
+use koteli_core::event::EventBus;
+use koteli_core::tool::{ToolCall, ToolDef, ToolResult};
+use koteli_core::tool_loop::{ToolDecision, ToolLoopObserver, tool_result_message};
+use koteli_shared::event::Event;
+use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::message::Message as MailboxMessage;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 

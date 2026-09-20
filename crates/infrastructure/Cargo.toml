@@ -1,11 +1,11 @@
 [package]
-name = "kxai-infrastructure"
+name = "koteli-infrastructure"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-kxai-shared = { path = "../shared" }
-kxai-core = { path = "../core" }
+koteli-shared = { path = "../shared" }
+koteli-core = { path = "../core" }
 tokio.workspace = true
 async-trait.workspace = true
 serde.workspace = true

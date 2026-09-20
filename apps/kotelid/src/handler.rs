@@ -6,9 +6,9 @@ mod workspace;
 
 use std::sync::Arc;
 
-use kxai_application::daemon::DaemonApplication;
-use kxai_protocol::frame as transport;
-use kxai_protocol::{ProtocolErrorCode, RequestEnvelope, ResponseEnvelope, RpcMethod};
+use koteli_application::daemon::DaemonApplication;
+use koteli_protocol::frame as transport;
+use koteli_protocol::{ProtocolErrorCode, RequestEnvelope, ResponseEnvelope, RpcMethod};
 use tokio::io::BufReader;
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, watch};
@@ -138,14 +138,14 @@ pub async fn handle_connection(
 mod tests {
     use std::time::Duration;
 
-    use kxai_client::DaemonClient;
-    use kxai_protocol::frame;
-    use kxai_protocol::{
+    use koteli_client::DaemonClient;
+    use koteli_protocol::frame;
+    use koteli_protocol::{
         ChatCompletionParams, ChatMessage, DaemonEndpoint, EventFrame, LlmRequestContext,
         RequestEnvelope, ResponseEnvelope, RpcMethod, SubscribeFilter, SubscribeParams,
         SubscribeResult, SubscriptionFrame,
     };
-    use kxai_shared::event::Event;
+    use koteli_shared::event::Event;
     use tokio::net::{TcpListener, TcpStream};
 
     use super::*;
@@ -180,7 +180,7 @@ mod tests {
 
         application
             .tasks()
-            .submit_task(kxai_protocol::SubmitTaskParams::new(
+            .submit_task(koteli_protocol::SubmitTaskParams::new(
                 "test event",
                 ["src/lib.rs"],
                 "test",

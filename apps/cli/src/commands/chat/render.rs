@@ -1,4 +1,4 @@
-use kxai_core::chat::ChatEvent;
+use koteli_core::chat::ChatEvent;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 use crate::error::{CliError, CliResult};
@@ -7,7 +7,7 @@ use crate::error::{CliError, CliResult};
 /// per-event terminal rendering; retry delays and confirmation prompts change
 /// for UX reasons, turn scheduling changes for protocol reasons.
 pub(super) fn render_banner(provider_name: &str) {
-    println!("╭─ kxai chat ─────────────────────────────────╮");
+    println!("╭─ koteli chat ─────────────────────────────────╮");
     println!("│  /exit to quit   Ctrl+C to interrupt         │");
     println!(
         "│  provider: {}                                ",
@@ -84,8 +84,8 @@ pub(super) async fn render_chat_event(
                 .read_line(&mut answer)
                 .await?;
             let action = match answer.trim().to_lowercase().as_str() {
-                "y" | "yes" => kxai_core::chat::ConfirmationAction::AllowOnce,
-                _ => kxai_core::chat::ConfirmationAction::Deny,
+                "y" | "yes" => koteli_core::chat::ConfirmationAction::AllowOnce,
+                _ => koteli_core::chat::ConfirmationAction::Deny,
             };
             response.send(action).map_err(|_| {
                 CliError::OperationFailed("chat confirmation request expired".into())

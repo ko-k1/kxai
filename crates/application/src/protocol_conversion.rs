@@ -1,15 +1,15 @@
 //! Explicit conversions between wire chat DTOs and the core conversation model.
 //!
 //! Transport types intentionally stop at this module. Core and provider
-//! adapters use only `kxai-core` values, so serialized compatibility concerns
+//! adapters use only `koteli-core` values, so serialized compatibility concerns
 //! cannot leak into model execution.
 
-use kxai_core::chat::{
+use koteli_core::chat::{
     ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, LlmRequestContext,
 };
-use kxai_core::model::ProviderState;
-use kxai_core::tool::{ChatMessage, ChatRole, ToolCall, ToolDef};
-use kxai_protocol as wire;
+use koteli_core::model::ProviderState;
+use koteli_core::tool::{ChatMessage, ChatRole, ToolCall, ToolDef};
+use koteli_protocol as wire;
 
 /// Core-owned values decoded from one chat-completion request.
 #[derive(Debug, Clone)]
@@ -269,7 +269,7 @@ fn chat_retry_from_core(status: ChatRetryStatus) -> wire::ChatRetryStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kxai_shared::context::ContextTrust;
+    use koteli_shared::context::ContextTrust;
 
     #[test]
     fn chat_request_round_trip_preserves_trust_tools_and_context() {
@@ -323,7 +323,7 @@ mod tests {
             attempt: 2,
             max_attempts: 6,
             delay_ms: 250,
-            kind: kxai_shared::error::ProviderErrorKind::Network,
+            kind: koteli_shared::error::ProviderErrorKind::Network,
             message: "retry".into(),
             reset_partial: true,
         });

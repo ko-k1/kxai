@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 use async_trait::async_trait;
-use kxai_core::repository::{Repository, content_hash, validate_workspace_path};
-use kxai_shared::error::RepoError;
-use kxai_shared::event::{ChangeProposal, ChangeType, FileChange, FileEntry, RepoSnapshot};
-use kxai_shared::id::{CommitId, ProposalId, SnapshotId};
+use koteli_core::repository::{Repository, content_hash, validate_workspace_path};
+use koteli_shared::error::RepoError;
+use koteli_shared::event::{ChangeProposal, ChangeType, FileChange, FileEntry, RepoSnapshot};
+use koteli_shared::id::{CommitId, ProposalId, SnapshotId};
 
 #[derive(Default)]
 pub struct TestRepository {

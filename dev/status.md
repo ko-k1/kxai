@@ -23,44 +23,44 @@ test_command: cargo test --workspace
 
 | Package | Type | All-target check | Workspace suite |
 |---------|------|------------------|-----------------|
-| `kxai-shared` | lib | ✅ | ✅ |
-| `kxai-core` | lib | ✅ | ✅ |
-| `kxai-protocol` | lib | ✅ | ✅ |
-| `kxai-client` | lib | ✅ | ✅ |
-| `kxai-semantic` | experimental lib | ✅ | ✅ |
-| `kxai-infrastructure` | lib | ✅ | ✅ |
-| `kxai-agents` | lib | ✅ | ✅ |
-| `kxai-application` | lib | ✅ | ✅ |
-| `kxai-cli` | bin | ✅ | ✅ |
-| `kxai-tui` | bin | ✅ | ✅ |
-| `kxaid` | bin | ✅ | ✅ |
-| `kxai-gui` | bin + pure model lib | ✅ | ✅ |
+| `koteli-shared` | lib | ✅ | ✅ |
+| `koteli-core` | lib | ✅ | ✅ |
+| `koteli-protocol` | lib | ✅ | ✅ |
+| `koteli-client` | lib | ✅ | ✅ |
+| `koteli-semantic` | experimental lib | ✅ | ✅ |
+| `koteli-infrastructure` | lib | ✅ | ✅ |
+| `koteli-agents` | lib | ✅ | ✅ |
+| `koteli-application` | lib | ✅ | ✅ |
+| `koteli-cli` | bin | ✅ | ✅ |
+| `koteli` | bin | ✅ | ✅ |
+| `kotelid` | bin | ✅ | ✅ |
+| `koteli-gui` | bin + pure model lib | ✅ | ✅ |
 
 ## Consumer Apps
 
 | App | Status | Usage | Notes |
 |-----|--------|-------|-------|
-| **kxaid** (daemon) | ✅ working | `kxaid --port 42137 --http-port 8080` | TCP IPC + HTTP dashboard. Cancel/retry work on both paths. SSE event streaming |
-| **kxai** (CLI) | ✅ working | `kxai task create "fix" --targets src/main.rs` | Gateway-backed self-contained/connected tasks, chat, task/agent/status/config/trace/log/metrics, text/JSON output |
-| **kxai-tui** | ✅ working; Phase 10 complete | `kxai-tui` | Reducer/effect input, grouped state, supervised bounded daemon/chat/shell work, render-owned caches/geometry, immutable snapshots, versioned recoverable sessions, signed-off ConPTY matrix |
-| **kxai-gui** | ✅ isolated/tested task client | `kxai-gui` | Pure reducer/model tests, active-endpoint gateway, bounded event memory, and visible failures; platform UI remains Windows-focused |
+| **kotelid** (daemon) | ✅ working | `kotelid --port 42137 --http-port 8080` | TCP IPC + HTTP dashboard. Cancel/retry work on both paths. SSE event streaming |
+| **koteli** (CLI) | ✅ working | `koteli task create "fix" --targets src/main.rs` | Gateway-backed self-contained/connected tasks, chat, task/agent/status/config/trace/log/metrics, text/JSON output |
+| **koteli** | ✅ working; Phase 10 complete | `koteli` | Reducer/effect input, grouped state, supervised bounded daemon/chat/shell work, render-owned caches/geometry, immutable snapshots, versioned recoverable sessions, signed-off ConPTY matrix |
+| **koteli-gui** | ✅ isolated/tested task client | `koteli-gui` | Pure reducer/model tests, active-endpoint gateway, bounded event memory, and visible failures; platform UI remains Windows-focused |
 
 ## Architecture Overview
 
 ```
                     ┌──────────────┐
-                    │   kxaid      │  ← TCP listener + loopback HTTP server
+                    │   kotelid      │  ← TCP listener + loopback HTTP server
                     │  (daemon)    │
                     └──────┬───────┘
                            │ TCP (length-prefixed JSON)
               ┌────────────┼──────────────┐
               ▼            ▼              ▼
         ┌──────────┐ ┌──────────┐ ┌──────────────┐
-        │ kxai     │ │ kxai-tui │ │ kxai-gui     │
+        │ koteli     │ │ koteli │ │ koteli-gui     │
         │ (CLI)    │ │ (TUI)    │ │ (GUI, gpui)  │
         └──────────┘ └──────────┘ └──────────────┘
 
-        HTTP clients → kxaid :8080 → SPA dashboard + REST API + SSE
+        HTTP clients → kotelid :8080 → SPA dashboard + REST API + SSE
 ```
 
 ## Key Files
@@ -77,11 +77,11 @@ test_command: cargo test --workspace
 | `crates/client/src/connection.rs` | Private strict request/response framing checks |
 | `crates/client/src/discovery.rs` | Project/user/default discovery and atomic endpoint records |
 | `crates/client/src/subscription.rs` | `EventStream`, reconnect checkpoints, and gap recovery |
-| `apps/kxaid/src/handler.rs` | TCP connection lifecycle over `DaemonApplication` |
-| `apps/kxaid/src/handler/` | Typed dispatch, chat, subscription, and response adapters |
-| `apps/kxaid/src/http.rs` | Axum REST + SSE routes |
-| `apps/kxaid/src/server.rs` | Listener, endpoint-file, and shutdown supervision |
-| `apps/kxaid/web/index.html` | SPA dashboard |
+| `apps/kotelid/src/handler.rs` | TCP connection lifecycle over `DaemonApplication` |
+| `apps/kotelid/src/handler/` | Typed dispatch, chat, subscription, and response adapters |
+| `apps/kotelid/src/http.rs` | Axum REST + SSE routes |
+| `apps/kotelid/src/server.rs` | Listener, endpoint-file, and shutdown supervision |
+| `apps/kotelid/web/index.html` | SPA dashboard |
 | `apps/cli/src/lib.rs` | Parser/dispatch library and global output contract |
 | `apps/cli/src/gateway.rs` | Local application and typed daemon adapters |
 | `apps/cli/src/commands/task.rs` | Shared task mapping, wait/filter, and rendering use case |
@@ -96,9 +96,9 @@ test_command: cargo test --workspace
 ## Known Gaps
 
 1. **Docs partially synced** — core docs (architecture, configuration, interaction-model, roadmap, INDEX, glossary) synced. Still aspirational: `security-model.md`, `event-system.md`, `observability.md`, `coding-restriction.md`, `future-directions.md`
-2. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
+2. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
 3. **No undo system** — `/undo` command in chat not yet built
-4. **Inspecting agents via CLI** — `kxai agent inspect` has no RPC and returns
+4. **Inspecting agents via CLI** — `koteli agent inspect` has no RPC and returns
    the documented unsupported exit status
 
 ## Common Commands
@@ -108,13 +108,13 @@ test_command: cargo test --workspace
 cargo check --workspace --all-targets
 
 # Run daemon with HTTP dashboard
-cargo run -p kxaid -- --http-port 8080
+cargo run -p kotelid -- --http-port 8080
 
 # Submit task via CLI (self-contained)
-cargo run -p kxai-cli -- task create "test task" --targets src/main.rs
+cargo run -p koteli-cli -- task create "test task" --targets src/main.rs
 
 # Open TUI dashboard
-cargo run -p kxai-tui
+cargo run -p koteli
 
 # Run all tests
 cargo test --workspace

@@ -16,7 +16,7 @@ not a distributed planner and does not estimate semantic complexity or cost.
 
 ## Data structures
 
-`kxai_core::scheduler::Scheduler` owns:
+`koteli_core::scheduler::Scheduler` owns:
 
 - a `BinaryHeap<ScheduledTask>`;
 - sets for queued, running, capacity-yielding, and completed task IDs;

@@ -71,7 +71,7 @@ snapshot-resynchronization gap.
 
 ### Daemon Client Errors (Current)
 
-`kxai-client::ClientError` keeps connection, endpoint-file, daemon, event-gap,
+`koteli-client::ClientError` keeps connection, endpoint-file, daemon, event-gap,
 frame-size, JSON/I/O, and protocol-invariant failures distinct, and reports
 malformed project/user endpoint records during discovery. A future endpoint
 schema yields `UnsupportedEndpointVersion`, never a misread record.
@@ -144,7 +144,7 @@ failed task while budget remains, and escalate to a human on exhaustion.
 
 ## CLI boundary (Current)
 
-`kxai` maps every failure to one non-success category at the presentation boundary:
+`koteli` maps every failure to one non-success category at the presentation boundary:
 
 | Exit | Category | Boundary rule |
 |---:|---|---|

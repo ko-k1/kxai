@@ -5,13 +5,13 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kxai_core::repository::{content_hash, is_reserved_repository_path};
-pub use kxai_core::validation::{
+use koteli_core::repository::{content_hash, is_reserved_repository_path};
+pub use koteli_core::validation::{
     ValidationPipeline, ValidationReport, ValidationResult, ValidationStatus, WorkspaceView,
 };
-use kxai_shared::error::SystemError;
-use kxai_shared::event::ChangeType;
-use kxai_shared::task::Task;
+use koteli_shared::error::SystemError;
+use koteli_shared::event::ChangeType;
+use koteli_shared::task::Task;
 use tempfile::TempDir;
 use tokio::process::Command;
 
@@ -333,7 +333,7 @@ impl MaterializedWorkspace {
             ))
         })?;
         let directory = tempfile::Builder::new()
-            .prefix("kxai-validation-")
+            .prefix("koteli-validation-")
             .tempdir()
             .map_err(|error| {
                 SystemError::Internal(format!("failed to create validation workspace: {error}"))
@@ -553,11 +553,11 @@ mod tests {
     use std::time::Duration;
 
     use chrono::Utc;
-    use kxai_core::repository::content_hash;
-    use kxai_core::validation::{ValidationPipeline, ValidationStatus, WorkspaceView};
-    use kxai_shared::event::{ChangeType, FileChange};
-    use kxai_shared::id::TaskId;
-    use kxai_shared::task::{
+    use koteli_core::repository::content_hash;
+    use koteli_core::validation::{ValidationPipeline, ValidationStatus, WorkspaceView};
+    use koteli_shared::event::{ChangeType, FileChange};
+    use koteli_shared::id::TaskId;
+    use koteli_shared::task::{
         ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
     };
 

@@ -32,7 +32,7 @@ history when possible.
 
 ## Owned types
 
-Cross-package event values live in `kxai-shared`:
+Cross-package event values live in `koteli-shared`:
 
 ```rust
 pub struct EventRecord {

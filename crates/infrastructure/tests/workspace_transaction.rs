@@ -1,10 +1,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use kxai_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
-use kxai_core::tool::TurnTransaction;
-use kxai_infrastructure::repository::FilesystemRepository;
-use kxai_shared::id::{AgentId, TaskId};
+use koteli_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
+use koteli_core::tool::TurnTransaction;
+use koteli_infrastructure::repository::FilesystemRepository;
+use koteli_shared::id::{AgentId, TaskId};
 
 fn workspace(
     root: &Path,

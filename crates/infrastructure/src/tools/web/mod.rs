@@ -6,8 +6,8 @@
 //!
 //! `web_fetch` then runs a local parsing pipeline over what came back:
 //! [`readable`] drops the page's chrome, [`html`] reduces the remainder to
-//! Markdown and collects its links, and [`cache`] keeps the response in the
-//! daemon store so paging and re-reads do not hit the network again.
+//! Markdown and collects its links, and [`cache`] keeps the response in a
+//! caller-owned directory so paging and re-reads do not hit the network again.
 
 mod cache;
 mod fetch;
@@ -18,5 +18,6 @@ mod provider;
 mod readable;
 mod search;
 
+pub use cache::daemon_cache_dir as daemon_web_cache_dir;
 pub use fetch::WebFetch;
 pub use search::WebSearch;

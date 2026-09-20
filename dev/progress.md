@@ -9,7 +9,7 @@ last_updated: 2026-07-26
 
 The project has shifted from "AI-assisted software development" to **general-purpose AI orchestration**. Key changes:
 
-- **Chat-first UX**: `kxai` without arguments opens chat. CLI commands remain for power users.
+- **Chat-first UX**: `koteli` without arguments opens chat. CLI commands remain for power users.
 - **Open task types**: `TaskKind` enum replaced with `String`. AI determines kind from context.
 - **Node graph visualization**: New docs for live agent orchestration graph (TUI-first).
 - **Any knowledge work**: Not just code. Research, OSINT, writing, analysis, creative work.
@@ -20,16 +20,16 @@ The project has shifted from "AI-assisted software development" to **general-pur
 
 | Component | Status | Notes |
 |-----------|--------|-------|
-| `kxai-shared` — protocol, types, IDs | ✅ done | TaskKind replaced with String |
-| `kxai-core` — EventBus, Runtime, Scheduler | ✅ done | Task lifecycle, command dispatch, event sourcing |
-| `kxai-protocol` — versioned daemon contract | ✅ done | Focused DTO modules, typed methods, bounded neutral framing, compatibility fixtures |
-| `kxai-client` — DaemonClient, EventStream | ✅ done | Typed RPCs, strict private framing, complete endpoint retention, diagnostic discovery, checkpoints/resync |
-| `kxai-agents` — code worker/coordinator | ✅ done | `CodeWorkerAgent` consumes a validated immutable context; `CoordinatorAgent` reconciles child runtime snapshots |
-| `kxai-application` — composition | ✅ done | Profiles/providers, repository scope, behavior routing, daemon config/bootstrap, and typed daemon services |
+| `koteli-shared` — protocol, types, IDs | ✅ done | TaskKind replaced with String |
+| `koteli-core` — EventBus, Runtime, Scheduler | ✅ done | Task lifecycle, command dispatch, event sourcing |
+| `koteli-protocol` — versioned daemon contract | ✅ done | Focused DTO modules, typed methods, bounded neutral framing, compatibility fixtures |
+| `koteli-client` — DaemonClient, EventStream | ✅ done | Typed RPCs, strict private framing, complete endpoint retention, diagnostic discovery, checkpoints/resync |
+| `koteli-agents` — code worker/coordinator | ✅ done | `CodeWorkerAgent` consumes a validated immutable context; `CoordinatorAgent` reconciles child runtime snapshots |
+| `koteli-application` — composition | ✅ done | Profiles/providers, repository scope, behavior routing, daemon config/bootstrap, and typed daemon services |
 | `crates/semantic` — experimental contracts | ✅ quarantined | Non-publishable workspace member; real in-memory graph/table behavior, explicit `NotImplemented` parser/index contracts, no production consumers |
-| `kxai-infrastructure` — model/repository/process adapters | ✅ done | Transactional filesystem repository, verified content-addressed stores, capability enforcement, bounded provider/process adapters, and focused fault suites |
+| `koteli-infrastructure` — model/repository/process adapters | ✅ done | Transactional filesystem repository, verified content-addressed stores, capability enforcement, bounded provider/process adapters, and focused fault suites |
 
-### Daemon — kxaid (80%)
+### Daemon — kotelid (80%)
 
 | Component | Status | Notes |
 |-----------|--------|-------|
@@ -47,11 +47,11 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | Endpoint discovery | ✅ done | Atomic diagnostic project/user records, legacy reads, precedence/fallback diagnostics, instance-safe cleanup |
 | Shutdown ownership | ✅ done | TCP/HTTP/runtime tasks have graceful and abort-and-join deadlines |
 
-### CLI — kxai (90%)
+### CLI — koteli (90%)
 
 | Component | Status | Notes |
 |-----------|--------|-------|
-| `kxai` (default — opens chat) | ✅ done | No args opens interactive chat with mock provider |
+| `koteli` (default — opens chat) | ✅ done | No args opens interactive chat with mock provider |
 | `task create` (self-contained) | ✅ done | Shared gateway use case with subscribe-before-submit, typed filtering, timeout, and owned shutdown |
 | `task create --connect` | ✅ done | Same use case through typed `DaemonGateway` |
 | `chat` (explicit) | ✅ done | Interactive readline session with tool calls |
@@ -62,7 +62,7 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | `agent inspect` | blocked by missing RPC | Returns explicit unsupported status instead of placeholder success |
 | CLI contract tests | ✅ done | Parser/help snapshot, fake gateways, config conformance, binary smoke tests, stable exit codes |
 
-### TUI — kxai-tui (85%)
+### TUI — koteli (85%)
 
 | Component | Status | Notes |
 |-----------|--------|-------|
@@ -124,7 +124,7 @@ See [docs/vision/roadmap.md](../docs/vision/roadmap.md) for the new phased plan.
 > See [`gaps.md`](gaps.md) for a comprehensive analysis of all gaps between
 > aspirational docs and current implementation.
 
-1. **No rate limiting** — kxaid TCP/HTTP handlers have no request throttling
+1. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
 2. **Node graph visualization partial** — the TUI renderer exists; web and GUI
    graph views remain pending
 3. **No undo system** — `/undo` command in chat not yet built

@@ -29,7 +29,7 @@ Human Goal ──► Project Manager ──► Task DAG ──► Scheduler ─�
 
 ## Task Decomposition
 
-Decompose a goal into discrete `Task` units following the kxai task model.
+Decompose a goal into discrete `Task` units following the koteli task model.
 
 ### Task Kind Selection
 

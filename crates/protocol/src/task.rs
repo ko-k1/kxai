@@ -1,3 +1,3 @@
 //! Task request and result DTOs.
 
-pub use kxai_shared::protocol::task::*;
+pub use koteli_shared::protocol::task::*;

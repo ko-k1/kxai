@@ -1,9 +1,9 @@
 use std::io::{self, Write};
 use std::time::Duration;
 
-use kxai_protocol::SubmitTaskParams;
-use kxai_shared::event::Event;
-use kxai_shared::id::TaskId;
+use koteli_protocol::SubmitTaskParams;
+use koteli_shared::event::Event;
+use koteli_shared::id::TaskId;
 
 use crate::commands::init;
 use crate::error::{CliError, CliResult};
@@ -207,9 +207,9 @@ mod tests {
 
     use async_trait::async_trait;
     use chrono::Utc;
-    use kxai_shared::error::SystemError;
-    use kxai_shared::event::EventRecord;
-    use kxai_shared::id::EventId;
+    use koteli_shared::error::SystemError;
+    use koteli_shared::event::EventRecord;
+    use koteli_shared::id::EventId;
     use std::path::PathBuf;
 
     use super::*;
@@ -243,11 +243,11 @@ mod tests {
             })
         }
 
-        async fn list_tasks(&mut self) -> CliResult<Vec<kxai_protocol::TaskSummary>> {
+        async fn list_tasks(&mut self) -> CliResult<Vec<koteli_protocol::TaskSummary>> {
             Err(CliError::Unavailable("daemon offline".into()))
         }
 
-        async fn get_task(&mut self, _task_id: &TaskId) -> CliResult<kxai_protocol::TaskSummary> {
+        async fn get_task(&mut self, _task_id: &TaskId) -> CliResult<koteli_protocol::TaskSummary> {
             Err(CliError::internal(anyhow::anyhow!("broken response")))
         }
 

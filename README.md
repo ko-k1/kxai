@@ -1,8 +1,8 @@
-# kxai — AI Orchestration Cluster
+# koteli — AI Orchestration Cluster
 
 **AI is cognition, not infrastructure.**
 
-kxai is an AI orchestration platform — a single-process runtime where you **talk to AI naturally** through chat, and AI decomposes your intent into orchestrated agent tasks behind the scenes. Agent activity is emitted as graph events and rendered live in the TUI node graph (web/GUI graph renderers are planned work).
+koteli is an AI orchestration platform — a single-process runtime where you **talk to AI naturally** through chat, and AI decomposes your intent into orchestrated agent tasks behind the scenes. Agent activity is emitted as graph events and rendered live in the TUI node graph (web/GUI graph renderers are planned work).
 
 Core principle: **deterministic parts belong to the system, non-deterministic parts go to AI.** The runtime owns automation, scheduling, state, and event routing; AI owns semantic reasoning, planning, research, code generation, analysis, and creative work — any knowledge task, not just software development.
 
@@ -10,31 +10,31 @@ Core principle: **deterministic parts belong to the system, non-deterministic pa
 
 ```bash
 # Build everything except the Windows-focused GUI
-cargo build --workspace --exclude kxai-gui
+cargo build --workspace --exclude koteli-gui
 
 # Run the daemon (loopback HTTP on :42138 here instead of the default)
-cargo run -p kxaid -- --http-port 8080
+cargo run -p kotelid -- --http-port 8080
 
 # Start a chat session — the default entry point (mock provider, fully offline)
-cargo run -p kxai-cli
-# → pass --provider or configure .kxai/kxai.toml for a real LLM.
+cargo run -p koteli-cli
+# → pass --provider or configure .koteli/koteli.toml for a real LLM.
 
-# Or explicitly: cargo run -p kxai-cli -- chat
+# Or explicitly: cargo run -p koteli-cli -- chat
 
 # Submit a task via CLI (power users / scripting)
-cargo run -p kxai-cli -- task create "test task" --targets src/main.rs
+cargo run -p koteli-cli -- task create "test task" --targets src/main.rs
 
 # Submit to an already running daemon
-cargo run -p kxai-cli -- task create "test task" --targets src/main.rs --connect
+cargo run -p koteli-cli -- task create "test task" --targets src/main.rs --connect
 
 # Machine-readable output (trace and log use NDJSON; chat/start are text-only)
-cargo run -p kxai-cli -- --output json status
+cargo run -p koteli-cli -- --output json status
 
 # Terminal dashboard: task list, chat, and node graph
-cargo run -p kxai-tui
+cargo run -p koteli
 ```
 
-Project state lives under `.kxai/`: `kxai.toml` (config), `daemon.json`
+Project state lives under `.koteli/`: `koteli.toml` (config), `daemon.json`
 (atomically replaced endpoint record), `store/` (content-addressed
 repository data), `session/` (versioned TUI sessions). A user-wide endpoint
 record may also be published for out-of-project discovery; see
@@ -50,18 +50,18 @@ guide](docs/migrations/phase-12-compatibility-release.md).
 
 ```
                      ┌──────────────┐
-                     │   kxaid      │  ← TCP listener (:42137) + loopback HTTP server
+                     │   kotelid      │  ← TCP listener (:42137) + loopback HTTP server
                      │  (daemon)    │
                      └──────┬───────┘
                             │ TCP (length-prefixed JSON frames)
                ┌────────────┼──────────────┐
                ▼            ▼              ▼
          ┌──────────┐ ┌──────────┐ ┌──────────────┐
-         │ kxai     │ │ kxai-tui │ │ kxai-gui     │
+         │ koteli     │ │ koteli │ │ koteli-gui     │
          │ (CLI)    │ │ (TUI)    │ │ (GUI, gpui)  │
          └──────────┘ └──────────┘ └──────────────┘
 
-         HTTP clients → kxaid :42138 → SPA dashboard + REST API + SSE event stream
+         HTTP clients → kotelid :42138 → SPA dashboard + REST API + SSE event stream
 ```
 
 ## Design Pillars
@@ -78,15 +78,15 @@ guide](docs/migrations/phase-12-compatibility-release.md).
 
 - **Core Runtime**: Rust, Tokio, Serde
 - **Agent Model**: Actor-based via Tokio channels
-- **Package boundaries**: provider-neutral ports in `kxai-core`, daemon framing
-  in `kxai-protocol`, concrete adapters in `kxai-infrastructure`, cross-layer
-  composition in `kxai-application`
+- **Package boundaries**: provider-neutral ports in `koteli-core`, daemon framing
+  in `koteli-protocol`, concrete adapters in `koteli-infrastructure`, cross-layer
+  composition in `koteli-application`
 - **LLM Integration**: OpenAI-compatible, Anthropic/Claude, Google Gemini, OpenCode Zen, and other presets (pluggable and optional — the `mock` selector uses deterministic `OfflineBackend`)
 - **Storage**: Content-addressed blob store (blake3) or in-memory
 
 ## Self-Contained
 
-kxai runs **offline without an external service** on the mock provider. The
+koteli runs **offline without an external service** on the mock provider. The
 real project is the default repository; volatile in-memory mode is explicit.
 Remote providers need their endpoint and credentials. Shell-enabled profiles
 default to transactional host materialization: known project commands run
@@ -95,13 +95,13 @@ optional hardened mode.
 
 | Requirement | Status |
 |-------------|--------|
-| Environment variables | None — `cargo build --workspace --exclude kxai-gui` works as-is |
+| Environment variables | None — `cargo build --workspace --exclude koteli-gui` works as-is |
 | Native libraries | None linked — the entire workspace is pure Rust |
-| External databases | None — runtime state is in-memory or on-filesystem (`.kxai/store/`) |
+| External databases | None — runtime state is in-memory or on-filesystem (`.koteli/store/`) |
 | External message queues | None — event bus uses in-process Tokio broadcast channels |
 | External LLM APIs | Optional in mock mode; real providers are pluggable |
 | Runtime `cargo` dependency | Required for enabled hard Cargo validation checks on a filesystem repository |
-| Config file | Optional for offline defaults; `.kxai/kxai.toml` and `.kxai/agents.toml` for provider/profile settings |
+| Config file | Optional for offline defaults; `.koteli/koteli.toml` and `.koteli/agents.toml` for provider/profile settings |
 | Platform support | Core/CLI/TUI are cross-platform; the GUI path is Windows-focused |
 
 All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, no network — `cargo test` is fully isolated.

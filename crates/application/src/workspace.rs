@@ -3,12 +3,12 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use kxai_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
-use kxai_core::tool::{AgentToolRuntime, ToolDef, ToolResult, TurnTransaction};
-use kxai_infrastructure::repository::CapabilityEnforcer;
-use kxai_shared::capability::{Action, Capability, ResourcePattern};
-use kxai_shared::id::{AgentId, TaskId};
-use kxai_shared::task::{ContextKind, Scope, Task, ToolPermissions};
+use koteli_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
+use koteli_core::tool::{AgentToolRuntime, ToolDef, ToolResult, TurnTransaction};
+use koteli_infrastructure::repository::CapabilityEnforcer;
+use koteli_shared::capability::{Action, Capability, ResourcePattern};
+use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::task::{ContextKind, Scope, Task, ToolPermissions};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -115,7 +115,7 @@ impl WorkspaceService {
         let workspace = Arc::new(WorkspaceRepository::new(base));
         let repository: Arc<dyn Repository> = workspace.clone();
         let tools =
-            kxai_agents::code_repository_tools(repository, permissions.read, writable_paths);
+            koteli_agents::code_repository_tools(repository, permissions.read, writable_paths);
         let transaction: Arc<dyn TurnTransaction> =
             Arc::new(WorkspaceTurnTransaction::new(workspace, task_id, agent_id));
         transaction
@@ -265,9 +265,9 @@ fn task_capabilities(task: &Task) -> Vec<Capability> {
 mod tests {
     use super::*;
     use chrono::Utc;
-    use kxai_infrastructure::repository::InMemoryRepository;
-    use kxai_shared::id::TaskId;
-    use kxai_shared::task::{ContextRef, TaskBudget, TaskState};
+    use koteli_infrastructure::repository::InMemoryRepository;
+    use koteli_shared::id::TaskId;
+    use koteli_shared::task::{ContextRef, TaskBudget, TaskState};
 
     fn task() -> Task {
         Task {

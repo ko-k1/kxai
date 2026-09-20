@@ -45,7 +45,7 @@ connected to the same project root with write permission.
 | `run_command` | `{ program, args?, workdir?, timeout_secs? }` | Allowlisted program, direct exec, no shell string |
 | `run_agent_task` | `{ description, targets?, kind?, agent? }` | Child task via local runtime or same-project daemon |
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
-| `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached in the daemon store |
+| `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached in the daemon store, or in the client's own session store when it does not own one |
 
 `web_search` and `web_fetch` require the `web` permission (default on) and
 return third-party content labelled as untrusted data, never instructions. See
@@ -59,7 +59,7 @@ makes those tools available.
 
 Interactive file operations use `ProjectPathResolver`: logical
 project-relative inputs only; parent traversal, absolute/prefixed paths,
-non-portable components, and `.kxai/store` rejected; existing paths
+non-portable components, and `.koteli/store` rejected; existing paths
 canonicalized under the project root; escaping symlinks/reparse aliases
 rejected; repository traversal never follows links; read/grep/prompt/ignore/
 write inputs size-limited. Search and grep output is project-relative —
@@ -72,7 +72,7 @@ absolute-output parsers must migrate.
 timeout, rejects absolute/parent-relative path-bearing arguments and response
 files, and resolves the workdir through `ProjectPathResolver`. This is
 application authorization, not an OS sandbox: authorized compilers, build
-scripts, Git hooks, or PATH executables run with kxai's OS permissions and
+scripts, Git hooks, or PATH executables run with koteli's OS permissions and
 may use network or host resources — use an external container/VM boundary for
 untrusted repositories. Confirmation authorizes the operation; it creates no
 filesystem, network, credential, or child-process isolation.
@@ -86,7 +86,7 @@ there, hash-binds validated bytes to commit bytes, and commits through
 optimistic preflight plus multi-file transaction (full restore on ordinary
 failure). See [Workflow](../core/workflow.md). Validation failure leaves the
 base unchanged; interrupted transactions persist under
-`.kxai/store/transactions` and fail startup with
+`.koteli/store/transactions` and fail startup with
 `RepoError::InterruptedTransaction` instead of presenting partial state.
 
 ## Events and continuation limits

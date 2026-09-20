@@ -20,7 +20,7 @@ loop, records repository writes, emits observation events, and returns
 `AgentOutput`. Writes stay in a private `WorkspaceRepository` until the
 workflow validates and commits the resulting `FileChange` values.
 
-`kxai-application::ApplicationBehaviorFactory` does not construct provider or
+`koteli-application::ApplicationBehaviorFactory` does not construct provider or
 repository adapters inside the agent crate. It resolves the profile/backend,
 creates a capability-scoped workspace and explicit tool catalog, selects the
 prompt/context window, and passes a complete `CodeWorkerInput` to
@@ -28,23 +28,23 @@ prompt/context window, and passes a complete `CodeWorkerInput` to
 
 ## Architecture
 
-Common loop/runtime contracts live in `kxai-core`; application composition and
-concrete adapters stay outside `kxai-agents`.
+Common loop/runtime contracts live in `koteli-core`; application composition and
+concrete adapters stay outside `koteli-agents`.
 
 | Module | Responsibility |
 |--------|----------------|
-| `kxai-core::tool_loop` | Generic model/tool turn loop over `ChatBackend`, `Tool`, `ToolDef`, `ToolCall`, and `ToolResult` |
-| `kxai-core::chat` | Interactive conversation state, destructive-tool confirmation, and chat UI event mapping |
-| `kxai-agents::repository_tools` | Repository-backed `read_file`, `write_file`, `search_files`, and `grep_code` tools |
-| `kxai-agents::worker::context` | Task-shape/path/resource validation and immutable context assembly |
-| `kxai-agents::worker::factory` | Agent-owned `CodeBehaviorFactory` and injected monotonic clock |
-| `kxai-agents::worker` | `CodeWorkerAgent` execution, backend adapter, event observer, and deterministic change extraction |
-| `kxai-agents::coordinator` | One child per distinct writable path with runtime-snapshot outcome reconciliation |
-| `kxai-application::agent` | Profile resolution, backend cache/health, repository scope, and `ApplicationBehaviorFactory` routing |
+| `koteli-core::tool_loop` | Generic model/tool turn loop over `ChatBackend`, `Tool`, `ToolDef`, `ToolCall`, and `ToolResult` |
+| `koteli-core::chat` | Interactive conversation state, destructive-tool confirmation, and chat UI event mapping |
+| `koteli-agents::repository_tools` | Repository-backed `read_file`, `write_file`, `search_files`, and `grep_code` tools |
+| `koteli-agents::worker::context` | Task-shape/path/resource validation and immutable context assembly |
+| `koteli-agents::worker::factory` | Agent-owned `CodeBehaviorFactory` and injected monotonic clock |
+| `koteli-agents::worker` | `CodeWorkerAgent` execution, backend adapter, event observer, and deterministic change extraction |
+| `koteli-agents::coordinator` | One child per distinct writable path with runtime-snapshot outcome reconciliation |
+| `koteli-application::agent` | Profile resolution, backend cache/health, repository scope, and `ApplicationBehaviorFactory` routing |
 
 ## Boundaries
 
-- `kxai-agents` depends only on `kxai-core` and `kxai-shared`. It has no
+- `koteli-agents` depends only on `koteli-core` and `koteli-shared`. It has no
   provider environment/API-key lookup, filesystem adapter, or daemon client.
 - Empty descriptions, zero token budgets, missing/non-file scope, invalid
   repository paths, and multiple writable targets fail before execution with

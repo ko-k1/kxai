@@ -4,11 +4,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_core::repository::Repository;
-use kxai_core::tool::{Tool, ToolDef, ToolResult};
-use kxai_shared::context::truncate_chars;
-use kxai_shared::task::target_includes_path;
-use kxai_shared::text_window::{DEFAULT_LINE_LIMIT, LineWindow, MAX_LINE_LIMIT};
+use koteli_core::repository::Repository;
+use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_shared::context::truncate_chars;
+use koteli_shared::task::target_includes_path;
+use koteli_shared::text_window::{DEFAULT_LINE_LIMIT, LineWindow, MAX_LINE_LIMIT};
 use serde_json::{Value, json};
 
 const MAX_REPOSITORY_TOOL_FILE_BYTES: usize = 1024 * 1024;
@@ -513,8 +513,8 @@ mod tests {
     use std::path::Path;
     use std::sync::Arc;
 
-    use kxai_core::repository::Repository;
-    use kxai_core::tool::{Tool, ToolResult};
+    use koteli_core::repository::Repository;
+    use koteli_core::tool::{Tool, ToolResult};
 
     use crate::test_support::TestRepository;
 

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use kxai_shared::event::Event;
+use koteli_shared::event::Event;
 
 use crate::model::tasks::TaskListModel;
 

@@ -1,19 +1,19 @@
 [package]
-name = "kxai-cli"
+name = "koteli-cli"
 version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "kxai-cli"
+name = "koteli-cli"
 path = "src/main.rs"
 
 [dependencies]
-kxai-shared = { path = "../../crates/shared" }
-kxai-protocol = { path = "../../crates/protocol" }
-kxai-core = { path = "../../crates/core" }
-kxai-infrastructure = { path = "../../crates/infrastructure" }
-kxai-client = { path = "../../crates/client" }
-kxai-application = { path = "../../crates/application" }
+koteli-shared = { path = "../../crates/shared" }
+koteli-protocol = { path = "../../crates/protocol" }
+koteli-core = { path = "../../crates/core" }
+koteli-infrastructure = { path = "../../crates/infrastructure" }
+koteli-client = { path = "../../crates/client" }
+koteli-application = { path = "../../crates/application" }
 tokio.workspace = true
 anyhow.workspace = true
 thiserror.workspace = true

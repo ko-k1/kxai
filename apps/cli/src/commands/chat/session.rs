@@ -1,4 +1,4 @@
-use kxai_core::chat::{ChatConfig, ConversationalAgent};
+use koteli_core::chat::{ChatConfig, ConversationalAgent};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 
 use crate::error::{CliError, CliResult};
@@ -54,7 +54,8 @@ pub(super) async fn run_chat_session(
             _ => {}
         }
 
-        let (tx, mut rx) = tokio::sync::mpsc::channel(kxai_core::chat::CHAT_EVENT_CHANNEL_CAPACITY);
+        let (tx, mut rx) =
+            tokio::sync::mpsc::channel(koteli_core::chat::CHAT_EVENT_CHANNEL_CAPACITY);
 
         let process = agent.process_turn(input, tx);
         tokio::pin!(process);

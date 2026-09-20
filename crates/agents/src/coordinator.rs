@@ -6,14 +6,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kxai_core::agent::{AgentBehavior, AgentOutput};
-use kxai_core::event::EventBus;
-use kxai_core::message::Mailbox;
-use kxai_core::runtime::{RuntimeError, RuntimeHandle};
-use kxai_shared::error::{AgentError, RepoError, SystemError};
-use kxai_shared::id::{AgentId, TaskId};
-use kxai_shared::message::Message as MailboxMessage;
-use kxai_shared::task::{ContextKind, ContextRef, Scope, Task, TaskState};
+use koteli_core::agent::{AgentBehavior, AgentOutput};
+use koteli_core::event::EventBus;
+use koteli_core::message::Mailbox;
+use koteli_core::runtime::{RuntimeError, RuntimeHandle};
+use koteli_shared::error::{AgentError, RepoError, SystemError};
+use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::message::Message as MailboxMessage;
+use koteli_shared::task::{ContextKind, ContextRef, Scope, Task, TaskState};
 
 use crate::task_shape::{FileContextError, validate_file_context_refs};
 use tracing::{info, warn};
@@ -249,7 +249,7 @@ impl CoordinatorAgent {
             token_usage: 0,
             latency_ms: 0,
             model: String::new(),
-            snapshot_id: kxai_shared::id::SnapshotId::new(),
+            snapshot_id: koteli_shared::id::SnapshotId::new(),
         })
     }
 }
@@ -325,9 +325,9 @@ mod tests {
     use std::sync::Mutex;
 
     use chrono::Utc;
-    use kxai_core::agent::AgentBehavior;
-    use kxai_shared::message::Message;
-    use kxai_shared::task::{TaskBudget, ToolPermissions};
+    use koteli_core::agent::AgentBehavior;
+    use koteli_shared::message::Message;
+    use koteli_shared::task::{TaskBudget, ToolPermissions};
 
     use super::*;
 

@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 use async_trait::async_trait;
-use kxai_core::repository::{Repository, content_hash, validate_workspace_path};
-use kxai_core::validation::WorkspaceView;
-use kxai_shared::error::RepoError;
-use kxai_shared::event::{ChangeProposal, ChangeType, FileChange, FileEntry, RepoSnapshot};
-use kxai_shared::id::{CommitId, SnapshotId};
+use koteli_core::repository::{Repository, content_hash, validate_workspace_path};
+use koteli_core::validation::WorkspaceView;
+use koteli_shared::error::RepoError;
+use koteli_shared::event::{ChangeProposal, ChangeType, FileChange, FileEntry, RepoSnapshot};
+use koteli_shared::id::{CommitId, SnapshotId};
 
 #[derive(Clone)]
 struct StoredSnapshot {
@@ -20,7 +20,7 @@ struct StoredSnapshot {
 /// Thread-safe in-memory repository adapter.
 pub struct InMemoryRepository {
     files: RwLock<HashMap<PathBuf, Vec<u8>>>,
-    proposals: RwLock<HashMap<kxai_shared::id::ProposalId, ChangeProposal>>,
+    proposals: RwLock<HashMap<koteli_shared::id::ProposalId, ChangeProposal>>,
     snapshots: RwLock<HashMap<SnapshotId, StoredSnapshot>>,
 }
 
@@ -138,7 +138,7 @@ impl Repository for InMemoryRepository {
 
     async fn commit(
         &self,
-        proposal_id: kxai_shared::id::ProposalId,
+        proposal_id: koteli_shared::id::ProposalId,
     ) -> Result<CommitId, RepoError> {
         let proposal = {
             let proposals = self.proposals.read().map_err(|e| {

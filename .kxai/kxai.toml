@@ -1,0 +1,51 @@
+# LLM provider: mock, openai, anthropic, gemini, deepseek, groq,
+#   lm-studio, ollama, openrouter, z-ai, 302-ai, opencode-proxy, opencode-zen
+# Defaults to the deterministic offline mock provider.
+# llm_provider = "mock"
+
+# API key — can also be set via {PROVIDER}_API_KEY or KXAI_LLM_API_KEY.
+# LM Studio authentication is optional unless enabled in LM Studio settings.
+# llm_api_key = "sk-..."
+
+# Model override (providers with a preset default may omit it)
+# llm_model = "claude-sonnet-4-20250514"
+
+# Base URL override (provider-dependent default)
+# llm_base_url = "https://api.anthropic.com"
+
+# Optional temperature (omitted unless configured)
+# llm_temperature = 0.7
+
+# Provider context window in tokens. Leave unset when unknown.
+# context_window = 200000
+
+# Compact before queued user turns at this occupancy (51–95).
+auto_compact = true
+auto_compact_threshold = 80
+
+# TCP port (default 42137)
+# port = 42137
+
+# Worker threads (default 5)
+# workers = 5
+
+# HTTP dashboard port (default 42138)
+# http_port = 42138
+
+# Repository mode: project (default) or memory (explicit volatile mode)
+# repository_mode = "project"
+
+# Repository path, resolved relative to the daemon project root in project mode
+# repo_path = "."
+
+# Repository-store limits (unrelated to process isolation)
+# [sandbox]
+# max_blob_size = 1_048_576
+
+# OCI process sandbox. The image must already exist locally; kxai never pulls it.
+# [agent_shell]
+# mode = "transactional_host" # default; disabled or oci are also available
+#
+# [agent_sandbox]
+# runtime = "auto"
+# image = "project-selected-local-image"

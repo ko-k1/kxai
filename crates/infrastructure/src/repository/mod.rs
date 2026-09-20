@@ -1,6 +1,6 @@
 //! Repository adapters.
 //!
-//! Repository ports and workspace invariants are owned by `kxai-core`; this
+//! Repository ports and workspace invariants are owned by `koteli-core`; this
 //! module exposes only concrete infrastructure implementations and their store
 //! configuration.
 

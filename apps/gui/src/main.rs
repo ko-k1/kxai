@@ -12,7 +12,7 @@ use tracing_subscriber::EnvFilter;
 use crate::app::App;
 
 #[derive(Parser)]
-#[command(name = "kxai-gui", about = "Kxai GUI client")]
+#[command(name = "koteli-gui", about = "Koteli GUI client")]
 struct Args {
     /// Show the event log / terminal output panel
     #[arg(short, long)]
@@ -32,7 +32,7 @@ fn setup_console(verbose: bool) {
             if AttachConsole(0xFFFFFFFF) == 0 {
                 // No parent console — create a new one (launched by double-click)
                 AllocConsole();
-                let title: Vec<u16> = "kxai-gui [verbose]\0".encode_utf16().collect();
+                let title: Vec<u16> = "koteli-gui [verbose]\0".encode_utf16().collect();
                 SetConsoleTitleW(title.as_ptr());
             }
         }
@@ -49,7 +49,7 @@ fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,kxai_gui=debug")),
+                .unwrap_or_else(|_| EnvFilter::new("info,koteli_gui=debug")),
         )
         .init();
 
@@ -68,7 +68,7 @@ fn main() {
                     cx,
                 )),
                 titlebar: Some(TitlebarOptions {
-                    title: Some("kxai".into()),
+                    title: Some("koteli".into()),
                     appears_transparent: false,
                     ..Default::default()
                 }),

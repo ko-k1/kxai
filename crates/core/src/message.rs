@@ -1,5 +1,5 @@
-use kxai_shared::id::AgentId;
-use kxai_shared::message::Message;
+use koteli_shared::id::AgentId;
+use koteli_shared::message::Message;
 use tokio::sync::mpsc;
 
 const MAILBOX_CAPACITY: usize = 64;

@@ -1,7 +1,7 @@
 //! Search backends behind `web_search`.
 //!
 //! The backend is chosen from the environment so no key ever lives in the
-//! repository: an explicit `KXAI_WEB_SEARCH_PROVIDER`, otherwise the first
+//! repository: an explicit `KOTELI_WEB_SEARCH_PROVIDER`, otherwise the first
 //! configured provider, otherwise the keyless DuckDuckGo fallback.
 
 use reqwest::{Method, Url};
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use super::html;
 use super::net;
 
-const PROVIDER_ENV: &str = "KXAI_WEB_SEARCH_PROVIDER";
+const PROVIDER_ENV: &str = "KOTELI_WEB_SEARCH_PROVIDER";
 const BRAVE_KEY_ENV: &str = "BRAVE_SEARCH_API_KEY";
 const TAVILY_KEY_ENV: &str = "TAVILY_API_KEY";
 const SEARXNG_URL_ENV: &str = "SEARXNG_BASE_URL";

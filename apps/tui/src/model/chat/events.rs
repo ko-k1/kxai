@@ -2,11 +2,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Local;
-use kxai_core::chat::{
+use koteli_core::chat::{
     CHAT_EVENT_CHANNEL_CAPACITY, ChatBackend, ChatConfig, ChatEvent, ConfirmationAction,
     ConversationalAgent, FailedTurn,
 };
-use kxai_core::tool::{AgentToolRuntime, ChatMessage};
+use koteli_core::tool::{AgentToolRuntime, ChatMessage};
 use tokio::sync::mpsc;
 
 use crate::model::thinking::{ThinkingAnimation, ThinkingPattern};
@@ -768,7 +768,7 @@ impl ChatModel {
         self.last_seen_token_usage = 0;
         self.pending_response_footer = None;
         self.active_failed_turn = retry.clone().or_else(|| {
-            Some(kxai_core::chat::FailedTurn::prepared(
+            Some(koteli_core::chat::FailedTurn::prepared(
                 prepared.clone(),
                 messages.len(),
             ))
@@ -857,11 +857,11 @@ impl ChatModel {
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use kxai_core::chat::ChatResponse;
-    use kxai_core::chat::ChatRetryStatus;
-    use kxai_core::chat::LlmRequestContext;
-    use kxai_core::tool::ToolDef;
-    use kxai_shared::error::ProviderErrorKind;
+    use koteli_core::chat::ChatResponse;
+    use koteli_core::chat::ChatRetryStatus;
+    use koteli_core::chat::LlmRequestContext;
+    use koteli_core::tool::ToolDef;
+    use koteli_shared::error::ProviderErrorKind;
 
     /// Render a footer together with its anchor, as a closed turn does.
     fn push_footer(chat: &mut ChatModel, after_message_count: usize, text: &str) {
@@ -887,7 +887,7 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+        ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
             Ok(ChatResponse {
                 content: String::new(),
                 reasoning: String::new(),
@@ -911,7 +911,7 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+        ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
             Ok(ChatResponse {
                 content: "ok".into(),
                 reasoning: String::new(),
@@ -929,7 +929,7 @@ mod tests {
             system_prompt: Option<&str>,
             tools: &[ToolDef],
             request_context: &LlmRequestContext,
-        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+        ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
             *self.conversation_id.lock().unwrap() = request_context.conversation_id.clone();
             self.chat(messages, system_prompt, tools).await
         }
@@ -1343,7 +1343,7 @@ mod tests {
             action: None,
         });
         push_footer(&mut chat, 1, "Ask|big-pickle|0s|error: boom");
-        chat.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("hello")],
             0,
         ));
@@ -1407,7 +1407,7 @@ mod tests {
             action: None,
         });
         push_footer(&mut chat, 0, "Plan|qwen-1|3s|interrupted");
-        chat.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("retry me")],
             0,
         ));
@@ -1479,7 +1479,7 @@ mod tests {
     #[tokio::test]
     async fn observe_matching_prompt_continues_without_duplicating() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
-        chat.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("retry me")],
             0,
         ));
@@ -1519,7 +1519,7 @@ mod tests {
     #[tokio::test]
     async fn observe_missing_prompt_still_sends_it_once() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
-        chat.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("retry me")],
             0,
         ));
@@ -1561,7 +1561,7 @@ mod tests {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         chat.messages.push(ChatMessage::assistant("prior"));
         // State as after reopen with a staged retry: prepared failed turn.
-        chat.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("retry me")],
             1,
         ));
@@ -1810,7 +1810,7 @@ mod tests {
             action: None,
         });
         push_footer(&mut chat, 1, "Ask|big-pickle|0s|error: boom");
-        chat.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("hi")],
             0,
         ));
@@ -1832,7 +1832,7 @@ mod tests {
         // ...then the user detaches (esc) while the daemon failure is still
         // in flight, queued behind the abort.
         event_tx
-            .try_send(ChatEvent::Error(kxai_core::chat::ChatFailure::invalid(
+            .try_send(ChatEvent::Error(koteli_core::chat::ChatFailure::invalid(
                 "daemon chat error: boom",
             )))
             .unwrap();
@@ -1948,7 +1948,7 @@ mod tests {
         chat.agent_busy = true;
         chat.thinking_started_at = Some(Instant::now());
 
-        tx.try_send(ChatEvent::Error(kxai_core::chat::ChatFailure::invalid(
+        tx.try_send(ChatEvent::Error(koteli_core::chat::ChatFailure::invalid(
             "boom",
         )))
         .unwrap();
@@ -1969,7 +1969,7 @@ mod tests {
         chat.agent_busy = true;
         chat.thinking_started_at = Some(Instant::now());
 
-        tx.try_send(ChatEvent::Error(kxai_core::chat::ChatFailure::invalid(
+        tx.try_send(ChatEvent::Error(koteli_core::chat::ChatFailure::invalid(
             "chat session interrupted",
         )))
         .unwrap();
@@ -2022,7 +2022,7 @@ mod tests {
         chat.model_name = "qwen-3".into();
         chat.agent_busy = true;
         chat.active_turn_had_tool = false;
-        chat.active_failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.active_failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("interrupted prompt")],
             1,
         ));
@@ -2053,7 +2053,7 @@ mod tests {
 
     #[test]
     fn second_interrupt_keeps_staged_retry_without_rewriting_it() {
-        use kxai_core::chat::FailedTurn;
+        use koteli_core::chat::FailedTurn;
 
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         // State after a merged interrupt + sync: prompt in history,
@@ -2104,7 +2104,7 @@ mod tests {
         chat.model_name = "qwen-3".into();
         // First interrupted turn merges its prompt; footer anchors after it.
         chat.agent_busy = true;
-        chat.active_failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.active_failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("h")],
             0,
         ));
@@ -2115,7 +2115,7 @@ mod tests {
 
         // Second interrupted turn: the earlier footer must NOT shift.
         chat.agent_busy = true;
-        chat.active_failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.active_failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("e")],
             1,
         ));
@@ -2136,7 +2136,7 @@ mod tests {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         chat.agent_busy = true;
         chat.active_turn_had_tool = true;
-        chat.active_failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.active_failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("risky prompt")],
             0,
         ));
@@ -2167,8 +2167,8 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
-            Err(kxai_core::chat::ChatFailure::invalid("boom"))
+        ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
+            Err(koteli_core::chat::ChatFailure::invalid("boom"))
         }
     }
 
@@ -2242,7 +2242,7 @@ mod tests {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         chat.model_name = "qwen-3".into();
         chat.agent_busy = true;
-        chat.active_failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.active_failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("doomed prompt")],
             0,
         ));
@@ -2267,7 +2267,7 @@ mod tests {
     fn sending_new_turn_replaces_staged_retry_with_write_ahead() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         chat.agent_busy = true;
-        chat.active_failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.active_failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("old prompt")],
             0,
         ));
@@ -2296,7 +2296,7 @@ mod tests {
         // Observation grew history past an abandoned prepared retry whose
         // prompt is absent: sending must still preserve it.
         chat.messages.push(ChatMessage::assistant("foreign answer"));
-        chat.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("lost prompt")],
             0,
         ));
@@ -2313,7 +2313,7 @@ mod tests {
         // Observation already picked the prompt up: abandoning must not
         // append it a second time.
         chat.messages.push(ChatMessage::user("same prompt"));
-        chat.failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("same prompt")],
             0,
         ));
@@ -2328,7 +2328,7 @@ mod tests {
     fn interrupt_merges_prompt_before_any_new_send() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         chat.agent_busy = true;
-        chat.active_failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.active_failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("first prompt")],
             0,
         ));
@@ -2462,7 +2462,7 @@ mod tests {
         chat.result_rx = result_rx;
         chat.agent_busy = true;
         event_tx
-            .try_send(ChatEvent::Error(kxai_core::chat::ChatFailure::invalid(
+            .try_send(ChatEvent::Error(koteli_core::chat::ChatFailure::invalid(
                 "boom",
             )))
             .unwrap();
@@ -2495,7 +2495,7 @@ mod tests {
         // Another client cancelled while this TUI ran tools: the tool loop's
         // next provider call is refused at the daemon session boundary.
         event_tx
-            .try_send(ChatEvent::Error(kxai_core::chat::ChatFailure::invalid(
+            .try_send(ChatEvent::Error(koteli_core::chat::ChatFailure::invalid(
                 "conversation interrupted",
             )))
             .unwrap();
@@ -2513,7 +2513,7 @@ mod tests {
 
     #[tokio::test]
     async fn attach_after_live_tool_turns_keeps_each_footer_after_its_turn() {
-        use kxai_core::tool::ToolCall;
+        use koteli_core::tool::ToolCall;
 
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         let mut with_tools = ChatMessage::assistant_with_tool_calls(
@@ -2668,7 +2668,7 @@ mod tests {
     async fn retry_after_interrupt_sends_prompt_once() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
         chat.agent_busy = true;
-        chat.active_failed_turn = Some(kxai_core::chat::FailedTurn::prepared(
+        chat.active_failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
             vec![ChatMessage::user("retry me")],
             0,
         ));

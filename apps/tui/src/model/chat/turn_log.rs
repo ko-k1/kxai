@@ -9,8 +9,8 @@
 
 use std::time::Duration;
 
-use kxai_core::tool::{ChatMessage, ChatRole};
-use kxai_shared::context::truncate_chars;
+use koteli_core::tool::{ChatMessage, ChatRole};
+use koteli_shared::context::truncate_chars;
 
 use crate::session::StoredTurnLogEntry;
 
@@ -156,8 +156,10 @@ mod tests {
 
     use async_trait::async_trait;
     use chrono::Utc;
-    use kxai_core::chat::{ChatBackend, ChatConfig, ChatFailure, ChatResponse};
-    use kxai_core::tool::{AgentToolRuntime, Tool, ToolCall, ToolDef, ToolResult, TurnTransaction};
+    use koteli_core::chat::{ChatBackend, ChatConfig, ChatFailure, ChatResponse};
+    use koteli_core::tool::{
+        AgentToolRuntime, Tool, ToolCall, ToolDef, ToolResult, TurnTransaction,
+    };
     use serde_json::{Value, json};
 
     use super::*;

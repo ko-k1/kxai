@@ -1,7 +1,27 @@
 use std::process::Command;
 
 fn binary() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_kxai-cli"))
+    Command::new(env!("CARGO_BIN_EXE_koteli-cli"))
+}
+
+/// Point the child at an empty home so the developer's own `~/.koteli`
+/// cannot decide whether these assertions pass.
+///
+/// The working directory sits inside this home, so project-root discovery
+/// stops there instead of walking out into the developer's own directories.
+/// The project directory the child runs in, placed inside its isolated home
+/// so the upward search for a project root cannot reach the real one.
+fn workspace_dir(directory: &std::path::Path) -> std::path::PathBuf {
+    let workspace = directory.join("home").join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    workspace
+}
+
+fn isolated_home(directory: &std::path::Path) -> [(&'static str, String); 2] {
+    let home = directory.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = home.to_string_lossy().into_owned();
+    [("HOME", home.clone()), ("USERPROFILE", home)]
 }
 
 fn normalized(bytes: &[u8]) -> String {
@@ -42,8 +62,10 @@ fn unsupported_command_is_not_reported_as_success() {
 #[test]
 fn config_validate_without_a_file_is_a_successful_noop() {
     let directory = tempfile::tempdir().unwrap();
+    let workspace = workspace_dir(directory.path());
     let output = binary()
-        .current_dir(directory.path())
+        .current_dir(&workspace)
+        .envs(isolated_home(directory.path()))
         .args(["config", "validate"])
         .output()
         .unwrap();
@@ -55,12 +77,14 @@ fn config_validate_without_a_file_is_a_successful_noop() {
 #[test]
 fn invalid_config_uses_the_invalid_input_exit_category() {
     let directory = tempfile::tempdir().unwrap();
-    let config_directory = directory.path().join(".kxai");
+    let workspace = workspace_dir(directory.path());
+    let config_directory = workspace.join(".koteli");
     std::fs::create_dir(&config_directory).unwrap();
-    std::fs::write(config_directory.join("kxai.toml"), "workers = \"many\"\n").unwrap();
+    std::fs::write(config_directory.join("koteli.toml"), "workers = \"many\"\n").unwrap();
 
     let output = binary()
-        .current_dir(directory.path())
+        .current_dir(&workspace)
+        .envs(isolated_home(directory.path()))
         .args(["config", "validate"])
         .output()
         .unwrap();
@@ -72,8 +96,10 @@ fn invalid_config_uses_the_invalid_input_exit_category() {
 #[test]
 fn json_config_output_is_one_parseable_document() {
     let directory = tempfile::tempdir().unwrap();
+    let workspace = workspace_dir(directory.path());
     let output = binary()
-        .current_dir(directory.path())
+        .current_dir(&workspace)
+        .envs(isolated_home(directory.path()))
         .args(["--output", "json", "config", "validate"])
         .output()
         .unwrap();
@@ -106,7 +132,7 @@ fn self_contained_chat_bootstraps_and_exits_cleanly_on_eof() {
         .unwrap();
 
     assert!(output.status.success());
-    assert!(normalized(&output.stdout).contains("kxai chat"));
+    assert!(normalized(&output.stdout).contains("koteli chat"));
 }
 
 #[test]

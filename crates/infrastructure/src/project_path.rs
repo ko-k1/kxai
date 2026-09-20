@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use kxai_core::repository::{is_reserved_repository_path, validate_workspace_path};
+use koteli_core::repository::{is_reserved_repository_path, validate_workspace_path};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProjectPathError {
@@ -252,11 +252,11 @@ mod tests {
             Err(ProjectPathError::InvalidPath { .. })
         ));
         assert!(matches!(
-            resolver.resolve_write(".kxai/store/secret"),
+            resolver.resolve_write(".koteli/store/secret"),
             Err(ProjectPathError::InvalidPath { .. })
         ));
         assert!(matches!(
-            resolver.resolve_write(".KXAI/STORE/secret"),
+            resolver.resolve_write(".KOTELI/STORE/secret"),
             Err(ProjectPathError::InvalidPath { .. })
         ));
     }
@@ -358,10 +358,10 @@ mod tests {
         use std::os::unix::fs::symlink;
 
         let root = tempfile::tempdir().unwrap();
-        fs::create_dir_all(root.path().join(".kxai/store")).unwrap();
-        fs::write(root.path().join(".kxai/store/secret"), b"secret").unwrap();
+        fs::create_dir_all(root.path().join(".koteli/store")).unwrap();
+        fs::write(root.path().join(".koteli/store/secret"), b"secret").unwrap();
         symlink(
-            root.path().join(".kxai/store"),
+            root.path().join(".koteli/store"),
             root.path().join("store-alias"),
         )
         .unwrap();
@@ -409,10 +409,10 @@ mod tests {
         use std::os::windows::fs::symlink_dir;
 
         let root = tempfile::tempdir().unwrap();
-        fs::create_dir_all(root.path().join(".kxai/store")).unwrap();
-        fs::write(root.path().join(".kxai/store/secret"), b"secret").unwrap();
+        fs::create_dir_all(root.path().join(".koteli/store")).unwrap();
+        fs::write(root.path().join(".koteli/store/secret"), b"secret").unwrap();
         if let Err(error) = symlink_dir(
-            root.path().join(".kxai/store"),
+            root.path().join(".koteli/store"),
             root.path().join("store-alias"),
         ) {
             if matches!(

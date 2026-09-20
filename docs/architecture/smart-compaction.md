@@ -73,7 +73,7 @@ session index.
 New compaction archives are structured version-1 JSON documents under:
 
 ```text
-.kxai/session/{session-id}/compactions/{uuid}-raw.json
+~/.koteli/session/{session-id}/compactions/{uuid}-raw.json
 ```
 
 An archive records session ID, creation time, raw/replacement counts,
@@ -82,7 +82,7 @@ removed messages. Existing legacy `*-raw.jsonl` archives remain untouched.
 
 Archive, message log, and `sessions.json` updates are one recoverable
 transaction. Stage files and a committed manifest live temporarily under
-`.kxai/session/.transactions/`. Startup replays a partially applied committed
+`~/.koteli/session/.transactions/`. Startup replays a partially applied committed
 transaction and removes an uncommitted staging directory.
 
 See the [0.1.0 compatibility migration

@@ -1,18 +1,18 @@
 use async_trait::async_trait;
-use kxai_application::protocol_conversion::{
+use koteli_application::protocol_conversion::{
     chat_failure_to_core, chat_request_from_core, chat_request_to_core, chat_response_to_core,
     chat_stream_delta_to_core,
 };
-use kxai_client::{ClientError, DaemonClient};
-use kxai_core::chat::{
+use koteli_client::{ClientError, DaemonClient};
+use koteli_core::chat::{
     CHAT_EVENT_CHANNEL_CAPACITY, CHAT_STREAM_CHANNEL_CAPACITY, ChatBackend, ChatEvent, ChatFailure,
     ChatResponse, ChatStreamDelta, LlmRequestContext,
 };
-use kxai_core::tool::{ChatMessage, ToolDef};
-use kxai_protocol::{
+use koteli_core::tool::{ChatMessage, ToolDef};
+use koteli_protocol::{
     ChatSessionCancelledResult, ChatSessionResolveResult, ChatSessionStatus, DaemonEndpoint,
 };
-use kxai_shared::error::{LLMError, ProviderErrorKind};
+use koteli_shared::error::{LLMError, ProviderErrorKind};
 use tokio::sync::{mpsc, oneshot};
 
 use super::{ChatSessionLedger, SharedDaemonEndpoint};
@@ -41,7 +41,7 @@ impl DaemonChatBackend {
 
     async fn connect(&self) -> Result<DaemonClient, ChatFailure> {
         let endpoint = self.endpoint.current().ok_or_else(|| {
-            daemon_failure("daemon not connected; start kxaid or reconnect from the TUI")
+            daemon_failure("daemon not connected; start kotelid or reconnect from the TUI")
         })?;
         DaemonClient::connect_endpoint(endpoint)
             .await
@@ -128,8 +128,8 @@ impl ChatBackend for DaemonChatBackend {
                     .chat_session_attach(started.session_id, started.next_cursor, wire_tx)
                     .await
             }
-            Err(kxai_client::ClientError::Daemon {
-                code: Some(kxai_protocol::ProtocolErrorCode::MethodNotFound),
+            Err(koteli_client::ClientError::Daemon {
+                code: Some(koteli_protocol::ProtocolErrorCode::MethodNotFound),
                 ..
             }) => {
                 // Compatibility with daemons predating shared chat sessions.
@@ -146,15 +146,15 @@ impl ChatBackend for DaemonChatBackend {
     }
 }
 
-fn client_failure(error: kxai_client::ClientError) -> ChatFailure {
+fn client_failure(error: koteli_client::ClientError) -> ChatFailure {
     match error {
-        kxai_client::ClientError::Chat(failure) => chat_failure_to_core(*failure),
+        koteli_client::ClientError::Chat(failure) => chat_failure_to_core(*failure),
         error => daemon_failure(error.to_string()),
     }
 }
 
 fn daemon_failure(message: impl Into<String>) -> ChatFailure {
-    LLMError::provider_error("kxaid", ProviderErrorKind::Network, None, None, message).into()
+    LLMError::provider_error("kotelid", ProviderErrorKind::Network, None, None, message).into()
 }
 
 /// Resolve the conversation's newest daemon session and, when it holds
@@ -179,19 +179,19 @@ pub(crate) async fn observe_live_conversation(
     for attempt in 0..resolve_attempts {
         let candidate = match client.chat_session_resolve(&conversation_id).await {
             Ok(binding) => binding,
-            Err(kxai_client::ClientError::Daemon {
-                code: Some(kxai_protocol::ProtocolErrorCode::MethodNotFound),
+            Err(koteli_client::ClientError::Daemon {
+                code: Some(koteli_protocol::ProtocolErrorCode::MethodNotFound),
                 ..
             }) => return Ok(None),
-            Err(kxai_client::ClientError::Daemon {
-                code: Some(kxai_protocol::ProtocolErrorCode::NotFound),
+            Err(koteli_client::ClientError::Daemon {
+                code: Some(koteli_protocol::ProtocolErrorCode::NotFound),
                 ..
             }) if attempt + 1 < resolve_attempts => {
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 continue;
             }
-            Err(kxai_client::ClientError::Daemon {
-                code: Some(kxai_protocol::ProtocolErrorCode::NotFound),
+            Err(koteli_client::ClientError::Daemon {
+                code: Some(koteli_protocol::ProtocolErrorCode::NotFound),
                 ..
             }) => return Ok(None),
             Err(error) => return Err(error.to_string()),
@@ -382,7 +382,7 @@ async fn follow_live_conversation(
 /// Forward one observed stream delta; `false` once the observer is gone.
 async fn forward_observed_delta(
     event_tx: &mpsc::Sender<ChatEvent>,
-    delta: kxai_protocol::ChatStreamDelta,
+    delta: koteli_protocol::ChatStreamDelta,
 ) -> bool {
     let delta = chat_stream_delta_to_core(delta);
     if let Some(retry) = delta.retry
@@ -443,8 +443,8 @@ async fn finish_observation_terminal(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kxai_protocol::frame as transport;
-    use kxai_protocol::{
+    use koteli_protocol::frame as transport;
+    use koteli_protocol::{
         ChatCompletionResult, ChatRetryStatus, ChatSessionDelta, ChatSessionDeltaFrame,
         ChatSessionStartResult, ChatSessionStatus, DaemonEndpoint, RequestEnvelope,
         ResponseEnvelope, RpcMethod,
@@ -715,7 +715,7 @@ mod tests {
                 &mut control,
                 &ResponseEnvelope::coded_err(
                     early_resolve.id,
-                    kxai_protocol::ProtocolErrorCode::NotFound,
+                    koteli_protocol::ProtocolErrorCode::NotFound,
                     "binding is not registered yet",
                 ),
             )
@@ -734,12 +734,12 @@ mod tests {
                         session_id: "live-provider-call".into(),
                         status: ChatSessionStatus::Running,
                         next_cursor: 0,
-                        request: kxai_protocol::ChatCompletionParams {
+                        request: koteli_protocol::ChatCompletionParams {
                             profile_name: Some("architect".into()),
-                            messages: vec![kxai_protocol::ChatMessage::user("question")],
+                            messages: vec![koteli_protocol::ChatMessage::user("question")],
                             system_prompt: None,
                             tools: Vec::new(),
-                            request_context: kxai_protocol::LlmRequestContext {
+                            request_context: koteli_protocol::LlmRequestContext {
                                 conversation_id: Some("persisted-session".into()),
                                 ..Default::default()
                             },
@@ -870,12 +870,12 @@ mod tests {
                         session_id: "cancelled-provider-call".into(),
                         status: ChatSessionStatus::Running,
                         next_cursor: 0,
-                        request: kxai_protocol::ChatCompletionParams {
+                        request: koteli_protocol::ChatCompletionParams {
                             profile_name: Some("architect".into()),
-                            messages: vec![kxai_protocol::ChatMessage::user("question")],
+                            messages: vec![koteli_protocol::ChatMessage::user("question")],
                             system_prompt: None,
                             tools: Vec::new(),
-                            request_context: kxai_protocol::LlmRequestContext {
+                            request_context: koteli_protocol::LlmRequestContext {
                                 conversation_id: Some("cancelled-session".into()),
                                 ..Default::default()
                             },
@@ -902,7 +902,7 @@ mod tests {
                 &mut attachment,
                 &ResponseEnvelope::coded_err(
                     attach.id,
-                    kxai_protocol::ProtocolErrorCode::Conflict,
+                    koteli_protocol::ProtocolErrorCode::Conflict,
                     "chat session interrupted",
                 ),
             )
@@ -956,7 +956,7 @@ mod tests {
 
     #[test]
     fn interrupted_error_detects_user_cancellation_failure() {
-        let chat = ClientError::Chat(Box::new(kxai_protocol::ChatFailure::invalid(
+        let chat = ClientError::Chat(Box::new(koteli_protocol::ChatFailure::invalid(
             "chat session interrupted",
         )));
         assert!(is_interrupted_error(&chat));
@@ -964,7 +964,7 @@ mod tests {
 
     #[test]
     fn interrupted_error_ignores_unrelated_failures() {
-        let chat = ClientError::Chat(Box::new(kxai_protocol::ChatFailure::invalid(
+        let chat = ClientError::Chat(Box::new(koteli_protocol::ChatFailure::invalid(
             "upstream provider refused",
         )));
         assert!(!is_interrupted_error(&chat));
@@ -1012,12 +1012,12 @@ mod tests {
                     session_id: session_id.into(),
                     status,
                     next_cursor: 0,
-                    request: kxai_protocol::ChatCompletionParams {
+                    request: koteli_protocol::ChatCompletionParams {
                         profile_name: Some("architect".into()),
-                        messages: vec![kxai_protocol::ChatMessage::user("question")],
+                        messages: vec![koteli_protocol::ChatMessage::user("question")],
                         system_prompt: None,
                         tools: Vec::new(),
-                        request_context: kxai_protocol::LlmRequestContext {
+                        request_context: koteli_protocol::LlmRequestContext {
                             conversation_id: Some("conversation".into()),
                             ..Default::default()
                         },
@@ -1124,7 +1124,7 @@ mod tests {
                         reasoning: String::new(),
                         reasoning_signature: None,
                         provider_state: None,
-                        tool_calls: vec![kxai_protocol::ToolCall {
+                        tool_calls: vec![koteli_protocol::ToolCall {
                             id: "call-1".into(),
                             name: "read_file".into(),
                             args: serde_json::json!({}),
@@ -1210,7 +1210,7 @@ mod tests {
                 &mut attachment,
                 &ResponseEnvelope::coded_err(
                     attach.id,
-                    kxai_protocol::ProtocolErrorCode::Conflict,
+                    koteli_protocol::ProtocolErrorCode::Conflict,
                     "chat session interrupted",
                 ),
             )

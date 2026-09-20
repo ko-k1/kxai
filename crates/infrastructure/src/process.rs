@@ -419,13 +419,13 @@ mod tests {
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "[IO.File]::WriteAllText($env:KXAI_TEST_STARTED_PATH, 'started'); \
+            "[IO.File]::WriteAllText($env:KOTELI_TEST_STARTED_PATH, 'started'); \
              Start-Sleep -Milliseconds 500; \
-             [IO.File]::WriteAllText($env:KXAI_TEST_COMPLETED_PATH, 'completed')",
+             [IO.File]::WriteAllText($env:KOTELI_TEST_COMPLETED_PATH, 'completed')",
         ]);
         command
-            .env("KXAI_TEST_STARTED_PATH", started)
-            .env("KXAI_TEST_COMPLETED_PATH", completed);
+            .env("KOTELI_TEST_STARTED_PATH", started)
+            .env("KOTELI_TEST_COMPLETED_PATH", completed);
         command
     }
 

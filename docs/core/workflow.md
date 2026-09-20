@@ -61,14 +61,14 @@ incomplete outcome snapshot cannot be treated as success.
 `WorkspaceView` validates and normalizes the change set:
 
 - unique portable project-relative paths;
-- no repository-internal `.kxai/store` path;
+- no repository-internal `.koteli/store` path;
 - no old hash on create;
 - required old hash on modify/delete;
 - no replacement bytes on delete;
 - no rename operation.
 
 `CommandValidationPipeline` copies the repository to a temporary directory,
-excluding `.git`, `target`, and `.kxai/store`, refuses links/reparse points,
+excluding `.git`, `target`, and `.koteli/store`, refuses links/reparse points,
 checks each modify/delete original hash, and applies the proposed bytes there.
 Cargo commands use that temporary directory and a temporary target directory.
 The base checkout is not the command working directory.
@@ -117,7 +117,7 @@ The workflow creates a `ChangeProposal` only after scope and validation pass.
 Filesystem commit stages all new bytes and backs up every affected original
 before installation. Ordinary mid-commit failures restore all changed files.
 
-An interruption may leave `.kxai/store/transactions/<id>`. Repository startup
+An interruption may leave `.koteli/store/transactions/<id>`. Repository startup
 then returns `RepoError::InterruptedTransaction` and preserves the residue
 instead of claiming a healthy tree. Automatic crash replay is not implemented.
 

@@ -2,9 +2,9 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_client::{ClientError, DaemonClient, DaemonEndpoint, EventStream};
-use kxai_protocol::{EventFrame, SubmitTaskParams, SubscribeFilter, TaskSummary};
-use kxai_shared::id::TaskId;
+use koteli_client::{ClientError, DaemonClient, DaemonEndpoint, EventStream};
+use koteli_protocol::{EventFrame, SubmitTaskParams, SubscribeFilter, TaskSummary};
+use koteli_shared::id::TaskId;
 use tokio::sync::{Mutex, mpsc, watch};
 
 use crate::model::ConnectionTarget;
@@ -44,7 +44,7 @@ impl ClientDaemonGateway {
                 DaemonClient::connect_endpoint(endpoint.clone()).await?
             }
             ConnectionTarget::EndpointFile(path) => {
-                let endpoint = kxai_client::discovery::read_endpoint_file(Path::new(path))?;
+                let endpoint = koteli_client::discovery::read_endpoint_file(Path::new(path))?;
                 DaemonClient::connect_endpoint(endpoint).await?
             }
         };
@@ -121,8 +121,8 @@ pub async fn forward_events(
 
 #[cfg(test)]
 mod tests {
-    use kxai_protocol::frame::{recv_frame, send_frame};
-    use kxai_protocol::{RequestEnvelope, ResponseEnvelope, RpcMethod, SubmitTaskParams};
+    use koteli_protocol::frame::{recv_frame, send_frame};
+    use koteli_protocol::{RequestEnvelope, ResponseEnvelope, RpcMethod, SubmitTaskParams};
     use tokio::net::{TcpListener, TcpStream};
 
     use super::*;
@@ -138,8 +138,8 @@ mod tests {
             port: 43199,
             pid: 7,
             version: "phase-11".into(),
-            endpoint_version: kxai_protocol::CURRENT_ENDPOINT_VERSION,
-            protocol_version: Some(kxai_protocol::CURRENT_PROTOCOL_VERSION),
+            endpoint_version: koteli_protocol::CURRENT_ENDPOINT_VERSION,
+            protocol_version: Some(koteli_protocol::CURRENT_PROTOCOL_VERSION),
             instance_id: Some("gui-gateway".into()),
             started_at_unix_ms: None,
             project_root: Some("C:/project".into()),

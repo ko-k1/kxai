@@ -1,3 +1,3 @@
 //! Agent request and result DTOs.
 
-pub use kxai_shared::protocol::agent::*;
+pub use koteli_shared::protocol::agent::*;

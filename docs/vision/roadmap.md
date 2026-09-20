@@ -34,12 +34,12 @@ labels describe product scope, not release promises:
   and green on the current Windows toolchain.
 - Workspace/security refactoring (refactor Phase 2) is implemented and green.
 - The target package skeleton (refactor Phase 3) is implemented with
-  `kxai-protocol`, `kxai-application`, and CI dependency enforcement.
+  `koteli-protocol`, `koteli-application`, and CI dependency enforcement.
 - Versioned shared/protocol decomposition (refactor Phase 4), cohesive
   infrastructure adapters (refactor Phase 5), and validated agent behavior
   decomposition (refactor Phase 6) are implemented. The concrete worker is
   now intentionally file-scoped as `CodeWorkerAgent`; application composition
-  and provider resolution live outside `kxai-agents`.
+  and provider resolution live outside `koteli-agents`.
 - Daemon application ownership (refactor Phase 7), typed client/discovery
   (Phase 8), CLI adapters (Phase 9), TUI state/persistence (Phase 10), and GUI
   isolation/semantic quarantine (Phase 11) are implemented and verified on
@@ -67,11 +67,11 @@ labels describe product scope, not release promises:
 - LLM backends: Anthropic, Gemini, OpenAI-compatible, and deterministic
   `OfflineBackend`, selected through provider configuration
 - Conversational agent with tool-use (search, grep, read, write, run commands)
-- CLI (`kxai`), TUI (`kxai-tui`), daemon (`kxaid`), and Windows-focused GUI
-  task client (`kxai-gui`)
+- CLI (`koteli`), TUI (`koteli`), daemon (`kotelid`), and Windows-focused GUI
+  task client (`koteli-gui`)
 - HTTP REST API + SSE event stream + SPA dashboard
 - TCP IPC protocol with typed method IDs and a neutral bounded
-  length-prefixed JSON codec in `kxai-protocol`
+  length-prefixed JSON codec in `koteli-protocol`
 - Application-level repository/path/process authorization; no OS sandbox
 
 ## Phase 1: Chat-First UX (Current)
@@ -84,7 +84,7 @@ labels describe product scope, not release promises:
 - [ ] Add general-purpose tools: `web_search`, `web_fetch`, `data_analyze`
 
 ### 1.2 Chat as Default Entry Point
-- [x] `kxai` without arguments opens chat session
+- [x] `koteli` without arguments opens chat session
 - [x] Task creation remains available via CLI for power users
 
 ### 1.3 AI-Driven Task Decomposition
@@ -108,7 +108,7 @@ labels describe product scope, not release promises:
 - [x] Include graph events in the all-events SSE stream
 
 ### 2.2 TUI Graph View
-- [x] `Mode::Graph`, graph model, event handling, and renderer in `kxai-tui`
+- [x] `Mode::Graph`, graph model, event handling, and renderer in `koteli`
 - [x] `j`/`k` or arrow navigation and Enter detail expansion
 - [x] Thinking, tool-call, and output accumulation
 - [x] Live update through the daemon TCP event subscription
@@ -124,7 +124,7 @@ labels describe product scope, not release promises:
 
 Status: **Future**.
 
-**Goal:** Make kxai useful for non-developers with a rich tool ecosystem.
+**Goal:** Make koteli useful for non-developers with a rich tool ecosystem.
 
 ### 3.1 Research & OSINT Tools
 - [ ] `web_search` — Search web, return results

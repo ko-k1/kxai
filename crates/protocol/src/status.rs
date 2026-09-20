@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-pub use kxai_shared::protocol::status::DaemonStatusResult;
+pub use koteli_shared::protocol::status::DaemonStatusResult;
 
 /// Endpoint schema assigned to legacy `daemon.json` files with no version.
 pub const LEGACY_ENDPOINT_VERSION: u16 = 0;

@@ -1,9 +1,9 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 
-use kxai_protocol::{DaemonEndpoint, EventFrame, TaskSummary};
-use kxai_shared::event::Event;
-use kxai_shared::id::TaskId;
+use koteli_protocol::{DaemonEndpoint, EventFrame, TaskSummary};
+use koteli_shared::event::Event;
+use koteli_shared::id::TaskId;
 
 pub const EVENT_HISTORY_CAPACITY: usize = 200;
 const THINKING_BUFFER_CAPACITY: usize = 800;

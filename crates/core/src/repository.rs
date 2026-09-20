@@ -3,10 +3,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
-use kxai_shared::error::RepoError;
-use kxai_shared::event::{ChangeProposal, ChangeType, FileChange, RepoSnapshot};
-use kxai_shared::id::{AgentId, CommitId, ProposalId, SnapshotId, TaskId};
-use kxai_shared::task::Task;
+use koteli_shared::error::RepoError;
+use koteli_shared::event::{ChangeProposal, ChangeType, FileChange, RepoSnapshot};
+use koteli_shared::id::{AgentId, CommitId, ProposalId, SnapshotId, TaskId};
+use koteli_shared::task::Task;
 
 use crate::tool::TurnTransaction;
 
@@ -162,7 +162,7 @@ pub fn content_hash(content: &[u8]) -> String {
     blake3::hash(content).to_hex().to_string()
 }
 
-/// Returns whether a repository-relative path addresses Kxai's private
+/// Returns whether a repository-relative path addresses Koteli's private
 /// content-addressed store. The comparison is ASCII case-insensitive so the
 /// policy is identical on case-sensitive and case-insensitive filesystems.
 pub fn is_reserved_repository_path(path: &Path) -> bool {
@@ -173,7 +173,7 @@ pub fn is_reserved_repository_path(path: &Path) -> bool {
     matches!(
         (components.next(), components.next()),
         (Some(first), Some(second))
-            if first.eq_ignore_ascii_case(".kxai")
+            if first.eq_ignore_ascii_case(".koteli")
                 && second.eq_ignore_ascii_case("store")
     )
 }
@@ -461,9 +461,9 @@ pub fn enforce_task_scope(
             return Err(RepoError::WriteDenied {
                 path,
                 agent: agent_id,
-                capability: kxai_shared::capability::Capability {
-                    resource: kxai_shared::capability::ResourcePattern("*".into()),
-                    actions: vec![kxai_shared::capability::Action::Write],
+                capability: koteli_shared::capability::Capability {
+                    resource: koteli_shared::capability::ResourcePattern("*".into()),
+                    actions: vec![koteli_shared::capability::Action::Write],
                 },
             });
         }
@@ -472,14 +472,14 @@ pub fn enforce_task_scope(
         return Err(RepoError::WriteDenied {
             path: PathBuf::from("<empty-scope>"),
             agent: agent_id,
-            capability: kxai_shared::capability::Capability {
-                resource: kxai_shared::capability::ResourcePattern("*".into()),
-                actions: vec![kxai_shared::capability::Action::Write],
+            capability: koteli_shared::capability::Capability {
+                resource: koteli_shared::capability::ResourcePattern("*".into()),
+                actions: vec![koteli_shared::capability::Action::Write],
             },
         });
     }
     for change in changes {
-        if matches!(change.change_type, kxai_shared::event::ChangeType::Rename) {
+        if matches!(change.change_type, koteli_shared::event::ChangeType::Rename) {
             return Err(RepoError::SemanticConflict {
                 affected_traits: vec![],
                 impacted_agents: vec![agent_id],
@@ -494,9 +494,9 @@ mod tests {
     use std::path::Path;
 
     use chrono::Utc;
-    use kxai_shared::event::{ChangeType, FileChange};
-    use kxai_shared::id::{AgentId, TaskId};
-    use kxai_shared::task::{
+    use koteli_shared::event::{ChangeType, FileChange};
+    use koteli_shared::id::{AgentId, TaskId};
+    use koteli_shared::task::{
         ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
     };
 
@@ -557,10 +557,10 @@ mod tests {
 
     #[test]
     fn workspace_paths_reserve_internal_storage_on_every_platform() {
-        for path in [".kxai/store/blob", ".KXAI/STORE/blob", ".KxAi/StOrE"] {
+        for path in [".koteli/store/blob", ".KOTELI/STORE/blob", ".KoTeLi/StOrE"] {
             assert!(validate_workspace_path(Path::new(path)).is_err(), "{path}");
         }
-        assert!(validate_workspace_path(Path::new(".kxai/storehouse/file")).is_ok());
+        assert!(validate_workspace_path(Path::new(".koteli/storehouse/file")).is_ok());
     }
 
     #[test]

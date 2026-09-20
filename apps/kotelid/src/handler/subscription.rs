@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 
-use kxai_application::daemon::{
+use koteli_application::daemon::{
     DaemonApplicationError, EventService, EventServiceError, EventStream, EventStreamFilter,
 };
-use kxai_protocol::{
+use koteli_protocol::{
     EventFrame, EventGap, EventGapFrame, RequestEnvelope, ResponseEnvelope, SubscribeParams,
     SubscribeResult, SubscriptionFrame, UnsubscribeParams, UnsubscribeResult,
 };

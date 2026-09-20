@@ -2,8 +2,8 @@
 
 use async_trait::async_trait;
 use globset::{Glob, GlobSet, GlobSetBuilder};
-use kxai_core::repository::is_reserved_repository_path;
-use kxai_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::repository::is_reserved_repository_path;
+use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -160,7 +160,7 @@ fn visit_dir(
 fn is_ignored(rel: &Path, ignore_set: &Option<GlobSet>) -> bool {
     if rel.starts_with(".git")
         || is_reserved_repository_path(rel)
-        || rel.starts_with(Path::new(".kxai/session"))
+        || rel.starts_with(Path::new(".koteli/session"))
     {
         return true;
     }
@@ -173,7 +173,7 @@ fn is_ignored(rel: &Path, ignore_set: &Option<GlobSet>) -> bool {
 mod tests {
     use std::path::Path;
 
-    use kxai_core::tool::{Tool, ToolResult};
+    use koteli_core::tool::{Tool, ToolResult};
 
     use super::{SearchFiles, visit_repository};
     use crate::project_path::ProjectPathResolver;

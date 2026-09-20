@@ -1,10 +1,10 @@
 //! OpenAI-compatible sampling adapter and private wire representation.
 
 use async_trait::async_trait;
-use kxai_core::model::{ChatStreamDelta, ProviderState};
-use kxai_core::tool::ToolCall;
-use kxai_shared::context::LlmUsage;
-use kxai_shared::error::{LLMError, ProviderErrorKind};
+use koteli_core::model::{ChatStreamDelta, ProviderState};
+use koteli_core::tool::ToolCall;
+use koteli_shared::context::LlmUsage;
+use koteli_shared::error::{LLMError, ProviderErrorKind};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -92,7 +92,7 @@ impl OpenAiCompatibleBackend {
         }
         request
             .header("x-opencode-session", &self.session_id)
-            .header("x-opencode-client", "kxai")
+            .header("x-opencode-client", "koteli")
     }
 
     #[cfg(test)]
@@ -309,7 +309,7 @@ impl OpenAiStreamAccumulator {
             }
             if let Some(content) = choice.delta.content {
                 self.content.push_str(&content);
-                kxai_core::chat::try_send_stream_delta(
+                koteli_core::chat::try_send_stream_delta(
                     stream_tx,
                     ChatStreamDelta::content(content),
                 )
@@ -322,7 +322,7 @@ impl OpenAiStreamAccumulator {
                 .filter(|text| !text.is_empty())
             {
                 self.reasoning.push_str(&delta);
-                kxai_core::chat::try_send_stream_delta(
+                koteli_core::chat::try_send_stream_delta(
                     stream_tx,
                     ChatStreamDelta::reasoning(delta),
                 )
@@ -979,7 +979,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
 #[cfg(test)]
 mod usage_tests {
     use super::*;
-    use kxai_shared::context::LlmUsageStatus;
+    use koteli_shared::context::LlmUsageStatus;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -1108,7 +1108,7 @@ mod usage_tests {
         .unwrap();
         assert_eq!(alias.choices[0].delta.reasoning.as_deref(), Some("alias"));
 
-        let (tx, _rx) = tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+        let (tx, _rx) = tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let mut accumulator = OpenAiStreamAccumulator::default();
         assert!(
             accumulator
@@ -1135,7 +1135,7 @@ mod usage_tests {
         let (_, _, _, state) = message.into_parts("openrouter").unwrap();
         assert_eq!(state.unwrap().data["reasoning_details"], encrypted);
 
-        let (tx, _rx) = tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+        let (tx, _rx) = tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let mut accumulator = OpenAiStreamAccumulator::default();
         assert!(accumulator.apply("not json", &tx).is_err());
         assert!(
@@ -1191,7 +1191,7 @@ mod usage_tests {
         // Reasoning (private) vs answer (visible) streaming stays separated
         // even when the chunk carries explicit nulls elsewhere.
         let (tx, mut rx) =
-            tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+            tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let mut accumulator = OpenAiStreamAccumulator::default();
         let zen_like = r#"{"id":"chatcmpl-zen-1-abcdef1234567890","object":"chat.completion.chunk","created":1750000000,"model":"big-pickle","system_fingerprint":"fp_zen_big_pickle_1234567890","choices":[{"index":0,"delta":{"role":"assistant","content":"answer-part","reasoning_content":"reason-part","tool_calls":null},"finish_reason":null}]}"#;
         assert!(zen_like.len() > 265, "repro chunk should cover col 265");
@@ -1285,7 +1285,7 @@ mod usage_tests {
         })
         .unwrap();
         let (tx, mut rx) =
-            tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+            tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
 
         let response = backend
             .think_stream(
@@ -1340,7 +1340,7 @@ mod usage_tests {
         })
         .unwrap();
         let (tx, mut rx) =
-            tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+            tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
 
         let response = backend
             .think_stream(
@@ -1394,7 +1394,7 @@ mod usage_tests {
         })
         .unwrap();
         let (tx, mut rx) =
-            tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+            tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
 
         let response = backend
             .think_stream(
@@ -1489,7 +1489,7 @@ mod usage_tests {
 
         assert_eq!(heads.len(), 2);
         for head in &heads {
-            assert_eq!(header_value(head, "x-opencode-client"), Some("kxai"));
+            assert_eq!(header_value(head, "x-opencode-client"), Some("koteli"));
         }
         let sessions = heads
             .iter()

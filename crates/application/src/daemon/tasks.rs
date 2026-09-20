@@ -4,10 +4,10 @@ use std::path::{Component, Path};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_core::runtime::{RuntimeError, RuntimeHandle};
-use kxai_protocol::{SubmitTaskParams, TaskSummary};
-use kxai_shared::id::TaskId;
-use kxai_shared::task::{
+use koteli_core::runtime::{RuntimeError, RuntimeHandle};
+use koteli_protocol::{SubmitTaskParams, TaskSummary};
+use koteli_shared::id::TaskId;
+use koteli_shared::task::{
     ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
 };
 use tracing::info;
@@ -224,7 +224,7 @@ fn validate_target(index: usize, target: String) -> Result<String, DaemonApplica
         || path
             .components()
             .any(|component| matches!(component, Component::ParentDir | Component::Prefix(_)))
-        || path.starts_with(Path::new(".kxai/store"))
+        || path.starts_with(Path::new(".koteli/store"))
     {
         return Err(DaemonApplicationError::InvalidInput(format!(
             "target at index {index} must stay within the repository"
@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn typed_submission_rejects_empty_and_escaping_targets() {
-        for target in ["", "../outside.rs", ".kxai/store/blob"] {
+        for target in ["", "../outside.rs", ".koteli/store/blob"] {
             let error = build_task(SubmitTaskParams::new("work", [target], "fix")).unwrap_err();
             assert!(matches!(error, DaemonApplicationError::InvalidInput(_)));
         }

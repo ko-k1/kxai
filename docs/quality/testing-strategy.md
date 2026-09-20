@@ -123,13 +123,13 @@ PowerShell, controlled local OpenAI-compatible server for cancellation/
 confirmation/interruption proofs, alternate-screen restoration):
 
 ```powershell
-cargo build -p kxaid
-cargo test -p kxai-tui --test terminal_acceptance -- --ignored --nocapture --test-threads=1
+cargo build -p kotelid
+cargo test -p koteli --test terminal_acceptance -- --ignored --nocapture --test-threads=1
 ```
 
 Per-commit CI: build, test (GUI excluded on Linux CI only), dependency/source
 boundary check. The full gate (fmt, all-target check, strict Clippy, all
-workspace tests, separate `kxai-gui` check, dependency/graph/link
+workspace tests, separate `koteli-gui` check, dependency/graph/link
 enforcement, Criterion pairs, sizes, memory, coverage) is defined in
 `AGENTS.md`; evidence lives in [performance evidence](phase-12-performance-baseline.md).
 No automated percentage thresholds or scheduled real-provider evaluation exist.

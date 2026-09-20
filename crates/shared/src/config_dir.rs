@@ -1,0 +1,125 @@
+//! Where configuration lives, at both levels that matter.
+//!
+//! Everything the product reads or writes for itself sits in a directory named
+//! [`DIR_NAME`], found in exactly two places: the user's home directory, and
+//! the project root. Home holds defaults, the project overrides them, and
+//! nothing else is consulted.
+//!
+//! The layout is identical on every platform. `~/.koteli` on Linux and macOS,
+//! `%USERPROFILE%\.koteli` on Windows — no `APPDATA`, no `XDG_*`. One path to
+//! document, one place to look when a setting does not take effect, and a
+//! config directory that moves with a home directory that gets synced or
+//! copied between machines.
+
+use std::path::{Path, PathBuf};
+
+/// The configuration directory's name at both levels.
+pub const DIR_NAME: &str = ".koteli";
+
+/// The main configuration file inside [`DIR_NAME`].
+pub const CONFIG_FILE: &str = "koteli.toml";
+
+/// Environment overrides read from [`DIR_NAME`].
+pub const ENV_FILE: &str = ".env";
+
+/// The user's `~/.koteli`, or `None` when the home directory is unknown.
+///
+/// A missing home is not an error: the caller falls back to project-level
+/// configuration alone rather than inventing a directory somewhere else.
+pub fn home() -> Option<PathBuf> {
+    home_root().map(|home| home.join(DIR_NAME))
+}
+
+/// A project's `<root>/.koteli`.
+pub fn project(root: &Path) -> PathBuf {
+    root.join(DIR_NAME)
+}
+
+/// The home and project config files, in increasing order of precedence.
+///
+/// Callers read them in order and let each later file override the keys it
+/// sets, so a project states only its differences from the user's defaults.
+pub fn config_files(project_root: &Path) -> Vec<PathBuf> {
+    layered(project_root, CONFIG_FILE)
+}
+
+/// The home and project copies of `name`, in increasing order of precedence.
+///
+/// Only paths whose level exists are returned; both may be absent.
+pub fn layered(project_root: &Path, name: &str) -> Vec<PathBuf> {
+    home()
+        .map(|dir| dir.join(name))
+        .into_iter()
+        .chain(std::iter::once(project(project_root).join(name)))
+        .collect()
+}
+
+/// The highest-precedence existing copy of `name`: the project's, else home's.
+pub fn resolve(project_root: &Path, name: &str) -> Option<PathBuf> {
+    layered(project_root, name)
+        .into_iter()
+        .rev()
+        .find(|path| path.exists())
+}
+
+/// The user's home directory.
+///
+/// Windows reports it as `USERPROFILE`; `HOME` is honored first everywhere
+/// because a user who sets it — under a shell, a container, or a test — means
+/// it, and silently preferring something else would put config where they are
+/// not looking.
+pub fn home_root() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| {
+            cfg!(windows)
+                .then(|| std::env::var_os("USERPROFILE"))
+                .flatten()
+        })
+        .map(PathBuf::from)
+        .filter(|path| !path.as_os_str().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_project_directory_sits_directly_under_the_root() {
+        assert_eq!(
+            project(Path::new("/work/repo")),
+            Path::new("/work/repo/.koteli")
+        );
+    }
+
+    #[test]
+    fn config_files_put_the_project_last_so_it_wins() {
+        let files = config_files(Path::new("/work/repo"));
+
+        assert_eq!(
+            files.last().unwrap(),
+            &PathBuf::from("/work/repo/.koteli/koteli.toml")
+        );
+        // Home is only listed when there is a home directory to list.
+        assert_eq!(files.len(), if home().is_some() { 2 } else { 1 });
+    }
+
+    #[test]
+    fn resolve_prefers_the_project_copy_over_home() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = project(root.path());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("agents.toml"), "").unwrap();
+
+        assert_eq!(
+            resolve(root.path(), "agents.toml"),
+            Some(dir.join("agents.toml"))
+        );
+    }
+
+    #[test]
+    fn resolve_returns_nothing_when_neither_level_has_the_file() {
+        let root = tempfile::tempdir().unwrap();
+
+        assert_eq!(resolve(root.path(), "nothing-here.toml"), None);
+    }
+}

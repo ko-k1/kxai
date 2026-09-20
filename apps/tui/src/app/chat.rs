@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use kxai_core::tool::ChatMessage;
-use kxai_protocol::ChatSessionStatus;
+use koteli_core::tool::ChatMessage;
+use koteli_protocol::ChatSessionStatus;
 use ratatui::layout::Rect;
 use uuid::Uuid;
 
@@ -19,7 +19,7 @@ use crate::supervisor::OwnedTask;
 
 use super::App;
 use super::chat_runtime::{ChatRuntime, build_chat_runtime};
-use super::config::{load_agent_tools, resolve_project_root, resolve_session_kxai_dir};
+use super::config::{load_agent_tools, resolve_project_root, resolve_session_koteli_dir};
 use super::project_context::ProjectContext;
 
 #[derive(Clone, Copy)]
@@ -42,7 +42,7 @@ struct ChatSyncJob {
     pending_retry: Option<Vec<ChatMessage>>,
     pending_retry_allowed: bool,
     has_retry_update: bool,
-    telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
+    telemetry: Option<koteli_shared::context::LlmCallTelemetry>,
 }
 
 pub(super) struct PendingCompaction {
@@ -55,7 +55,7 @@ pub(super) struct PendingCompaction {
     queued_turn: Option<PreparedChatTurn>,
     before_tokens: u64,
     base_usage: u64,
-    base_telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
+    base_telemetry: Option<koteli_shared::context::LlmCallTelemetry>,
     rx: tokio::sync::oneshot::Receiver<CompactorOutput>,
     _task: OwnedTask,
 }
@@ -98,7 +98,7 @@ fn session_title_for_job(job: &ChatSyncJob) -> String {
 struct CompactorOutput {
     summary: Option<String>,
     error: Option<String>,
-    telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
+    telemetry: Option<koteli_shared::context::LlmCallTelemetry>,
     token_usage: u64,
     method: String,
 }
@@ -612,12 +612,12 @@ impl App {
     }
 
     pub(super) fn rebind_session_store_to_daemon(&mut self) {
-        let kxai_dir = resolve_session_kxai_dir(self.connection.daemon.get_project_root());
-        if self.session.store.kxai_dir() == kxai_dir.as_path() {
+        let koteli_dir = resolve_session_koteli_dir(self.connection.daemon.get_project_root());
+        if self.session.store.koteli_dir() == koteli_dir.as_path() {
             return;
         }
 
-        self.session.store = SessionStore::from_kxai_dir(&kxai_dir);
+        self.session.store = SessionStore::from_koteli_dir(&koteli_dir);
         self.shell.sessions.clear();
         self.shell.active_session = None;
         self.chat.pending_live_observations.clear();
@@ -827,7 +827,7 @@ impl App {
     pub(super) fn refresh_chat_runtime(&mut self) {
         let root = self.session.current_dir.clone();
         let project_root = resolve_project_root(Path::new(&root));
-        let ignore_set = kxai_infrastructure::tools::load_agentignore(&project_root);
+        let ignore_set = koteli_infrastructure::tools::load_agentignore(&project_root);
         let daemon_client = self.connection.daemon.daemon_client();
         let daemon_root = self.connection.daemon.get_project_root().map(str::to_owned);
         let profiles = self.connection.daemon.get_agent_profiles().clone();
@@ -1788,14 +1788,14 @@ fn failed_request_already_held(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kxai_protocol::ChatSessionStatus;
+    use koteli_protocol::ChatSessionStatus;
 
     #[tokio::test]
     async fn monitor_skips_tabs_with_pending_compaction() {
         use async_trait::async_trait;
-        use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
-        use kxai_core::tool::ToolDef;
-        use kxai_protocol::DaemonEndpoint;
+        use koteli_core::chat::{ChatBackend, ChatConfig, ChatResponse};
+        use koteli_core::tool::ToolDef;
+        use koteli_protocol::DaemonEndpoint;
         use std::sync::Arc;
 
         struct NoopBackend;
@@ -1803,10 +1803,10 @@ mod tests {
         impl ChatBackend for NoopBackend {
             async fn chat(
                 &self,
-                _messages: &[kxai_core::tool::ChatMessage],
+                _messages: &[koteli_core::tool::ChatMessage],
                 _system_prompt: Option<&str>,
                 _tools: &[ToolDef],
-            ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+            ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
                 Ok(ChatResponse {
                     content: String::new(),
                     reasoning: String::new(),
@@ -1820,7 +1820,7 @@ mod tests {
         }
 
         let root =
-            std::env::temp_dir().join(format!("kxai-monitor-compact-{}", uuid::Uuid::now_v7()));
+            std::env::temp_dir().join(format!("koteli-monitor-compact-{}", uuid::Uuid::now_v7()));
         let mut app = super::super::App::new_disconnected();
         app.session.store = SessionStore::new(&root);
         app.set_chat_model(ChatModel::new(
@@ -1884,7 +1884,7 @@ mod tests {
 
     #[test]
     fn attach_gate_skips_replays_without_new_content() {
-        use kxai_core::tool::ChatMessage;
+        use koteli_core::tool::ChatMessage;
 
         let user = |content: &str| ChatMessage::user(content);
         // Live elsewhere: always attach, even with nothing new.
@@ -1931,7 +1931,7 @@ mod tests {
 
     #[test]
     fn failed_replay_of_held_request_skips_but_new_failures_attach() {
-        use kxai_core::tool::ChatMessage;
+        use koteli_core::tool::ChatMessage;
 
         let hello = || ChatMessage::user("hello");
         let bye = || ChatMessage::user("bye");
@@ -1973,7 +1973,7 @@ mod tests {
 
     fn sync_job_for_title(
         title: Option<&str>,
-        retry: Option<Vec<kxai_core::tool::ChatMessage>>,
+        retry: Option<Vec<koteli_core::tool::ChatMessage>>,
     ) -> ChatSyncJob {
         ChatSyncJob {
             tab_id: 1,
@@ -1995,7 +1995,7 @@ mod tests {
 
     #[test]
     fn session_title_prefers_queued_prompt_then_staged_retry() {
-        use kxai_core::tool::ChatMessage;
+        use koteli_core::tool::ChatMessage;
 
         let job = sync_job_for_title(Some("queued prompt"), None);
         assert_eq!(session_title_for_job(&job), "queued prompt");
@@ -2012,7 +2012,7 @@ mod tests {
 
     #[test]
     fn session_title_falls_back_to_untitled_without_direct_request() {
-        use kxai_core::tool::ChatMessage;
+        use koteli_core::tool::ChatMessage;
 
         let job = sync_job_for_title(Some(" \n\t "), None);
         assert!(session_title_for_job(&job).is_empty());

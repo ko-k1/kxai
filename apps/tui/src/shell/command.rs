@@ -52,7 +52,7 @@ struct WindowsShellEnv {
 impl WindowsShellEnv {
     fn from_process() -> Self {
         Self {
-            tui_shell: std::env::var_os("KXAI_TUI_SHELL"),
+            tui_shell: std::env::var_os("KOTELI_TUI_SHELL"),
             path: std::env::var_os("PATH"),
             pathext: std::env::var_os("PATHEXT"),
             comspec: std::env::var_os("ComSpec"),
@@ -72,7 +72,7 @@ fn resolve_windows_shell(
         }
 
         anyhow::bail!(
-            "KXAI_TUI_SHELL is set to '{}' but it could not be resolved as an executable; set it to an executable path/name, not a full command line, or unset it to use the default shell",
+            "KOTELI_TUI_SHELL is set to '{}' but it could not be resolved as an executable; set it to an executable path/name, not a full command line, or unset it to use the default shell",
             program.to_string_lossy()
         );
     }
@@ -244,7 +244,7 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn kxai_tui_shell_wins_when_valid() {
+    fn koteli_shell_wins_when_valid() {
         let mut env = env_for_test();
         env.tui_shell = Some(OsString::from("custom.exe"));
         let spec =
@@ -257,13 +257,13 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn invalid_kxai_tui_shell_returns_error() {
+    fn invalid_koteli_shell_returns_error() {
         let mut env = env_for_test();
         env.tui_shell = Some(OsString::from("pwsh.exe -NoLogo"));
         let err = resolve_windows_shell(&env, &existing(&[r"C:\bin\pwsh.exe"]))
             .expect_err("invalid override should not fall back");
 
-        assert!(err.to_string().contains("KXAI_TUI_SHELL"));
+        assert!(err.to_string().contains("KOTELI_TUI_SHELL"));
     }
 
     #[cfg(windows)]

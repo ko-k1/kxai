@@ -204,7 +204,7 @@ impl SessionStore {
 mod tests {
     use super::*;
     fn test_root() -> PathBuf {
-        let root = std::env::temp_dir().join(format!("kxai-footers-test-{}", Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!("koteli-footers-test-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&root).unwrap();
         root
     }
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn orphan_recovery_reanchors_interrupted_footer_instead_of_dropping_it() {
-        use kxai_core::tool::ChatMessage;
+        use koteli_core::tool::ChatMessage;
 
         let root = test_root();
         let mut store = SessionStore::new(&root);

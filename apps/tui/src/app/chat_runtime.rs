@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use kxai_core::chat::{ChatBackend, ChatConfig};
-use kxai_core::tool::AgentToolRuntime;
+use koteli_core::chat::{ChatBackend, ChatConfig};
+use koteli_core::tool::AgentToolRuntime;
 
 use crate::daemon::{DaemonHandle, SharedDaemonEndpoint};
 use crate::model::chat::AgentType;
@@ -38,7 +38,7 @@ pub(crate) fn build_chat_runtime(
     let project_root = resolve_project_root(Path::new(root));
     let (backend, model_name, system_prompt, context_window) =
         load_agent_backend(agent_type, daemon, daemon_endpoint);
-    let ignore_set = kxai_infrastructure::tools::load_agentignore(&project_root);
+    let ignore_set = koteli_infrastructure::tools::load_agentignore(&project_root);
     let tools = load_agent_tools(
         agent_type,
         root,

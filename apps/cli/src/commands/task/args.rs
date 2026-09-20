@@ -1,6 +1,6 @@
 use std::path::Component;
 
-use kxai_protocol::SubmitTaskParams;
+use koteli_protocol::SubmitTaskParams;
 
 use crate::commands::init::CliConfig;
 use crate::error::{CliError, CliResult};
@@ -34,7 +34,7 @@ pub(super) fn validate_create_args(args: &TaskCreateArgs) -> CliResult<()> {
             || args.repo_path.is_some())
     {
         return Err(CliError::Unsupported(
-            "runtime/provider overrides are unsupported with --connect; configure kxaid at startup"
+            "runtime/provider overrides are unsupported with --connect; configure kotelid at startup"
                 .into(),
         ));
     }

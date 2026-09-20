@@ -3,11 +3,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_client::DaemonClient;
-use kxai_core::tool::{Tool, ToolDef, ToolResult};
-use kxai_protocol::SubmitTaskParams;
-use kxai_shared::event::Event;
-use kxai_shared::id::TaskId;
+use koteli_client::DaemonClient;
+use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_protocol::SubmitTaskParams;
+use koteli_shared::event::Event;
+use koteli_shared::id::TaskId;
 use serde_json::Value;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
@@ -138,7 +138,7 @@ impl Tool for DaemonRunAgentTask {
         let mut event_stream = {
             let client = self.client.lock().await;
             match client
-                .subscribe_events(kxai_protocol::SubscribeFilter::all())
+                .subscribe_events(koteli_protocol::SubscribeFilter::all())
                 .await
             {
                 Ok(s) => s,

@@ -4,14 +4,14 @@
 //! contract + tool-call framing + close lifecycle) that dominated
 //! `dispatch.rs`. Isolating it leaves `dispatch` as a thin router.
 
-use kxai_application::daemon::{DaemonApplication, DaemonApplicationError};
-use kxai_application::workspace::{WorkspaceCallOutput, WorkspaceId};
-use kxai_protocol::{
+use koteli_application::daemon::{DaemonApplication, DaemonApplicationError};
+use koteli_application::workspace::{WorkspaceCallOutput, WorkspaceId};
+use koteli_protocol::{
     RequestEnvelope, ResponseEnvelope, WorkspaceCallParams, WorkspaceCallResult,
     WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
     WorkspaceToolDef,
 };
-use kxai_shared::id::{AgentId, TaskId};
+use koteli_shared::id::{AgentId, TaskId};
 
 use super::response::{
     params_error_response, parse_params, serialized_response, service_error_response,

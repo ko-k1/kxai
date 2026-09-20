@@ -30,7 +30,7 @@ The backend is selected from the environment, so no key lives in the repository:
 | SearXNG | `SEARXNG_BASE_URL` | Self-hosted; base URL of the instance |
 | DuckDuckGo | *(none)* | Keyless fallback; parses the HTML endpoint, best-effort |
 
-Selection order: an explicit `KXAI_WEB_SEARCH_PROVIDER`
+Selection order: an explicit `KOTELI_WEB_SEARCH_PROVIDER`
 (`brave`, `tavily`, `searxng`, `duckduckgo`), otherwise the first backend whose
 variable is set, otherwise DuckDuckGo. Naming a provider whose variable is
 missing is an error rather than a silent fallback.
@@ -108,8 +108,11 @@ under `characters`. Offsets and limits count characters, not bytes.
 
 ### Cache
 
-Responses are cached under `<project>/.kxai/store/web-cache`, alongside
-everything else the daemon writes. What is stored is the *response* — body,
+Responses are cached in a directory chosen by whoever composed the tools. The
+daemon uses `<project>/.koteli/store/web-cache`, alongside everything else it
+writes; a client that does not own `.koteli` — the TUI — caches in its own
+session store instead, so reading a page never creates a project directory the
+daemon has not. What is stored is the *response* — body,
 content type, final URL — not a rendering of it, so re-reading a page at a
 different `format` or `offset` costs nothing and always pages over identical
 content. Entries are keyed by a hash of the requested URL, which is stored
@@ -122,7 +125,7 @@ file I/O runs off the async runtime.
 
 Entries stay fresh for 15 minutes, and expired ones — along with temporary
 files abandoned by a killed process — are pruned on write.
-`KXAI_WEB_CACHE_TTL_SECS` overrides the window; `KXAI_WEB_CACHE_TTL_SECS=0`
+`KOTELI_WEB_CACHE_TTL_SECS` overrides the window; `KOTELI_WEB_CACHE_TTL_SECS=0`
 disables the cache entirely. The cache is best-effort throughout: an unwritable
 directory or an unreadable entry degrades to a live fetch, never to an error.
 
@@ -148,7 +151,7 @@ Every request from either tool passes the same checks:
 - **Size and time** — response bodies are capped (4 MiB for `web_fetch`, 2 MiB
   for search backends) with a 10s connect and 30s total timeout.
 
-Set `KXAI_WEB_ALLOW_PRIVATE=1` to allow private targets — needed for a SearXNG
+Set `KOTELI_WEB_ALLOW_PRIVATE=1` to allow private targets — needed for a SearXNG
 instance on the local network, and an explicit opt-out of the SSRF guard.
 
 ## Untrusted content
@@ -166,5 +169,5 @@ result parsing. Network-dependent checks live in
 `crates/infrastructure/tests/web_tools_live.rs` and are `#[ignore]`d by default:
 
 ```bash
-cargo test -p kxai-infrastructure --test web_tools_live -- --ignored
+cargo test -p koteli-infrastructure --test web_tools_live -- --ignored
 ```

@@ -1,4 +1,4 @@
-use kxai_core::chat::ConfirmationAction;
+use koteli_core::chat::ConfirmationAction;
 
 use crate::model::chat::ChatModel;
 

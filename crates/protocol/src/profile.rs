@@ -1,3 +1,3 @@
 //! Public agent-profile DTOs.
 
-pub use kxai_shared::protocol::profile::*;
+pub use koteli_shared::protocol::profile::*;

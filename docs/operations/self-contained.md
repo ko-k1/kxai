@@ -23,13 +23,13 @@ separately.
 The portable command used by Linux CI and macOS release jobs is:
 
 ```bash
-cargo build --workspace --exclude kxai-gui
+cargo build --workspace --exclude koteli-gui
 ```
 
 No project-owned C/C++ library, database client, OpenSSL binding, or external
 service is required by that command. Transitive compiler and platform
 requirements remain target-dependent. The Windows refactor gate additionally
-checks the complete workspace, including `kxai-gui`.
+checks the complete workspace, including `koteli-gui`.
 
 ## Runtime dependencies
 
@@ -48,28 +48,28 @@ Self-contained CLI paths use the same application services through a
 
 ## Configuration
 
-`.kxai/kxai.toml` is optional. Resolution is owned by
-`kxai_application::daemon::load_daemon_config`; CLI/file/environment
+`.koteli/koteli.toml` is optional. Resolution is owned by
+`koteli_application::daemon::load_daemon_config`; CLI/file/environment
 precedence is documented in [Configuration](../architecture/configuration.md).
 Connected commands do not silently apply local provider/runtime overrides to
 an already-running daemon.
 
 ## Local state
 
-- `.kxai/daemon.json` is the project endpoint record.
-- `.kxai/store/` is the optional content-addressed filesystem repository.
-- `.kxai/session/` contains versioned TUI session state.
+- `.koteli/daemon.json` is the project endpoint record, written only when the
+  project already has a `.koteli`.
+- `.koteli/store/` is the optional content-addressed filesystem repository; its
+  directories appear with the first blob, tree, or commit.
+- `~/.koteli/session/` contains versioned TUI session state, which follows the
+  user rather than the checkout.
 - a daemon may publish one user-wide endpoint record for discovery outside the
   project.
 
-User endpoint locations are:
+The user endpoint is `~/.koteli/daemon.json` on every platform
+(`%USERPROFILE%\.koteli\daemon.json` on Windows).
 
-- Windows: `%LOCALAPPDATA%\kxai\daemon.json`, falling back to `%APPDATA%`;
-- Unix: `$XDG_RUNTIME_DIR/kxai/daemon.json`, then
-  `$XDG_STATE_HOME/kxai/daemon.json`, then
-  `$HOME/.local/state/kxai/daemon.json`.
-
-Discovery checks project records from the start directory through its parents,
+Discovery checks project records from the start directory through its parents
+— stopping at the home directory, which is the user level and not a project —
 then the user record, then `127.0.0.1:42137`. Malformed candidates are reported
 while lower-precedence candidates remain eligible.
 

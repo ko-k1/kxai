@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kxai_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use serde_json::{Value, json};
 
 use crate::process::{ProcessRunner, ShellPolicy};
@@ -108,7 +108,7 @@ impl Tool for Bash {
 
 #[cfg(test)]
 mod tests {
-    use kxai_core::tool::{Tool, ToolResult};
+    use koteli_core::tool::{Tool, ToolResult};
     use std::fs;
 
     use super::Bash;

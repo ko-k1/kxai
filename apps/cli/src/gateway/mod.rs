@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use globset::GlobSet;
-use kxai_core::chat::ChatBackend;
-use kxai_core::tool::Tool;
-use kxai_protocol::{DaemonStatusResult, SubmitTaskParams, TaskSummary};
-use kxai_shared::event::EventRecord;
-use kxai_shared::id::{AgentId, TaskId};
+use koteli_core::chat::ChatBackend;
+use koteli_core::tool::Tool;
+use koteli_protocol::{DaemonStatusResult, SubmitTaskParams, TaskSummary};
+use koteli_shared::event::EventRecord;
+use koteli_shared::id::{AgentId, TaskId};
 
 use crate::error::CliResult;
 

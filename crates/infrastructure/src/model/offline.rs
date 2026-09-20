@@ -12,7 +12,7 @@ impl SamplingBackend for OfflineBackend {
     async fn think(
         &self,
         conversation: Conversation,
-    ) -> Result<Response, kxai_shared::error::LLMError> {
+    ) -> Result<Response, koteli_shared::error::LLMError> {
         let last_content = conversation
             .messages
             .last()

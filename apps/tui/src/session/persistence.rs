@@ -352,7 +352,7 @@ mod tests {
     use super::*;
 
     fn test_root() -> PathBuf {
-        let root = std::env::temp_dir().join(format!("kxai-persistence-test-{}", Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!("koteli-persistence-test-{}", Uuid::now_v7()));
         fs::create_dir_all(&root).unwrap();
         root
     }

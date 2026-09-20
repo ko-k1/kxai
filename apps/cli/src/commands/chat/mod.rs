@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use clap::Parser;
-use kxai_core::chat::ChatBackend;
-use kxai_core::tool::AgentToolRuntime;
+use koteli_core::chat::ChatBackend;
+use koteli_core::tool::AgentToolRuntime;
 #[cfg(test)]
-use kxai_core::tool::Tool;
+use koteli_core::tool::Tool;
 
 use crate::error::{CliError, CliResult};
 use crate::gateway::{ChatGateway, LocalGateway, StatusGateway};
@@ -98,15 +98,20 @@ async fn prepare_chat(
         .await?
         .llm_provider
         .unwrap_or_else(|| "unknown".into());
-    let runtime = kxai_application::chat_tools::per_agent_runtime(
+    // `koteli chat` boots a daemon runtime at `root`, so the project store is
+    // this process's to write; see `DaemonRuntime::local_chat_tools`.
+    let web_cache_dir =
+        koteli_infrastructure::tools::daemon_web_cache_dir(std::path::Path::new(root));
+    let runtime = koteli_application::chat_tools::per_agent_runtime(
         root,
-        kxai_shared::task::ToolPermissions {
+        koteli_shared::task::ToolPermissions {
             read: true,
             write: true,
             bash: false,
             web: true,
         },
         None,
+        Some(&web_cache_dir),
     )
     .map_err(|error| CliError::OperationFailed(error.to_string()))?;
     Ok((backend, provider_name, runtime))
@@ -116,7 +121,7 @@ async fn prepare_chat(
 mod tests {
     use async_trait::async_trait;
     use globset::GlobSet;
-    use kxai_protocol::DaemonStatusResult;
+    use koteli_protocol::DaemonStatusResult;
 
     use super::*;
 

@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kxai_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use serde_json::{Value, json};
 
 use crate::process::{CommandPolicy, ProcessRunner};
@@ -120,7 +120,7 @@ impl Tool for RunCommand {
 
 #[cfg(test)]
 mod tests {
-    use kxai_core::tool::{Tool, ToolResult};
+    use koteli_core::tool::{Tool, ToolResult};
 
     use super::RunCommand;
 

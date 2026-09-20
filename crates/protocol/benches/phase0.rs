@@ -1,5 +1,5 @@
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use kxai_protocol::{RequestEnvelope, ResponseEnvelope};
+use koteli_protocol::{RequestEnvelope, ResponseEnvelope};
 use serde_json::json;
 
 fn protocol_codec(c: &mut Criterion) {

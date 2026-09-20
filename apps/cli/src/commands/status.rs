@@ -1,4 +1,4 @@
-use kxai_protocol::DaemonStatusResult;
+use koteli_protocol::DaemonStatusResult;
 
 use crate::error::CliResult;
 use crate::gateway::{DaemonGateway, StatusGateway};

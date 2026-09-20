@@ -64,7 +64,7 @@ SemanticLock {
 
 ## Implementation
 
-No implementation phase is scheduled. `kxai-semantic` is quarantined as an
+No implementation phase is scheduled. `koteli-semantic` is quarantined as an
 experimental, non-publishable workspace crate; parser/index/query/cache
 operations return explicit `NotImplemented` errors and production packages
 cannot depend on it.

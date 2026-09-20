@@ -17,9 +17,9 @@ use tokio::net::lookup_host;
 
 /// Escape hatch for self-hosted backends (for example a SearXNG instance on the
 /// local network). Off unless the operator opts in.
-const ALLOW_PRIVATE_ENV: &str = "KXAI_WEB_ALLOW_PRIVATE";
+const ALLOW_PRIVATE_ENV: &str = "KOTELI_WEB_ALLOW_PRIVATE";
 
-pub(crate) const USER_AGENT: &str = concat!("kxai/", env!("CARGO_PKG_VERSION"), " (+web_tools)");
+pub(crate) const USER_AGENT: &str = concat!("koteli/", env!("CARGO_PKG_VERSION"), " (+web_tools)");
 pub(crate) const MAX_REDIRECTS: usize = 5;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

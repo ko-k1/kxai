@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use kxai_protocol::{ChatFailure, EventGap, ProtocolErrorCode};
+use koteli_protocol::{ChatFailure, EventGap, ProtocolErrorCode};
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -92,12 +92,12 @@ impl From<ChatFailure> for ClientError {
     }
 }
 
-impl From<kxai_protocol::ProtocolError> for ClientError {
-    fn from(error: kxai_protocol::ProtocolError) -> Self {
+impl From<koteli_protocol::ProtocolError> for ClientError {
+    fn from(error: koteli_protocol::ProtocolError) -> Self {
         match error {
-            kxai_protocol::ProtocolError::Io(error) => Self::Io(error),
-            kxai_protocol::ProtocolError::Json(error) => Self::Json(error),
-            kxai_protocol::ProtocolError::FrameTooLarge { len, max } => {
+            koteli_protocol::ProtocolError::Io(error) => Self::Io(error),
+            koteli_protocol::ProtocolError::Json(error) => Self::Json(error),
+            koteli_protocol::ProtocolError::FrameTooLarge { len, max } => {
                 Self::FrameTooLarge { len, max }
             }
         }

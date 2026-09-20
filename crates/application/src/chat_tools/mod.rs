@@ -6,23 +6,24 @@ mod daemon_agent_task;
 pub use coding_task::RunAgentTask;
 pub use daemon_agent_task::DaemonRunAgentTask;
 
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use globset::GlobSet;
-use kxai_client::DaemonClient;
-use kxai_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
-use kxai_core::tool::{AgentToolRuntime, Tool, TurnTransaction};
-use kxai_infrastructure::process::{
+use koteli_client::DaemonClient;
+use koteli_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
+use koteli_core::tool::{AgentToolRuntime, Tool, TurnTransaction};
+use koteli_infrastructure::process::{
     AgentSandboxConfig, AgentShellMode, OciSandboxRunner, ShellPolicy,
 };
-use kxai_infrastructure::repository::FilesystemRepository;
-use kxai_infrastructure::tools::{
+use koteli_infrastructure::repository::FilesystemRepository;
+use koteli_infrastructure::tools::{
     AgentIgnorePolicy, AgentIgnoreRepository, Bash, EditFile, GrepCode, ReadFile, SearchFiles,
     WebFetch, WebSearch, WorkspaceBash, WriteFile,
 };
-use kxai_shared::id::{AgentId, TaskId};
-use kxai_shared::task::ToolPermissions;
+use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::task::ToolPermissions;
 use tokio::sync::Mutex;
 
 use crate::daemon::DaemonApplication;
@@ -43,13 +44,14 @@ pub fn per_agent_runtime(
     root_dir: &str,
     permissions: ToolPermissions,
     sandbox: Option<&AgentSandboxConfig>,
+    web_cache_dir: Option<&Path>,
 ) -> Result<AgentToolRuntime, ToolSetupError> {
     let mode = if sandbox.is_some() {
         AgentShellMode::Oci
     } else {
         AgentShellMode::TransactionalHost
     };
-    per_agent_runtime_with_shell(root_dir, permissions, mode, sandbox, None)
+    per_agent_runtime_with_shell(root_dir, permissions, mode, sandbox, None, web_cache_dir)
 }
 
 pub fn per_agent_runtime_with_shell(
@@ -58,6 +60,7 @@ pub fn per_agent_runtime_with_shell(
     shell_mode: AgentShellMode,
     sandbox: Option<&AgentSandboxConfig>,
     repository: Option<Arc<dyn Repository>>,
+    web_cache_dir: Option<&Path>,
 ) -> Result<AgentToolRuntime, ToolSetupError> {
     let base: Arc<dyn Repository> = if let Some(repo) = repository {
         repo
@@ -80,8 +83,8 @@ pub fn per_agent_runtime_with_shell(
         Vec::new()
     };
     let mut tools =
-        kxai_agents::code_repository_tools(tool_repository, permissions.read, writable_paths);
-    tools.extend(web_tools(permissions.web, root_dir));
+        koteli_agents::code_repository_tools(tool_repository, permissions.read, writable_paths);
+    tools.extend(web_tools(permissions.web, web_cache_dir));
     if permissions.bash {
         match shell_mode {
             AgentShellMode::Disabled => {
@@ -143,28 +146,36 @@ impl TurnTransaction for ReloadingTransaction {
 }
 
 /// Build the baseline read-only project tool catalog.
-pub fn builtin_tools(root_dir: &str, ignore_set: Option<GlobSet>) -> Vec<Arc<dyn Tool>> {
+pub fn builtin_tools(
+    root_dir: &str,
+    ignore_set: Option<GlobSet>,
+    web_cache_dir: Option<&Path>,
+) -> Vec<Arc<dyn Tool>> {
     let mut tools: Vec<Arc<dyn Tool>> = vec![
         Arc::new(SearchFiles::with_ignore(root_dir, ignore_set.clone())),
         Arc::new(GrepCode::with_ignore(root_dir, ignore_set)),
         Arc::new(ReadFile::new(root_dir)),
     ];
-    tools.extend(web_tools(true, root_dir));
+    tools.extend(web_tools(true, web_cache_dir));
     tools
 }
 
 /// Read-only web access, enabled only when the profile grants network egress.
 ///
-/// `web_fetch` caches responses under the project's daemon store, so paging
-/// through a long page and re-reading it later cost one request.
-fn web_tools(enabled: bool, root_dir: &str) -> Vec<Arc<dyn Tool>> {
+/// `web_fetch` caches responses in `cache_dir`, so paging through a long page
+/// and re-reading it later cost one request. The directory belongs to whoever
+/// composed the tools — the daemon's project store, or a client's own session
+/// store — and `None` disables the cache rather than guessing a location: a
+/// client must never bring a project `.koteli` into being by reading a page.
+fn web_tools(enabled: bool, cache_dir: Option<&Path>) -> Vec<Arc<dyn Tool>> {
     if !enabled {
         return Vec::new();
     }
-    vec![
-        Arc::new(WebSearch::new()) as Arc<dyn Tool>,
-        Arc::new(WebFetch::with_cache(root_dir)),
-    ]
+    let fetch = match cache_dir {
+        Some(dir) => WebFetch::with_cache(dir),
+        None => WebFetch::new(),
+    };
+    vec![Arc::new(WebSearch::new()) as Arc<dyn Tool>, Arc::new(fetch)]
 }
 
 /// Build a project tool catalog constrained by one agent profile's permissions.
@@ -172,6 +183,7 @@ pub fn per_agent_tools(
     root_dir: &str,
     permissions: ToolPermissions,
     ignore_set: Option<GlobSet>,
+    web_cache_dir: Option<&Path>,
 ) -> Vec<Arc<dyn Tool>> {
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
     if permissions.read {
@@ -191,7 +203,7 @@ pub fn per_agent_tools(
             ShellPolicy::development_tools(),
         )));
     }
-    tools.extend(web_tools(permissions.web, root_dir));
+    tools.extend(web_tools(permissions.web, web_cache_dir));
     tools
 }
 
@@ -200,6 +212,7 @@ pub fn tools_with_coding(
     root_dir: &str,
     application: Arc<DaemonApplication>,
     ignore_set: Option<GlobSet>,
+    web_cache_dir: Option<&Path>,
 ) -> Vec<Arc<dyn Tool>> {
     let mut tools: Vec<Arc<dyn Tool>> = vec![
         Arc::new(SearchFiles::with_ignore(root_dir, ignore_set.clone())),
@@ -209,7 +222,7 @@ pub fn tools_with_coding(
         Arc::new(WriteFile::new(root_dir)),
         Arc::new(RunAgentTask::new(application)),
     ];
-    tools.extend(web_tools(true, root_dir));
+    tools.extend(web_tools(true, web_cache_dir));
     tools
 }
 
@@ -219,6 +232,7 @@ pub fn tools_with_daemon_agent(
     permissions: ToolPermissions,
     daemon_client: Arc<Mutex<DaemonClient>>,
     ignore_set: Option<GlobSet>,
+    web_cache_dir: Option<&Path>,
 ) -> Vec<Arc<dyn Tool>> {
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
     if permissions.read {
@@ -239,7 +253,7 @@ pub fn tools_with_daemon_agent(
             ShellPolicy::development_tools(),
         )));
     }
-    tools.extend(web_tools(permissions.web, root_dir));
+    tools.extend(web_tools(permissions.web, web_cache_dir));
     tools
 }
 
@@ -279,6 +293,7 @@ mod tests {
                 web: true,
             },
             None,
+            None,
         );
         let names: Vec<_> = tools.iter().map(|tool| tool.def().name).collect();
 
@@ -298,6 +313,7 @@ mod tests {
                 web: false,
             },
             None,
+            None,
         );
 
         assert!(tools.is_empty());
@@ -314,6 +330,7 @@ mod tests {
                 web: true,
             },
             None,
+            None,
         );
         let denied = per_agent_tools(
             ".",
@@ -323,6 +340,7 @@ mod tests {
                 bash: false,
                 web: false,
             },
+            None,
             None,
         );
         let names =
@@ -335,7 +353,7 @@ mod tests {
 
     #[test]
     fn web_tools_are_read_only_and_need_no_confirmation() {
-        for tool in web_tools(true, ".") {
+        for tool in web_tools(true, None) {
             let def = tool.def();
 
             assert!(!def.is_destructive, "{} must not be destructive", def.name);
@@ -355,6 +373,7 @@ mod tests {
                 web: true,
             },
             AgentShellMode::TransactionalHost,
+            None,
             None,
             None,
         )
