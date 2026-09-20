@@ -363,7 +363,7 @@ mod tests {
 
     #[tokio::test]
     async fn tcp_and_http_controllers_share_typed_use_cases() {
-        let (runtime, application) = test_support::daemon().await;
+        let (_project_root, runtime, application) = test_support::daemon().await;
         let (_shutdown_tx, shutdown) = watch::channel(false);
         let state = HttpState {
             application: application.clone(),
@@ -415,7 +415,7 @@ mod tests {
 
     #[tokio::test]
     async fn malformed_identifiers_have_the_same_error_category() {
-        let (runtime, application) = test_support::daemon().await;
+        let (_project_root, runtime, application) = test_support::daemon().await;
         let (_shutdown_tx, shutdown) = watch::channel(false);
         let state = HttpState {
             application: application.clone(),

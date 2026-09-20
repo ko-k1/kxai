@@ -221,7 +221,7 @@ mod tests {
 
     #[tokio::test]
     async fn tcp_shutdown_joins_connections_and_subscriptions() {
-        let (runtime, application) = test_support::daemon().await;
+        let (_project_root, runtime, application) = test_support::daemon().await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -252,7 +252,7 @@ mod tests {
 
     #[tokio::test]
     async fn http_shutdown_closes_live_sse_streams() {
-        let (runtime, application) = test_support::daemon().await;
+        let (_project_root, runtime, application) = test_support::daemon().await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
