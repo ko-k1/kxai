@@ -1,15 +1,15 @@
 [package]
-name = "kxai-application"
+name = "koteli-application"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-kxai-shared = { path = "../shared" }
-kxai-core = { path = "../core" }
-kxai-protocol = { path = "../protocol" }
-kxai-client = { path = "../client" }
-kxai-infrastructure = { path = "../infrastructure" }
-kxai-agents = { path = "../agents" }
+koteli-shared = { path = "../shared" }
+koteli-core = { path = "../core" }
+koteli-protocol = { path = "../protocol" }
+koteli-client = { path = "../client" }
+koteli-infrastructure = { path = "../infrastructure" }
+koteli-agents = { path = "../agents" }
 tokio.workspace = true
 async-trait.workspace = true
 serde.workspace = true

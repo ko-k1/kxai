@@ -60,7 +60,7 @@ mod tests {
         // WHY: chat is the start page; Esc leaves each task menu for chat.
         for mode in [
             Mode::TaskList,
-            Mode::TaskDetail(kxai_shared::id::TaskId::new()),
+            Mode::TaskDetail(koteli_shared::id::TaskId::new()),
             Mode::Graph(None),
         ] {
             app.mode = mode;

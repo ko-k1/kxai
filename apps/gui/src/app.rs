@@ -3,15 +3,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::*;
-use kxai_shared::id::TaskId;
+use koteli_shared::id::TaskId;
 use tokio::sync::{mpsc, watch};
 use tracing::error;
 
 use crate::{theme, views};
-use kxai_gui::gateway::{
+use koteli_gui::gateway::{
     ClientDaemonGateway, DaemonGateway, EVENT_FORWARD_CAPACITY, GatewayEvent, forward_events,
 };
-use kxai_gui::model::{Action, ConnectionTarget, Effect, GuiModel, Nav, TextEdit, reduce};
+use koteli_gui::model::{Action, ConnectionTarget, Effect, GuiModel, Nav, TextEdit, reduce};
 
 pub struct App {
     pub model: GuiModel,
@@ -385,7 +385,7 @@ fn render_sidebar(nav: &Nav, connected: bool, app_view: &WeakEntity<App>) -> imp
                     .text_size(px(20.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme::ACCENT_BLUE)
-                    .child("kxai"),
+                    .child("koteli"),
             ),
         )
         .child(

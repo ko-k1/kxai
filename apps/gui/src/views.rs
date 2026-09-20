@@ -1,7 +1,7 @@
 use gpui::*;
-use kxai_gui::model::{FormField, ManualField, Nav, TextEdit};
-use kxai_protocol::TaskSummary;
-use kxai_shared::id::TaskId;
+use koteli_gui::model::{FormField, ManualField, Nav, TextEdit};
+use koteli_protocol::TaskSummary;
+use koteli_shared::id::TaskId;
 
 use crate::app::App;
 use crate::theme;
@@ -806,13 +806,13 @@ pub fn render_disconnected(app_view: &WeakEntity<App>) -> impl IntoElement {
                 .text_size(px(24.))
                 .font_weight(FontWeight::BOLD)
                 .text_color(theme::ACCENT_ORANGE)
-                .child("kxai Daemon Not Running"),
+                .child("koteli Daemon Not Running"),
         )
         .child(
             div()
                 .text_size(px(14.))
                 .text_color(theme::TEXT_SECONDARY)
-                .child("Start the daemon with: kxaid"),
+                .child("Start the daemon with: kotelid"),
         )
         .child(
             div()

@@ -36,12 +36,12 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
             ),
         ]),
         Line::from(""),
-        Line::from("kxai can't reach kxaid."),
+        Line::from("koteli can't reach kotelid."),
         Line::from("Start it in another terminal; reconnect is automatic."),
         Line::from(""),
         Line::from(vec![
             Span::styled("$ ", Style::default().fg(theme().muted)),
-            Span::styled("kxaid", Style::default().fg(theme().success)),
+            Span::styled("kotelid", Style::default().fg(theme().success)),
         ]),
         Line::from(""),
         Line::from(vec![
@@ -62,7 +62,7 @@ pub(super) fn draw_disconnected(f: &mut Frame, area: Rect, app: &App) {
         .borders(Borders::ALL)
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(theme().border))
-        .title(" kxai ")
+        .title(" koteli ")
         .title_style(
             Style::default()
                 .fg(theme().accent)

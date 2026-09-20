@@ -1,6 +1,6 @@
-use kxai_application::daemon::DaemonApplicationError;
-use kxai_protocol::frame as transport;
-use kxai_protocol::{
+use koteli_application::daemon::DaemonApplicationError;
+use koteli_protocol::frame as transport;
+use koteli_protocol::{
     CURRENT_PROTOCOL_VERSION, LEGACY_PROTOCOL_VERSION, ProtocolErrorCode, RequestEnvelope,
     ResponseEnvelope,
 };
@@ -24,7 +24,7 @@ impl ParamsError {
 pub(super) async fn send_message(
     writer: &SharedWriter,
     message: &impl Serialize,
-) -> Result<(), kxai_protocol::ProtocolError> {
+) -> Result<(), koteli_protocol::ProtocolError> {
     let mut writer = writer.lock().await;
     transport::send_frame(&mut *writer, message)
         .await
@@ -34,7 +34,7 @@ pub(super) async fn send_message(
 pub(super) async fn send_response(
     writer: &SharedWriter,
     response: &ResponseEnvelope,
-) -> Result<(), kxai_protocol::ProtocolError> {
+) -> Result<(), koteli_protocol::ProtocolError> {
     send_message(writer, response).await
 }
 
@@ -103,7 +103,7 @@ pub(super) fn method_not_found_response(request: &RequestEnvelope) -> ResponseEn
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kxai_protocol::RpcMethod;
+    use koteli_protocol::RpcMethod;
 
     #[test]
     fn accepts_legacy_and_current_versions_but_rejects_unknown_versions() {

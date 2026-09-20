@@ -3,12 +3,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::Utc;
-use kxai_shared::context::truncate_chars;
-use kxai_shared::error::{AgentError, SystemError, TaskError};
-use kxai_shared::event::Event;
-use kxai_shared::id::{AgentId, CommitId, TaskId};
-use kxai_shared::message::Message;
-use kxai_shared::task::{Task, TaskState};
+use koteli_shared::context::truncate_chars;
+use koteli_shared::error::{AgentError, SystemError, TaskError};
+use koteli_shared::event::Event;
+use koteli_shared::id::{AgentId, CommitId, TaskId};
+use koteli_shared::message::Message;
+use koteli_shared::task::{Task, TaskState};
 use tokio::sync::{RwLock, mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
@@ -285,7 +285,7 @@ impl Runtime {
     }
 
     pub async fn run(&mut self) {
-        info!("kxai runtime starting");
+        info!("koteli runtime starting");
 
         loop {
             tokio::select! {
@@ -321,7 +321,7 @@ impl Runtime {
                                 reply.send(self.deliver_agent_message(agent_id, *message).await);
                         }
                         Some(RuntimeCommand::Shutdown { reply }) => {
-                            info!("kxai runtime shutting down");
+                            info!("koteli runtime shutting down");
                             self.shutdown_runtime().await;
                             if let Some(reply) = reply {
                                 let _ = reply.send(());
@@ -329,7 +329,7 @@ impl Runtime {
                             break;
                         }
                         None => {
-                            info!("kxai runtime command channel closed");
+                            info!("koteli runtime command channel closed");
                             self.shutdown_runtime().await;
                             break;
                         }
@@ -1276,9 +1276,9 @@ mod tests {
 
     use async_trait::async_trait;
     use chrono::Utc;
-    use kxai_shared::event::FileChange;
-    use kxai_shared::id::SnapshotId;
-    use kxai_shared::task::{TaskBudget, ToolPermissions};
+    use koteli_shared::event::FileChange;
+    use koteli_shared::id::SnapshotId;
+    use koteli_shared::task::{TaskBudget, ToolPermissions};
 
     use super::*;
     use crate::agent::{AgentBehavior, BehaviorCreationError};

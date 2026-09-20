@@ -3,14 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use kxai_core::chat::LlmRequestContext;
-use kxai_core::model::SamplingBackend;
-use kxai_core::repository::Repository;
-use kxai_core::tool::{ChatMessage, Tool};
-use kxai_core::tool_loop::ToolLoopConfig;
-use kxai_shared::error::RepoError;
-use kxai_shared::id::AgentId;
-use kxai_shared::task::{ContextKind, Scope, Task};
+use koteli_core::chat::LlmRequestContext;
+use koteli_core::model::SamplingBackend;
+use koteli_core::repository::Repository;
+use koteli_core::tool::{ChatMessage, Tool};
+use koteli_core::tool_loop::ToolLoopConfig;
+use koteli_shared::error::RepoError;
+use koteli_shared::id::AgentId;
+use koteli_shared::task::{ContextKind, Scope, Task};
 
 use crate::task_shape::{FileContextError, validate_file_context_refs};
 

@@ -1,8 +1,8 @@
 //! Provider-neutral model conversations, responses, and sampling ports.
 
 use async_trait::async_trait;
-use kxai_shared::context::{ContextManifest, ContextTrust, LlmCallTelemetry, LlmUsage};
-use kxai_shared::error::{LLMError, ProviderErrorKind};
+use koteli_shared::context::{ContextManifest, ContextTrust, LlmCallTelemetry, LlmUsage};
+use koteli_shared::error::{LLMError, ProviderErrorKind};
 use serde::{Deserialize, Serialize};
 
 pub mod context;
@@ -383,7 +383,7 @@ pub trait SamplingBackend: Send + Sync {
     async fn think(
         &self,
         conversation: Conversation,
-    ) -> Result<Response, kxai_shared::error::LLMError>;
+    ) -> Result<Response, koteli_shared::error::LLMError>;
 
     /// Execute a sampling request while forwarding optional stream deltas.
     ///
@@ -394,7 +394,7 @@ pub trait SamplingBackend: Send + Sync {
         &self,
         conversation: Conversation,
         stream_tx: tokio::sync::mpsc::Sender<ChatStreamDelta>,
-    ) -> Result<Response, kxai_shared::error::LLMError> {
+    ) -> Result<Response, koteli_shared::error::LLMError> {
         let response = self.think(conversation).await?;
         if !response.reasoning.is_empty()
             && stream_tx
@@ -411,7 +411,7 @@ pub trait SamplingBackend: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::{Message, MessageRole};
-    use kxai_shared::context::ContextTrust;
+    use koteli_shared::context::ContextTrust;
 
     #[test]
     fn unified_message_retains_legacy_chat_serde_defaults() {

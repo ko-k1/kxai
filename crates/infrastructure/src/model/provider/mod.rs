@@ -33,7 +33,7 @@ mod tests {
     #[test]
     fn resolve_api_key_resolves_env_reference() {
         let _guard = ENV_LOCK.lock().unwrap();
-        let var_name = "KXAI_TEST_RESOLVE_API_KEY_REFERENCE";
+        let var_name = "KOTELI_TEST_RESOLVE_API_KEY_REFERENCE";
         let previous = std::env::var(var_name).ok();
         unsafe {
             std::env::set_var(var_name, "resolved-test-key");
@@ -174,7 +174,7 @@ mod tests {
     fn without_provider_env(provider: &str, operation: impl FnOnce()) {
         let _guard = ENV_LOCK.lock().unwrap();
         let mut names = provider_env_var_names(provider);
-        names.push("KXAI_LLM_API_KEY".into());
+        names.push("KOTELI_LLM_API_KEY".into());
         if provider == "lm-studio" {
             names.push("LM_API_TOKEN".into());
         }

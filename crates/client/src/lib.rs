@@ -7,5 +7,5 @@ pub mod subscription;
 
 pub use client::DaemonClient;
 pub use error::{ClientError, ProtocolViolation};
-pub use kxai_protocol::DaemonEndpoint;
+pub use koteli_protocol::DaemonEndpoint;
 pub use subscription::{EventStream, SubscriptionCheckpoint};

@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use kxai_shared::error::{RepoError, SystemError};
-use kxai_shared::event::{ChangeType, FileChange};
-use kxai_shared::task::Task;
+use koteli_shared::error::{RepoError, SystemError};
+use koteli_shared::event::{ChangeType, FileChange};
+use koteli_shared::task::Task;
 
 use crate::repository::{content_hash, validate_workspace_path};
 
@@ -165,7 +165,7 @@ pub trait ValidationPipeline: Send + Sync {
 
 #[cfg(test)]
 mod tests {
-    use kxai_shared::event::{ChangeType, FileChange};
+    use koteli_shared::event::{ChangeType, FileChange};
 
     use super::WorkspaceView;
 

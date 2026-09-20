@@ -1,7 +1,7 @@
 //! Compatibility location for daemon protocol contracts.
 //!
 //! New transport-facing code should import these contracts through
-//! `kxai-protocol`. The definitions remain in `kxai-shared` during the
+//! `koteli-protocol`. The definitions remain in `koteli-shared` during the
 //! base-type dependency migration so protocol DTOs can reuse shared IDs,
 //! events, errors, and context telemetry without a crate cycle.
 

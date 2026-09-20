@@ -5,16 +5,16 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use chrono::Utc;
-use kxai_core::agent::AgentBehavior;
-use kxai_core::event::{EventBus, EventCursor};
-use kxai_core::message::Mailbox;
-use kxai_core::model::{Conversation, Response, SamplingBackend};
-use kxai_core::repository::{Repository, WorkspaceRepository};
-use kxai_core::tool::ToolCall;
-use kxai_shared::error::{LLMError, ProviderErrorKind};
-use kxai_shared::event::{ChangeType, Event};
-use kxai_shared::id::{AgentId, TaskId};
-use kxai_shared::task::{
+use koteli_core::agent::AgentBehavior;
+use koteli_core::event::{EventBus, EventCursor};
+use koteli_core::message::Mailbox;
+use koteli_core::model::{Conversation, Response, SamplingBackend};
+use koteli_core::repository::{Repository, WorkspaceRepository};
+use koteli_core::tool::ToolCall;
+use koteli_shared::error::{LLMError, ProviderErrorKind};
+use koteli_shared::event::{ChangeType, Event};
+use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::task::{
     ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
 };
 
@@ -88,8 +88,8 @@ fn response(content: &str, token_usage: u64, tool_calls: Vec<ToolCall>) -> Respo
         reasoning_signature: None,
         provider_state: None,
         token_usage,
-        usage: kxai_shared::context::LlmUsage {
-            status: kxai_shared::context::LlmUsageStatus::Exact,
+        usage: koteli_shared::context::LlmUsage {
+            status: koteli_shared::context::LlmUsageStatus::Exact,
             total_tokens: Some(token_usage),
             ..Default::default()
         },
@@ -136,7 +136,7 @@ async fn run_worker(
     task: Task,
     backend: Arc<dyn SamplingBackend>,
     repo: Arc<TestRepository>,
-) -> (kxai_core::agent::AgentOutput, EventBus) {
+) -> (koteli_core::agent::AgentOutput, EventBus) {
     let agent_id = AgentId::new();
     let agent = build_worker(task, agent_id, backend, repo).await.unwrap();
     let mut mailbox = Mailbox::new(agent_id);
@@ -232,13 +232,13 @@ async fn worker_returns_text_response() {
     assert_eq!(telemetry.manifest.purpose, "worker");
     assert!(telemetry.manifest.components.iter().any(|component| {
         component.source_label == "message:0:worker_task_description"
-            && component.trust == kxai_shared::context::ContextTrust::UserInstruction
+            && component.trust == koteli_shared::context::ContextTrust::UserInstruction
     }));
     assert!(telemetry.manifest.components.iter().any(|component| {
         component
             .source_label
             .contains("repository_file:src/lib.rs")
-            && component.trust == kxai_shared::context::ContextTrust::UntrustedData
+            && component.trust == koteli_shared::context::ContextTrust::UntrustedData
     }));
 }
 

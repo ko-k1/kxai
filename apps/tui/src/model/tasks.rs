@@ -1,5 +1,5 @@
-use kxai_protocol::TaskSummary;
-use kxai_shared::id::TaskId;
+use koteli_protocol::TaskSummary;
+use koteli_shared::id::TaskId;
 
 use super::graph::GraphData;
 use super::thinking::{ThinkingAnimation, ThinkingPattern};

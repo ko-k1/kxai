@@ -12,7 +12,7 @@ mod usage;
 
 pub use self::chat::SamplingChatBackend;
 pub use self::offline::OfflineBackend;
-pub use kxai_core::model::{Conversation, Message, MessageRole, Response, SamplingBackend};
+pub use koteli_core::model::{Conversation, Message, MessageRole, Response, SamplingBackend};
 use serde::Deserialize;
 
 /// Deserialize a `Default` value tolerantly: missing **or explicit `null`** yields
@@ -83,7 +83,7 @@ impl SseDecoder {
     pub(crate) fn push(
         &mut self,
         chunk: &[u8],
-    ) -> Result<Vec<String>, kxai_shared::error::LLMError> {
+    ) -> Result<Vec<String>, koteli_shared::error::LLMError> {
         self.buffer.extend_from_slice(chunk);
         self.check_size()?;
         let mut data = Vec::new();
@@ -100,7 +100,7 @@ impl SseDecoder {
         Ok(data)
     }
 
-    pub(crate) fn finish(&mut self) -> Result<Vec<String>, kxai_shared::error::LLMError> {
+    pub(crate) fn finish(&mut self) -> Result<Vec<String>, koteli_shared::error::LLMError> {
         let mut events = Vec::new();
         if !self.buffer.is_empty() {
             let mut line = std::mem::take(&mut self.buffer);
@@ -120,12 +120,12 @@ impl SseDecoder {
     fn consume_line(
         &mut self,
         line: Vec<u8>,
-    ) -> Result<Option<String>, kxai_shared::error::LLMError> {
+    ) -> Result<Option<String>, koteli_shared::error::LLMError> {
         if line.is_empty() {
             return Ok((!self.data_lines.is_empty()).then(|| self.take_event()));
         }
         let line = String::from_utf8(line).map_err(|error| {
-            kxai_shared::error::LLMError::InvalidResponse {
+            koteli_shared::error::LLMError::InvalidResponse {
                 reason: format!("SSE event was not valid UTF-8: {error}"),
             }
         })?;
@@ -144,9 +144,9 @@ impl SseDecoder {
         std::mem::take(&mut self.data_lines).join("\n")
     }
 
-    fn check_size(&self) -> Result<(), kxai_shared::error::LLMError> {
+    fn check_size(&self) -> Result<(), koteli_shared::error::LLMError> {
         if self.buffer.len().saturating_add(self.data_bytes) > MAX_SSE_EVENT_BYTES {
-            return Err(kxai_shared::error::LLMError::InvalidResponse {
+            return Err(koteli_shared::error::LLMError::InvalidResponse {
                 reason: format!("SSE event exceeds {MAX_SSE_EVENT_BYTES} bytes"),
             });
         }

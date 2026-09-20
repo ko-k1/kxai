@@ -1,5 +1,5 @@
-use kxai_protocol::TaskSummary;
-use kxai_shared::id::TaskId;
+use koteli_protocol::TaskSummary;
+use koteli_shared::id::TaskId;
 
 use crate::error::CliResult;
 use crate::gateway::TaskGateway;
@@ -83,7 +83,7 @@ pub(super) async fn retry_task(
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use kxai_protocol::SubmitTaskParams;
+    use koteli_protocol::SubmitTaskParams;
 
     use crate::error::CliError;
     use crate::gateway::SubmittedTask;

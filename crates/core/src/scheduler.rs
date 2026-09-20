@@ -2,8 +2,8 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashSet};
 
 use chrono::{DateTime, Utc};
-use kxai_shared::id::TaskId;
-use kxai_shared::task::{Task, TaskState};
+use koteli_shared::id::TaskId;
+use koteli_shared::task::{Task, TaskState};
 
 use crate::task::Dag;
 
@@ -291,7 +291,7 @@ impl Scheduler {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use kxai_shared::task::{TaskBudget, ToolPermissions};
+    use koteli_shared::task::{TaskBudget, ToolPermissions};
 
     use super::*;
 

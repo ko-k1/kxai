@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use globset::{Glob, GlobSet};
-use kxai_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use regex::Regex;
 use serde_json::{Value, json};
 use std::path::Path;

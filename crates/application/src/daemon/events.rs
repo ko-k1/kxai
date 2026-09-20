@@ -2,10 +2,12 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use kxai_core::event::{EventBus, EventCursor, EventJournalError, EventNotification, EventReplay};
-use kxai_protocol::{EventGap, EventGapReason, SubscribeFilter};
-use kxai_shared::event::EventRecord;
-use kxai_shared::id::{AgentId, TaskId};
+use koteli_core::event::{
+    EventBus, EventCursor, EventJournalError, EventNotification, EventReplay,
+};
+use koteli_protocol::{EventGap, EventGapReason, SubscribeFilter};
+use koteli_shared::event::EventRecord;
+use koteli_shared::id::{AgentId, TaskId};
 use tokio::sync::broadcast;
 
 use super::DaemonApplicationError;
@@ -285,8 +287,8 @@ async fn gap(
 
 #[cfg(test)]
 mod tests {
-    use kxai_protocol::SubscribeFilter;
-    use kxai_shared::event::Event;
+    use koteli_protocol::SubscribeFilter;
+    use koteli_shared::event::Event;
 
     use super::*;
 

@@ -1,8 +1,8 @@
 //! Capability-aware file-reading tool adapter.
 
 use async_trait::async_trait;
-use kxai_core::tool::{Tool, ToolDef, ToolResult};
-use kxai_shared::text_window::{DEFAULT_LINE_LIMIT, LineWindow, MAX_LINE_LIMIT};
+use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_shared::text_window::{DEFAULT_LINE_LIMIT, LineWindow, MAX_LINE_LIMIT};
 use serde_json::{Value, json};
 
 use crate::project_path::{ProjectPathError, ProjectPathResolver};
@@ -109,7 +109,7 @@ fn is_binary_ext(ext: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use kxai_core::tool::{Tool, ToolResult};
+    use koteli_core::tool::{Tool, ToolResult};
     use std::fs;
 
     use super::ReadFile;

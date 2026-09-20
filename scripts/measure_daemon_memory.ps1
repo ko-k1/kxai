@@ -63,7 +63,7 @@ if (-not [System.IO.File]::Exists($executablePath)) {
 $temporaryRoot = [System.IO.Path]::GetFullPath(
     [System.IO.Path]::Combine(
         [System.IO.Path]::GetTempPath(),
-        "kxai-memory-probe-$([guid]::NewGuid().ToString('N'))"
+        "koteli-memory-probe-$([guid]::NewGuid().ToString('N'))"
     )
 )
 $temporaryPrefix = [System.IO.Path]::GetFullPath(

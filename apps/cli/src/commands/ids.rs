@@ -1,6 +1,6 @@
 use std::str::FromStr;
 
-use kxai_shared::id::{AgentId, TaskId};
+use koteli_shared::id::{AgentId, TaskId};
 
 use crate::error::{CliError, CliResult};
 

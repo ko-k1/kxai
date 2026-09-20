@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use kxai_core::repository::{Repository, WorkspaceRepository};
-use kxai_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::repository::{Repository, WorkspaceRepository};
+use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use serde_json::{Value, json};
 
 use crate::process::{OciSandboxRunner, ProcessRunner, ShellPolicy};

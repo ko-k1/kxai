@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use kxai_application::daemon::{DaemonConfigError, load_daemon_file};
-use kxai_client::discovery;
+use koteli_application::daemon::{DaemonConfigError, load_daemon_file};
+use koteli_client::discovery;
+use koteli_shared::config_dir;
 
 use crate::error::{CliError, CliResult};
 use crate::output::format::{self, OutputFormat};
@@ -32,7 +33,7 @@ fn handle_config_show(output: OutputFormat) -> CliResult<()> {
     let Some((root, path)) = project_config_path()? else {
         match output {
             OutputFormat::Text => {
-                println!("No .kxai/kxai.toml found. All settings use defaults or CLI flags.");
+                println!("No koteli.toml found. All settings use defaults or CLI flags.");
             }
             OutputFormat::Json => print!(
                 "{}",
@@ -66,7 +67,7 @@ fn handle_config_show(output: OutputFormat) -> CliResult<()> {
 fn handle_config_validate(output: OutputFormat) -> CliResult<()> {
     let Some((root, _)) = project_config_path()? else {
         match output {
-            OutputFormat::Text => println!("No .kxai/kxai.toml found — nothing to validate."),
+            OutputFormat::Text => println!("No koteli.toml found — nothing to validate."),
             OutputFormat::Json => print!(
                 "{}",
                 format::render_json(&serde_json::json!({
@@ -79,7 +80,7 @@ fn handle_config_validate(output: OutputFormat) -> CliResult<()> {
     };
     load_daemon_file(&root).map_err(map_config_error)?;
     match output {
-        OutputFormat::Text => println!(".kxai/kxai.toml is valid and uses supported settings."),
+        OutputFormat::Text => println!("koteli.toml is valid and uses supported settings."),
         OutputFormat::Json => print!(
             "{}",
             format::render_json(&serde_json::json!({
@@ -96,8 +97,11 @@ fn project_config_path() -> CliResult<Option<(PathBuf, PathBuf)>> {
     let Some(root) = discovery::find_project_root(&current_dir) else {
         return Ok(None);
     };
-    let path = root.join(".kxai/kxai.toml");
-    Ok(path.exists().then_some((root, path)))
+    // Either level counts as "found": a project inherits the user's settings
+    // for every key it omits, and reporting only the project file would call a
+    // working setup unconfigured.
+    let path = config_dir::resolve(&root, config_dir::CONFIG_FILE);
+    Ok(path.map(|path| (root, path)))
 }
 
 fn map_config_error(error: DaemonConfigError) -> CliError {
@@ -113,7 +117,7 @@ fn map_config_error(error: DaemonConfigError) -> CliError {
 mod tests {
     use std::path::Path;
 
-    use kxai_application::daemon::DaemonFileConfig;
+    use koteli_application::daemon::DaemonFileConfig;
 
     use super::*;
 
@@ -160,7 +164,7 @@ mod tests {
         ));
         assert!(matches!(
             map_config_error(DaemonConfigError::Read {
-                path: PathBuf::from(".kxai/kxai.toml"),
+                path: PathBuf::from(".koteli/koteli.toml"),
                 source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
             }),
             CliError::Internal(_)

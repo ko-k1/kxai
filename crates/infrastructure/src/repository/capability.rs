@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use kxai_core::repository::Repository;
-use kxai_shared::capability::{Action, Capability};
-use kxai_shared::error::RepoError;
-use kxai_shared::event::{ChangeProposal, FileChange, RepoSnapshot};
-use kxai_shared::id::{AgentId, CommitId, ProposalId, SnapshotId};
+use koteli_core::repository::Repository;
+use koteli_shared::capability::{Action, Capability};
+use koteli_shared::error::RepoError;
+use koteli_shared::event::{ChangeProposal, FileChange, RepoSnapshot};
+use koteli_shared::id::{AgentId, CommitId, ProposalId, SnapshotId};
 use tracing::warn;
 
 pub struct CapabilityEnforcer {
@@ -46,7 +46,7 @@ impl CapabilityEnforcer {
         }
         let path_str = path.to_string_lossy();
         let denied = Capability {
-            resource: kxai_shared::capability::ResourcePattern("*".into()),
+            resource: koteli_shared::capability::ResourcePattern("*".into()),
             actions: vec![action],
         };
         warn!(
@@ -82,11 +82,10 @@ impl Repository for CapabilityEnforcer {
     async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError> {
         for change in &proposal.changes {
             let action = match change.change_type {
-                kxai_shared::event::ChangeType::Create | kxai_shared::event::ChangeType::Modify => {
-                    Action::Write
-                }
-                kxai_shared::event::ChangeType::Delete => Action::Delete,
-                kxai_shared::event::ChangeType::Rename => {
+                koteli_shared::event::ChangeType::Create
+                | koteli_shared::event::ChangeType::Modify => Action::Write,
+                koteli_shared::event::ChangeType::Delete => Action::Delete,
+                koteli_shared::event::ChangeType::Rename => {
                     return Err(RepoError::InvalidPath {
                         path: PathBuf::from(&change.path),
                         reason: "rename changes are not supported".into(),
@@ -108,7 +107,7 @@ impl Repository for CapabilityEnforcer {
 
     async fn commit(
         &self,
-        proposal_id: kxai_shared::id::ProposalId,
+        proposal_id: koteli_shared::id::ProposalId,
     ) -> Result<CommitId, RepoError> {
         let authorized = self
             .authorized_proposals
@@ -122,7 +121,7 @@ impl Repository for CapabilityEnforcer {
                 path: PathBuf::from(format!("<proposal:{proposal_id}>")),
                 agent: self.agent_id,
                 capability: Capability {
-                    resource: kxai_shared::capability::ResourcePattern("*".into()),
+                    resource: koteli_shared::capability::ResourcePattern("*".into()),
                     actions: vec![Action::Write],
                 },
             });
@@ -166,9 +165,9 @@ impl Repository for CapabilityEnforcer {
 mod tests {
     use std::sync::Arc;
 
-    use kxai_shared::capability::{Action, Capability, ResourcePattern};
-    use kxai_shared::event::{ChangeProposal, ChangeType, FileChange};
-    use kxai_shared::id::{AgentId, ProposalId, SnapshotId, TaskId};
+    use koteli_shared::capability::{Action, Capability, ResourcePattern};
+    use koteli_shared::event::{ChangeProposal, ChangeType, FileChange};
+    use koteli_shared::id::{AgentId, ProposalId, SnapshotId, TaskId};
 
     use super::*;
     use crate::repository::InMemoryRepository;

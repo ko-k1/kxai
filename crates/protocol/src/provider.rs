@@ -1,3 +1,3 @@
 //! Public provider-readiness DTOs.
 
-pub use kxai_shared::protocol::provider::*;
+pub use koteli_shared::protocol::provider::*;

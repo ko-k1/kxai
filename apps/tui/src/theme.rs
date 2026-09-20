@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use koteli_shared::config_dir;
 use ratatui::{
     Frame,
     layout::Rect,
@@ -395,7 +396,7 @@ pub fn create_user_theme(name: &str) -> Result<PathBuf, String> {
         .map_err(|error| format!("could not create {}: {error}", path.display()))?;
     writeln!(
         file,
-        "# KXAI TUI theme. Colors use #RRGGBB or terminal color names.\n{contents}"
+        "# KOTELI TUI theme. Colors use #RRGGBB or terminal color names.\n{contents}"
     )
     .map_err(|error| format!("could not write {}: {error}", path.display()))?;
     Ok(path)
@@ -522,21 +523,12 @@ fn save_shell_theme_colors_to(path: &Path, enabled: bool) -> Result<(), String> 
     Ok(())
 }
 
+/// The directory holding the user's theme files: `~/.koteli`.
+///
+/// The same directory as every other user setting, on every platform, so a
+/// theme travels with the rest of the configuration.
 fn config_root() -> PathBuf {
-    if cfg!(windows) {
-        if let Some(base) = std::env::var_os("APPDATA").or_else(|| std::env::var_os("LOCALAPPDATA"))
-        {
-            return PathBuf::from(base).join("kxai");
-        }
-    } else {
-        if let Some(base) = std::env::var_os("XDG_CONFIG_HOME") {
-            return PathBuf::from(base).join("kxai");
-        }
-        if let Some(home) = std::env::var_os("HOME") {
-            return PathBuf::from(home).join(".config").join("kxai");
-        }
-    }
-    std::env::temp_dir().join("kxai-tui-config")
+    config_dir::home().unwrap_or_else(|| std::env::temp_dir().join(config_dir::DIR_NAME))
 }
 
 fn parse_color(field: &str, value: &str) -> Result<Color, String> {
@@ -644,7 +636,7 @@ mod tests {
 
     fn temp_path(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
-            "kxai-{name}-test-{}-{}",
+            "koteli-{name}-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

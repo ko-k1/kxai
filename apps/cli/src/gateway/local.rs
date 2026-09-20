@@ -2,20 +2,20 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use globset::GlobSet;
-use kxai_application::daemon::{
+use koteli_application::daemon::{
     DaemonApplication, DaemonApplicationError, DaemonRuntime, EventServiceError, EventStreamFilter,
 };
-use kxai_core::chat::ChatBackend;
-use kxai_core::tool::Tool;
-use kxai_protocol::{DaemonStatusResult, SubmitTaskParams, TaskSummary};
-use kxai_shared::id::TaskId;
+use koteli_core::chat::ChatBackend;
+use koteli_core::tool::Tool;
+use koteli_protocol::{DaemonStatusResult, SubmitTaskParams, TaskSummary};
+use koteli_shared::id::TaskId;
 
 use crate::error::{CliError, CliResult};
 
 use super::{ChatGateway, EventSubscription, StatusGateway, SubmittedTask, TaskGateway};
 
 /// In-process implementation backed by the same application services as
-/// `kxaid`; it owns runtime shutdown as part of the adapter lifecycle.
+/// `kotelid`; it owns runtime shutdown as part of the adapter lifecycle.
 pub struct LocalGateway {
     runtime: Option<DaemonRuntime>,
     application: Arc<DaemonApplication>,
@@ -40,11 +40,11 @@ impl LocalGateway {
     }
 }
 
-struct LocalEventSubscription(kxai_application::daemon::EventStream);
+struct LocalEventSubscription(koteli_application::daemon::EventStream);
 
 #[async_trait]
 impl EventSubscription for LocalEventSubscription {
-    async fn recv(&mut self) -> CliResult<Option<kxai_shared::event::EventRecord>> {
+    async fn recv(&mut self) -> CliResult<Option<koteli_shared::event::EventRecord>> {
         self.0
             .recv()
             .await
@@ -157,7 +157,7 @@ fn map_event_error(error: EventServiceError) -> CliError {
 
 #[cfg(test)]
 mod tests {
-    use kxai_protocol::{EventGap, EventGapReason};
+    use koteli_protocol::{EventGap, EventGapReason};
 
     use super::*;
 

@@ -24,7 +24,7 @@ struct TestProject {
 impl TestProject {
     fn new(label: &str) -> Self {
         let root = std::env::temp_dir().join(format!(
-            "kxai-tui-terminal-{label}-{}-{}",
+            "koteli-terminal-{label}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -36,10 +36,10 @@ impl TestProject {
     }
 
     fn configure_mock_profiles(&self) {
-        let config_dir = self.root.join(".kxai");
+        let config_dir = self.root.join(".koteli");
         std::fs::create_dir_all(&config_dir).expect("create isolated daemon config");
         std::fs::write(
-            config_dir.join("kxai.toml"),
+            config_dir.join("koteli.toml"),
             "auto_compact = false\nauto_compact_threshold = 80\n",
         )
         .expect("write deterministic compaction defaults");
@@ -61,7 +61,7 @@ impl TestProject {
     }
 
     fn configure_openai_profiles(&self, base_url: &str) {
-        let config_dir = self.root.join(".kxai");
+        let config_dir = self.root.join(".koteli");
         std::fs::create_dir_all(&config_dir).expect("create isolated daemon config");
         let contents = format!(
             "[default]\n\
@@ -124,14 +124,14 @@ impl DaemonHarness {
         http_port: u16,
         provider_args: &[&str],
     ) -> Self {
-        let daemon_path = std::env::var_os("KXAI_TEST_DAEMON_EXE")
+        let daemon_path = std::env::var_os("KOTELI_TEST_DAEMON_EXE")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                Path::new(env!("CARGO_BIN_EXE_kxai-tui")).with_file_name("kxaid.exe")
+                Path::new(env!("CARGO_BIN_EXE_koteli")).with_file_name("kotelid.exe")
             });
         assert!(
             daemon_path.is_file(),
-            "{} is missing; run `cargo build -p kxaid` before this ignored acceptance test",
+            "{} is missing; run `cargo build -p kotelid` before this ignored acceptance test",
             daemon_path.display()
         );
         let mut command = std::process::Command::new(&daemon_path);
@@ -144,10 +144,16 @@ impl DaemonHarness {
             ])
             .args(provider_args)
             .current_dir(project_root)
+            // The daemon configures itself from `~/.koteli` alone, so the
+            // isolated project doubles as the child's home: its `.koteli` is
+            // the user level the daemon reads, and the developer's own home is
+            // neither read nor scaffolded by a test run.
+            .env("HOME", project_root)
+            .env("USERPROFILE", project_root)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        let child = command.spawn().expect("spawn isolated kxaid");
+        let child = command.spawn().expect("spawn isolated kotelid");
         let mut daemon = Self {
             child: Some(child),
             port,
@@ -171,13 +177,13 @@ impl DaemonHarness {
                 .expect("poll daemon child")
             {
                 panic!(
-                    "kxaid exited before listening on {} / {}: {status}",
+                    "kotelid exited before listening on {} / {}: {status}",
                     self.port, self.http_port
                 );
             }
             assert!(
                 Instant::now() < deadline,
-                "timed out waiting for kxaid on {}",
+                "timed out waiting for kotelid on {}",
                 self.port
             );
             std::thread::sleep(Duration::from_millis(25));
@@ -466,14 +472,14 @@ impl TerminalHarness {
         let pair = native_pty_system()
             .openpty(START_SIZE)
             .expect("open Windows ConPTY");
-        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_kxai-tui"));
+        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_koteli"));
         command.cwd(project_root);
         command.env("TERM", "xterm-256color");
         let local_app_data = project_root.join(".acceptance-local-app-data");
         command.env("LOCALAPPDATA", &local_app_data);
         command.env("APPDATA", local_app_data);
         command.env(
-            "KXAI_TUI_SHELL",
+            "KOTELI_TUI_SHELL",
             r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
         );
 
@@ -482,7 +488,7 @@ impl TerminalHarness {
         let child = pair
             .slave
             .spawn_command(command)
-            .expect("spawn kxai-tui in ConPTY");
+            .expect("spawn koteli in ConPTY");
         drop(pair.slave);
 
         let (output_tx, output_rx) = mpsc::channel();
@@ -557,7 +563,7 @@ impl TerminalHarness {
             }
             if let Some(status) = self.child.try_wait().expect("poll TUI child") {
                 self.record_failure(&format!(
-                    "kxai-tui exited before rendering {needle:?}: {status:?}\n{screen}"
+                    "koteli exited before rendering {needle:?}: {status:?}\n{screen}"
                 ));
             }
             if Instant::now() >= deadline {
@@ -576,7 +582,7 @@ impl TerminalHarness {
             }
             if let Some(status) = self.child.try_wait().expect("poll TUI child") {
                 self.record_failure(&format!(
-                    "kxai-tui exited before rendering {expected} copies of {needle:?}: \
+                    "koteli exited before rendering {expected} copies of {needle:?}: \
                      {status:?}\n{screen}"
                 ));
             }
@@ -598,7 +604,7 @@ impl TerminalHarness {
             }
             if let Some(status) = self.child.try_wait().expect("poll TUI child") {
                 self.record_failure(&format!(
-                    "kxai-tui exited before hiding {needle:?}: {status:?}\n{screen}"
+                    "koteli exited before hiding {needle:?}: {status:?}\n{screen}"
                 ));
             }
             if Instant::now() >= deadline {
@@ -648,10 +654,10 @@ impl TerminalHarness {
                 break status;
             }
             if Instant::now() >= deadline {
-                self.record_failure("kxai-tui did not exit after q");
+                self.record_failure("koteli did not exit after q");
             }
         };
-        assert!(status.success(), "kxai-tui exit status: {status:?}");
+        assert!(status.success(), "koteli exit status: {status:?}");
         self.pump(Duration::from_millis(100));
         assert!(
             self.raw_output
@@ -748,7 +754,7 @@ pub(super) fn disconnected_chat_theme_resize_and_terminal_restoration() {
     terminal.wait_for("Looking for daemon");
 
     terminal.resize(20, 64);
-    terminal.wait_for("kxai can't reach kxaid");
+    terminal.wait_for("koteli can't reach kotelid");
     terminal.resize(30, 100);
     terminal.wait_for("connection options");
 

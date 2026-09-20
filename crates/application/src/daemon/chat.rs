@@ -8,16 +8,16 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use kxai_core::chat::{
+use koteli_core::chat::{
     CHAT_STREAM_CHANNEL_CAPACITY, ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta,
 };
-use kxai_infrastructure::model::SamplingChatBackend;
-use kxai_protocol::{
+use koteli_infrastructure::model::SamplingChatBackend;
+use koteli_protocol::{
     ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult, ChatSessionCancelledResult,
     ChatSessionDelta, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
     ChatSessionStatus,
 };
-use kxai_shared::error::LLMError;
+use koteli_shared::error::LLMError;
 use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
@@ -77,7 +77,7 @@ impl ChatService {
     pub async fn complete(
         &self,
         params: ChatCompletionParams,
-    ) -> Result<ChatCompletionResult, kxai_protocol::ChatFailure> {
+    ) -> Result<ChatCompletionResult, koteli_protocol::ChatFailure> {
         self.run(params, None)
             .await
             .map(chat_response_from_core)
@@ -89,7 +89,7 @@ impl ChatService {
         request_id: u64,
         params: ChatCompletionParams,
         output: mpsc::Sender<ChatCompletionDelta>,
-    ) -> Result<ChatCompletionResult, kxai_protocol::ChatFailure> {
+    ) -> Result<ChatCompletionResult, koteli_protocol::ChatFailure> {
         let started = match self.start_session(params).await {
             Ok(started) => started,
             Err(error) => return Err(session_error_to_failure(error)),
@@ -137,7 +137,7 @@ impl ChatService {
         .await
         {
             return Err(ChatSessionError::Provider(
-                kxai_protocol::ChatFailure::invalid("conversation interrupted"),
+                koteli_protocol::ChatFailure::invalid("conversation interrupted"),
             ));
         }
 
@@ -381,10 +381,10 @@ fn expire_session_entries(sessions: &mut HashMap<String, SessionEntry>) {
     });
 }
 
-fn session_error_to_failure(error: ChatSessionError) -> kxai_protocol::ChatFailure {
+fn session_error_to_failure(error: ChatSessionError) -> koteli_protocol::ChatFailure {
     match error {
         ChatSessionError::Provider(failure) => failure,
-        error => kxai_protocol::ChatFailure::invalid(error.to_string()),
+        error => koteli_protocol::ChatFailure::invalid(error.to_string()),
     }
 }
 

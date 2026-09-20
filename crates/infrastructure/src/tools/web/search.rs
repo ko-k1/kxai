@@ -1,7 +1,7 @@
 //! `web_search`: query a configured search backend and return ranked results.
 
 use async_trait::async_trait;
-use kxai_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use serde_json::{Value, json};
 
 use super::provider::SearchProvider;

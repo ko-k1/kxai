@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use kxai_core::repository::{is_reserved_repository_path, validate_workspace_path};
-use kxai_shared::error::RepoError;
-use kxai_shared::id::{ProposalId, SnapshotId};
+use koteli_core::repository::{is_reserved_repository_path, validate_workspace_path};
+use koteli_shared::error::RepoError;
+use koteli_shared::id::{ProposalId, SnapshotId};
 
 use crate::project_path::{ProjectPathError, ProjectPathResolver};
 use crate::repository::RepositoryStoreConfig;
@@ -22,8 +22,8 @@ mod tests;
 pub struct FilesystemRepository {
     base_path: PathBuf,
     paths: ProjectPathResolver,
-    proposals: Mutex<HashMap<ProposalId, kxai_shared::event::ChangeProposal>>,
-    snapshots: Mutex<HashMap<SnapshotId, kxai_shared::event::RepoSnapshot>>,
+    proposals: Mutex<HashMap<ProposalId, koteli_shared::event::ChangeProposal>>,
+    snapshots: Mutex<HashMap<SnapshotId, koteli_shared::event::RepoSnapshot>>,
     snapshot_store: Arc<dyn SnapshotStore>,
     tree_store: Arc<dyn TreeStore>,
     content_store: Arc<dyn ContentStore>,
@@ -94,7 +94,7 @@ impl FilesystemRepository {
     }
 
     fn ensure_no_interrupted_transactions(base_path: &Path) -> Result<(), RepoError> {
-        let transaction_root = base_path.join(".kxai/store/transactions");
+        let transaction_root = base_path.join(".koteli/store/transactions");
         let mut entries = match std::fs::read_dir(&transaction_root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -181,9 +181,12 @@ impl FilesystemRepository {
         base_path: PathBuf,
         store: Option<RepositoryStoreConfig>,
     ) -> Result<Self, RepoError> {
-        let data_dir = base_path.join(".kxai/store");
-        std::fs::create_dir_all(&data_dir)
-            .map_err(|error| Self::io_error("creating repository store", &data_dir, error))?;
+        // WHY: opening a repository is not a reason to write to the project.
+        // The store's directories are created by the first blob, tree, or
+        // commit, so a daemon started in a directory it never modifies leaves
+        // no `.koteli` there. The TUI's `/init` is how a project asks for
+        // one.
+        let data_dir = base_path.join(".koteli/store");
 
         let max_blob_size = store.and_then(|config| config.max_blob_size);
         let blobs_path = data_dir.join("blobs");

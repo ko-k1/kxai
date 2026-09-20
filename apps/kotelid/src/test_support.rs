@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use kxai_application::daemon::{
+use koteli_application::daemon::{
     DaemonApplication, DaemonConfigOverrides, DaemonFileConfig, DaemonRuntime,
     bootstrap_daemon_runtime, resolve_daemon_config,
 };

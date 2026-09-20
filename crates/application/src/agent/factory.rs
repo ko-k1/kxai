@@ -4,18 +4,18 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use kxai_agents::coordinator::{CoordinatorAgent, CoordinatorBuildError};
-use kxai_agents::{
+use koteli_agents::coordinator::{CoordinatorAgent, CoordinatorBuildError};
+use koteli_agents::{
     CodeBehaviorFactory, CodeModelContext, CodeWorkerBuildError, CodeWorkerInput,
     build_code_system_prompt,
 };
-use kxai_core::agent::{AgentBehavior, AgentProfile, BehaviorCreationError, BehaviorFactory};
-use kxai_core::model::SamplingBackend;
-use kxai_core::repository::Repository;
-use kxai_core::runtime::RuntimeHandle;
-use kxai_protocol::ProviderStatus;
-use kxai_shared::id::AgentId;
-use kxai_shared::task::Task;
+use koteli_core::agent::{AgentBehavior, AgentProfile, BehaviorCreationError, BehaviorFactory};
+use koteli_core::model::SamplingBackend;
+use koteli_core::repository::Repository;
+use koteli_core::runtime::RuntimeHandle;
+use koteli_protocol::ProviderStatus;
+use koteli_shared::id::AgentId;
+use koteli_shared::task::Task;
 
 use super::backend_registry::{BackendRegistry, BackendResolutionError};
 use super::profile_resolver::{AgentProfileResolver, ProfileResolutionError};
@@ -225,15 +225,15 @@ impl BehaviorFactory for ApplicationBehaviorFactory {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
-    use kxai_core::event::EventBus;
-    use kxai_core::runtime::Runtime;
-    use kxai_core::scheduler::Scheduler;
-    use kxai_infrastructure::model::OfflineBackend;
-    use kxai_infrastructure::repository::InMemoryRepository;
-    use kxai_infrastructure::validation::BaselineValidationPipeline;
-    use kxai_infrastructure::workflow::TransactionalWorkflowDriver;
-    use kxai_shared::id::TaskId;
-    use kxai_shared::task::{
+    use koteli_core::event::EventBus;
+    use koteli_core::runtime::Runtime;
+    use koteli_core::scheduler::Scheduler;
+    use koteli_infrastructure::model::OfflineBackend;
+    use koteli_infrastructure::repository::InMemoryRepository;
+    use koteli_infrastructure::validation::BaselineValidationPipeline;
+    use koteli_infrastructure::workflow::TransactionalWorkflowDriver;
+    use koteli_shared::id::TaskId;
+    use koteli_shared::task::{
         ContextKind, ContextRef, Scope, TaskBudget, TaskState, ToolPermissions,
     };
     use tokio::sync::RwLock;

@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_shared::context::{
+use koteli_shared::context::{
     ContextTrust, UNTRUSTED_CONTEXT_RULE, estimate_tokens, serialize_untrusted_data,
     untrusted_source_label,
 };
-use kxai_shared::error::LLMError;
+use koteli_shared::error::LLMError;
 
 use crate::chat::{
     ChatBackend, ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, Conversation,

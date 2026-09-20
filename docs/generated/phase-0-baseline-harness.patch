@@ -11,7 +11,7 @@ diff --git a/apps/tui/Cargo.toml b/apps/tui/Cargo.toml
 index 27ac845..5a8afcc 100644
 --- a/apps/tui/Cargo.toml
 +++ b/apps/tui/Cargo.toml
-@@ -3,6 +3,10 @@ name = "kxai-tui"
+@@ -3,6 +3,10 @@ name = "koteli"
  version.workspace = true
  edition.workspace = true
  
@@ -20,8 +20,8 @@ index 27ac845..5a8afcc 100644
 +phase0-baseline = []
 +
  [dependencies]
- kxai-shared = { path = "../../crates/shared" }
- kxai-protocol = { path = "../../crates/protocol" }
+ koteli-shared = { path = "../../crates/shared" }
+ koteli-protocol = { path = "../../crates/protocol" }
 @@ -32,5 +36,15 @@ regex = "1"
  blake3 = "1"
  unicode-width = "0.2"
@@ -32,7 +32,7 @@ index 27ac845..5a8afcc 100644
 +
 +[[bench]]
 +name = "phase0"
-+path = "../../../kxai/apps/tui/benches/phase0.rs"
++path = "../../../koteli/apps/tui/benches/phase0.rs"
 +harness = false
 +required-features = ["phase0-bench", "phase0-baseline"]
 +
@@ -69,7 +69,7 @@ index 5cbc3bb..24525bb 100644
 +
 +[[bench]]
 +name = "phase0"
-+path = "../../../kxai/crates/core/benches/phase0.rs"
++path = "../../../koteli/crates/core/benches/phase0.rs"
 +harness = false
 diff --git a/crates/infrastructure/Cargo.toml b/crates/infrastructure/Cargo.toml
 index f7bce13..77a8b54 100644
@@ -83,7 +83,7 @@ index f7bce13..77a8b54 100644
 +
 +[[bench]]
 +name = "phase0"
-+path = "../../../kxai/crates/infrastructure/benches/phase0.rs"
++path = "../../../koteli/crates/infrastructure/benches/phase0.rs"
 +harness = false
 diff --git a/crates/protocol/Cargo.toml b/crates/protocol/Cargo.toml
 index 2cdbeb8..4d4a47f 100644
@@ -98,5 +98,5 @@ index 2cdbeb8..4d4a47f 100644
 +
 +[[bench]]
 +name = "phase0"
-+path = "../../../kxai/crates/protocol/benches/phase0.rs"
++path = "../../../koteli/crates/protocol/benches/phase0.rs"
 +harness = false

@@ -14,24 +14,67 @@ Status: **Current** as of 2026-07-28.
 ## Resolution and ownership
 
 Daemon configuration is resolved once by
-`kxai_application::daemon::load_daemon_config`. The executable owns only Clap
+`koteli_application::daemon::load_daemon_config`. The executable owns only Clap
 argument parsing.
 
 ```text
 explicit CLI options (highest priority)
              |
-strict .kxai/kxai.toml
+~/.koteli/koteli.toml
              |
 built-in defaults
 ```
 
+## Configuration levels
+
+Configuration lives in a directory named `.koteli`, in exactly two places: the
+user's home directory and the project root. Home holds defaults; the project
+overrides them. Nothing else is consulted.
+
+The two levels do not both apply to the same process. The daemon is a
+user-level process that happens to be launched from some directory, so it reads
+`~/.koteli` alone: the directory `kotelid` was started in is the repository it
+serves, not a statement about how it should be configured. A project's
+`.koteli` is the client's, applied by the TUI to the project it has open —
+whether that project came from `/init` or from the directory the TUI started in.
+
+The layout is the same on every platform — `~/.koteli` on Linux and macOS,
+`%USERPROFILE%\.koteli` on Windows. `APPDATA`, `LOCALAPPDATA`, and the `XDG_*`
+variables are not read, so there is one path to document and one place to look
+when a setting does not take effect.
+
+Where both levels do apply — the TUI's chat settings — `koteli.toml` merges by
+top-level key: a key the project sets wins, a key it omits keeps the user's
+value, and a project states only its differences. A table such as
+`[agent_sandbox]` is replaced whole rather than merged field by field, so a
+sandbox is never half one level's and half the other's.
+
+Configuration layers; runtime state does not. `store/` and `daemon.json` stay
+in the project's `.koteli`, because they describe that checkout. The TUI's own
+state — `tui.toml`, the theme, sessions, and the web cache — belongs to the
+user and lives in `~/.koteli`, which is why chatting in a directory with no
+daemon never creates a project `.koteli`.
+
 Clap's displayed defaults are not treated as explicit overrides, so a file
 value still wins when the user did not type the corresponding option.
 
-The project root is the directory in which `kxaid` is started. The loader
-creates the `.kxai/` template files when absent, loads `.kxai/.env` when
-present, parses `.kxai/kxai.toml`, resolves credentials, validates the complete
+The project root is the directory in which `kotelid` is started; it fixes the
+repository the daemon serves and nothing else. The loader creates the user's
+`~/.koteli/` template files when absent, loads `~/.koteli/.env`, reads
+`~/.koteli/koteli.toml`, resolves credentials, validates the complete
 configuration, and returns an immutable `ResolvedDaemonConfig`.
+
+Starting a daemon in a directory never creates a `.koteli` in it. The template
+files, the store, and the project `daemon.json` appear only once the project
+has a `.koteli` of its own — written by the TUI's `/init` — or once real
+state has to be stored. The daemon never writes templates into a project, not
+even one that already has a `.koteli`; `/init` is the only thing that does,
+and it writes the same files the user level gets. A daemon in a project without one is
+still discoverable through `~/.koteli/daemon.json`, which carries its project
+root.
+
+Project-root discovery walks up from the working directory and stops at the
+home directory: `~/.koteli` is the user level, so it is never a project root.
 
 ## Defaults
 
@@ -51,9 +94,9 @@ No provider, credential, config file, network service, or environment variable
 is required to start the default daemon. The current project is opened as the
 repository.
 
-## Project files
+## Configuration files
 
-### `.kxai/kxai.toml`
+### `koteli.toml`
 
 Every field is optional:
 
@@ -94,26 +137,38 @@ The accepted top-level fields are exactly:
 port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold,
-sandbox, agent_shell, agent_sandbox
+sandbox, agent_shell, agent_sandbox, allow_destructive
 ```
 
 Unknown fields and malformed TOML are startup errors. The daemon no longer
 logs a warning and silently falls back to defaults, because that can run with a
 different repository, provider, or listener than the operator requested.
 
-### `.kxai/.env`
+### `.env`
 
-This optional file is loaded before credential resolution. A malformed file is
-a startup error. It is intended for provider credentials, for example:
+The daemon reads `~/.koteli/.env` before credential resolution. A malformed
+file is a startup error. It is intended for provider credentials, for example:
 
 ```dotenv
 ANTHROPIC_API_KEY=...
 ```
 
-Do not commit `.kxai/.env`. Configuration debug output redacts API-key values,
+Do not commit `.koteli/.env`. Configuration debug output redacts API-key values,
 and daemon status/profile/event DTOs have no credential fields.
 
-### `.kxai/agents.toml` and prompts
+### `agents.toml` and prompts
+
+The daemon's roster is `~/.koteli/agents.toml` and nothing else, on the same
+rule as `koteli.toml`: a `.koteli` in the working directory — or beside the
+`kotelid` binary — never configures the daemon. Levels are not merged either,
+because half a project agent grafted onto half a user agent would be nobody's
+intent. A `prompt.file` resolves inside the `.koteli` directory that supplied
+the roster and cannot read its way out of it.
+
+Agents therefore run under the user's profiles wherever the daemon serves. A
+project states its differences through the settings a client applies to the
+project it has open — `koteli.toml`'s chat keys and `.koteli/.agentignore` —
+not by redefining the daemon's roster.
 
 Agent profiles may select a provider/model, context window, prompt, and tool
 permissions. Profile resolution and backend health are application-owned.
@@ -123,7 +178,7 @@ or profile RPCs.
 ## Daemon CLI
 
 ```text
-Usage: kxaid [OPTIONS]
+Usage: kotelid [OPTIONS]
 
       --port <PORT>
       --workers <WORKERS>
@@ -146,9 +201,9 @@ enable switch.
 For the selected provider, credentials are resolved in this order:
 
 1. explicit `--llm-api-key`;
-2. `llm_api_key` in `.kxai/kxai.toml`;
+2. `llm_api_key` in `~/.koteli/koteli.toml`;
 3. provider-specific environment names such as `ANTHROPIC_API_KEY`;
-4. `KXAI_LLM_API_KEY`.
+4. `KOTELI_LLM_API_KEY`.
 
 Empty values are ignored. `mock` needs no key. If a configured real provider
 is missing a key or has invalid startup settings, the daemon remains available
@@ -171,7 +226,7 @@ Configuration resolution rejects:
 Repository-relative task targets are validated separately by `TaskService`.
 Project mode uses `FilesystemRepository` and the optional `[sandbox]` storage
 limits. These limits remain unrelated to process isolation. `[agent_sandbox]`
-selects Docker or Podman for profile shell execution; kxai inspects the image
+selects Docker or Podman for profile shell execution; koteli inspects the image
 locally and never pulls it implicitly.
 
 ## Other executables

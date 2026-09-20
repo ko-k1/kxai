@@ -27,7 +27,7 @@ pub fn create_backend(
     if provider == "anthropic" {
         let key = resolve_api_key("anthropic", api_key).ok_or_else(|| {
             anyhow::anyhow!(
-                "API key required for 'anthropic'. Provide --llm-api-key, set ANTHROPIC_API_KEY, or set KXAI_LLM_API_KEY"
+                "API key required for 'anthropic'. Provide --llm-api-key, set ANTHROPIC_API_KEY, or set KOTELI_LLM_API_KEY"
             )
         })?;
         let model = required_model(provider, model, None)?.to_string();
@@ -47,7 +47,7 @@ pub fn create_backend(
     if provider == "gemini" {
         let key = resolve_api_key("gemini", api_key).ok_or_else(|| {
             anyhow::anyhow!(
-                "API key required for 'gemini'. Provide --llm-api-key, set GEMINI_API_KEY, or set KXAI_LLM_API_KEY"
+                "API key required for 'gemini'. Provide --llm-api-key, set GEMINI_API_KEY, or set KOTELI_LLM_API_KEY"
             )
         })?;
         let model = required_model(provider, model, None)?.to_string();
@@ -90,7 +90,7 @@ pub fn create_backend(
         resolve_api_key(provider, api_key).ok_or_else(|| {
             let var_names = provider_env_var_names(provider).join(", ");
             anyhow::anyhow!(
-                "API key required for '{provider}'. Provide --llm-api-key, set one of [{var_names}], or set KXAI_LLM_API_KEY"
+                "API key required for '{provider}'. Provide --llm-api-key, set one of [{var_names}], or set KOTELI_LLM_API_KEY"
             )
         })?
     } else {

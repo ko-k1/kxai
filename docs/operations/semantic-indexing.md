@@ -12,7 +12,7 @@ reading_order: 5
 Status: **Experimental contracts; analysis implementation is Future** as of
 2026-07-26.
 
-`kxai-semantic` is a non-publishable workspace member. Workspace membership
+`koteli-semantic` is a non-publishable workspace member. Workspace membership
 keeps its Rust contracts compiling and tested; the dependency-boundary check
 forbids every production package from consuming it.
 
@@ -65,7 +65,7 @@ Before production integration, a later feature phase would need:
 
 Contract tests prove unsupported methods return named errors, while graph and
 symbol-table tests prove only their actual in-memory behavior. The repository
-boundary checker proves `kxai-semantic` has no production consumers.
+boundary checker proves `koteli-semantic` has no production consumers.
 
 See the [0.1.0 compatibility migration guide](../migrations/phase-12-compatibility-release.md)
 and [Implementation Gaps](../../dev/gaps.md).

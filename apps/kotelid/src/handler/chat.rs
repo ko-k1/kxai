@@ -1,7 +1,7 @@
 //! TCP adaptation for application-owned chat use cases.
 
-use kxai_application::daemon::{ChatService, ChatSessionError};
-use kxai_protocol::{
+use koteli_application::daemon::{ChatService, ChatSessionError};
+use koteli_protocol::{
     ChatCompletionParams, ChatSessionAttachParams, ChatSessionCancelParams, ChatSessionDeltaFrame,
     ChatSessionIdParams, ChatSessionResolveParams, ProtocolErrorCode, RequestEnvelope,
     ResponseEnvelope,
@@ -176,8 +176,8 @@ fn parse_chat_params(
     parse_params(request).map_err(|error| {
         Box::new(ResponseEnvelope::chat_err(
             request.id,
-            kxai_protocol::ChatFailure {
-                error: kxai_shared::error::LLMError::InvalidResponse {
+            koteli_protocol::ChatFailure {
+                error: koteli_shared::error::LLMError::InvalidResponse {
                     reason: error.message().to_owned(),
                 },
                 manifest: None,

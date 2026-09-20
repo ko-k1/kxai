@@ -1,4 +1,4 @@
-use kxaid::config::Cli;
+use kotelid::config::Cli;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -10,5 +10,5 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cli = Cli::parse();
-    kxaid::server::run(cli).await
+    kotelid::server::run(cli).await
 }

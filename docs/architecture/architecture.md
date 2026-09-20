@@ -13,23 +13,23 @@ Status: **Current** as of 2026-07-26.
 
 ## Running forms
 
-kxai has daemon-backed and self-contained execution paths.
+koteli has daemon-backed and self-contained execution paths.
 
 ```text
                                    ┌─────────────┐
-                                   │   kxaid     │
+                                   │   kotelid     │
                                    │ runtime +   │
                                    │ repository  │
                                    └──────┬──────┘
                        TCP JSON frames    │    loopback HTTP/REST/SSE
                      ┌────────────────────┼────────────────────┐
                      ▼                    ▼                    ▼
-                  kxai CLI             kxai-tui             kxai-gui
+                  koteli CLI             koteli             koteli-gui
 
-                  kxai CLI ── self-contained runtime/repository/provider
+                  koteli CLI ── self-contained runtime/repository/provider
 ```
 
-`kxaid` starts the TCP listener and the loopback HTTP server (HTTP is normal
+`kotelid` starts the TCP listener and the loopback HTTP server (HTTP is normal
 startup, not a plugin). CLI commands use `DaemonGateway` when connected or
 `LocalGateway` over the same application services when self-contained. The TUI
 uses daemon task/status APIs and daemon-backed chat child tasks when both
@@ -37,7 +37,7 @@ sides share the canonical project root.
 
 ## Core runtime
 
-`kxai-core` owns deterministic domain behavior: the task state machine and
+`koteli-core` owns deterministic domain behavior: the task state machine and
 transition validation; scheduler graph/dependency rules; the single-writer
 runtime with a reliable worker-outcome channel; observational `EventBus`
 publication and journal; repository, validation, workflow, agent, and
@@ -52,11 +52,11 @@ retry/deadline values, and read/write/execute tool permissions. See
 
 ## Repository and workflow
 
-The `Repository` port lives in `kxai-core`; adapters in
-`kxai-infrastructure`: `WorkspaceRepository` (private per-worker write
+The `Repository` port lives in `koteli-core`; adapters in
+`koteli-infrastructure`: `WorkspaceRepository` (private per-worker write
 overlay), `InMemoryRepository` (volatile), `FilesystemRepository`
 (content-addressed blobs/trees, failure-atomic multi-file transactions under
-`.kxai/store`), plus `CapabilityEnforcer` for agent-facing path/action checks.
+`.koteli/store`), plus `CapabilityEnforcer` for agent-facing path/action checks.
 Command validation materializes the proposed workspace in a temp directory,
 validates there, binds validated hashes to commit bytes, and re-checks
 optimistic-hash preflight immediately before mutation; interrupted-transaction
@@ -66,10 +66,10 @@ residue is reported on open, never silently discarded. See
 
 ## Agent behavior
 
-`kxai-agents` holds `CodeWorkerAgent` (file-scoped model/tool work),
+`koteli-agents` holds `CodeWorkerAgent` (file-scoped model/tool work),
 agent-owned `CodeBehaviorFactory` with immutable validated context,
 `CoordinatorAgent` (multi-file decomposition), and repository-port-backed
-worker tools. `kxai-application::ApplicationBehaviorFactory` routes behavior;
+worker tools. `koteli-application::ApplicationBehaviorFactory` routes behavior;
 focused services own profile resolution, backend caching/health, and
 capability-scoped repository/tool composition; runtime installation is
 one-shot. Agents depend only on core/shared ports — no provider construction,
@@ -120,13 +120,13 @@ replay and follow it. Attachments are independent — disconnecting one never
 cancels the run — and completed/failed sessions persist 15 minutes past last
 access.
 
-`kxai-application::daemon::DaemonApplication` is the immutable facade for both
+`koteli-application::daemon::DaemonApplication` is the immutable facade for both
 transports (typed task/agent/chat/event/status services). Controllers receive
 no runtime maps, locks, event bus, credentials, or behavior factory; the
 application layer resolves config and owns runtime/provider/repository
 assembly. The TCP controller separates lifecycle, typed dispatch, chat
 streaming, subscription forwarding, and response mapping; both sides use the
-bounded `kxai-protocol` codec (`kxaid` never imports client framing). RPC
+bounded `koteli-protocol` codec (`kotelid` never imports client framing). RPC
 dispatch parses canonical `RpcMethod`, reads legacy envelope v0 and current
 v1, rejects other versions, and returns stable error categories with
 compatibility text; HTTP handlers call the same services with the same DTOs.
@@ -135,13 +135,13 @@ Every event carries a monotonic journal cursor. Subscriptions register for
 live notifications before replay, de-duplicate replay/live races, and repair
 lag from the bounded journal; an unretained cursor yields an explicit terminal
 gap (with last delivered cursor) requiring snapshot resynchronization. A slow
-socket blocks only its own forwarding task. `kxaid` joins owned TCP/HTTP/
+socket blocks only its own forwarding task. `kotelid` joins owned TCP/HTTP/
 runtime tasks on shutdown and removes endpoint files only when they still
 identify that daemon.
 
 ## Typed client and endpoint discovery
 
-`kxai-client` is a typed `kxai-protocol` adapter. `DaemonClient` retains the
+`koteli-client` is a typed `koteli-protocol` adapter. `DaemonClient` retains the
 complete `DaemonEndpoint` from its status handshake and reuses that host:port
 for request, chat, and subscription sockets — a discovered non-default host is
 never silently replaced with loopback. Single-flight requests reject ID
@@ -159,7 +159,7 @@ atomically, and legacy port JSON still decodes as loopback schema 0.
 
 ## CLI application adapters
 
-The `kxai` binary owns parsing, logging, error display, and exit only;
+The `koteli` binary owns parsing, logging, error display, and exit only;
 handlers depend on task/chat/status/agent/event gateway traits backed by the
 typed daemon client or `DaemonApplication`. Connected and self-contained task
 creation share argument mapping, subscribe-before-submit, task-ID filtering,
@@ -193,15 +193,15 @@ application/client/concrete adapters ──────────────�
 
 CI derives workspace edges from `cargo metadata`; source checks forbid
 agents→infrastructure, infrastructure→client/protocol, daemon client
-framing, infrastructure imports in TUI model/view, non-`kxai-protocol` wire
+framing, infrastructure imports in TUI model/view, non-`koteli-protocol` wire
 imports, raw RPC spellings outside `RpcMethod`, provider/credential lookup or
-removed Phase 6 symbols in `kxai-agents`, filesystem I/O and session/shell
+removed Phase 6 symbols in `koteli-agents`, filesystem I/O and session/shell
 runtime types in TUI model/update/view, geometry/caches in domain models,
 removed prototypes, and unbounded chat/event channels. Protocol DTOs live in
-focused `kxai-protocol` modules, compatibility-backed by matching
-`kxai_shared::protocol` modules for one migration release; core owns the
+focused `koteli-protocol` modules, compatibility-backed by matching
+`koteli_shared::protocol` modules for one migration release; core owns the
 provider-neutral conversation model with explicit conversion in
-`kxai-application::protocol_conversion`. `crates/semantic` is non-publishable
+`koteli-application::protocol_conversion`. `crates/semantic` is non-publishable
 and experimental: its analysis APIs return `NotImplemented` and production
 never depends on it.
 
@@ -218,7 +218,7 @@ shared ───────────────┬────────�
                              ▼
                         application
                              ▼
-                   cli / kxaid / tui / gui
+                   cli / kotelid / tui / gui
 ```
 
 Executables are composition roots and may reference client/application/
@@ -229,9 +229,9 @@ application/core interfaces.
 
 | Consumer | Current role |
 |---|---|
-| `kxai` CLI | Tested gateway-backed task/agent/status/config/trace ops, text/JSON contracts, shared self-contained/connected execution, self-contained chat |
-| `kxai-tui` | Reducer/effect dashboard, grouped state, bounded daemon/shell services, event/node views, profile chat, versioned recoverable sessions/compaction, confirmations, embedded shell |
-| `kxai-gui` | Windows-focused GPUI task client: pure tested reducer, active-endpoint gateway, bounded event memory, no conversational-agent integration (not yet a portable client) |
+| `koteli` CLI | Tested gateway-backed task/agent/status/config/trace ops, text/JSON contracts, shared self-contained/connected execution, self-contained chat |
+| `koteli` | Reducer/effect dashboard, grouped state, bounded daemon/shell services, event/node views, profile chat, versioned recoverable sessions/compaction, confirmations, embedded shell |
+| `koteli-gui` | Windows-focused GPUI task client: pure tested reducer, active-endpoint gateway, bounded event memory, no conversational-agent integration (not yet a portable client) |
 
 ## Durability and isolation limits
 

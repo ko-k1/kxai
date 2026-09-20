@@ -3,9 +3,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_core::model::{ChatStreamDelta, Conversation, Response, SamplingBackend};
-use kxai_protocol::{ProviderReadinessState, ProviderStatus};
-use kxai_shared::error::{LLMError, ProviderErrorKind};
+use koteli_core::model::{ChatStreamDelta, Conversation, Response, SamplingBackend};
+use koteli_protocol::{ProviderReadinessState, ProviderStatus};
+use koteli_shared::error::{LLMError, ProviderErrorKind};
 use tokio::sync::{RwLock, mpsc::Sender};
 
 pub struct ProviderHealth {

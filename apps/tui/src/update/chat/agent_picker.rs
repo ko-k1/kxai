@@ -67,7 +67,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use kxai_core::chat::ChatConfig;
+    use koteli_core::chat::ChatConfig;
 
     #[test]
     fn normal_chat_tab_agent_rotates_only_in_normal_chat_state() {

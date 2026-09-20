@@ -75,14 +75,14 @@ mod tests {
     struct NoopBackend;
 
     #[async_trait::async_trait]
-    impl kxai_core::chat::ChatBackend for NoopBackend {
+    impl koteli_core::chat::ChatBackend for NoopBackend {
         async fn chat(
             &self,
-            _messages: &[kxai_core::tool::ChatMessage],
+            _messages: &[koteli_core::tool::ChatMessage],
             _system_prompt: Option<&str>,
-            _tools: &[kxai_core::tool::ToolDef],
-        ) -> Result<kxai_core::chat::ChatResponse, kxai_core::chat::ChatFailure> {
-            Ok(kxai_core::chat::ChatResponse {
+            _tools: &[koteli_core::tool::ToolDef],
+        ) -> Result<koteli_core::chat::ChatResponse, koteli_core::chat::ChatFailure> {
+            Ok(koteli_core::chat::ChatResponse {
                 content: String::new(),
                 reasoning: String::new(),
                 reasoning_signature: None,
@@ -98,7 +98,7 @@ mod tests {
         let mut chat = ChatModel::new(
             Arc::new(NoopBackend),
             Vec::new(),
-            kxai_core::chat::ChatConfig::default(),
+            koteli_core::chat::ChatConfig::default(),
         );
         chat.notifications.clear();
         chat
@@ -128,7 +128,7 @@ mod tests {
         let mut chat = ChatModel::new(
             Arc::new(NoopBackend),
             Vec::new(),
-            kxai_core::chat::ChatConfig::default(),
+            koteli_core::chat::ChatConfig::default(),
         );
         chat.notifications.clear();
         chat.notifications.push(ChatNotification {

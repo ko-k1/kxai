@@ -1,6 +1,6 @@
-Kxai AI orchestration CLI — chat is the default
+Koteli AI orchestration CLI — chat is the default
 
-Usage: kxai [OPTIONS] [COMMAND]
+Usage: koteli [OPTIONS] [COMMAND]
 
 Commands:
   task     Manage tasks (create, list, status, cancel, retry)

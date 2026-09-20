@@ -6,9 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use kxai_core::repository::{is_reserved_repository_path, validate_workspace_path};
-use kxai_shared::error::RepoError;
-use kxai_shared::id::{CommitId, SnapshotId};
+use koteli_core::repository::{is_reserved_repository_path, validate_workspace_path};
+use koteli_shared::error::RepoError;
+use koteli_shared::id::{CommitId, SnapshotId};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
@@ -89,8 +89,10 @@ impl FsSnapshotStore {
         content_store: Arc<dyn ContentStore>,
         tree_store: Arc<dyn TreeStore>,
     ) -> std::io::Result<Self> {
+        // WHY: opening the store must not write anything. Both directories
+        // come into being with the first commit, so a daemon started in a
+        // directory it never changes leaves no `.koteli` behind.
         let snapshots_dir = data_dir.join("snapshots");
-        std::fs::create_dir_all(&snapshots_dir)?;
         let commits_path = data_dir.join("commits.jsonl");
         let commits = if commits_path.exists() {
             let content = std::fs::read_to_string(&commits_path).unwrap_or_default();
@@ -285,7 +287,7 @@ impl SnapshotStore for FsSnapshotStore {
         }
 
         let transaction_dir = base_path
-            .join(".kxai/store/transactions")
+            .join(".koteli/store/transactions")
             .join(SnapshotId::new().to_string());
         tokio::fs::create_dir_all(&transaction_dir)
             .await
@@ -435,6 +437,15 @@ impl SnapshotStore for FsSnapshotStore {
         let mut line =
             serde_json::to_vec(&entry).map_err(|e| RepoError::LockPoisoned(e.to_string()))?;
         line.push(b'\n');
+        if let Some(parent) = self.commits_path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|error| RepoError::Io {
+                    operation: "creating commit log directory".into(),
+                    path: parent.to_path_buf(),
+                    reason: error.to_string(),
+                })?;
+        }
         let mut file = tokio::fs::OpenOptions::new()
             .create(true)
             .append(true)

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use kxai_application::daemon::{DaemonApplication, bootstrap_daemon_runtime, load_daemon_config};
+use koteli_application::daemon::{DaemonApplication, bootstrap_daemon_runtime, load_daemon_config};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
@@ -18,7 +18,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let project_root = std::env::current_dir().context("failed to determine current directory")?;
     let config = load_daemon_config(cli.into_overrides(), project_root)?;
 
-    info!("kxaid v{} starting", env!("CARGO_PKG_VERSION"));
+    info!("kotelid v{} starting", env!("CARGO_PKG_VERSION"));
     let tcp_listener = TcpListener::bind(("127.0.0.1", config.port)).await?;
     let http_listener = TcpListener::bind(("127.0.0.1", config.http_port)).await?;
     let tcp_address = tcp_listener.local_addr()?;
@@ -209,8 +209,8 @@ async fn join_server(
 mod tests {
     use std::time::Duration;
 
-    use kxai_protocol::frame;
-    use kxai_protocol::{
+    use koteli_protocol::frame;
+    use koteli_protocol::{
         RequestEnvelope, ResponseEnvelope, RpcMethod, SubscribeFilter, SubscribeParams,
     };
     use tokio::io::AsyncWriteExt;

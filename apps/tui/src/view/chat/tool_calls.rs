@@ -553,7 +553,7 @@ fn success_output_summary(parsed: &ParsedToolCall<'_>, output: &str) -> Option<S
     let summary = match parsed.name {
         // The paging footer describes the file; it is not lines of it.
         "read_file" => count_summary(
-            kxai_shared::text_window::split_footer(output)
+            koteli_shared::text_window::split_footer(output)
                 .0
                 .lines()
                 .count(),
@@ -1033,7 +1033,7 @@ fn render_code_block_with_gutter_at(
 ) -> Vec<Line<'static>> {
     // Only the exact paging footer `read_file` appends is set apart from the
     // code; a source line that merely starts with `(` is still a source line.
-    let (code, footer) = kxai_shared::text_window::split_footer(text);
+    let (code, footer) = koteli_shared::text_window::split_footer(text);
     let code_lines: Vec<&str> = code.lines().collect();
     let footer_lines: Vec<&str> = footer.map_or_else(Vec::new, |footer| footer.lines().collect());
     let code_text = code_lines.join("\n");
@@ -2203,7 +2203,7 @@ mod tests {
     #[test]
     fn write_file_create_uses_borderless_full_width_add_rows() {
         let args = serde_json::json!({
-            "path": "target/kxai-tui-create-preview.rs",
+            "path": "target/create-preview.rs",
             "content": "fn main() {}\nlet value = 1;\n"
         });
         let call = format!(
@@ -2215,8 +2215,8 @@ mod tests {
         let joined = text.join("\n");
 
         assert!(joined.starts_with("tool Wrote"), "{joined}");
-        assert!(joined.contains("target/kxai-tui-create-preview.rs · +2"));
-        assert!(joined.contains("+++ target/kxai-tui-create-preview.rs"));
+        assert!(joined.contains("target/create-preview.rs · +2"));
+        assert!(joined.contains("+++ target/create-preview.rs"));
         assert!(joined.contains("+ fn main() {}"));
         assert!(!joined.contains("[write_file]"));
         assert!(!joined.contains('┌'));

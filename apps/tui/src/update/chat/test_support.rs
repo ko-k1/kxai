@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse, ConfirmationAction};
-use kxai_core::tool::{ChatMessage, ToolDef};
+use koteli_core::chat::{ChatBackend, ChatConfig, ChatResponse, ConfirmationAction};
+use koteli_core::tool::{ChatMessage, ToolDef};
 
 use crate::app::App;
 use crate::model::Mode;
@@ -20,7 +20,7 @@ impl ChatBackend for NoopBackend {
         _messages: &[ChatMessage],
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
-    ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+    ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
         Ok(ChatResponse {
             content: String::new(),
             reasoning: String::new(),
@@ -43,7 +43,7 @@ impl ChatBackend for HangBackend {
         _messages: &[ChatMessage],
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
-    ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+    ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
         std::future::pending().await
     }
 }
@@ -62,7 +62,7 @@ impl ChatBackend for ProbeThenHangBackend {
         _messages: &[ChatMessage],
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
-    ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+    ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
         if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0 {
             return std::future::pending().await;
         }
@@ -71,7 +71,7 @@ impl ChatBackend for ProbeThenHangBackend {
             reasoning: "planning the probe".into(),
             reasoning_signature: None,
             provider_state: None,
-            tool_calls: vec![kxai_core::tool::ToolCall {
+            tool_calls: vec![koteli_core::tool::ToolCall {
                 id: "call-probe".into(),
                 name: "probe".into(),
                 args: serde_json::json!({}),
@@ -85,7 +85,7 @@ impl ChatBackend for ProbeThenHangBackend {
 pub(super) struct ProbeTool;
 
 #[async_trait]
-impl kxai_core::tool::Tool for ProbeTool {
+impl koteli_core::tool::Tool for ProbeTool {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "probe".into(),
@@ -95,8 +95,8 @@ impl kxai_core::tool::Tool for ProbeTool {
         }
     }
 
-    async fn call(&self, _args: serde_json::Value) -> kxai_core::tool::ToolResult {
-        kxai_core::tool::ToolResult::Text("probe output".into())
+    async fn call(&self, _args: serde_json::Value) -> koteli_core::tool::ToolResult {
+        koteli_core::tool::ToolResult::Text("probe output".into())
     }
 }
 
@@ -110,8 +110,8 @@ impl ChatBackend for FailBackend {
         _messages: &[ChatMessage],
         _system_prompt: Option<&str>,
         _tools: &[ToolDef],
-    ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
-        Err(kxai_core::chat::ChatFailure::invalid("boom"))
+    ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
+        Err(koteli_core::chat::ChatFailure::invalid("boom"))
     }
 }
 
@@ -121,7 +121,7 @@ pub(super) fn test_root(name: &str) -> PathBuf {
         .unwrap_or_default()
         .as_nanos();
     let root = std::env::temp_dir().join(format!(
-        "kxai-new-session-{name}-{}-{suffix}",
+        "koteli-new-session-{name}-{}-{suffix}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&root);

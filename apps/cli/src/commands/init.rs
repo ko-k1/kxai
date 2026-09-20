@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use kxai_application::daemon::{
+use koteli_application::daemon::{
     DaemonConfigError, DaemonConfigOverrides, DaemonRuntime, ResolvedDaemonConfig,
     bootstrap_daemon_runtime, load_daemon_config,
 };
@@ -34,7 +34,7 @@ impl From<CliConfig> for DaemonConfigOverrides {
     }
 }
 
-/// Build the same application runtime used by `kxaid`, without opening
+/// Build the same application runtime used by `kotelid`, without opening
 /// transport listeners.
 pub async fn initialize_runtime(config: CliConfig) -> CliResult<DaemonRuntime> {
     let project_root = std::env::current_dir().map_err(CliError::internal)?;
@@ -110,17 +110,19 @@ mod tests {
     #[test]
     fn cli_uses_the_application_config_precedence_without_a_second_resolver() {
         let root = tempfile::tempdir().unwrap();
-        let config_dir = root.path().join(".kxai");
+        let config_dir = root.path().join(".koteli");
         std::fs::create_dir_all(&config_dir).unwrap();
+        // The runtime reads `~/.koteli` alone, so this file must not reach it.
         std::fs::write(
-            config_dir.join("kxai.toml"),
-            "workers = 3\nllm_provider = \"mock\"\nllm_model = \"from-file\"\n",
+            config_dir.join("koteli.toml"),
+            "workers = 3\nllm_provider = \"openai\"\nllm_model = \"from-project\"\n",
         )
         .unwrap();
 
         let resolved = resolve_runtime_config(
             CliConfig {
                 workers: Some(7),
+                llm_provider: Some("mock".into()),
                 ..CliConfig::default()
             },
             root.path(),
@@ -129,7 +131,7 @@ mod tests {
 
         assert_eq!(resolved.workers, 7);
         assert_eq!(resolved.llm_provider, "mock");
-        assert_eq!(resolved.llm_model.as_deref(), Some("from-file"));
+        assert_ne!(resolved.llm_model.as_deref(), Some("from-project"));
         assert_eq!(resolved.project_root, root.path());
     }
 
@@ -159,7 +161,7 @@ mod tests {
         ));
         assert!(matches!(
             map_config_error(DaemonConfigError::Read {
-                path: PathBuf::from(".kxai/kxai.toml"),
+                path: PathBuf::from(".koteli/koteli.toml"),
                 source: std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied"),
             }),
             CliError::Internal(_)

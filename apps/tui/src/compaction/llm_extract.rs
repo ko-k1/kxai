@@ -1,5 +1,5 @@
-use kxai_core::chat::{ChatBackend, ChatResponse};
-use kxai_core::chat::{ChatFailure, LlmRequestContext};
+use koteli_core::chat::{ChatBackend, ChatResponse};
+use koteli_core::chat::{ChatFailure, LlmRequestContext};
 
 const COMPACT_SYSTEM_PROMPT: &str = "\
 You are a conversation compaction specialist. Your task is to summarize the provided chat messages into a compact, structured summary that preserves essential information while dramatically reducing token count.
@@ -47,7 +47,7 @@ Rules:
 ";
 
 pub async fn extract_session_summary(
-    messages: &[kxai_core::tool::ChatMessage],
+    messages: &[koteli_core::tool::ChatMessage],
     backend: &dyn ChatBackend,
     max_output_tokens: u64,
 ) -> Result<ChatResponse, ChatFailure> {
@@ -60,7 +60,7 @@ pub async fn extract_session_summary(
 
     let response = backend
         .chat_with_context(
-            &[kxai_core::tool::ChatMessage::untrusted_user(
+            &[koteli_core::tool::ChatMessage::untrusted_user(
                 user_prompt,
                 "compactor_transcript",
             )],
@@ -77,13 +77,13 @@ pub async fn extract_session_summary(
     Ok(response)
 }
 
-fn format_conversation(messages: &[kxai_core::tool::ChatMessage]) -> String {
+fn format_conversation(messages: &[koteli_core::tool::ChatMessage]) -> String {
     let mut result = String::new();
     for (i, msg) in messages.iter().enumerate() {
         let role = match msg.role {
-            kxai_core::tool::ChatRole::User => "User",
-            kxai_core::tool::ChatRole::Assistant => "Assistant",
-            kxai_core::tool::ChatRole::Tool => "Tool",
+            koteli_core::tool::ChatRole::User => "User",
+            koteli_core::tool::ChatRole::Assistant => "Assistant",
+            koteli_core::tool::ChatRole::Tool => "Tool",
         };
         result.push_str(&format!("{}. {}: {}\n\n", i + 1, role, msg.content));
     }

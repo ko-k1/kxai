@@ -14,20 +14,20 @@ optional OCI shell isolation** as of 2026-07-28.
 
 ## Scope and trust assumptions
 
-kxai provides application-level authorization, repository transactions, a
+koteli provides application-level authorization, repository transactions, a
 Git-compatible project access boundary, risk-based host-command confirmation,
-and optional OCI isolation. Provider execution and kxai itself remain trusted
+and optional OCI isolation. Provider execution and koteli itself remain trusted
 host processes.
 
 The following are trusted at the host-process level:
 
-- the kxai binaries and their configuration;
+- the koteli binaries and their configuration;
 - the current user account and other same-user processes;
 - the configured Docker or Podman client and project-selected local image.
 
 LLM output, task descriptions, mentioned file content, tool arguments, and
 repository paths are untrusted application inputs. They must pass the controls
-below before kxai performs an operation.
+below before koteli performs an operation.
 
 The OCI boundary is intended for agent shell commands. It is not a tenant
 isolation boundary around the daemon or model provider.
@@ -79,18 +79,18 @@ authorization does not use `Action::Execute`; it uses the separate
 
 ### Project path resolution
 
-Logical repository paths are validated in `kxai-core` and resolved in
-`kxai-infrastructure`:
+Logical repository paths are validated in `koteli-core` and resolved in
+`koteli-infrastructure`:
 
 - paths must be non-empty and project-relative;
 - absolute, prefixed, and parent-traversal paths are rejected;
 - logical components must be Unicode and portable across supported platforms;
 - Windows device names, alternate-data-stream syntax, trailing dot/space, and
   platform-forbidden component characters are rejected;
-- `.kxai/store` is reserved with ASCII case-insensitive matching;
+- `.koteli/store` is reserved with ASCII case-insensitive matching;
 - existing paths are canonicalized and must remain under the canonical project
   root;
-- canonical aliases into `.kxai/store` are rejected;
+- canonical aliases into `.koteli/store` are rejected;
 - repository mutation/traversal rejects symbolic links and Windows reparse
   points, including links that stay inside the project.
 
@@ -111,7 +111,7 @@ closed.
 
 The policy is enforced by the repository decorator for explicit
 read/write/exists, discovery, snapshots, proposals, diffs, commits, and shell
-materialization. `.git/`, `.kxai/`, `.koteli/`, and the policy files are always
+materialization. `.git/`, `.koteli/`, `.koteli/`, and the policy files are always
 hidden. Explicit denial uses one generic unavailable-path error and does not
 confirm whether the requested path exists.
 
@@ -142,7 +142,7 @@ shell command string. `CommandPolicy::development_tools` currently:
 Profile `bash` takes `{ command, workdir, timeout_secs }`. It is disabled by
 default. `[agent_shell].mode = "oci"` requires `[agent_sandbox].image`, a
 usable Docker or Podman executable, and that image already present locally.
-Kxai never pulls an image implicitly.
+Koteli never pulls an image implicitly.
 
 Each call receives only the filtered overlay at `/workspace`. The container
 uses no network, a read-only root, writable `/workspace`, tmpfs `/tmp`, dropped
@@ -170,7 +170,7 @@ filesystem commit:
    create/modify/delete operations.
 2. Modify/delete operations must include the original Blake3 content hash.
 3. The base repository is copied to an isolated temporary directory while
-   links, reparse points, `.git`, `target`, and `.kxai/store` are excluded.
+   links, reparse points, `.git`, `target`, and `.koteli/store` are excluded.
 4. Original hashes are compared with the materialized base before validation.
 5. Validation runs in that materialized directory, never in the unchanged base
    checkout.
@@ -190,7 +190,7 @@ checkout, but it is not syscall or network isolation.
 ## Repository transactions and recovery
 
 Filesystem commit and rollback stage new bytes, preserve every affected
-original under `.kxai/store/transactions/<id>`, and restore originals if an
+original under `.koteli/store/transactions/<id>`, and restore originals if an
 ordinary multi-file installation step fails. Internal blob and tree identifiers
 are validated and stored content is hash-verified when loaded.
 
@@ -208,7 +208,7 @@ the user's direct request remains a user instruction. Provider tool calls must
 deserialize into the declared tool schema, and every resulting operation is
 still checked by the applicable tool/path/repository policy.
 
-kxai does not currently detect or sanitize all prompt-injection patterns.
+koteli does not currently detect or sanitize all prompt-injection patterns.
 System prompts are not a security boundary. Authorization must remain in code
 even when an LLM is instructed to behave safely.
 

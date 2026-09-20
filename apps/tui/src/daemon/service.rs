@@ -1,9 +1,9 @@
 use std::fmt;
 use std::sync::Arc;
 
-use kxai_client::{DaemonClient, EventStream};
-use kxai_protocol::{DaemonStatusResult, EventFrame, SubmitTaskParams, TaskSummary};
-use kxai_shared::id::TaskId;
+use koteli_client::{DaemonClient, EventStream};
+use koteli_protocol::{DaemonStatusResult, EventFrame, SubmitTaskParams, TaskSummary};
+use koteli_shared::id::TaskId;
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
 

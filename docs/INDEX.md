@@ -1,6 +1,6 @@
 ---
 title: Documentation Index
-description: AI-friendly manifest of all documentation. Machine-parseable metadata for every document in the kxai system.
+description: AI-friendly manifest of all documentation. Machine-parseable metadata for every document in the koteli system.
 ---
 
 # Documentation Index
@@ -14,7 +14,7 @@ not by itself claim that every listed concept is implemented.
 > Cross-reference with the "Notable Absences" section in `architecture/architecture.md`
 > and `glossary.md` entries marked "(Design / not yet implemented)".
 
-This index provides structured metadata for every document in the kxai system. Each entry includes the document's purpose, key concepts defined, cross-references to related documents, and practical usage guidance.
+This index provides structured metadata for every document in the koteli system. Each entry includes the document's purpose, key concepts defined, cross-references to related documents, and practical usage guidance.
 
 ## Directory Structure
 
@@ -70,7 +70,7 @@ task_type: concept
 priority: required
 reading_order: 2
 concepts:
-  - Single-process daemon (kxaid) with TCP + HTTP
+  - Single-process daemon (kotelid) with TCP + HTTP
   - Event bus architecture (Tokio broadcast)
   - Stateless consumer clients (CLI, TUI, GUI)
   - Typed DaemonClient with complete endpoint discovery and strict protocol errors
@@ -273,7 +273,7 @@ priority: required
 reading_order: 7
 concepts:
   - Configuration layers (defaults → file → env → CLI)
-  - kxai.toml config file format (12 sections)
+  - koteli.toml config file format (12 sections)
   - Environment variables (13 variables)
   - CLI flags and commands
   - Startup validation
@@ -503,7 +503,7 @@ task_type: reference
 priority: required
 reading_order: 6
 concepts:
-  - Daemon + client topology (kxaid ↔ CLI/TUI/GUI)
+  - Daemon + client topology (kotelid ↔ CLI/TUI/GUI)
   - TCP IPC protocol (length-prefixed JSON frames)
   - Project → user-wide → default endpoint discovery
   - Disconnect checkpoints and snapshot-resync gap recovery

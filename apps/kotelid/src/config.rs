@@ -1,7 +1,7 @@
 //! Process argument parsing for the daemon executable.
 //!
 //! File loading, precedence, validation, and secret resolution live in
-//! `kxai-application`; this module only preserves which values were explicitly
+//! `koteli-application`; this module only preserves which values were explicitly
 //! supplied on the command line.
 
 use std::fmt;
@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use clap::parser::ValueSource;
 use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, ValueEnum};
-use kxai_application::daemon::{
+use koteli_application::daemon::{
     DEFAULT_PORT, DEFAULT_WORKERS, DaemonConfigOverrides, RepositoryMode,
 };
 
@@ -66,7 +66,7 @@ impl fmt::Debug for Cli {
 }
 
 #[derive(Parser)]
-#[command(name = "kxaid", version, about = "Kxai daemon")]
+#[command(name = "kotelid", version, about = "Koteli daemon")]
 struct RawCli {
     /// TCP port for CLI/TUI/GUI clients.
     #[arg(long, default_value_t = DEFAULT_PORT)]
@@ -166,7 +166,7 @@ mod tests {
 
     #[test]
     fn parser_distinguishes_defaults_from_explicit_overrides() {
-        let matches = RawCli::command().try_get_matches_from(["kxaid"]).unwrap();
+        let matches = RawCli::command().try_get_matches_from(["kotelid"]).unwrap();
         let raw = RawCli::from_arg_matches(&matches).unwrap();
         let defaults = Cli::from_raw(raw, &matches);
         assert_eq!(defaults.port, None);
@@ -174,7 +174,7 @@ mod tests {
 
         let matches = RawCli::command()
             .try_get_matches_from([
-                "kxaid",
+                "kotelid",
                 "--port",
                 "5001",
                 "--workers",

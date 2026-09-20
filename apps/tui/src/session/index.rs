@@ -27,33 +27,33 @@ enum IndexEncoding {
 impl SessionStore {
     #[cfg(test)]
     pub fn new(project_root: &Path) -> Self {
-        Self::from_kxai_dir(&project_root.join(".kxai"))
+        Self::from_koteli_dir(&project_root.join(".koteli"))
     }
 
-    pub fn from_kxai_dir(kxai_dir: &Path) -> Self {
-        match Self::try_from_kxai_dir(kxai_dir) {
+    pub fn from_koteli_dir(koteli_dir: &Path) -> Self {
+        match Self::try_from_koteli_dir(koteli_dir) {
             Ok(store) => store,
             Err(error) => {
                 tracing::error!(
-                    path = %kxai_dir.display(),
+                    path = %koteli_dir.display(),
                     %error,
                     "failed to load chat sessions"
                 );
-                Self::empty(kxai_dir)
+                Self::empty(koteli_dir)
             }
         }
     }
 
-    pub fn try_from_kxai_dir(kxai_dir: &Path) -> io::Result<Self> {
-        let kxai_dir = kxai_dir.to_path_buf();
-        let sessions_dir = kxai_dir.join("session");
+    pub fn try_from_koteli_dir(koteli_dir: &Path) -> io::Result<Self> {
+        let koteli_dir = koteli_dir.to_path_buf();
+        let sessions_dir = koteli_dir.join("session");
         let sessions_file = sessions_dir.join("sessions.json");
         recover_transactions(&sessions_dir)?;
         Self::recover_legacy_index_tmp(&sessions_file)?;
         let (sessions, encoding) = Self::load_index_result(&sessions_file)?;
 
         let mut store = Self {
-            kxai_dir,
+            koteli_dir,
             sessions_dir,
             sessions_file,
             sessions,
@@ -74,20 +74,20 @@ impl SessionStore {
         Ok(store)
     }
 
-    fn empty(kxai_dir: &Path) -> Self {
-        let kxai_dir = kxai_dir.to_path_buf();
-        let sessions_dir = kxai_dir.join("session");
+    fn empty(koteli_dir: &Path) -> Self {
+        let koteli_dir = koteli_dir.to_path_buf();
+        let sessions_dir = koteli_dir.join("session");
         Self {
             sessions_file: sessions_dir.join("sessions.json"),
-            kxai_dir,
+            koteli_dir,
             sessions_dir,
             sessions: Vec::new(),
             current_id: None,
         }
     }
 
-    pub fn kxai_dir(&self) -> &Path {
-        &self.kxai_dir
+    pub fn koteli_dir(&self) -> &Path {
+        &self.koteli_dir
     }
 
     pub fn sessions_dir(&self) -> &Path {
@@ -392,7 +392,7 @@ impl SessionStore {
     pub fn update_telemetry(
         &mut self,
         session_id: Uuid,
-        telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
+        telemetry: Option<koteli_shared::context::LlmCallTelemetry>,
     ) -> std::io::Result<()> {
         self.update_session(session_id, |session| session.last_telemetry = telemetry)
     }

@@ -1,4 +1,4 @@
-use kxai_shared::id::AgentId;
+use koteli_shared::id::AgentId;
 
 const MAX_GRAPH_NODES: usize = 256;
 const MAX_NODE_THINKING_STEPS: usize = 100;

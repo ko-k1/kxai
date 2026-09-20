@@ -1,5 +1,36 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- **Two-level `.koteli` configuration** (`crates/shared/src/config_dir.rs`):
+  configuration is read from `~/.koteli` and `<project>/.koteli`, merged by
+  top-level `koteli.toml` key with the project winning. The layout is
+  identical on every platform; `APPDATA` and the `XDG_*` variables are not
+  read. All `kxai` names — crates, executables, environment variables, and the
+  dot directory — are now `koteli`, with no legacy detection.
+- **The daemon no longer reads a `.koteli` from its working directory**
+  (`crates/application/src/daemon/config.rs`): `kotelid` — and the in-process
+  runtime behind `koteli start`, `koteli chat`, and `koteli task create` —
+  resolves `koteli.toml`, `.env`, and `agents.toml` from `~/.koteli` alone. The
+  directory the daemon starts in is the repository it serves, not a statement
+  about how it should be configured, so a daemon launched inside a checkout —
+  or run from a directory that holds the `kotelid` binary and a `.koteli`
+  beside it — no longer inherits that directory's settings. Agent profiles
+  follow the same rule as every other daemon setting: the roster comes from the
+  user's `agents.toml`, and levels are never merged. Project `.koteli` settings
+  stay the client's: the TUI applies them to the project it has open, whether
+  that came from `/init` or from the directory it started in.
+- **The daemon no longer creates a `.koteli` in its working directory**
+  (`crates/application/src/daemon/config.rs`, `apps/kotelid/src/endpoint.rs`,
+  `crates/infrastructure/src/repository/`): startup scaffolds only
+  `~/.koteli`, the store's directories are created by the first blob, tree, or
+  commit, and the project `daemon.json` is written only when the project
+  already has a `.koteli`. Project templates are written by the TUI's
+  `/init` alone, which now generates the same contents the user level gets
+  instead of a three-line `koteli.toml` of its own. Project discovery stops at the home directory, so `~/.koteli`
+  is never mistaken for a project root.
+
 ## [0.1.0] — 2026-07-26
 
 ### Compatibility release
@@ -30,10 +61,10 @@
   archive preservation.
 - Breaking Rust API changes are intentional for 0.1.0. Versionless protocol
   envelopes, legacy endpoint files, and legacy TUI sessions remain readable;
-  malformed/future schemas fail explicitly. Back up `.kxai/session/` before
+  malformed/future schemas fail explicitly. Back up `.koteli/session/` before
   upgrading when downgrade may be required.
-- The Cargo package remains `kxai-cli`; its installed executable is now
-  explicitly named `kxai`.
+- The Cargo package remains `koteli-cli`; its installed executable is now
+  explicitly named `koteli`.
 
 ### Added
 - **Phase 11 GUI isolation** (`apps/gui/src/{model,gateway,app,views}.rs`):
@@ -92,7 +123,7 @@
   confirmation, sessions, manual and automatic compaction, embedded
   PowerShell, resize/theme behavior, and alternate-screen restoration. Tests
   use isolated projects and Windows app-data, unique loopback ports, an
-  explicit Windows PowerShell executable, real `kxaid`, and controlled local
+  explicit Windows PowerShell executable, real `kotelid`, and controlled local
   providers without external credentials.
 - **Phase 10 checkpoint verification**: 253 focused TUI tests and 624
   workspace tests across 26 suites, 3 explicitly selected Windows acceptance
@@ -127,7 +158,7 @@
   protocol-violation errors, disconnect checkpoints, same-endpoint reconnect,
   and explicit post-gap resume checkpoints.
 - **Diagnostic endpoint records** (`crates/client/src/discovery.rs`,
-  `apps/kxaid/src/server.rs`): Endpoint files now record the actual bound
+  `apps/kotelid/src/server.rs`): Endpoint files now record the actual bound
   host/port, endpoint and RPC versions, PID/version, opaque instance ID,
   startup time, and project root. Writes atomically replace the destination;
   cleanup preserves replacement instances.
@@ -137,7 +168,7 @@
   framing failures, and the disconnect-versus-gap recovery contract.
 - **Phase 8 verification**: Dependency/source rules, formatting, workspace
   all-target compilation, strict Clippy, 555 workspace tests, 274 focused
-  client/daemon/TUI tests, changed-document link checks, separate `kxai-gui`
+  client/daemon/TUI tests, changed-document link checks, separate `koteli-gui`
   check, and diff hygiene pass on the current Windows toolchain.
 - **Phase 7 daemon application services**
   (`crates/application/src/daemon/`): Added application-owned configuration,
@@ -149,7 +180,7 @@
   subscribe-before-replay de-duplication, retained-history lag recovery,
   explicit terminal gap frames, resumable client subscriptions, and
   `ClientError::EventGap`.
-- **Phase 7 controller and shutdown coverage** (`apps/kxaid/src/`): Added
+- **Phase 7 controller and shutdown coverage** (`apps/kotelid/src/`): Added
   TCP/HTTP typed-use-case conformance, acknowledgement ordering, stable error
   mapping, and open TCP/SSE connection shutdown tests.
 - **Phase 7 migration documentation**
@@ -158,7 +189,7 @@
   configuration precedence/defaults, and lifecycle ownership.
 - **Phase 7 verification**: Dependency/source rules, formatting, workspace
   all-target compilation, strict Clippy, 504 workspace tests, 55 focused
-  application/daemon/client tests, the separate `kxai-gui` check, and diff
+  application/daemon/client tests, the separate `koteli-gui` check, and diff
   hygiene pass on the current Windows toolchain.
 - **Phase 6 validated agent behavior construction**
   (`crates/agents/src/worker/`, `crates/application/src/agent/`):
@@ -177,7 +208,7 @@
   semantics, resource bounds, and unchanged wire/provider/tool contracts.
 - **Phase 6 verification**: Dependency/source rules, formatting, workspace
   all-target compilation, strict Clippy, 488 workspace tests, the separate
-  `kxai-gui` check, and diff hygiene pass on the current Windows toolchain.
+  `koteli-gui` check, and diff hygiene pass on the current Windows toolchain.
 - **Phase 5 cohesive infrastructure adapters**
   (`crates/infrastructure/src/{model,repository,tools,test_support}`):
   Reorganized model/provider, repository/store, project tool, and test-fake
@@ -236,7 +267,7 @@
   completion now reaches the runtime over a reliable internal channel; event
   broadcast remains observational and cannot determine task correctness.
 - **Isolated worker repositories** (`crates/infrastructure/src/repository.rs`, `crates/agents/src/`): Worker writes now stay in a per-worker overlay until the validation/workflow pipeline commits the resulting changes. Modified files carry their original content hash for optimistic conflict detection.
-- **Fallible repository/runtime initialization** (`crates/infrastructure/src/fs_repo/`, `apps/kxaid/`): Added `try_new`, `try_create`, and `try_bootstrap_runtime` paths so application startup reports typed initialization errors while retaining the existing constructors for API compatibility.
+- **Fallible repository/runtime initialization** (`crates/infrastructure/src/fs_repo/`, `apps/kotelid/`): Added `try_new`, `try_create`, and `try_bootstrap_runtime` paths so application startup reports typed initialization errors while retaining the existing constructors for API compatibility.
 - **Repository security regression coverage**: Added tests for path traversal, forged rollback snapshots, scoped rollback, internal-store exclusion, transactional preflight, worker isolation, capability enforcement, bounded subscribers, malformed task input, and credential redaction.
 - **TUI session deletion control** (`apps/tui/src/update/chat/session_picker.rs`): The session picker now supports `d` on the selected session, followed by a `y`/`n` confirmation dialog. Deleting the active session clears the chat into a blank unsaved state.
 - **Code-worker refactor design doc** (`docs/agents/worker-agent.md`): Documents the split between shared tool-loop control, repository-backed worker tools, validated immutable context assembly, runtime event reporting, and deterministic output/change tracking.
@@ -266,17 +297,17 @@
   then user-wide state, then `127.0.0.1:42137`. Malformed/unreadable records
   are diagnostic and do not hide lower-precedence candidates; duplicate
   host/port pairs keep their highest-precedence source.
-- **Thin daemon transports and owned lifecycle** (`apps/kxaid/src/`): Replaced
+- **Thin daemon transports and owned lifecycle** (`apps/kotelid/src/`): Replaced
   exposed runtime/config/provider/subscriber state with
   `Arc<DaemonApplication>`, split TCP responsibilities into focused modules,
   made HTTP return the same task/status DTOs, and supervise every
   listener/connection/runtime task with graceful and abort-and-join deadlines.
 - **Daemon configuration behavior** (`crates/application/src/daemon/config.rs`,
-  `apps/kxaid/src/config.rs`): The provider now defaults to offline `mock`;
+  `apps/kotelid/src/config.rs`): The provider now defaults to offline `mock`;
   malformed or unknown TOML is a startup error; CLI/file/environment
   precedence and loopback HTTP-always-on behavior are explicit.
-- **HTTP event contract** (`apps/kxaid/src/http.rs`,
-  `apps/kxaid/web/index.html`): SSE IDs now use journal cursors, event data is a
+- **HTTP event contract** (`apps/kotelid/src/http.rs`,
+  `apps/kotelid/web/index.html`): SSE IDs now use journal cursors, event data is a
   protocol `EventFrame`, and terminal gaps trigger snapshot refresh and cursor
   resubscription.
 - Agent behavior and application composition now have separate contracts:
@@ -297,26 +328,26 @@
   `RepositoryStoreConfig`; the TOML section remains `[sandbox]`.
 - `BaselineValidationPipeline` binds proposed hashes but reports unavailable
   external checks as `Skipped` instead of claiming they passed.
-- Transport consumers now import DTOs through `kxai-protocol`; core, agents,
+- Transport consumers now import DTOs through `koteli-protocol`; core, agents,
   infrastructure, application internals, and executable adapters no longer
-  import `kxai_shared::protocol` directly.
+  import `koteli_shared::protocol` directly.
 - `ProviderStatus`, `DaemonStatusResult`, and `AgentProfileEntry` no longer
   represent provider endpoints, credentials, sampling temperature, or private
   prompt text. Legacy JSON keys are discarded on read and cannot be re-encoded.
 - Provider-neutral sampling conversations, responses, context preparation, and
-  token estimation are canonically owned by `kxai-core`; infrastructure
+  token estimation are canonically owned by `koteli-core`; infrastructure
   exposes them only through its `model` adapter surface while provider JSON
   stays private.
 - Application behavior composition, chat tool-catalog composition, and
-  local/daemon child task tools moved to `kxai-application`. `kxai-agents`
+  local/daemon child task tools moved to `koteli-application`. `koteli-agents`
   now depends only on core/shared ports, and infrastructure no longer depends
   on the client.
-- Client and daemon framing now use `kxai-protocol` independently. The client
+- Client and daemon framing now use `koteli-protocol` independently. The client
   interprets responses through its private strict connection module.
 - TUI repository mention traversal/attachment reads moved from chat model code
   to application composition, and CLI/TUI terminal animations are now
   executable-local presentation state rather than infrastructure.
-- Repository, validation, and workflow ports are now owned by `kxai-core`;
+- Repository, validation, and workflow ports are now owned by `koteli-core`;
   infrastructure retains compatibility re-exports while concrete adapters stay
   in infrastructure.
 - `ToolPermissions` adds `execute` with a backward-compatible serialized
@@ -328,8 +359,8 @@
 - Filesystem proposals are normalized and validated when proposed, before any
   commit preflight or mutation.
 - **Repository transactions and storage integrity** (`crates/infrastructure/src/fs_repo/`, `crates/infrastructure/src/sandbox/`): Commits, snapshot application, and rollback now stage changes before mutation, preserve recoverable backups, serialize conflicting filesystem operations, and recover originals when installation or commit logging fails. Content-addressed blob/tree IDs and loaded hashes are validated, and store writes use unique atomic temporary files.
-- **Cancellation and subscriber backpressure** (`crates/core/src/`, `crates/shared/src/task.rs`, `apps/kxaid/`): Explicit cancellation is accepted from every non-final task state, removes queued work, sends shutdown to running/coordinator agents, cascades to coordinator-owned sub-tasks, and is serialized against the commit boundary. Slow or disconnected event subscribers are removed instead of accumulating dropped events, and malformed subscription filters are rejected.
-- **Task request validation** (`apps/kxaid/src/task_service.rs`): Task parameters now reject malformed, oversized, escaping, or internal-store targets instead of silently filtering values; `retry_limit` is applied to the task budget and task listings are deterministic.
+- **Cancellation and subscriber backpressure** (`crates/core/src/`, `crates/shared/src/task.rs`, `apps/kotelid/`): Explicit cancellation is accepted from every non-final task state, removes queued work, sends shutdown to running/coordinator agents, cascades to coordinator-owned sub-tasks, and is serialized against the commit boundary. Slow or disconnected event subscribers are removed instead of accumulating dropped events, and malformed subscription filters are rejected.
+- **Task request validation** (`apps/kotelid/src/task_service.rs`): Task parameters now reject malformed, oversized, escaping, or internal-store targets instead of silently filtering values; `retry_limit` is applied to the task budget and task listings are deterministic.
 - **Development tracking** (`dev/tasks.md`, `dev/progress.md`, `dev/status.md`, `docs/INDEX.md`): Updated T-027 and current package documentation for the file-scoped `CodeWorkerAgent` contract and Phase 6 verification gate.
 - **Code-worker implementation** (`crates/agents/src/worker/`): Replaced the large legacy mock-worker module with `CodeWorkerAgent`, split into validated context assembly, an injected backend adapter, event observer, clock, repository tools, and deterministic change tracking. No generic worker compatibility alias remains.
 - **Conversational agent loop** (`crates/core/src/chat.rs`): Migrated chat processing onto the shared tool loop while preserving chat events and destructive-tool confirmation behavior.
@@ -367,27 +398,27 @@
 - **Misleading validation success without Cargo**: Required unavailable checks
   fail closed; optional unavailable or disabled checks are explicitly
   `Skipped`.
-- **Repository boundary escapes and destructive rollback**: Repository paths now reject absolute paths, parent traversal, symbolic-link traversal, root-as-file access, and `.kxai/store`; full snapshots exclude the internal store. Rollback trusts repository-owned snapshot metadata and only removes newly introduced files inside the original snapshot scope.
+- **Repository boundary escapes and destructive rollback**: Repository paths now reject absolute paths, parent traversal, symbolic-link traversal, root-as-file access, and `.koteli/store`; full snapshots exclude the internal store. Rollback trusts repository-owned snapshot metadata and only removes newly introduced files inside the original snapshot scope.
 - **Capability deny-default bypass** (`crates/application/src/agent/repository_scope.rs`, `crates/infrastructure/src/repository/capability.rs`): Empty capability sets no longer unwrap to unrestricted repository access. Change proposals are checked per action and can only be committed by the enforcer that authorized them.
-- **Credential exposure over daemon RPC** (`crates/shared/src/protocol.rs`, `apps/kxaid/`, `apps/tui/`): Resolved daemon/profile API keys are no longer serialized to clients; local TUI provider setup resolves credentials from local configuration or environment variables.
+- **Credential exposure over daemon RPC** (`crates/shared/src/protocol.rs`, `apps/kotelid/`, `apps/tui/`): Resolved daemon/profile API keys are no longer serialized to clients; local TUI provider setup resolves credentials from local configuration or environment variables.
 - **Daemon/runtime cleanup and response consistency**: Task detail kinds no longer contain debug quotes, missing task cancellation returns a not-found error, agent mailboxes no longer leak after task completion/cancellation, connection-owned subscriptions are unregistered on disconnect, retained-history lag is recovered or reported explicitly, and response write failures close the connection cleanly.
 
 ### Removed
 - Removed the client-local `transport.rs`, `send_frame_tcp`,
   `send_frame_raw`, `recv_frame_stream`, and catch-all
-  `UnexpectedResponse` contract. Framing is owned by `kxai-protocol`; the
+  `UnexpectedResponse` contract. Framing is owned by `koteli-protocol`; the
   deprecated `DaemonInfo` and old port-oriented discovery function names
   remain one-release migration aliases.
 - Removed daemon-local `task_service`, `provider_health`,
   `runtime_bootstrap`, and `subscriber` modules. Their responsibilities now
-  belong to `kxai-application::daemon`; see the Phase 7 migration guide.
-- Removed the misleading `kxai_agents::WorkerAgent` and
-  `kxai_application::AppBehaviorFactory` APIs, the
+  belong to `koteli-application::daemon`; see the Phase 7 migration guide.
+- Removed the misleading `koteli_agents::WorkerAgent` and
+  `koteli_application::AppBehaviorFactory` APIs, the
   `WorkerAgent::new_with_prepared_repository` constructor, and the mutable
   `set_runtime(runtime, event_bus)` replacement path. See the Phase 6
   migration guide for the breaking Rust API mapping.
-- Removed the unused `kxai_agents::MockWorkerAgent` compatibility alias and the
-  misplaced public `kxai_infrastructure::thinking` presentation module.
+- Removed the unused `koteli_agents::MockWorkerAgent` compatibility alias and the
+  misplaced public `koteli_infrastructure::thinking` presentation module.
 - Removed tracked but uncompiled `learn_add`, `learn_search`, and
   `learn_consolidate` tool implementations. Historical TUI rendering for those
   persisted tool names remains.
@@ -395,33 +426,33 @@
 ## [0.0.10] — 2026-05-16
 
 ### Fixed
-- **`DaemonConfig` missing `llm_api_key` field** (`apps/kxaid/src/config.rs`): The `DaemonConfig` struct did not include `llm_api_key: Option<String>`, so writing `llm_api_key = "..."` in `kxai.toml` was silently ignored by serde (unknown field dropped). Added the field and merged it into the brain creation chain: `cli.llm_api_key.or(file_config.llm_api_key)`.
-- **3 dead-code config fields never merged** (`apps/kxaid/src/config.rs`): `port`, `workers`, `llm_temperature` were parsed from `kxai.toml` but never applied — CLI defaults always won. Changed to `file_config.{field}.unwrap_or(cli.{field})` so kxai.toml values take effect. Removed all `#[allow(dead_code)]` annotations.
-- **`llm_provider` merge logic fragile** (`apps/kxaid/src/main.rs`): Used `if cli.llm_provider == "mock" && file_config.llm_provider.is_some()` heuristic that couldn't distinguish clap's default from explicit `--llm-provider mock`. Changed `Cli.llm_provider` from `String` with `default_value = "mock"` to `Option<String>`, merge: `cli.llm_provider.or(file_config.llm_provider).unwrap_or("mock")`.
-- **All 4 provider paths silently accept empty API keys** (`apps/kxaid/src/main.rs`): `opencode`, `anthropic`, `gemini`, and the generic `OpenAiCompatibleBrain` path all used `resolve_api_key(...).unwrap_or_default()` — empty string → no `Authorization` header → 401 at runtime. Changed to `ok_or_else(|| anyhow!("...Provide --llm-api-key, set {PROVIDER}_API_KEY..."))?` — fails at daemon startup with a clear error message. Matches CLI behavior from `init.rs`.
-- **Empty string `Some("")` bypasses key resolution** (`apps/kxaid/src/main.rs`, `apps/cli/src/commands/init.rs`): `KXAI_LLM_API_KEY=""` env or `llm_api_key = ""` in kxai.toml produced `Some("")`. `resolve_api_key` checked `cli_key.or_else(...)` where `cli_key` was `Some`, so the `.filter(|k| !k.is_empty())` inside the closure never ran. Added `.filter(|k| !k.is_empty())` on `cli_key` before `.or_else()` in all 3 resolve functions (daemon `resolve_api_key`, CLI `resolve_api_key`, CLI `resolve_opencode_key`).
+- **`DaemonConfig` missing `llm_api_key` field** (`apps/kotelid/src/config.rs`): The `DaemonConfig` struct did not include `llm_api_key: Option<String>`, so writing `llm_api_key = "..."` in `koteli.toml` was silently ignored by serde (unknown field dropped). Added the field and merged it into the brain creation chain: `cli.llm_api_key.or(file_config.llm_api_key)`.
+- **3 dead-code config fields never merged** (`apps/kotelid/src/config.rs`): `port`, `workers`, `llm_temperature` were parsed from `koteli.toml` but never applied — CLI defaults always won. Changed to `file_config.{field}.unwrap_or(cli.{field})` so koteli.toml values take effect. Removed all `#[allow(dead_code)]` annotations.
+- **`llm_provider` merge logic fragile** (`apps/kotelid/src/main.rs`): Used `if cli.llm_provider == "mock" && file_config.llm_provider.is_some()` heuristic that couldn't distinguish clap's default from explicit `--llm-provider mock`. Changed `Cli.llm_provider` from `String` with `default_value = "mock"` to `Option<String>`, merge: `cli.llm_provider.or(file_config.llm_provider).unwrap_or("mock")`.
+- **All 4 provider paths silently accept empty API keys** (`apps/kotelid/src/main.rs`): `opencode`, `anthropic`, `gemini`, and the generic `OpenAiCompatibleBrain` path all used `resolve_api_key(...).unwrap_or_default()` — empty string → no `Authorization` header → 401 at runtime. Changed to `ok_or_else(|| anyhow!("...Provide --llm-api-key, set {PROVIDER}_API_KEY..."))?` — fails at daemon startup with a clear error message. Matches CLI behavior from `init.rs`.
+- **Empty string `Some("")` bypasses key resolution** (`apps/kotelid/src/main.rs`, `apps/cli/src/commands/init.rs`): `KOTELI_LLM_API_KEY=""` env or `llm_api_key = ""` in koteli.toml produced `Some("")`. `resolve_api_key` checked `cli_key.or_else(...)` where `cli_key` was `Some`, so the `.filter(|k| !k.is_empty())` inside the closure never ran. Added `.filter(|k| !k.is_empty())` on `cli_key` before `.or_else()` in all 3 resolve functions (daemon `resolve_api_key`, CLI `resolve_api_key`, CLI `resolve_opencode_key`).
 - **`DaemonConfig::load` signature**: Changed `&PathBuf` to `&Path` (idiomatic, accepts both `&PathBuf` and `&Path`).
 
 ### Added
-- **Auto-generated config template** (`apps/kxaid/src/main.rs`): `generate_config_template()` writes a commented-out `.kxai/kxai.toml` on daemon first start — all fields documented, never overwrites existing file. Users discover available options without reading source.
-- **`opencode-zen` provider preset**: Base URL `https://opencode.ai/zen/v1`, model `big-pickle`. Added to daemon and CLI `PROVIDER_PRESETS`, config template, and `--llm-provider` help text. Uses standard `OpenAiCompatibleBrain` — any `OPENCODE_ZEN_API_KEY` env var or `llm_api_key` in kxai.toml works.
+- **Auto-generated config template** (`apps/kotelid/src/main.rs`): `generate_config_template()` writes a commented-out `.koteli/koteli.toml` on daemon first start — all fields documented, never overwrites existing file. Users discover available options without reading source.
+- **`opencode-zen` provider preset**: Base URL `https://opencode.ai/zen/v1`, model `big-pickle`. Added to daemon and CLI `PROVIDER_PRESETS`, config template, and `--llm-provider` help text. Uses standard `OpenAiCompatibleBrain` — any `OPENCODE_ZEN_API_KEY` env var or `llm_api_key` in koteli.toml works.
 
 ### Changed
-- **`PROVIDER_PRESETS` destructuring** (`apps/kxaid/src/main.rs`): Changed from tuple destructuring `(preset_base_url, preset_model)` to full `preset` reference — preserves `needs_key` field for conditional startup validation. All values use `preset.map(|p| p.field).unwrap_or(default)`.
+- **`PROVIDER_PRESETS` destructuring** (`apps/kotelid/src/main.rs`): Changed from tuple destructuring `(preset_base_url, preset_model)` to full `preset` reference — preserves `needs_key` field for conditional startup validation. All values use `preset.map(|p| p.field).unwrap_or(default)`.
 - **`lm-studio` preset `_needs_key` renamed to `needs_key`**: Matches CLI's `ProviderDefaults` naming convention. Field now actively read at startup.
-- **Config + daemon data consolidated under `.kxai/`**: All kxaid state now lives in a single `.kxai/` directory at project root. Config file moved from `kxai.toml` → `.kxai/kxai.toml`. Blob store moved from `.kxai-store/` → `.kxai/store/`. Port file already at `.kxai/daemon.json` (unchanged). All 6 source locations updated across discovery, daemon config, CLI init, CLI config, fs_repo, and docs.
+- **Config + daemon data consolidated under `.koteli/`**: All kotelid state now lives in a single `.koteli/` directory at project root. Config file moved from `koteli.toml` → `.koteli/koteli.toml`. Blob store moved from `.koteli-store/` → `.koteli/store/`. Port file already at `.koteli/daemon.json` (unchanged). All 6 source locations updated across discovery, daemon config, CLI init, CLI config, fs_repo, and docs.
 
 ## [0.0.9] — 2026-05-16
 
 ### Removed
-- **`KXAI_LIB_SEARCH_PATH` build gate**: `crates/shared/build.rs` no longer reads or validates this env var. No native libraries are linked anywhere in the workspace. `cargo build --workspace --exclude kxai-gui` now succeeds with zero env vars.
-- **`kxai-semantic` from workspace members**: Stub crate with no code, no tests, and no dependents. Removed from root `Cargo.toml`.
-- **`.kxai/config.toml` convention**: Config file location changed to `kxai.toml` at project root (daemon and CLI).
+- **`KOTELI_LIB_SEARCH_PATH` build gate**: `crates/shared/build.rs` no longer reads or validates this env var. No native libraries are linked anywhere in the workspace. `cargo build --workspace --exclude koteli-gui` now succeeds with zero env vars.
+- **`koteli-semantic` from workspace members**: Stub crate with no code, no tests, and no dependents. Removed from root `Cargo.toml`.
+- **`.koteli/config.toml` convention**: Config file location changed to `koteli.toml` at project root (daemon and CLI).
 
 ### Changed
-- **Config file moved to `kxai.toml`**: `apps/kxaid/src/config.rs` now reads `project_root/kxai.toml` instead of `.kxai/config.toml`. `apps/cli/src/commands/init.rs` added `FileConfig` struct + `resolve_config()` — CLI runtime merges `kxai.toml` values with CLI args (CLI args take priority).
+- **Config file moved to `koteli.toml`**: `apps/kotelid/src/config.rs` now reads `project_root/koteli.toml` instead of `.koteli/config.toml`. `apps/cli/src/commands/init.rs` added `FileConfig` struct + `resolve_config()` — CLI runtime merges `koteli.toml` values with CLI args (CLI args take priority).
 - **`CommandValidationPipeline` gracefully degrades without `cargo`**: `crates/infrastructure/src/validation.rs` probes for `cargo` at construction. When absent, `TypeCheck`, `Lint`, and `Tests` checks return `passed: true` with a "cargo not available on PATH, skipping" message instead of failing.
-- **`dev/status.md`**: Build/test commands simplified — `cargo build --workspace --exclude kxai-gui` and `cargo test --workspace --exclude kxai-gui`. No env var gymnastics.
+- **`dev/status.md`**: Build/test commands simplified — `cargo build --workspace --exclude koteli-gui` and `cargo test --workspace --exclude koteli-gui`. No env var gymnastics.
 - **`dev/tasks.md`**: T-011 through T-015 (sandbox) and T-017 (isolation) marked done.
 
 ### Added
@@ -430,7 +461,7 @@
   - `TreeStore` trait + `FsTreeStore` — canonical sorted JSON tree hashed to `TreeId`, `diff()` returns added/removed/modified entries with old/new `BlobId`s.
   - `SnapshotStore` trait + `FsSnapshotStore` — `snapshot(scope)` walks files, `apply(tree_id)` restores atomically, `commit()` creates permanent references in a chain, `rollback()` restores original base_path. All files written to temp then `fs::rename` (atomic/crash-safe).
 - **`CapabilityEnforcer`** (`crates/infrastructure/src/capability.rs`): Wraps `Arc<dyn Repository>`, checks `ResourcePattern + Action` on read/write/delete before delegating.
-- **Atomic writes in `FilesystemRepository`**: `write_file` and `commit` use `write-to-temp → fs::rename` pattern. Temp files are `{target}.kxai-tmp`.
+- **Atomic writes in `FilesystemRepository`**: `write_file` and `commit` use `write-to-temp → fs::rename` pattern. Temp files are `{target}.koteli-tmp`.
 - **Real rollback in `FilesystemRepository`**: `rollback()` now restores files from content store and cleans up orphaned files. No longer a stub.
 - **`MockWorkflowDriver::with_capabilities()`**: Constructor that wraps repository in `CapabilityEnforcer` for per-agent permission control.
 - **Docs reorganized into subdirectories**: `vision/`, `architecture/`, `core/`, `agents/`, `quality/`, `operations/` — all cross-references updated across 29 files.
@@ -449,29 +480,29 @@
 
 ### Added
 - **EventRecord broadcast channel in EventBus** (`crates/core/src/event.rs`): New `record_tx` broadcast channel alongside existing `tx`. `publish()` now sends the full `EventRecord` (with id, timestamp, agent_id, reasoning, parent_id) to `record_tx` after storing in the log and broadcasting `Event`. New `subscribe_records()` method returns a `broadcast::Receiver<EventRecord>` for external consumers.
-- **Real TCP cancel/retry handlers** (`apps/kxaid/src/handler.rs`): `handle_cancel_task` now parses `task_id` from params, sends `RuntimeCommand::CancelTask(task_id)`. `handle_retry_task` looks up the original task from `state.tasks`, clones it with a fresh `TaskId` and `TaskState::Pending`, and submits via `RuntimeCommand::SubmitTask`. Both return structured JSON responses with proper error handling (missing param, invalid parse, send failure, task not found).
-- **Event filtering in SubscriberRegistry** (`crates/shared/src/protocol.rs`, `apps/kxaid/src/subscriber.rs`): Added `SubscribeFilter::matches()` that evaluates `kind` field ("all"|"task"|"agent") against `EventRecord` before forwarding. `spawn_fan_out()` now skips subscribers whose filter doesn't match. Filter evaluation matches existing `EventBus::events_for_task` / `events_for_agent` patterns.
+- **Real TCP cancel/retry handlers** (`apps/kotelid/src/handler.rs`): `handle_cancel_task` now parses `task_id` from params, sends `RuntimeCommand::CancelTask(task_id)`. `handle_retry_task` looks up the original task from `state.tasks`, clones it with a fresh `TaskId` and `TaskState::Pending`, and submits via `RuntimeCommand::SubmitTask`. Both return structured JSON responses with proper error handling (missing param, invalid parse, send failure, task not found).
+- **Event filtering in SubscriberRegistry** (`crates/shared/src/protocol.rs`, `apps/kotelid/src/subscriber.rs`): Added `SubscribeFilter::matches()` that evaluates `kind` field ("all"|"task"|"agent") against `EventRecord` before forwarding. `spawn_fan_out()` now skips subscribers whose filter doesn't match. Filter evaluation matches existing `EventBus::events_for_task` / `events_for_agent` patterns.
 
 ### Changed
-- **SubscriberRegistry now wired to EventBus** (`apps/kxaid/src/subscriber.rs`): `spawn_fan_out()` subscribes to `event_bus.subscribe_records()` and forwards every `EventRecord` to all registered TCP subscriber channels via `try_send`. Previously the per-subscriber `mpsc` channels existed but nothing wrote to them — TCP subscribers received zero events.
+- **SubscriberRegistry now wired to EventBus** (`apps/kotelid/src/subscriber.rs`): `spawn_fan_out()` subscribes to `event_bus.subscribe_records()` and forwards every `EventRecord` to all registered TCP subscriber channels via `try_send`. Previously the per-subscriber `mpsc` channels existed but nothing wrote to them — TCP subscribers received zero events.
 - **Subscriber fields renamed**: `_sender` → `sender`, `_filter` → `filter` in `Subscriber` struct — no longer underscore-prefixed since both are now in use.
-- **Daemon wires fan-out** (`apps/kxaid/src/main.rs`): `subs.spawn_fan_out(&event_bus)` called after `SubscriberRegistry::new()`.
+- **Daemon wires fan-out** (`apps/kotelid/src/main.rs`): `subs.spawn_fan_out(&event_bus)` called after `SubscriberRegistry::new()`.
 - **Capability enforcement wired into agent creation** (`crates/agents/src/factory.rs`): `AppBehaviorFactory::create_behavior()` now derives `Vec<Capability>` from `task.context_refs` — maps `File` + `ReadWrite` scope to `[Read, Write]`, `ReadOnly` scope to `[Read]`. Wraps the agent's `Arc<dyn Repository>` in `CapabilityEnforcer` before passing to `MockWorkerAgent`. Non-File or empty context_refs fall back to the raw repo (no change in behavior).
 - **CLI stubs → real implementations** (`apps/cli/src/commands/`):
   - `status.rs`: connects to daemon, calls `daemon_status()`, displays running/queued tasks, total events, uptime in table.
   - `trace.rs`: `trace <id>` subscribes to task events via daemon, prints them until terminal event. `log <id>` same but with timestamps. `metrics` calls `daemon_status()`.
   - `agent.rs`: `list` calls daemon `list_agents()`. `kill <id>` calls `kill_agent()`. `inspect` remains a stub (no RPC exists).
-  - `config.rs`: `show` reads `kxai.toml` via `discovery::find_project_root()` and displays parsed table. `validate` checks TOML parse validity.
+  - `config.rs`: `show` reads `koteli.toml` via `discovery::find_project_root()` and displays parsed table. `validate` checks TOML parse validity.
 - **`AgentId::FromStr` impl** (`crates/shared/src/id.rs`): same `"agent-"` prefix stripping pattern as `TaskId` — enables `agent_id.parse()` in CLI and client code.
-- **Real LLM provider support for daemon** (`apps/kxaid/src/main.rs`):
+- **Real LLM provider support for daemon** (`apps/kotelid/src/main.rs`):
   - Added `ProviderDefaults` + `PROVIDER_PRESETS` (12 providers) with per-provider default base URLs and models
-  - Added `resolve_api_key()` helper — fallback chain: `--llm-api-key` → `{PROVIDER}_API_KEY` env → `KXAI_LLM_API_KEY` env
+  - Added `resolve_api_key()` helper — fallback chain: `--llm-api-key` → `{PROVIDER}_API_KEY` env → `KOTELI_LLM_API_KEY` env
   - Added native `AnthropicBrain` and `GeminiBrain` branches for correct wire protocol handling
   - Daemon catch-all now looks up provider presets for base_url/model instead of hardcoded OpenAI defaults
-  - `kxaid --llm-provider anthropic` now works natively (previously fell through to wrong brain type)
+  - `kotelid --llm-provider anthropic` now works natively (previously fell through to wrong brain type)
   - All 12 providers supported: openai, anthropic, gemini, deepseek, groq, lm-studio, ollama, openrouter, z-ai, 302-ai, opencode, opencode-proxy
 - **Config-driven sandbox blob size limit** (`crates/infrastructure/src/sandbox/`):
-  - `SandboxConfig` struct in new `sandbox_config.rs` — parsed from `[sandbox]` section in `kxai.toml` (`max_blob_size` field, `Option<u64>`)
+  - `SandboxConfig` struct in new `sandbox_config.rs` — parsed from `[sandbox]` section in `koteli.toml` (`max_blob_size` field, `Option<u64>`)
   - `FsContentStore::new()` accepts `max_blob_size: Option<u64>`, checks in `store_blob()` before writing — returns `RepoError::BlobTooLarge` when exceeded
   - `FilesystemRepository::create()` accepts `Option<SandboxConfig>`, passes through to blob store
   - Both daemon (`DaemonConfig`) and CLI (`FileConfig`/`CliConfig`) parse the `[sandbox]` section and thread it through to repository creation
@@ -481,7 +512,7 @@
 
 ### Removed
 - **28 empty sub-directories**: Removed all empty planned-module scaffolding under `crates/*/` (agents/backend, agents/frontend, agents/planner, agents/reviewer, agents/tester, apps/*, core/agent, core/event, core/memory, core/message, core/runtime, core/scheduler, core/task, infrastructure/*, semantic/*, shared/*). Actual source code lives in `crates/*/src/` files, not separate directories.
-- **`apps/coordinator/`**: Deleted entirely. Its functionality (submit task + wait for completion) was already fully duplicated in `apps/cli/src/commands/task.rs:handle_task_create_self_contained()` and `apps/kxaid/src/main.rs`. The `AppBehaviorFactory` and `create_brain` were also duplicated.
+- **`apps/coordinator/`**: Deleted entirely. Its functionality (submit task + wait for completion) was already fully duplicated in `apps/cli/src/commands/task.rs:handle_task_create_self_contained()` and `apps/kotelid/src/main.rs`. The `AppBehaviorFactory` and `create_brain` were also duplicated.
 - **`chatlog.txt`**: Stale 2563-line AI chat log from early development.
 - **`scripts/cc-wrapper`**: Linux bash script, unused on Windows.
 - **Root `src/`**: Empty stub directory.
@@ -489,42 +520,42 @@
 ### Changed
 - **Workspace `Cargo.toml`**: Version bumped to `0.0.8`.
 - **`crates/semantic/`**: Populated with real module stubs — `parser.rs` (AST parsing interface), `symbols.rs` (SymbolTable), `graph.rs` (DependencyGraph, CallGraph, OwnershipGraph, TraitImplGraph), `indexing.rs` (SemanticIndex + ImpactAnalysis). Interfaces aligned with `docs/semantic-indexing.md`.
-- **`crates/agents/src/factory.rs`**: New shared module. `AppBehaviorFactory` moved from both `kxaid/main.rs` and `cli/init.rs` into a single definition here. Both binaries now import from `kxai_agents::factory`.
-- **`apps/kxaid/src/main.rs`**: Replaced inline `AppBehaviorFactory`/`BehaviorFactory` impl with import from `kxai_agents::factory`. Removed `StdArc` alias — now uses `Arc` directly.
-- **`apps/cli/src/commands/init.rs`**: Replaced inline `AppBehaviorFactory` with import from `kxai_agents::factory::AppBehaviorFactory`.
-- **`apps/kxaid/src/subscriber.rs`**: Switched from `mpsc::unbounded_channel()` to `mpsc::channel(1024)` — prevents OOM from slow subscribers.
+- **`crates/agents/src/factory.rs`**: New shared module. `AppBehaviorFactory` moved from both `kotelid/main.rs` and `cli/init.rs` into a single definition here. Both binaries now import from `koteli_agents::factory`.
+- **`apps/kotelid/src/main.rs`**: Replaced inline `AppBehaviorFactory`/`BehaviorFactory` impl with import from `koteli_agents::factory`. Removed `StdArc` alias — now uses `Arc` directly.
+- **`apps/cli/src/commands/init.rs`**: Replaced inline `AppBehaviorFactory` with import from `koteli_agents::factory::AppBehaviorFactory`.
+- **`apps/kotelid/src/subscriber.rs`**: Switched from `mpsc::unbounded_channel()` to `mpsc::channel(1024)` — prevents OOM from slow subscribers.
 - **`crates/core/src/event.rs`**: EventBus `publish()` now logs a warning via `tracing::warn!` when `tx.send()` fails (zero active subscribers).
 - **`crates/core/src/scheduler.rs`**: `calculate_priority()` now includes age weight from `chrono::Utc::now() - task.created_at` — stale tasks get priority boost up to +999.
 - **`crates/infrastructure/src/fs_repo.rs`**: `walk_files()` converted from recursive to iterative stack-based traversal — prevents stack overflow on deep directory trees.
-- **`docs/project-structure.md`**: Tree diagram updated to match current flat module layout. App list reflects actual binaries (`kxaid`, `cli`, `tui`, `gui`). Key design rules and dependency diagram updated.
+- **`docs/project-structure.md`**: Tree diagram updated to match current flat module layout. App list reflects actual binaries (`kotelid`, `cli`, `tui`, `gui`). Key design rules and dependency diagram updated.
 - **`dev/tasks.md`**: T-006 (dead code cleanup) marked done. T-001 updated (fan_out removed). T-010 marked partial (project-structure.md synced).
 - **`dev/status.md`**: GUI build status updated. Known gaps refreshed with bounded channel rate-limiting note.
 
 ### Fixed
 - **GUI crash on startup**: `apps/gui/src/app.rs` `cx.spawn()` ran on gpui's executor (no Tokio runtime), so `DaemonClient::connect()` → `TcpStream::connect()` → `Handle::current()` panicked with "there is no reactor running". Fixed by creating and entering a `tokio::runtime::Runtime` in `main.rs` before the gpui event loop, making the Tokio runtime available to all gpui-spawned tasks.
 - **All 14 compiler warnings eliminated**:
-  - `kxai-gui`: Removed unused `ACCENT_PURPLE`, `BORDER_FOCUS` from `theme.rs`
-  - `kxai-tui`: Removed unused `running_count` field from `App`
-  - `kxai-cli`: Removed `JsonOutput`, `print_json`, `print_key_value`, `SummaryBuilder` from `format.rs`
-  - `kxaid`: Removed unused `send_event` fn, `fan_out` method; prefixed unused fields with `_`/`#[allow(dead_code)]`
-  - `kxai-semantic`: Added `#[derive(Clone)]` to `SourceSpan`, removed unused `Range` import, prefixed unused `old_source` param
+  - `koteli-gui`: Removed unused `ACCENT_PURPLE`, `BORDER_FOCUS` from `theme.rs`
+  - `koteli`: Removed unused `running_count` field from `App`
+  - `koteli-cli`: Removed `JsonOutput`, `print_json`, `print_key_value`, `SummaryBuilder` from `format.rs`
+  - `kotelid`: Removed unused `send_event` fn, `fan_out` method; prefixed unused fields with `_`/`#[allow(dead_code)]`
+  - `koteli-semantic`: Added `#[derive(Clone)]` to `SourceSpan`, removed unused `Range` import, prefixed unused `old_source` param
 
 ### Added
-- **gpui GUI** (`apps/gui/`): Native desktop app with dark theme (github-dark palette). `App` model with `Nav` enum (TaskList/TaskDetail/Submit) and `DaemonState` (Disconnected/Connecting/Connected). Async daemon connect via `kxai-client`, event subscription via `mpsc` channel, `WeakView<App>` callback pattern for `'static` closures. Views: task list table, task detail with event log + Cancel/Retry, submit form placeholder, disconnected/connecting splash. Uses gpui 0.2 from crates.io, opens 1024×720 window.
+- **gpui GUI** (`apps/gui/`): Native desktop app with dark theme (github-dark palette). `App` model with `Nav` enum (TaskList/TaskDetail/Submit) and `DaemonState` (Disconnected/Connecting/Connected). Async daemon connect via `koteli-client`, event subscription via `mpsc` channel, `WeakView<App>` callback pattern for `'static` closures. Views: task list table, task detail with event log + Cancel/Retry, submit form placeholder, disconnected/connecting splash. Uses gpui 0.2 from crates.io, opens 1024×720 window.
 - **ratatui TUI** (`apps/tui/`): Terminal dashboard with `App` state machine (`Mode` enum: TaskList/TaskDetail/Submit). Async daemon connect/subscribe with `mpsc` event channel, 5-second auto-refresh timer. Keyboard navigation: `j/k` scroll, `Enter` detail, `esc` back, `r` refresh, `c` cancel, `t` retry, `q`/`Ctrl-C` quit. Dark theme render with task table (ID/Desc/Kind/State/Created), detail panel with info + 100-event log, status bar with connection indicator + key hints, centered disconnect splash. Crossterm raw mode + alternate screen.
-- **`FromStr` for `TaskId`**: Added `FromStr` impl to `kxai_shared::id::TaskId` — strips optional `"task-"` prefix, parses inner UUID. Required by GUI and TUI for `task.id.parse::<TaskId>()`.
-- **HTTP dashboard** (`apps/kxaid/src/http.rs`): Axum 0.8 REST server with 7 endpoints — `GET /` (SPA), `GET/POST /api/tasks`, `POST /api/tasks/{id}/cancel`, `POST /api/tasks/{id}/retry`, `GET /api/status`, `GET /api/events` (SSE). Bridges EventBus broadcast channel to SSE for live event streaming.
-- **SPA dashboard** (`apps/kxaid/web/index.html`): Dark-themed single-page app with sidebar task list + filter, detail panel with live event log, Cancel/Retry buttons, submit modal, SSE for real-time updates, periodic status refresh.
+- **`FromStr` for `TaskId`**: Added `FromStr` impl to `koteli_shared::id::TaskId` — strips optional `"task-"` prefix, parses inner UUID. Required by GUI and TUI for `task.id.parse::<TaskId>()`.
+- **HTTP dashboard** (`apps/kotelid/src/http.rs`): Axum 0.8 REST server with 7 endpoints — `GET /` (SPA), `GET/POST /api/tasks`, `POST /api/tasks/{id}/cancel`, `POST /api/tasks/{id}/retry`, `GET /api/status`, `GET /api/events` (SSE). Bridges EventBus broadcast channel to SSE for live event streaming.
+- **SPA dashboard** (`apps/kotelid/web/index.html`): Dark-themed single-page app with sidebar task list + filter, detail panel with live event log, Cancel/Retry buttons, submit modal, SSE for real-time updates, periodic status refresh.
 - **`DaemonState::tasks` field**: Exposes the runtime's `Arc<RwLock<HashMap<TaskId, Task>>>` to both TCP and HTTP handlers.
-- **Daemon `--http-port` flag**: Optional HTTP server on configurable port. Start with `kxaid --http-port 8080`, open `http://127.0.0.1:8080`.
+- **Daemon `--http-port` flag**: Optional HTTP server on configurable port. Start with `kotelid --http-port 8080`, open `http://127.0.0.1:8080`.
 - **Project dev tracking** (`dev/`): `INDEX.md` (directory manifest), `tasks.md` (10 active + 4 backlog tasks), `status.md` (live project snapshot), `progress.md` (comprehensive progress by work stream).
 - **`tower-http` workspace dependency**: CORS middleware for HTTP dashboard.
 
 ### Changed
 - **Workspace `Cargo.toml`**: Added `apps/gui`, `apps/tui` to workspace members. Added `axum`, `tower-http` workspace deps.
-- **`apps/kxaid/Cargo.toml`**: Added `axum`, `tower-http`, `futures` dependencies.
-- **`apps/kxaid/src/handler.rs`**: Added `tasks: Arc<RwLock<HashMap<TaskId, Task>>>` field to `DaemonState`.
-- **`apps/kxaid/src/main.rs`**: Extracts `tasks_arc()` from runtime, passes to DaemonState. Replaces HTTP placeholder with real server spawn on `--http-port`. Clean abort on shutdown.
+- **`apps/kotelid/Cargo.toml`**: Added `axum`, `tower-http`, `futures` dependencies.
+- **`apps/kotelid/src/handler.rs`**: Added `tasks: Arc<RwLock<HashMap<TaskId, Task>>>` field to `DaemonState`.
+- **`apps/kotelid/src/main.rs`**: Extracts `tasks_arc()` from runtime, passes to DaemonState. Replaces HTTP placeholder with real server spawn on `--http-port`. Clean abort on shutdown.
 - **CLI stubs**: `task list` auto-detects daemon with graceful fallback; `cancel`/`retry`/`status` attempt daemon connection.
 
 ### Fixed
@@ -538,9 +569,9 @@
 - **`Runtime::tasks_arc()` / `Runtime::running_agents_arc()`**: Public accessors exposing shared state Arcs for CLI introspection.
 - **`EventBus::events_for_task()` / `EventBus::events_for_agent()`**: Filter methods returning events scoped to a specific task or agent.
 - **`Scheduler::queued_tasks()`**: Peek method returning cloned list of queued tasks without consuming from the priority queue.
-- **`kxai task create`**: Self-contained single-process task submission — validates targets, initializes runtime, streams live event stream to console, prints results table, shuts down cleanly.
-- **`kxai start`**: Daemon mode with 30s heartbeat ticks and ctrl-c shutdown.
-- **`kxai config show` / `kxai config validate`**: Configuration introspection with provider listing.
+- **`koteli task create`**: Self-contained single-process task submission — validates targets, initializes runtime, streams live event stream to console, prints results table, shuts down cleanly.
+- **`koteli start`**: Daemon mode with 30s heartbeat ticks and ctrl-c shutdown.
+- **`koteli config show` / `koteli config validate`**: Configuration introspection with provider listing.
 - **Output formatting**: `print_table()`, `print_json()`, `print_key_value()`, `SummaryBuilder` in `apps/cli/src/output/format.rs`.
 
 ### Changed
@@ -554,16 +585,16 @@
 
 ### Added
 - **Daemon IPC protocol** (`crates/shared/src/protocol.rs`): Wire types for length-prefixed JSON-over-TCP — `RequestEnvelope`, `ResponseEnvelope`, `EventFrame`, `SubscribeFilter`, `DaemonInfo`, structured method params/results. String-based method dispatch for forward compatibility.
-- **Client library** (`crates/client/`): `DaemonClient` with typed methods for all daemon RPCs (submit_task, list_tasks, cancel_task, retry_task, list_agents, kill_agent, daemon_status). `EventStream` for dedicated connection event subscription. Discovery via `.kxai/daemon.json` port file with directory-walking resolution. Generic length-prefixed TCP frame I/O (`transport.rs`) supporting `AsyncRead`/`AsyncWrite`.
-- **Daemon binary** (`apps/kxaid/`): TCP listener on `127.0.0.1` with split-stream connection handler, `SubscriberRegistry` with event forwarder spawning per subscription, `DaemonState` shared struct. Config file support (`.kxai/config.toml`) with CLI overrides.
-- **CLI `--connect` flag**: `kxai task create --connect` discovers and submits to a running daemon, opens dedicated `EventStream` connection for live events, prints results. `kxai task list` auto-detects daemon when available. `kxai task status/cancel/retry` similarly attempt daemon connection with graceful fallback.
-- **`serde_json` dependency** added to `kxai-shared`.
+- **Client library** (`crates/client/`): `DaemonClient` with typed methods for all daemon RPCs (submit_task, list_tasks, cancel_task, retry_task, list_agents, kill_agent, daemon_status). `EventStream` for dedicated connection event subscription. Discovery via `.koteli/daemon.json` port file with directory-walking resolution. Generic length-prefixed TCP frame I/O (`transport.rs`) supporting `AsyncRead`/`AsyncWrite`.
+- **Daemon binary** (`apps/kotelid/`): TCP listener on `127.0.0.1` with split-stream connection handler, `SubscriberRegistry` with event forwarder spawning per subscription, `DaemonState` shared struct. Config file support (`.koteli/config.toml`) with CLI overrides.
+- **CLI `--connect` flag**: `koteli task create --connect` discovers and submits to a running daemon, opens dedicated `EventStream` connection for live events, prints results. `koteli task list` auto-detects daemon when available. `koteli task status/cancel/retry` similarly attempt daemon connection with graceful fallback.
+- **`serde_json` dependency** added to `koteli-shared`.
 - **`toml` workspace dependency** added for daemon config file support.
 
 ### Changed
-- **Workspace `Cargo.toml`**: Added `crates/client`, `apps/kxaid` to workspace members.
+- **Workspace `Cargo.toml`**: Added `crates/client`, `apps/kotelid` to workspace members.
 - **`crates/client/src/transport.rs`**: Refactored to generic `AsyncRead`/`AsyncWrite` traits so both client and daemon share the same framing functions.
-- **`apps/kxaid/src/handler.rs`**: Refactored to `tokio::io::split` TcpStream into read/write halves with `Arc<Mutex<WriteHalf>>`, enabling concurrent response and event writing.
+- **`apps/kotelid/src/handler.rs`**: Refactored to `tokio::io::split` TcpStream into read/write halves with `Arc<Mutex<WriteHalf>>`, enabling concurrent response and event writing.
 
 ## [0.0.5] — 2026-05-14
 
@@ -572,17 +603,17 @@
   - `OpenAiCompatibleBrain` — OpenAI-compatible API (OpenAI, DeepSeek, Groq, LM Studio, Ollama, OpenRouter, z.ai, 302.ai, and any provider sharing the `/chat/completions` wire format)
   - `AnthropicBrain` — Anthropic/Claude Messages API with `x-api-key` auth and `anthropic-version` header
   - `GeminiBrain` — Google Gemini AI Studio `generateContent` API with `x-goog-api-key` auth
-- **`reqwest` HTTP client** (`rustls-tls`) added to `kxai-infrastructure` for all LLM provider calls
+- **`reqwest` HTTP client** (`rustls-tls`) added to `koteli-infrastructure` for all LLM provider calls
 - **Coordinator `--llm-provider` CLI arg**: Selects provider at runtime (`mock`, `openai`, `anthropic`, `gemini`, `deepseek`, `groq`, `lm-studio`, `ollama`, `openrouter`, `z-ai`, `302-ai`, `opencode`, `opencode-proxy`)
 - **Provider presets**: Each named provider maps to a default `base_url` and `model` — overridable via `--llm-base-url` and `--llm-model`
-- **API key resolution**: Priority chain — `--llm-api-key` CLI arg → `{PROVIDER}_API_KEY` env var → `KXAI_LLM_API_KEY` env var
+- **API key resolution**: Priority chain — `--llm-api-key` CLI arg → `{PROVIDER}_API_KEY` env var → `KOTELI_LLM_API_KEY` env var
 - **`model_name` field on `MockWorkerAgent`**: Threaded from coordinator through `BehaviorFactory`, used in `AIThinkStarted` and `AgentOutput` observability events instead of hardcoded `"mock-brain"`
 - **`OpencodeBrain`** — Native adapter for `opencode serve` REST API (`POST /session/:id/message`), HTTP Basic Auth, session reuse across `think()` calls
 - **Two new provider presets**: `--llm-provider opencode` (native adapter, default `http://localhost:4096`) and `--llm-provider opencode-proxy` (OpenAI-compatible via opencode-cli-proxy, default `http://localhost:18080/v1`)
-- **`OPENCODE_API_KEY` env var**: Resolved with priority `--llm-api-key` > `OPENCODE_API_KEY` > `KXAI_LLM_API_KEY`
+- **`OPENCODE_API_KEY` env var**: Resolved with priority `--llm-api-key` > `OPENCODE_API_KEY` > `KOTELI_LLM_API_KEY`
 
 ### Changed
-- **`crates/infrastructure/src/llm.rs`**: Converted to `llm/mod.rs` directory module with per-adapter sub-modules (`mock.rs`, `openai_compat.rs`, `anthropic.rs`, `gemini.rs`). All existing import paths (`kxai_infrastructure::llm::*`) unchanged.
+- **`crates/infrastructure/src/llm.rs`**: Converted to `llm/mod.rs` directory module with per-adapter sub-modules (`mock.rs`, `openai_compat.rs`, `anthropic.rs`, `gemini.rs`). All existing import paths (`koteli_infrastructure::llm::*`) unchanged.
 - **`AppBehaviorFactory`**: Stores `Arc<dyn Brain>` instead of `Arc<MockBrain>` to support any LLM provider
 - **`MockWorkerAgent::new()`**: Accepts additional `model_name: String` parameter for observability
 - **Documentation**: Updated `docs/configuration.md` (provider list, env vars, CLI flags), `docs/project-structure.md` (llm/ directory listing), and `README.md` (Stack line) to reflect opencode provider additions
@@ -613,7 +644,7 @@
 - **`is_hard: bool` field on `ValidationResult`**: Each validation gate now carries an `is_hard` flag. Hard gates (AST, TypeCheck, Security, Semantic) cause immediate fatal failure; soft gates (Lint, Tests) are eligible for retry.
 - **`ValidationFailed` variant on `TaskError`**: Carries `Vec<String>` reasons and `bool is_fatal` — signals retryable vs fatal failure to the runtime event loop.
 - **`AIThinkStarted` / `AIThinkCompleted` variants on `Event`**: Carry `agent_id`, `task_id`, `token_usage`, `latency_ms`, `model` for observability.
-- **`WorkflowResult` enum in `kxai_core::workflow`**: Three variants — `Committed(CommitId)`, `ValidationFailed { results, is_fatal }`, `Fatal(SystemError)` — replaces raw `Result<CommitId, SystemError>` return type.
+- **`WorkflowResult` enum in `koteli_core::workflow`**: Three variants — `Committed(CommitId)`, `ValidationFailed { results, is_fatal }`, `Fatal(SystemError)` — replaces raw `Result<CommitId, SystemError>` return type.
 - **`retry_counts` field on `Runtime`**: `Arc<RwLock<HashMap<TaskId, u8>>>` tracking per-task retry attempts.
 - **Retry handling in `Runtime::handle_event()`**: On `ValidationFailed { is_fatal: false }` with retry budget remaining, transitions task to `Retry → Queued`, increments count, re-enqueues for dispatch. On hard failure or exhausted retries, transitions to `RetryExhausted`/`Failed`.
 - **Per-phase event publishing in `Runtime::dispatch_pending()`**: Spawned task now publishes `AIThinkCompleted`, `CommitAccepted`, or `TaskFailed` with appropriate error details.

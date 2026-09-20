@@ -22,7 +22,7 @@ Status: **Future design; no production memory hierarchy implementation** as of
 ## Design Principle
 
 The number one cause of failure in AI systems is **memory pollution** — models
-drowning in irrelevant context or forgetting critical information. kxai solves
+drowning in irrelevant context or forgetting critical information. koteli solves
 this with a strict multi-layer memory hierarchy: prune aggressively, assemble
 minimal task snapshots, never dump everything.
 

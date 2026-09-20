@@ -19,7 +19,7 @@ use crate::model::{
 };
 use crate::session::SessionStore;
 
-use self::config::resolve_session_kxai_dir;
+use self::config::resolve_session_koteli_dir;
 pub(crate) use self::state::{
     ChatEntryRenderCache, ChatPaneRenderState, ChatWorkspaceRenderState, DetailToggleHitArea,
     HitArea, SessionCatalogView, SessionListItem, ToolHeadingRenderCache,
@@ -47,7 +47,7 @@ impl App {
             .to_string_lossy()
             .to_string();
         let terminal_dir = current_dir.clone();
-        let session_kxai_dir = resolve_session_kxai_dir(None);
+        let session_koteli_dir = resolve_session_koteli_dir(None);
 
         let mut app = Self {
             mode: Mode::Chat,
@@ -57,7 +57,7 @@ impl App {
             session: SessionState {
                 current_dir,
                 terminal_dir,
-                store: SessionStore::from_kxai_dir(&session_kxai_dir),
+                store: SessionStore::from_koteli_dir(&session_koteli_dir),
             },
             overlay: OverlayState::default(),
             shell: ShellWorkspaceState::default(),
@@ -101,7 +101,7 @@ impl App {
         self.chat.workspace.as_mut()
     }
 
-    pub fn current_task_id(&self) -> Option<kxai_shared::id::TaskId> {
+    pub fn current_task_id(&self) -> Option<koteli_shared::id::TaskId> {
         state::current_task_id(self.mode, &self.task.list)
     }
 

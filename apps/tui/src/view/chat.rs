@@ -1257,8 +1257,8 @@ mod tests {
     use super::*;
     use crate::model::thinking::{ThinkingAnimation, ThinkingPattern};
     use async_trait::async_trait;
-    use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
-    use kxai_core::tool::{ChatMessage, ToolDef};
+    use koteli_core::chat::{ChatBackend, ChatConfig, ChatResponse};
+    use koteli_core::tool::{ChatMessage, ToolDef};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
     use uuid::Uuid;
@@ -1274,7 +1274,7 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+        ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
             Ok(ChatResponse {
                 content: String::new(),
                 reasoning: String::new(),
@@ -1456,7 +1456,7 @@ mod tests {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
 
-        let root = std::env::temp_dir().join(format!("kxai-lazy-transcript-{}", Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!("koteli-lazy-transcript-{}", Uuid::now_v7()));
         let catalog = SessionCatalogView {
             sessions: Vec::new(),
             current_id: None,
@@ -1654,7 +1654,7 @@ mod tests {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
 
-        let root = std::env::temp_dir().join(format!("kxai-action-row-{}", Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!("koteli-action-row-{}", Uuid::now_v7()));
         let catalog = SessionCatalogView {
             sessions: Vec::new(),
             current_id: None,
@@ -1794,7 +1794,7 @@ mod tests {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
 
-        let root = std::env::temp_dir().join(format!("kxai-tool-toggle-{}", Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!("koteli-tool-toggle-{}", Uuid::now_v7()));
         let catalog = SessionCatalogView {
             sessions: Vec::new(),
             current_id: None,
@@ -1860,7 +1860,7 @@ mod tests {
         use ratatui::layout::Position;
         use ratatui::style::Modifier;
 
-        let root = std::env::temp_dir().join(format!("kxai-toggle-hover-{}", Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!("koteli-toggle-hover-{}", Uuid::now_v7()));
         let catalog = SessionCatalogView {
             sessions: Vec::new(),
             current_id: None,
@@ -1934,7 +1934,7 @@ mod tests {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
 
-        let root = std::env::temp_dir().join(format!("kxai-thought-toggle-{}", Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!("koteli-thought-toggle-{}", Uuid::now_v7()));
         let catalog = SessionCatalogView {
             sessions: Vec::new(),
             current_id: None,
@@ -2147,7 +2147,7 @@ mod tests {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
 
-        let root = std::env::temp_dir().join(format!("kxai-tab-status-{}", Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!("koteli-tab-status-{}", Uuid::now_v7()));
         let sessions: Vec<_> = (0..3).map(|_| Uuid::now_v7()).collect();
         let catalog = SessionCatalogView {
             sessions: ["Busy", "Confirm", "Ask"]
@@ -2270,7 +2270,7 @@ mod tests {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
 
-        let root = std::env::temp_dir().join(format!("kxai-tab-bar-{}", Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!("koteli-tab-bar-{}", Uuid::now_v7()));
         let first_session = Uuid::now_v7();
         let hidden_session = Uuid::now_v7();
         let third_session = Uuid::now_v7();
@@ -2353,7 +2353,7 @@ mod tests {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
 
-        let root = std::env::temp_dir().join(format!("kxai-tab-groups-{}", Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!("koteli-tab-groups-{}", Uuid::now_v7()));
         let sessions: Vec<_> = (0..5).map(|_| Uuid::now_v7()).collect();
         let catalog = SessionCatalogView {
             sessions: ["One", "Two", "Three", "Four", "Five"]

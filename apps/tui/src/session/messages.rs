@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
-use kxai_core::tool::{ChatMessage, ChatRole, ToolCall};
-use kxai_shared::context::LlmCallTelemetry;
+use koteli_core::tool::{ChatMessage, ChatRole, ToolCall};
+use koteli_shared::context::LlmCallTelemetry;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 

@@ -19,13 +19,13 @@ sandboxing remain Future.
 
 **AI is cognition, not infrastructure.**
 
-kxai is built on a single design principle: **AI should never be the system itself — it should be the reasoning engine that the system invokes for semantic work.**
+koteli is built on a single design principle: **AI should never be the system itself — it should be the reasoning engine that the system invokes for semantic work.**
 
-Most AI "tools" are thin wrappers that treat the LLM as the entire application. kxai takes the opposite approach: a deterministic runtime orchestrates agents, while AI provides the semantic reasoning layer on top.
+Most AI "tools" are thin wrappers that treat the LLM as the entire application. koteli takes the opposite approach: a deterministic runtime orchestrates agents, while AI provides the semantic reasoning layer on top.
 
 ## Scope: Any Knowledge Work
 
-kxai is **not** limited to software development. The same orchestration layer that spawns a code-writing agent can spawn an OSINT researcher, a literature analyst, a creative writer, or a data scientist. Task types are open-ended — the AI determines what kind of work is needed from context.
+koteli is **not** limited to software development. The same orchestration layer that spawns a code-writing agent can spawn an OSINT researcher, a literature analyst, a creative writer, or a data scientist. Task types are open-ended — the AI determines what kind of work is needed from context.
 
 | User Type | Example Work |
 |-----------|-------------|
@@ -45,7 +45,7 @@ The product direction is natural conversation:
 4. **Live visualization** — Watch agents think, use tools, and produce results as a node graph
 5. **Inspect** — Click any node to see agent thinking context, tool calls, output
 
-Current CLI and TUI chat use the shared conversational tool loop, and `kxai`
+Current CLI and TUI chat use the shared conversational tool loop, and `koteli`
 without a subcommand opens chat. General decomposition into arbitrary
 knowledge-work agents, clickable Web/GUI graphs, and the full sequence above
 are Future. `task create` remains available for scripting.

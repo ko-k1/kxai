@@ -1,6 +1,6 @@
 use std::sync::{Arc, RwLock};
 
-use kxai_protocol::DaemonEndpoint;
+use koteli_protocol::DaemonEndpoint;
 
 use super::ChatSessionLedger;
 

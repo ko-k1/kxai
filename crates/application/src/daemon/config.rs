@@ -2,9 +2,10 @@ use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use kxai_infrastructure::model::provider;
-use kxai_infrastructure::process::{AgentSandboxConfig, AgentShellConfig};
-use kxai_infrastructure::repository::RepositoryStoreConfig;
+use koteli_infrastructure::model::provider;
+use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellConfig};
+use koteli_infrastructure::repository::RepositoryStoreConfig;
+use koteli_shared::config_dir;
 use serde::Deserialize;
 
 pub const DEFAULT_PORT: u16 = 42137;
@@ -21,7 +22,7 @@ pub enum RepositoryMode {
     Memory,
 }
 
-/// Optional values read from `.kxai/kxai.toml`.
+/// Optional values read from `koteli.toml`, at either configuration level.
 #[derive(Clone, Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct DaemonFileConfig {
@@ -41,6 +42,8 @@ pub struct DaemonFileConfig {
     pub sandbox: Option<RepositoryStoreConfig>,
     pub agent_sandbox: Option<AgentSandboxConfig>,
     pub agent_shell: Option<AgentShellConfig>,
+    /// Run destructive tool calls without asking for confirmation first.
+    pub allow_destructive: Option<bool>,
 }
 
 impl fmt::Debug for DaemonFileConfig {
@@ -189,38 +192,99 @@ pub fn load_daemon_config(
     project_root: impl Into<PathBuf>,
 ) -> Result<ResolvedDaemonConfig, DaemonConfigError> {
     let project_root = project_root.into();
-    kxai_infrastructure::agent_profiles::generate_config_template(&project_root).map_err(
-        |source| DaemonConfigError::Initialize {
-            path: project_root.join(".kxai"),
+    // The daemon scaffolds `~/.koteli` and nothing else, ever. Starting a
+    // daemon in a directory is not a request to configure that directory, and
+    // a project `.koteli` is written by the TUI's `/init` alone. It is read
+    // there too: the daemon's own settings come from `~/.koteli` only.
+    koteli_infrastructure::agent_profiles::generate_user_config_template().map_err(|source| {
+        DaemonConfigError::Initialize {
+            path: config_dir::home().unwrap_or_else(|| PathBuf::from(config_dir::DIR_NAME)),
             source,
-        },
-    )?;
+        }
+    })?;
 
-    let environment_path = project_root.join(".kxai/.env");
-    if environment_path.exists() {
-        dotenvy::from_path(&environment_path).map_err(|error| DaemonConfigError::Environment {
-            path: environment_path,
-            message: error.to_string(),
+    if let Some(environment_path) = user_config_path(config_dir::ENV_FILE)
+        && environment_path.exists()
+    {
+        dotenvy::from_path_override(&environment_path).map_err(|error| {
+            DaemonConfigError::Environment {
+                path: environment_path,
+                message: error.to_string(),
+            }
         })?;
     }
 
-    let file_config = load_daemon_file(&project_root)?;
+    let file_config = load_user_daemon_file()?;
     resolve_daemon_config(overrides, file_config, project_root)
 }
 
+/// Read the daemon's `koteli.toml` from `~/.koteli` and nowhere else.
+///
+/// The daemon is a user-level process that happens to be launched from some
+/// directory; that directory is the repository it serves, not a statement
+/// about how the daemon should be configured. A project's `.koteli` is the
+/// client's to apply — the TUI reads it for the project it has open, whether
+/// that came from `/init` or from the directory it started in — so a daemon
+/// started inside a checkout no longer inherits settings from it.
+pub fn load_user_daemon_file() -> Result<DaemonFileConfig, DaemonConfigError> {
+    let path = user_config_path(config_dir::CONFIG_FILE);
+    merge_config_files(
+        path.clone().into_iter().collect(),
+        path.unwrap_or_else(|| PathBuf::from(config_dir::CONFIG_FILE)),
+    )
+}
+
+/// Read `koteli.toml` from the home and project levels and merge the two.
+///
+/// A key the project sets wins; a key it leaves out keeps the user's value, so
+/// a project states only its differences. Merging is by top-level key: a
+/// project that writes `[agent_sandbox]` replaces that table outright rather
+/// than inheriting half of the user's sandbox and half of its own.
+///
+/// This is the client's view of a project's settings. The daemon reads
+/// [`load_user_daemon_file`] instead.
 pub fn load_daemon_file(project_root: &Path) -> Result<DaemonFileConfig, DaemonConfigError> {
-    let path = project_root.join(".kxai/kxai.toml");
-    let contents = match std::fs::read_to_string(&path) {
-        Ok(contents) => contents,
-        Err(source) if source.kind() == ErrorKind::NotFound => {
-            return Ok(DaemonFileConfig::default());
-        }
-        Err(source) => return Err(DaemonConfigError::Read { path, source }),
-    };
-    toml::from_str(&contents).map_err(|source| DaemonConfigError::Parse {
-        path,
-        source: Box::new(source),
-    })
+    merge_config_files(
+        config_dir::config_files(project_root),
+        config_dir::project(project_root).join(config_dir::CONFIG_FILE),
+    )
+}
+
+/// A file inside the user's `~/.koteli`, when there is a home directory.
+fn user_config_path(name: &str) -> Option<PathBuf> {
+    config_dir::home().map(|dir| dir.join(name))
+}
+
+/// Merge `paths` in order, letting later files override the keys they set.
+///
+/// `unknown_key_path` names the file an unrecognized setting is reported
+/// against: the merged table no longer knows which level a key came from, so
+/// the blame goes to the most specific file in play.
+fn merge_config_files(
+    paths: Vec<PathBuf>,
+    unknown_key_path: PathBuf,
+) -> Result<DaemonFileConfig, DaemonConfigError> {
+    let mut merged = toml::value::Table::new();
+    for path in paths {
+        let contents = match std::fs::read_to_string(&path) {
+            Ok(contents) => contents,
+            Err(source) if source.kind() == ErrorKind::NotFound => continue,
+            Err(source) => return Err(DaemonConfigError::Read { path, source }),
+        };
+        let table: toml::value::Table =
+            toml::from_str(&contents).map_err(|source| DaemonConfigError::Parse {
+                path: path.clone(),
+                source: Box::new(source),
+            })?;
+        merged.extend(table);
+    }
+
+    toml::Value::Table(merged)
+        .try_into()
+        .map_err(|source| DaemonConfigError::Parse {
+            path: unknown_key_path,
+            source: Box::new(source),
+        })
 }
 
 pub fn resolve_daemon_config(
@@ -253,7 +317,7 @@ pub fn resolve_daemon_config(
     )?;
     let configured_api_key = overrides.llm_api_key.or(file.llm_api_key);
     let llm_api_key = provider::resolve_api_key(&llm_provider, configured_api_key).or_else(|| {
-        std::env::var("KXAI_LLM_API_KEY")
+        std::env::var("KOTELI_LLM_API_KEY")
             .ok()
             .filter(|key| !key.trim().is_empty())
     });
@@ -423,11 +487,11 @@ mod tests {
     #[test]
     fn malformed_file_is_a_startup_error() {
         let root = std::env::temp_dir().join(format!(
-            "kxai-application-config-test-{}",
-            kxai_shared::id::TaskId::new()
+            "koteli-application-config-test-{}",
+            koteli_shared::id::TaskId::new()
         ));
-        fs::create_dir_all(root.join(".kxai")).unwrap();
-        fs::write(root.join(".kxai/kxai.toml"), "workers = [broken").unwrap();
+        fs::create_dir_all(root.join(".koteli")).unwrap();
+        fs::write(root.join(".koteli/koteli.toml"), "workers = [broken").unwrap();
 
         let error = load_daemon_file(&root).unwrap_err();
 
@@ -438,11 +502,11 @@ mod tests {
     #[test]
     fn unknown_file_setting_is_a_startup_error() {
         let root = std::env::temp_dir().join(format!(
-            "kxai-application-config-unknown-test-{}",
-            kxai_shared::id::TaskId::new()
+            "koteli-application-config-unknown-test-{}",
+            koteli_shared::id::TaskId::new()
         ));
-        fs::create_dir_all(root.join(".kxai")).unwrap();
-        fs::write(root.join(".kxai/kxai.toml"), "future_setting = true").unwrap();
+        fs::create_dir_all(root.join(".koteli")).unwrap();
+        fs::write(root.join(".koteli/koteli.toml"), "future_setting = true").unwrap();
 
         let error = load_daemon_file(&root).unwrap_err();
 
@@ -451,17 +515,27 @@ mod tests {
     }
 
     #[test]
-    fn malformed_project_environment_is_a_startup_error() {
+    fn the_working_directorys_project_config_does_not_reach_the_daemon() {
         let root = std::env::temp_dir().join(format!(
-            "kxai-application-config-env-test-{}",
-            kxai_shared::id::TaskId::new()
+            "koteli-application-config-env-test-{}",
+            koteli_shared::id::TaskId::new()
         ));
-        fs::create_dir_all(root.join(".kxai")).unwrap();
-        fs::write(root.join(".kxai/.env"), "BROKEN='unterminated").unwrap();
+        fs::create_dir_all(root.join(".koteli")).unwrap();
+        // Both files would fail the daemon outright if it still read them.
+        fs::write(root.join(".koteli/.env"), "BROKEN='unterminated").unwrap();
+        fs::write(root.join(".koteli/koteli.toml"), "workers = [broken").unwrap();
 
-        let error = load_daemon_config(DaemonConfigOverrides::default(), &root).unwrap_err();
+        let result = load_daemon_config(DaemonConfigOverrides::default(), &root);
 
-        assert!(matches!(error, DaemonConfigError::Environment { .. }));
+        // The user's own `~/.koteli` still applies, so a home config that is
+        // itself broken may fail here; what must not appear is this project.
+        if let Err(error) = result {
+            let rendered = error.to_string();
+            assert!(
+                !rendered.contains(&root.display().to_string()),
+                "daemon read the working directory's project config: {rendered}"
+            );
+        }
         fs::remove_dir_all(root).unwrap();
     }
 

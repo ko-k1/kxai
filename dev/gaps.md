@@ -40,7 +40,7 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Domain Memory (per-lead) | ⚪ Design | Not implemented. |
 | Task Memory (per-worker) | ⚪ Design | Not implemented. |
 | Ephemeral Context | ⚪ Design | Not implemented. |
-| Structural Memory (tree-sitter AST) | ⚪ Design | `kxai-semantic` is explicitly experimental and returns `NotImplemented` for parsing; no structural-memory integration exists. |
+| Structural Memory (tree-sitter AST) | ⚪ Design | `koteli-semantic` is explicitly experimental and returns `NotImplemented` for parsing; no structural-memory integration exists. |
 | Episodic Memory (append-only log) | ⚪ Design | Not implemented. |
 | Context Assembly algorithm (7-step) | ⚪ Design | Agent receives raw file content + Cargo.toml. No pruning, no semantic retrieval, no relevance scoring. |
 | Cache strategy (L1/L2/L3) | ⚪ Design | Not implemented. |
@@ -49,7 +49,7 @@ Future behavior explicitly. This ledger lists the remaining features that are
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| `kxai-semantic` crate | 🟡 Quarantined | Non-publishable workspace member with explicit unsupported contracts and no production consumers. |
+| `koteli-semantic` crate | 🟡 Quarantined | Non-publishable workspace member with explicit unsupported contracts and no production consumers. |
 | AST Parser (tree-sitter) | ⚪ Design | Parser-shaped APIs return explicit `NotImplemented`; no parser dependency or integration exists. |
 | Symbol Table | 🟡 Experimental | Tested in-memory collection only; not populated by parsing or used in production. |
 | Dependency Graph | 🟡 Experimental | Tested in-memory collection only; no production integration. |
@@ -76,9 +76,9 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | `AgentNodeThinking` event | 🟢 Done | Published after each AI think turn and carries `task_id` for task filters. |
 | `AgentNodeToolCall` event | 🟢 Done | Published per tool execution and carries `task_id` for task filters. |
 | `AgentNodeOutput` event | 🟢 Done | Published on agent completion and carries `task_id` for task filters. |
-| `Mode::Graph` in kxai-tui | 🟡 Partial | TUI renders live agent nodes with task-scoped navigation. |
+| `Mode::Graph` in koteli | 🟡 Partial | TUI renders live agent nodes with task-scoped navigation. |
 | Web dashboard canvas/SVG graph | ❌ Not started | SPA dashboard has table view only. |
-| gpui graph view in kxai-gui | ❌ Not started | The Windows-focused GUI task client builds and is model/gateway tested, but it has no graph renderer. |
+| gpui graph view in koteli-gui | ❌ Not started | The Windows-focused GUI task client builds and is model/gateway tested, but it has no graph renderer. |
 | AgentNodeStore (in-memory graph state) | 🟡 Partial | TUI accumulates graph state locally; shared store/API not implemented. |
 | Expandable detail panels | 🟡 Partial | TUI nodes can expand/collapse; richer detail panels are not implemented. |
 | Live arrow-key navigation | 🟡 Partial | TUI supports keyboard navigation; web/GUI navigation is not implemented. |
@@ -178,7 +178,7 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Log Store (distributed) | ⚪ Design | Not implemented. |
 | Log-driven context assembly | ⚪ Design | Not implemented. |
 
-## Daemon (kxaid)
+## Daemon (kotelid)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
@@ -195,21 +195,21 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Typed client strictness | 🟢 Done | Complete endpoints are retained for every socket; mismatched IDs/types/versions/results and disconnects are explicit errors. |
 | Rate limiting | ❌ Not started | No request throttling on TCP or HTTP. |
 
-## CLI (kxai)
+## CLI (koteli)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| `kxai` (default — chat) | 🟢 Done | Opens interactive chat with mock provider. |
-| `kxai task create` (self-contained) | 🟢 Done | Shared local gateway flow with subscribe-before-submit, timeout, filtering, and owned shutdown. |
-| `kxai task create --connect` | 🟢 Done | Same use case through the typed daemon gateway. |
-| `kxai chat` (explicit) | 🟢 Done | Interactive readline session. |
-| `kxai start` (daemon mode) | 🟢 Done | Loop with heartbeat + ctrl-c. |
-| `kxai task list/status/cancel/retry` | 🟢 Done | Typed gateway operations with validated IDs and text/JSON output. |
-| `kxai config/trace/log/metrics` | 🟢 Done | Strict config plus text/JSON or NDJSON contracts. |
-| `kxai agent list/kill` | 🟢 Done | Typed daemon operations. |
+| `koteli` (default — chat) | 🟢 Done | Opens interactive chat with mock provider. |
+| `koteli task create` (self-contained) | 🟢 Done | Shared local gateway flow with subscribe-before-submit, timeout, filtering, and owned shutdown. |
+| `koteli task create --connect` | 🟢 Done | Same use case through the typed daemon gateway. |
+| `koteli chat` (explicit) | 🟢 Done | Interactive readline session. |
+| `koteli start` (daemon mode) | 🟢 Done | Loop with heartbeat + ctrl-c. |
+| `koteli task list/status/cancel/retry` | 🟢 Done | Typed gateway operations with validated IDs and text/JSON output. |
+| `koteli config/trace/log/metrics` | 🟢 Done | Strict config plus text/JSON or NDJSON contracts. |
+| `koteli agent list/kill` | 🟢 Done | Typed daemon operations. |
 | Chat agent `run_agent_task` tool | 🟢 Done | Application-owned local task service; daemon task tool remains available for same-root TUI use. |
 | `/undo` command | ❌ Not started | Not built. |
-| `kxai agent inspect` | ❌ Blocked | No daemon RPC; CLI returns explicit unsupported status rather than placeholder success. |
+| `koteli agent inspect` | ❌ Blocked | No daemon RPC; CLI returns explicit unsupported status rather than placeholder success. |
 
 ## Compaction
 
@@ -219,7 +219,7 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Compaction prototypes | 🟢 Removed | Uncalled crusher, router, CCR, offload, auto-tune, progressive, skeleton, and related experimental modules are absent from production. |
 | Cross-package bounded chat streaming | 🟢 Done | Core/client/provider/agent/application/CLI/TUI chat events and deltas use bounded channels; GUI EventFrame forwarding now uses a 256-item channel and retains at most 200 event lines. |
 
-## TUI (kxai-tui)
+## TUI (koteli)
 
 | Component | Status | Reality |
 |-----------|--------|---------|

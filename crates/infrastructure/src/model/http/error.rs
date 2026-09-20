@@ -3,7 +3,7 @@
 use std::time::Duration;
 use std::time::SystemTime;
 
-use kxai_shared::error::{LLMError, ProviderErrorKind};
+use koteli_shared::error::{LLMError, ProviderErrorKind};
 use reqwest::StatusCode;
 use reqwest::header::HeaderMap;
 

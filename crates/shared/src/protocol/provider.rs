@@ -40,7 +40,7 @@ impl std::fmt::Display for ProviderReadinessState {
 /// Process-local endpoint and credential configuration is deliberately absent.
 ///
 /// ```compile_fail
-/// use kxai_shared::protocol::ProviderStatus;
+/// use koteli_shared::protocol::ProviderStatus;
 /// let mut status: ProviderStatus = serde_json::from_str("{}").unwrap();
 /// status.base_url = Some("https://private.example".into());
 /// ```

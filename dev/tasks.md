@@ -13,7 +13,7 @@ last_updated: 2026-07-26
 - **Desc**: Reconciled required/current documentation with the final package
   graph, generated the Cargo dependency artifact, consolidated every breaking
   Rust/wire/endpoint/config/session migration, added repository-wide Markdown
-  link enforcement, named the installed CLI binary `kxai`, and established
+  link enforcement, named the installed CLI binary `koteli`, and established
   Criterion and release-binary baselines.
 - **Acceptance passed**: 640 workspace tests across 32 suites, all-target
   checks, strict Clippy, release workspace build, dependency/source and
@@ -28,7 +28,7 @@ last_updated: 2026-07-26
   fakeable daemon gateway; every task operation now reuses the active complete
   endpoint. Added bounded event forwarding/history/reasoning, shared text
   editing, stale-connect cancellation, and visible failure state. Added
-  `kxai-semantic` to the workspace as non-publishable experimental contracts
+  `koteli-semantic` to the workspace as non-publishable experimental contracts
   and replaced placeholder successes with explicit `NotImplemented` errors.
 - **Acceptance passed**: An explicit-endpoint protocol test proves submission
   uses the selected connection; pure tests cover manual input, effects,
@@ -81,8 +81,8 @@ last_updated: 2026-07-26
 - **Desc**: Replaced the mixed-responsibility legacy mock worker with
   `CodeWorkerAgent`, an agent-owned `CodeBehaviorFactory`, and immutable
   validated `WorkerContext`. Provider/profile/cache/health and capability
-  composition live in `kxai-application`; the shared loop remains in
-  `kxai-core`.
+  composition live in `koteli-application`; the shared loop remains in
+  `koteli-core`.
 - **Acceptance**: Direct tests cover task-shape validation, permission-specific
   context/tools, text and tool turns, provider failure, resource limits,
   deterministic telemetry/changes, and reliable multi-file child cleanup.
@@ -125,7 +125,7 @@ last_updated: 2026-07-26
 
 ### T-004: GUI build (gpui desktop app)
 - **Status**: ✅ done | **Priority**: medium | **Area**: gui
-- **Desc**: `cargo check -p kxai-gui --all-targets` passes on the current
+- **Desc**: `cargo check -p koteli-gui --all-targets` passes on the current
   Windows toolchain. Phase 11 added pure model/reducer tests and a local-TCP
   active-endpoint gateway test; see T-030.
 - **Acceptance**: The all-target compile gate and deterministic GUI behavior
@@ -143,7 +143,7 @@ last_updated: 2026-07-26
     `metrics` uses the status gateway.
   - `agent.rs` — typed list/kill. `inspect` is an explicit unsupported error
     because no RPC exists.
-  - `config.rs` — strict `.kxai/kxai.toml` show/validate with API-key
+  - `config.rs` — strict `.koteli/koteli.toml` show/validate with API-key
     redaction and text/JSON output.
   - `status.rs` — typed running/queued/event/uptime status in text or JSON.
   - `start.rs` and `chat.rs` — application bootstrap with owned shutdown.
@@ -167,7 +167,7 @@ last_updated: 2026-07-26
   native `AnthropicBackend`/`GeminiBackend` branches (renamed from Brain),
   and provider presets lookup in the catch-all path. Daemon now supports
   all 12 providers.
-- **Acceptance**: `kxaid --llm-provider anthropic --llm-api-key $KEY`
+- **Acceptance**: `kotelid --llm-provider anthropic --llm-api-key $KEY`
   and all other 11 providers work with correct defaults and env vars.
 
 ### T-008: HTTP-TCP parity for daemon features
@@ -240,13 +240,13 @@ last_updated: 2026-07-26
 
 ### T-017: Project isolation — remove build gates, dead crates, external deps at runtime
 - **Status**: ✅ done | **Priority**: high | **Area**: all
-- **Desc**: Removed `KXAI_LIB_SEARCH_PATH` build gate (`crates/shared/build.rs`),
-  removed `kxai-semantic` from workspace members, config file moved to
-  `.kxai/kxai.toml` at project root (daemon + CLI), `CommandValidationPipeline`
+- **Desc**: Removed `KOTELI_LIB_SEARCH_PATH` build gate (`crates/shared/build.rs`),
+  removed `koteli-semantic` from workspace members, config file moved to
+  `.koteli/koteli.toml` at project root (daemon + CLI), `CommandValidationPipeline`
   gracefully degrades when `cargo` is not on `$PATH`.
-- **Acceptance**: `cargo build --workspace --exclude kxai-gui` succeeds without
-  any env vars. `cargo test --workspace --exclude kxai-gui` passes.
-  Daemon reads `.kxai/kxai.toml` from project root. CLI merges `.kxai/kxai.toml` with CLI args.
+- **Acceptance**: `cargo build --workspace --exclude koteli-gui` succeeds without
+  any env vars. `cargo test --workspace --exclude koteli-gui` passes.
+  Daemon reads `.koteli/koteli.toml` from project root. CLI merges `.koteli/koteli.toml` with CLI args.
 
 ### T-018: Docs — conversational agent architecture
 - **Status**: ✅ done | **Priority**: high | **Area**: docs
@@ -290,7 +290,7 @@ last_updated: 2026-07-26
 - **Depends on**: T-021
 - **Desc**: `apps/cli/src/commands/chat.rs` — stdin readline, ChatEvent stream renderer,
   inline tool call display, confirm prompt. Registered in mod.rs and main.rs with full arg parsing.
-- **Acceptance**: `cargo run -p kxai-cli -- chat --provider mock` starts interactive session.
+- **Acceptance**: `cargo run -p koteli-cli -- chat --provider mock` starts interactive session.
 
 ### T-023: Destructive tools + undo
 - **Status**: partial | **Priority**: high | **Area**: infrastructure
@@ -321,9 +321,9 @@ last_updated: 2026-07-26
     actual daemon+TCP+HTTP+client architecture. Drop agent types that don't exist (Planner, Backend,
     Frontend, Reviewer, Tester). Describe EventBus, Runtime, Scheduler, Repository as they are.
   - **`docs/architecture/configuration.md`** — Replace deeply nested toml with current flat
-    `.kxai/kxai.toml` (`[system]`, `[llm]`, `[server]`). Remove `KXAI_LIB_SEARCH_PATH` reference
+    `.koteli/koteli.toml` (`[system]`, `[llm]`, `[server]`). Remove `KOTELI_LIB_SEARCH_PATH` reference
     (build gate was removed). Update validation examples to match current `DaemonConfig` struct.
-  - **`docs/agents/interaction-model.md`** — Add TUI (`kxai-tui`), TCP IPC, actual CLI command set.
+  - **`docs/agents/interaction-model.md`** — Add TUI (`koteli`), TCP IPC, actual CLI command set.
     Remove Discord/Slack bot fantasy. Replace "System Runtime" diagram with actual
     daemon↔client topology. Update REST API paths to match actual `/api/` routes.
   - **`docs/vision/roadmap.md`** — Update checkbox statuses to match reality (Phase 1 mostly done,

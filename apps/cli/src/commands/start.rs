@@ -18,7 +18,7 @@ pub struct StartCommand {
     #[arg(long)]
     pub llm_provider: Option<String>,
 
-    #[arg(long, env = "KXAI_LLM_API_KEY")]
+    #[arg(long, env = "KOTELI_LLM_API_KEY")]
     pub llm_api_key: Option<String>,
 
     #[arg(long)]

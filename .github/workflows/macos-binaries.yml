@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Build
-        run: cargo build --release --locked --workspace --exclude kxai-gui --target ${{ matrix.target }}
+        run: cargo build --release --locked --workspace --exclude koteli-gui --target ${{ matrix.target }}
 
       - name: List release dir
         run: ls -la "target/${{ matrix.target }}/release" || true
@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "target/${{ matrix.target }}/release"
-          files="kxai-cli kxaid kxai-tui"
+          files="koteli-cli kotelid koteli"
           missing=0
           for f in $files; do
             if [ ! -f "$f" ]; then
@@ -46,9 +46,9 @@ jobs:
             ls -la
             exit 1
           fi
-          tar -czf "$GITHUB_WORKSPACE/kxai-${{ matrix.target }}.tar.gz" $files
+          tar -czf "$GITHUB_WORKSPACE/koteli-${{ matrix.target }}.tar.gz" $files
 
       - uses: actions/upload-artifact@v7
         with:
-          path: kxai-${{ matrix.target }}.tar.gz
+          path: koteli-${{ matrix.target }}.tar.gz
           archive: false

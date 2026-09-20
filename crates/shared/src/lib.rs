@@ -1,4 +1,5 @@
 pub mod capability;
+pub mod config_dir;
 pub mod context;
 pub mod error;
 pub mod event;

@@ -1,11 +1,11 @@
 [package]
-name = "kxai-client"
+name = "koteli-client"
 version.workspace = true
 edition.workspace = true
 
 [dependencies]
-kxai-shared = { path = "../shared" }
-kxai-protocol = { path = "../protocol" }
+koteli-shared = { path = "../shared" }
+koteli-protocol = { path = "../protocol" }
 tokio.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -15,7 +15,7 @@ Current, the architecture below is a proposal.
 
 > **⚠️ Aspirational design document.** The distributed cluster model with Node hierarchy,
 > signed capability grants, A2A peer connections, Log Store, and log-driven context assembly
-> are **not yet implemented**. Current kxai uses a simpler single-process TCP IPC protocol.
+> are **not yet implemented**. Current koteli uses a simpler single-process TCP IPC protocol.
 > See [`dev/gaps.md`](../../dev/gaps.md) for accurate status.
 
 ## Design Principle
@@ -57,7 +57,7 @@ enforced at spawn time. Rank is an ordering constraint, not a capability
 boundary — a node cannot request operations at or above its parent's rank.
 
 ```
-kxaid (r=100) └── Coordinator (r=90) ├── Backend Lead (r=60) ├── Worker A/B (r=30)
+kotelid (r=100) └── Coordinator (r=90) ├── Backend Lead (r=60) ├── Worker A/B (r=30)
                                      └── Reviewer (r=45)
 ```
 
@@ -86,7 +86,7 @@ and expiry.
                   └────────▲──────────▲───────────────┘
                            │ MCP      │ MCP
                   ┌────────┴────────┐ │
-                  │  kxaid (r=100)  │ │
+                  │  kotelid (r=100)  │ │
                   │  MCP server     ├─┘
                   │  + client       │
                   └────────┬────────┘
@@ -223,14 +223,14 @@ Each phase produces a working, testable system.
 | Phase | What | Key Deliverable | Depends On |
 |---|---|---|---|
 | **M1** | Shared conversation types | `Message`, `MessageRole`, `Conversation` in shared crate | — |
-| **M2** | kxaid as MCP server | MCP HTTP SSE server on :42138 alongside existing TCP/HTTP | M1 |
+| **M2** | kotelid as MCP server | MCP HTTP SSE server on :42138 alongside existing TCP/HTTP | M1 |
 | **M3** | MCP agent tool loop | MCP client in agents crate; agents call parent tools via MCP | M2 |
 | **M4** | Node model + rank | Node, NodeId, Capability, signed grants, spawn-time rank invariant | M1 |
 | **M5** | Log Store | log/append, log/query, log/replay; async batch + force modes | M2 |
 | **M6** | Log-driven context | Agent reads Log Store before think() | M5 |
 | **M7** | Peer A2A | Direct Streamable HTTP between siblings with grant verification | M4 |
 | **M8** | Escalation protocol | Unauthorized → escalate tool → parent proxy | M7 |
-| **M9** | External MCP servers | User-configurable servers in kxai.toml with lifecycle management | M3 |
+| **M9** | External MCP servers | User-configurable servers in koteli.toml with lifecycle management | M3 |
 | **M10** | MCP sampling | `sampling/createMessage` on LLM-enabled nodes | M2 |
 
 ## File Map
@@ -239,12 +239,12 @@ New files: `crates/shared/src/{conversation,node,log_entry}.rs` (M1/M4/M5);
 `crates/infrastructure/src/mcp/{mod,server,client,transport,auth,sampling}.rs`
 (M2/M3/M4/M10); `crates/core/src/{log_store,context}.rs` (M5/M6);
 `crates/agents/src/{mcp_client,escalation}.rs` (M3/M8);
-`apps/kxaid/src/mcp_server.rs` (M2). Modified: the three crate roots plus
+`apps/kotelid/src/mcp_server.rs` (M2). Modified: the three crate roots plus
 `agents/lib.rs` for module registration; `core/event.rs` for the critical-event
 → Log Store bridge; `core/runtime.rs` for MCP tool execution;
 `infrastructure/model/` for a future MCP bridge around the core-owned
 `SamplingBackend` (existing provider adapters stay behind the port);
-`kxaid/{config,main}.rs` for MCP server config and startup.
+`kotelid/{config,main}.rs` for MCP server config and startup.
 
 ## Key Architecture Decisions
 
@@ -283,4 +283,4 @@ New files: `crates/shared/src/{conversation,node,log_entry}.rs` (M1/M4/M5);
 | [Workflow](../core/workflow.md) | Workflow steps use MCP for agent-tool interaction |
 | [Project Structure](../architecture/project-structure.md) | New crate files and modified paths |
 | [Roadmap](../vision/roadmap.md) | Product phases whose tools/orchestration surface MCP would serve (MCP itself is unscheduled) |
-| [Configuration](../architecture/configuration.md) | External MCP server config in kxai.toml |
+| [Configuration](../architecture/configuration.md) | External MCP server config in koteli.toml |

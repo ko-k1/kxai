@@ -14,25 +14,25 @@ Status: **Current daemon, CLI, TUI, GUI-task, TCP, and HTTP boundaries** as of
 
 ## Design Principle
 
-kxai is a **single daemon process** (`kxaid`) serving consumers over TCP plus
+koteli is a **single daemon process** (`kotelid`) serving consumers over TCP plus
 a loopback HTTP server started with the daemon. Clients discover a complete
-endpoint via `.kxai/daemon.json` or user-wide state, retain that host:port,
+endpoint via `.koteli/daemon.json` or user-wide state, retain that host:port,
 and exchange length-prefixed JSON frames.
 
 ```
                      ┌──────────────┐
-                     │   kxaid      │  ← TCP (:42137) + loopback HTTP (:42138)
+                     │   kotelid      │  ← TCP (:42137) + loopback HTTP (:42138)
                      │  (daemon)    │
                      └──────┬───────┘
                             │ TCP (length-prefixed JSON)
                ┌────────────┼──────────────┐
                ▼            ▼              ▼
          ┌──────────┐ ┌──────────┐ ┌──────────────┐
-         │ kxai     │ │ kxai-tui │ │ kxai-gui     │
+         │ koteli     │ │ koteli │ │ koteli-gui     │
          │ (CLI)    │ │ (TUI)    │ │ (GUI, gpui)  │
          └──────────┘ └──────────┘ └──────────────┘
 
-         HTTP clients → kxaid :42138 → REST API + SSE event stream + SPA dashboard
+         HTTP clients → kotelid :42138 → REST API + SSE event stream + SPA dashboard
 ```
 
 ## TCP IPC Protocol
@@ -59,10 +59,9 @@ never skipped while hunting a later match.
 
 ### Endpoint Discovery
 
-1. `.kxai/daemon.json` from the start directory through each parent, nearest first;
-2. the platform user-wide endpoint (`%LOCALAPPDATA%\kxai\daemon.json` on
-   Windows, `$XDG_RUNTIME_DIR` → `$XDG_STATE_HOME` → `~/.local/state` under
-   `kxai/daemon.json` on Unix);
+1. `.koteli/daemon.json` from the start directory through each parent, nearest first;
+2. the user-wide endpoint, `~/.koteli/daemon.json` (`%USERPROFILE%\.koteli\daemon.json`
+   on Windows);
 3. `127.0.0.1:42137`.
 
 Malformed records are reported while discovery continues; duplicate host/port
@@ -122,33 +121,33 @@ an incomplete history as complete — then resume from exactly
 `DaemonClient::resume_events(...)`. Ordinary disconnects use
 `EventStream::checkpoint()` / `reconnect()` on the same endpoint instead.
 
-## CLI (`kxai`)
+## CLI (`koteli`)
 
 Scripted and interactive use:
 
 ```
 Task Management:
-  kxai task create <description> --targets <targets> [--kind] [--connect]
-  kxai task list | kxai task status <task-id>
-  kxai task cancel <task-id> | kxai task retry <task-id>
+  koteli task create <description> --targets <targets> [--kind] [--connect]
+  koteli task list | koteli task status <task-id>
+  koteli task cancel <task-id> | koteli task retry <task-id>
 
 Agent Management:
-  kxai agent list | kxai agent kill <agent-id>
-  kxai agent inspect <agent-id>  # explicit unsupported error: no daemon RPC
+  koteli agent list | koteli agent kill <agent-id>
+  koteli agent inspect <agent-id>  # explicit unsupported error: no daemon RPC
 
 Interactive:
-  kxai chat [--provider <name>] [--allow-destructive]
+  koteli chat [--provider <name>] [--allow-destructive]
 
 Daemon Control:
-  kxai start [--workers] [--repo-path] [--llm-*]
+  koteli start [--workers] [--repo-path] [--llm-*]
 
 System:
-  kxai status | kxai trace <task-id> | kxai log <task-id>
-  kxai config show | kxai config validate | kxai metrics
+  koteli status | koteli trace <task-id> | koteli log <task-id>
+  koteli config show | koteli config validate | koteli metrics
 
 Output:
-  kxai --output text <command>  # default
-  kxai --output json <non-interactive-command>
+  koteli --output text <command>  # default
+  koteli --output json <non-interactive-command>
 ```
 
 JSON list/status/config/result commands emit one document; `trace`/`log`
@@ -160,16 +159,16 @@ Tasks run self-contained by default (`LocalGateway` owns runtime and
 shutdown, no daemon needed) or daemon-backed with `--connect`
 (`DaemonGateway` submits and streams events). Both share one
 subscribe-before-submit, wait, filter, timeout, and render use case;
-runtime/provider flags are rejected with `--connect` and belong to `kxaid`
+runtime/provider flags are rejected with `--connect` and belong to `kotelid`
 startup.
 
-Chat runs a tool-capable REPL (`kxai chat [--provider <name>]
+Chat runs a tool-capable REPL (`koteli chat [--provider <name>]
 [--allow-destructive]`); see
 [`conversational-agent.md`](conversational-agent.md). The TUI chat view
 renders assistant markdown (headings, lists, code, links, quotes, tables)
 with terminal-native styling.
 
-## TUI (`kxai-tui`)
+## TUI (`koteli`)
 
 Ratatui dashboard over the auto-discovered daemon endpoint.
 Disconnected/manual/task/graph/submit input reduces through typed actions
@@ -189,7 +188,7 @@ sessions persist as versioned transactional index/message/archive records
 with startup recovery (see the [0.1.0 compatibility migration
 guide](../migrations/phase-12-compatibility-release.md)).
 
-## GUI (`kxai-gui`)
+## GUI (`koteli-gui`)
 
 GPUI desktop app, Windows-gated: pure model/reducer with a fakeable gateway
 covering connection generations, manual endpoints, task ops, bounded

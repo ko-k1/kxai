@@ -74,7 +74,7 @@ Each consumer builds its own graph model from the event stream. No
 
 ## UI Implementation
 
-### TUI (kxai-tui)
+### TUI (koteli)
 
 Current behavior:
 

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use chrono::{DateTime, Local, Utc};
-use kxai_core::tool::{ChatMessage, ChatRole};
+use koteli_core::tool::{ChatMessage, ChatRole};
 
 use crate::session::{
     AutoCompactOverride, SessionInfo, StagedRetry, StoredMessage, StoredTurnFooter,
@@ -26,7 +26,7 @@ impl ChatModel {
         &mut self,
         stored: Vec<StoredMessage>,
         token_usage: u64,
-        last_telemetry: Option<kxai_shared::context::LlmCallTelemetry>,
+        last_telemetry: Option<koteli_shared::context::LlmCallTelemetry>,
         auto_compact_override: Option<AutoCompactOverride>,
         footers: Vec<StoredTurnFooter>,
         compact_head: usize,
@@ -92,7 +92,7 @@ impl ChatModel {
             // The prompt is already visible: retry from the existing tail
             // without rendering or sending it a second time.
             let turn_start = self.messages.len() - prepared.len();
-            self.failed_turn = Some(kxai_core::chat::FailedTurn {
+            self.failed_turn = Some(koteli_core::chat::FailedTurn {
                 prepared: Vec::new(),
                 turn_start,
                 checkpoint_len: self.messages.len(),
@@ -122,7 +122,7 @@ impl ChatModel {
                 self.input_history.push(prompt.content.clone());
                 self.entries.extend(moved_markers);
             }
-            self.failed_turn = Some(kxai_core::chat::FailedTurn {
+            self.failed_turn = Some(koteli_core::chat::FailedTurn {
                 prepared,
                 turn_start: self.messages.len(),
                 checkpoint_len: self.messages.len(),
@@ -587,7 +587,7 @@ impl ChatModel {
         {
             let retry = self.pending_retry_turn.clone();
             self.set_pending_retry_turn(retry.clone(), failed.retry_allowed);
-            self.failed_turn = retry.map(|prepared| kxai_core::chat::FailedTurn {
+            self.failed_turn = retry.map(|prepared| koteli_core::chat::FailedTurn {
                 prepared,
                 turn_start: self.messages.len(),
                 checkpoint_len: self.messages.len(),
@@ -787,7 +787,7 @@ fn push_footer_group(entries: &mut Vec<ChatEntry>, group: Vec<&TurnFooterAnchor>
     }
 }
 
-fn trailing_tool_checkpoint(messages: &[ChatMessage]) -> Option<kxai_core::chat::FailedTurn> {
+fn trailing_tool_checkpoint(messages: &[ChatMessage]) -> Option<koteli_core::chat::FailedTurn> {
     let start = messages
         .iter()
         .rposition(|message| message.role == ChatRole::Assistant && message.tool_calls.is_empty())
@@ -802,7 +802,7 @@ fn trailing_tool_checkpoint(messages: &[ChatMessage]) -> Option<kxai_core::chat:
                 })
             })
     });
-    complete.then(|| kxai_core::chat::FailedTurn::checkpoint(start, messages.len()))
+    complete.then(|| koteli_core::chat::FailedTurn::checkpoint(start, messages.len()))
 }
 
 #[cfg(test)]
@@ -811,8 +811,8 @@ mod tests {
 
     use async_trait::async_trait;
     use chrono::TimeZone;
-    use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
-    use kxai_core::tool::{ToolCall, ToolDef};
+    use koteli_core::chat::{ChatBackend, ChatConfig, ChatResponse};
+    use koteli_core::tool::{ToolCall, ToolDef};
     use serde_json::json;
 
     use super::*;
@@ -826,7 +826,7 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+        ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
             Ok(ChatResponse {
                 content: String::new(),
                 reasoning: String::new(),
@@ -1269,7 +1269,7 @@ mod tests {
             chat.messages.push(ChatMessage::user(content));
         }
         // Checkpoint retry into the pre-compaction array plus its staged tail.
-        chat.failed_turn = Some(kxai_core::chat::FailedTurn {
+        chat.failed_turn = Some(koteli_core::chat::FailedTurn {
             prepared: Vec::new(),
             turn_start: 1,
             checkpoint_len: 3,
@@ -1305,7 +1305,7 @@ mod tests {
         for content in ["a", "b"] {
             chat.messages.push(ChatMessage::user(content));
         }
-        chat.failed_turn = Some(kxai_core::chat::FailedTurn {
+        chat.failed_turn = Some(koteli_core::chat::FailedTurn {
             prepared: Vec::new(),
             turn_start: 0,
             checkpoint_len: 2,

@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_core::agent::AgentProfile;
-use kxai_core::model::{ChatStreamDelta, Conversation, Response, SamplingBackend};
-use kxai_infrastructure::model::provider;
-use kxai_protocol::{ProviderReadinessState, ProviderStatus};
-use kxai_shared::error::{LLMError, ProviderErrorKind};
+use koteli_core::agent::AgentProfile;
+use koteli_core::model::{ChatStreamDelta, Conversation, Response, SamplingBackend};
+use koteli_infrastructure::model::provider;
+use koteli_protocol::{ProviderReadinessState, ProviderStatus};
+use koteli_shared::error::{LLMError, ProviderErrorKind};
 use tokio::sync::{Mutex, RwLock, mpsc::Sender};
 
 type CachedBackend = (Arc<dyn SamplingBackend>, String);
@@ -234,8 +234,8 @@ fn now_rfc3339() -> String {
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use kxai_infrastructure::model::OfflineBackend;
-    use kxai_shared::task::ToolPermissions;
+    use koteli_infrastructure::model::OfflineBackend;
+    use koteli_shared::task::ToolPermissions;
 
     use super::*;
 

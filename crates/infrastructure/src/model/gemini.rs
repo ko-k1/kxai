@@ -1,10 +1,10 @@
 //! Gemini sampling adapter and private wire representation.
 
 use async_trait::async_trait;
-use kxai_core::model::{ChatStreamDelta, ProviderState};
-use kxai_core::tool::ToolCall;
-use kxai_shared::context::LlmUsage;
-use kxai_shared::error::{LLMError, ProviderErrorKind};
+use koteli_core::model::{ChatStreamDelta, ProviderState};
+use koteli_core::tool::ToolCall;
+use koteli_shared::context::LlmUsage;
+use koteli_shared::error::{LLMError, ProviderErrorKind};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -293,13 +293,13 @@ impl GeminiParts {
             if part["thought"].as_bool().unwrap_or(false) {
                 self.reasoning.push_str(text);
                 if let Some(tx) = stream_tx {
-                    kxai_core::chat::try_send_stream_delta(tx, ChatStreamDelta::reasoning(text))
+                    koteli_core::chat::try_send_stream_delta(tx, ChatStreamDelta::reasoning(text))
                         .map_err(|error| error.to_string())?;
                 }
             } else {
                 self.content.push_str(text);
                 if let Some(tx) = stream_tx {
-                    kxai_core::chat::try_send_stream_delta(tx, ChatStreamDelta::content(text))
+                    koteli_core::chat::try_send_stream_delta(tx, ChatStreamDelta::content(text))
                         .map_err(|error| error.to_string())?;
                 }
             }
@@ -777,7 +777,7 @@ impl SamplingBackend for GeminiBackend {
 #[cfg(test)]
 mod usage_tests {
     use super::*;
-    use kxai_shared::context::LlmUsageStatus;
+    use koteli_shared::context::LlmUsageStatus;
 
     #[test]
     fn normalizes_gemini_usage_metadata() {

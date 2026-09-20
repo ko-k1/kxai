@@ -18,7 +18,7 @@ current structure.
 ## Workspace packages
 
 ```text
-kxai/
+koteli/
 ├── crates/
 │   ├── shared/          cross-process/domain value types, IDs, errors, events
 │   ├── core/            deterministic runtime domain and ports
@@ -28,8 +28,8 @@ kxai/
 │   ├── agents/          worker and coordinator behavior
 │   └── application/     provider/agent/tool composition
 ├── apps/
-│   ├── cli/             `kxai` terminal commands and self-contained assembly
-│   ├── kxaid/           daemon TCP and loopback HTTP servers
+│   ├── cli/             `koteli` terminal commands and self-contained assembly
+│   ├── kotelid/           daemon TCP and loopback HTTP servers
 │   ├── tui/             ratatui task/chat/session client
 │   └── gui/             GPUI task client
 ├── scripts/
@@ -69,7 +69,7 @@ also checks the symbol-level boundaries that manifests cannot express:
 - chat/event channels are bounded;
 - GUI model/reducer code is GPUI- and runtime-independent;
 - GUI task operations use the active client gateway rather than importing
-  `kxai-client` in `app.rs`;
+  `koteli-client` in `app.rs`;
 - production packages do not depend on the experimental semantic crate.
 
 ## Package responsibilities
@@ -123,9 +123,9 @@ subscription.rs, task.rs, workspace.rs
            canonical focused DTO facades
 ```
 
-Transport consumers import DTOs from `kxai-protocol`. For one migration
+Transport consumers import DTOs from `koteli-protocol`. For one migration
 release, their focused definitions are compatibility-backed by matching
-modules under `kxai_shared::protocol`; this avoids duplicate types and a crate
+modules under `koteli_shared::protocol`; this avoids duplicate types and a crate
 cycle. Source checks reject the old path in production consumers.
 
 ### `crates/client`
@@ -141,7 +141,7 @@ error.rs         transport, discovery, and protocol-violation errors
 ```
 
 The client retains a complete `DaemonEndpoint`; all additional sockets reuse
-its host and port. Framing remains owned by `kxai-protocol`, so there is no
+its host and port. Framing remains owned by `koteli-protocol`, so there is no
 public or private client `transport.rs` compatibility layer and server code
 never depends on client mechanics.
 
@@ -221,10 +221,10 @@ fallback.
   command modules orchestrate use cases; `output/format.rs` owns deterministic
   text/JSON contracts. Self-contained composition delegates to
   application-owned config/bootstrap.
-- `apps/kxaid` owns thin TCP/HTTP controllers, listener/connection
+- `apps/kotelid` owns thin TCP/HTTP controllers, listener/connection
   supervision, endpoint-file lifetime, and rendering the bundled dashboard.
-  Runtime bootstrap and daemon use cases come from `kxai-application`; TCP
-  framing comes directly from `kxai-protocol`.
+  Runtime bootstrap and daemon use cases come from `koteli-application`; TCP
+  framing comes directly from `koteli-protocol`.
 - `apps/tui` separates `app` composition/I/O, `model` state, `update`
   actions/reducer/effects, `session` persistence, owned `daemon`/`shell`
   services, and `view` rendering. `RenderState` owns transcript caches and

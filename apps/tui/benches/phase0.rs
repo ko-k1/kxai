@@ -1,11 +1,11 @@
 use chrono::Utc;
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use kxai_core::tool::ChatMessage;
-use kxai_tui::compaction::{estimate_messages_tokens, local_structured_summary, whole_turn_split};
-use kxai_tui::markdown::{MarkdownRenderMode, MarkdownRenderOptions, render_markdown};
+use koteli::compaction::{estimate_messages_tokens, local_structured_summary, whole_turn_split};
+use koteli::markdown::{MarkdownRenderMode, MarkdownRenderOptions, render_markdown};
 #[cfg(not(feature = "phase0-baseline"))]
-use kxai_tui::session::CompactionWrite;
-use kxai_tui::session::{CompactionRecord, SessionStore};
+use koteli::session::CompactionWrite;
+use koteli::session::{CompactionRecord, SessionStore};
+use koteli_core::tool::ChatMessage;
 
 fn conversation(turns: usize) -> Vec<ChatMessage> {
     let mut messages = Vec::with_capacity(turns * 2);
@@ -26,7 +26,7 @@ fn session_with_messages(
     messages: &[ChatMessage],
 ) -> (tempfile::TempDir, SessionStore, uuid::Uuid) {
     let directory = tempfile::tempdir().expect("create benchmark directory");
-    let mut store = SessionStore::from_kxai_dir(&directory.path().join(".kxai"));
+    let mut store = SessionStore::from_koteli_dir(&directory.path().join(".koteli"));
     let session_id = store.create_session("Ask", "mock");
     for (index, message) in messages.iter().cloned().enumerate() {
         store

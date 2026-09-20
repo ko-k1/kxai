@@ -4,9 +4,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use globset::GlobSet;
-use kxai_core::tool::ChatMessage;
-use kxai_infrastructure::project_path::ProjectPathResolver;
-use kxai_infrastructure::tools::{
+use koteli_core::tool::ChatMessage;
+use koteli_infrastructure::project_path::ProjectPathResolver;
+use koteli_infrastructure::tools::{
     AgentIgnoreError, AgentIgnorePolicy, load_agentignore, visit_repository,
 };
 
@@ -440,8 +440,8 @@ fn add_candidate(
 
 fn candidate_ignored(relative: &Path, ignore_set: &Option<GlobSet>) -> bool {
     if relative.starts_with(".git")
-        || relative.starts_with(Path::new(".kxai/store"))
-        || relative.starts_with(Path::new(".kxai/session"))
+        || relative.starts_with(Path::new(".koteli/store"))
+        || relative.starts_with(Path::new(".koteli/session"))
     {
         return true;
     }
@@ -480,13 +480,13 @@ fn slash_path(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use kxai_shared::context::ContextTrust;
+    use koteli_shared::context::ContextTrust;
 
     use super::*;
 
     fn test_root(label: &str) -> PathBuf {
         let root =
-            std::env::temp_dir().join(format!("kxai-mention-{label}-{}", uuid::Uuid::now_v7()));
+            std::env::temp_dir().join(format!("koteli-mention-{label}-{}", uuid::Uuid::now_v7()));
         std::fs::create_dir_all(&root).unwrap();
         root
     }
@@ -497,12 +497,12 @@ mod tests {
         std::fs::create_dir_all(root.join("visible dir")).unwrap();
         std::fs::create_dir_all(root.join("ignored")).unwrap();
         std::fs::create_dir_all(root.join(".git")).unwrap();
-        std::fs::create_dir_all(root.join(".kxai/session")).unwrap();
+        std::fs::create_dir_all(root.join(".koteli/session")).unwrap();
         std::fs::create_dir_all(root.join(".koteli")).unwrap();
         std::fs::write(root.join("visible dir/file name.rs"), "ok").unwrap();
         std::fs::write(root.join("ignored/no.rs"), "no").unwrap();
         std::fs::write(root.join(".git/secret"), "no").unwrap();
-        std::fs::write(root.join(".kxai/session/messages"), "no").unwrap();
+        std::fs::write(root.join(".koteli/session/messages"), "no").unwrap();
         std::fs::write(root.join(".koteli/.agentignore"), "ignored/\n").unwrap();
 
         let candidates = ProjectContext::new(root.clone())
@@ -519,7 +519,7 @@ mod tests {
         assert!(
             !targets
                 .iter()
-                .any(|target| target.starts_with(".kxai/session"))
+                .any(|target| target.starts_with(".koteli/session"))
         );
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -1,6 +1,6 @@
 //! Transport-neutral daemon protocol contracts.
 //!
-//! DTO definitions remain compatibility-backed by `kxai-shared` during the
+//! DTO definitions remain compatibility-backed by `koteli-shared` during the
 //! base-type migration, but this crate is the canonical transport-facing API.
 //! Framing and method ownership are native here.
 

@@ -1,10 +1,10 @@
 //! Anthropic sampling adapter and private wire representation.
 
 use async_trait::async_trait;
-use kxai_core::model::{ChatStreamDelta, ProviderState};
-use kxai_core::tool::ToolCall;
-use kxai_shared::context::LlmUsage;
-use kxai_shared::error::{LLMError, ProviderErrorKind};
+use koteli_core::model::{ChatStreamDelta, ProviderState};
+use koteli_core::tool::ToolCall;
+use koteli_shared::context::LlmUsage;
+use koteli_shared::error::{LLMError, ProviderErrorKind};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -268,7 +268,7 @@ impl AnthropicStreamAccumulator {
                         let text = block["text"].as_str().unwrap_or_default();
                         self.content.push_str(text);
                         if !text.is_empty() {
-                            kxai_core::chat::try_send_stream_delta(
+                            koteli_core::chat::try_send_stream_delta(
                                 stream_tx,
                                 ChatStreamDelta::content(text),
                             )
@@ -279,7 +279,7 @@ impl AnthropicStreamAccumulator {
                         let text = block["thinking"].as_str().unwrap_or_default();
                         self.reasoning.push_str(text);
                         if !text.is_empty() {
-                            kxai_core::chat::try_send_stream_delta(
+                            koteli_core::chat::try_send_stream_delta(
                                 stream_tx,
                                 ChatStreamDelta::reasoning(text),
                             )
@@ -328,7 +328,7 @@ impl AnthropicStreamAccumulator {
                         self.content.push_str(text);
                         append_json_string(block, "text", text);
                         if !text.is_empty() {
-                            kxai_core::chat::try_send_stream_delta(
+                            koteli_core::chat::try_send_stream_delta(
                                 stream_tx,
                                 ChatStreamDelta::content(text),
                             )
@@ -340,7 +340,7 @@ impl AnthropicStreamAccumulator {
                         self.reasoning.push_str(text);
                         append_json_string(block, "thinking", text);
                         if !text.is_empty() {
-                            kxai_core::chat::try_send_stream_delta(
+                            koteli_core::chat::try_send_stream_delta(
                                 stream_tx,
                                 ChatStreamDelta::reasoning(text),
                             )
@@ -867,7 +867,7 @@ impl SamplingBackend for AnthropicBackend {
 #[cfg(test)]
 mod usage_tests {
     use super::*;
-    use kxai_shared::context::LlmUsageStatus;
+    use koteli_shared::context::LlmUsageStatus;
 
     #[test]
     fn normalizes_cache_create_and_read_tokens() {
@@ -921,7 +921,7 @@ mod usage_tests {
 
     #[test]
     fn streamed_tool_json_is_strict_and_message_stop_is_terminal() {
-        let (tx, _rx) = tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+        let (tx, _rx) = tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let mut malformed = AnthropicStreamAccumulator::default();
         malformed
             .apply(

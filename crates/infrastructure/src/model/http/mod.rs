@@ -6,8 +6,8 @@ use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use futures::{Stream, StreamExt};
-use kxai_core::model::{ChatRetryStatus, ChatStreamDelta};
-use kxai_shared::error::{LLMError, ProviderErrorKind};
+use koteli_core::model::{ChatRetryStatus, ChatStreamDelta};
+use koteli_shared::error::{LLMError, ProviderErrorKind};
 use reqwest::header::HeaderMap;
 use reqwest::{RequestBuilder, Response};
 use tokio::sync::mpsc::{Sender, channel};
@@ -82,7 +82,7 @@ where
 {
     let mut slept = Duration::ZERO;
     for attempt in 1..=MAX_ATTEMPTS {
-        let (attempt_tx, mut attempt_rx) = channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+        let (attempt_tx, mut attempt_rx) = channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let request = operation(attempt, attempt_tx);
         tokio::pin!(request);
         let mut emitted_partial = false;
@@ -692,7 +692,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn retry_status_marks_forwarded_partial_output_for_reset() {
         let (stream_tx, mut stream_rx) =
-            tokio::sync::mpsc::channel(kxai_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
+            tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let result = run_with_retries(
             "test",
             "model",

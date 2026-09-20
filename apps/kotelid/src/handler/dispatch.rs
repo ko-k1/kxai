@@ -1,11 +1,11 @@
 //! Typed request dispatch for non-streaming RPC methods.
 
-use kxai_application::daemon::{DaemonApplication, DaemonApplicationError};
-use kxai_protocol::{
+use koteli_application::daemon::{DaemonApplication, DaemonApplicationError};
+use koteli_protocol::{
     AgentIdParams, AgentKilledResult, RequestEnvelope, ResponseEnvelope, RpcMethod,
     SubmitTaskParams, TaskCancelledResult, TaskCreatedResult, TaskIdParams, TaskRetriedResult,
 };
-use kxai_shared::id::{AgentId, TaskId};
+use koteli_shared::id::{AgentId, TaskId};
 
 use super::chat;
 use super::response::{
@@ -49,7 +49,7 @@ pub(super) async fn dispatch(
             | RpcMethod::ChatSessionAttach,
         ) => ResponseEnvelope::coded_err(
             request.id,
-            kxai_protocol::ProtocolErrorCode::Internal,
+            koteli_protocol::ProtocolErrorCode::Internal,
             "connection-scoped method reached regular dispatch",
         ),
         Err(_) => method_not_found_response(request),

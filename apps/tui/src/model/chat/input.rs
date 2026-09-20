@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use kxai_core::tool::ChatMessage;
+use koteli_core::tool::ChatMessage;
 
 use super::ChatModel;
 
@@ -744,8 +744,8 @@ impl ChatModel {
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
-    use kxai_core::tool::ToolDef;
+    use koteli_core::chat::{ChatBackend, ChatConfig, ChatResponse};
+    use koteli_core::tool::ToolDef;
     use std::sync::Arc;
 
     struct NoopBackend;
@@ -757,7 +757,7 @@ mod tests {
             _messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
-        ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+        ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
             Ok(ChatResponse {
                 content: String::new(),
                 reasoning: String::new(),

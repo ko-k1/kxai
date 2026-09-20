@@ -108,7 +108,7 @@ impl OciSandboxRunner {
             .canonicalize()
             .map_err(|error| ProcessError::Io(error.to_string()))?;
         let workdir = container_workdir(workdir)?;
-        let name = format!("kxai-{}", uuid::Uuid::now_v7());
+        let name = format!("koteli-{}", uuid::Uuid::now_v7());
         let arguments = self.arguments(&name, &materialization, &workdir, command);
         let mut cleanup = ContainerCleanup::new(self.executable.clone(), name);
         let mut process = Command::new(&self.executable);
@@ -253,7 +253,7 @@ mod tests {
             pid_limit: 128,
         };
         let args = runner.arguments(
-            "kxai-test",
+            "koteli-test",
             Path::new("/materialized"),
             "/workspace/src",
             "pwd",

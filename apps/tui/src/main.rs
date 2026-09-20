@@ -63,5 +63,5 @@ fn init_tracing(
 }
 
 fn log_filter() -> EnvFilter {
-    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,kxai_tui=debug"))
+    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,koteli=debug"))
 }

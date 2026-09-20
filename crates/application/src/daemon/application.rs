@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use kxai_core::runtime::RuntimeHandle;
-use kxai_protocol::DaemonStatusResult;
+use koteli_core::runtime::RuntimeHandle;
+use koteli_protocol::DaemonStatusResult;
 
 use crate::ApplicationBehaviorFactory;
 use crate::workspace::WorkspaceService;

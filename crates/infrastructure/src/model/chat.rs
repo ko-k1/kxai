@@ -3,11 +3,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_core::chat::{ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta, LlmRequestContext};
-use kxai_core::model::context::{complete_estimated_usage, prepare_conversation};
-use kxai_core::model::{Conversation as LlmConversation, Response, SamplingBackend};
-use kxai_core::tool::{ChatMessage, ToolDef};
-use kxai_shared::context::{ContextManifest, LlmCallTelemetry};
+use koteli_core::chat::{
+    ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta, LlmRequestContext,
+};
+use koteli_core::model::context::{complete_estimated_usage, prepare_conversation};
+use koteli_core::model::{Conversation as LlmConversation, Response, SamplingBackend};
+use koteli_core::tool::{ChatMessage, ToolDef};
+use koteli_shared::context::{ContextManifest, LlmCallTelemetry};
 use tokio::sync::mpsc;
 
 pub struct SamplingChatBackend(pub Arc<dyn SamplingBackend>);
@@ -104,8 +106,8 @@ impl ChatBackend for SamplingChatBackend {
 mod tests {
     use super::*;
     use crate::model::{Conversation, Response};
-    use kxai_shared::context::LlmUsage;
-    use kxai_shared::error::LLMError;
+    use koteli_shared::context::LlmUsage;
+    use koteli_shared::error::LLMError;
 
     struct EstimatedBackend;
 

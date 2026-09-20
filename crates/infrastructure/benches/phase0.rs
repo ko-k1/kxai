@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use kxai_core::repository::Repository;
-use kxai_infrastructure::repository::FilesystemRepository;
-use kxai_shared::event::{ChangeProposal, ChangeType, FileChange};
-use kxai_shared::id::{AgentId, ProposalId, TaskId};
+use koteli_core::repository::Repository;
+use koteli_infrastructure::repository::FilesystemRepository;
+use koteli_shared::event::{ChangeProposal, ChangeType, FileChange};
+use koteli_shared::id::{AgentId, ProposalId, TaskId};
 
 fn populated_repository() -> (tempfile::TempDir, FilesystemRepository) {
     let directory = tempfile::tempdir().expect("create benchmark directory");
@@ -61,7 +61,7 @@ fn repository_operations(c: &mut Criterion) {
                         id: proposal_id,
                         task_id: TaskId::new(),
                         agent_id: AgentId::new(),
-                        based_on_snapshot: kxai_shared::id::SnapshotId::new(),
+                        based_on_snapshot: koteli_shared::id::SnapshotId::new(),
                         changes: vec![FileChange {
                             path: "src/module-00.rs".into(),
                             old_hash: Some(blake3::hash(&old_content).to_hex().to_string()),

@@ -1,8 +1,8 @@
 //! Typed running-agent use cases.
 
-use kxai_core::runtime::RuntimeHandle;
-use kxai_protocol::{AgentKilledResult, AgentProfileEntry};
-use kxai_shared::id::AgentId;
+use koteli_core::runtime::RuntimeHandle;
+use koteli_protocol::{AgentKilledResult, AgentProfileEntry};
+use koteli_shared::id::AgentId;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tracing::info;

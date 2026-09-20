@@ -1,11 +1,11 @@
 use std::path::Path;
 
 use async_trait::async_trait;
-use kxai_client::{ClientError, DaemonClient};
-use kxai_protocol::{
+use koteli_client::{ClientError, DaemonClient};
+use koteli_protocol::{
     DaemonStatusResult, ProtocolErrorCode, SubmitTaskParams, SubscribeFilter, TaskSummary,
 };
-use kxai_shared::id::{AgentId, TaskId};
+use koteli_shared::id::{AgentId, TaskId};
 
 use crate::error::{CliError, CliResult};
 
@@ -106,11 +106,11 @@ impl StatusGateway for DaemonGateway {
     }
 }
 
-struct DaemonEventSubscription(kxai_client::EventStream);
+struct DaemonEventSubscription(koteli_client::EventStream);
 
 #[async_trait]
 impl EventSubscription for DaemonEventSubscription {
-    async fn recv(&mut self) -> CliResult<Option<kxai_shared::event::EventRecord>> {
+    async fn recv(&mut self) -> CliResult<Option<koteli_shared::event::EventRecord>> {
         self.0
             .recv()
             .await
@@ -133,7 +133,7 @@ impl EventGateway for DaemonGateway {
 
 fn map_connection_error(error: ClientError) -> CliError {
     CliError::Unavailable(format!(
-        "daemon unavailable: {error}. Start one with `kxaid` and retry"
+        "daemon unavailable: {error}. Start one with `kotelid` and retry"
     ))
 }
 
@@ -168,7 +168,7 @@ fn map_request_error(error: ClientError) -> CliError {
 
 #[cfg(test)]
 mod tests {
-    use kxai_protocol::{EventGap, EventGapReason};
+    use koteli_protocol::{EventGap, EventGapReason};
 
     use super::*;
 

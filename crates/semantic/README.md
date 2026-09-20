@@ -1,6 +1,6 @@
-# kxai-semantic
+# koteli-semantic
 
-`kxai-semantic` is an experimental, non-publishable contract crate. It is
+`koteli-semantic` is an experimental, non-publishable contract crate. It is
 included in workspace validation so its API cannot silently decay, but no
 production package may depend on it.
 

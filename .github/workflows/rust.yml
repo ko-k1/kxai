@@ -24,8 +24,8 @@ jobs:
     - name: Check Markdown links
       run: python3 scripts/check_markdown_links.py
     - name: Check all targets
-      run: cargo check --workspace --all-targets --exclude kxai-gui
+      run: cargo check --workspace --all-targets --exclude koteli-gui
     - name: Run strict Clippy
-      run: cargo clippy --workspace --all-targets --exclude kxai-gui -- -D warnings
+      run: cargo clippy --workspace --all-targets --exclude koteli-gui -- -D warnings
     - name: Run tests
-      run: cargo test --workspace --exclude kxai-gui
+      run: cargo test --workspace --exclude koteli-gui

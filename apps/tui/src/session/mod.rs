@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
-use kxai_core::tool::ChatMessage;
-use kxai_shared::context::LlmCallTelemetry;
+use koteli_core::tool::ChatMessage;
+use koteli_shared::context::LlmCallTelemetry;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -155,7 +155,7 @@ fn default_retry_allowed() -> bool {
 }
 
 pub struct SessionStore {
-    kxai_dir: PathBuf,
+    koteli_dir: PathBuf,
     sessions_dir: PathBuf,
     sessions_file: PathBuf,
     pub sessions: Vec<SessionInfo>,
@@ -165,11 +165,11 @@ pub struct SessionStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kxai_core::tool::{ChatMessage, ChatRole, ToolCall};
+    use koteli_core::tool::{ChatMessage, ChatRole, ToolCall};
     use serde_json::json;
 
     fn test_root() -> PathBuf {
-        let root = std::env::temp_dir().join(format!("kxai-session-test-{}", Uuid::now_v7()));
+        let root = std::env::temp_dir().join(format!("koteli-session-test-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&root).unwrap();
         root
     }
@@ -257,16 +257,16 @@ mod tests {
     }
 
     #[test]
-    fn from_kxai_dir_anchors_sessions_to_that_dir() {
+    fn from_koteli_dir_anchors_sessions_to_that_dir() {
         let root = test_root();
-        let kxai_dir = root.join("daemon-kxai");
-        let store = SessionStore::from_kxai_dir(&kxai_dir);
+        let koteli_dir = root.join("daemon-koteli");
+        let store = SessionStore::from_koteli_dir(&koteli_dir);
 
-        assert_eq!(store.kxai_dir(), kxai_dir.as_path());
-        assert_eq!(store.sessions_dir(), kxai_dir.join("session").as_path());
+        assert_eq!(store.koteli_dir(), koteli_dir.as_path());
+        assert_eq!(store.sessions_dir(), koteli_dir.join("session").as_path());
         assert_eq!(
             store.sessions_file,
-            kxai_dir.join("session").join("sessions.json")
+            koteli_dir.join("session").join("sessions.json")
         );
     }
 
@@ -334,8 +334,8 @@ mod tests {
     #[test]
     fn prunes_only_empty_untitled_placeholder_sessions_on_load() {
         let root = test_root();
-        let kxai_dir = root.join(".kxai");
-        let sessions_dir = kxai_dir.join("session");
+        let koteli_dir = root.join(".koteli");
+        let sessions_dir = koteli_dir.join("session");
         std::fs::create_dir_all(&sessions_dir).unwrap();
 
         let placeholder_id = Uuid::now_v7();
@@ -367,7 +367,7 @@ mod tests {
         )
         .unwrap();
 
-        let store = SessionStore::from_kxai_dir(&kxai_dir);
+        let store = SessionStore::from_koteli_dir(&koteli_dir);
         let ids: Vec<Uuid> = store.sessions.iter().map(|info| info.id).collect();
 
         assert_eq!(
@@ -497,8 +497,8 @@ mod tests {
     #[test]
     fn startup_migrates_legacy_index_and_messages_to_versioned_documents() {
         let root = test_root();
-        let kxai_dir = root.join(".kxai");
-        let sessions_dir = kxai_dir.join("session");
+        let koteli_dir = root.join(".koteli");
+        let sessions_dir = koteli_dir.join("session");
         let session_id = Uuid::parse_str("018f0000-0000-7000-8000-000000000001").unwrap();
         let session_dir = sessions_dir.join(session_id.to_string());
         std::fs::create_dir_all(&session_dir).unwrap();
@@ -513,7 +513,7 @@ mod tests {
         )
         .unwrap();
 
-        let store = SessionStore::try_from_kxai_dir(&kxai_dir).unwrap();
+        let store = SessionStore::try_from_koteli_dir(&koteli_dir).unwrap();
 
         assert_eq!(store.sessions.len(), 1);
         assert_eq!(store.sessions[0].token_usage, 9);
@@ -542,13 +542,13 @@ mod tests {
     #[test]
     fn startup_recovers_a_valid_legacy_index_temporary_file() {
         let root = test_root();
-        let kxai_dir = root.join(".kxai");
-        let sessions_dir = kxai_dir.join("session");
+        let koteli_dir = root.join(".koteli");
+        let sessions_dir = koteli_dir.join("session");
         std::fs::create_dir_all(&sessions_dir).unwrap();
         let temporary = sessions_dir.join("sessions.json.tmp");
         std::fs::write(&temporary, include_str!("fixtures/legacy-index.json")).unwrap();
 
-        let store = SessionStore::try_from_kxai_dir(&kxai_dir).unwrap();
+        let store = SessionStore::try_from_koteli_dir(&koteli_dir).unwrap();
 
         assert_eq!(store.sessions.len(), 1);
         assert!(!temporary.exists());
@@ -561,13 +561,13 @@ mod tests {
     #[test]
     fn malformed_index_is_reported_without_overwriting_it() {
         let root = test_root();
-        let kxai_dir = root.join(".kxai");
-        let sessions_dir = kxai_dir.join("session");
+        let koteli_dir = root.join(".koteli");
+        let sessions_dir = koteli_dir.join("session");
         std::fs::create_dir_all(&sessions_dir).unwrap();
         let index = sessions_dir.join("sessions.json");
         std::fs::write(&index, b"{not-json").unwrap();
 
-        let error = SessionStore::try_from_kxai_dir(&kxai_dir)
+        let error = SessionStore::try_from_koteli_dir(&koteli_dir)
             .err()
             .expect("malformed index must be visible");
 
@@ -578,7 +578,7 @@ mod tests {
     #[test]
     fn startup_rolls_forward_an_interrupted_append_transaction_once() {
         let root = test_root();
-        let kxai_dir = root.join(".kxai");
+        let koteli_dir = root.join(".koteli");
         let mut store = SessionStore::new(&root);
         let session_id = store.create_session("Ask", "test-model");
         let before = store.sessions.clone();
@@ -630,7 +630,7 @@ mod tests {
         )
         .unwrap();
 
-        let recovered = SessionStore::try_from_kxai_dir(&kxai_dir).unwrap();
+        let recovered = SessionStore::try_from_koteli_dir(&koteli_dir).unwrap();
         assert_eq!(recovered.sessions[0].message_count, 1);
         assert_eq!(
             recovered.load_messages(session_id)[0].message.content,
@@ -638,7 +638,7 @@ mod tests {
         );
         assert!(!transaction_dir.exists());
 
-        let recovered_again = SessionStore::try_from_kxai_dir(&kxai_dir).unwrap();
+        let recovered_again = SessionStore::try_from_koteli_dir(&koteli_dir).unwrap();
         assert_eq!(recovered_again.sessions[0].message_count, 1);
         assert_eq!(recovered_again.load_messages(session_id).len(), 1);
     }
@@ -668,8 +668,8 @@ mod tests {
     #[test]
     fn legacy_fixture_migrates_without_losing_session_or_archive_metadata() {
         let root = test_root();
-        let kxai_dir = root.join(".kxai");
-        let sessions_dir = kxai_dir.join("session");
+        let koteli_dir = root.join(".koteli");
+        let sessions_dir = koteli_dir.join("session");
         let session_id = Uuid::now_v7();
         let session_dir = sessions_dir.join(session_id.to_string());
         let compactions_dir = session_dir.join("compactions");
@@ -723,7 +723,7 @@ mod tests {
         let archive_path = compactions_dir.join("legacy-raw.jsonl");
         std::fs::write(&archive_path, legacy_archive).unwrap();
 
-        let store = SessionStore::try_from_kxai_dir(&kxai_dir).unwrap();
+        let store = SessionStore::try_from_koteli_dir(&koteli_dir).unwrap();
 
         let info = &store.sessions[0];
         assert_eq!(info.compact_head, 1);
@@ -813,7 +813,7 @@ mod tests {
         assert_eq!(visible[0].content, "summary");
         assert_eq!(
             visible[0].trust,
-            kxai_shared::context::ContextTrust::UntrustedData
+            koteli_shared::context::ContextTrust::UntrustedData
         );
 
         let archive_dir = store

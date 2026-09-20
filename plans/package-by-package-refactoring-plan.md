@@ -1,4 +1,4 @@
-# Kxai package-by-package refactoring plan
+# Koteli package-by-package refactoring plan
 
 Status: complete  
 Audit date: 2026-07-25  
@@ -21,18 +21,18 @@ documentation
 - Phase 2 workspace validation and capability-boundary implementation is
   complete on the current Windows toolchain as of 2026-07-25.
 - Phase 2 verification: formatting, workspace all-target check, strict Clippy,
-  423 workspace tests, and `kxai-gui` check pass. Cargo reports only the
+  423 workspace tests, and `koteli-gui` check pass. Cargo reports only the
   upstream future-incompatibility notice for `proc-macro-error2 v2.0.1`.
 - Unix symlink branches are compiled but still require the normal Unix CI run;
   Windows reparse tests skip only when the host does not grant link creation.
 - Phase 3 target-package-skeleton implementation is complete on the current
-  Windows toolchain as of 2026-07-25. `kxai-protocol` and `kxai-application`
+  Windows toolchain as of 2026-07-25. `koteli-protocol` and `koteli-application`
   are workspace members; infrastructure no longer depends on client, agents no
   longer depends on infrastructure, daemon framing comes from protocol, and
   TUI model/view code has no infrastructure imports.
 - Phase 3 verification: the metadata/source dependency check, formatting,
   workspace all-target check, strict Clippy, 429 workspace tests, and
-  `kxai-gui` check pass. Cargo reports only the upstream
+  `koteli-gui` check pass. Cargo reports only the upstream
   future-incompatibility notice for `proc-macro-error2 v2.0.1`.
 - Phase 4 shared/protocol decomposition is complete on the current Windows
   toolchain as of 2026-07-25. Focused protocol modules, versions/coded errors,
@@ -40,7 +40,7 @@ documentation
   migration docs, and raw-method/import checks are in place.
 - Phase 4 verification: formatting, dependency/source rules, workspace
   all-target check, strict Clippy, 443 workspace tests, protocol fixtures, and
-  `kxai-gui` check pass. Cargo reports only the upstream
+  `koteli-gui` check pass. Cargo reports only the upstream
   future-incompatibility notice for `proc-macro-error2 v2.0.1`.
 - Phase 5 infrastructure adapter decomposition is complete on the current
   Windows toolchain as of 2026-07-25. Concrete model/repository/tool adapters
@@ -49,7 +49,7 @@ documentation
   buffers are bounded, and test fakes are test-only.
 - Phase 5 verification: formatting, dependency/source rules, workspace
   all-target check, strict Clippy, 452 workspace tests, 113 focused
-  infrastructure tests, `kxai-gui` check, and diff hygiene pass. Cargo reports
+  infrastructure tests, `koteli-gui` check, and diff hygiene pass. Cargo reports
   only the upstream future-incompatibility notice for
   `proc-macro-error2 v2.0.1`.
 - Phase 6 agent behavior decomposition is complete on the current Windows
@@ -58,14 +58,14 @@ documentation
   bounded worker context/tools, and one-shot runtime installation are in
   place.
 - Phase 6 verification: formatting, dependency/source rules, workspace
-  all-target check, strict Clippy, 488 workspace tests, `kxai-gui` check, and
+  all-target check, strict Clippy, 488 workspace tests, `koteli-gui` check, and
   diff hygiene pass. Cargo reports only the upstream future-incompatibility
   notice for `proc-macro-error2 v2.0.1`.
 - Phase 7 daemon application services/controllers is complete on the current
   Windows toolchain as of 2026-07-25.
 - Phase 7 verification: formatting, dependency/source rules, workspace
   all-target check, strict Clippy, 504 workspace tests, 55 focused
-  application/daemon/client tests, `kxai-gui` check, and diff hygiene pass.
+  application/daemon/client tests, `koteli-gui` check, and diff hygiene pass.
   Cargo reports only the upstream future-incompatibility notice for
   `proc-macro-error2 v2.0.1`.
 - Phase 8 typed client/discovery is complete on the current Windows toolchain
@@ -74,7 +74,7 @@ documentation
   and explicit disconnect/gap recovery are in place.
 - Phase 8 verification: formatting, dependency/source rules, workspace
   all-target check, strict Clippy, 555 workspace tests, 274 focused
-  client/daemon/TUI tests, changed-document link checks, `kxai-gui` check,
+  client/daemon/TUI tests, changed-document link checks, `koteli-gui` check,
   and diff hygiene pass. Cargo reports only the upstream
   future-incompatibility notice for `proc-macro-error2 v2.0.1`.
 - Phase 9 CLI command/application separation is complete on the current
@@ -101,13 +101,13 @@ documentation
   Windows toolchain as of 2026-07-26. The GUI now has a pure reducer/model,
   fakeable active-client gateway, bounded event/reasoning retention, shared
   text editing, typed disconnect/operation errors, and stale-connect
-  rejection. `kxai-semantic` is a non-publishable workspace member whose
+  rejection. `koteli-semantic` is a non-publishable workspace member whose
   unsupported analysis APIs return explicit errors and have no production
   consumers.
 - Phase 11 verification: formatting, dependency/source rules, workspace
   all-target check, strict Clippy, 10 focused GUI tests, 6 semantic tests,
   640 workspace tests across 32 suites with 3 ignored terminal scenarios,
-  `kxai-gui` all-target check, and diff hygiene pass. See
+  `koteli-gui` all-target check, and diff hygiene pass. See
   `../docs/migrations/phase-12-compatibility-release.md`.
 - Phase 12 documentation, compatibility, generated dependency/link gates,
   release builds, repeatable benchmarks, and Windows terminal verification
@@ -158,7 +158,7 @@ The workspace was green after the existing local edits:
 
 - 371 tests passed.
 - strict Clippy passed.
-- `kxai-gui` compiled with `cargo check`.
+- `koteli-gui` compiled with `cargo check`.
 
 Current size and test distribution:
 
@@ -167,7 +167,7 @@ Current size and test distribution:
 | `apps/tui` | 79 | 26,228 | 221 | Critical complexity |
 | `crates/infrastructure` | 36 | 10,326 | 84 | Critical boundary |
 | `crates/core` | 14 | 3,437 | 25 | Critical correctness |
-| `apps/kxaid` | 11 | 2,287 | 17 | High |
+| `apps/kotelid` | 11 | 2,287 | 17 | High |
 | `crates/shared` | 9 | 1,949 | 10 | High public-contract risk |
 | `apps/gui` | 4 | 1,809 | 0 | High test gap |
 | `crates/agents` | 10 | 1,633 | 9 | High coupling |
@@ -219,7 +219,7 @@ shared ───────────────► core
    └──────────────────► client
 shared/core/client ───► infrastructure
 shared/core/infrastructure ─► agents
-shared/core/client/infrastructure/agents ─► cli, kxaid
+shared/core/client/infrastructure/agents ─► cli, kotelid
 shared/core/client/infrastructure ─────────► tui
 shared/client ─────────────────────────────► gui
 
@@ -233,7 +233,7 @@ The most important inversions are:
 - `agents` depends on concrete repository and LLM types in `infrastructure`;
 - TUI model and view code imports token estimation, thinking animation, and
   tools directly from `infrastructure`;
-- `kxaid` depends on `client` to reuse server framing helpers.
+- `kotelid` depends on `client` to reuse server framing helpers.
 
 This is not merely a diagram problem. It puts provider configuration, daemon
 transport, process execution, repository ports, UI behavior, and application
@@ -256,7 +256,7 @@ their natural layer:
                          ▼
                     application
                          ▼
-               cli / kxaid / tui / gui
+               cli / kotelid / tui / gui
 
 semantic (workspace member, publish = false, explicitly experimental)
 ```
@@ -425,7 +425,7 @@ Direction:
 - reject unsupported non-file tasks with a typed error instead of presenting
   the current code worker as general-purpose.
 
-### `apps/kxaid`
+### `apps/kotelid`
 
 Phase 7 result:
 
@@ -502,7 +502,7 @@ Problems:
 
 Direction:
 
-- use the same application bootstrap/config resolver as `kxaid`;
+- use the same application bootstrap/config resolver as `kotelid`;
 - split task use cases from terminal rendering;
 - test commands through fake gateways and process-level smoke tests;
 - preserve the existing command set and aliases; do not add commands here.
@@ -865,7 +865,7 @@ Slices:
    read/write/search/grep, learnings, and process workdirs.
 8. Introduce `ProcessRunner` plus `CommandPolicy`; honor execute permission and
    keep confirmation separate from authorization.
-9. Add cross-platform traversal, symlink, reparse-point, reserved `.kxai/store`,
+9. Add cross-platform traversal, symlink, reparse-point, reserved `.koteli/store`,
    oversized file, and command-workdir tests.
 10. Add fault injection around multi-file commit/rollback. Either implement a
     transaction manifest recovered on repository open or weaken the documented
@@ -898,8 +898,8 @@ the [consolidated 0.1.0 migration guide](../docs/migrations/phase-12-compatibili
 
 Work:
 
-1. Create `kxai-protocol` for wire DTOs, method IDs, and frame codec.
-2. Create `kxai-application` for use cases, configuration resolution, runtime
+1. Create `koteli-protocol` for wire DTOs, method IDs, and frame codec.
+2. Create `koteli-application` for use cases, configuration resolution, runtime
    assembly, tool composition, provider/profile resolution, and health.
 3. Move canonical model conversation/request/response ports into core; keep
    provider JSON DTOs private to infrastructure.
@@ -912,11 +912,11 @@ Work:
 
 Acceptance:
 
-- `kxai-infrastructure` has no dependency on `kxai-client` or
-  `kxai-protocol` unless implementing a specifically approved protocol adapter;
-- `kxai-agents` has no dependency on `kxai-infrastructure`;
-- `kxai-core` depends only on `kxai-shared` and general-purpose libraries;
-- `kxaid` no longer imports framing from `kxai-client`;
+- `koteli-infrastructure` has no dependency on `koteli-client` or
+  `koteli-protocol` unless implementing a specifically approved protocol adapter;
+- `koteli-agents` has no dependency on `koteli-infrastructure`;
+- `koteli-core` depends only on `koteli-shared` and general-purpose libraries;
+- `kotelid` no longer imports framing from `koteli-client`;
 - all protocol fixtures remain byte/JSON compatible.
 
 ### Phase 4 — Shared and protocol decomposition
@@ -937,7 +937,7 @@ Work:
 4. Separate process-local provider configuration from public provider status.
 5. Use one internal core conversation model. Convert only at protocol/provider
    adapter boundaries.
-6. Keep compatibility re-exports from `kxai_shared::protocol` temporarily.
+6. Keep compatibility re-exports from `koteli_shared::protocol` temporarily.
 7. Add compile-fail/API tests for prohibited secret-bearing DTOs.
 
 Acceptance:
@@ -1169,10 +1169,10 @@ Manual gate:
 
 Signed off on Windows on 2026-07-26 by
 `apps/tui/tests/terminal_acceptance.rs`: three ignored ConPTY scenarios cover
-the matrix with isolated mock/control providers, real `kxaid` discovery and
+the matrix with isolated mock/control providers, real `kotelid` discovery and
 reconnect, manual and automatic compaction, and alternate-screen restoration.
-Run `cargo build -p kxaid` followed by
-`cargo test -p kxai-tui --test terminal_acceptance -- --ignored --nocapture
+Run `cargo build -p kotelid` followed by
+`cargo test -p koteli --test terminal_acceptance -- --ignored --nocapture
 --test-threads=1`.
 
 ### Phase 11 — GUI isolation and semantic quarantine
@@ -1267,7 +1267,7 @@ cargo fmt --all -- --check
 cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-cargo check -p kxai-gui
+cargo check -p koteli-gui
 ```
 
 Additional required suites:

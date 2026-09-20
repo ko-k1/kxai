@@ -36,10 +36,10 @@
     {"scenario": "tui/session_compaction", "unit": "ms", "baseline": 5.8469, "current": 14.789, "accepted_safety_cost": true}
   ],
   "release_binaries": [
-    {"name": "kxai-cli.exe", "baseline_bytes": 5265920, "current_bytes": 5344256},
-    {"name": "kxaid.exe", "baseline_bytes": 5223424, "current_bytes": 5225984},
-    {"name": "kxai-tui.exe", "baseline_bytes": 3930112, "current_bytes": 4015616},
-    {"name": "kxai-gui.exe", "baseline_bytes": 4929536, "current_bytes": 4944384}
+    {"name": "koteli-cli.exe", "baseline_bytes": 5265920, "current_bytes": 5344256},
+    {"name": "kotelid.exe", "baseline_bytes": 5223424, "current_bytes": 5225984},
+    {"name": "koteli.exe", "baseline_bytes": 3930112, "current_bytes": 4015616},
+    {"name": "koteli-gui.exe", "baseline_bytes": 4929536, "current_bytes": 4944384}
   ],
   "daemon_memory_medians": {
     "workload": {"status_requests": 200, "disconnected_sse_subscriptions": 50},
@@ -73,7 +73,7 @@
     },
     "branches": {
       "available": false,
-      "reason": "nightly llvm-cov.exe export crashed on Windows with 0xC0000005 after tests passed; reproduced with kxai-core only"
+      "reason": "nightly llvm-cov.exe export crashed on Windows with 0xC0000005 after tests passed; reproduced with koteli-core only"
     }
   }
 }

@@ -1,5 +1,5 @@
 [package]
-name = "kxai-semantic"
+name = "koteli-semantic"
 version.workspace = true
 edition.workspace = true
 publish = false

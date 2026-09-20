@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use kxai_protocol::{
+use koteli_protocol::{
     AgentIdParams, AgentKilledResult, AgentProfileEntry, ChatCompletionDelta, ChatCompletionParams,
     ChatCompletionResult, ChatSessionAttachParams, ChatSessionCancelParams,
     ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
@@ -14,7 +14,7 @@ use kxai_protocol::{
     WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams,
     WorkspaceOpenResult,
 };
-use kxai_shared::id::{AgentId, TaskId};
+use koteli_shared::id::{AgentId, TaskId};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::net::TcpStream;
@@ -409,7 +409,7 @@ impl DaemonClient {
         &self,
         session_id: impl Into<String>,
         cursor: u64,
-        stream_tx: tokio::sync::mpsc::Sender<kxai_protocol::ChatSessionDelta>,
+        stream_tx: tokio::sync::mpsc::Sender<koteli_protocol::ChatSessionDelta>,
     ) -> Result<ChatCompletionResult, ClientError> {
         let session_id = session_id.into();
         let request_id = 1;
@@ -564,7 +564,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    use kxai_protocol::{
+    use koteli_protocol::{
         ChatCompletionParams, ChatCompletionResult, ChatSessionCancelParams, ChatSessionDelta,
         ChatSessionDeltaFrame, ChatStreamDelta, LlmRequestContext, ResponseEnvelope, RpcMethod,
     };
@@ -574,7 +574,7 @@ mod tests {
 
     fn test_dir(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
-            "kxai-client-{name}-{}-{}",
+            "koteli-client-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -908,7 +908,7 @@ mod tests {
                 &mut control,
                 &ResponseEnvelope::ok(
                     request.id,
-                    serde_json::to_value(kxai_protocol::ChatSessionCancelledResult {
+                    serde_json::to_value(koteli_protocol::ChatSessionCancelledResult {
                         cancelled: true,
                     })
                     .unwrap(),

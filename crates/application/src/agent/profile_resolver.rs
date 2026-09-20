@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use kxai_core::agent::AgentProfile;
+use koteli_core::agent::AgentProfile;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProfileResolutionError {
@@ -67,7 +67,7 @@ impl AgentProfileResolver {
 
 #[cfg(test)]
 mod tests {
-    use kxai_shared::task::ToolPermissions;
+    use koteli_shared::task::ToolPermissions;
 
     use super::*;
 

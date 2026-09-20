@@ -1,6 +1,6 @@
 use std::fmt::Display;
 
-use kxai_application::daemon::DaemonFileConfig;
+use koteli_application::daemon::DaemonFileConfig;
 use serde::Serialize;
 
 use crate::output::format;

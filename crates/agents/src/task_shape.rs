@@ -8,9 +8,9 @@
 
 use std::path::PathBuf;
 
-use kxai_core::repository::validate_workspace_path;
-use kxai_shared::error::RepoError;
-use kxai_shared::task::{ContextKind, Task};
+use koteli_core::repository::validate_workspace_path;
+use koteli_shared::error::RepoError;
+use koteli_shared::task::{ContextKind, Task};
 
 /// Shared failure for non-file or invalid file context refs.
 #[derive(Debug)]

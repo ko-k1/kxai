@@ -16,8 +16,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use kxai_client::DaemonClient;
-use kxai_protocol::{AgentProfileEntry, DaemonEndpoint, ProviderStatus};
+use koteli_client::DaemonClient;
+use koteli_protocol::{AgentProfileEntry, DaemonEndpoint, ProviderStatus};
 use tokio::sync::Mutex;
 
 pub struct DaemonHandle {

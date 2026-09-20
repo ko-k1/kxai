@@ -3,13 +3,14 @@ use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use kxai_protocol::{CURRENT_ENDPOINT_VERSION, DaemonEndpoint};
+use koteli_protocol::{CURRENT_ENDPOINT_VERSION, DaemonEndpoint};
 use tempfile::NamedTempFile;
+
+use koteli_shared::config_dir;
 
 use crate::error::ClientError;
 
-const ENDPOINT_FILE: &str = ".kxai/daemon.json";
-const CONFIG_FILE: &str = ".kxai/kxai.toml";
+const ENDPOINT_FILE: &str = "daemon.json";
 
 pub const DEFAULT_DAEMON_PORT: u16 = 42137;
 
@@ -88,12 +89,22 @@ impl Default for DaemonDiscovery {
     }
 }
 
-/// Walk up from `start_dir` looking for `kxai.toml`.
-/// Returns the directory containing the file, or `None`.
+/// Walk up from `start_dir` looking for `koteli.toml`, stopping at the home
+/// directory. Returns the directory containing the file, or `None`.
 pub fn find_project_root(start_dir: &Path) -> Option<PathBuf> {
+    // The walk stops at the home directory: `~/.koteli` is the user level, so
+    // treating it as a project root would make every directory under the home
+    // that has no `.koteli` of its own claim the whole home as its project.
+    let home = config_dir::home_root();
     let mut current = Some(start_dir.to_path_buf());
     while let Some(dir) = current {
-        if dir.join(CONFIG_FILE).exists() {
+        if home.as_deref() == Some(dir.as_path()) {
+            return None;
+        }
+        if config_dir::project(&dir)
+            .join(config_dir::CONFIG_FILE)
+            .exists()
+        {
             return Some(dir);
         }
         current = dir.parent().map(Path::to_path_buf);
@@ -124,9 +135,16 @@ fn discover_daemons_report_with_policy(
 ) -> DiscoveryReport {
     let mut candidates = Vec::new();
     let mut issues = Vec::new();
+    // The upward walk stops at the home directory for the same reason
+    // project-root discovery does: `~/.koteli/daemon.json` is the user
+    // endpoint, and reaching it here would rank it as a project's own.
+    let home = config_dir::home_root();
     let mut current = Some(start_dir.to_path_buf());
     while let Some(dir) = current {
-        let path = dir.join(ENDPOINT_FILE);
+        if home.as_deref() == Some(dir.as_path()) {
+            break;
+        }
+        let path = daemon_endpoint_path(&dir);
         collect_discovered_endpoint(
             &path,
             DiscoverySource::Project(path.clone()),
@@ -186,9 +204,14 @@ fn endpoint_file_is_missing(error: &ClientError) -> bool {
 
 /// Walk up from `start_dir` and return the nearest valid project endpoint.
 pub fn find_daemon(start_dir: &Path) -> Option<DaemonEndpoint> {
+    // Stops at the home directory; the user endpoint has its own lookup.
+    let home = config_dir::home_root();
     let mut current = Some(start_dir.to_path_buf());
     while let Some(dir) = current {
-        if let Some(endpoint) = read_info_file(&dir.join(ENDPOINT_FILE)) {
+        if home.as_deref() == Some(dir.as_path()) {
+            return None;
+        }
+        if let Some(endpoint) = read_info_file(&daemon_endpoint_path(&dir)) {
             return Some(endpoint);
         }
         current = dir.parent().map(Path::to_path_buf);
@@ -201,34 +224,18 @@ pub fn find_user_daemon() -> Option<DaemonEndpoint> {
     user_daemon_path().and_then(|path| read_info_file(&path))
 }
 
-/// Path to the user-wide daemon endpoint, when a user data directory is available.
+/// Path to the user-wide daemon endpoint, when a home directory is available.
+///
+/// `~/.koteli/daemon.json` on every platform, alongside the user's own
+/// configuration, so there is one directory to look in when a client cannot
+/// find the daemon.
 pub fn user_daemon_path() -> Option<PathBuf> {
-    if cfg!(windows) {
-        return std::env::var_os("LOCALAPPDATA")
-            .or_else(|| std::env::var_os("APPDATA"))
-            .map(|base| PathBuf::from(base).join("kxai").join("daemon.json"));
-    }
-
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(|base| PathBuf::from(base).join("kxai").join("daemon.json"))
-        .or_else(|| {
-            std::env::var_os("XDG_STATE_HOME")
-                .map(|base| PathBuf::from(base).join("kxai").join("daemon.json"))
-        })
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| {
-                PathBuf::from(home)
-                    .join(".local")
-                    .join("state")
-                    .join("kxai")
-                    .join("daemon.json")
-            })
-        })
+    config_dir::home().map(|dir| dir.join(ENDPOINT_FILE))
 }
 
 /// Path to the endpoint file within a project root.
 pub fn daemon_endpoint_path(project_root: &Path) -> PathBuf {
-    project_root.join(ENDPOINT_FILE)
+    config_dir::project(project_root).join(ENDPOINT_FILE)
 }
 
 /// Atomically write or replace the project daemon endpoint.
@@ -443,13 +450,13 @@ pub fn read_port_file(path: &Path) -> Result<DaemonEndpoint, ClientError> {
 
 #[cfg(test)]
 mod tests {
-    use kxai_protocol::{CURRENT_ENDPOINT_VERSION, LEGACY_ENDPOINT_VERSION};
+    use koteli_protocol::{CURRENT_ENDPOINT_VERSION, LEGACY_ENDPOINT_VERSION};
 
     use super::*;
 
     fn test_dir(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
-            "kxai-discovery-{name}-{}-{}",
+            "koteli-discovery-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -465,7 +472,7 @@ mod tests {
             pid,
             version: "test".into(),
             endpoint_version: CURRENT_ENDPOINT_VERSION,
-            protocol_version: Some(kxai_protocol::CURRENT_PROTOCOL_VERSION),
+            protocol_version: Some(koteli_protocol::CURRENT_PROTOCOL_VERSION),
             instance_id: instance_id.map(str::to_owned),
             started_at_unix_ms: Some(pid.into()),
             project_root: Some("project".into()),
@@ -499,7 +506,7 @@ mod tests {
             read_endpoint_file(&daemon_endpoint_path(&root)).unwrap(),
             second
         );
-        let entries = std::fs::read_dir(root.join(".kxai"))
+        let entries = std::fs::read_dir(config_dir::project(&root))
             .unwrap()
             .filter_map(Result::ok)
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
@@ -572,8 +579,8 @@ mod tests {
     fn malformed_nearest_project_endpoint_does_not_hide_valid_parent() {
         let root = test_dir("malformed");
         let nested = root.join("nested");
-        std::fs::create_dir_all(nested.join(".kxai")).unwrap();
-        std::fs::write(nested.join(ENDPOINT_FILE), "{not-json").unwrap();
+        std::fs::create_dir_all(nested.join(".koteli")).unwrap();
+        std::fs::write(daemon_endpoint_path(&nested), "{not-json").unwrap();
         let parent = endpoint(4, "192.0.2.4", 41004, Some("parent"));
         write_endpoint_file(&root, &parent).unwrap();
 
@@ -584,7 +591,7 @@ mod tests {
         assert_eq!(report.issues.len(), 1);
         assert!(matches!(
             &report.issues[0].source,
-            DiscoverySource::Project(path) if path == &nested.join(ENDPOINT_FILE)
+            DiscoverySource::Project(path) if path == &daemon_endpoint_path(&nested)
         ));
         let _ = std::fs::remove_dir_all(root);
     }

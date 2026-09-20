@@ -16,14 +16,14 @@ use axum::{
     routing::{get, post},
 };
 use futures::stream::{self, Stream};
-use kxai_application::daemon::{
+use koteli_application::daemon::{
     DaemonApplication, DaemonApplicationError, EventServiceError, EventStream, EventStreamFilter,
 };
-use kxai_protocol::{
+use koteli_protocol::{
     DaemonStatusResult, EventFrame, EventGap, ProtocolErrorCode, SubmitTaskParams,
     TaskCancelledResult, TaskCreatedResult, TaskRetriedResult, TaskSummary,
 };
-use kxai_shared::id::TaskId;
+use koteli_shared::id::TaskId;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -355,7 +355,7 @@ async fn wait_for_shutdown(mut shutdown: watch::Receiver<bool>) {
 
 #[cfg(test)]
 mod tests {
-    use kxai_protocol::{RequestEnvelope, ResponseEnvelope, RpcMethod, TaskIdParams};
+    use koteli_protocol::{RequestEnvelope, ResponseEnvelope, RpcMethod, TaskIdParams};
 
     use super::*;
     use crate::handler::dispatch_request;

@@ -1,5 +1,5 @@
 [package]
-name = "kxai-shared"
+name = "koteli-shared"
 version.workspace = true
 edition.workspace = true
 
@@ -9,3 +9,6 @@ serde_json.workspace = true
 uuid.workspace = true
 thiserror.workspace = true
 chrono.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -184,7 +184,7 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
                     let is_slash = input.starts_with('/');
                     if !is_slash && !daemon_connected {
                         chat.notify_warn(
-                            "Daemon not connected. Start kxaid or reconnect; draft preserved.",
+                            "Daemon not connected. Start kotelid or reconnect; draft preserved.",
                         );
                         return false;
                     }
@@ -601,7 +601,7 @@ mod tests {
     };
     use super::*;
 
-    use kxai_core::chat::ConfirmationAction;
+    use koteli_core::chat::ConfirmationAction;
 
     #[test]
     fn statusbar_menu_toggles_optional_metrics() {
@@ -835,7 +835,7 @@ mod tests {
         let mut reopened = ChatModel::new(
             Arc::new(super::test_support::NoopBackend),
             Vec::new(),
-            kxai_core::chat::ChatConfig::default(),
+            koteli_core::chat::ChatConfig::default(),
         );
         reopened.restore_session(
             messages,
@@ -879,7 +879,7 @@ mod tests {
         let mut reopened = ChatModel::new(
             Arc::new(super::test_support::NoopBackend),
             Vec::new(),
-            kxai_core::chat::ChatConfig::default(),
+            koteli_core::chat::ChatConfig::default(),
         );
         reopened.restore_session(
             store.load_messages(session_id),
@@ -965,7 +965,7 @@ mod tests {
         let mut reopened = ChatModel::new(
             Arc::new(super::test_support::NoopBackend),
             Vec::new(),
-            kxai_core::chat::ChatConfig::default(),
+            koteli_core::chat::ChatConfig::default(),
         );
         reopened.restore_session(
             store.load_messages(session_id),
@@ -995,7 +995,7 @@ mod tests {
 
     #[test]
     fn daemon_disconnect_fails_busy_turn_and_keeps_retry() {
-        use kxai_core::chat::ChatConfig;
+        use koteli_core::chat::ChatConfig;
         use std::sync::Arc;
 
         let root = test_root("disconnect-busy-turn");
@@ -1032,7 +1032,7 @@ mod tests {
         assert!(chat.retry_turn_needs_sync());
         assert_eq!(
             chat.pending_retry_turn(),
-            Some([kxai_core::tool::ChatMessage::user("doomed prompt")].as_slice())
+            Some([koteli_core::tool::ChatMessage::user("doomed prompt")].as_slice())
         );
 
         let _ = std::fs::remove_dir_all(root);
@@ -1040,7 +1040,7 @@ mod tests {
 
     #[test]
     fn error_turn_footer_and_prompt_survive_close_and_reopen() {
-        use kxai_core::chat::ChatConfig;
+        use koteli_core::chat::ChatConfig;
         use std::sync::Arc;
 
         let root = test_root("footer-reopen-error");
@@ -1121,7 +1121,7 @@ mod tests {
 
     #[test]
     fn retry_queue_slot_never_becomes_the_session_title() {
-        use kxai_core::chat::ChatConfig;
+        use koteli_core::chat::ChatConfig;
         use std::sync::Arc;
 
         let root = test_root("retry-title");
@@ -1158,12 +1158,12 @@ mod tests {
     #[test]
     fn quit_mid_turn_keeps_the_turn_work_log_across_reopen() {
         use crate::model::chat::{ChatEntryKind, ChatModel, ToolActionState};
-        use kxai_core::chat::ChatConfig;
+        use koteli_core::chat::ChatConfig;
         use std::sync::Arc;
 
         let root = test_root("work-log-reopen-quit");
         let mut app = test_app(&root);
-        let tools: Vec<Arc<dyn kxai_core::tool::Tool>> = vec![Arc::new(ProbeTool)];
+        let tools: Vec<Arc<dyn koteli_core::tool::Tool>> = vec![Arc::new(ProbeTool)];
         app.set_chat_model(ChatModel::new(
             Arc::new(ProbeThenHangBackend::default()),
             tools,
@@ -1234,7 +1234,7 @@ mod tests {
 
     #[test]
     fn interrupted_turn_keeps_footer_and_retryable_prompt_across_reopen() {
-        use kxai_core::chat::ChatConfig;
+        use koteli_core::chat::ChatConfig;
         use std::sync::Arc;
 
         let root = test_root("footer-reopen-interrupt");
@@ -1356,7 +1356,7 @@ mod tests {
 
     #[test]
     fn double_interrupt_with_syncs_keeps_prompt_through_reopens() {
-        use kxai_core::chat::ChatConfig;
+        use koteli_core::chat::ChatConfig;
         use std::sync::Arc;
 
         let root = test_root("double-interrupt-syncs");
@@ -1406,7 +1406,7 @@ mod tests {
             let mut reopened = crate::model::chat::ChatModel::new(
                 Arc::new(super::test_support::NoopBackend),
                 Vec::new(),
-                kxai_core::chat::ChatConfig::default(),
+                koteli_core::chat::ChatConfig::default(),
             );
             reopened.restore_session(
                 store.load_messages(session_id),
@@ -1444,7 +1444,7 @@ mod tests {
 
     #[test]
     fn continuous_interrupts_keep_every_footer_through_reopen() {
-        use kxai_core::chat::ChatConfig;
+        use koteli_core::chat::ChatConfig;
         use std::sync::Arc;
 
         let root = test_root("continuous-interrupt");
@@ -1495,8 +1495,8 @@ mod tests {
     #[test]
     fn interrupted_then_successful_turn_keeps_first_prompt_after_reopen() {
         use async_trait::async_trait;
-        use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
-        use kxai_core::tool::{ChatMessage, ToolDef};
+        use koteli_core::chat::{ChatBackend, ChatConfig, ChatResponse};
+        use koteli_core::tool::{ChatMessage, ToolDef};
         use std::sync::Arc;
 
         struct HangFirstBackend;
@@ -1508,7 +1508,7 @@ mod tests {
                 messages: &[ChatMessage],
                 _system_prompt: Option<&str>,
                 _tools: &[ToolDef],
-            ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+            ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
                 // Deterministic regardless of task scheduling: only the
                 // first turn's exact conversation hangs; the merged
                 // second turn ([first, second]) completes.
@@ -1643,20 +1643,20 @@ mod tests {
     struct FailSecondBackend;
 
     #[async_trait::async_trait]
-    impl kxai_core::chat::ChatBackend for FailSecondBackend {
+    impl koteli_core::chat::ChatBackend for FailSecondBackend {
         async fn chat(
             &self,
-            messages: &[kxai_core::tool::ChatMessage],
+            messages: &[koteli_core::tool::ChatMessage],
             _system_prompt: Option<&str>,
-            _tools: &[kxai_core::tool::ToolDef],
-        ) -> Result<kxai_core::chat::ChatResponse, kxai_core::chat::ChatFailure> {
+            _tools: &[koteli_core::tool::ToolDef],
+        ) -> Result<koteli_core::chat::ChatResponse, koteli_core::chat::ChatFailure> {
             if messages
                 .last()
                 .is_some_and(|message| message.content == "second prompt")
             {
-                return Err(kxai_core::chat::ChatFailure::invalid("boom"));
+                return Err(koteli_core::chat::ChatFailure::invalid("boom"));
             }
-            Ok(kxai_core::chat::ChatResponse {
+            Ok(koteli_core::chat::ChatResponse {
                 content: "ok".into(),
                 reasoning: String::new(),
                 reasoning_signature: None,
@@ -1702,7 +1702,7 @@ mod tests {
         let mut reopened = ChatModel::new(
             std::sync::Arc::new(super::test_support::NoopBackend),
             Vec::new(),
-            kxai_core::chat::ChatConfig::default(),
+            koteli_core::chat::ChatConfig::default(),
         );
         reopened.restore_session(
             store.load_messages(session_id),
@@ -1736,7 +1736,7 @@ mod tests {
         app.set_chat_model(crate::model::chat::ChatModel::new(
             std::sync::Arc::new(FailSecondBackend),
             Vec::new(),
-            kxai_core::chat::ChatConfig::default(),
+            koteli_core::chat::ChatConfig::default(),
         ));
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1777,7 +1777,7 @@ mod tests {
         app.set_chat_model(crate::model::chat::ChatModel::new(
             std::sync::Arc::new(FailSecondBackend),
             Vec::new(),
-            kxai_core::chat::ChatConfig::default(),
+            koteli_core::chat::ChatConfig::default(),
         ));
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -1809,8 +1809,8 @@ mod tests {
     #[test]
     fn repeated_interrupts_then_success_keep_everything_in_order() {
         use async_trait::async_trait;
-        use kxai_core::chat::{ChatBackend, ChatConfig, ChatResponse};
-        use kxai_core::tool::{ChatMessage, ToolDef};
+        use koteli_core::chat::{ChatBackend, ChatConfig, ChatResponse};
+        use koteli_core::tool::{ChatMessage, ToolDef};
         use std::sync::Arc;
 
         struct HangShortBackend;
@@ -1822,7 +1822,7 @@ mod tests {
                 messages: &[ChatMessage],
                 _system_prompt: Option<&str>,
                 _tools: &[ToolDef],
-            ) -> Result<ChatResponse, kxai_core::chat::ChatFailure> {
+            ) -> Result<ChatResponse, koteli_core::chat::ChatFailure> {
                 // Deterministic regardless of task scheduling: conversations
                 // shorter than the full "hello" exchange never resolve, so
                 // the first four single-char turns hang and only the final
@@ -1961,7 +1961,7 @@ mod tests {
 
     #[test]
     fn quit_flush_interrupts_busy_turn_and_persists_everything() {
-        use kxai_core::chat::ChatConfig;
+        use koteli_core::chat::ChatConfig;
         use std::sync::Arc;
 
         let root = test_root("quit-flush-busy");
@@ -2007,7 +2007,7 @@ mod tests {
 
     #[test]
     fn sync_chat_session_persists_inactive_live_tabs() {
-        use kxai_core::tool::ChatMessage;
+        use koteli_core::tool::ChatMessage;
 
         let root = test_root("sync-inactive-tabs");
         let mut app = test_app(&root);
@@ -2104,7 +2104,7 @@ mod tests {
 
     #[test]
     fn closing_last_tab_resets_to_blank_session() {
-        use kxai_core::tool::ChatMessage;
+        use koteli_core::tool::ChatMessage;
 
         let root = test_root("close-last-tab-reset");
         let mut app = test_app(&root);
@@ -2785,7 +2785,7 @@ mod tests {
         app.chat_model_mut()
             .unwrap()
             .messages
-            .push(kxai_core::tool::ChatMessage::user("first saved message"));
+            .push(koteli_core::tool::ChatMessage::user("first saved message"));
         app.sync_chat_session();
 
         let session_id = app

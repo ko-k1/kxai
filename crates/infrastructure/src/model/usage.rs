@@ -1,6 +1,6 @@
 //! Provider-neutral normalization of model-usage records.
 
-use kxai_shared::context::{LlmUsage, LlmUsageStatus};
+use koteli_shared::context::{LlmUsage, LlmUsageStatus};
 
 pub(crate) struct ExactUsage {
     pub input_tokens: Option<u64>,
@@ -28,7 +28,7 @@ impl ExactUsage {
 #[cfg(test)]
 mod tests {
     use super::ExactUsage;
-    use kxai_shared::context::LlmUsageStatus;
+    use koteli_shared::context::LlmUsageStatus;
 
     #[test]
     fn exact_usage_has_explicit_status() {

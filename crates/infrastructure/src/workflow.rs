@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use kxai_core::repository::{Repository, enforce_task_scope};
-use kxai_core::validation::{ValidationPipeline, WorkspaceView};
-pub use kxai_core::workflow::{WorkflowDriver, WorkflowResult};
-use kxai_shared::error::SystemError;
-use kxai_shared::event::{ChangeProposal, FileChange};
-use kxai_shared::id::{AgentId, ProposalId, SnapshotId};
-use kxai_shared::task::Task;
+use koteli_core::repository::{Repository, enforce_task_scope};
+use koteli_core::validation::{ValidationPipeline, WorkspaceView};
+pub use koteli_core::workflow::{WorkflowDriver, WorkflowResult};
+use koteli_shared::error::SystemError;
+use koteli_shared::event::{ChangeProposal, FileChange};
+use koteli_shared::id::{AgentId, ProposalId, SnapshotId};
+use koteli_shared::task::Task;
 
 use crate::repository::CapabilityEnforcer;
 
@@ -15,7 +15,7 @@ use crate::repository::CapabilityEnforcer;
 pub struct TransactionalWorkflowDriver {
     repo: Arc<dyn Repository>,
     validation: Arc<dyn ValidationPipeline>,
-    capabilities: Vec<kxai_shared::capability::Capability>,
+    capabilities: Vec<koteli_shared::capability::Capability>,
 }
 
 impl TransactionalWorkflowDriver {
@@ -30,7 +30,7 @@ impl TransactionalWorkflowDriver {
     pub fn with_capabilities(
         repo: Arc<dyn Repository>,
         validation: Arc<dyn ValidationPipeline>,
-        capabilities: Vec<kxai_shared::capability::Capability>,
+        capabilities: Vec<koteli_shared::capability::Capability>,
     ) -> Self {
         Self {
             repo,
@@ -114,13 +114,13 @@ mod tests {
 
     use async_trait::async_trait;
     use chrono::Utc;
-    use kxai_core::repository::{Repository, content_hash};
-    use kxai_core::validation::ValidationPipeline;
-    use kxai_core::validation::{ValidationReport, ValidationResult, WorkspaceView};
-    use kxai_shared::error::SystemError;
-    use kxai_shared::event::{ChangeType, FileChange};
-    use kxai_shared::id::{AgentId, SnapshotId, TaskId};
-    use kxai_shared::task::{
+    use koteli_core::repository::{Repository, content_hash};
+    use koteli_core::validation::ValidationPipeline;
+    use koteli_core::validation::{ValidationReport, ValidationResult, WorkspaceView};
+    use koteli_shared::error::SystemError;
+    use koteli_shared::event::{ChangeType, FileChange};
+    use koteli_shared::id::{AgentId, SnapshotId, TaskId};
+    use koteli_shared::task::{
         ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
     };
 

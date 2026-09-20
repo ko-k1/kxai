@@ -1,15 +1,15 @@
 //! Deterministic trust preparation, manifests, and token estimation.
 
-use kxai_shared::context::{
+use koteli_shared::context::{
     ContextComponent, ContextManifest, ContextTrust, estimate_tokens, serialize_untrusted_data,
     untrusted_source_label,
 };
-use kxai_shared::context::{LlmUsage, LlmUsageStatus};
+use koteli_shared::context::{LlmUsage, LlmUsageStatus};
 use serde_json::Value;
 
 use super::{Conversation, LlmRequestContext, Message, MessageRole, ToolDef};
 
-pub use kxai_shared::context::UNTRUSTED_CONTEXT_RULE;
+pub use koteli_shared::context::UNTRUSTED_CONTEXT_RULE;
 
 /// Apply trust wrapping and output limits, then build the request manifest.
 pub fn prepare_conversation(
@@ -302,7 +302,11 @@ mod tests {
             &LlmRequestContext::default(),
         );
 
-        assert!(prepared.messages[0].content.contains("kxai_untrusted_data"));
+        assert!(
+            prepared.messages[0]
+                .content
+                .contains("koteli_untrusted_data")
+        );
         assert_eq!(
             manifest.components.last().unwrap().trust,
             ContextTrust::UntrustedData
@@ -323,7 +327,7 @@ mod tests {
 
         assert!(prepared.messages.iter().all(|message| {
             message.trust == ContextTrust::UntrustedData
-                && message.content.contains("kxai_untrusted_data")
+                && message.content.contains("koteli_untrusted_data")
         }));
         assert!(
             manifest

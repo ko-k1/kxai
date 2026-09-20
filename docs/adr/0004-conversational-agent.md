@@ -22,9 +22,9 @@ reading_order: 4
 
 ## Context
 
-The original kxai design is a batch-task system: user describes a coding task, scheduler spawns an agent, agent produces file changes, validation pipeline approves or rejects. The user has no interactive access to the LLM — only task submission and status polling.
+The original koteli design is a batch-task system: user describes a coding task, scheduler spawns an agent, agent produces file changes, validation pipeline approves or rejects. The user has no interactive access to the LLM — only task submission and status polling.
 
-This limits kxai to code-modification workflows. Users cannot:
+This limits koteli to code-modification workflows. Users cannot:
 - Ask questions about the codebase and get immediate answers
 - Explore files interactively
 - Request changes with back-and-forth refinement

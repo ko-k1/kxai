@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use async_trait::async_trait;
 use blake3::Hash;
-use kxai_shared::error::RepoError;
-use kxai_shared::id::SnapshotId;
+use koteli_shared::error::RepoError;
+use koteli_shared::id::SnapshotId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -41,8 +41,10 @@ pub struct FsContentStore {
 
 impl FsContentStore {
     pub fn new(data_dir: PathBuf, max_blob_size: Option<u64>) -> std::io::Result<Self> {
+        // WHY: the directory is created by the first blob, not by opening the
+        // store. A daemon that only answers questions leaves no trace in a
+        // project it was merely started in.
         let blobs_path = data_dir.join("blobs");
-        std::fs::create_dir_all(&blobs_path)?;
         Ok(Self {
             blobs_path,
             max_blob_size,
@@ -76,6 +78,13 @@ impl ContentStore for FsContentStore {
         if path.exists() {
             self.load_blob(&id).await?;
         } else {
+            tokio::fs::create_dir_all(&self.blobs_path)
+                .await
+                .map_err(|error| RepoError::Io {
+                    operation: "creating content store".into(),
+                    path: self.blobs_path.clone(),
+                    reason: error.to_string(),
+                })?;
             let temporary = self.blobs_path.join(format!(".{}.tmp", SnapshotId::new()));
             tokio::fs::write(&temporary, data)
                 .await
