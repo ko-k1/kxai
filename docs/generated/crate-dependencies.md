@@ -8,6 +8,7 @@ Direct workspace dependencies from `cargo metadata --no-deps`:
 
 | Package | Direct workspace dependencies |
 |---|---|
+| `koteli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` |
 | `koteli-agents` | `koteli-core`, `koteli-shared` |
 | `koteli-application` | `koteli-agents`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` |
 | `koteli-cli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` |
@@ -18,11 +19,11 @@ Direct workspace dependencies from `cargo metadata --no-deps`:
 | `koteli-protocol` | `koteli-shared` |
 | `koteli-semantic` | _(none)_ |
 | `koteli-shared` | _(none)_ |
-| `koteli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` |
 | `kotelid` | `koteli-application`, `koteli-client`, `koteli-protocol`, `koteli-shared` |
 
 ```mermaid
 graph TD
+    koteli["koteli"]
     koteli_agents["koteli-agents"]
     koteli_application["koteli-application"]
     koteli_cli["koteli-cli"]
@@ -33,8 +34,13 @@ graph TD
     koteli_protocol["koteli-protocol"]
     koteli_semantic["koteli-semantic"]
     koteli_shared["koteli-shared"]
-    koteli["koteli"]
     kotelid["kotelid"]
+    koteli_application --> koteli
+    koteli_client --> koteli
+    koteli_core --> koteli
+    koteli_infrastructure --> koteli
+    koteli_protocol --> koteli
+    koteli_shared --> koteli
     koteli_core --> koteli_agents
     koteli_shared --> koteli_agents
     koteli_agents --> koteli_application
@@ -58,12 +64,6 @@ graph TD
     koteli_core --> koteli_infrastructure
     koteli_shared --> koteli_infrastructure
     koteli_shared --> koteli_protocol
-    koteli_application --> koteli
-    koteli_client --> koteli
-    koteli_core --> koteli
-    koteli_infrastructure --> koteli
-    koteli_protocol --> koteli
-    koteli_shared --> koteli
     koteli_application --> kotelid
     koteli_client --> kotelid
     koteli_protocol --> kotelid
