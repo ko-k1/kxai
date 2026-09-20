@@ -339,20 +339,23 @@ fn create_behavior_factory(
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
     use crate::daemon::{DaemonConfigOverrides, DaemonFileConfig, resolve_daemon_config};
 
     #[tokio::test]
     async fn default_mock_runtime_bootstraps_and_shuts_down_cleanly() {
+        // WHY: the resolved repository path is `<project root>/.`, and creating
+        // that directory only succeeds when the root already exists. A real
+        // project root keeps the bootstrap off the test process' working
+        // directory and off platform-specific handling of a trailing `.`.
+        let project_root = tempfile::tempdir().unwrap();
         let config = resolve_daemon_config(
             DaemonConfigOverrides {
                 llm_api_key: Some("status-must-not-leak-this-secret".into()),
                 ..DaemonConfigOverrides::default()
             },
             DaemonFileConfig::default(),
-            PathBuf::from("project"),
+            project_root.path().to_path_buf(),
         )
         .unwrap();
         let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
