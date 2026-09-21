@@ -1,7 +1,7 @@
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span, Text},
     widgets::{Block, BorderType, Borders, Paragraph},
 };
@@ -9,6 +9,25 @@ use ratatui::{
 use crate::app::App;
 use crate::model::Mode;
 use crate::theme::*;
+
+/// Cells in the context meter. Deliberately short: the info line is a single
+/// row shared with the working directory, which truncates to make room.
+const METER_WIDTH: usize = 8;
+/// One meter cell, used for both the fill and the unused track so the gauge
+/// keeps an even weight across its width — only the color changes.
+///
+/// WHY `▬` over a full block (`█`/`░`): a full block fills the whole cell
+/// height, and on a one-row bar wedged between the chat and the status line it
+/// reads as a solid slab with no breathing room above or below. A rule (`─`)
+/// leaves that gap but is too thin to read as a gauge.
+const METER_CELL: char = '▬';
+const METER_WARN_PERCENT: u8 = 75;
+const METER_CRITICAL_PERCENT: u8 = 90;
+/// Strength of the fill on an all-but-empty window, as a percentage of the
+/// base color. The floor is high enough that the first cell still reads at a
+/// glance — opacity is a secondary cue, not the difference between seen and
+/// missed.
+const MIN_FILL_OPACITY: u32 = 50;
 
 fn format_tokens(n: u64) -> String {
     if n >= 1_000_000 {
@@ -29,15 +48,100 @@ fn token_meter_text(current: u64, window: Option<u64>) -> String {
     format!("{}/{window}", format_tokens(current))
 }
 
-fn token_status_text(
+/// Share of the context window in use, or `None` while the window size is
+/// unknown. Saturates at 100 so an over-budget estimate fills the meter instead
+/// of overflowing it.
+fn context_percent(current: u64, window: Option<u64>) -> Option<u8> {
+    let window = window.filter(|window| *window > 0)?;
+    let percent = current.saturating_mul(100) / window;
+    Some(percent.min(100) as u8)
+}
+
+/// Filled cells, rounded to nearest so a half-full window reads as half a
+/// meter, with a floor of one cell once any context is in use.
+///
+/// WHY the floor: a session carries a system prompt and tool schemas before it
+/// sends anything, so the estimate is never 0 in practice. Rounding alone
+/// leaves the gauge blank below 1/16 of the window, which reads as "nothing
+/// used" while the counts beside it say `12.3K/256K`. Taking tokens rather
+/// than [`context_percent`] is what makes the floor possible — the integer
+/// percent is 0 for both an empty window and a lightly used one.
+fn meter_filled_cells(current: u64, window: Option<u64>) -> usize {
+    let Some(window) = window.filter(|window| *window > 0) else {
+        return 0;
+    };
+    if current == 0 {
+        return 0;
+    }
+    // Widened: `current` is an estimate that may exceed the window, and the
+    // product would otherwise saturate before the division brings it back.
+    let scaled = u128::from(current) * METER_WIDTH as u128;
+    let rounded = (scaled + u128::from(window) / 2) / u128::from(window);
+    (rounded as usize).clamp(1, METER_WIDTH)
+}
+
+/// The hue the fill carries at full strength, stepping up as the window fills.
+fn meter_base_color(percent: Option<u8>) -> Color {
+    match percent {
+        Some(percent) if percent >= METER_CRITICAL_PERCENT => theme().error,
+        Some(percent) if percent >= METER_WARN_PERCENT => theme().warn,
+        _ => theme().accent,
+    }
+}
+
+/// How much of the base color shows through, ramping from [`MIN_FILL_OPACITY`]
+/// on a nearly empty window to full strength at the limit.
+fn fill_opacity(percent: Option<u8>) -> u32 {
+    let percent = percent.unwrap_or(0) as u32;
+    MIN_FILL_OPACITY + (100 - MIN_FILL_OPACITY) * percent / 100
+}
+
+/// The fill color, blended toward the bar's own background so a light window
+/// reads as faint and a full one as solid.
+///
+/// WHY it reinforces rather than fights [`meter_base_color`]: both intensify in
+/// the same direction, so pressure on the window shows up twice — as a longer,
+/// hotter, more opaque fill. Terminals have no alpha channel, so this is a
+/// blend against the known surface rather than real transparency; on a
+/// named-color theme it degrades to the base color (see [`mix_colors`]).
+fn meter_fill_color(percent: Option<u8>) -> Color {
+    mix_colors(
+        theme().surface,
+        meter_base_color(percent),
+        fill_opacity(percent),
+    )
+}
+
+/// `ctx ▬▬▬▬▬▬▬▬ 12.3K/256K · cache hit 75% · spent 123K`, split into spans so
+/// the used portion of the meter can carry its own color.
+fn context_spans(
     current: u64,
     window: Option<u64>,
     cache_percent: Option<u8>,
     spent: u64,
     show_cache: bool,
     show_spend: bool,
-) -> String {
-    let mut parts = vec![format!("{} tokens", token_meter_text(current, window))];
+) -> Vec<Span<'static>> {
+    let percent = context_percent(current, window);
+    let filled = meter_filled_cells(current, window);
+    let muted = Style::default().fg(theme().muted);
+
+    let cells = |count: usize| METER_CELL.to_string().repeat(count);
+    let mut spans = vec![Span::styled("ctx ", muted)];
+    if filled > 0 {
+        spans.push(Span::styled(
+            cells(filled),
+            Style::default().fg(meter_fill_color(percent)),
+        ));
+    }
+    if filled < METER_WIDTH {
+        spans.push(Span::styled(
+            cells(METER_WIDTH - filled),
+            Style::default().fg(theme().border),
+        ));
+    }
+
+    let mut parts = vec![token_meter_text(current, window)];
     if show_cache {
         parts.push(format!(
             "cache hit {}",
@@ -47,7 +151,15 @@ fn token_status_text(
     if show_spend {
         parts.push(format!("spent {}", format_tokens(spent)));
     }
-    parts.join(" · ")
+    spans.push(Span::styled(format!(" {}", parts.join(" · ")), muted));
+    spans
+}
+
+fn spans_width(spans: &[Span<'_>]) -> u16 {
+    spans
+        .iter()
+        .map(|span| span.content.chars().count() as u16)
+        .sum()
 }
 
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
@@ -152,8 +264,8 @@ fn chat_mode_hint(app: &App) -> &'static str {
 }
 
 fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
-    let token_text = if let Some(chat) = app.chat_model() {
-        token_status_text(
+    let right = if let Some(chat) = app.chat_model() {
+        context_spans(
             chat.estimated_context_tokens(),
             chat.context_window,
             chat.last_cache_percent(),
@@ -162,7 +274,7 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
             app.overlay.show_spend,
         )
     } else {
-        token_status_text(
+        context_spans(
             app.task.token_usage,
             app.connection.daemon.get_context_window(),
             None,
@@ -175,16 +287,15 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
     let dir = &app.session.terminal_dir;
 
     let left_width = dir.chars().count() as u16;
-    let right_width = token_text.chars().count() as u16;
+    let right_width = spans_width(&right);
 
     let left = Span::styled(dir.clone(), Style::default().fg(theme().muted));
-    let right = Span::styled(token_text, Style::default().fg(theme().muted));
     let padding = area.width.saturating_sub(left_width + right_width + 2);
 
-    let line = if padding > 0 {
-        Line::from(vec![left, Span::raw(" ".repeat(padding as usize)), right])
+    let mut spans = if padding > 0 {
+        vec![left, Span::raw(" ".repeat(padding as usize))]
     } else {
-        Line::from(vec![
+        vec![
             Span::styled(
                 dir.chars()
                     .take(area.width.saturating_sub(right_width + 3) as usize)
@@ -192,9 +303,10 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
                 Style::default().fg(theme().muted),
             ),
             Span::raw(" "),
-            right,
-        ])
+        ]
     };
+    spans.extend(right);
+    let line = Line::from(spans);
 
     let block = Block::default().style(Style::default().bg(theme().surface).fg(theme().text));
     f.render_widget(Paragraph::new(line).block(block), area);
@@ -291,16 +403,157 @@ mod tests {
     use crate::app::{RenderPreferences, SynchronizedOutputMode};
     use ratatui::{Terminal, backend::TestBackend};
 
+    fn context_text(
+        current: u64,
+        window: Option<u64>,
+        cache_percent: Option<u8>,
+        spent: u64,
+        show_cache: bool,
+        show_spend: bool,
+    ) -> String {
+        context_spans(
+            current,
+            window,
+            cache_percent,
+            spent,
+            show_cache,
+            show_spend,
+        )
+        .iter()
+        .map(|span| span.content.as_ref())
+        .collect()
+    }
+
     #[test]
     fn token_meter_matches_compact_display_examples() {
         assert_eq!(token_meter_text(12_300, Some(256_000)), "12.3K/256K");
         assert_eq!(token_meter_text(1_234, Some(1_000_000)), "1234/1M");
         assert_eq!(token_meter_text(123_000, Some(200_000)), "123K/200K");
         assert_eq!(token_meter_text(1_234, None), "1234/?");
+    }
+
+    /// `(filled, track)` cell counts. Both halves use `METER_CELL` and are told
+    /// apart by color; the track is the only one with a fixed color, since the
+    /// fill is blended per usage level.
+    fn meter_split(spans: &[Span<'_>]) -> (usize, usize) {
+        let (mut filled, mut track) = (0, 0);
+        for span in spans {
+            let cells = span
+                .content
+                .chars()
+                .filter(|character| *character == METER_CELL)
+                .count();
+            if span.style.fg == Some(theme().border) {
+                track += cells;
+            } else {
+                filled += cells;
+            }
+        }
+        (filled, track)
+    }
+
+    #[test]
+    fn context_readout_pairs_meter_with_counts() {
         assert_eq!(
-            token_status_text(12_300, Some(256_000), Some(75), 123_000, true, true),
-            "12.3K/256K tokens · cache hit 75% · spent 123K"
+            context_text(128_000, Some(256_000), Some(75), 123_000, true, true),
+            "ctx ▬▬▬▬▬▬▬▬ 128K/256K · cache hit 75% · spent 123K"
         );
+        assert_eq!(
+            context_text(12_300, Some(256_000), None, 0, false, false),
+            "ctx ▬▬▬▬▬▬▬▬ 12.3K/256K"
+        );
+    }
+
+    #[test]
+    fn context_meter_colors_only_the_used_portion() {
+        let half = context_spans(128_000, Some(256_000), None, 0, false, false);
+        assert_eq!(meter_split(&half), (4, 4));
+
+        // An untouched window is all track, a full one is all fill.
+        let empty = context_spans(0, Some(256_000), None, 0, false, false);
+        assert_eq!(meter_split(&empty), (0, METER_WIDTH));
+
+        let full = context_spans(256_000, Some(256_000), None, 0, false, false);
+        assert_eq!(meter_split(&full), (METER_WIDTH, 0));
+    }
+
+    #[test]
+    fn meter_fill_opacity_ramps_from_the_floor_to_full_strength() {
+        assert_eq!(fill_opacity(Some(0)), MIN_FILL_OPACITY);
+        assert_eq!(fill_opacity(Some(100)), 100);
+        // Unknown windows render no fill at all, but must not dip below the
+        // floor if they ever do.
+        assert_eq!(fill_opacity(None), MIN_FILL_OPACITY);
+        assert!(fill_opacity(Some(10)) < fill_opacity(Some(50)));
+        assert!(fill_opacity(Some(50)) < fill_opacity(Some(90)));
+    }
+
+    #[test]
+    fn meter_fill_reaches_full_strength_only_at_the_limit() {
+        assert_eq!(meter_fill_color(Some(100)), meter_base_color(Some(100)));
+        // Blending needs channels to interpolate; a named-color theme has none
+        // and correctly falls back to the unblended base.
+        if matches!(theme().surface, Color::Rgb(..)) {
+            assert_ne!(meter_fill_color(Some(5)), meter_base_color(Some(5)));
+        }
+    }
+
+    #[test]
+    fn context_meter_stays_empty_without_a_known_window() {
+        assert_eq!(context_percent(1_234, None), None);
+        assert_eq!(context_percent(1_234, Some(0)), None);
+        assert_eq!(meter_filled_cells(1_234, None), 0);
+        assert_eq!(meter_filled_cells(1_234, Some(0)), 0);
+        assert_eq!(
+            context_text(1_234, None, None, 0, false, false),
+            "ctx ▬▬▬▬▬▬▬▬ 1234/?"
+        );
+        let unknown = context_spans(1_234, None, None, 0, false, false);
+        assert_eq!(meter_split(&unknown), (0, METER_WIDTH));
+    }
+
+    #[test]
+    fn context_meter_fills_proportionally_and_saturates() {
+        for (current, window, expected) in [
+            // Only an untouched window is blank; any usage lights a cell, even
+            // when it rounds to 0% of the window.
+            (0, 100_000, 0),
+            (1, 100_000, 1),
+            (6_000, 100_000, 1),
+            (7_000, 100_000, 1),
+            (18_750, 100_000, 2),
+            (50_000, 100_000, 4),
+            (100_000, 100_000, METER_WIDTH),
+            // An estimate past the window fills the meter rather than overflowing.
+            (200_000, 100_000, METER_WIDTH),
+            (u64::MAX, 100_000, METER_WIDTH),
+        ] {
+            assert_eq!(
+                meter_filled_cells(current, Some(window)),
+                expected,
+                "{current}/{window} should fill {expected} cells"
+            );
+        }
+        assert_eq!(context_percent(u64::MAX, Some(256_000)), Some(100));
+    }
+
+    #[test]
+    fn context_meter_escalates_color_near_the_window_limit() {
+        assert_eq!(meter_base_color(Some(0)), theme().accent);
+        assert_eq!(
+            meter_base_color(Some(METER_WARN_PERCENT - 1)),
+            theme().accent
+        );
+        assert_eq!(meter_base_color(Some(METER_WARN_PERCENT)), theme().warn);
+        assert_eq!(
+            meter_base_color(Some(METER_CRITICAL_PERCENT - 1)),
+            theme().warn
+        );
+        assert_eq!(
+            meter_base_color(Some(METER_CRITICAL_PERCENT)),
+            theme().error
+        );
+        assert_eq!(meter_base_color(None), theme().accent);
     }
 
     #[test]

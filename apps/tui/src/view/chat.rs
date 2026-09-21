@@ -31,7 +31,7 @@ use confirmation::{confirmation_pane_height, render_confirmation_pane};
 use messages::{
     LiveThought, render_assistant_message, render_labeled_plain_entry, render_notification_pane,
     render_response_footer, render_sticky_user_line, render_thought, render_thought_heading,
-    render_user_message,
+    render_user_message, sticky_hover_bg,
 };
 use overlays::{
     render_chat_overlays, render_input_with_focus, render_mention_pane, render_slash_pane,
@@ -417,6 +417,7 @@ fn render_tab_bar(
                     sessions,
                     index: idx,
                     tab_id,
+                    hovered: workspace_render.hovered_tab == Some(tab_id),
                 },
             );
             idx += 1;
@@ -450,7 +451,7 @@ fn render_tab_bar(
                 "×",
                 Style::default()
                     .fg(theme().error)
-                    .bg(theme().surface)
+                    .bg(hover_bg(theme().surface))
                     .add_modifier(Modifier::BOLD),
             )),
             1,
@@ -469,6 +470,8 @@ struct TabBarTabInput<'a> {
     sessions: &'a SessionCatalogView,
     index: usize,
     tab_id: ChatTabId,
+    /// Whether the pointer rests on this tab, which lifts its background.
+    hovered: bool,
 }
 
 fn push_tab_bar_tab(
@@ -484,6 +487,7 @@ fn push_tab_bar_tab(
         sessions,
         index,
         tab_id,
+        hovered,
     } = input;
     let Some(tab) = workspace.tab(tab_id) else {
         return;
@@ -543,22 +547,29 @@ fn push_tab_bar_tab(
     }
     *x = (*x).saturating_add(width);
 
+    // A hovered tab lifts its background the same way the sticky prompt row
+    // does, so every clickable surface answers the pointer the same way.
+    let bg = if hovered {
+        hover_bg(theme().surface)
+    } else {
+        theme().surface
+    };
     let style = if tab.id == workspace.focused_tab_id() {
         Style::default()
             .fg(theme().accent)
-            .bg(theme().surface)
+            .bg(bg)
             .add_modifier(Modifier::BOLD)
     } else if workspace.is_tab_visible(tab.id) {
-        Style::default().fg(theme().text).bg(theme().surface)
+        Style::default().fg(theme().text).bg(bg)
     } else {
-        Style::default().fg(theme().muted).bg(theme().surface)
+        Style::default().fg(theme().muted).bg(bg)
     };
     spans.push(Span::styled(number, style));
     if let Some(status) = status {
         let status_style = if pending_confirmation {
             Style::default()
                 .fg(theme().warn)
-                .bg(theme().surface)
+                .bg(bg)
                 .add_modifier(Modifier::BOLD | Modifier::SLOW_BLINK)
         } else {
             style
@@ -1096,17 +1107,24 @@ fn draw_chat_pane(
             .map(|hit| hit.area.y)
     });
 
-    // The pinned prompt is clickable, so hovering it underlines the row the same
-    // way a hovered tool toggle does.
+    // The pinned prompt is clickable, so hovering lifts its background a shade
+    // to read as a hoverable row without the noise of an underline.
     if let Some(line) = &sticky_line {
         let hovered = pane_render
             .hovered_position
             .zip(sticky_area)
             .is_some_and(|(position, area)| area.contains(position));
         let line = if hovered {
-            &line
-                .clone()
-                .patch_style(Style::default().add_modifier(Modifier::UNDERLINED))
+            // WHY: every span carries the prompt background, so a line-level
+            // patch alone would be painted over — each span needs the tint too.
+            let hover = Style::default().bg(sticky_hover_bg());
+            &Line::from(
+                line.spans
+                    .iter()
+                    .map(|span| span.clone().patch_style(hover))
+                    .collect::<Vec<_>>(),
+            )
+            .style(line.style.patch(hover))
         } else {
             line
         };
@@ -2342,7 +2360,10 @@ mod tests {
             workspace_render.close_tab_at(&workspace, ratatui::layout::Position::new(6, 0)),
             Some(first_tab)
         );
-        assert_eq!(buffer[(6, 0)].bg, theme().surface);
+        // The hovered tab lifts its whole background, close button included;
+        // its neighbours keep the resting surface.
+        assert_eq!(buffer[(6, 0)].bg, hover_bg(theme().surface));
+        assert_eq!(buffer[(0, 0)].bg, hover_bg(theme().surface));
         assert_eq!(buffer[(17, 0)].bg, theme().surface);
 
         let _ = std::fs::remove_dir_all(root);
@@ -2717,23 +2738,43 @@ mod tests {
             "clicking sticky row should jump to the first prompt's line offset"
         );
 
-        // Hovering underlines the row, the same cue tool toggles use, so the
-        // jump is discoverable rather than a hidden hotspot.
+        // Hovering lifts the row background, so the jump is discoverable
+        // rather than a hidden hotspot — and without an underline.
         let sticky_row = pane_render.sticky_user_msg_area.unwrap();
-        let underlined = |terminal: &Terminal<TestBackend>| {
-            terminal.backend().buffer()[(sticky_row.x + 1, sticky_row.y)]
-                .style()
-                .add_modifier
-                .contains(Modifier::UNDERLINED)
+        assert_ne!(
+            sticky_hover_bg(),
+            theme().user_bg,
+            "the hover tint must differ from the resting prompt background"
+        );
+        let row_style = |terminal: &Terminal<TestBackend>, x: u16| {
+            terminal.backend().buffer()[(x, sticky_row.y)].style()
         };
-        assert!(!underlined(&terminal), "unhovered sticky row stays plain");
+        assert_eq!(
+            row_style(&terminal, sticky_row.x + 1).bg,
+            Some(theme().user_bg),
+            "unhovered sticky row keeps the plain prompt background"
+        );
 
         pane_render.hovered_position = Some(ratatui::layout::Position::new(
             sticky_row.x + 1,
             sticky_row.y,
         ));
         draw(&mut terminal, &mut chat, &mut pane_render);
-        assert!(underlined(&terminal), "hovered sticky row underlines");
+        // Both the prefix cell and the padding past the text pick up the tint,
+        // so the whole row reads as one hovered surface.
+        for x in [sticky_row.x, sticky_row.x + sticky_row.width - 1] {
+            assert_eq!(
+                row_style(&terminal, x).bg,
+                Some(sticky_hover_bg()),
+                "hovered sticky row highlights its background at x={x}"
+            );
+            assert!(
+                !row_style(&terminal, x)
+                    .add_modifier
+                    .contains(Modifier::UNDERLINED),
+                "hovered sticky row is not underlined at x={x}"
+            );
+        }
         pane_render.hovered_position = None;
 
         // Partial scroll: only part of the most recent fully-scrolled-past

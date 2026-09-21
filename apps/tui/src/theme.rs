@@ -410,6 +410,17 @@ pub fn clear(f: &mut Frame, area: Rect) {
     );
 }
 
+/// How far a hovered row's background shifts toward the foreground text.
+const HOVER_LIFT_PERCENT: u32 = 12;
+
+/// Background for a hoverable row while the pointer rests on it: `base` nudged
+/// toward the text color, so the lift reads as hover without looking like a
+/// selection. One helper keeps every hoverable surface lifting by the same
+/// amount.
+pub fn hover_bg(base: Color) -> Color {
+    mix_colors(base, theme().text, HOVER_LIFT_PERCENT)
+}
+
 pub fn blend(start: Color, end: Color, amount: f64) -> Color {
     let amount = amount.clamp(0.0, 1.0);
     let (Color::Rgb(sr, sg, sb), Color::Rgb(er, eg, eb)) = (start, end) else {
@@ -615,7 +626,12 @@ const fn rgb_palette(values: [u32; 11]) -> BasePalette {
     }
 }
 
-const fn mix_colors(start: Color, end: Color, end_percent: u32) -> Color {
+/// Blend `start` toward `end`, where `end_percent` is how much of `end` shows
+/// through: `0` yields `start`, `100` yields `end`.
+///
+/// Named terminal colors carry no channels to interpolate, so any pair that is
+/// not fully RGB collapses to `end` rather than approximating a blend.
+pub(crate) const fn mix_colors(start: Color, end: Color, end_percent: u32) -> Color {
     match (start, end) {
         (Color::Rgb(sr, sg, sb), Color::Rgb(er, eg, eb)) => Color::Rgb(
             mix_channel(sr, er, end_percent),

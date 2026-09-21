@@ -93,6 +93,11 @@ pub(super) fn render_user_message(text: &str, avail: usize) -> Vec<Line<'static>
     lines
 }
 
+/// Background for the pinned prompt row while the pointer rests on it.
+pub(super) fn sticky_hover_bg() -> Color {
+    hover_bg(theme().user_bg)
+}
+
 /// Renders a single compact line of a user message for the sticky header.
 /// The text is truncated to fit `width` with a `>` prefix and the user
 /// background, so it reads at a glance when pinned while scrolling.
