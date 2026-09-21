@@ -56,3 +56,9 @@ domain agent templates, and custom node visualizations.
 Multiple users on one daemon with private chat sessions over a shared agent
 graph: role-based shared workspaces, output sharing, collaborative steering,
 and user-attributed audit trails.
+
+## Related documents
+
+- [Vision](../vision/vision.md)
+- [Roadmap](../vision/roadmap.md)
+- [Node graph — live agent orchestration visualization](../operations/node-graph.md)

@@ -1,0 +1,468 @@
+//! Chat session lifecycle: opening, switching, creating, deleting and picking sessions.
+
+use super::*;
+
+impl App {
+    pub fn switch_to_chat(&mut self) {
+        if self.chat.workspace.is_none() {
+            self.open_chat_with_agent(AgentType::Ask);
+        } else {
+            self.mode = Mode::Chat;
+            self.set_current_session_to_focused();
+        }
+    }
+
+    pub fn switch_active_agent(&mut self, agent_type: AgentType) {
+        if self.chat_model().is_none() {
+            self.open_chat_with_agent(agent_type);
+            return;
+        }
+
+        if self.chat_model().is_some_and(|chat| chat.agent_busy) {
+            self.connection.status_message =
+                "Agent is busy. Interrupt or wait before switching agents.".into();
+            if let Some(chat) = self.chat_model_mut() {
+                chat.notify_warn("Agent is busy. Interrupt or wait before switching agents.");
+            }
+            return;
+        }
+
+        let root = self.session.current_dir.clone();
+        let ChatRuntime {
+            backend,
+            tools,
+            config,
+            model_name,
+            project_root,
+        } = match build_chat_runtime(
+            agent_type,
+            &root,
+            &self.connection.daemon,
+            self.connection.chat_daemon_endpoint.clone(),
+        ) {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                self.connection.status_message = error.clone();
+                self.notify_focused_chat(format!("Agent activation failed: {error}"));
+                return;
+            }
+        };
+        let session_id = self.focused_session_id();
+        let Some((agent_name, model_name)) = self.chat_model_mut().map(|chat| {
+            chat.current_agent = agent_type;
+            chat.project_root = project_root.clone();
+            chat.switch_agent(backend, tools, config, model_name);
+            (
+                chat.current_agent.name().to_string(),
+                chat.model_name.clone(),
+            )
+        }) else {
+            return;
+        };
+        let persistence_error = session_id.and_then(|session_id| {
+            self.session
+                .store
+                .update_agent_model(session_id, &agent_name, &model_name)
+                .err()
+        });
+        if let Some(error) = persistence_error {
+            self.notify_focused_chat(format!("Session write failed: {error}"));
+        }
+    }
+
+    pub fn switch_chat_session(&mut self, session_id: Uuid) {
+        self.open_chat_session(session_id, ChatOpenTarget::FocusedPane);
+    }
+
+    pub fn switch_chat_session_in_split(&mut self, session_id: Uuid) {
+        self.open_chat_session(session_id, ChatOpenTarget::SplitPane);
+    }
+
+    fn open_chat_session(&mut self, session_id: Uuid, target: ChatOpenTarget) {
+        self.sync_chat_session();
+        self.close_focused_session_picker();
+
+        if let Some(tab_id) = self
+            .chat
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.tab_for_session(session_id))
+        {
+            match target {
+                ChatOpenTarget::FocusedPane => {
+                    self.focus_chat_tab_preserving_split(tab_id);
+                }
+                ChatOpenTarget::SplitPane => {
+                    if !self.split_or_focus_tab(tab_id) {
+                        self.notify_focused_chat("Split limit reached; opened as a tab.");
+                    }
+                }
+            }
+            self.set_current_session_to_focused();
+            self.mode = Mode::Chat;
+            return;
+        }
+
+        let Some((chat, agent_name, model_name)) = self.load_chat_session_model(session_id) else {
+            return;
+        };
+
+        if self.chat.workspace.is_none() {
+            let mut workspace = ChatWorkspace::new(chat);
+            if let Some(tab) = workspace.focused_tab_mut() {
+                tab.session_id = Some(session_id);
+                tab.shell_session_id = Some(session_id);
+            }
+            self.chat.workspace = Some(workspace);
+        } else {
+            let tab_id = match self.chat.workspace.as_mut() {
+                Some(workspace) => workspace.add_tab(Some(session_id), chat),
+                None => return,
+            };
+            match target {
+                ChatOpenTarget::FocusedPane => {
+                    self.focus_chat_tab_preserving_split(tab_id);
+                }
+                ChatOpenTarget::SplitPane => {
+                    if !self.split_or_focus_tab(tab_id) {
+                        self.notify_focused_chat("Split limit reached; opened as a tab.");
+                    }
+                }
+            }
+        }
+
+        self.session.store.current_id = Some(session_id);
+        if let Err(error) =
+            self.session
+                .store
+                .update_agent_model(session_id, &agent_name, &model_name)
+        {
+            self.notify_focused_chat(format!("Session write failed: {error}"));
+        }
+        self.sync_active_shell_session();
+        self.queue_live_chat_observation(session_id, 20);
+        self.mode = Mode::Chat;
+    }
+
+    fn load_chat_session_model(&mut self, session_id: Uuid) -> Option<(ChatModel, String, String)> {
+        let info = self
+            .session
+            .store
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .cloned()?;
+
+        let agent_type = agent_type_from_name(&info.agent)
+            .or_else(|| self.chat_model().map(|chat| chat.current_agent))
+            .unwrap_or(AgentType::Ask);
+        let root = self.session.current_dir.clone();
+        let ChatRuntime {
+            backend,
+            tools,
+            config,
+            model_name,
+            project_root,
+        } = build_chat_runtime(
+            agent_type,
+            &root,
+            &self.connection.daemon,
+            self.connection.chat_daemon_endpoint.clone(),
+        )
+        .ok()?;
+        // A staged retry sidecar (interrupt/error with no durable output)
+        // wins; the legacy orphan scan only runs when none is staged.
+        let (recovered_turn, recovery_error) = self.session.store.load_recoverable_turn(session_id);
+        let messages = self.session.store.load_messages(session_id);
+        let footers = self.session.store.load_turn_footers(session_id);
+        let token_usage = info.token_usage;
+        let compact_head = info.compact_head;
+
+        let mut chat = ChatModel::new(backend, tools, config);
+        chat.bind_conversation(Some(session_id));
+        chat.project_root = project_root.clone();
+        chat.current_agent = agent_type;
+        chat.model_name = model_name;
+        chat.restore_session(
+            messages,
+            token_usage,
+            info.last_telemetry.clone(),
+            info.auto_compact_override,
+            footers,
+            compact_head,
+        );
+        if let Some(recovered) = recovered_turn {
+            chat.restore_retryable_turn(recovered);
+        }
+        if let Some(error) = recovery_error {
+            chat.notify_error(format!("Session recovery failed: {error}"));
+        }
+        chat.show_session_picker = false;
+        chat.session_picker_split = false;
+        chat.session_search.clear();
+        chat.session_picker_selection =
+            session_selection_index(&self.session.store.sessions, session_id);
+        chat.notify_info(format!("Loaded session: {}", session_display_title(&info)));
+        let agent_name = chat.current_agent.name().to_string();
+        let model_name = chat.model_name.clone();
+        Some((chat, agent_name, model_name))
+    }
+
+    pub(super) fn open_chat_with_agent(&mut self, agent_type: AgentType) {
+        let root = self.session.current_dir.clone();
+        let ChatRuntime {
+            backend,
+            tools,
+            config,
+            model_name,
+            project_root,
+        } = match build_chat_runtime(
+            agent_type,
+            &root,
+            &self.connection.daemon,
+            self.connection.chat_daemon_endpoint.clone(),
+        ) {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                self.connection.status_message = format!("Agent activation failed: {error}");
+                return;
+            }
+        };
+        let mut chat = ChatModel::new(backend, tools, config);
+        chat.current_agent = agent_type;
+        chat.model_name = model_name;
+        chat.project_root = project_root.clone();
+        self.session.store.current_id = None;
+        self.shell.active_session = None;
+        self.set_chat_model(chat);
+        self.mode = Mode::Chat;
+    }
+
+    pub(in crate::app) fn refresh_chat_runtime(&mut self) {
+        let root = self.session.current_dir.clone();
+        let project_root = resolve_project_root(Path::new(&root));
+        let ignore_set = koteli_infrastructure::tools::load_agentignore(&project_root);
+        let daemon_client = self.connection.daemon.daemon_client();
+        let daemon_root = self.connection.daemon.get_project_root().map(str::to_owned);
+        let profiles = self.connection.daemon.get_agent_profiles().clone();
+        let default_model = self.connection.daemon.get_llm_model().map(str::to_owned);
+        let Some(workspace) = self.chat.workspace.as_mut() else {
+            return;
+        };
+
+        for tab in workspace.tabs_mut() {
+            tab.chat.project_root = project_root.clone();
+            let agent = tab.chat.current_agent;
+            let tools = load_agent_tools(
+                agent,
+                &root,
+                daemon_client.clone(),
+                daemon_root.as_deref(),
+                profiles
+                    .get(agent.profile_name())
+                    .map(|profile| profile.tool_permissions),
+                ignore_set.clone(),
+            );
+            let Ok(tools) = tools else {
+                continue;
+            };
+            let model = profiles
+                .get(agent.profile_name())
+                .map(|profile| profile.model.clone())
+                .or_else(|| default_model.clone())
+                .unwrap_or_else(|| "daemon".into());
+            tab.chat.replace_runtime(tools, model);
+        }
+    }
+
+    pub fn start_new_chat_session(&mut self) {
+        self.create_blank_chat_tab();
+    }
+
+    pub fn show_chat_session_picker(&mut self, split: bool) {
+        self.sync_chat_session();
+        if let Err(error) = self.session.store.refresh_index()
+            && let Some(chat) = self.chat_model_mut()
+        {
+            chat.notify_error(format!("Session refresh failed: {error}"));
+        }
+        let split = split && !self.focused_tab_shows_new_session_page();
+        let current_id = self.focused_session_id();
+        let selection = {
+            let ids = self
+                .chat_model()
+                .map(|chat| chat.session_picker_ids(&self.session.store.sessions))
+                .unwrap_or_default();
+            ids.iter()
+                .position(|id| Some(*id) == current_id)
+                .unwrap_or(0)
+        };
+        if let Some(chat) = self.chat_model_mut() {
+            chat.clear_session_search();
+            chat.show_session_picker = true;
+            chat.session_picker_split = split;
+            chat.session_picker_selection = selection;
+            chat.session_rename = None;
+            chat.pending_session_delete = None;
+            chat.show_help = false;
+            chat.show_agent_picker = false;
+            chat.show_theme_picker = false;
+            chat.theme_picker_items.clear();
+            chat.clear_input();
+        }
+    }
+
+    pub(super) fn focused_tab_shows_new_session_page(&self) -> bool {
+        self.chat
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.focused_tab())
+            .is_some_and(|tab| {
+                tab.chat.entries.is_empty()
+                    && !tab.chat.agent_busy
+                    && tab.chat.pending_confirmation.is_none()
+                    && !tab.shell_visible
+            })
+    }
+
+    pub fn delete_chat_session(&mut self, session_id: Uuid) {
+        if self
+            .chat
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.tab_for_session(session_id))
+            .and_then(|tab_id| {
+                self.chat
+                    .workspace
+                    .as_ref()
+                    .and_then(|workspace| workspace.tab(tab_id))
+            })
+            .is_some_and(|tab| tab.chat.agent_busy)
+        {
+            let message = "Agent is busy. Interrupt or wait before deleting sessions.";
+            self.connection.status_message = message.into();
+            if let Some(chat) = self.chat_model_mut() {
+                chat.pending_session_delete = None;
+                chat.show_session_picker = true;
+                chat.notify_warn(message);
+            }
+            return;
+        }
+
+        self.sync_chat_session();
+
+        let Some(title) = self
+            .session
+            .store
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .map(session_display_title)
+        else {
+            if let Some(chat) = self.chat_model_mut() {
+                chat.pending_session_delete = None;
+                chat.show_session_picker = true;
+                chat.notify_warn("Session no longer exists.");
+            }
+            self.clamp_session_picker_to_filter();
+            return;
+        };
+
+        if !self.session.store.delete_session(session_id) {
+            if let Some(chat) = self.chat_model_mut() {
+                chat.pending_session_delete = None;
+                chat.show_session_picker = true;
+                chat.notify_warn("Session no longer exists.");
+            }
+            self.clamp_session_picker_to_filter();
+            return;
+        }
+
+        self.shell.sessions.remove(&session_id);
+        if self.shell.active_session == Some(session_id) {
+            self.shell.active_session = None;
+        }
+
+        let message = format!("Deleted session: {title}");
+        let mut notified = false;
+        if let Some(workspace) = self.chat.workspace.as_mut() {
+            for tab in workspace.tabs_mut() {
+                if tab.session_id == Some(session_id) {
+                    self.chat.pending_live_observations.remove(&tab.id);
+                    self.chat.live_observation_checks.remove(&tab.id);
+                    tab.session_id = None;
+                    tab.chat.bind_conversation(None);
+                    tab.shell_session_id = None;
+                    tab.shell_visible = false;
+                    tab.chat.clear_deleted_current_session(message.clone());
+                    tab.chat.show_session_picker = true;
+                    notified = true;
+                }
+            }
+        }
+        if let Some(chat) = self.chat_model_mut() {
+            chat.pending_session_delete = None;
+            chat.show_session_picker = true;
+            if !notified {
+                chat.notify_info(message);
+            }
+        }
+        self.clamp_session_picker_to_filter();
+        self.set_current_session_to_focused();
+        self.mode = Mode::Chat;
+    }
+
+    fn clamp_session_picker_to_filter(&mut self) {
+        let count = self
+            .chat_model()
+            .map(|chat| chat.session_picker_ids(&self.session.store.sessions).len())
+            .unwrap_or(0);
+        if let Some(chat) = self.chat_model_mut() {
+            chat.clamp_session_picker_selection(count);
+        }
+    }
+
+    fn close_focused_session_picker(&mut self) {
+        if let Some(chat) = self.chat_model_mut() {
+            chat.show_session_picker = false;
+            chat.session_picker_split = false;
+            chat.session_rename = None;
+            chat.pending_session_delete = None;
+            chat.session_search.clear();
+        }
+    }
+}
+
+fn agent_type_from_name(name: &str) -> Option<AgentType> {
+    let normalized = name.trim().to_ascii_lowercase();
+    AgentType::list()
+        .iter()
+        .copied()
+        .find(|agent| agent.name().eq_ignore_ascii_case(&normalized))
+        .or(match normalized.as_str() {
+            "builder" | "build" => Some(AgentType::Build),
+            "planner" | "plan" => Some(AgentType::Plan),
+            "architect" | "ask" => Some(AgentType::Ask),
+            "code-reviewer" | "reviewer" | "refactor" => Some(AgentType::Refactor),
+            _ => None,
+        })
+}
+
+fn session_selection_index(sessions: &[crate::session::SessionInfo], session_id: Uuid) -> usize {
+    let mut recent: Vec<_> = sessions.iter().enumerate().collect();
+    recent.sort_by_key(|(_, info)| info.updated_at);
+    recent.reverse();
+    recent
+        .iter()
+        .position(|(_, info)| info.id == session_id)
+        .unwrap_or(0)
+}
+
+fn session_display_title(info: &crate::session::SessionInfo) -> String {
+    let title = info.title.trim();
+    if title.is_empty() {
+        info.id.to_string()
+    } else {
+        title.to_string()
+    }
+}

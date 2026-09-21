@@ -9,7 +9,8 @@ reading_order: 4
 
 # ADR-0004: Conversational Agent with Tool-Use
 
-**Status:** Accepted (Phase 2)
+Status: **Current accepted decision (Phase 2)** as of 2026-09-21.
+
 **Date:** 2026-05-17
 
 > Implementation note (2026-07-25): the provider-neutral tool-loop decision
@@ -117,3 +118,8 @@ See [`../agents/conversational-agent.md`](../agents/conversational-agent.md) for
 - [`../agents/agent-model.md`](../agents/agent-model.md) — Base agent model
 - [`../core/workflow.md`](../core/workflow.md) — Task pipeline used by `run_agent_task`
 - [`../mcp/architecture.md`](../mcp/architecture.md) — Future MCP tool protocol
+
+## Related documents
+
+- [Conversational Agent](../agents/conversational-agent.md)
+- [Architecture](../architecture/architecture.md)

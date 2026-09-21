@@ -1,5 +1,5 @@
 ---
-title: Phase 0/12 Performance and Release Baseline
+title: Phase 0/12 performance and release evidence
 tags: [performance, baseline, benchmark, release, evidence]
 related: [testing-strategy.md, ../generated/crate-dependencies.md]
 priority: required
@@ -191,3 +191,8 @@ The exporter failure means there is no defensible branch percentage for this
 Windows release. It does not turn the tool's empty branch counters into 0%
 coverage. Direct success/failure, table-driven, migration, and property tests
 remain the release gate.
+
+## Related documents
+
+- [Testing Strategy](testing-strategy.md)
+- [Workspace crate dependencies](../generated/crate-dependencies.md)

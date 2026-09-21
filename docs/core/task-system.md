@@ -1,5 +1,5 @@
 ---
-title: Task System
+title: Task system
 tags: [tasks, lifecycle, state-machine, dependencies, validation]
 related: [scheduler.md, workflow.md, consistency-model.md, ../quality/failure-mode.md]
 glossary: [Task, TaskState, DAG, TaskBudget, Validation Pipeline]
@@ -114,3 +114,10 @@ Current coverage includes:
 
 See [Scheduler](scheduler.md), [Repository Model](repository-model.md), and
 [Testing Strategy](../quality/testing-strategy.md).
+
+## Related documents
+
+- [Scheduler](scheduler.md)
+- [Workflow](workflow.md)
+- [Consistency model](consistency-model.md)
+- [Failure Mode Catalog](../quality/failure-mode.md)

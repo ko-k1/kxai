@@ -1,5 +1,5 @@
 ---
-title: Node Graph
+title: Node graph — live agent orchestration visualization
 tags: [orchestration, visualization, agents, graph]
 related: [../vision/vision.md, ../agents/agent-model.md, ../core/event-system.md]
 glossary: [Node Graph, Agent Node, Orchestration, Thinking Step, Tool Call]
@@ -103,7 +103,7 @@ canvas/SVG and a details panel; those are not current contracts.
 Status: **Future**. The current Windows-focused GPUI client shows task state and
 events but has no graph model or renderer.
 
-## Related Documents
+## Related documents
 
 | Document | Relationship |
 |----------|-------------|

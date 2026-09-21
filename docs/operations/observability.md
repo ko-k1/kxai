@@ -67,3 +67,10 @@ validation results, merge/conflict counts, dependency depth. System-wide:
 active agents, queue depth, token burn rate, average lifespan, concurrency
 level. Sources are the LLM adapter, lifecycle events, task system,
 validation pipeline, repository, task graph, and consistency model.
+
+## Related documents
+
+- [Event system](../core/event-system.md)
+- [Workflow](../core/workflow.md)
+- [Cost-Aware Model Router](../operations/model-router.md)
+- [Scheduler](../core/scheduler.md)

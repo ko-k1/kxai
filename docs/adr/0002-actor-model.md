@@ -1,7 +1,7 @@
 ---
 title: ADR-0002: Actor Model for Agents
 tags: [adr, decision, actor-model, agents]
-related: [../architecture/architecture.md, adr/0001-event-driven-runtime.md, ../agents/agent-model.md]
+related: [../architecture/architecture.md, 0001-event-driven-runtime.md, ../agents/agent-model.md]
 glossary: [Actor Model, Agent, Mailbox, Supervision Tree, Dead Letter Queue]
 priority: required
 reading_order: 3
@@ -9,7 +9,8 @@ reading_order: 3
 
 # ADR-0002: Actor Model for Agents
 
-**Status:** Accepted (Phase 1)
+Status: **Current accepted decision (Phase 1)** as of 2026-09-21.
+
 **Date:** 2026-05-11
 
 ## Context
@@ -59,3 +60,9 @@ struct Agent {
 
 Phase 1: Hand-rolled actors on Tokio channels
 Phase 2: Consider ractor or Actix if patterns stabilize
+
+## Related documents
+
+- [Architecture](../architecture/architecture.md)
+- [ADR-0001: Event-Driven Runtime](0001-event-driven-runtime.md)
+- [Agent Model](../agents/agent-model.md)

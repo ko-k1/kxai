@@ -1,4 +1,15 @@
+---
+title: Web tools
+tags: [tools, web, network, ssrf, cache, untrusted-content]
+related: [security-model.md, ../agents/conversational-agent.md, ../architecture/configuration.md]
+glossary: [Web Tool, SSRF, DNS Pinning, Untrusted Content]
+priority: recommended
+reading_order: 6
+---
+
 # Web tools
+
+Status: **Current web_search/web_fetch behavior** as of 2026-09-21.
 
 `web_search` and `web_fetch` are the only tools that reach outside the project.
 Both are read-only, neither is destructive, and neither requires confirmation.
@@ -171,3 +182,10 @@ result parsing. Network-dependent checks live in
 ```bash
 cargo test -p koteli-infrastructure --test web_tools_live -- --ignored
 ```
+
+## Related documents
+
+- [Documentation Index](../INDEX.md)
+- [Security Model](security-model.md)
+- [Conversational Agent](../agents/conversational-agent.md)
+- [Configuration](../architecture/configuration.md)

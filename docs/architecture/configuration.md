@@ -210,6 +210,18 @@ is missing a key or has invalid startup settings, the daemon remains available
 for status and reports a typed provider readiness error; provider-backed work
 fails explicitly rather than silently using another backend.
 
+A configured key may name an environment variable instead of holding the
+secret, so no credential is written to disk:
+
+```toml
+api-key = "$env:ANTHROPIC_API_KEY"
+```
+
+An unset referenced variable is reported and treated as no key, never as the
+literal string. Provider-specific names are derived from the provider
+(`{PROVIDER}_API_KEY`, e.g. `anthropic` → `ANTHROPIC_API_KEY`); `lm-studio`
+additionally falls back to `LM_API_TOKEN`.
+
 ## Validation
 
 Configuration resolution rejects:

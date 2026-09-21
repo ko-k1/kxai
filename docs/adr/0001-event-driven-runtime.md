@@ -9,7 +9,8 @@ reading_order: 3
 
 # ADR-0001: Event-Driven Runtime
 
-**Status:** Accepted in principle; reliability model amended 2026-07-26
+Status: **Current accepted decision; reliability model amended 2026-07-26** as of 2026-09-21.
+
 **Date:** 2026-05-11
 
 ## Context
@@ -54,3 +55,8 @@ Current: bounded Tokio mpsc/broadcast channels plus
 
 Future: a durable/distributed journal may be introduced behind
 `EventJournal`; NATS JetStream is not selected or implemented.
+
+## Related documents
+
+- [Architecture](../architecture/architecture.md)
+- [Event system](../core/event-system.md)

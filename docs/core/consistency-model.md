@@ -1,5 +1,5 @@
 ---
-title: Consistency Model
+title: Consistency model
 tags: [consistency, transactions, conflict]
 related: [scheduler.md, workflow.md, repository-model.md, ../operations/semantic-indexing.md]
 glossary: [Snapshot, Change Proposal, Conflict Detection]
@@ -65,3 +65,10 @@ disconnected and cannot supply these capabilities.
 
 See [Repository Model](repository-model.md), [Security Model](security-model.md),
 and [Semantic Indexing](../operations/semantic-indexing.md).
+
+## Related documents
+
+- [Scheduler](scheduler.md)
+- [Workflow](workflow.md)
+- [Repository Model](repository-model.md)
+- [Semantic indexing](../operations/semantic-indexing.md)

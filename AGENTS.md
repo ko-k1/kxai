@@ -1,6 +1,6 @@
 # AGENTS.md — koteli
 
-Single-process Rust runtime (`kotelid` daemon + `koteli` CLI + `koteli` + `koteli-gui`) with actor agents, event bus, offline `mock` provider default. Pure Rust 2024 (stable toolchain via `rust-toolchain.toml`), no env vars, no external DB/queue. State lives under `.koteli/` (`koteli.toml`, `daemon.json`, `store/`, `session/`). Never commit `.koteli/`.
+Single-process Rust runtime (`kotelid` daemon + `koteli` CLI + `koteli` + `koteli-gui`) with actor agents, event bus, offline `mock` provider default. Pure Rust 2024 (stable toolchain via `rust-toolchain.toml`), no required env vars (optional provider/web keys only), no external DB/queue. State lives under `.koteli/` (`koteli.toml`, `daemon.json`, `store/`, `session/`). Never commit `.koteli/`.
 
 > This file is the canonical agent source of truth. It is loaded every session — keep it short and imperative. Link to `docs/`; do not duplicate it. If you add a tool-specific file (`CLAUDE.md`, `.cursor/rules/`, `GEMINI.md`), keep it thin and import this file (`@AGENTS.md`) instead of forking rules.
 > One architectural fact explains the rest: deterministic parts belong to the system, non-deterministic parts go to AI. The runtime owns scheduling, state, and event routing; AI owns reasoning and generation.

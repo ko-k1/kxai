@@ -133,3 +133,9 @@ workspace tests, separate `koteli-gui` check, dependency/graph/link
 enforcement, Criterion pairs, sizes, memory, coverage) is defined in
 `AGENTS.md`; evidence lives in [performance evidence](phase-12-performance-baseline.md).
 No automated percentage thresholds or scheduled real-provider evaluation exist.
+
+## Related documents
+
+- [Workflow](../core/workflow.md)
+- [Agent Model](../agents/agent-model.md)
+- [Roadmap](../vision/roadmap.md)

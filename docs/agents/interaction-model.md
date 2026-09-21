@@ -225,7 +225,7 @@ cursor-bearing records. `EventGap` always demands snapshot resynchronization
 
 ---
 
-## Related Documents
+## Related documents
 
 | Document | Relationship |
 |----------|-------------|

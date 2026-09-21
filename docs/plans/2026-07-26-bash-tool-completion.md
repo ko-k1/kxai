@@ -221,3 +221,8 @@ Add to `per_agent_tools()` when `permissions.read` is true.
 - `cargo test --workspace` after each phase
 - `cargo clippy --workspace` for lint
 - Manual TUI testing for streaming rendering
+
+## Related documents
+
+- [Worker Agent](../agents/worker-agent.md)
+- [Workflow](../core/workflow.md)

@@ -1,0 +1,131 @@
+//! Task cancellation and cascading cancellation of dependents and children.
+
+use super::*;
+
+impl Runtime {
+    pub(super) async fn handle_cancel_task(&mut self, task_id: TaskId) -> Result<(), RuntimeError> {
+        if self.committing_tasks.contains(&task_id) {
+            warn!(
+                task = %task_id,
+                "cancellation arrived after the workflow commit boundary"
+            );
+            return Err(RuntimeError::CommitInProgress(task_id));
+        }
+
+        let state = self.tasks.read().await.get(&task_id).map(|task| task.state);
+        let Some(state) = state else {
+            warn!(task = %task_id, "cannot cancel unknown task");
+            return Err(RuntimeError::TaskNotFound(task_id));
+        };
+        if state.is_terminal() {
+            warn!(task = %task_id, ?state, "task is already terminal");
+            return Err(RuntimeError::TaskAlreadyTerminal { task_id, state });
+        }
+        if let Err(error) = self.transition_task(task_id, TaskState::Cancelled).await {
+            let runtime_error = RuntimeError::Invariant(error.to_string());
+            self.handle_invariant_failure(task_id, error).await;
+            return Err(runtime_error);
+        }
+
+        let agents = self.remove_agents_for_task(task_id).await;
+        Self::signal_shutdown_to(&agents);
+        self.cancel_coordinator_children(&agents).await;
+        self.retry_counts.write().await.remove(&task_id);
+        self.task_started_at.remove(&task_id);
+        self.scheduler.write().await.cancel_task(task_id);
+
+        self.publish_event(
+            Event::TaskFailed(task_id, SystemError::Task(TaskError::Cancelled { task_id })),
+            None,
+            None,
+        )
+        .await;
+        self.cancel_dependents(task_id, "dependency was cancelled")
+            .await;
+        self.dispatch_pending().await;
+        Ok(())
+    }
+
+    async fn cancel_coordinator_children(&self, agents: &[(AgentId, mpsc::Sender<Message>)]) {
+        let agent_ids: HashSet<_> = agents.iter().map(|(agent_id, _)| *agent_id).collect();
+        let child_task_ids: Vec<_> = self
+            .tasks
+            .read()
+            .await
+            .values()
+            .filter(|task| {
+                task.owner.is_some_and(|owner| agent_ids.contains(&owner))
+                    && !task.state.is_terminal()
+            })
+            .map(|task| task.id)
+            .collect();
+        for child_task_id in child_task_ids {
+            if let Err(error) = self
+                .cmd_tx
+                .send(RuntimeCommand::CancelTask {
+                    task_id: child_task_id,
+                    reply: None,
+                })
+                .await
+            {
+                warn!(task = %child_task_id, "failed to queue child cancellation: {error}");
+            }
+        }
+    }
+
+    pub(super) async fn cancel_dependents(&mut self, failed_task: TaskId, reason: &str) {
+        let dependent_ids = {
+            let scheduler = self.scheduler.read().await;
+            let mut queue = VecDeque::from(scheduler.dependents_of(failed_task));
+            let mut seen = HashSet::new();
+            while let Some(task_id) = queue.pop_front() {
+                if seen.insert(task_id) {
+                    queue.extend(scheduler.dependents_of(task_id));
+                }
+            }
+            seen.into_iter().collect::<Vec<_>>()
+        };
+
+        for dependent_id in dependent_ids {
+            let state = self.task_state(dependent_id).await;
+            if state.is_none_or(|state| state.is_terminal()) {
+                continue;
+            }
+            if let Err(error) = self
+                .transition_task(dependent_id, TaskState::Cancelled)
+                .await
+            {
+                error!(
+                    task = %dependent_id,
+                    dependency = %failed_task,
+                    "failed to cancel dependent task: {error}"
+                );
+                continue;
+            }
+            self.committing_tasks.remove(&dependent_id);
+            self.scheduler.write().await.cancel_task(dependent_id);
+            self.retry_counts.write().await.remove(&dependent_id);
+            self.task_started_at.remove(&dependent_id);
+            let agents = self.remove_agents_for_task(dependent_id).await;
+            Self::signal_shutdown_to(&agents);
+            self.publish_event(
+                Event::TaskBlocked(dependent_id, vec![failed_task]),
+                None,
+                None,
+            )
+            .await;
+            self.publish_event(
+                Event::TaskFailed(
+                    dependent_id,
+                    SystemError::Task(TaskError::DependencyFailed {
+                        task_id: failed_task,
+                        reason: reason.to_string(),
+                    }),
+                ),
+                None,
+                None,
+            )
+            .await;
+        }
+    }
+}

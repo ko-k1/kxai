@@ -159,7 +159,7 @@ without an explicit storage layer.
 
 ---
 
-## Related Documents
+## Related documents
 
 | Document | Relationship |
 |----------|-------------|

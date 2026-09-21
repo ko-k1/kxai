@@ -88,3 +88,10 @@ a prevention tactic.
 | Auto-merge | Merge non-conflicting changes | 2, 6 |
 | Lock wait timeout | Wait then retry | 20 |
 | Context refresh | Reassemble context from current state | 14 |
+
+## Related documents
+
+- [Error Handling](../quality/error-handling.md)
+- [Consistency model](../core/consistency-model.md)
+- [Security Model](../core/security-model.md)
+- [Testing Strategy](../quality/testing-strategy.md)

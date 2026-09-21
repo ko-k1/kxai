@@ -1,5 +1,5 @@
 ---
-title: ADR-0003: Semantic Locking over File-Level Locking
+title: ADR 0003: Semantic Locking over File-Level Locking
 tags: [adr, decision, locking, semantic, consistency]
 related: [../core/consistency-model.md, ../operations/semantic-indexing.md]
 glossary: [Semantic Lock, Semantic Conflict, File-Level Lock, Lock Granularity]
@@ -9,7 +9,8 @@ reading_order: 6
 
 # ADR 0003: Semantic Locking over File-Level Locking
 
-**Status:** Deferred future design; not implemented
+Status: **Future deferred design; not implemented** as of 2026-09-21.
+
 **Date:** 2026-05-11
 
 ## Context
@@ -68,3 +69,8 @@ No implementation phase is scheduled. `koteli-semantic` is quarantined as an
 experimental, non-publishable workspace crate; parser/index/query/cache
 operations return explicit `NotImplemented` errors and production packages
 cannot depend on it.
+
+## Related documents
+
+- [Consistency model](../core/consistency-model.md)
+- [Semantic indexing](../operations/semantic-indexing.md)

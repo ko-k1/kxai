@@ -9,7 +9,8 @@ reading_order: 1
 
 # Roadmap
 
-Status: **Current product roadmap with explicit implementation labels**.
+Status: **Current product roadmap with explicit implementation labels** as of
+2026-09-21.
 
 The numbered product phases on this page predate the separate
 [package-by-package refactoring plan](../../plans/package-by-package-refactoring-plan.md);
@@ -178,3 +179,9 @@ Status: **Future**.
 - Premature optimization (start simple, measure, then optimize)
 - Rigid task categories that limit what the system can do (TaskKind replaced with String)
 - Forcing users through CLI commands when chat is more natural
+
+## Related documents
+
+- [Vision](../vision/vision.md)
+- [Architecture](../architecture/architecture.md)
+- [Node graph — live agent orchestration visualization](../operations/node-graph.md)

@@ -1,0 +1,341 @@
+//! Agent outcome handling: completion, commit, failure and invariant breaches.
+
+use super::*;
+
+impl Runtime {
+    pub(super) async fn handle_outcome(&mut self, outcome: RuntimeOutcome) {
+        let task_id = outcome.task_id();
+        let result = match outcome {
+            RuntimeOutcome::AgentCompleted(output) => self.handle_agent_completed(output).await,
+            RuntimeOutcome::AgentFailed {
+                task_id,
+                agent_id,
+                error,
+            } => {
+                if self.task_state(task_id).await == Some(TaskState::Cancelled) {
+                    self.remove_agents_for_task(task_id).await;
+                    Ok(())
+                } else {
+                    self.handle_task_failure(task_id, Some(agent_id), error)
+                        .await
+                }
+            }
+            RuntimeOutcome::WorkflowFinished {
+                task_id,
+                agent_id,
+                result,
+            } => {
+                self.committing_tasks.remove(&task_id);
+                match result {
+                    Ok(WorkflowResult::Committed(commit_id)) => {
+                        self.handle_committed(task_id, agent_id, commit_id).await
+                    }
+                    Ok(WorkflowResult::ValidationFailed { results, is_fatal }) => {
+                        let reasons = results
+                            .iter()
+                            .filter(|result| result.is_failed())
+                            .map(|result| {
+                                format!(
+                                    "{}: {}",
+                                    result.check_name,
+                                    result.message.as_deref().unwrap_or("failed")
+                                )
+                            })
+                            .collect();
+                        self.handle_task_failure(
+                            task_id,
+                            Some(agent_id),
+                            SystemError::Task(TaskError::ValidationFailed { reasons, is_fatal }),
+                        )
+                        .await
+                    }
+                    Err(error) => {
+                        self.handle_task_failure(task_id, Some(agent_id), error)
+                            .await
+                    }
+                }
+            }
+        };
+
+        if let Err(error) = result {
+            self.handle_invariant_failure(task_id, error).await;
+        }
+        self.dispatch_pending().await;
+    }
+
+    async fn handle_agent_completed(&mut self, output: AgentOutput) -> Result<(), SystemError> {
+        let task_id = output.task_id;
+        let agent_id = output.agent_id;
+        let registered_task = self.running_agents.read().await.get(&agent_id).copied();
+        if registered_task != Some(task_id) {
+            return Err(SystemError::Internal(format!(
+                "agent {agent_id} completed task {task_id}, but registry contains {registered_task:?}"
+            )));
+        }
+
+        match self.task_state(task_id).await {
+            Some(TaskState::Cancelled) => {
+                self.remove_agents_for_task(task_id).await;
+                return Ok(());
+            }
+            Some(TaskState::Running) => {}
+            Some(state) => {
+                return Err(SystemError::Internal(format!(
+                    "agent completed task {task_id} from unexpected state {state:?}"
+                )));
+            }
+            None => {
+                return Err(SystemError::Internal(format!(
+                    "task {task_id} disappeared before agent completion"
+                )));
+            }
+        }
+
+        if !self.committing_tasks.insert(task_id) {
+            return Err(SystemError::Internal(format!(
+                "task {task_id} entered workflow more than once"
+            )));
+        }
+
+        self.publish_event(
+            Event::AIThinkCompleted {
+                agent_id,
+                task_id,
+                token_usage: output.token_usage,
+                latency_ms: output.latency_ms,
+                model: output.model.clone(),
+            },
+            Some(agent_id),
+            Some(output.reasoning.clone()),
+        )
+        .await;
+        self.publish_event(
+            Event::AgentNodeOutput {
+                id: agent_id,
+                task_id,
+                summary: truncate_chars(&output.reasoning, 200),
+            },
+            Some(agent_id),
+            None,
+        )
+        .await;
+
+        let task = self
+            .tasks
+            .read()
+            .await
+            .get(&task_id)
+            .cloned()
+            .ok_or_else(|| {
+                SystemError::Internal(format!("task {task_id} missing at workflow boundary"))
+            })?;
+        let remaining = self.remaining_task_time(&task);
+        let workflow_driver = self.workflow_driver.clone();
+        let outcome_tx = self.outcome_tx.clone();
+        self.workflow_tasks.spawn(async move {
+            let workflow = workflow_driver.complete_task(
+                &task,
+                agent_id,
+                output.snapshot_id,
+                output.changes,
+                output.reasoning,
+            );
+            let result = match tokio::time::timeout(remaining, workflow).await {
+                Ok(result) => result,
+                Err(_) => Err(SystemError::Task(TaskError::Timeout(remaining))),
+            };
+            if outcome_tx
+                .send(RuntimeOutcome::WorkflowFinished {
+                    task_id,
+                    agent_id,
+                    result,
+                })
+                .await
+                .is_err()
+            {
+                warn!(task = %task_id, "runtime stopped before workflow outcome delivery");
+            }
+        });
+        Ok(())
+    }
+
+    async fn handle_committed(
+        &mut self,
+        task_id: TaskId,
+        agent_id: AgentId,
+        commit_id: CommitId,
+    ) -> Result<(), SystemError> {
+        self.transition_task(task_id, TaskState::Passed).await?;
+        self.transition_task(task_id, TaskState::Merged).await?;
+        self.scheduler.write().await.complete_task(task_id);
+        self.retry_counts.write().await.remove(&task_id);
+        self.task_started_at.remove(&task_id);
+        self.remove_agents_for_task(task_id).await;
+
+        self.publish_event(
+            Event::CommitAccepted {
+                id: commit_id,
+                agent: agent_id,
+            },
+            Some(agent_id),
+            None,
+        )
+        .await;
+        self.publish_event(Event::TaskCompleted(task_id, Ok(())), Some(agent_id), None)
+            .await;
+        self.release_dependents(task_id).await
+    }
+
+    pub(super) async fn handle_task_failure(
+        &mut self,
+        task_id: TaskId,
+        agent_id: Option<AgentId>,
+        failure: SystemError,
+    ) -> Result<(), SystemError> {
+        if self.task_state(task_id).await == Some(TaskState::Cancelled) {
+            self.remove_agents_for_task(task_id).await;
+            return Ok(());
+        }
+
+        let should_retry = matches!(
+            &failure,
+            SystemError::Task(TaskError::ValidationFailed {
+                is_fatal: false,
+                ..
+            })
+        );
+        if should_retry {
+            let attempt = self
+                .retry_counts
+                .read()
+                .await
+                .get(&task_id)
+                .copied()
+                .unwrap_or(0)
+                .saturating_add(1);
+            let max_retries = self
+                .tasks
+                .read()
+                .await
+                .get(&task_id)
+                .map(|task| task.budget.max_retries)
+                .ok_or_else(|| {
+                    SystemError::Internal(format!("task {task_id} missing while handling retry"))
+                })?;
+
+            if attempt > max_retries {
+                warn!(
+                    task = %task_id,
+                    attempts = attempt,
+                    retries = max_retries,
+                    "task retry budget exhausted"
+                );
+                self.transition_task(task_id, TaskState::Retry).await?;
+                self.transition_task(task_id, TaskState::RetryExhausted)
+                    .await?;
+                self.retry_counts.write().await.remove(&task_id);
+                self.task_started_at.remove(&task_id);
+                self.scheduler.write().await.fail_task(task_id);
+                self.remove_agents_for_task(task_id).await;
+                let terminal_error = SystemError::Task(TaskError::RetryExhausted {
+                    attempts: attempt,
+                    last_error: Box::new(failure),
+                });
+                self.publish_event(Event::TaskFailed(task_id, terminal_error), agent_id, None)
+                    .await;
+                self.cancel_dependents(task_id, "dependency exhausted its retry budget")
+                    .await;
+                return Ok(());
+            }
+
+            info!(
+                task = %task_id,
+                attempt,
+                retries = max_retries,
+                "retrying task after validation failure"
+            );
+            self.retry_counts.write().await.insert(task_id, attempt);
+            let queued_task = {
+                let mut tasks = self.tasks.write().await;
+                let task = tasks.get_mut(&task_id).ok_or_else(|| {
+                    SystemError::Internal(format!("task {task_id} missing while preparing retry"))
+                })?;
+                if let SystemError::Task(TaskError::ValidationFailed { reasons, .. }) = &failure
+                    && !reasons.is_empty()
+                {
+                    task.retry_feedback.push(format!(
+                        "Your previous attempt failed validation:\n- {}\nFix the code and try again.",
+                        reasons.join("\n- ")
+                    ));
+                }
+                TaskStateMachine::transition(task, TaskState::Retry).map_err(SystemError::Task)?;
+                TaskStateMachine::transition(task, TaskState::Queued).map_err(SystemError::Task)?;
+                task.clone()
+            };
+            self.remove_agents_for_task(task_id).await;
+            let mut scheduler = self.scheduler.write().await;
+            scheduler.retry_task(task_id);
+            scheduler
+                .queue_registered(queued_task)
+                .map_err(scheduler_system_error)?;
+            return Ok(());
+        }
+
+        warn!(task = %task_id, error = %failure, "task failed");
+        self.transition_task(task_id, TaskState::Failed).await?;
+        self.retry_counts.write().await.remove(&task_id);
+        self.task_started_at.remove(&task_id);
+        self.scheduler.write().await.fail_task(task_id);
+        self.remove_agents_for_task(task_id).await;
+        self.publish_event(Event::TaskFailed(task_id, failure), agent_id, None)
+            .await;
+        self.cancel_dependents(task_id, "dependency failed").await;
+        Ok(())
+    }
+
+    async fn release_dependents(&mut self, completed_task: TaskId) -> Result<(), SystemError> {
+        let mut tasks = self.tasks.write().await;
+        let mut scheduler = self.scheduler.write().await;
+        for dependent_id in scheduler.dependents_of(completed_task) {
+            if !scheduler.dependencies_satisfied(dependent_id) {
+                continue;
+            }
+            let Some(task) = tasks.get_mut(&dependent_id) else {
+                return Err(SystemError::Internal(format!(
+                    "scheduler contains dependent task {dependent_id}, but runtime does not"
+                )));
+            };
+            if task.state != TaskState::Pending {
+                continue;
+            }
+            TaskStateMachine::transition(task, TaskState::Queued).map_err(SystemError::Task)?;
+            scheduler
+                .queue_registered(task.clone())
+                .map_err(scheduler_system_error)?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn handle_invariant_failure(&mut self, task_id: TaskId, failure: SystemError) {
+        error!(task = %task_id, error = %failure, "runtime invariant failure");
+        self.committing_tasks.remove(&task_id);
+        if let Some(state) = self.task_state(task_id).await
+            && !state.is_terminal()
+            && let Err(error) = self.transition_task(task_id, TaskState::Cancelled).await
+        {
+            error!(
+                task = %task_id,
+                "failed to contain invariant failure with cancellation: {error}"
+            );
+        }
+        self.scheduler.write().await.cancel_task(task_id);
+        self.retry_counts.write().await.remove(&task_id);
+        self.task_started_at.remove(&task_id);
+        let agents = self.remove_agents_for_task(task_id).await;
+        Self::signal_shutdown_to(&agents);
+        self.publish_event(Event::TaskFailed(task_id, failure), None, None)
+            .await;
+        self.cancel_dependents(task_id, "runtime invariant failed")
+            .await;
+    }
+}

@@ -1,5 +1,5 @@
 ---
-title: Model Router
+title: Cost-Aware Model Router
 tags: [llm, routing, cost, model-selection, escalation]
 related: [../core/task-system.md, ../core/workflow.md, ../core/scheduler.md, ../quality/failure-mode.md]
 glossary: [Model Router, Model Tier, Complexity Score, Fallback Chain, Cost Escalation, Provider Abstraction]
@@ -82,3 +82,10 @@ Record per decision: model selected per task kind (routing quality),
 escalation rate per model (adequacy), cost per task kind (budget planning),
 latency per model (performance), failure rate per provider (reliability), and
 escalation savings (ROI of cheap-first).
+
+## Related documents
+
+- [Task system](../core/task-system.md)
+- [Workflow](../core/workflow.md)
+- [Scheduler](../core/scheduler.md)
+- [Failure Mode Catalog](../quality/failure-mode.md)

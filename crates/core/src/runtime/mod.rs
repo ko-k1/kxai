@@ -1,0 +1,953 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::Utc;
+use koteli_shared::context::truncate_chars;
+use koteli_shared::error::{AgentError, SystemError, TaskError};
+use koteli_shared::event::Event;
+use koteli_shared::id::{AgentId, CommitId, TaskId};
+use koteli_shared::message::Message;
+use koteli_shared::task::{Task, TaskState};
+use tokio::sync::{RwLock, mpsc, oneshot};
+use tokio::task::JoinSet;
+use tokio::time::Instant;
+use tracing::{error, info, warn};
+
+use crate::agent::{Agent, AgentOutput, AgentRole, BehaviorFactory};
+use crate::event::EventBus;
+use crate::scheduler::{Scheduler, SchedulerError};
+use crate::task::TaskStateMachine;
+use crate::workflow::{WorkflowDriver, WorkflowResult};
+
+const RUNTIME_CHANNEL_CAPACITY: usize = 256;
+
+mod cancel;
+mod dispatch;
+mod lifecycle;
+mod outcome;
+mod submit;
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RuntimeError {
+    #[error("runtime is not available")]
+    Unavailable,
+    #[error("runtime dropped a command response")]
+    ResponseDropped,
+    #[error("task {task_id} cannot be submitted from state {state:?}")]
+    InvalidSubmissionState { task_id: TaskId, state: TaskState },
+    #[error(transparent)]
+    Scheduler(#[from] SchedulerError),
+    #[error("task {0} was not found")]
+    TaskNotFound(TaskId),
+    #[error("task {task_id} is already terminal in state {state:?}")]
+    TaskAlreadyTerminal { task_id: TaskId, state: TaskState },
+    #[error("task {0} has crossed the workflow commit boundary")]
+    CommitInProgress(TaskId),
+    #[error("agent {0} was not found")]
+    AgentNotFound(AgentId),
+    #[error("agent {0} mailbox is full")]
+    AgentMailboxFull(AgentId),
+    #[error("agent {0} mailbox is closed")]
+    AgentMailboxClosed(AgentId),
+    #[error("child task {task_id} owner {actual:?} does not match submitting agent {expected}")]
+    InvalidChildOwner {
+        task_id: TaskId,
+        expected: AgentId,
+        actual: Option<AgentId>,
+    },
+    #[error("child task {0} cannot declare dependencies")]
+    ChildTaskHasDependencies(TaskId),
+    #[error("runtime invariant failed: {0}")]
+    Invariant(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct RuntimeSnapshot {
+    tasks: HashMap<TaskId, Task>,
+    running_agents: HashMap<AgentId, TaskId>,
+    agent_mailbox_count: usize,
+    queued_count: usize,
+    running_count: usize,
+}
+
+impl RuntimeSnapshot {
+    pub fn tasks(&self) -> &HashMap<TaskId, Task> {
+        &self.tasks
+    }
+
+    pub fn task(&self, task_id: TaskId) -> Option<&Task> {
+        self.tasks.get(&task_id)
+    }
+
+    pub fn running_agents(&self) -> &HashMap<AgentId, TaskId> {
+        &self.running_agents
+    }
+
+    pub fn agent_mailbox_count(&self) -> usize {
+        self.agent_mailbox_count
+    }
+
+    pub fn queued_count(&self) -> usize {
+        self.queued_count
+    }
+
+    pub fn running_count(&self) -> usize {
+        self.running_count
+    }
+}
+
+#[derive(Clone)]
+pub struct RuntimeHandle {
+    cmd_tx: mpsc::Sender<RuntimeCommand>,
+}
+
+impl RuntimeHandle {
+    pub async fn submit_task(&self, task: Task) -> Result<TaskId, RuntimeError> {
+        self.submit(task, None).await
+    }
+
+    /// Submit child work for a running orchestration agent.
+    ///
+    /// The runtime keeps the parent visible as running but lets it yield its
+    /// bounded execution capacity while it waits for child outcomes.
+    pub async fn submit_child_task(
+        &self,
+        parent_agent: AgentId,
+        task: Task,
+    ) -> Result<TaskId, RuntimeError> {
+        self.submit(task, Some(parent_agent)).await
+    }
+
+    async fn submit(
+        &self,
+        task: Task,
+        yielding_agent: Option<AgentId>,
+    ) -> Result<TaskId, RuntimeError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.cmd_tx
+            .send(RuntimeCommand::SubmitTask {
+                task: Box::new(task),
+                yielding_agent,
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| RuntimeError::Unavailable)?;
+        reply_rx.await.map_err(|_| RuntimeError::ResponseDropped)?
+    }
+
+    pub async fn cancel_task(&self, task_id: TaskId) -> Result<(), RuntimeError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.cmd_tx
+            .send(RuntimeCommand::CancelTask {
+                task_id,
+                reply: Some(reply_tx),
+            })
+            .await
+            .map_err(|_| RuntimeError::Unavailable)?;
+        reply_rx.await.map_err(|_| RuntimeError::ResponseDropped)?
+    }
+
+    pub async fn snapshot(&self) -> Result<RuntimeSnapshot, RuntimeError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.cmd_tx
+            .send(RuntimeCommand::Snapshot { reply: reply_tx })
+            .await
+            .map_err(|_| RuntimeError::Unavailable)?;
+        reply_rx.await.map_err(|_| RuntimeError::ResponseDropped)
+    }
+
+    pub async fn send_to_agent(
+        &self,
+        agent_id: AgentId,
+        message: Message,
+    ) -> Result<(), RuntimeError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.cmd_tx
+            .send(RuntimeCommand::SendToAgent {
+                agent_id,
+                message: Box::new(message),
+                reply: reply_tx,
+            })
+            .await
+            .map_err(|_| RuntimeError::Unavailable)?;
+        reply_rx.await.map_err(|_| RuntimeError::ResponseDropped)?
+    }
+
+    pub async fn shutdown(&self) -> Result<(), RuntimeError> {
+        let (reply_tx, reply_rx) = oneshot::channel();
+        self.cmd_tx
+            .send(RuntimeCommand::Shutdown {
+                reply: Some(reply_tx),
+            })
+            .await
+            .map_err(|_| RuntimeError::Unavailable)?;
+        reply_rx.await.map_err(|_| RuntimeError::ResponseDropped)
+    }
+}
+
+enum RuntimeCommand {
+    SubmitTask {
+        task: Box<Task>,
+        yielding_agent: Option<AgentId>,
+        reply: oneshot::Sender<Result<TaskId, RuntimeError>>,
+    },
+    CancelTask {
+        task_id: TaskId,
+        reply: Option<oneshot::Sender<Result<(), RuntimeError>>>,
+    },
+    Snapshot {
+        reply: oneshot::Sender<RuntimeSnapshot>,
+    },
+    SendToAgent {
+        agent_id: AgentId,
+        message: Box<Message>,
+        reply: oneshot::Sender<Result<(), RuntimeError>>,
+    },
+    Shutdown {
+        reply: Option<oneshot::Sender<()>>,
+    },
+}
+
+enum RuntimeOutcome {
+    AgentCompleted(AgentOutput),
+    AgentFailed {
+        task_id: TaskId,
+        agent_id: AgentId,
+        error: SystemError,
+    },
+    WorkflowFinished {
+        task_id: TaskId,
+        agent_id: AgentId,
+        result: Result<WorkflowResult, SystemError>,
+    },
+}
+
+impl RuntimeOutcome {
+    fn task_id(&self) -> TaskId {
+        match self {
+            Self::AgentCompleted(output) => output.task_id,
+            Self::AgentFailed { task_id, .. } | Self::WorkflowFinished { task_id, .. } => *task_id,
+        }
+    }
+}
+
+pub struct Runtime {
+    event_bus: Arc<EventBus>,
+    scheduler: Arc<RwLock<Scheduler>>,
+    workflow_driver: Arc<dyn WorkflowDriver>,
+    behavior_factory: Arc<dyn BehaviorFactory>,
+    cmd_tx: mpsc::Sender<RuntimeCommand>,
+    cmd_rx: mpsc::Receiver<RuntimeCommand>,
+    outcome_tx: mpsc::Sender<RuntimeOutcome>,
+    outcome_rx: mpsc::Receiver<RuntimeOutcome>,
+    tasks: Arc<RwLock<HashMap<TaskId, Task>>>,
+    running_agents: Arc<RwLock<HashMap<AgentId, TaskId>>>,
+    retry_counts: Arc<RwLock<HashMap<TaskId, u8>>>,
+    agent_mailboxes: Arc<RwLock<HashMap<AgentId, mpsc::Sender<Message>>>>,
+    task_started_at: HashMap<TaskId, Instant>,
+    committing_tasks: HashSet<TaskId>,
+    agent_tasks: JoinSet<()>,
+    workflow_tasks: JoinSet<()>,
+}
+
+impl Runtime {
+    async fn transition_task(&self, task_id: TaskId, next: TaskState) -> Result<(), SystemError> {
+        let mut tasks = self.tasks.write().await;
+        let task = tasks.get_mut(&task_id).ok_or_else(|| {
+            SystemError::Internal(format!("task {task_id} is missing from runtime state"))
+        })?;
+        TaskStateMachine::transition(task, next).map_err(SystemError::Task)
+    }
+
+    async fn task_state(&self, task_id: TaskId) -> Option<TaskState> {
+        self.tasks.read().await.get(&task_id).map(|task| task.state)
+    }
+
+    async fn publish_event(
+        &self,
+        event: Event,
+        agent_id: Option<AgentId>,
+        reasoning: Option<String>,
+    ) {
+        if let Err(error) = self
+            .event_bus
+            .publish(event, agent_id, reasoning, None)
+            .await
+        {
+            error!("failed to publish runtime observation event: {error}");
+        }
+    }
+}
+
+fn scheduler_system_error(error: SchedulerError) -> SystemError {
+    SystemError::Internal(format!("scheduler invariant failed: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::sync::Mutex as StdMutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use async_trait::async_trait;
+    use chrono::Utc;
+    use koteli_shared::event::FileChange;
+    use koteli_shared::id::SnapshotId;
+    use koteli_shared::task::{TaskBudget, ToolPermissions};
+
+    use super::*;
+    use crate::agent::{AgentBehavior, BehaviorCreationError};
+    use crate::message::Mailbox;
+    use crate::validation::{ValidationResult, ValidationStatus};
+
+    struct WaitingBehavior;
+
+    #[async_trait]
+    impl AgentBehavior for WaitingBehavior {
+        async fn execute(
+            &self,
+            mailbox: &mut Mailbox,
+            _bus: &EventBus,
+        ) -> Result<AgentOutput, SystemError> {
+            let mut receiver = mailbox.receiver().ok_or_else(|| {
+                SystemError::Agent(AgentError::SpawnFailed(
+                    "test mailbox receiver unavailable".into(),
+                ))
+            })?;
+            match receiver.recv().await {
+                Some(Message::Shutdown) => {
+                    Err(AgentError::SpawnFailed("cancelled by test".into()).into())
+                }
+                _ => Err(AgentError::SpawnFailed("mailbox closed".into()).into()),
+            }
+        }
+    }
+
+    struct WaitingFactory;
+
+    #[async_trait]
+    impl BehaviorFactory for WaitingFactory {
+        async fn create_behavior(
+            &self,
+            _task: &Task,
+            _agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(Box::new(WaitingBehavior))
+        }
+    }
+
+    struct ImmediateBehavior {
+        task_id: TaskId,
+        agent_id: AgentId,
+        reasoning: String,
+    }
+
+    #[async_trait]
+    impl AgentBehavior for ImmediateBehavior {
+        async fn execute(
+            &self,
+            _mailbox: &mut Mailbox,
+            _bus: &EventBus,
+        ) -> Result<AgentOutput, SystemError> {
+            Ok(AgentOutput {
+                task_id: self.task_id,
+                agent_id: self.agent_id,
+                changes: Vec::new(),
+                reasoning: self.reasoning.clone(),
+                token_usage: 1,
+                latency_ms: 1,
+                model: "test".into(),
+                snapshot_id: SnapshotId::new(),
+            })
+        }
+    }
+
+    struct ImmediateFactory;
+
+    #[async_trait]
+    impl BehaviorFactory for ImmediateFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(Box::new(ImmediateBehavior {
+                task_id: task.id,
+                agent_id,
+                reasoning: "完了".repeat(150),
+            }))
+        }
+    }
+
+    struct ScriptedWorkflow {
+        calls: AtomicUsize,
+        task_order: StdMutex<Vec<TaskId>>,
+        results: StdMutex<VecDeque<Result<WorkflowResult, SystemError>>>,
+    }
+
+    impl ScriptedWorkflow {
+        fn committed() -> Self {
+            Self {
+                calls: AtomicUsize::new(0),
+                task_order: StdMutex::new(Vec::new()),
+                results: StdMutex::new(VecDeque::new()),
+            }
+        }
+
+        fn with_results(results: Vec<Result<WorkflowResult, SystemError>>) -> Self {
+            Self {
+                calls: AtomicUsize::new(0),
+                task_order: StdMutex::new(Vec::new()),
+                results: StdMutex::new(results.into()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl WorkflowDriver for ScriptedWorkflow {
+        async fn complete_task(
+            &self,
+            task: &Task,
+            _agent_id: AgentId,
+            _based_on_snapshot: SnapshotId,
+            _changes: Vec<FileChange>,
+            _reasoning: String,
+        ) -> Result<WorkflowResult, SystemError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.task_order.lock().unwrap().push(task.id);
+            self.results
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Ok(WorkflowResult::Committed(CommitId::new())))
+        }
+    }
+
+    struct HangingWorkflow {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl WorkflowDriver for HangingWorkflow {
+        async fn complete_task(
+            &self,
+            _task: &Task,
+            _agent_id: AgentId,
+            _based_on_snapshot: SnapshotId,
+            _changes: Vec<FileChange>,
+            _reasoning: String,
+        ) -> Result<WorkflowResult, SystemError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            std::future::pending().await
+        }
+    }
+
+    fn task() -> Task {
+        Task {
+            id: TaskId::new(),
+            description: "runtime test".into(),
+            kind: "test".into(),
+            state: TaskState::Pending,
+            priority: 0,
+            dependencies: vec![],
+            owner: None,
+            context_refs: vec![],
+            budget: TaskBudget::default(),
+            created_at: Utc::now(),
+            deadline: None,
+            agent_profile: None,
+            tool_permissions: ToolPermissions::default(),
+            retry_feedback: vec![],
+        }
+    }
+
+    async fn wait_for_state(runtime: &RuntimeHandle, task_id: TaskId, expected: TaskState) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if runtime
+                    .snapshot()
+                    .await
+                    .unwrap()
+                    .task(task_id)
+                    .is_some_and(|task| task.state == expected)
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+
+    async fn stop_runtime(runtime: &RuntimeHandle, runtime_handle: tokio::task::JoinHandle<()>) {
+        runtime.shutdown().await.unwrap();
+        runtime_handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelling_running_task_stops_worker_and_cleans_registries() {
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let workflow = Arc::new(ScriptedWorkflow::committed());
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            scheduler,
+            workflow.clone(),
+            Arc::new(WaitingFactory),
+        );
+        let runtime_api = runtime.handle();
+        let mut events = event_bus.subscribe(crate::event::EventFilter::All);
+        let task = task();
+        let task_id = task.id;
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+
+        runtime_api.submit_task(task).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if matches!(events.recv().await, Ok(Event::TaskStarted(id)) if id == task_id) {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        runtime_api.cancel_task(task_id).await.unwrap();
+        wait_for_state(&runtime_api, task_id, TaskState::Cancelled).await;
+        let snapshot = runtime_api.snapshot().await.unwrap();
+        assert!(snapshot.running_agents().is_empty());
+        assert_eq!(snapshot.agent_mailbox_count(), 0);
+        assert_eq!(workflow.calls.load(Ordering::SeqCst), 0);
+
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[tokio::test]
+    async fn shutdown_cancels_running_tasks_and_joins_workers() {
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let workflow = Arc::new(ScriptedWorkflow::committed());
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            scheduler.clone(),
+            workflow,
+            Arc::new(WaitingFactory),
+        );
+        let runtime_api = runtime.handle();
+        let tasks = runtime.tasks.clone();
+        let running_agents = runtime.running_agents.clone();
+        let mailboxes = runtime.agent_mailboxes.clone();
+        let mut events = event_bus.subscribe(crate::event::EventFilter::All);
+        let task = task();
+        let task_id = task.id;
+        let runtime_task = tokio::spawn(async move { runtime.run().await });
+
+        runtime_api.submit_task(task).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if matches!(events.recv().await, Ok(Event::TaskStarted(id)) if id == task_id) {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+
+        runtime_api.shutdown().await.unwrap();
+        runtime_task.await.unwrap();
+
+        assert_eq!(
+            tasks.read().await.get(&task_id).map(|task| task.state),
+            Some(TaskState::Cancelled)
+        );
+        assert!(running_agents.read().await.is_empty());
+        assert!(mailboxes.read().await.is_empty());
+        assert_eq!(scheduler.read().await.running_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn zero_duration_budget_fails_task_and_cleans_agent() {
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let workflow = Arc::new(ScriptedWorkflow::committed());
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            scheduler,
+            workflow,
+            Arc::new(WaitingFactory),
+        );
+        let runtime_api = runtime.handle();
+        let mut limited = task();
+        limited.budget.max_duration_secs = 0;
+        let task_id = limited.id;
+        let runtime_task = tokio::spawn(async move { runtime.run().await });
+
+        runtime_api.submit_task(limited).await.unwrap();
+        wait_for_state(&runtime_api, task_id, TaskState::Failed).await;
+
+        let snapshot = runtime_api.snapshot().await.unwrap();
+        assert!(snapshot.running_agents().is_empty());
+        assert_eq!(snapshot.agent_mailbox_count(), 0);
+        assert!(
+            event_bus
+                .events_for_task(task_id)
+                .await
+                .iter()
+                .any(|record| {
+                    matches!(
+                        record.event,
+                        Event::TaskFailed(_, SystemError::Task(TaskError::Timeout(_)))
+                    )
+                })
+        );
+
+        stop_runtime(&runtime_api, runtime_task).await;
+    }
+
+    #[tokio::test]
+    async fn deadline_applies_across_agent_and_workflow_execution() {
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let workflow = Arc::new(HangingWorkflow {
+            calls: AtomicUsize::new(0),
+        });
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            scheduler,
+            workflow.clone(),
+            Arc::new(ImmediateFactory),
+        );
+        let runtime_api = runtime.handle();
+        let mut limited = task();
+        limited.deadline = Some(Utc::now() + chrono::Duration::milliseconds(200));
+        let task_id = limited.id;
+        let runtime_task = tokio::spawn(async move { runtime.run().await });
+
+        runtime_api.submit_task(limited).await.unwrap();
+        wait_for_state(&runtime_api, task_id, TaskState::Failed).await;
+
+        assert_eq!(workflow.calls.load(Ordering::SeqCst), 1);
+        assert!(
+            event_bus
+                .events_for_task(task_id)
+                .await
+                .iter()
+                .any(|record| {
+                    matches!(
+                        record.event,
+                        Event::TaskFailed(_, SystemError::Task(TaskError::Timeout(_)))
+                    )
+                })
+        );
+
+        stop_runtime(&runtime_api, runtime_task).await;
+    }
+
+    #[tokio::test]
+    async fn completion_is_applied_once_even_when_observation_receiver_lags() {
+        let event_bus = Arc::new(EventBus::new());
+        let _lagging_receiver = event_bus.subscribe(crate::event::EventFilter::All);
+        for _ in 0..300 {
+            event_bus
+                .publish(Event::Tick, None, None, None)
+                .await
+                .unwrap();
+        }
+
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let workflow = Arc::new(ScriptedWorkflow::committed());
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            scheduler,
+            workflow.clone(),
+            Arc::new(ImmediateFactory),
+        );
+        let runtime_api = runtime.handle();
+        let task = task();
+        let task_id = task.id;
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+
+        runtime_api.submit_task(task).await.unwrap();
+        wait_for_state(&runtime_api, task_id, TaskState::Merged).await;
+
+        assert_eq!(workflow.calls.load(Ordering::SeqCst), 1);
+        let completion_events = event_bus
+            .events_for_task(task_id)
+            .await
+            .into_iter()
+            .filter(|record| matches!(record.event, Event::TaskCompleted(_, _)))
+            .count();
+        assert_eq!(completion_events, 1);
+
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[tokio::test]
+    async fn retry_exhaustion_reaches_terminal_state_and_emits_one_failure() {
+        let validation_failure = || {
+            Ok(WorkflowResult::ValidationFailed {
+                results: vec![ValidationResult {
+                    check_name: "test".into(),
+                    status: ValidationStatus::Failed,
+                    is_hard: false,
+                    message: Some("still broken".into()),
+                }],
+                is_fatal: false,
+            })
+        };
+        let workflow = Arc::new(ScriptedWorkflow::with_results(vec![
+            validation_failure(),
+            validation_failure(),
+        ]));
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            scheduler,
+            workflow.clone(),
+            Arc::new(ImmediateFactory),
+        );
+        let runtime_api = runtime.handle();
+        let mut retrying_task = task();
+        retrying_task.budget.max_retries = 1;
+        let task_id = retrying_task.id;
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+
+        runtime_api.submit_task(retrying_task).await.unwrap();
+        wait_for_state(&runtime_api, task_id, TaskState::RetryExhausted).await;
+
+        assert_eq!(workflow.calls.load(Ordering::SeqCst), 2);
+        let failures = event_bus
+            .events_for_task(task_id)
+            .await
+            .into_iter()
+            .filter_map(|record| match record.event {
+                Event::TaskFailed(_, error) => Some(error),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(failures.len(), 1);
+        assert!(matches!(
+            &failures[0],
+            SystemError::Task(TaskError::RetryExhausted { attempts: 2, .. })
+        ));
+
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[tokio::test]
+    async fn dependent_task_is_released_only_after_dependency_merges() {
+        let workflow = Arc::new(ScriptedWorkflow::committed());
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(2)));
+        let mut runtime = Runtime::new(
+            event_bus,
+            scheduler,
+            workflow.clone(),
+            Arc::new(ImmediateFactory),
+        );
+        let runtime_api = runtime.handle();
+        let dependency = task();
+        let dependency_id = dependency.id;
+        let mut dependent = task();
+        dependent.dependencies.push(dependency_id);
+        let dependent_id = dependent.id;
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+
+        runtime_api.submit_task(dependency).await.unwrap();
+        runtime_api.submit_task(dependent).await.unwrap();
+
+        wait_for_state(&runtime_api, dependency_id, TaskState::Merged).await;
+        wait_for_state(&runtime_api, dependent_id, TaskState::Merged).await;
+        assert_eq!(
+            *workflow.task_order.lock().unwrap(),
+            vec![dependency_id, dependent_id]
+        );
+
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[tokio::test]
+    async fn missing_dependency_submission_is_rejected_without_registration() {
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let workflow = Arc::new(ScriptedWorkflow::committed());
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            scheduler.clone(),
+            workflow,
+            Arc::new(ImmediateFactory),
+        );
+        let runtime_api = runtime.handle();
+        let mut invalid = task();
+        let missing = TaskId::new();
+        invalid.dependencies.push(missing);
+        let task_id = invalid.id;
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+
+        assert_eq!(
+            runtime_api.submit_task(invalid).await,
+            Err(RuntimeError::Scheduler(SchedulerError::MissingDependency {
+                task_id,
+                dependency: missing,
+            }))
+        );
+        assert!(
+            !runtime_api
+                .snapshot()
+                .await
+                .unwrap()
+                .tasks()
+                .contains_key(&task_id)
+        );
+        assert!(!scheduler.read().await.dag().contains_node(task_id));
+
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[tokio::test]
+    async fn child_submission_validates_owner_dependencies_and_running_parent() {
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let workflow = Arc::new(ScriptedWorkflow::committed());
+        let mut runtime = Runtime::new(event_bus, scheduler, workflow, Arc::new(ImmediateFactory));
+        let runtime_api = runtime.handle();
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+        let parent_agent = AgentId::new();
+
+        let wrong_owner = task();
+        let wrong_owner_id = wrong_owner.id;
+        assert_eq!(
+            runtime_api
+                .submit_child_task(parent_agent, wrong_owner)
+                .await,
+            Err(RuntimeError::InvalidChildOwner {
+                task_id: wrong_owner_id,
+                expected: parent_agent,
+                actual: None,
+            })
+        );
+
+        let mut dependent_child = task();
+        dependent_child.owner = Some(parent_agent);
+        dependent_child.dependencies.push(TaskId::new());
+        let dependent_child_id = dependent_child.id;
+        assert_eq!(
+            runtime_api
+                .submit_child_task(parent_agent, dependent_child)
+                .await,
+            Err(RuntimeError::ChildTaskHasDependencies(dependent_child_id))
+        );
+
+        let mut orphan_child = task();
+        orphan_child.owner = Some(parent_agent);
+        let orphan_child_id = orphan_child.id;
+        assert_eq!(
+            runtime_api
+                .submit_child_task(parent_agent, orphan_child)
+                .await,
+            Err(RuntimeError::AgentNotFound(parent_agent))
+        );
+
+        let snapshot = runtime_api.snapshot().await.unwrap();
+        for task_id in [wrong_owner_id, dependent_child_id, orphan_child_id] {
+            assert!(!snapshot.tasks().contains_key(&task_id));
+        }
+
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[tokio::test]
+    async fn submission_does_not_hold_scheduler_while_reading_task_registry() {
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let workflow = Arc::new(ScriptedWorkflow::committed());
+        let mut runtime = Runtime::new(
+            event_bus,
+            scheduler.clone(),
+            workflow,
+            Arc::new(ImmediateFactory),
+        );
+        let runtime_api = runtime.handle();
+        let tasks = runtime.tasks.clone();
+        let dependency = task();
+        let dependency_id = dependency.id;
+        scheduler.write().await.register_task(&dependency).unwrap();
+        tasks.write().await.insert(dependency_id, dependency);
+
+        let mut dependent = task();
+        dependent.dependencies.push(dependency_id);
+        let dependent_id = dependent.id;
+        let tasks_guard = tasks.write().await;
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+
+        let submission_api = runtime_api.clone();
+        let submission = tokio::spawn(async move { submission_api.submit_task(dependent).await });
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if scheduler.read().await.dag().contains_node(dependent_id) {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+
+        drop(tasks_guard);
+        assert_eq!(submission.await.unwrap(), Ok(dependent_id));
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[tokio::test]
+    async fn failed_dependency_cancels_registered_dependent() {
+        let fatal_failure = Ok(WorkflowResult::ValidationFailed {
+            results: vec![ValidationResult {
+                check_name: "fatal".into(),
+                status: ValidationStatus::Failed,
+                is_hard: true,
+                message: Some("cannot continue".into()),
+            }],
+            is_fatal: true,
+        });
+        let workflow = Arc::new(ScriptedWorkflow::with_results(vec![fatal_failure]));
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let mut runtime = Runtime::new(
+            event_bus.clone(),
+            scheduler,
+            workflow.clone(),
+            Arc::new(ImmediateFactory),
+        );
+        let runtime_api = runtime.handle();
+        let dependency = task();
+        let dependency_id = dependency.id;
+        let mut dependent = task();
+        dependent.dependencies.push(dependency_id);
+        let dependent_id = dependent.id;
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+
+        runtime_api.submit_task(dependency).await.unwrap();
+        runtime_api.submit_task(dependent).await.unwrap();
+
+        wait_for_state(&runtime_api, dependency_id, TaskState::Failed).await;
+        wait_for_state(&runtime_api, dependent_id, TaskState::Cancelled).await;
+        assert_eq!(workflow.calls.load(Ordering::SeqCst), 1);
+        assert!(
+            event_bus
+                .events_for_task(dependent_id)
+                .await
+                .iter()
+                .any(|record| matches!(
+                    record.event,
+                    Event::TaskFailed(_, SystemError::Task(TaskError::DependencyFailed { .. }))
+                ))
+        );
+
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+}

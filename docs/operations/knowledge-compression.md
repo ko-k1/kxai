@@ -88,3 +88,11 @@ relevant files change.
 - Including irrelevant global rules
 - Ignoring the token budget
 - Re-compressing per task (same file + kind = same compression)
+
+## Related documents
+
+- [Memory Model](../agents/memory-model.md)
+- [Semantic indexing](../operations/semantic-indexing.md)
+- [Workflow](../core/workflow.md)
+- [Cost-Aware Model Router](../operations/model-router.md)
+- [Chat Compaction Architecture](../architecture/smart-compaction.md)

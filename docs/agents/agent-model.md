@@ -121,7 +121,7 @@ escalate to human with task + error history.
 
 ---
 
-## Related Documents
+## Related documents
 
 | Document | Relationship |
 |----------|-------------|

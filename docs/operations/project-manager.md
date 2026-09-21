@@ -250,7 +250,7 @@ sections.
 
 ---
 
-## Related Documents
+## Related documents
 
 | Document | Relationship |
 |----------|-------------|

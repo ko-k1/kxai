@@ -107,7 +107,7 @@ user chat → AI interprets intent
 
 ---
 
-## Related Documents
+## Related documents
 
 | Document | Relationship |
 |----------|-------------|

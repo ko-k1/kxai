@@ -1,5 +1,5 @@
 ---
-title: Phase 12 Compatibility Release Migration
+title: Phase 12 compatibility release migration
 tags: [migration, compatibility, rust-api, protocol, endpoint, config, session]
 related: [../architecture/project-structure.md, ../architecture/configuration.md]
 priority: required
@@ -307,3 +307,8 @@ measurements, coverage, reproduction commands, and the explicit acceptance of
 transactional session-persistence costs.
 The only toolchain notice is the upstream future-incompatibility report for
 `proc-macro-error2 v2.0.1`.
+
+## Related documents
+
+- [Project structure](../architecture/project-structure.md)
+- [Configuration](../architecture/configuration.md)

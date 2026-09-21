@@ -331,3 +331,9 @@ catalog, model context, prompt, budget, clock, and event sink assembled before
 execution.
 
 **Working Memory** — The current task's active reasoning state. Ephemeral and task-scoped.
+
+## Related documents
+
+- [Documentation Index](INDEX.md)
+- [Document Manifest](document-manifest.md)
+- [Architecture](architecture/architecture.md)

@@ -85,7 +85,7 @@ for episodic, none for working/ephemeral.
 
 ---
 
-## Related Documents
+## Related documents
 
 | Document | Relationship |
 |----------|-------------|

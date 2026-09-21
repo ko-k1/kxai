@@ -1,0 +1,215 @@
+//! Runtime construction, the main command loop, and shutdown sequencing.
+
+use super::*;
+
+impl Runtime {
+    pub fn new(
+        event_bus: Arc<EventBus>,
+        scheduler: Arc<RwLock<Scheduler>>,
+        workflow_driver: Arc<dyn WorkflowDriver>,
+        behavior_factory: Arc<dyn BehaviorFactory>,
+    ) -> Self {
+        let (cmd_tx, cmd_rx) = mpsc::channel(RUNTIME_CHANNEL_CAPACITY);
+        let (outcome_tx, outcome_rx) = mpsc::channel(RUNTIME_CHANNEL_CAPACITY);
+        Self {
+            event_bus,
+            scheduler,
+            workflow_driver,
+            behavior_factory,
+            cmd_tx,
+            cmd_rx,
+            outcome_tx,
+            outcome_rx,
+            tasks: Arc::new(RwLock::new(HashMap::new())),
+            running_agents: Arc::new(RwLock::new(HashMap::new())),
+            retry_counts: Arc::new(RwLock::new(HashMap::new())),
+            agent_mailboxes: Arc::new(RwLock::new(HashMap::new())),
+            task_started_at: HashMap::new(),
+            committing_tasks: HashSet::new(),
+            agent_tasks: JoinSet::new(),
+            workflow_tasks: JoinSet::new(),
+        }
+    }
+
+    pub fn handle(&self) -> RuntimeHandle {
+        RuntimeHandle {
+            cmd_tx: self.cmd_tx.clone(),
+        }
+    }
+
+    pub fn event_bus(&self) -> &Arc<EventBus> {
+        &self.event_bus
+    }
+
+    pub async fn run(&mut self) {
+        info!("koteli runtime starting");
+
+        loop {
+            tokio::select! {
+                command = self.cmd_rx.recv() => {
+                    match command {
+                        Some(RuntimeCommand::SubmitTask {
+                            task,
+                            yielding_agent,
+                            reply,
+                        }) => {
+                            let _ = reply.send(
+                                self.handle_submit_task(*task, yielding_agent).await
+                            );
+                        }
+                        Some(RuntimeCommand::CancelTask { task_id, reply }) => {
+                            info!(task = %task_id, "cancelling task");
+                            let result = self.handle_cancel_task(task_id).await;
+                            if let Some(reply) = reply {
+                                let _ = reply.send(result);
+                            } else if let Err(error) = result {
+                                warn!(task = %task_id, "internal cancellation failed: {error}");
+                            }
+                        }
+                        Some(RuntimeCommand::Snapshot { reply }) => {
+                            let _ = reply.send(self.runtime_snapshot().await);
+                        }
+                        Some(RuntimeCommand::SendToAgent {
+                            agent_id,
+                            message,
+                            reply,
+                        }) => {
+                            let _ =
+                                reply.send(self.deliver_agent_message(agent_id, *message).await);
+                        }
+                        Some(RuntimeCommand::Shutdown { reply }) => {
+                            info!("koteli runtime shutting down");
+                            self.shutdown_runtime().await;
+                            if let Some(reply) = reply {
+                                let _ = reply.send(());
+                            }
+                            break;
+                        }
+                        None => {
+                            info!("koteli runtime command channel closed");
+                            self.shutdown_runtime().await;
+                            break;
+                        }
+                    }
+                }
+                outcome = self.outcome_rx.recv() => {
+                    if let Some(outcome) = outcome {
+                        self.handle_outcome(outcome).await;
+                    }
+                }
+                result = self.agent_tasks.join_next(), if !self.agent_tasks.is_empty() => {
+                    if let Some(Err(error)) = result {
+                        warn!("agent task join failed: {error}");
+                    }
+                }
+                result = self.workflow_tasks.join_next(), if !self.workflow_tasks.is_empty() => {
+                    if let Some(Err(error)) = result {
+                        warn!("workflow task join failed: {error}");
+                    }
+                }
+            }
+        }
+    }
+
+    async fn runtime_snapshot(&self) -> RuntimeSnapshot {
+        let tasks = self.tasks.read().await.clone();
+        let running_agents = self.running_agents.read().await.clone();
+        let agent_mailbox_count = self.agent_mailboxes.read().await.len();
+        let scheduler = self.scheduler.read().await;
+        RuntimeSnapshot {
+            tasks,
+            running_agents,
+            agent_mailbox_count,
+            queued_count: scheduler.queued_count(),
+            running_count: scheduler.running_count(),
+        }
+    }
+
+    async fn deliver_agent_message(
+        &self,
+        agent_id: AgentId,
+        message: Message,
+    ) -> Result<(), RuntimeError> {
+        let sender = self
+            .agent_mailboxes
+            .read()
+            .await
+            .get(&agent_id)
+            .cloned()
+            .ok_or(RuntimeError::AgentNotFound(agent_id))?;
+        sender.try_send(message).map_err(|error| match error {
+            mpsc::error::TrySendError::Full(_) => RuntimeError::AgentMailboxFull(agent_id),
+            mpsc::error::TrySendError::Closed(_) => RuntimeError::AgentMailboxClosed(agent_id),
+        })
+    }
+
+    async fn signal_agent_shutdown(&self) {
+        let mailboxes: Vec<_> = self
+            .agent_mailboxes
+            .read()
+            .await
+            .iter()
+            .map(|(agent_id, sender)| (*agent_id, sender.clone()))
+            .collect();
+        for (agent_id, sender) in mailboxes {
+            if let Err(error) = sender.try_send(Message::Shutdown) {
+                warn!(agent = %agent_id, "failed to deliver runtime shutdown: {error}");
+            }
+        }
+    }
+
+    async fn shutdown_runtime(&mut self) {
+        self.signal_agent_shutdown().await;
+
+        let graceful_agents = async {
+            while let Some(result) = self.agent_tasks.join_next().await {
+                if let Err(error) = result {
+                    warn!("agent task join failed during shutdown: {error}");
+                }
+            }
+        };
+        if tokio::time::timeout(Duration::from_millis(250), graceful_agents)
+            .await
+            .is_err()
+        {
+            self.agent_tasks.shutdown().await;
+        }
+        self.workflow_tasks.shutdown().await;
+
+        let cancellable: Vec<_> = self
+            .tasks
+            .read()
+            .await
+            .values()
+            .filter(|task| task.state.can_transition_to(TaskState::Cancelled))
+            .map(|task| task.id)
+            .collect();
+        for task_id in cancellable {
+            if let Err(error) = self.transition_task(task_id, TaskState::Cancelled).await {
+                error!(task = %task_id, "failed to cancel task during shutdown: {error}");
+                continue;
+            }
+            self.scheduler.write().await.cancel_task(task_id);
+            self.publish_event(
+                Event::TaskFailed(task_id, SystemError::Task(TaskError::Cancelled { task_id })),
+                None,
+                None,
+            )
+            .await;
+        }
+
+        self.running_agents.write().await.clear();
+        self.agent_mailboxes.write().await.clear();
+        self.retry_counts.write().await.clear();
+        self.task_started_at.clear();
+        self.committing_tasks.clear();
+    }
+
+    pub(super) fn signal_shutdown_to(agents: &[(AgentId, mpsc::Sender<Message>)]) {
+        for (agent_id, sender) in agents {
+            if let Err(error) = sender.try_send(Message::Shutdown) {
+                warn!(agent = %agent_id, "failed to deliver task shutdown: {error}");
+            }
+        }
+    }
+}

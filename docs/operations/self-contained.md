@@ -1,5 +1,5 @@
 ---
-title: Self-Contained
+title: Self-contained operation
 tags: [isolation, dependencies, build, cross-platform]
 related: [../architecture/architecture.md, ../core/repository-model.md, ../core/security-model.md, ../architecture/configuration.md]
 glossary: [Configuration, Capability, Sandbox]
@@ -107,3 +107,10 @@ See [Security Model](../core/security-model.md) for the distinction between
 application authorization and an OS sandbox, and
 [0.1.0 Compatibility Migration](../migrations/phase-12-compatibility-release.md) for
 endpoint compatibility.
+
+## Related documents
+
+- [Architecture](../architecture/architecture.md)
+- [Repository Model](../core/repository-model.md)
+- [Security Model](../core/security-model.md)
+- [Configuration](../architecture/configuration.md)

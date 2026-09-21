@@ -134,7 +134,7 @@ enum RecoveryStrategy {
 
 ## Edge Case: Error Cascading
 
-Current runtime behavior (`crates/core/src/runtime.rs`): when a dependency
+Current runtime behavior (`crates/core/src/runtime/`): when a dependency
 reaches a terminal failed/cancelled state, dependents are cancelled — the
 runtime publishes `TaskBlocked` then `TaskFailed(DependencyFailed { task_id,
 reason })` for each blocked dependent. There is no strict/relaxed dependency
@@ -186,3 +186,10 @@ escalate to human if still failing.
 No leader election exists today. The design reserves Raft-style terms:
 conflicting coordinators tie-break, the loser rolls back uncommitted work,
 the log replays from the last consistent checkpoint, and a human is notified.
+
+## Related documents
+
+- [Event system](../core/event-system.md)
+- [Task system](../core/task-system.md)
+- [Failure Mode Catalog](../quality/failure-mode.md)
+- [Observability](../operations/observability.md)

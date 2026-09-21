@@ -241,7 +241,7 @@ New files: `crates/shared/src/{conversation,node,log_entry}.rs` (M1/M4/M5);
 `crates/agents/src/{mcp_client,escalation}.rs` (M3/M8);
 `apps/kotelid/src/mcp_server.rs` (M2). Modified: the three crate roots plus
 `agents/lib.rs` for module registration; `core/event.rs` for the critical-event
-→ Log Store bridge; `core/runtime.rs` for MCP tool execution;
+→ Log Store bridge; `core/runtime/` for MCP tool execution;
 `infrastructure/model/` for a future MCP bridge around the core-owned
 `SamplingBackend` (existing provider adapters stay behind the port);
 `kotelid/{config,main}.rs` for MCP server config and startup.
@@ -273,7 +273,7 @@ New files: `crates/shared/src/{conversation,node,log_entry}.rs` (M1/M4/M5);
 
 ---
 
-## Related Documents
+## Related documents
 
 | Document | Relationship |
 |----------|-------------|

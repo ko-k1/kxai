@@ -86,3 +86,10 @@ and runtime integration for dependency release/failure and shutdown.
 
 See [Task System](task-system.md) for lifecycle ownership and
 [Consistency Model](consistency-model.md) for the current file-level limits.
+
+## Related documents
+
+- [Task system](task-system.md)
+- [Consistency model](consistency-model.md)
+- [Event system](event-system.md)
+- [Workflow](workflow.md)

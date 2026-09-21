@@ -1,5 +1,5 @@
 ---
-title: Event System
+title: Event system
 tags: [events, communication, journal, subscriptions, errors]
 related: [../architecture/architecture.md, ../agents/agent-model.md, scheduler.md, ../operations/observability.md, ../quality/error-handling.md]
 glossary: [Event, Event Bus, Event Journal, Subscription, Reasoning Log, SystemError]

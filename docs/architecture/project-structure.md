@@ -1,5 +1,5 @@
 ---
-title: Project Structure
+title: Project structure
 tags: [project, structure, crates, layout, dependencies]
 related: [architecture.md, configuration.md, ../migrations/phase-12-compatibility-release.md]
 glossary: [Project Structure, Dependency Direction, SamplingBackend, DaemonClient]
@@ -98,7 +98,8 @@ memory/        MemoryLayer/MemoryStore ports (trait only, no implementation)
 message.rs     shared message values
 model/         provider-neutral sampling conversation and context preparation
 repository.rs  Repository port and worker overlay
-runtime.rs     single-writer runtime and RuntimeHandle
+runtime/       single-writer runtime and RuntimeHandle (lifecycle/submit/
+               cancel/outcome/dispatch)
 scheduler.rs   ready-queue and dependency scheduling
 task.rs        state transitions and dependency graph
 tool*.rs       tool contracts and deterministic tool loop
@@ -217,7 +218,7 @@ fallback.
 ## Executable boundaries
 
 - `apps/cli` is a library-backed terminal adapter. `main.rs` owns process
-  concerns; `gateway.rs` adapts typed daemon and local application services;
+  concerns; `gateway/` adapts typed daemon and local application services;
   command modules orchestrate use cases; `output/format.rs` owns deterministic
   text/JSON contracts. Self-contained composition delegates to
   application-owned config/bootstrap.
@@ -254,3 +255,9 @@ See the [0.1.0 compatibility migration guide](../migrations/phase-12-compatibili
 for the consolidated package, protocol, adapter, agent, daemon, client, CLI,
 TUI, GUI, endpoint, configuration, and session migration contract. The
 per-phase guides (Phases 2–11) were retired after the 0.1.0 sign-off.
+
+## Related documents
+
+- [Architecture](architecture.md)
+- [Configuration](configuration.md)
+- [Phase 12 compatibility release migration](../migrations/phase-12-compatibility-release.md)

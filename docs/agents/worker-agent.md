@@ -89,3 +89,10 @@ and one-worker runtime progress.
 
 See the [0.1.0 compatibility migration guide](../migrations/phase-12-compatibility-release.md) for
 the breaking Rust API mapping.
+
+## Related documents
+
+- [Agent Model](agent-model.md)
+- [Workflow](../core/workflow.md)
+- [Security Model](../core/security-model.md)
+- [Phase 12 compatibility release migration](../migrations/phase-12-compatibility-release.md)

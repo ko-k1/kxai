@@ -1,5 +1,5 @@
 ---
-title: Semantic Indexing
+title: Semantic indexing
 tags: [semantic, parsing, ast, symbol, graph]
 related: [../architecture/architecture.md, knowledge-compression.md, ../agents/memory-model.md, ../core/consistency-model.md]
 glossary: [Semantic Index, Symbol Table, Code Graph, Impact Analysis]
@@ -69,3 +69,10 @@ boundary checker proves `koteli-semantic` has no production consumers.
 
 See the [0.1.0 compatibility migration guide](../migrations/phase-12-compatibility-release.md)
 and [Implementation Gaps](../../dev/gaps.md).
+
+## Related documents
+
+- [Architecture](../architecture/architecture.md)
+- [Knowledge Compression](knowledge-compression.md)
+- [Memory Model](../agents/memory-model.md)
+- [Consistency model](../core/consistency-model.md)

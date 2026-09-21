@@ -104,7 +104,7 @@ Those ideas are not runtime capabilities. Reintroducing one requires a
 separate product decision, a retrieval/security contract, bounded storage, and
 tests; it is not part of this refactor.
 
-## Related
+## Related documents
 
 - [Conversational Agent](../agents/conversational-agent.md)
 - [Knowledge Compression](../operations/knowledge-compression.md)
