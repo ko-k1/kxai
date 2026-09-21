@@ -1,32 +1,22 @@
 //! Application-owned composition of interactive chat tools.
 
-mod coding_task;
 mod daemon_agent_task;
 
-pub use coding_task::RunAgentTask;
 pub use daemon_agent_task::DaemonRunAgentTask;
 
 use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use globset::GlobSet;
-use koteli_client::DaemonClient;
 use koteli_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
 use koteli_core::tool::{AgentToolRuntime, Tool, TurnTransaction};
-use koteli_infrastructure::process::{
-    AgentSandboxConfig, AgentShellMode, OciSandboxRunner, ShellPolicy,
-};
-use koteli_infrastructure::repository::FilesystemRepository;
+use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellMode, OciSandboxRunner};
+use koteli_infrastructure::repository::{FilesystemRepository, WorkingTreeRepository};
 use koteli_infrastructure::tools::{
-    AgentIgnorePolicy, AgentIgnoreRepository, Bash, EditFile, GrepCode, ReadFile, SearchFiles,
-    WebFetch, WebSearch, WorkspaceBash, WriteFile,
+    AgentIgnorePolicy, AgentIgnoreRepository, WebFetch, WebSearch, WorkspaceBash,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::task::ToolPermissions;
-use tokio::sync::Mutex;
-
-use crate::daemon::DaemonApplication;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ToolSetupError {
@@ -36,6 +26,26 @@ pub enum ToolSetupError {
     Ignore(String),
     #[error("failed to activate agent shell sandbox: {0}")]
     Sandbox(String),
+}
+
+/// Where an interactive chat keeps the objects backing its workspace.
+///
+/// WHY: this is stated as intent rather than as an injected `Repository`, so
+/// choosing an adapter stays an application decision. Callers are terminal
+/// adapters; letting them supply a port implementation would make every
+/// executable a place where repository semantics are defined.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChatWorkspaceStore {
+    /// Content-addressed objects under the project's `.koteli/store`, giving
+    /// failure-atomic multi-file commits and recoverable history.
+    #[default]
+    Project,
+    /// No project-local store: operate on the working tree directly.
+    ///
+    /// Chatting in a directory is not a request to take ownership of it, so
+    /// this leaves no `.koteli` behind. The cost is that commits are applied
+    /// file by file and there is no history to roll back to.
+    WorkingTreeOnly,
 }
 
 /// Build a transactional interactive workspace. File tools and the optional
@@ -51,7 +61,14 @@ pub fn per_agent_runtime(
     } else {
         AgentShellMode::TransactionalHost
     };
-    per_agent_runtime_with_shell(root_dir, permissions, mode, sandbox, None, web_cache_dir)
+    per_agent_runtime_with_shell(
+        root_dir,
+        permissions,
+        mode,
+        sandbox,
+        ChatWorkspaceStore::default(),
+        web_cache_dir,
+    )
 }
 
 pub fn per_agent_runtime_with_shell(
@@ -59,16 +76,17 @@ pub fn per_agent_runtime_with_shell(
     permissions: ToolPermissions,
     shell_mode: AgentShellMode,
     sandbox: Option<&AgentSandboxConfig>,
-    repository: Option<Arc<dyn Repository>>,
+    store: ChatWorkspaceStore,
     web_cache_dir: Option<&Path>,
 ) -> Result<AgentToolRuntime, ToolSetupError> {
-    let base: Arc<dyn Repository> = if let Some(repo) = repository {
-        repo
-    } else {
-        Arc::new(
+    let base: Arc<dyn Repository> = match store {
+        ChatWorkspaceStore::Project => Arc::new(
             FilesystemRepository::try_create(root_dir.into(), None)
                 .map_err(|error| ToolSetupError::Repository(error.to_string()))?,
-        )
+        ),
+        ChatWorkspaceStore::WorkingTreeOnly => {
+            Arc::new(WorkingTreeRepository::new(root_dir.into()))
+        }
     };
     let policy = Arc::new(
         AgentIgnorePolicy::load(std::path::Path::new(root_dir))
@@ -145,21 +163,6 @@ impl TurnTransaction for ReloadingTransaction {
     }
 }
 
-/// Build the baseline read-only project tool catalog.
-pub fn builtin_tools(
-    root_dir: &str,
-    ignore_set: Option<GlobSet>,
-    web_cache_dir: Option<&Path>,
-) -> Vec<Arc<dyn Tool>> {
-    let mut tools: Vec<Arc<dyn Tool>> = vec![
-        Arc::new(SearchFiles::with_ignore(root_dir, ignore_set.clone())),
-        Arc::new(GrepCode::with_ignore(root_dir, ignore_set)),
-        Arc::new(ReadFile::new(root_dir)),
-    ];
-    tools.extend(web_tools(true, web_cache_dir));
-    tools
-}
-
 /// Read-only web access, enabled only when the profile grants network egress.
 ///
 /// `web_fetch` caches responses in `cache_dir`, so paging through a long page
@@ -178,125 +181,76 @@ fn web_tools(enabled: bool, cache_dir: Option<&Path>) -> Vec<Arc<dyn Tool>> {
     vec![Arc::new(WebSearch::new()) as Arc<dyn Tool>, Arc::new(fetch)]
 }
 
-/// Build a project tool catalog constrained by one agent profile's permissions.
-pub fn per_agent_tools(
-    root_dir: &str,
-    permissions: ToolPermissions,
-    ignore_set: Option<GlobSet>,
-    web_cache_dir: Option<&Path>,
-) -> Vec<Arc<dyn Tool>> {
-    let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
-    if permissions.read {
-        tools.extend([
-            Arc::new(SearchFiles::with_ignore(root_dir, ignore_set.clone())) as Arc<dyn Tool>,
-            Arc::new(GrepCode::with_ignore(root_dir, ignore_set)),
-            Arc::new(ReadFile::new(root_dir)),
-        ]);
-    }
-    if permissions.write {
-        tools.push(Arc::new(EditFile::new(root_dir)));
-        tools.push(Arc::new(WriteFile::new(root_dir)));
-    }
-    if permissions.bash {
-        tools.push(Arc::new(Bash::new(
-            root_dir,
-            ShellPolicy::development_tools(),
-        )));
-    }
-    tools.extend(web_tools(permissions.web, web_cache_dir));
-    tools
-}
-
-/// Build local chat tools with in-process child-task delegation.
-pub fn tools_with_coding(
-    root_dir: &str,
-    application: Arc<DaemonApplication>,
-    ignore_set: Option<GlobSet>,
-    web_cache_dir: Option<&Path>,
-) -> Vec<Arc<dyn Tool>> {
-    let mut tools: Vec<Arc<dyn Tool>> = vec![
-        Arc::new(SearchFiles::with_ignore(root_dir, ignore_set.clone())),
-        Arc::new(GrepCode::with_ignore(root_dir, ignore_set)),
-        Arc::new(ReadFile::new(root_dir)),
-        Arc::new(EditFile::new(root_dir)),
-        Arc::new(WriteFile::new(root_dir)),
-        Arc::new(RunAgentTask::new(application)),
-    ];
-    tools.extend(web_tools(true, web_cache_dir));
-    tools
-}
-
-/// Build chat tools with child-task delegation through a daemon client.
-pub fn tools_with_daemon_agent(
-    root_dir: &str,
-    permissions: ToolPermissions,
-    daemon_client: Arc<Mutex<DaemonClient>>,
-    ignore_set: Option<GlobSet>,
-    web_cache_dir: Option<&Path>,
-) -> Vec<Arc<dyn Tool>> {
-    let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
-    if permissions.read {
-        tools.extend([
-            Arc::new(SearchFiles::with_ignore(root_dir, ignore_set.clone())) as Arc<dyn Tool>,
-            Arc::new(GrepCode::with_ignore(root_dir, ignore_set)),
-            Arc::new(ReadFile::new(root_dir)),
-        ]);
-    }
-    if permissions.write {
-        tools.push(Arc::new(DaemonRunAgentTask::new(daemon_client)));
-        tools.push(Arc::new(EditFile::new(root_dir)));
-        tools.push(Arc::new(WriteFile::new(root_dir)));
-    }
-    if permissions.bash {
-        tools.push(Arc::new(Bash::new(
-            root_dir,
-            ShellPolicy::development_tools(),
-        )));
-    }
-    tools.extend(web_tools(permissions.web, web_cache_dir));
-    tools
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Compose the live interactive runtime over a throwaway working tree.
+    ///
+    /// WHY: `WorkingTreeOnly` keeps a permission assertion from also creating a
+    /// `.koteli/store`, and these tests assert which tools a profile receives,
+    /// not how the repository persists.
+    fn runtime_with(
+        root: &tempfile::TempDir,
+        permissions: ToolPermissions,
+        shell_mode: AgentShellMode,
+    ) -> AgentToolRuntime {
+        per_agent_runtime_with_shell(
+            &root.path().to_string_lossy(),
+            permissions,
+            shell_mode,
+            None,
+            ChatWorkspaceStore::WorkingTreeOnly,
+            None,
+        )
+        .unwrap()
+    }
+
+    fn tool_names(runtime: &AgentToolRuntime) -> Vec<String> {
+        runtime.iter().map(|tool| tool.def().name).collect()
+    }
+
     #[test]
     fn action_capable_tools_are_destructive_by_default() {
-        let tools: Vec<Arc<dyn Tool>> = vec![
-            Arc::new(EditFile::new(".")),
-            Arc::new(WriteFile::new(".")),
-            Arc::new(Bash::new(".", ShellPolicy::development_tools())),
-        ];
+        let root = tempfile::tempdir().unwrap();
+        let runtime = runtime_with(
+            &root,
+            ToolPermissions {
+                read: true,
+                write: true,
+                bash: true,
+                web: true,
+            },
+            AgentShellMode::TransactionalHost,
+        );
 
-        let definitions = tools
-            .iter()
-            .map(|tool| tool.def())
-            .chain(std::iter::once(RunAgentTask::definition()));
-        for definition in definitions {
-            assert!(
-                definition.is_destructive,
-                "{} must require confirmation",
-                definition.name
+        for tool in runtime.iter() {
+            let def = tool.def();
+            let action_capable = matches!(def.name.as_str(), "edit_file" | "write_file" | "bash");
+            assert_eq!(
+                def.is_destructive, action_capable,
+                "{} destructiveness must match its ability to act",
+                def.name
             );
         }
     }
 
     #[test]
     fn read_only_profiles_receive_no_write_or_bash_tools() {
-        let tools = per_agent_tools(
-            ".",
+        let root = tempfile::tempdir().unwrap();
+        let runtime = runtime_with(
+            &root,
             ToolPermissions {
                 read: true,
                 write: false,
                 bash: false,
                 web: true,
             },
-            None,
-            None,
+            AgentShellMode::TransactionalHost,
         );
-        let names: Vec<_> = tools.iter().map(|tool| tool.def().name).collect();
+        let names = tool_names(&runtime);
 
+        assert!(names.iter().any(|name| name == "read_file"));
         assert!(!names.iter().any(|name| name == "write_file"));
         assert!(!names.iter().any(|name| name == "edit_file"));
         assert!(!names.iter().any(|name| name == "bash"));
@@ -304,51 +258,75 @@ mod tests {
 
     #[test]
     fn no_read_profile_receives_no_file_tools() {
-        let tools = per_agent_tools(
-            ".",
+        let root = tempfile::tempdir().unwrap();
+        let runtime = runtime_with(
+            &root,
             ToolPermissions {
                 read: false,
                 write: false,
                 bash: false,
                 web: false,
             },
+            AgentShellMode::TransactionalHost,
+        );
+
+        assert!(tool_names(&runtime).is_empty());
+    }
+
+    #[test]
+    fn bash_permission_without_a_shell_mode_is_rejected() {
+        let root = tempfile::tempdir().unwrap();
+        let outcome = per_agent_runtime_with_shell(
+            &root.path().to_string_lossy(),
+            ToolPermissions {
+                read: true,
+                write: true,
+                bash: true,
+                web: false,
+            },
+            AgentShellMode::Disabled,
             None,
+            ChatWorkspaceStore::WorkingTreeOnly,
             None,
         );
 
-        assert!(tools.is_empty());
+        let Err(error) = outcome else {
+            panic!("bash permission without a shell mode must be rejected");
+        };
+        assert!(matches!(error, ToolSetupError::Sandbox(_)), "{error}");
     }
 
     #[test]
     fn web_tools_follow_the_web_permission() {
-        let granted = per_agent_tools(
-            ".",
+        let root = tempfile::tempdir().unwrap();
+        let granted = runtime_with(
+            &root,
             ToolPermissions {
                 read: true,
                 write: false,
                 bash: false,
                 web: true,
             },
-            None,
-            None,
+            AgentShellMode::TransactionalHost,
         );
-        let denied = per_agent_tools(
-            ".",
+        let denied = runtime_with(
+            &root,
             ToolPermissions {
                 read: true,
                 write: false,
                 bash: false,
                 web: false,
             },
-            None,
-            None,
+            AgentShellMode::TransactionalHost,
         );
-        let names =
-            |tools: &[Arc<dyn Tool>]| tools.iter().map(|tool| tool.def().name).collect::<Vec<_>>();
 
-        assert!(names(&granted).contains(&"web_search".to_string()));
-        assert!(names(&granted).contains(&"web_fetch".to_string()));
-        assert!(!names(&denied).iter().any(|name| name.starts_with("web_")));
+        assert!(tool_names(&granted).contains(&"web_search".to_string()));
+        assert!(tool_names(&granted).contains(&"web_fetch".to_string()));
+        assert!(
+            !tool_names(&denied)
+                .iter()
+                .any(|name| name.starts_with("web_"))
+        );
     }
 
     #[test]
@@ -374,7 +352,7 @@ mod tests {
             },
             AgentShellMode::TransactionalHost,
             None,
-            None,
+            ChatWorkspaceStore::Project,
             None,
         )
         .unwrap();

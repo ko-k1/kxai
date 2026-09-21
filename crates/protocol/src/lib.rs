@@ -5,6 +5,7 @@
 //! Framing and method ownership are native here.
 
 pub mod agent;
+pub mod agent_loop;
 pub mod chat;
 pub mod envelope;
 pub mod error;
@@ -18,6 +19,7 @@ pub mod task;
 pub mod workspace;
 
 pub use agent::*;
+pub use agent_loop::*;
 pub use chat::*;
 pub use envelope::*;
 pub use error::ProtocolError;

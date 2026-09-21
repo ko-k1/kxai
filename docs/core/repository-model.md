@@ -103,6 +103,32 @@ Snapshot lookup metadata is currently process-local. Content/tree objects and
 the commit JSONL are persisted, but reopening a repository does not reconstruct
 all prior `RepoSnapshot` handles for rollback.
 
+### `WorkingTreeRepository`
+
+`WorkingTreeRepository` reads and writes the working tree directly and keeps no
+object store, so it never creates a project-local `.koteli`. Interactive chat
+started in an arbitrary directory uses it: opening a conversation somewhere is
+not a request to take ownership of that directory.
+
+- Commits keep the optimistic-hash preflight, so a change whose `old_hash` no
+  longer matches the file on disk is rejected as a conflict instead of
+  overwriting a concurrent edit.
+- Snapshots retain path/hash/size metadata only, and are released when the
+  proposal built on them commits, so a long session does not accumulate one
+  retained tree per turn.
+- `rollback` and `diff` report that no history exists rather than approximating
+  one. Callers needing undo use `FilesystemRepository`, whose content store
+  keeps the bytes. The chat path does not: `WorkspaceTurnTransaction::rollback`
+  discards its overlay without reaching the base repository.
+- Commits are applied file by file, so an interrupted multi-file commit can
+  leave earlier files written. `FilesystemRepository` is the failure-atomic
+  adapter.
+
+Callers select between the two by intent rather than by constructing an
+adapter: `koteli_application::chat_tools::ChatWorkspaceStore` is `Project` for
+a content-addressed store under `.koteli/store`, or `WorkingTreeOnly` for this
+adapter.
+
 ## Change proposal contract
 
 All concrete adapters validate proposals through `WorkspaceView` before

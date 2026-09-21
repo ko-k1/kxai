@@ -1,18 +1,19 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use globset::GlobSet;
 use koteli_application::daemon::{
-    DaemonApplication, DaemonApplicationError, DaemonRuntime, EventServiceError, EventStreamFilter,
+    ChatSessionError, DaemonApplication, DaemonApplicationError, DaemonRuntime, EventServiceError,
+    EventStreamFilter,
 };
 use koteli_core::chat::ChatBackend;
-use koteli_core::tool::Tool;
 use koteli_protocol::{DaemonStatusResult, SubmitTaskParams, TaskSummary};
 use koteli_shared::id::TaskId;
 
 use crate::error::{CliError, CliResult};
 
-use super::{ChatGateway, EventSubscription, StatusGateway, SubmittedTask, TaskGateway};
+use super::{
+    ChatAgentGateway, ChatGateway, EventSubscription, StatusGateway, SubmittedTask, TaskGateway,
+};
 
 /// In-process implementation backed by the same application services as
 /// `kotelid`; it owns runtime shutdown as part of the adapter lifecycle.
@@ -127,12 +128,53 @@ impl ChatGateway for LocalGateway {
             .await
             .map_err(|error| CliError::internal(anyhow::anyhow!(error)))
     }
+}
 
-    fn chat_tools(&self, root_dir: &str, ignore_set: Option<GlobSet>) -> Vec<Arc<dyn Tool>> {
-        self.runtime
-            .as_ref()
-            .expect("local gateway runtime missing")
-            .local_chat_tools(root_dir, ignore_set)
+#[async_trait]
+impl ChatAgentGateway for LocalGateway {
+    async fn start_agent_turn(
+        &self,
+        params: koteli_protocol::ChatAgentStartParams,
+    ) -> CliResult<koteli_protocol::ChatSessionStartResult> {
+        self.application
+            .chat()
+            .start_agent_turn(params)
+            .await
+            .map_err(map_chat_session_error)
+    }
+
+    async fn attach_session(
+        &self,
+        session_id: &str,
+        cursor: u64,
+        deltas: tokio::sync::mpsc::Sender<koteli_protocol::ChatSessionDelta>,
+    ) -> CliResult<()> {
+        self.application
+            .chat()
+            .attach_session(session_id, cursor, deltas)
+            .await
+            .map(|_| ())
+            .map_err(map_chat_session_error)
+    }
+
+    async fn confirm_agent_tool(
+        &self,
+        params: koteli_protocol::ChatAgentConfirmParams,
+    ) -> CliResult<koteli_protocol::ChatAgentConfirmResult> {
+        Ok(self.application.chat().confirm_agent_tool(params).await)
+    }
+}
+
+/// A turn's own failure is reported through its event stream, so the errors
+/// mapped here are about reaching the turn at all.
+fn map_chat_session_error(error: ChatSessionError) -> CliError {
+    match error {
+        ChatSessionError::NotFound => CliError::Unavailable(error.to_string()),
+        ChatSessionError::ReplayGap { .. } | ChatSessionError::CursorAhead { .. } => {
+            CliError::internal(anyhow::anyhow!(error.to_string()))
+        }
+        ChatSessionError::Detached => CliError::Unavailable(error.to_string()),
+        ChatSessionError::Provider(failure) => CliError::OperationFailed(failure.to_string()),
     }
 }
 

@@ -5,11 +5,13 @@
 //! cannot leak into model execution.
 
 use koteli_core::chat::{
-    ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, LlmRequestContext,
+    ChatEvent, ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, ConfirmationAction,
+    LlmRequestContext,
 };
 use koteli_core::model::ProviderState;
 use koteli_core::tool::{ChatMessage, ChatRole, ToolCall, ToolDef};
 use koteli_protocol as wire;
+use tokio::sync::oneshot;
 
 /// Core-owned values decoded from one chat-completion request.
 #[derive(Debug, Clone)]
@@ -130,7 +132,77 @@ pub fn chat_stream_delta_to_core(delta: wire::ChatStreamDelta) -> ChatStreamDelt
     }
 }
 
-fn chat_message_to_core(message: wire::ChatMessage) -> ChatMessage {
+/// Convert one core agent event to its wire form, surrendering the
+/// confirmation reply channel for the daemon to park.
+///
+/// WHY: `ChatEvent::ConfirmRequest` owns a `oneshot::Sender`, which cannot be
+/// serialized. Returning it beside the wire event makes the split explicit:
+/// the caller must keep the sender alive until a client answers by id.
+/// Dropping it denies the call, which is the safe default.
+pub fn chat_agent_event_from_core(
+    event: ChatEvent,
+) -> (
+    wire::ChatAgentEvent,
+    Option<oneshot::Sender<ConfirmationAction>>,
+) {
+    let wire_event = match event {
+        ChatEvent::Retry(status) => wire::ChatAgentEvent::Retry(chat_retry_from_core(status)),
+        ChatEvent::Token(text) => wire::ChatAgentEvent::Token { text },
+        ChatEvent::ThoughtDelta(text) => wire::ChatAgentEvent::ThoughtDelta { text },
+        ChatEvent::ThoughtCompleted { text, duration } => wire::ChatAgentEvent::ThoughtCompleted {
+            text,
+            // Saturate rather than wrap: a duration past u64 milliseconds is
+            // already meaningless to a client, but a wrapped one reads as fast.
+            duration_ms: u64::try_from(duration.as_millis()).unwrap_or(u64::MAX),
+        },
+        ChatEvent::ToolCallMade { id, name, args } => {
+            wire::ChatAgentEvent::ToolCallMade { id, name, args }
+        }
+        ChatEvent::ToolSuccess { id, output } => wire::ChatAgentEvent::ToolSuccess { id, output },
+        ChatEvent::ToolError { id, name, error } => {
+            wire::ChatAgentEvent::ToolError { id, name, error }
+        }
+        ChatEvent::ConfirmRequest {
+            id,
+            name,
+            details,
+            response,
+        } => {
+            return (
+                wire::ChatAgentEvent::ConfirmRequest { id, name, details },
+                Some(response),
+            );
+        }
+        ChatEvent::TokenUsage(tokens) => wire::ChatAgentEvent::TokenUsage { tokens },
+        ChatEvent::LlmCallCompleted(telemetry) => {
+            wire::ChatAgentEvent::LlmCallCompleted(Box::new(telemetry))
+        }
+        ChatEvent::ContextWarning {
+            estimated_tokens,
+            percent,
+        } => wire::ChatAgentEvent::ContextWarning {
+            estimated_tokens,
+            percent,
+        },
+        ChatEvent::Done => wire::ChatAgentEvent::Done,
+        ChatEvent::Error(failure) => wire::ChatAgentEvent::Error(chat_failure_from_core(failure)),
+    };
+    (wire_event, None)
+}
+
+/// Convert a client's confirmation answer to the core action.
+pub fn confirmation_action_to_core(action: wire::ChatConfirmationAction) -> ConfirmationAction {
+    match action {
+        wire::ChatConfirmationAction::AllowOnce => ConfirmationAction::AllowOnce,
+        wire::ChatConfirmationAction::AllowSession => ConfirmationAction::AllowSession,
+        wire::ChatConfirmationAction::AllowDir => ConfirmationAction::AllowDir,
+        wire::ChatConfirmationAction::AskAgent { message } => ConfirmationAction::AskAgent(message),
+        wire::ChatConfirmationAction::Deny => ConfirmationAction::Deny,
+    }
+}
+
+/// Convert one wire message to its core representation.
+pub fn chat_message_to_core(message: wire::ChatMessage) -> ChatMessage {
     ChatMessage {
         role: match message.role {
             wire::ChatRole::User => ChatRole::User,

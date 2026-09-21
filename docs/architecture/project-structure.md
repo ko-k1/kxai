@@ -56,12 +56,15 @@ state or application/core interfaces rather than constructing adapters.
 CI runs `scripts/check_dependency_boundaries.py`. It reads `cargo metadata` and
 also checks the symbol-level boundaries that manifests cannot express:
 
+- every package, executables included, declares the layers it may compose,
+  and only production edges count (a dev-only edge is a test concern);
+- executables do not implement system-owned ports such as `Repository`;
 - infrastructure does not import client or protocol;
 - agents do not import infrastructure;
 - agents do not resolve provider credentials/backends or use removed Phase 6
   factory/worker symbols;
 - daemon framing comes from protocol rather than client;
-- client wire DTOs come through protocol;
+- wire DTOs are not reintroduced under `crates/shared`;
 - TUI model/view code does not import infrastructure;
 - TUI model/update/view code performs no production filesystem I/O;
 - TUI views do not import session persistence or shell runtime types;
@@ -81,10 +84,11 @@ Owns values that genuinely cross package or process boundaries:
 - strongly typed identifiers;
 - task/event/context/capability values;
 - shared error categories;
-- focused compatibility-backed daemon DTO definition modules for the current
-  Rust-path migration release.
+- the `.koteli` directory layout, including the daemon endpoint path that the
+  daemon writes and clients read.
 
-It does not own runtime behavior or concrete I/O.
+It does not own runtime behavior, concrete I/O, or wire DTOs; daemon protocol
+contracts belong to `koteli-protocol`.
 
 ### `crates/core`
 
@@ -121,13 +125,14 @@ frame.rs   bounded four-byte-length-prefixed JSON codec
 method.rs  typed RpcMethod and stable wire spellings
 agent.rs, chat.rs, envelope.rs, profile.rs, provider.rs, status.rs,
 subscription.rs, task.rs, workspace.rs
-           canonical focused DTO facades
+           focused DTO definitions
 ```
 
-Transport consumers import DTOs from `koteli-protocol`. For one migration
-release, their focused definitions are compatibility-backed by matching
-modules under `koteli_shared::protocol`; this avoids duplicate types and a crate
-cycle. Source checks reject the old path in production consumers.
+This crate defines the wire DTOs; it does not forward them. They are declared
+here and reuse `koteli-shared` IDs, events, errors, and context telemetry
+through the existing one-way `protocol -> shared` edge. `koteli-shared` owns no
+transport types, so a base-crate change cannot alter the wire format. A source
+check rejects reintroducing a protocol module under `crates/shared`.
 
 ### `crates/client`
 
@@ -136,7 +141,7 @@ Owns daemon endpoint discovery and typed TCP client operations:
 ```text
 client.rs        typed RPC/chat/subscription entry points
 connection.rs    private strict request/response framing checks
-discovery.rs     project/user/default candidates and endpoint-file lifetime
+discovery.rs     project/user/default candidates; reads endpoint records
 subscription.rs  cursor checkpoints, reconnect, gap handling, and close
 error.rs         transport, discovery, and protocol-violation errors
 ```
@@ -146,13 +151,20 @@ its host and port. Framing remains owned by `koteli-protocol`, so there is no
 public or private client `transport.rs` compatibility layer and server code
 never depends on client mechanics.
 
+The client only reads endpoint records; `kotelid` writes them. The two halves
+agree through `koteli_shared::config_dir` for the path and `koteli-protocol`
+for the record, so the daemon needs no dependency on the client. Reading is
+the lenient half (legacy records resolve, malformed ones are diagnostics);
+writing is the strict half (only complete current-schema records persist).
+
 ### `crates/infrastructure`
 
 Implements core ports using concrete resources:
 
 ```text
 model/         sampling/chat adapters, provider construction, bounded HTTP
-repository/    in-memory/filesystem adapters and content-addressed stores
+repository/    in-memory/filesystem/working-tree adapters and
+               content-addressed stores
 tools/         project-scoped file, search, and structured-process adapters
 agent_profiles.rs profile/prompt loading with size limits
 process.rs     command policy and execution
@@ -191,7 +203,10 @@ agent/
   backend_registry.rs provider construction, cache, and profile health
   repository_scope.rs workspace capabilities and explicit tool catalog
   factory.rs          ApplicationBehaviorFactory behavior routing
-chat_tools/          local and daemon-backed interactive tool catalogs
+chat_tools/          the interactive workspace runtime: one transactional tool
+                     catalog whose repository adapter callers pick by intent
+                     (`ChatWorkspaceStore`) instead of injecting a port, and
+                     whose agent-ignore policy it loads itself
 daemon/
   application.rs     immutable task/agent/chat/event/status facade
   config.rs          file/override resolution and startup validation
@@ -202,6 +217,10 @@ daemon/
   agents.rs          typed running-agent use cases
   chat.rs            provider-neutral chat use cases
   provider_health.rs provider readiness tracking
+project_context/       repository traversal, path containment, and the
+                       byte-bounded file/directory reads an interactive client
+                       attaches to a turn; returns plain entries and
+                       attachments so no UI type crosses the boundary
 protocol_conversion.rs explicit wire/core chat conversion boundary
 ```
 
@@ -223,15 +242,19 @@ fallback.
   text/JSON contracts. Self-contained composition delegates to
   application-owned config/bootstrap.
 - `apps/kotelid` owns thin TCP/HTTP controllers, listener/connection
-  supervision, endpoint-file lifetime, and rendering the bundled dashboard.
+  supervision, endpoint-file lifetime (`endpoint/file.rs` publishes and
+  conditionally removes the record), and rendering the bundled dashboard.
   Runtime bootstrap and daemon use cases come from `koteli-application`; TCP
-  framing comes directly from `koteli-protocol`.
+  framing comes directly from `koteli-protocol`. `koteli-client` is a
+  dev-dependency only, for round-trip tests against the real client.
 - `apps/tui` separates `app` composition/I/O, `model` state, `update`
   actions/reducer/effects, `session` persistence, owned `daemon`/`shell`
   services, and `view` rendering. `RenderState` owns transcript caches and
   frame geometry; views consume immutable session catalogs and shell
   snapshots. Repository mention traversal, attachment reads, configuration,
-  and session mutation are application-side.
+  and session mutation are application-side: `app/project_context.rs` only
+  ranks and labels what `koteli_application::project_context` returns, so the
+  TUI carries no `koteli-infrastructure` dependency.
 - `apps/gui` is a client-facing GPUI executable with a pure model/reducer,
   active-client daemon gateway, and no agent/provider composition.
 

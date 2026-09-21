@@ -584,6 +584,7 @@ mod tests {
                         reasoning: "live thought".into(),
                         content: String::new(),
                         retry: None,
+                        event: None,
                     },
                 },
             )
@@ -606,6 +607,7 @@ mod tests {
                             message: "network error".into(),
                             reset_partial: true,
                         }),
+                        event: None,
                     },
                 },
             )
@@ -621,6 +623,7 @@ mod tests {
                         reasoning: String::new(),
                         content: "live answer".into(),
                         retry: None,
+                        event: None,
                     },
                 },
             )
@@ -771,6 +774,7 @@ mod tests {
                         reasoning: String::new(),
                         content: "live answer".into(),
                         retry: None,
+                        event: None,
                     },
                 },
             )

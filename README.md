@@ -162,3 +162,4 @@ All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, n
 | [ADR-0002](docs/adr/0002-actor-model.md) | Actor model for agents |
 | [ADR-0003](docs/adr/0003-semantic-locking.md) | Semantic locking over file-level locking (deferred) |
 | [ADR-0004](docs/adr/0004-conversational-agent.md) | Conversational agent with tool use |
+| [ADR-0005](docs/adr/0005-daemon-owned-agent-loop.md) | Daemon-owned agent loop and tool execution |

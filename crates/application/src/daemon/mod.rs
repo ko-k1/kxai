@@ -15,10 +15,10 @@ pub use bootstrap::{
 };
 pub use chat::{ChatService, ChatSessionError};
 pub use config::{
-    DEFAULT_AUTO_COMPACT_THRESHOLD, DEFAULT_HTTP_PORT, DEFAULT_PORT, DEFAULT_PROVIDER,
-    DEFAULT_WORKERS, DaemonConfigError, DaemonConfigOverrides, DaemonFileConfig, RepositoryMode,
-    ResolvedDaemonConfig, load_daemon_config, load_daemon_file, load_user_daemon_file,
-    resolve_daemon_config,
+    AgentSandboxConfig, AgentShellConfig, DEFAULT_AUTO_COMPACT_THRESHOLD, DEFAULT_HTTP_PORT,
+    DEFAULT_PORT, DEFAULT_PROVIDER, DEFAULT_WORKERS, DaemonConfigError, DaemonConfigOverrides,
+    DaemonFileConfig, RepositoryMode, ResolvedDaemonConfig, initialize_project_config,
+    load_daemon_config, load_daemon_file, load_user_daemon_file, resolve_daemon_config,
 };
 pub use error::DaemonApplicationError;
 pub use events::{CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter};

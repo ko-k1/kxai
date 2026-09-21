@@ -4,22 +4,24 @@
 
 Status: **Current generated artifact**.
 
-Direct workspace dependencies from `cargo metadata --no-deps`:
+Direct workspace dependencies from `cargo metadata --no-deps`.
+Only production edges constrain the layering; a dev-only edge exists
+solely in that package's tests.
 
-| Package | Direct workspace dependencies |
-|---|---|
-| `koteli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` |
-| `koteli-agents` | `koteli-core`, `koteli-shared` |
-| `koteli-application` | `koteli-agents`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` |
-| `koteli-cli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` |
-| `koteli-client` | `koteli-protocol`, `koteli-shared` |
-| `koteli-core` | `koteli-shared` |
-| `koteli-gui` | `koteli-client`, `koteli-protocol`, `koteli-shared` |
-| `koteli-infrastructure` | `koteli-core`, `koteli-shared` |
-| `koteli-protocol` | `koteli-shared` |
-| `koteli-semantic` | _(none)_ |
-| `koteli-shared` | _(none)_ |
-| `kotelid` | `koteli-application`, `koteli-client`, `koteli-protocol`, `koteli-shared` |
+| Package | Production | Dev-only |
+|---|---|---|
+| `koteli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-protocol`, `koteli-shared` | _(none)_ |
+| `koteli-agents` | `koteli-core`, `koteli-shared` | _(none)_ |
+| `koteli-application` | `koteli-agents`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` | _(none)_ |
+| `koteli-cli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` | _(none)_ |
+| `koteli-client` | `koteli-protocol`, `koteli-shared` | _(none)_ |
+| `koteli-core` | `koteli-shared` | _(none)_ |
+| `koteli-gui` | `koteli-client`, `koteli-protocol`, `koteli-shared` | _(none)_ |
+| `koteli-infrastructure` | `koteli-core`, `koteli-shared` | _(none)_ |
+| `koteli-protocol` | `koteli-shared` | _(none)_ |
+| `koteli-semantic` | _(none)_ | _(none)_ |
+| `koteli-shared` | _(none)_ | _(none)_ |
+| `kotelid` | `koteli-application`, `koteli-protocol`, `koteli-shared` | `koteli-client` |
 
 ```mermaid
 graph TD
@@ -38,7 +40,6 @@ graph TD
     koteli_application --> koteli
     koteli_client --> koteli
     koteli_core --> koteli
-    koteli_infrastructure --> koteli
     koteli_protocol --> koteli
     koteli_shared --> koteli
     koteli_core --> koteli_agents
@@ -65,10 +66,11 @@ graph TD
     koteli_shared --> koteli_infrastructure
     koteli_shared --> koteli_protocol
     koteli_application --> kotelid
-    koteli_client --> kotelid
     koteli_protocol --> kotelid
     koteli_shared --> kotelid
+    koteli_client -.-> kotelid
 ```
 
-An arrow points from a direct dependency to its consumer. External
+An arrow points from a direct dependency to its consumer. Solid
+arrows are production edges; dotted arrows are dev-only. External
 crates are intentionally omitted.

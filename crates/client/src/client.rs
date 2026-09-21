@@ -4,8 +4,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use koteli_protocol::{
-    AgentIdParams, AgentKilledResult, AgentProfileEntry, ChatCompletionDelta, ChatCompletionParams,
-    ChatCompletionResult, ChatSessionAttachParams, ChatSessionCancelParams,
+    AgentIdParams, AgentKilledResult, AgentProfileEntry, ChatAgentConfirmParams,
+    ChatAgentConfirmResult, ChatAgentStartParams, ChatCompletionDelta, ChatCompletionParams,
+    ChatCompletionResult, ChatConfirmationAction, ChatSessionAttachParams, ChatSessionCancelParams,
     ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
     ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
     ChatStreamDelta, DaemonEndpoint, DaemonStatusResult, RequestEnvelope, RpcMethod,
@@ -347,6 +348,39 @@ impl DaemonClient {
         self.call(RpcMethod::ChatSessionStart, params).await
     }
 
+    /// Start a daemon-run agent turn.
+    ///
+    /// The daemon owns the tool loop and executes tools against
+    /// `params.root`, so the turn continues after this client exits. Attach to
+    /// the returned session to observe it.
+    pub async fn chat_agent_start(
+        &mut self,
+        params: ChatAgentStartParams,
+    ) -> Result<ChatSessionStartResult, ClientError> {
+        self.call(RpcMethod::ChatAgentStart, params).await
+    }
+
+    /// Answer one confirmation request raised by a daemon agent turn.
+    ///
+    /// A `delivered: false` result means the turn stopped waiting — it expired
+    /// or another client answered first — not that the request was malformed.
+    pub async fn chat_agent_confirm(
+        &mut self,
+        session_id: impl Into<String>,
+        confirmation_id: impl Into<String>,
+        action: ChatConfirmationAction,
+    ) -> Result<ChatAgentConfirmResult, ClientError> {
+        self.call(
+            RpcMethod::ChatAgentConfirm,
+            ChatAgentConfirmParams {
+                session_id: session_id.into(),
+                confirmation_id: confirmation_id.into(),
+                action,
+            },
+        )
+        .await
+    }
+
     /// Inspect retained state for a running or recently completed session.
     pub async fn chat_session_get(
         &mut self,
@@ -583,6 +617,12 @@ mod tests {
         ))
     }
 
+    /// Put an endpoint record on disk; the daemon owns real publication.
+    fn stage_endpoint(path: &Path, endpoint: &DaemonEndpoint) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, serde_json::to_vec_pretty(endpoint).unwrap()).unwrap();
+    }
+
     fn status_result() -> serde_json::Value {
         serde_json::json!({
             "running_tasks": 0,
@@ -627,13 +667,8 @@ mod tests {
         let project_endpoint =
             persisted_endpoint("127.0.0.1", closed_port("127.0.0.1").await, "project");
         let user_endpoint = persisted_endpoint("127.0.0.1", closed_port("127.0.0.1").await, "user");
-        discovery::write_endpoint_file(&root, &project_endpoint).unwrap();
-        fs::create_dir_all(user_path.parent().unwrap()).unwrap();
-        fs::write(
-            &user_path,
-            serde_json::to_vec_pretty(&user_endpoint).unwrap(),
-        )
-        .unwrap();
+        stage_endpoint(&discovery::daemon_endpoint_path(&root), &project_endpoint);
+        stage_endpoint(&user_path, &user_endpoint);
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let live_endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
@@ -854,6 +889,7 @@ mod tests {
                         reasoning: String::new(),
                         content: "live".into(),
                         retry: None,
+                        event: None,
                     },
                 },
             )

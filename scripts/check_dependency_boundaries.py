@@ -29,23 +29,69 @@ ALLOWED_INTERNAL_DEPENDENCIES: dict[str, set[str]] = {
         "koteli-infrastructure",
         "koteli-agents",
     },
-    "koteli-semantic": set(),
+    # Executables are composition roots, but "composition root" is not a blank
+    # cheque: each one still declares the layers it is allowed to compose.
+    # WHY: the pre-Phase-13 map covered crates/ only, so every app-level
+    # boundary drift (TUI adapters, daemon->client) was invisible to CI.
+    "kotelid": {"koteli-shared", "koteli-protocol", "koteli-application"},
+    # WHY: `koteli-core` sits below apps in the enforced direction, so a client
+    # depending on it is downward, not an inversion. The TUI already uses the
+    # pattern SYSTEM_OWNED_PORTS blesses below -- an RPC-backed ChatBackend
+    # (`DaemonChatBackend` reaches the provider only via `chat_completion`) with
+    # client-local tools over the user's own workspace. `koteli-cli` has carried
+    # this edge since the app-level map was written; omitting it for `koteli`
+    # described the same architecture as debt in one app and policy in the other.
+    "koteli": {
+        "koteli-shared",
+        "koteli-core",
+        "koteli-protocol",
+        "koteli-client",
+        "koteli-application",
+    },
+    "koteli-gui": {"koteli-shared", "koteli-protocol", "koteli-client"},
+    "koteli-cli": {
+        "koteli-shared",
+        "koteli-protocol",
+        "koteli-core",
+        "koteli-client",
+        "koteli-infrastructure",
+        "koteli-application",
+    },
 }
+
+# Production dependency edges that violate the map above and are not yet
+# repaired. Each entry is a ratchet, not an excuse: an edge listed here does
+# not fail the build, but an entry that no longer matches a real edge DOES
+# fail, so the list can only shrink. Remove the entry in the phase that
+# removes the dependency.
+KNOWN_BOUNDARY_DEBT: dict[tuple[str, str], str] = {}
+
+# Core ports that describe system-owned resources. An executable implementing
+# one is not composing the system, it is re-implementing it -- which is how a
+# second FilesystemRepository reached production with every boundary check
+# passing. ChatBackend and Tool are deliberately absent: an RPC-backed
+# ChatBackend and client-local Tools are the correct client-side pattern.
+SYSTEM_OWNED_PORTS = (
+    "Repository",
+    "SamplingBackend",
+    "ValidationPipeline",
+    "WorkflowDriver",
+    "BehaviorFactory",
+    "EventJournal",
+)
+PORT_IMPL = re.compile(
+    r"^impl(?:<[^>]*>)?\s+(?:" + "|".join(SYSTEM_OWNED_PORTS) + r")\s+for\s+",
+    re.MULTILINE,
+)
+# Known port re-implementations inside apps/, keyed by path. Same ratchet rule
+# as KNOWN_BOUNDARY_DEBT: a stale entry fails the check.
+KNOWN_PORT_IMPL_DEBT: dict[str, str] = {}
 
 # Metadata cannot identify which module supplied a symbol. These narrow source
 # checks protect the Phase 3 composition boundaries that matter at symbol level.
 FORBIDDEN_SOURCE_IMPORTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("crates/agents/src", ("koteli_infrastructure",)),
     ("crates/infrastructure/src", ("koteli_client", "koteli_protocol")),
-    ("crates/client/src", ("koteli_shared::protocol",)),
-    ("crates/core/src", ("koteli_shared::protocol",)),
-    ("crates/agents/src", ("koteli_shared::protocol",)),
-    ("crates/infrastructure/src", ("koteli_shared::protocol",)),
-    ("crates/application/src", ("koteli_shared::protocol",)),
-    ("apps/cli/src", ("koteli_shared::protocol",)),
-    ("apps/kotelid/src", ("koteli_shared::protocol",)),
-    ("apps/tui/src", ("koteli_shared::protocol",)),
-    ("apps/gui/src", ("koteli_shared::protocol",)),
     ("apps/kotelid/src", ("koteli_client::transport",)),
     ("apps/kotelid/src", ("koteli_core", "koteli_infrastructure")),
     ("apps/tui/src/model", ("koteli_infrastructure",)),
@@ -188,11 +234,16 @@ def workspace_dependency_graph(
         if package["id"] in workspace_members
     }
     workspace_names = set(workspace_packages)
+    # WHY: only production edges constrain the layering. cargo reports `kind:
+    # null` for [dependencies] and "dev"/"build" otherwise; judging a
+    # dev-dependency by the production map would forbid legitimate integration
+    # tests (e.g. kotelid exercising its own server through the real client).
     return {
         name: {
             dependency["name"]
             for dependency in package["dependencies"]
             if dependency["name"] in workspace_names
+            and dependency.get("kind") is None
         }
         for name, package in workspace_packages.items()
     }
@@ -204,16 +255,54 @@ def dependency_errors(graph: dict[str, set[str]]) -> list[str]:
     for package in sorted(missing):
         errors.append(f"required workspace package is missing: {package}")
 
+    observed_debt: set[tuple[str, str]] = set()
     for package, allowed in ALLOWED_INTERNAL_DEPENDENCIES.items():
         unexpected = graph.get(package, set()) - allowed
         for dependency in sorted(unexpected):
+            edge = (package, dependency)
+            if edge in KNOWN_BOUNDARY_DEBT:
+                observed_debt.add(edge)
+                continue
             errors.append(f"{package} must not depend on {dependency}")
+
+    # Ratchet: a debt entry that no longer describes a real edge must be
+    # deleted, otherwise the list silently stops shrinking and the next
+    # regression hides behind a stale exemption.
+    for edge, reason in sorted(KNOWN_BOUNDARY_DEBT.items()):
+        if edge in observed_debt:
+            continue
+        package, dependency = edge
+        errors.append(
+            f"stale KNOWN_BOUNDARY_DEBT entry {package} -> {dependency}: the "
+            f"dependency is gone, so remove the entry ({reason})"
+        )
     for package, dependencies in graph.items():
         if package != "koteli-semantic" and "koteli-semantic" in dependencies:
             errors.append(
                 f"{package} must not depend on quarantined koteli-semantic"
             )
     return errors
+
+
+def wire_dto_ownership_errors() -> list[str]:
+    """Keep wire DTOs owned by koteli-protocol rather than koteli-shared.
+
+    The definitions used to live in `koteli_shared::protocol` behind re-export
+    stubs, justified as avoiding a crate cycle that the edge direction made
+    impossible. Consumers importing the old path is no longer expressible -- the
+    module is gone, so the compiler rejects it. What is still expressible, and
+    what this guards, is putting transport types back into the base crate.
+    """
+    compat_module = ROOT / "crates/shared/src/protocol"
+    if not (compat_module.exists() or (compat_module.with_suffix(".rs")).exists()):
+        return []
+    return [
+        (
+            "crates/shared/src/protocol reintroduces wire DTOs in the base crate; "
+            "transport contracts belong to koteli-protocol, which already depends "
+            "on koteli-shared"
+        )
+    ]
 
 
 def source_import_errors() -> list[str]:
@@ -498,6 +587,42 @@ def gui_boundary_errors() -> list[str]:
     return errors
 
 
+def port_implementation_errors() -> list[str]:
+    """Keep system-owned core ports implemented below the executable layer."""
+    errors: list[str] = []
+    observed_debt: set[str] = set()
+    for path in (ROOT / "apps").rglob("*.rs"):
+        relative_parts = path.relative_to(ROOT).parts
+        if "tests" in relative_parts or path.name in (
+            "test_support.rs",
+            "tests.rs",
+        ):
+            continue
+        source = path.read_text(encoding="utf-8")
+        production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+        match = PORT_IMPL.search(production_source)
+        if match is None:
+            continue
+        display_path = path.relative_to(ROOT).as_posix()
+        if display_path in KNOWN_PORT_IMPL_DEBT:
+            observed_debt.add(display_path)
+            continue
+        line = production_source.count("\n", 0, match.start()) + 1
+        errors.append(
+            f"{display_path}:{line} implements a system-owned core port "
+            f"({match.group(0).strip()}); consume the application service "
+            "instead of re-implementing the adapter"
+        )
+
+    for display_path, reason in sorted(KNOWN_PORT_IMPL_DEBT.items()):
+        if display_path not in observed_debt:
+            errors.append(
+                f"stale KNOWN_PORT_IMPL_DEBT entry {display_path}: the port "
+                f"implementation is gone, so remove the entry ({reason})"
+            )
+    return errors
+
+
 def semantic_boundary_errors(graph: dict[str, set[str]]) -> list[str]:
     """Keep the experimental semantic crate disconnected from production."""
     errors: list[str] = []
@@ -513,6 +638,7 @@ def semantic_boundary_errors(graph: dict[str, set[str]]) -> list[str]:
 def main() -> int:
     graph = workspace_dependency_graph(cargo_metadata())
     errors = dependency_errors(graph)
+    errors.extend(wire_dto_ownership_errors())
     errors.extend(source_import_errors())
     errors.extend(raw_rpc_method_errors())
     errors.extend(production_mock_type_errors())
@@ -522,6 +648,7 @@ def main() -> int:
     errors.extend(cli_composition_errors())
     errors.extend(tui_boundary_errors())
     errors.extend(gui_boundary_errors())
+    errors.extend(port_implementation_errors())
     errors.extend(semantic_boundary_errors(graph))
 
     if errors:

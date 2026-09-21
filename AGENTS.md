@@ -79,7 +79,7 @@ Flag only what CI cannot: boundary violations below, missing success/failure tes
 - `cargo fmt` required; match surrounding style, no drive-by reformats.
 - No panics in LLM adapter / repository / scheduler paths — return typed errors. Reason: those paths run inside the daemon event loop; a panic kills orchestration instead of one task.
 - `koteli-core` has no provider, filesystem, client, protocol, daemon, or executable dependency.
-- Transport consumers import DTOs from `koteli-protocol`, never `koteli_shared::protocol` (one-release compat bridge only). Framing is owned by `koteli-protocol`; no client `transport.rs` wrappers; server never depends on client mechanics.
+- `koteli-protocol` defines the wire DTOs and framing; `koteli-shared` owns no transport types. No client `transport.rs` wrappers; server never depends on client mechanics.
 - `koteli-agents` never does provider env/key lookup, never touches `koteli-infrastructure`, never uses removed `WorkerAgent`/`AppBehaviorFactory`/`set_runtime` symbols. Reason: agents are pure behavior; wiring lives in `application` / binary roots.
 - CLI is an adapter: no `Runtime`/`EventBus`/`Scheduler::new`, no direct provider/filesystem/validation assembly below the binary root; no `process::exit` in `commands/`. Raw RPC method strings forbidden — use `koteli_protocol::RpcMethod`.
 - TUI `model`/`update`/`view` do no production filesystem I/O, import no infrastructure, own no frame caches/geometry/hover state (those live in `RenderState`). Views render immutable snapshots, never `SessionStore`/`ShellSession` directly. Chat/event channels are bounded only. Reason: unbounded channels + direct I/O freeze the terminal under load.
@@ -99,7 +99,6 @@ Flag only what CI cannot: boundary violations below, missing success/failure tes
 
 - Daemon ports: TCP `:42137` is the wire default; HTTP examples use `:42138`/`8080` overrides — check the flag before assuming. Tests must not hardcode either.
 - `terminal_acceptance` looks like a normal test target but spawns ConPTY + a real daemon; running it in a full-suite loop wastes minutes. Prefer reducer/buffer tests.
-- `koteli_shared::protocol` still compiles but is the compat bridge — new code using it fails boundary checks.
 - After any `Cargo.toml` change, `docs/generated/crate-dependencies.md` goes stale; regenerate and re-run `--check` (see Definition of Done).
 - Markdown: keep repo-local links valid and mark aspirational work `Future`, never shipped. Follow `docs/document-manifest.md` when creating/modifying docs.
 

@@ -241,7 +241,6 @@ impl App {
     pub(in crate::app) fn refresh_chat_runtime(&mut self) {
         let root = self.session.current_dir.clone();
         let project_root = resolve_project_root(Path::new(&root));
-        let ignore_set = koteli_infrastructure::tools::load_agentignore(&project_root);
         let daemon_client = self.connection.daemon.daemon_client();
         let daemon_root = self.connection.daemon.get_project_root().map(str::to_owned);
         let profiles = self.connection.daemon.get_agent_profiles().clone();
@@ -261,7 +260,6 @@ impl App {
                 profiles
                     .get(agent.profile_name())
                     .map(|profile| profile.tool_permissions),
-                ignore_set.clone(),
             );
             let Ok(tools) = tools else {
                 continue;

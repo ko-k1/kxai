@@ -15,7 +15,7 @@ use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
 use koteli_protocol::ProviderStatus;
 use koteli_shared::id::AgentId;
-use koteli_shared::task::Task;
+use koteli_shared::task::{Task, ToolPermissions};
 
 use super::backend_registry::{BackendRegistry, BackendResolutionError};
 use super::profile_resolver::{AgentProfileResolver, ProfileResolutionError};
@@ -27,6 +27,9 @@ pub struct ResolvedChatBackend {
     pub model: String,
     pub prompt: Option<String>,
     pub context_window: Option<u64>,
+    /// Tools the profile grants, or `None` when no profile was named and
+    /// the caller decides its own default.
+    pub permissions: Option<ToolPermissions>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -163,6 +166,7 @@ impl ApplicationBehaviorFactory {
             model: backend.model,
             prompt: profile.prompt.map(str::to_owned),
             context_window: profile.context_window,
+            permissions: profile.profile.map(|profile| profile.tool_permissions),
         })
     }
 

@@ -34,6 +34,11 @@ pub enum RpcMethod {
     ChatSessionResolve,
     /// Cancel a daemon-owned chat session by conversation id.
     ChatSessionCancel,
+    /// Run a full conversational agent turn inside the daemon, streaming
+    /// tool calls and confirmations as session deltas.
+    ChatAgentStart,
+    /// Answer one confirmation request parked by a daemon agent turn.
+    ChatAgentConfirm,
     /// Fetch a coherent daemon status snapshot.
     DaemonStatus,
     /// Open a task-scoped transactional workspace.
@@ -69,6 +74,8 @@ impl RpcMethod {
             Self::ChatSessionGet => "chat_session.get",
             Self::ChatSessionResolve => "chat_session.resolve",
             Self::ChatSessionCancel => "chat_session.cancel",
+            Self::ChatAgentStart => "chat_agent.start",
+            Self::ChatAgentConfirm => "chat_agent.confirm",
             Self::DaemonStatus => "daemon_status",
             Self::WorkspaceOpen => "workspace.open",
             Self::WorkspaceCall => "workspace.call",
@@ -111,6 +118,8 @@ impl FromStr for RpcMethod {
             "chat_session.get" => Ok(Self::ChatSessionGet),
             "chat_session.resolve" => Ok(Self::ChatSessionResolve),
             "chat_session.cancel" => Ok(Self::ChatSessionCancel),
+            "chat_agent.start" => Ok(Self::ChatAgentStart),
+            "chat_agent.confirm" => Ok(Self::ChatAgentConfirm),
             "daemon_status" => Ok(Self::DaemonStatus),
             "workspace.open" => Ok(Self::WorkspaceOpen),
             "workspace.call" => Ok(Self::WorkspaceCall),
@@ -145,6 +154,8 @@ mod tests {
             RpcMethod::ChatSessionGet,
             RpcMethod::ChatSessionResolve,
             RpcMethod::ChatSessionCancel,
+            RpcMethod::ChatAgentStart,
+            RpcMethod::ChatAgentConfirm,
             RpcMethod::DaemonStatus,
             RpcMethod::WorkspaceOpen,
             RpcMethod::WorkspaceCall,

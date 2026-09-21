@@ -828,6 +828,22 @@ referenced_by: [agents/conversational-agent.md]
 contains_decisions: true
 ```
 
+### adr/0005-daemon-owned-agent-loop.md
+```yaml
+title: ADR-0005 Daemon-Owned Agent Loop
+task_type: decision
+priority: required
+reading_order: 5
+status: Accepted
+concepts:
+  - Decision: Run the conversational agent loop and its tools inside the daemon
+  - Rationale: One owner of tool execution; turns survive the client that started them
+  - Consequences: Serializable ChatAgentEvent, confirmations parked by id with an expiry
+depends_on: [adr/0004-conversational-agent.md, agents/conversational-agent.md]
+referenced_by: [adr/0004-conversational-agent.md]
+contains_decisions: true
+```
+
 ---
 
 ## Reading Paths

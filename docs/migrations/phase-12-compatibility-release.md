@@ -80,11 +80,12 @@ state afterward.
 ### Protocol DTO ownership
 
 Transport consumers import request/response/task/status/profile/provider and
-subscription DTOs from `koteli_protocol`. The current focused protocol modules
-are definition-compatible with matching `koteli_shared::protocol` modules to
-avoid a crate cycle during this migration release. New production consumers
-must use `koteli_protocol`; the dependency checker rejects the old shared path
-outside the compatibility owner.
+subscription DTOs from `koteli_protocol`, which defines them. The
+`koteli_shared::protocol` compatibility modules that briefly re-exported these
+types have been removed: the crate cycle they were introduced to avoid was not
+possible, because `koteli-protocol` already depends on `koteli-shared` and the
+DTOs only ever borrowed downward. Rust paths are unchanged — every type is
+still reached as `koteli_protocol::<Type>` — and the wire format is untouched.
 
 Raw RPC strings outside `koteli-protocol::RpcMethod` are unsupported in
 production code.
@@ -204,10 +205,12 @@ The endpoint helper aliases below are deprecated for this migration release:
 | `default_daemon_info()` | `default_daemon_endpoint()` |
 | `daemon_port_path()` | `daemon_endpoint_path()` |
 | `read_port_file()` | `read_endpoint_file()` |
-| `write_port_file()` | `write_endpoint_file()` |
-| `write_user_port_file()` | `write_user_endpoint_file()` |
-| `remove_port_file_if_matches()` | `remove_endpoint_file_if_matches()` |
-| `remove_user_port_file()` | `remove_user_endpoint_file()` |
+
+The write and remove helpers (`write_port_file()`, `write_user_port_file()`,
+`remove_port_file_if_matches()`, `remove_user_port_file()`, and their
+`*_endpoint_file` replacements) are gone from `koteli-client` entirely.
+Publishing an endpoint is the daemon's job and now lives in `kotelid`; the
+client reads records but never writes them.
 
 ## Configuration migration
 

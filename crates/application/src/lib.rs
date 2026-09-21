@@ -3,6 +3,7 @@
 pub mod agent;
 pub mod chat_tools;
 pub mod daemon;
+pub mod project_context;
 pub mod protocol_conversion;
 pub mod workspace;
 

@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use globset::GlobSet;
 use koteli_core::chat::ChatBackend;
-use koteli_core::tool::Tool;
-use koteli_protocol::{DaemonStatusResult, SubmitTaskParams, TaskSummary};
+use koteli_protocol::{
+    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatSessionDelta,
+    ChatSessionStartResult, DaemonStatusResult, SubmitTaskParams, TaskSummary,
+};
 use koteli_shared::event::EventRecord;
 use koteli_shared::id::{AgentId, TaskId};
 
@@ -44,7 +45,36 @@ pub trait StatusGateway: Send {
 #[async_trait]
 pub trait ChatGateway: Send {
     async fn chat_backend(&self) -> CliResult<Arc<dyn ChatBackend>>;
-    fn chat_tools(&self, root_dir: &str, ignore_set: Option<GlobSet>) -> Vec<Arc<dyn Tool>>;
+}
+
+/// Drives a conversational agent turn that runs behind the daemon boundary.
+///
+/// WHY: the tool loop, its file writes, and its shell commands all execute on
+/// the far side of this trait. The CLI only starts a turn, renders what comes
+/// back, and answers confirmations by id — so closing the CLI mid-turn cannot
+/// abandon a half-applied workspace change.
+///
+/// Methods take `&self` because a caller must answer a confirmation while it is
+/// still attached to the same turn's stream.
+#[async_trait]
+pub trait ChatAgentGateway: Send + Sync {
+    async fn start_agent_turn(
+        &self,
+        params: ChatAgentStartParams,
+    ) -> CliResult<ChatSessionStartResult>;
+
+    /// Stream deltas from `cursor` until the turn reaches a terminal state.
+    async fn attach_session(
+        &self,
+        session_id: &str,
+        cursor: u64,
+        deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
+    ) -> CliResult<()>;
+
+    async fn confirm_agent_tool(
+        &self,
+        params: ChatAgentConfirmParams,
+    ) -> CliResult<ChatAgentConfirmResult>;
 }
 
 #[async_trait]

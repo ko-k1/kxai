@@ -5,7 +5,6 @@ edition.workspace = true
 
 [dependencies]
 koteli-shared = { path = "../../crates/shared" }
-koteli-client = { path = "../../crates/client" }
 koteli-protocol = { path = "../../crates/protocol" }
 koteli-application = { path = "../../crates/application" }
 tokio = { workspace = true, features = ["full"] }
@@ -18,6 +17,9 @@ tower-http.workspace = true
 futures.workspace = true
 tracing-subscriber.workspace = true
 anyhow.workspace = true
+tempfile.workspace = true
 
 [dev-dependencies]
-tempfile.workspace = true
+# WHY: the daemon is tested against the real client, but never depends on it
+# in production -- the server must not be built on a consumer-side adapter.
+koteli-client = { path = "../../crates/client" }

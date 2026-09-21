@@ -2,9 +2,9 @@
 
 use koteli_application::daemon::{ChatService, ChatSessionError};
 use koteli_protocol::{
-    ChatCompletionParams, ChatSessionAttachParams, ChatSessionCancelParams, ChatSessionDeltaFrame,
-    ChatSessionIdParams, ChatSessionResolveParams, ProtocolErrorCode, RequestEnvelope,
-    ResponseEnvelope,
+    ChatAgentConfirmParams, ChatAgentStartParams, ChatCompletionParams, ChatSessionAttachParams,
+    ChatSessionCancelParams, ChatSessionDeltaFrame, ChatSessionIdParams, ChatSessionResolveParams,
+    ProtocolErrorCode, RequestEnvelope, ResponseEnvelope,
 };
 use tokio::sync::mpsc;
 use tracing::warn;
@@ -68,6 +68,43 @@ pub(super) async fn start_session(
         Ok(result) => serialized_response(request.id, result),
         Err(error) => session_error_response(request.id, error),
     }
+}
+
+pub(super) async fn start_agent_turn(
+    request: &RequestEnvelope,
+    service: &ChatService,
+) -> ResponseEnvelope {
+    let params: ChatAgentStartParams = match parse_params(request) {
+        Ok(params) => params,
+        Err(error) => {
+            return ResponseEnvelope::coded_err(
+                request.id,
+                ProtocolErrorCode::InvalidRequest,
+                error.message(),
+            );
+        }
+    };
+    match service.start_agent_turn(params).await {
+        Ok(result) => serialized_response(request.id, result),
+        Err(error) => session_error_response(request.id, error),
+    }
+}
+
+pub(super) async fn confirm_agent_tool(
+    request: &RequestEnvelope,
+    service: &ChatService,
+) -> ResponseEnvelope {
+    let params: ChatAgentConfirmParams = match parse_params(request) {
+        Ok(params) => params,
+        Err(error) => {
+            return ResponseEnvelope::coded_err(
+                request.id,
+                ProtocolErrorCode::InvalidRequest,
+                error.message(),
+            );
+        }
+    };
+    serialized_response(request.id, service.confirm_agent_tool(params).await)
 }
 
 pub(super) async fn get_session(

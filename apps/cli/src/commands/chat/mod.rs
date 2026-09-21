@@ -1,10 +1,4 @@
-use std::sync::Arc;
-
 use clap::Parser;
-use koteli_core::chat::ChatBackend;
-use koteli_core::tool::AgentToolRuntime;
-#[cfg(test)]
-use koteli_core::tool::Tool;
 
 use crate::error::{CliError, CliResult};
 use crate::gateway::{ChatGateway, LocalGateway, StatusGateway};
@@ -88,39 +82,28 @@ pub async fn handle_chat(cmd: ChatCommand) -> CliResult<()> {
     init::join_run_and_shutdown(run_result, gateway.shutdown().await)
 }
 
-async fn prepare_chat(
-    gateway: &mut (impl ChatGateway + StatusGateway),
-    root: &str,
-) -> CliResult<(Arc<dyn ChatBackend>, String, AgentToolRuntime)> {
-    let backend = gateway.chat_backend().await?;
-    let provider_name = gateway
+/// Resolve the provider for the banner, failing before the first prompt when
+/// it is unreachable.
+///
+/// WHY: the turn itself runs daemon-side and builds its own tools, so nothing
+/// here is used to execute anything. Probing the backend up front turns a
+/// missing provider into an exit before the user types, instead of a failed
+/// turn after.
+async fn prepare_chat(gateway: &mut (impl ChatGateway + StatusGateway)) -> CliResult<String> {
+    let _backend = gateway.chat_backend().await?;
+    Ok(gateway
         .status()
         .await?
         .llm_provider
-        .unwrap_or_else(|| "unknown".into());
-    // `koteli chat` boots a daemon runtime at `root`, so the project store is
-    // this process's to write; see `DaemonRuntime::local_chat_tools`.
-    let web_cache_dir =
-        koteli_infrastructure::tools::daemon_web_cache_dir(std::path::Path::new(root));
-    let runtime = koteli_application::chat_tools::per_agent_runtime(
-        root,
-        koteli_shared::task::ToolPermissions {
-            read: true,
-            write: true,
-            bash: false,
-            web: true,
-        },
-        None,
-        Some(&web_cache_dir),
-    )
-    .map_err(|error| CliError::OperationFailed(error.to_string()))?;
-    Ok((backend, provider_name, runtime))
+        .unwrap_or_else(|| "unknown".into()))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use async_trait::async_trait;
-    use globset::GlobSet;
+    use koteli_core::chat::ChatBackend;
     use koteli_protocol::DaemonStatusResult;
 
     use super::*;
@@ -141,10 +124,6 @@ mod tests {
                     Err(CliError::internal(anyhow::anyhow!("backend invariant")))
                 }
             }
-        }
-
-        fn chat_tools(&self, _root_dir: &str, _ignore_set: Option<GlobSet>) -> Vec<Arc<dyn Tool>> {
-            Vec::new()
         }
     }
 
@@ -180,10 +159,9 @@ mod tests {
     async fn chat_gateway_preserves_unavailable_and_internal_failures() {
         for (kind, expected_status) in [(FailureKind::Unavailable, 3), (FailureKind::Internal, 1)] {
             let mut gateway = FailingChatGateway(kind);
-            let error = prepare_chat(&mut gateway, ".")
+            let error = prepare_chat(&mut gateway)
                 .await
-                .err()
-                .expect("failing gateway must fail chat preparation");
+                .expect_err("failing gateway must fail chat preparation");
             assert_eq!(error.exit_status(), expected_status);
         }
     }

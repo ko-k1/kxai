@@ -3,7 +3,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use koteli_infrastructure::model::provider;
-use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellConfig};
+pub use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellConfig};
 use koteli_infrastructure::repository::RepositoryStoreConfig;
 use koteli_shared::config_dir;
 use serde::Deserialize;
@@ -407,6 +407,17 @@ fn non_empty(value: String, name: &str) -> Result<String, DaemonConfigError> {
         )));
     }
     Ok(trimmed.to_owned())
+}
+
+/// Create the project's `.koteli` directory from the same templates the daemon
+/// writes, returning that directory.
+///
+/// WHY: a project initialized from a client used to get a hand-rolled
+/// three-line `koteli.toml` while one initialized any other way got the
+/// documented settings. One generator, one set of contents.
+pub fn initialize_project_config(root: &Path) -> std::io::Result<PathBuf> {
+    koteli_infrastructure::agent_profiles::generate_project_config_template(root)?;
+    Ok(config_dir::project(root))
 }
 
 #[cfg(test)]

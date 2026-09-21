@@ -11,6 +11,11 @@ reading_order: 4
 
 Status: **Current accepted decision (Phase 2)** as of 2026-09-21.
 
+> Key Design Choice 2 below describes a loop owned by each UI. That half is
+> superseded by [ADR-0005](0005-daemon-owned-agent-loop.md), which moves the
+> loop and tool execution into the daemon — the migration this record's
+> Alternatives Considered 3 deferred. The rest of this record stands.
+
 **Date:** 2026-05-17
 
 > Implementation note (2026-07-25): the provider-neutral tool-loop decision

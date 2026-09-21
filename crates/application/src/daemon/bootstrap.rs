@@ -1,18 +1,15 @@
 //! Application-owned daemon runtime assembly.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use globset::GlobSet;
 use koteli_core::agent::AgentProfile;
 use koteli_core::event::EventBus;
 use koteli_core::model::SamplingBackend;
 use koteli_core::repository::Repository;
 use koteli_core::runtime::Runtime;
 use koteli_core::scheduler::Scheduler;
-use koteli_core::tool::Tool;
 use koteli_core::validation::ValidationPipeline;
 use koteli_core::workflow::WorkflowDriver;
 use koteli_infrastructure::model::provider;
@@ -47,25 +44,6 @@ pub struct DaemonRuntime {
 impl DaemonRuntime {
     pub fn application(&self) -> Arc<DaemonApplication> {
         self.application.clone()
-    }
-
-    /// Build local interactive tools without exposing runtime or event-bus
-    /// handles to an executable composition root.
-    ///
-    /// The web cache lands in the project store: this runtime owns `.koteli`,
-    /// having created it while loading its configuration.
-    pub fn local_chat_tools(
-        &self,
-        root_dir: &str,
-        ignore_set: Option<GlobSet>,
-    ) -> Vec<Arc<dyn Tool>> {
-        let web_cache_dir = koteli_infrastructure::tools::daemon_web_cache_dir(Path::new(root_dir));
-        crate::chat_tools::tools_with_coding(
-            root_dir,
-            self.application.clone(),
-            ignore_set,
-            Some(&web_cache_dir),
-        )
     }
 
     pub async fn shutdown(mut self) -> Result<(), DaemonRuntimeShutdownError> {

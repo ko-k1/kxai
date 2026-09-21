@@ -38,7 +38,6 @@ pub(crate) fn build_chat_runtime(
     let project_root = resolve_project_root(Path::new(root));
     let (backend, model_name, system_prompt, context_window) =
         load_agent_backend(agent_type, daemon, daemon_endpoint);
-    let ignore_set = koteli_infrastructure::tools::load_agentignore(&project_root);
     let tools = load_agent_tools(
         agent_type,
         root,
@@ -48,7 +47,6 @@ pub(crate) fn build_chat_runtime(
             .get_agent_profiles()
             .get(agent_type.profile_name())
             .map(|profile| profile.tool_permissions),
-        ignore_set,
     )?;
     let allow_destructive =
         resolve_allow_destructive(agent_type.allows_write(), Some(&project_root));

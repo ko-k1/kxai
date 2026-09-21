@@ -13,7 +13,6 @@ koteli-protocol = { path = "../../crates/protocol" }
 koteli-client = { path = "../../crates/client" }
 koteli-application = { path = "../../crates/application" }
 koteli-core = { path = "../../crates/core" }
-koteli-infrastructure = { path = "../../crates/infrastructure" }
 ratatui = "0.30"
 crossterm = "0.29"
 portable-pty = "0.9"
@@ -31,7 +30,6 @@ chrono.workspace = true
 uuid.workspace = true
 pulldown-cmark = "0.13"
 syntect = { version = "5", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
-globset = "0.4"
 walkdir = "2"
 regex = "1"
 blake3 = "1"

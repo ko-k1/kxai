@@ -4,8 +4,8 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use koteli_protocol::{
-    ChatCompletionParams, ChatCompletionResult, ChatFailure, ChatSessionDelta, ChatSessionStatus,
-    ChatStreamDelta,
+    ChatAgentEvent, ChatCompletionParams, ChatCompletionResult, ChatFailure, ChatSessionDelta,
+    ChatSessionStatus, ChatStreamDelta,
 };
 use tokio::sync::{Mutex, broadcast, mpsc};
 use tokio::task::JoinHandle;
@@ -152,15 +152,39 @@ impl ChatSession {
     }
 
     pub(super) async fn publish(&self, delta: ChatStreamDelta) {
+        self.push(|cursor| ChatSessionDelta {
+            session_id: self.id.clone(),
+            cursor,
+            reasoning: delta.reasoning,
+            content: delta.content,
+            retry: delta.retry,
+            event: None,
+        })
+        .await;
+    }
+
+    /// Publish one agent-loop step on the same cursor sequence as text.
+    ///
+    /// WHY: an agent turn interleaves tokens with tool calls and
+    /// confirmations. Sharing one cursor keeps replay ordering exact for a
+    /// client that reconnects mid-turn, instead of two streams to reconcile.
+    pub(super) async fn publish_event(&self, event: ChatAgentEvent) {
+        self.push(|cursor| ChatSessionDelta {
+            session_id: self.id.clone(),
+            cursor,
+            reasoning: String::new(),
+            content: String::new(),
+            retry: None,
+            event: Some(Box::new(event)),
+        })
+        .await;
+    }
+
+    /// Assign the next cursor, retain the delta for replay, and broadcast it.
+    async fn push(&self, build: impl FnOnce(u64) -> ChatSessionDelta) {
         let sequenced = {
             let mut state = self.state.lock().await;
-            let sequenced = ChatSessionDelta {
-                session_id: self.id.clone(),
-                cursor: state.next_cursor,
-                reasoning: delta.reasoning,
-                content: delta.content,
-                retry: delta.retry,
-            };
+            let sequenced = build(state.next_cursor);
             state.next_cursor = state.next_cursor.saturating_add(1);
             state.replay.push_back(sequenced.clone());
             if state.replay.len() > CHAT_SESSION_REPLAY_CAPACITY {
@@ -292,7 +316,11 @@ mod tests {
             second_rx.recv().await.unwrap(),
             second_rx.recv().await.unwrap(),
         ];
-        assert_eq!(first_deltas, second_deltas);
+        // Deltas carry a non-comparable agent event, so compare encodings.
+        assert_eq!(
+            serde_json::to_value(&first_deltas).unwrap(),
+            serde_json::to_value(&second_deltas).unwrap()
+        );
         assert_eq!(
             first_deltas
                 .iter()

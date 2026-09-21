@@ -12,6 +12,10 @@ thiserror.workspace = true
 
 [dev-dependencies]
 criterion.workspace = true
+# WHY: subscription filter tests build EventRecord values, whose timestamp is a
+# bare chrono type with no constructor. Dev-only -- the wire DTOs themselves
+# carry no chrono dependency.
+chrono.workspace = true
 
 [[bench]]
 name = "phase0"

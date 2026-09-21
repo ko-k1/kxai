@@ -1,5 +1,6 @@
 //! Provider-neutral daemon chat use case.
 
+mod agent;
 mod session;
 
 pub use session::ChatSessionError;
@@ -13,11 +14,12 @@ use koteli_core::chat::{
 };
 use koteli_infrastructure::model::SamplingChatBackend;
 use koteli_protocol::{
-    ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult, ChatSessionCancelledResult,
-    ChatSessionDelta, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
-    ChatSessionStatus,
+    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatCompletionDelta,
+    ChatCompletionParams, ChatCompletionResult, ChatSessionCancelledResult, ChatSessionDelta,
+    ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult, ChatSessionStatus,
 };
 use koteli_shared::error::LLMError;
+use koteli_shared::task::ToolPermissions;
 use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
@@ -25,9 +27,44 @@ use session::ChatSession;
 
 use crate::ApplicationBehaviorFactory;
 use crate::protocol_conversion::{
-    chat_failure_from_core, chat_request_to_core, chat_response_from_core,
+    chat_failure_from_core, chat_message_to_core, chat_request_to_core, chat_response_from_core,
     chat_stream_delta_from_core,
 };
+
+/// Describe an agent turn as the completion request it stands in for.
+///
+/// WHY: `chat_session.resolve` reports the pending request so a reconnecting
+/// client can show what is running. An agent turn has no single provider
+/// request, so it reports the turn's inputs instead.
+fn agent_turn_request(params: &ChatAgentStartParams) -> ChatCompletionParams {
+    ChatCompletionParams {
+        profile_name: params.profile.clone(),
+        messages: params.messages.clone(),
+        system_prompt: params.system_prompt.clone(),
+        tools: Vec::new(),
+        request_context: koteli_protocol::LlmRequestContext {
+            purpose: "chat_agent".into(),
+            conversation_id: Some(params.conversation_id.clone()),
+            ..koteli_protocol::LlmRequestContext::default()
+        },
+    }
+}
+
+/// Decide what one agent turn may touch.
+///
+/// A named profile's grant wins outright. Without one there is nothing to
+/// inherit, so the turn falls back to the interactive chat tool set. Shell
+/// stays off there: it is the one capability a per-call confirmation cannot
+/// bound, so it has to be granted by name. Writes are still gated per call
+/// unless the caller asked for `allow_destructive`.
+fn turn_permissions(profile_grant: Option<ToolPermissions>) -> ToolPermissions {
+    profile_grant.unwrap_or(ToolPermissions {
+        read: true,
+        write: true,
+        bash: false,
+        web: true,
+    })
+}
 
 #[derive(Clone)]
 pub struct ChatService {
@@ -39,6 +76,8 @@ pub struct ChatService {
     /// are refused so the working agent stops at the next session boundary.
     /// A fresh user-initiated turn clears the entry.
     conversation_interrupted: Arc<Mutex<HashSet<String>>>,
+    /// Confirmation replies held by running daemon agent turns.
+    pending_confirmations: agent::PendingConfirmations,
 }
 
 struct SessionEntry {
@@ -53,6 +92,7 @@ impl ChatService {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             conversation_sessions: Arc::new(Mutex::new(HashMap::new())),
             conversation_interrupted: Arc::new(Mutex::new(HashSet::new())),
+            pending_confirmations: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -184,6 +224,86 @@ impl ChatService {
             next_cursor: 0,
             status: ChatSessionStatus::Running,
         })
+    }
+
+    /// Run a full conversational agent turn inside the daemon.
+    ///
+    /// The turn owns tool execution against `params.root`: file writes, shell
+    /// commands, and their transaction all happen here, not in the client. The
+    /// returned session streams every step and survives the caller's exit.
+    pub async fn start_agent_turn(
+        &self,
+        params: ChatAgentStartParams,
+    ) -> Result<ChatSessionStartResult, ChatSessionError> {
+        let resolved = self
+            .behaviors
+            .resolve_chat_backend(params.profile.as_deref())
+            .await
+            .map_err(|error| {
+                ChatSessionError::Provider(koteli_protocol::ChatFailure::invalid(error.to_string()))
+            })?;
+        let permissions = turn_permissions(resolved.permissions);
+        let tools = crate::chat_tools::per_agent_runtime(&params.root, permissions, None, None)
+            .map_err(|error| {
+                ChatSessionError::Provider(koteli_protocol::ChatFailure::invalid(error.to_string()))
+            })?;
+        let config = agent::turn_config(&params, resolved.prompt, resolved.context_window);
+        let messages = params
+            .messages
+            .iter()
+            .cloned()
+            .map(chat_message_to_core)
+            .collect();
+        let prepared = agent::PreparedAgentTurn::new(resolved.backend, tools, config, messages);
+
+        self.expire_sessions().await;
+        let session = Arc::new(ChatSession::new(
+            Uuid::now_v7().to_string(),
+            agent_turn_request(&params),
+        ));
+        self.sessions.lock().await.insert(
+            session.id.clone(),
+            SessionEntry {
+                session: session.clone(),
+                last_access: Instant::now(),
+            },
+        );
+        self.conversation_sessions
+            .lock()
+            .await
+            .insert(params.conversation_id.clone(), session.id.clone());
+        self.conversation_interrupted
+            .lock()
+            .await
+            .remove(&params.conversation_id);
+
+        let session_id = session.id.clone();
+        let pending = self.pending_confirmations.clone();
+        let session_for_task = session.clone();
+        let handle = tokio::spawn(async move {
+            agent::run_turn(
+                prepared,
+                session_for_task,
+                pending,
+                agent::CONFIRMATION_TIMEOUT,
+            )
+            .await
+        });
+        session.store_task(handle).await;
+
+        Ok(ChatSessionStartResult {
+            session_id,
+            next_cursor: 0,
+            status: ChatSessionStatus::Running,
+        })
+    }
+
+    /// Answer one confirmation request parked by a running agent turn.
+    pub async fn confirm_agent_tool(
+        &self,
+        params: ChatAgentConfirmParams,
+    ) -> ChatAgentConfirmResult {
+        agent::confirm(&self.pending_confirmations, params).await
     }
 
     /// Replay deltas from `cursor`, follow live updates, then return the same
@@ -423,5 +543,32 @@ mod tests {
         let interrupted: Arc<Mutex<HashSet<String>>> = Arc::new(Mutex::new(HashSet::new()));
         let blocked = continuation_blocked(&interrupted, None, true).await;
         assert!(!blocked);
+    }
+
+    #[test]
+    fn a_turn_without_a_profile_may_write_but_never_shells_out() {
+        let fallback = turn_permissions(None);
+
+        assert!(fallback.read);
+        assert!(fallback.write, "interactive chat edits files");
+        assert!(fallback.web);
+        assert!(
+            !fallback.bash,
+            "shell is unbounded by confirmation, so it needs a named profile"
+        );
+    }
+
+    #[test]
+    fn a_named_profile_grant_is_used_verbatim() {
+        let granted = ToolPermissions {
+            read: true,
+            write: false,
+            bash: true,
+            web: false,
+        };
+
+        let resolved = turn_permissions(Some(granted));
+
+        assert_eq!(resolved, granted);
     }
 }

@@ -7,13 +7,21 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "docs" / "generated" / "crate-dependencies.md"
 
 
-def workspace_graph() -> dict[str, set[str]]:
+class Edges(NamedTuple):
+    """Workspace dependencies of one package, split by how they are used."""
+
+    production: set[str]
+    dev_only: set[str]
+
+
+def workspace_graph() -> dict[str, Edges]:
     result = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--no-deps"],
         cwd=ROOT,
@@ -33,21 +41,33 @@ def workspace_graph() -> dict[str, set[str]]:
         if package["id"] in member_ids
     }
     names = set(packages)
-    return {
-        name: {
-            dependency["name"]
-            for dependency in package["dependencies"]
-            if dependency["name"] in names
-        }
-        for name, package in packages.items()
-    }
+
+    def edges(package: dict) -> Edges:
+        # WHY: production and dev edges carry different architectural weight.
+        # A daemon that reaches for the client only in its own tests has not
+        # violated the layering. Collapsing the two hid exactly that
+        # distinction, so removing a production edge left this artifact
+        # unchanged and the repair invisible.
+        production: set[str] = set()
+        other: set[str] = set()
+        for dependency in package["dependencies"]:
+            name = dependency["name"]
+            if name not in names:
+                continue
+            if dependency.get("kind") is None:
+                production.add(name)
+            else:
+                other.add(name)
+        return Edges(production=production, dev_only=other - production)
+
+    return {name: edges(package) for name, package in packages.items()}
 
 
 def node_id(package: str) -> str:
     return package.replace("-", "_")
 
 
-def render(graph: dict[str, set[str]]) -> str:
+def render(graph: dict[str, Edges]) -> str:
     lines = [
         "# Workspace crate dependencies",
         "",
@@ -55,28 +75,36 @@ def render(graph: dict[str, set[str]]) -> str:
         "",
         "Status: **Current generated artifact**.",
         "",
-        "Direct workspace dependencies from `cargo metadata --no-deps`:",
+        "Direct workspace dependencies from `cargo metadata --no-deps`.",
+        "Only production edges constrain the layering; a dev-only edge exists",
+        "solely in that package's tests.",
         "",
-        "| Package | Direct workspace dependencies |",
-        "|---|---|",
+        "| Package | Production | Dev-only |",
+        "|---|---|---|",
     ]
     for package in sorted(graph):
-        dependencies = ", ".join(f"`{item}`" for item in sorted(graph[package]))
-        lines.append(f"| `{package}` | {dependencies or '_(none)_'} |")
+        edges = graph[package]
+        production = ", ".join(f"`{item}`" for item in sorted(edges.production))
+        dev_only = ", ".join(f"`{item}`" for item in sorted(edges.dev_only))
+        lines.append(
+            f"| `{package}` | {production or '_(none)_'} | {dev_only or '_(none)_'} |"
+        )
 
     lines.extend(["", "```mermaid", "graph TD"])
     for package in sorted(graph):
         lines.append(f'    {node_id(package)}["{package}"]')
     for package in sorted(graph):
-        for dependency in sorted(graph[package]):
-            lines.append(
-                f"    {node_id(dependency)} --> {node_id(package)}"
-            )
+        for dependency in sorted(graph[package].production):
+            lines.append(f"    {node_id(dependency)} --> {node_id(package)}")
+    for package in sorted(graph):
+        for dependency in sorted(graph[package].dev_only):
+            lines.append(f"    {node_id(dependency)} -.-> {node_id(package)}")
     lines.extend(
         [
             "```",
             "",
-            "An arrow points from a direct dependency to its consumer. External",
+            "An arrow points from a direct dependency to its consumer. Solid",
+            "arrows are production edges; dotted arrows are dev-only. External",
             "crates are intentionally omitted.",
             "",
         ]

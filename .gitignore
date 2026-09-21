@@ -6,3 +6,6 @@
 .DS_Store
 .opencode
 .tokensave
+
+# Python bytecode from scripts/
+__pycache__/

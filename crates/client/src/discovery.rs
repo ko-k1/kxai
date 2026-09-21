@@ -1,16 +1,20 @@
+//! Finding a daemon to talk to.
+//!
+//! WHY: this module reads endpoint records; it does not write them. The daemon
+//! owns publication (`kotelid::endpoint::file`), so a server never has to
+//! depend on a client. Reading is deliberately the lenient half of that
+//! contract: legacy records still resolve, and a malformed one is a diagnostic
+//! rather than a failure, so it cannot hide a usable lower-precedence daemon.
+
 use std::collections::HashSet;
 use std::fmt;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use koteli_protocol::{CURRENT_ENDPOINT_VERSION, DaemonEndpoint};
-use tempfile::NamedTempFile;
 
 use koteli_shared::config_dir;
 
 use crate::error::ClientError;
-
-const ENDPOINT_FILE: &str = "daemon.json";
 
 pub const DEFAULT_DAEMON_PORT: u16 = 42137;
 
@@ -225,48 +229,13 @@ pub fn find_user_daemon() -> Option<DaemonEndpoint> {
 }
 
 /// Path to the user-wide daemon endpoint, when a home directory is available.
-///
-/// `~/.koteli/daemon.json` on every platform, alongside the user's own
-/// configuration, so there is one directory to look in when a client cannot
-/// find the daemon.
 pub fn user_daemon_path() -> Option<PathBuf> {
-    config_dir::home().map(|dir| dir.join(ENDPOINT_FILE))
+    config_dir::user_endpoint()
 }
 
 /// Path to the endpoint file within a project root.
 pub fn daemon_endpoint_path(project_root: &Path) -> PathBuf {
-    config_dir::project(project_root).join(ENDPOINT_FILE)
-}
-
-/// Atomically write or replace the project daemon endpoint.
-pub fn write_endpoint_file(
-    project_root: &Path,
-    endpoint: &DaemonEndpoint,
-) -> Result<(), ClientError> {
-    write_info_file(&daemon_endpoint_path(project_root), endpoint)
-}
-
-/// Atomically write the user-wide daemon endpoint.
-///
-/// Returns `None` when no user state directory is available.
-pub fn write_user_endpoint_file(endpoint: &DaemonEndpoint) -> Result<Option<PathBuf>, ClientError> {
-    let Some(path) = user_daemon_path() else {
-        return Ok(None);
-    };
-    write_info_file(&path, endpoint)?;
-    Ok(Some(path))
-}
-
-/// Remove a project endpoint only when it still describes this daemon instance.
-pub fn remove_endpoint_file_if_matches(project_root: &Path, endpoint: &DaemonEndpoint) {
-    remove_info_file_if_matches(&daemon_endpoint_path(project_root), endpoint);
-}
-
-/// Remove the user endpoint only when it still describes this daemon instance.
-pub fn remove_user_endpoint_file(endpoint: &DaemonEndpoint) {
-    if let Some(path) = user_daemon_path() {
-        remove_info_file_if_matches(&path, endpoint);
-    }
+    config_dir::project_endpoint(project_root)
 }
 
 /// Read and validate `daemon.json` from a specific path.
@@ -309,69 +278,6 @@ pub(crate) fn validate_endpoint(endpoint: &DaemonEndpoint) -> Result<(), ClientE
         })
 }
 
-fn write_info_file(path: &Path, endpoint: &DaemonEndpoint) -> Result<(), ClientError> {
-    validate_persisted_endpoint(endpoint)?;
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent)
-        .map_err(|source| endpoint_file_error("create parent directory for", path, source))?;
-
-    let mut bytes = serde_json::to_vec_pretty(endpoint)?;
-    bytes.push(b'\n');
-    atomic_replace(path, &bytes)
-}
-
-fn validate_persisted_endpoint(endpoint: &DaemonEndpoint) -> Result<(), ClientError> {
-    validate_endpoint(endpoint)?;
-    let reason = if endpoint.endpoint_version != CURRENT_ENDPOINT_VERSION {
-        Some("only the current endpoint schema can be written")
-    } else if endpoint.pid == 0 {
-        Some("pid cannot be zero in a persisted endpoint")
-    } else if endpoint.version.trim().is_empty() {
-        Some("daemon version cannot be empty in a persisted endpoint")
-    } else if endpoint
-        .instance_id
-        .as_deref()
-        .is_none_or(|instance_id| instance_id.trim().is_empty())
-    {
-        Some("instance_id is required in a persisted endpoint")
-    } else if endpoint.started_at_unix_ms.is_none() {
-        Some("started_at_unix_ms is required in a persisted endpoint")
-    } else {
-        None
-    };
-
-    match reason {
-        Some(reason) => Err(ClientError::InvalidEndpoint {
-            endpoint: endpoint.to_string(),
-            reason: reason.to_owned(),
-        }),
-        None => Ok(()),
-    }
-}
-
-fn atomic_replace(path: &Path, bytes: &[u8]) -> Result<(), ClientError> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let mut temporary = NamedTempFile::new_in(parent)
-        .map_err(|source| endpoint_file_error("create temporary file for", path, source))?;
-    temporary
-        .write_all(bytes)
-        .map_err(|source| endpoint_file_error("write", path, source))?;
-    temporary
-        .as_file()
-        .sync_all()
-        .map_err(|source| endpoint_file_error("flush", path, source))?;
-    temporary
-        .persist(path)
-        .map_err(|error| endpoint_file_error("replace", path, error.error))?;
-
-    #[cfg(unix)]
-    std::fs::File::open(parent)
-        .and_then(|directory| directory.sync_all())
-        .map_err(|source| endpoint_file_error("flush parent directory for", path, source))?;
-
-    Ok(())
-}
-
 fn endpoint_file_error(
     operation: &'static str,
     path: &Path,
@@ -381,30 +287,6 @@ fn endpoint_file_error(
         operation,
         path: path.to_path_buf(),
         source,
-    }
-}
-
-fn remove_info_file_if_matches(path: &Path, expected: &DaemonEndpoint) {
-    let actual = match read_endpoint_file(path) {
-        Ok(actual) => actual,
-        Err(error) if endpoint_file_is_missing(&error) => return,
-        Err(error) => {
-            tracing::warn!(
-                path = %path.display(),
-                %error,
-                "could not verify daemon endpoint before cleanup"
-            );
-            return;
-        }
-    };
-    if actual.same_instance(expected)
-        && let Err(error) = std::fs::remove_file(path)
-    {
-        tracing::warn!(
-            path = %path.display(),
-            %error,
-            "failed to remove owned daemon endpoint"
-        );
     }
 }
 
@@ -421,26 +303,6 @@ pub fn default_daemon_info() -> DaemonEndpoint {
 #[deprecated(note = "use daemon_endpoint_path")]
 pub fn daemon_port_path(project_root: &Path) -> PathBuf {
     daemon_endpoint_path(project_root)
-}
-
-#[deprecated(note = "use write_endpoint_file")]
-pub fn write_port_file(project_root: &Path, endpoint: &DaemonEndpoint) -> Result<(), ClientError> {
-    write_endpoint_file(project_root, endpoint)
-}
-
-#[deprecated(note = "use write_user_endpoint_file")]
-pub fn write_user_port_file(endpoint: &DaemonEndpoint) -> Result<Option<PathBuf>, ClientError> {
-    write_user_endpoint_file(endpoint)
-}
-
-#[deprecated(note = "use remove_endpoint_file_if_matches")]
-pub fn remove_port_file_if_matches(project_root: &Path, endpoint: &DaemonEndpoint) {
-    remove_endpoint_file_if_matches(project_root, endpoint);
-}
-
-#[deprecated(note = "use remove_user_endpoint_file")]
-pub fn remove_user_port_file(endpoint: &DaemonEndpoint) {
-    remove_user_endpoint_file(endpoint);
 }
 
 #[deprecated(note = "use read_endpoint_file")]
@@ -463,6 +325,15 @@ mod tests {
                 .unwrap_or_default()
                 .as_nanos()
         ))
+    }
+
+    /// Put `endpoint` on disk without the daemon's atomic writer.
+    ///
+    /// WHY: these tests exercise reading and precedence. Publication is the
+    /// daemon's job, so staging here stays a plain write.
+    fn stage_endpoint(path: &Path, endpoint: &DaemonEndpoint) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, serde_json::to_vec_pretty(endpoint).unwrap()).unwrap();
     }
 
     fn endpoint(pid: u32, host: &str, port: u16, instance_id: Option<&str>) -> DaemonEndpoint {
@@ -495,27 +366,6 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_replacement_is_complete_and_leaves_no_temporary_file() {
-        let root = test_dir("replace");
-        let first = endpoint(1, "127.0.0.1", 41001, Some("first"));
-        let second = endpoint(2, "192.0.2.4", 41002, Some("second"));
-        write_endpoint_file(&root, &first).unwrap();
-        write_endpoint_file(&root, &second).unwrap();
-
-        assert_eq!(
-            read_endpoint_file(&daemon_endpoint_path(&root)).unwrap(),
-            second
-        );
-        let entries = std::fs::read_dir(config_dir::project(&root))
-            .unwrap()
-            .filter_map(Result::ok)
-            .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-        assert_eq!(entries, ["daemon.json"]);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
     fn discovery_order_is_nearest_projects_then_user_then_default() {
         let root = test_dir("order");
         let project = root.join("project");
@@ -526,9 +376,9 @@ mod tests {
         let parent = endpoint(1, "192.0.2.1", 41001, Some("parent"));
         let nearest = endpoint(2, "192.0.2.2", 41002, Some("nearest"));
         let user = endpoint(3, "192.0.2.3", 41003, Some("user"));
-        write_endpoint_file(&root, &parent).unwrap();
-        write_endpoint_file(&project, &nearest).unwrap();
-        write_info_file(&user_path, &user).unwrap();
+        stage_endpoint(&daemon_endpoint_path(&root), &parent);
+        stage_endpoint(&daemon_endpoint_path(&project), &nearest);
+        stage_endpoint(&user_path, &user);
 
         let candidates = DaemonDiscovery::new(
             Some(user_path),
@@ -557,8 +407,8 @@ mod tests {
         let user_path = root.join("user").join("daemon.json");
         let project = endpoint(1, "DAEMON.EXAMPLE", 41001, Some("project"));
         let user = endpoint(2, "daemon.example", 41001, Some("user"));
-        write_endpoint_file(&root, &project).unwrap();
-        write_info_file(&user_path, &user).unwrap();
+        stage_endpoint(&daemon_endpoint_path(&root), &project);
+        stage_endpoint(&user_path, &user);
 
         let report = DaemonDiscovery::new(
             Some(user_path),
@@ -582,7 +432,7 @@ mod tests {
         std::fs::create_dir_all(nested.join(".koteli")).unwrap();
         std::fs::write(daemon_endpoint_path(&nested), "{not-json").unwrap();
         let parent = endpoint(4, "192.0.2.4", 41004, Some("parent"));
-        write_endpoint_file(&root, &parent).unwrap();
+        stage_endpoint(&daemon_endpoint_path(&root), &parent);
 
         let report = DaemonDiscovery::new(None, DaemonEndpoint::loopback(DEFAULT_DAEMON_PORT))
             .discover(&nested);
@@ -597,16 +447,14 @@ mod tests {
     }
 
     #[test]
-    fn conditional_cleanup_uses_instance_identity_and_preserves_replacement() {
-        let root = test_dir("cleanup");
-        let owned = endpoint(10, "127.0.0.1", 41001, Some("owned"));
-        let replacement = endpoint(10, "127.0.0.1", 41001, Some("replacement"));
-        write_endpoint_file(&root, &replacement).unwrap();
+    fn find_daemon_returns_a_staged_endpoint_and_nothing_without_one() {
+        let root = test_dir("find");
+        let staged = endpoint(10, "127.0.0.1", 41001, Some("staged"));
+        stage_endpoint(&daemon_endpoint_path(&root), &staged);
 
-        remove_endpoint_file_if_matches(&root, &owned);
-        assert_eq!(find_daemon(&root).unwrap(), replacement);
+        assert_eq!(find_daemon(&root).unwrap(), staged);
 
-        remove_endpoint_file_if_matches(&root, &replacement);
+        std::fs::remove_file(daemon_endpoint_path(&root)).unwrap();
         assert!(find_daemon(&root).is_none());
         let _ = std::fs::remove_dir_all(root);
     }
@@ -623,19 +471,6 @@ mod tests {
             Err(ClientError::InvalidEndpointFile { .. })
         ));
         let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn address_only_endpoint_is_not_persisted_as_daemon_identity() {
-        let root = test_dir("address-only");
-        let endpoint = DaemonEndpoint::loopback(41001);
-
-        assert!(matches!(
-            write_endpoint_file(&root, &endpoint),
-            Err(ClientError::InvalidEndpoint { reason, .. })
-                if reason.contains("pid cannot be zero")
-        ));
-        assert!(!daemon_endpoint_path(&root).exists());
     }
 
     #[test]

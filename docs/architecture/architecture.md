@@ -52,11 +52,14 @@ retry/deadline values, and read/write/execute tool permissions. See
 
 ## Repository and workflow
 
-The `Repository` port lives in `koteli-core`; adapters in
-`koteli-infrastructure`: `WorkspaceRepository` (private per-worker write
-overlay), `InMemoryRepository` (volatile), `FilesystemRepository`
-(content-addressed blobs/trees, failure-atomic multi-file transactions under
-`.koteli/store`), plus `CapabilityEnforcer` for agent-facing path/action checks.
+The `Repository` port and the `WorkspaceRepository` per-worker write overlay
+live in `koteli-core`; concrete adapters in `koteli-infrastructure`:
+`InMemoryRepository` (volatile), `FilesystemRepository` (content-addressed
+blobs/trees, failure-atomic multi-file transactions under `.koteli/store`),
+`WorkingTreeRepository` (direct working-tree access with no object store, so
+interactive chat never creates a `.koteli` in a directory that has none), plus
+`CapabilityEnforcer` for agent-facing path/action checks. Clients name the one
+they want by intent (`ChatWorkspaceStore`) rather than supplying an adapter.
 Command validation materializes the proposed workspace in a temp directory,
 validates there, binds validated hashes to commit bytes, and re-checks
 optimistic-hash preflight immediately before mutation; interrupted-transaction
@@ -154,8 +157,10 @@ Discovery walks project endpoint records from the start directory through
 parents (nearest first), then the platform user-wide endpoint, then
 `127.0.0.1:42137`. Malformed records stay as diagnostics without hiding
 lower-precedence candidates. Current records carry bound host/port, schema,
-protocol, process, instance, startup, and project diagnostics; writes replace
-atomically, and legacy port JSON still decodes as loopback schema 0.
+protocol, process, instance, startup, and project diagnostics, and legacy port
+JSON still decodes as loopback schema 0. `kotelid` is the only writer: it
+replaces records atomically and removes them only while they still identify
+that daemon, so the client crate reads but never publishes.
 
 ## CLI application adapters
 
@@ -191,16 +196,19 @@ shared/core/protocol/client/infrastructure/agents ──► application
 application/client/concrete adapters ───────────────► executable composition
 ```
 
-CI derives workspace edges from `cargo metadata`; source checks forbid
-agents→infrastructure, infrastructure→client/protocol, daemon client
+CI derives workspace edges from `cargo metadata`, judging production and
+dev-only edges separately; source checks forbid agents→infrastructure,
+infrastructure→client/protocol, production daemon→client, executables
+implementing system-owned ports, daemon client
 framing, infrastructure imports in TUI model/view, non-`koteli-protocol` wire
 imports, raw RPC spellings outside `RpcMethod`, provider/credential lookup or
 removed Phase 6 symbols in `koteli-agents`, filesystem I/O and session/shell
 runtime types in TUI model/update/view, geometry/caches in domain models,
-removed prototypes, and unbounded chat/event channels. Protocol DTOs live in
-focused `koteli-protocol` modules, compatibility-backed by matching
-`koteli_shared::protocol` modules for one migration release; core owns the
-provider-neutral conversation model with explicit conversion in
+removed prototypes, and unbounded chat/event channels. Protocol DTOs are
+defined in focused `koteli-protocol` modules and reuse `koteli-shared` IDs,
+events, errors, and context telemetry over the one-way `protocol -> shared`
+edge; `koteli-shared` owns no transport types. Core owns the provider-neutral
+conversation model with explicit conversion in
 `koteli-application::protocol_conversion`. `crates/semantic` is non-publishable
 and experimental: its analysis APIs return `NotImplemented` and production
 never depends on it.

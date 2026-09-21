@@ -3053,11 +3053,9 @@ dependencies = [
  "chrono",
  "criterion",
  "crossterm",
- "globset",
  "koteli-application",
  "koteli-client",
  "koteli-core",
- "koteli-infrastructure",
  "koteli-protocol",
  "koteli-shared",
  "portable-pty",
@@ -3132,7 +3130,6 @@ dependencies = [
  "async-trait",
  "chrono",
  "clap",
- "globset",
  "koteli-application",
  "koteli-client",
  "koteli-core",
@@ -3157,7 +3154,6 @@ dependencies = [
  "koteli-shared",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror 2.0.19",
  "tokio",
  "tracing",
@@ -3229,6 +3225,7 @@ dependencies = [
 name = "koteli-protocol"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "criterion",
  "koteli-shared",
  "serde",

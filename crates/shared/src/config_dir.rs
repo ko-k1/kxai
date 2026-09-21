@@ -22,6 +22,9 @@ pub const CONFIG_FILE: &str = "koteli.toml";
 /// Environment overrides read from [`DIR_NAME`].
 pub const ENV_FILE: &str = ".env";
 
+/// The daemon endpoint record inside [`DIR_NAME`].
+pub const ENDPOINT_FILE: &str = "daemon.json";
+
 /// The user's `~/.koteli`, or `None` when the home directory is unknown.
 ///
 /// A missing home is not an error: the caller falls back to project-level
@@ -33,6 +36,24 @@ pub fn home() -> Option<PathBuf> {
 /// A project's `<root>/.koteli`.
 pub fn project(root: &Path) -> PathBuf {
     root.join(DIR_NAME)
+}
+
+/// A project's `<root>/.koteli/daemon.json`.
+///
+/// WHY: the endpoint file is a rendezvous between two processes — the daemon
+/// writes it, clients read it — so neither side may own the other's path.
+/// Keeping the location here lets the writer and the readers agree without a
+/// dependency between them.
+pub fn project_endpoint(project_root: &Path) -> PathBuf {
+    project(project_root).join(ENDPOINT_FILE)
+}
+
+/// The user-wide `~/.koteli/daemon.json`, or `None` without a home directory.
+///
+/// It sits alongside the user's own configuration so there is one directory to
+/// look in when a client cannot find a project daemon.
+pub fn user_endpoint() -> Option<PathBuf> {
+    home().map(|dir| dir.join(ENDPOINT_FILE))
 }
 
 /// The home and project config files, in increasing order of precedence.
@@ -89,6 +110,24 @@ mod tests {
             project(Path::new("/work/repo")),
             Path::new("/work/repo/.koteli")
         );
+    }
+
+    #[test]
+    fn the_project_endpoint_sits_inside_the_project_directory() {
+        assert_eq!(
+            project_endpoint(Path::new("/work/repo")),
+            Path::new("/work/repo/.koteli/daemon.json")
+        );
+    }
+
+    #[test]
+    fn the_user_endpoint_follows_the_home_directory() {
+        // Absent home is the documented "no user level" case, not a failure.
+        match (home(), user_endpoint()) {
+            (Some(dir), Some(path)) => assert_eq!(path, dir.join(ENDPOINT_FILE)),
+            (None, path) => assert_eq!(path, None),
+            (Some(dir), None) => panic!("home {} yielded no endpoint path", dir.display()),
+        }
     }
 
     #[test]

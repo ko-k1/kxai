@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current CLI/TUI chat behavior** as of 2026-07-26.
+Status: **Current CLI/TUI chat behavior** as of 2026-09-22.
 
 ## Current implementation
 
@@ -18,9 +18,16 @@ the TUI chat workspace (the GUI has no chat flow). Ownership split:
 tool loop), `core/tool.rs` (transport-neutral `Tool` interface),
 `infrastructure/tools/` (file/search/process adapters),
 `application/chat_tools/` (local + daemon-backed child-task composition),
-`cli/commands/chat.rs` (self-contained CLI chat), `tui/app/config.rs` (TUI
-catalog from the active profile's `ToolPermissions`). Provider-native calls
-convert to shared `ToolCall`/`ChatEvent` before any UI renders them.
+`application/daemon/chat/agent.rs` (the daemon-owned turn),
+`cli/commands/chat/` (CLI client), `tui/app/config.rs` (TUI catalog from the
+active profile's `ToolPermissions`). Provider-native calls convert to shared
+`ToolCall`/`ChatEvent` before any UI renders them.
+
+Where the loop runs differs per client. CLI chat starts a daemon turn over
+`chat_agent.start` and only renders it: the loop, its tools, and its workspace
+writes execute behind the daemon boundary, and confirmations are answered by id
+over `chat_agent.confirm`. The TUI still drives its own in-process loop. See
+[ADR-0005](../adr/0005-daemon-owned-agent-loop.md).
 
 ## Tool availability and authorization
 
@@ -29,10 +36,12 @@ Presence is authorization; confirmation is a separate step:
 child coding tasks; `execute = false` omits process tools. A present
 destructive tool still emits `ConfirmRequest` until the session authorizes it —
 confirmation never adds an omitted tool or overrides a profile permission.
-TUI prompts load under the same profile that composes the catalog. Self-
-contained CLI chat offers search/read/write plus in-process `run_agent_task`
-(no `run_command`); the TUI offers daemon-backed `run_agent_task` only when
-connected to the same project root with write permission.
+TUI prompts load under the same profile that composes the catalog. A daemon
+turn uses the named profile's grant verbatim; without a named profile it gets
+read/write/web and never `run_command`, because shell is the one capability a
+per-call confirmation cannot bound. The TUI offers daemon-backed
+`run_agent_task` only when connected to the same project root with write
+permission.
 
 ## Built-in tool contracts
 
