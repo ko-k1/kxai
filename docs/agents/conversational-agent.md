@@ -80,10 +80,11 @@ offered only when the daemon's task repository is the project (not
 `repository_mode = "memory"`) and the turn is rooted inside it. The task runs
 the turn's profile on a delegation budget
 (200 000 tokens, 600 s), is validated and committed by the workflow like any
-task, and several targets split into one sub-task each. The call waits,
-cancels the task 30 s past its budget or when the turn is interrupted, and
-returns the outcome: sub-task states, failure reasons, usage, and the agent's
-report labelled as model output. The commit happens outside the turn's
+task, and several targets split into one sub-task each. A target is refused
+when the turn already changed that path or anything under it. The call waits,
+cancels the task 30 s past its budget, when the turn is interrupted, or when
+it loses sight of the task, and returns the outcome: sub-task states, failure
+reasons, usage, and the agent's report labelled as model output. The commit happens outside the turn's
 transaction, so a failed turn whose delegated work may have merged cannot be
 retried. See [ADR-0006](../adr/0006-chat-delegates-coding-tasks.md).
 

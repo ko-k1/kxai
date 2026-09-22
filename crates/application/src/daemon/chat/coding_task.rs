@@ -22,7 +22,7 @@ use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use koteli_protocol::SubmitTaskParams;
 use koteli_shared::event::Event;
 use koteli_shared::id::{AgentId, TaskId};
-use koteli_shared::task::{Task, TaskBudget, TaskState, ToolPermissions, target_includes_path};
+use koteli_shared::task::{Task, TaskBudget, TaskState, ToolPermissions};
 use serde_json::Value;
 use tokio::time::{Instant, MissedTickBehavior};
 use tracing::{info, warn};
@@ -372,6 +372,18 @@ fn repository_prefix(repository_root: &Path, turn_root: &Path) -> Result<String,
         .join("/"))
 }
 
+/// Whether delegating `target` reaches `path`: the path itself, or anything
+/// under it.
+///
+/// WHY: judged component by component rather than by the target's form. A
+/// bare name can mean a directory that exists only in this turn's overlay,
+/// which the disk check that adds its `/` cannot see; the task could then
+/// create a file of that name and block the turn's commit of the files under
+/// it.
+fn reaches(target: &str, path: &Path) -> bool {
+    target == "." || path.starts_with(Path::new(target))
+}
+
 /// `target`, relative to the turn root, as the task repository names it.
 fn in_repository(prefix: &str, target: &str) -> String {
     match (prefix.is_empty(), target) {
@@ -446,7 +458,14 @@ impl RunCodingTask {
             armed: true,
         };
         let settled = self.pipeline.settle(task_id).await;
-        guard.disarm();
+        if matches!(settled, Settled::Lost { .. }) {
+            // WHY: a call that lost sight of its task abandons it, which is
+            // what the guard is for; every other outcome saw the task end or
+            // cancelled it already.
+            drop(guard);
+        } else {
+            guard.disarm();
+        }
         if settled.may_have_committed() {
             self.delegated.record();
         }
@@ -493,10 +512,7 @@ impl RunCodingTask {
             .staged_paths()
             .map_err(|error| format!("could not read this turn's changes: {error}"))?;
         for target in targets {
-            if let Some(path) = staged
-                .iter()
-                .find(|path| target_includes_path(target, path))
-            {
+            if let Some(path) = staged.iter().find(|path| reaches(target, path)) {
                 return Err(format!(
                     "`{target}` covers {}, which this turn already changed. A coding task \
                      starts from the committed files, so its commit would collide with this \
@@ -545,7 +561,8 @@ impl RunCodingTask {
     }
 }
 
-/// Cancels a delegated task unless its wait settled.
+/// Cancels a delegated task the call stopped watching: the call was dropped
+/// mid-wait, or lost sight of the task.
 ///
 /// WHY: interrupting a chat turn aborts its task, which drops the call
 /// mid-wait. Without this the task would run on unobserved and commit into a

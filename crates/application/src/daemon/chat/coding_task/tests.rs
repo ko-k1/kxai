@@ -380,6 +380,29 @@ async fn a_target_the_turn_already_changed_is_refused_before_submission() {
 }
 
 #[tokio::test]
+async fn a_bare_name_over_a_directory_only_the_turn_created_is_refused() {
+    let harness = harness(vec![reading(TaskState::Merged)], |_| Vec::new());
+    // `sub/` exists only in the overlay, so no disk check can tell that the
+    // bare `sub` names a directory.
+    harness
+        .overlay
+        .write_file(Path::new("sub/keep.rs"), b"mine")
+        .await
+        .unwrap();
+
+    let refused = harness.tool.call(call_args(json!(["sub"]))).await;
+
+    let ToolResult::Error(text) = refused else {
+        panic!("`sub` reaches the staged sub/keep.rs: {refused:?}");
+    };
+    assert!(text.contains("already changed"), "{text}");
+    assert!(submitted_ids(&harness.runtime).is_empty());
+    // Names are compared by component, so a shared prefix reaches nothing.
+    let unrelated = harness.tool.call(call_args(json!(["subway.rs"]))).await;
+    assert!(matches!(unrelated, ToolResult::Text(_)), "{unrelated:?}");
+}
+
+#[tokio::test]
 async fn malformed_arguments_are_refused_before_submission() {
     let harness = harness(vec![reading(TaskState::Merged)], |_| Vec::new());
 
@@ -479,6 +502,28 @@ async fn a_task_past_its_deadline_is_cancelled_and_reported() {
         submitted_ids(&harness.runtime)
     );
     assert!(!harness.delegated.committed());
+}
+
+#[tokio::test]
+async fn losing_sight_of_a_task_cancels_it() {
+    // No reading at all: the runtime cannot be read after the submission.
+    let harness = harness(Vec::new(), |_| Vec::new());
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    let ToolResult::Error(text) = result else {
+        panic!("an unobserved task is an error: {result:?}");
+    };
+    assert!(text.contains("could not be followed"), "{text}");
+    let cancelled = eventually(|| harness.runtime.cancelled.lock().unwrap().first().copied()).await;
+    assert_eq!(
+        Some(cancelled),
+        submitted_ids(&harness.runtime).first().copied()
+    );
+    assert!(
+        harness.delegated.committed(),
+        "a task nobody watched may still have landed"
+    );
 }
 
 #[test]

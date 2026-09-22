@@ -11,6 +11,10 @@ reading_order: 6
 
 Status: **Current accepted decision** as of 2026-09-22.
 
+> Amended the same day, after acceptance: see
+> [Amendment (2026-09-22)](#amendment-2026-09-22). The accepted text below is
+> unchanged; where the amendment disagrees with it, the amendment is current.
+
 **Date:** 2026-09-22
 
 Builds on [ADR-0005](0005-daemon-owned-agent-loop.md), whose amendment removed
@@ -141,6 +145,28 @@ the reliable outcome, and the journal suffices for the report.
   project offers delegation.
 - `crates/infrastructure/tests/workspace_transaction.rs` — staged paths, and a
   commit underneath an unstaged file reaching the turn and its commit.
+
+## Amendment (2026-09-22)
+
+Recorded after acceptance, when review found two gaps in the accepted design.
+Each item states what it changes.
+
+1. **A target reaches every path under its name** (sharpens Decision 3). A
+   staged path collides with a target when it is the target or lies under it,
+   compared by path component, whatever form the target takes. A bare name
+   can mean a directory that exists only in the turn's overlay, which the disk
+   check that adds its `/` cannot see; the task could then create a file of
+   that name and block the turn's commit of the files beneath it.
+2. **A call that loses sight of its task cancels it** (extends Decision 6).
+   When the runtime can no longer be read, the call reports the task as not
+   followed and its guard cancels the task, as for an interrupted turn,
+   instead of leaving it to run unobserved.
+
+Verification added for the amendment:
+
+- `crates/application/src/daemon/chat/coding_task/tests.rs` — a bare name over
+  a directory only the turn created is refused while a name sharing its
+  prefix is not, and losing sight of a task cancels it.
 
 ## Related documents
 

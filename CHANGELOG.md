@@ -12,10 +12,11 @@
   task runs the turn's profile on a delegation budget (200 000 tokens, 600 s),
   is validated and committed like any task, and splits into one sub-task per
   target. The tool is offered only when the daemon's task repository is the
-  project and the turn is rooted inside it; it refuses
-  targets the turn already changed, starts at most eight tasks per turn,
-  cancels its task when the turn is interrupted or 30 s past its budget, and
-  reports sub-task states, failure reasons, usage, and the agent's summary. A
+  project and the turn is rooted inside it; it refuses a target when the turn
+  already changed that path or anything under it, starts at most eight tasks
+  per turn, cancels its task when the turn is interrupted, when it loses sight
+  of the task, or 30 s past its budget, and reports sub-task states, failure
+  reasons, usage, and the agent's summary. A
   failed turn whose delegated work may have merged is no longer retryable.
   `WorkspaceRepository::staged_paths` and `EventService::task_history` support
   it. See `docs/adr/0006-chat-delegates-coding-tasks.md`.
