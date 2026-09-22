@@ -245,6 +245,8 @@ pub async fn bootstrap_daemon_runtime(
                 .map(|shell| shell.mode)
                 .unwrap_or_default(),
             sandbox: config.agent_sandbox.clone(),
+            // `None` in memory mode, so turns there are not offered delegation.
+            task_repository_root: config.repo_path.clone(),
         },
     ));
 

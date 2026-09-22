@@ -40,7 +40,9 @@ rather than treating the turn as failed. See
 
 Presence is authorization; confirmation is a separate step:
 `read = false` omits search/grep/read; `write = false` omits write-file;
-`execute = false` omits process tools. A present
+`execute = false` omits process tools; `run_coding_task` needs both `write`
+and `execute`, because validating a delegated change builds and tests the
+project. A present
 destructive tool still emits `ConfirmRequest` until the session authorizes it —
 confirmation never adds an omitted tool or overrides a profile permission.
 A turn names its profile, and the daemon uses that profile's grant verbatim;
@@ -59,15 +61,31 @@ itself follows the daemon's configured `[agent_shell].mode`.
 | `run_command` | `{ program, args?, workdir?, timeout_secs? }` | Allowlisted program, direct exec, no shell string |
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
 | `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached in the daemon's project store |
+| `run_coding_task` | `{ description, targets, kind? }` | Destructive; 1–8 targets relative to the turn root, never a path the turn already changed; submits one task and waits for its outcome |
 
 `web_search` and `web_fetch` require the `web` permission (default on) and
 return third-party content labelled as untrusted data, never instructions. See
 [Web tools](../core/web-tools.md) for backends and network boundaries.
 
-No `ask_llm`, `run_coding_task`, `run_agent_task`, chat undo store, or GUI
-chat catalog exists; a chat turn cannot submit a child task, and the TUI has no
-`@agent` delegation mention. Old TUI sessions may render retired tool names —
-renderer compatibility never makes those tools available.
+No `ask_llm`, `run_agent_task`, chat undo store, or GUI chat catalog exists,
+and the TUI has no `@agent` delegation mention. Old TUI sessions may render
+retired tool names — renderer compatibility never makes those tools available.
+
+## Delegating coding tasks
+
+A daemon turn granted both `write` and `execute` can hand a self-contained
+change to the task pipeline with `run_coding_task`; a profile-less turn never
+gets it, since the pipeline's validation runs the project's tests. It is also
+offered only when the daemon's task repository is the project (not
+`repository_mode = "memory"`) and the turn is rooted inside it. The task runs
+the turn's profile on a delegation budget
+(200 000 tokens, 600 s), is validated and committed by the workflow like any
+task, and several targets split into one sub-task each. The call waits,
+cancels the task 30 s past its budget or when the turn is interrupted, and
+returns the outcome: sub-task states, failure reasons, usage, and the agent's
+report labelled as model output. The commit happens outside the turn's
+transaction, so a failed turn whose delegated work may have merged cannot be
+retried. See [ADR-0006](../adr/0006-chat-delegates-coding-tasks.md).
 
 ## Project path boundary
 
@@ -128,4 +146,5 @@ TUI compaction settings.
 - [Workflow](../core/workflow.md)
 - [Repository model](../core/repository-model.md)
 - [Architecture](../architecture/architecture.md)
+- [ADR-0006: Chat Turns Delegate Coding Tasks](../adr/0006-chat-delegates-coding-tasks.md)
 - [0.1.0 compatibility migration guide](../migrations/phase-12-compatibility-release.md)

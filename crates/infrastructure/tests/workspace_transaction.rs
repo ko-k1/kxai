@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use koteli_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
@@ -77,6 +77,79 @@ async fn rollback_discards_every_staged_change() {
     assert_eq!(
         std::fs::read(root.path().join("value.txt")).unwrap(),
         b"before"
+    );
+}
+
+#[tokio::test]
+async fn staged_paths_name_every_write_and_delete_until_cleared() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("kept.txt"), b"same").unwrap();
+    std::fs::write(root.path().join("gone.txt"), b"doomed").unwrap();
+    let (_base, workspace, transaction) = workspace(root.path());
+    transaction.begin().await.unwrap();
+    assert!(workspace.staged_paths().unwrap().is_empty());
+
+    workspace
+        .write_file(Path::new("src/new.rs"), b"new")
+        .await
+        .unwrap();
+    // Rewriting the original bytes is no pending change, but the overlay
+    // still answers reads of this path itself.
+    workspace
+        .write_file(Path::new("kept.txt"), b"same")
+        .await
+        .unwrap();
+    workspace.delete_file(Path::new("gone.txt")).await.unwrap();
+
+    let staged = workspace.staged_paths().unwrap();
+    assert_eq!(
+        staged,
+        vec![
+            PathBuf::from("gone.txt"),
+            PathBuf::from("kept.txt"),
+            Path::new("src").join("new.rs"),
+        ]
+    );
+    assert!(
+        workspace
+            .pending_changes()
+            .unwrap()
+            .iter()
+            .all(|change| change.path != "kept.txt"),
+        "an unchanged rewrite is staged but not pending"
+    );
+
+    transaction.rollback().await.unwrap();
+    assert!(workspace.staged_paths().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_commit_underneath_an_unstaged_file_reaches_the_turn_and_its_commit() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("shared.txt"), b"before").unwrap();
+    let (_base, workspace, transaction) = workspace(root.path());
+    transaction.begin().await.unwrap();
+    workspace
+        .write_file(Path::new("mine.txt"), b"mine")
+        .await
+        .unwrap();
+
+    // Another writer — a delegated task — commits a file this turn only read.
+    std::fs::write(root.path().join("shared.txt"), b"after").unwrap();
+
+    assert_eq!(
+        workspace.read_file(Path::new("shared.txt")).await.unwrap(),
+        b"after",
+        "an unstaged path reads through to the committed file"
+    );
+    transaction.commit().await.unwrap();
+    assert_eq!(
+        std::fs::read(root.path().join("shared.txt")).unwrap(),
+        b"after"
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("mine.txt")).unwrap(),
+        b"mine"
     );
 }
 

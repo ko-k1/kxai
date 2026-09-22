@@ -244,6 +244,8 @@ client and server. It is distinct from the future MCP design documents.
 
 **Retry** — Task state: a previous attempt failed and the task is being re-executed.
 
+**run_coding_task** — The daemon chat tool through which a turn granted both write and execute hands a scoped code change to the task pipeline and waits for its outcome. The task's commit happens outside the turn's transaction. See [ADR-0006](adr/0006-chat-delegates-coding-tasks.md).
+
 **Root Coordinator** — *(Design / not yet implemented)* A planned top-level coordinator. Not implemented — the daemon's `Runtime` handles task lifecycle directly.
 
 ## S

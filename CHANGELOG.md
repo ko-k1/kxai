@@ -2,6 +2,24 @@
 
 ## [Unreleased]
 
+### Added
+- **Chat turns delegate coding tasks** (`crates/application/src/daemon/chat/coding_task.rs`,
+  `crates/application/src/chat_tools/coding_task.rs`): a daemon chat turn —
+  CLI or TUI — granted both `write` and `bash` can call `run_coding_task {
+  description, targets, kind? }` to hand a scoped change to the task pipeline
+  and wait for its outcome. Validation builds and tests the change, so
+  delegating counts as execution; a profile-less turn is never offered it. The
+  task runs the turn's profile on a delegation budget (200 000 tokens, 600 s),
+  is validated and committed like any task, and splits into one sub-task per
+  target. The tool is offered only when the daemon's task repository is the
+  project and the turn is rooted inside it; it refuses
+  targets the turn already changed, starts at most eight tasks per turn,
+  cancels its task when the turn is interrupted or 30 s past its budget, and
+  reports sub-task states, failure reasons, usage, and the agent's summary. A
+  failed turn whose delegated work may have merged is no longer retryable.
+  `WorkspaceRepository::staged_paths` and `EventService::task_history` support
+  it. See `docs/adr/0006-chat-delegates-coding-tasks.md`.
+
 ### Changed
 - **Two-level `.koteli` configuration** (`crates/shared/src/config_dir.rs`):
   configuration is read from `~/.koteli` and `<project>/.koteli`, merged by

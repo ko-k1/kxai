@@ -31,9 +31,11 @@ koteli has daemon-backed and self-contained execution paths.
 
 `kotelid` starts the TCP listener and the loopback HTTP server (HTTP is normal
 startup, not a plugin). CLI commands use `DaemonGateway` when connected or
-`LocalGateway` over the same application services when self-contained. The TUI
-uses daemon task/status APIs and daemon-backed chat child tasks when both
-sides share the canonical project root.
+`LocalGateway` over the same application services when self-contained. The CLI
+and TUI run chat turns in the daemon
+([ADR-0005](../adr/0005-daemon-owned-agent-loop.md)); a turn that may write and
+execute can hand a coding task to the pipeline with `run_coding_task`
+([ADR-0006](../adr/0006-chat-delegates-coding-tasks.md)).
 
 ## Core runtime
 

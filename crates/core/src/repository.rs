@@ -135,6 +135,26 @@ impl WorkspaceRepository {
         Ok(changes)
     }
 
+    /// Paths this overlay has written or deleted since it was last cleared,
+    /// sorted, whether or not their staged content differs from the base.
+    ///
+    /// WHY: a staged path reads back from the overlay, not the base, so work
+    /// committed to the base underneath it is invisible to this turn and its
+    /// commit would conflict. Callers that let other writers commit into the
+    /// same files mid-turn must check this, not [`Self::pending_changes`],
+    /// which omits writes that restored the original content.
+    pub fn staged_paths(&self) -> Result<Vec<PathBuf>, RepoError> {
+        let files = self.files.read().map_err(workspace_lock("staged files"))?;
+        let tombstones = self
+            .tombstones
+            .read()
+            .map_err(workspace_lock("staged tombstones"))?;
+        let mut paths: Vec<_> = files.keys().chain(tombstones.iter()).cloned().collect();
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+
     pub fn clear_pending(&self) -> Result<(), RepoError> {
         self.files
             .write()

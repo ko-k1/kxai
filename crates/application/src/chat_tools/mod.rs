@@ -1,5 +1,7 @@
 //! Application-owned composition of interactive chat tools.
 
+pub(crate) mod coding_task;
+
 use std::path::Path;
 use std::sync::Arc;
 
@@ -58,6 +60,67 @@ pub fn per_agent_runtime_with_shell(
     store: ChatWorkspaceStore,
     web_cache_dir: Option<&Path>,
 ) -> Result<AgentToolRuntime, ToolSetupError> {
+    turn_workspace(
+        root_dir,
+        permissions,
+        shell_mode,
+        sandbox,
+        store,
+        web_cache_dir,
+    )
+    .map(TurnWorkspace::into_runtime)
+}
+
+/// One transactional turn's tools and overlay, before its transaction seals
+/// them into an [`AgentToolRuntime`].
+///
+/// WHY: the daemon offers a tool that must read the overlay itself —
+/// `run_coding_task` refuses targets the turn has already staged — so
+/// composition hands the overlay out before sealing rather than hiding it.
+pub(crate) struct TurnWorkspace {
+    tools: Vec<Arc<dyn Tool>>,
+    overlay: Arc<WorkspaceRepository>,
+    policy: Arc<AgentIgnorePolicy>,
+}
+
+impl TurnWorkspace {
+    /// The overlay this turn's file and shell tools write into.
+    pub(crate) fn overlay(&self) -> &Arc<WorkspaceRepository> {
+        &self.overlay
+    }
+
+    /// Offer `tool` in this turn as well.
+    pub(crate) fn with_tool(mut self, tool: Arc<dyn Tool>) -> Self {
+        self.tools.push(tool);
+        self
+    }
+
+    /// Seal the tools with the transaction that commits the overlay when the
+    /// turn succeeds.
+    pub(crate) fn into_runtime(self) -> AgentToolRuntime {
+        let workspace_transaction = Arc::new(WorkspaceTurnTransaction::new(
+            self.overlay,
+            TaskId::new(),
+            AgentId::new(),
+        ));
+        let transaction = Arc::new(ReloadingTransaction {
+            policy: self.policy,
+            inner: workspace_transaction,
+        });
+        AgentToolRuntime::new(self.tools, Some(transaction))
+    }
+}
+
+/// Compose one turn's workspace without sealing it; see
+/// [`per_agent_runtime_with_shell`] for the rules.
+pub(crate) fn turn_workspace(
+    root_dir: &str,
+    permissions: ToolPermissions,
+    shell_mode: AgentShellMode,
+    sandbox: Option<&AgentSandboxConfig>,
+    store: ChatWorkspaceStore,
+    web_cache_dir: Option<&Path>,
+) -> Result<TurnWorkspace, ToolSetupError> {
     let base: Arc<dyn Repository> = match store {
         ChatWorkspaceStore::Project => Arc::new(
             FilesystemRepository::try_create(root_dir.into(), None)
@@ -109,16 +172,11 @@ pub fn per_agent_runtime_with_shell(
             )),
         }
     }
-    let workspace_transaction = Arc::new(WorkspaceTurnTransaction::new(
-        workspace,
-        TaskId::new(),
-        AgentId::new(),
-    ));
-    let transaction = Arc::new(ReloadingTransaction {
+    Ok(TurnWorkspace {
+        tools,
+        overlay: workspace,
         policy,
-        inner: workspace_transaction,
-    });
-    Ok(AgentToolRuntime::new(tools, Some(transaction)))
+    })
 }
 
 struct ReloadingTransaction {
@@ -142,19 +200,14 @@ impl TurnTransaction for ReloadingTransaction {
     }
 }
 
-/// Read-only web access, enabled only when the profile grants network egress.
-///
-/// `web_fetch` caches responses in `cache_dir`, so paging through a long page
-/// and re-reading it later cost one request. The directory belongs to whoever
-/// composed the tools — the daemon's project store, or a client's own session
-/// store — and `None` disables the cache rather than guessing a location: a
-/// client must never bring a project `.koteli` into being by reading a page.
 /// Definitions of the tools a turn granted `permissions` is offered.
 ///
 /// For a client that estimates its context but never runs the tools — the
 /// daemon runs them. They are built over the working tree with a host shell:
 /// neither choice changes a definition, and probing a sandbox or creating a
-/// store only to read definitions would be waste.
+/// store only to read definitions would be waste. A grant that allows
+/// delegation also counts `run_coding_task`, which a daemon adds to such
+/// turns.
 pub fn tool_definitions(
     root_dir: &str,
     permissions: ToolPermissions,
@@ -167,9 +220,21 @@ pub fn tool_definitions(
         ChatWorkspaceStore::WorkingTreeOnly,
         None,
     )?;
-    Ok(runtime.tools().iter().map(|tool| tool.def()).collect())
+    Ok(runtime
+        .tools()
+        .iter()
+        .map(|tool| tool.def())
+        .chain(coding_task::delegation_granted(permissions).then(coding_task::definition))
+        .collect())
 }
 
+/// Read-only web access, enabled only when the profile grants network egress.
+///
+/// `web_fetch` caches responses in `cache_dir`, so paging through a long page
+/// and re-reading it later cost one request. The directory belongs to whoever
+/// composed the tools — the daemon's project store, or a client's own session
+/// store — and `None` disables the cache rather than guessing a location: a
+/// client must never bring a project `.koteli` into being by reading a page.
 fn web_tools(enabled: bool, cache_dir: Option<&Path>) -> Vec<Arc<dyn Tool>> {
     if !enabled {
         return Vec::new();
@@ -326,6 +391,41 @@ mod tests {
             !tool_names(&denied)
                 .iter()
                 .any(|name| name.starts_with("web_"))
+        );
+    }
+
+    #[test]
+    fn definitions_count_run_coding_task_only_where_delegation_is_granted() {
+        let root = tempfile::tempdir().unwrap();
+        let root_text = root.path().to_string_lossy();
+        let grant = |write, bash| ToolPermissions {
+            read: true,
+            write,
+            bash,
+            web: false,
+        };
+        let delegation_defs = |write, bash| {
+            tool_definitions(&root_text, grant(write, bash))
+                .unwrap()
+                .into_iter()
+                .filter(|def| def.name == coding_task::CODING_TASK_TOOL)
+                .count()
+        };
+
+        assert_eq!(delegation_defs(true, true), 1);
+        // Delegation validates by building and testing, so write alone is
+        // not enough, and neither is execute alone.
+        assert_eq!(delegation_defs(true, false), 0);
+        assert_eq!(delegation_defs(false, true), 0);
+        assert_eq!(delegation_defs(false, false), 0);
+        assert!(
+            !tool_names(&runtime_with(
+                &root,
+                grant(true, true),
+                AgentShellMode::TransactionalHost
+            ))
+            .contains(&coding_task::CODING_TASK_TOOL.to_owned()),
+            "composition alone never runs it; only a daemon turn adds it"
         );
     }
 

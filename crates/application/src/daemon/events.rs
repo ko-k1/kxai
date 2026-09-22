@@ -94,6 +94,16 @@ impl EventService {
         self.event_bus.next_cursor().await.value()
     }
 
+    /// Every retained record about `task_id`, oldest first.
+    ///
+    /// WHY: an observer that learns a task's outcome from the runtime
+    /// snapshot reads the task's story afterwards instead of holding a live
+    /// subscription for the whole run. Retention is bounded, so a very long
+    /// run may have lost its earliest records; the latest survive longest.
+    pub async fn task_history(&self, task_id: TaskId) -> Vec<EventRecord> {
+        self.event_bus.events_for_task(task_id).await
+    }
+
     pub async fn subscribe(
         &self,
         filter: EventStreamFilter,
@@ -426,6 +436,29 @@ mod tests {
         assert_eq!(gap.requested_cursor, 1);
         assert_eq!(gap.last_delivered_cursor, Some(0));
         assert_eq!(gap.oldest_available_cursor, 299);
+    }
+
+    #[tokio::test]
+    async fn task_history_holds_only_that_tasks_retained_records_in_order() {
+        let bus = Arc::new(EventBus::with_retention(16));
+        let (selected, other) = (TaskId::new(), TaskId::new());
+        publish(&bus, selected).await;
+        publish(&bus, other).await;
+        bus.publish(Event::TaskStarted(selected), None, None, None)
+            .await
+            .unwrap();
+        let service = EventService::new(bus);
+
+        let history = service.task_history(selected).await;
+
+        let events: Vec<_> = history
+            .iter()
+            .map(|record| record.event.format_readable())
+            .collect();
+        assert_eq!(events.len(), 2, "{events:?}");
+        assert!(matches!(history[0].event, Event::TaskCreated(id) if id == selected));
+        assert!(matches!(history[1].event, Event::TaskStarted(id) if id == selected));
+        assert!(service.task_history(TaskId::new()).await.is_empty());
     }
 
     #[tokio::test]

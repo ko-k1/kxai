@@ -525,14 +525,15 @@ concepts:
   - Conversational agent (interactive LLM REPL with tool-use)
   - Tool trait hierarchy (ToolDef, ToolCall, ToolResult)
   - ChatEvent stream (Token, ToolCallMade, ToolSuccess, ToolError, ConfirmRequest, Done)
-  - Permission-composed tools (search_files, grep_code, read_file, write_file, structured run_command, web_search, web_fetch)
+  - Permission-composed tools (search_files, grep_code, read_file, write_file, structured run_command, web_search, web_fetch, run_coding_task)
   - Provider-agnostic tool calling (Anthropic tool_use, Gemini functionCall, OpenAI tool_calls)
   - Safety: authorization before confirmation, canonical project paths
   - Isolated overlay validation for child coding tasks (not an OS sandbox)
+  - Chat delegation of coding tasks to the task pipeline (run_coding_task)
   - Visibility levels (collapsed/expanded per UI layer)
   - CLI REPL, TUI chat mode, GUI chat (planned)
 depends_on: [agents/agent-model.md, architecture/architecture.md]
-referenced_by: [core/workflow.md, adr/0004-conversational-agent.md]
+referenced_by: [core/workflow.md, adr/0004-conversational-agent.md, adr/0006-chat-delegates-coding-tasks.md]
 contains_decisions: false
 ```
 
@@ -840,7 +841,23 @@ concepts:
   - Rationale: One owner of tool execution; turns survive the client that started them
   - Consequences: Serializable ChatAgentEvent, confirmations parked by id with an expiry
 depends_on: [adr/0004-conversational-agent.md, agents/conversational-agent.md]
-referenced_by: [adr/0004-conversational-agent.md]
+referenced_by: [adr/0004-conversational-agent.md, adr/0006-chat-delegates-coding-tasks.md]
+contains_decisions: true
+```
+
+### adr/0006-chat-delegates-coding-tasks.md
+```yaml
+title: ADR-0006 Chat Turns Delegate Coding Tasks
+task_type: decision
+priority: required
+reading_order: 6
+status: Accepted
+concepts:
+  - Decision: Daemon chat turns hand coding work to the task pipeline through run_coding_task
+  - Rationale: One in-process implementation for every client; outcomes from the reliable runtime snapshot
+  - Consequences: Staged targets refused, delegation budget, cancel on interrupt, a landed delegation pins the turn
+depends_on: [adr/0005-daemon-owned-agent-loop.md, agents/conversational-agent.md, core/workflow.md]
+referenced_by: [agents/conversational-agent.md, vision/roadmap.md]
 contains_decisions: true
 ```
 
@@ -903,6 +920,8 @@ architecture/architecture.md
 ```
 agents/conversational-agent.md
   → adr/0004-conversational-agent.md
+  → adr/0005-daemon-owned-agent-loop.md
+  → adr/0006-chat-delegates-coding-tasks.md
   → agents/agent-model.md
   → core/workflow.md
   → architecture/architecture.md

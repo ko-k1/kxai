@@ -20,6 +20,7 @@ use koteli_protocol::{
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 
+use super::coding_task::DelegatedWork;
 use super::session::ChatSession;
 use crate::protocol_conversion::{
     chat_agent_event_from_core, chat_failure_from_core, chat_message_from_core,
@@ -63,6 +64,8 @@ pub(super) struct TurnHistory {
 pub(super) struct PreparedAgentTurn {
     pub(super) agent: ConversationalAgent,
     pub(super) input: AgentTurnInput,
+    /// Set once work this turn delegated may have been committed.
+    pub(super) delegated: DelegatedWork,
 }
 
 impl PreparedAgentTurn {
@@ -97,7 +100,16 @@ impl PreparedAgentTurn {
         agent.conversation.messages = history.messages;
         agent.conversation.request_context.conversation_id = Some(history.conversation_id);
         agent.conversation.request_context.previous_manifest = history.previous_manifest;
-        Self { agent, input }
+        Self {
+            agent,
+            input,
+            delegated: DelegatedWork::default(),
+        }
+    }
+
+    /// Track the work this turn's `run_coding_task` delegates.
+    pub(super) fn with_delegated_work(self, delegated: DelegatedWork) -> Self {
+        Self { delegated, ..self }
     }
 }
 
@@ -111,7 +123,11 @@ pub(super) async fn run_turn(
     pending: PendingConfirmations,
     confirmation_timeout: Duration,
 ) {
-    let PreparedAgentTurn { mut agent, input } = prepared;
+    let PreparedAgentTurn {
+        mut agent,
+        input,
+        delegated,
+    } = prepared;
     let (event_tx, mut event_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
 
     let forward = {
@@ -154,6 +170,13 @@ pub(super) async fn run_turn(
     // Drop any question the turn left unanswered: its sender is dead weight,
     // and keeping it would leak one entry per abandoned confirmation.
     forget_session(&pending, &session.id).await;
+
+    // WHY: a delegated change is committed by the task pipeline, outside this
+    // turn's transaction, so the rollback of a failed turn leaves it in the
+    // workspace. Replaying the turn would run that work a second time.
+    if delegated.committed() {
+        agent.mark_retry_uncertain();
+    }
 
     // INVARIANT: the transcript precedes `Done` and the terminal state, so a
     // client that sees the turn end already holds the history to continue
@@ -540,6 +563,37 @@ mod tests {
         assert_eq!(failed.prepared[0].content, "write notes");
         assert!(failed.retry_allowed);
         assert!(!steps.contains(&"done".to_string()), "{steps:?}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_turn_whose_delegated_work_landed_is_not_retryable() {
+        let root = tempfile::tempdir().unwrap();
+        let session = session();
+        let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+        let delegated = DelegatedWork::default();
+        // What `run_coding_task` records once a delegated task merged.
+        delegated.record();
+
+        run_turn(
+            turn_with(&root, Arc::new(AlwaysFails), true).with_delegated_work(delegated),
+            session.clone(),
+            pending,
+            CONFIRMATION_TIMEOUT,
+        )
+        .await;
+
+        let events = published(&session).await;
+        let Some(ChatAgentEvent::Transcript {
+            failed_turn: Some(failed),
+            ..
+        }) = events.last()
+        else {
+            panic!("a failed turn must end with its rolled-back transcript");
+        };
+        assert!(
+            !failed.retry_allowed,
+            "the delegated change survives the rollback, so a replay would repeat it"
+        );
     }
 
     #[tokio::test]

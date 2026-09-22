@@ -10,7 +10,7 @@ reading_order: 1
 # Roadmap
 
 Status: **Current product roadmap with explicit implementation labels** as of
-2026-09-21.
+2026-09-22.
 
 The numbered product phases on this page predate the separate
 [package-by-package refactoring plan](../../plans/package-by-package-refactoring-plan.md);
@@ -89,9 +89,12 @@ labels describe product scope, not release promises:
 - [x] Task creation remains available via CLI for power users
 
 ### 1.3 AI-Driven Task Decomposition
-- [x] Replace the old design name with `run_agent_task` for child-task submission
-- [ ] AI chat agent creates sub-tasks internally from user intent
-- [ ] Sub-agent results stream back to conversation
+- [x] AI chat agent creates sub-tasks from user intent: daemon turns call
+  `run_coding_task`, which submits a coding task to the pipeline
+  ([ADR-0006](../adr/0006-chat-delegates-coding-tasks.md)); the client-side
+  `run_agent_task` is removed
+- [x] Sub-agent results return to the conversation as the tool result
+- [ ] Sub-agent progress streams into the conversation while it runs (Future)
 
 ### 1.4 Generalize Agent Behavior
 - [ ] Remove code-specific system prompts (Cargo.toml, binary crate, etc.)

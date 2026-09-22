@@ -322,7 +322,12 @@ mod tests {
             assert!(!names(&read_only).contains(&write_tool));
         }
         assert!(names(&read_only).contains(&"read_file"));
-        // The delegation tool is gone; nothing may offer it any more.
+        // The daemon offers delegation to turns that may write and execute
+        // (validation builds and tests), so the estimate counts it exactly
+        // there; the client-side tool stays gone.
+        assert!(names(&with_shell).contains(&"run_coding_task"));
+        assert!(!names(&without_shell).contains(&"run_coding_task"));
+        assert!(!names(&read_only).contains(&"run_coding_task"));
         assert!(!names(&with_shell).contains(&"run_agent_task"));
 
         std::fs::remove_dir_all(root).unwrap();

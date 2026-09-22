@@ -418,7 +418,8 @@ fn semantic_tool_heading(
                 ]
             })
             .map(|heading| (heading, false)),
-        "run_agent_task" => value("description")
+        // `run_agent_task` is the retired client-side name, still in old sessions.
+        "run_coding_task" | "run_agent_task" => value("description")
             .map(|description| {
                 vec![
                     verb("Delegating", "Delegated"),
@@ -535,7 +536,7 @@ fn build_tool_output(
     } else {
         (
             render.then(|| render_labeled_plain_entry("error", theme().error, &clean, avail)),
-            failure_output_summary(&clean),
+            failure_output_summary(parsed, &clean),
         )
     };
     let lines = lines.unwrap_or_default();
@@ -563,17 +564,35 @@ fn success_output_summary(parsed: &ParsedToolCall<'_>, output: &str) -> Option<S
         "grep_code" => count_summary(non_empty(), "match", "matches"),
         "search_files" => count_summary(parse_search_file_paths(output).len(), "match", "matches"),
         "bash" | "run_command" => command_output_summary(output),
+        "run_coding_task" => truncate_summary(
+            coding_task_outcome(first_line(output).unwrap_or_default()),
+            TOOL_SUMMARY_MAX_CHARS,
+        ),
         _ => count_summary(non_empty(), "line", "lines"),
     };
     Some(summary)
 }
 
-fn failure_output_summary(output: &str) -> Option<String> {
-    let first = output
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())?;
+fn failure_output_summary(parsed: &ParsedToolCall<'_>, output: &str) -> Option<String> {
+    let first = first_line(output)?;
+    let first = match parsed.name {
+        "run_coding_task" => coding_task_outcome(first),
+        _ => first,
+    };
     Some(truncate_summary(first, TOOL_SUMMARY_MAX_CHARS))
+}
+
+fn first_line(output: &str) -> Option<&str> {
+    output.lines().map(str::trim).find(|line| !line.is_empty())
+}
+
+/// The outcome in a `run_coding_task` headline, without its
+/// `Coding task <id> ` lead: the heading already names the task.
+fn coding_task_outcome(headline: &str) -> &str {
+    headline
+        .strip_prefix("Coding task ")
+        .and_then(|rest| rest.split_once(' '))
+        .map_or(headline, |(_, outcome)| outcome)
 }
 
 fn command_output_summary(output: &str) -> String {
@@ -1916,6 +1935,10 @@ mod tests {
                 "tool Found **/*.rs",
             ),
             (
+                r#"[run_coding_task] {"description":"add a parser","targets":["src/parse.rs"]}"#,
+                "tool Delegated add a parser",
+            ),
+            (
                 r#"[run_agent_task] {"description":"fix the parser"}"#,
                 "tool Delegated fix the parser",
             ),
@@ -1973,6 +1996,11 @@ mod tests {
                 "Searching x",
                 "Searched x",
             ),
+            (
+                r#"[run_coding_task] {"description":"fix it","targets":["a.rs"]}"#,
+                "Delegating fix it",
+                "Delegated fix it",
+            ),
             (r#"[custom_tool] {}"#, "Custom tool", "Custom tool"),
         ];
 
@@ -2017,6 +2045,11 @@ mod tests {
                 "exit code: 3\nstdout:\nnope",
                 "· exit 3 · 1 line",
             ),
+            (
+                r#"[run_coding_task] {"description":"add a parser","targets":["src/parse.rs"]}"#,
+                "Coding task task-1 merged: its change is committed.\nTargets: src/parse.rs",
+                "Delegated add a parser · merged: its change is committed.",
+            ),
             ("[custom_tool] {}", r#"{"enabled":true}"#, "· 1 line"),
         ];
 
@@ -2034,6 +2067,28 @@ mod tests {
             assert!(line_text(&expanded[0]).contains(summary));
             assert_eq!(line_text(expanded.last().unwrap()), "show less");
         }
+    }
+
+    #[test]
+    fn a_failed_coding_task_summarizes_its_outcome_without_the_task_id() {
+        let call = r#"[run_coding_task] {"description":"add a parser","targets":["src/parse.rs"]}"#;
+        let output = "Coding task task-01a0c7df failed: Validation failed\nNothing was committed.";
+
+        let collapsed = render_tool_call_entry(call, 80, Some(&finished(output, false, false)));
+
+        let heading = line_text(&collapsed[0]);
+        assert!(
+            heading.contains("· failed: Validation failed"),
+            "{heading:?}"
+        );
+        assert!(!heading.contains("task-01a0c7df"), "{heading:?}");
+        // Any other failed tool keeps its whole first line.
+        let other = render_tool_call_entry(
+            r#"[custom_tool] {}"#,
+            80,
+            Some(&finished("Coding task x failed", false, false)),
+        );
+        assert!(line_text(&other[0]).contains("· Coding task x failed"));
     }
 
     #[test]

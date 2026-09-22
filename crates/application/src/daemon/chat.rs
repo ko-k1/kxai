@@ -1,8 +1,10 @@
 //! Provider-neutral daemon chat use case.
 
 mod agent;
+mod coding_task;
 mod session;
 
+pub use coding_task::CodingTaskPipeline;
 pub use session::ChatSessionError;
 
 use std::collections::{HashMap, HashSet};
@@ -28,7 +30,7 @@ use uuid::Uuid;
 use session::ChatSession;
 
 use crate::ApplicationBehaviorFactory;
-use crate::chat_tools::{ChatWorkspaceStore, per_agent_runtime_with_shell};
+use crate::chat_tools::{ChatWorkspaceStore, turn_workspace};
 use crate::protocol_conversion::{
     chat_failure_from_core, chat_message_to_core, chat_request_to_core, chat_response_from_core,
     chat_stream_delta_from_core, failed_turn_to_core,
@@ -117,6 +119,13 @@ pub struct AgentWorkspaceSettings {
     pub shell_mode: AgentShellMode,
     /// The configured `[agent_sandbox]`, required when the shell runs in OCI.
     pub sandbox: Option<AgentSandboxConfig>,
+    /// Root of the repository the task pipeline commits to, or `None` when
+    /// tasks run against an in-memory repository.
+    ///
+    /// WHY: a turn delegates coding work only where the task's commit lands
+    /// in the same files the turn reads; an in-memory task would report a
+    /// change nobody can see.
+    pub task_repository_root: Option<PathBuf>,
 }
 
 /// Resolve the workspace an agent turn asked for, refusing anything outside
@@ -169,6 +178,8 @@ pub struct ChatService {
     conversation_interrupted: Arc<Mutex<HashSet<String>>>,
     /// Confirmation replies held by running daemon agent turns.
     pending_confirmations: agent::PendingConfirmations,
+    /// Where turns delegate coding work, when this daemon can take it.
+    coding_tasks: Option<CodingTaskPipeline>,
 }
 
 struct SessionEntry {
@@ -177,9 +188,12 @@ struct SessionEntry {
 }
 
 impl ChatService {
+    /// `coding_tasks` is where turns that may write and execute delegate
+    /// coding work; `None` withholds `run_coding_task` from every turn.
     pub fn new(
         behaviors: Arc<ApplicationBehaviorFactory>,
         workspace: AgentWorkspaceSettings,
+        coding_tasks: Option<CodingTaskPipeline>,
     ) -> Self {
         Self {
             behaviors,
@@ -188,6 +202,7 @@ impl ChatService {
             conversation_sessions: Arc::new(Mutex::new(HashMap::new())),
             conversation_interrupted: Arc::new(Mutex::new(HashSet::new())),
             pending_confirmations: Arc::new(Mutex::new(HashMap::new())),
+            coding_tasks,
         }
     }
 
@@ -350,7 +365,7 @@ impl ChatService {
         // rather than per client.
         let web_cache_dir =
             koteli_infrastructure::tools::daemon_web_cache_dir(&self.workspace.project_root);
-        let tools = per_agent_runtime_with_shell(
+        let workspace = turn_workspace(
             &root.to_string_lossy(),
             permissions,
             self.workspace.shell_mode,
@@ -359,6 +374,21 @@ impl ChatService {
             Some(&web_cache_dir),
         )
         .map_err(|error| invalid(error.to_string()))?;
+        let delegated = coding_task::DelegatedWork::default();
+        let delegation = self.coding_tasks.as_ref().and_then(|pipeline| {
+            pipeline.tool_for_turn(coding_task::DelegatingTurn {
+                root: root.clone(),
+                permissions,
+                profile: params.profile.clone(),
+                overlay: workspace.overlay().clone(),
+                delegated: delegated.clone(),
+            })
+        });
+        let tools = match delegation {
+            Some(tool) => workspace.with_tool(tool),
+            None => workspace,
+        }
+        .into_runtime();
         let config = agent::turn_config(&params, resolved.prompt, resolved.context_window);
         let history = agent::TurnHistory {
             messages: params
@@ -382,7 +412,8 @@ impl ChatService {
             ),
         };
         let prepared =
-            agent::PreparedAgentTurn::new(resolved.backend, tools, config, history, input);
+            agent::PreparedAgentTurn::new(resolved.backend, tools, config, history, input)
+                .with_delegated_work(delegated);
 
         self.expire_sessions().await;
         let session = Arc::new(ChatSession::new(
@@ -821,6 +852,37 @@ mod tests {
         assert_ne!(started.session_id, running.id);
 
         runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn only_a_daemon_committing_to_the_project_offers_delegation() {
+        use crate::daemon::RepositoryMode;
+
+        for (mode, delegates) in [
+            (RepositoryMode::Project, true),
+            (RepositoryMode::Memory, false),
+        ] {
+            let project = tempfile::tempdir().unwrap();
+            let config = crate::daemon::resolve_daemon_config(
+                crate::daemon::DaemonConfigOverrides {
+                    repository_mode: Some(mode),
+                    ..crate::daemon::DaemonConfigOverrides::default()
+                },
+                crate::daemon::DaemonFileConfig::default(),
+                project.path().to_path_buf(),
+            )
+            .unwrap();
+            let runtime = crate::daemon::bootstrap_daemon_runtime(&config)
+                .await
+                .unwrap();
+
+            assert_eq!(
+                runtime.application().chat().coding_tasks.is_some(),
+                delegates,
+                "{mode:?}: an in-memory task would commit where no turn can see it"
+            );
+            runtime.shutdown().await.unwrap();
+        }
     }
 
     #[test]

@@ -12,8 +12,8 @@ use crate::workspace::WorkspaceService;
 
 use super::tasks::map_runtime_error;
 use super::{
-    AgentService, AgentWorkspaceSettings, ChatService, DaemonApplicationError, EventService,
-    ProviderHealth, TaskService,
+    AgentService, AgentWorkspaceSettings, ChatService, CodingTaskPipeline, DaemonApplicationError,
+    EventService, ProviderHealth, TaskService,
 };
 
 #[derive(Clone)]
@@ -49,10 +49,14 @@ impl DaemonApplication {
         status: DaemonStatusSettings,
         agent_workspace: AgentWorkspaceSettings,
     ) -> Self {
+        let coding_tasks = agent_workspace
+            .task_repository_root
+            .clone()
+            .map(|root| CodingTaskPipeline::new(runtime.clone(), events.clone(), root));
         Self {
             tasks: TaskService::new(runtime.clone()),
             agents: AgentService::new(runtime.clone(), behaviors.clone()),
-            chat: ChatService::new(behaviors.clone(), agent_workspace),
+            chat: ChatService::new(behaviors.clone(), agent_workspace, coding_tasks),
             runtime,
             events,
             workspaces,
