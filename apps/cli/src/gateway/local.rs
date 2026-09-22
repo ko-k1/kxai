@@ -173,7 +173,9 @@ fn map_chat_session_error(error: ChatSessionError) -> CliError {
         ChatSessionError::ReplayGap { .. } | ChatSessionError::CursorAhead { .. } => {
             CliError::internal(anyhow::anyhow!(error.to_string()))
         }
-        ChatSessionError::Detached => CliError::Unavailable(error.to_string()),
+        ChatSessionError::Detached | ChatSessionError::TurnInProgress => {
+            CliError::Unavailable(error.to_string())
+        }
         ChatSessionError::Provider(failure) => CliError::OperationFailed(failure.to_string()),
     }
 }

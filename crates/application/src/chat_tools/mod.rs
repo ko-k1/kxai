@@ -1,15 +1,11 @@
 //! Application-owned composition of interactive chat tools.
 
-mod daemon_agent_task;
-
-pub use daemon_agent_task::DaemonRunAgentTask;
-
 use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use koteli_core::repository::{Repository, WorkspaceRepository, WorkspaceTurnTransaction};
-use koteli_core::tool::{AgentToolRuntime, Tool, TurnTransaction};
+use koteli_core::tool::{AgentToolRuntime, Tool, ToolDef, TurnTransaction};
 use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellMode, OciSandboxRunner};
 use koteli_infrastructure::repository::{FilesystemRepository, WorkingTreeRepository};
 use koteli_infrastructure::tools::{
@@ -50,27 +46,10 @@ pub enum ChatWorkspaceStore {
 
 /// Build a transactional interactive workspace. File tools and the optional
 /// shell tool share one overlay and commit only when the agent turn succeeds.
-pub fn per_agent_runtime(
-    root_dir: &str,
-    permissions: ToolPermissions,
-    sandbox: Option<&AgentSandboxConfig>,
-    web_cache_dir: Option<&Path>,
-) -> Result<AgentToolRuntime, ToolSetupError> {
-    let mode = if sandbox.is_some() {
-        AgentShellMode::Oci
-    } else {
-        AgentShellMode::TransactionalHost
-    };
-    per_agent_runtime_with_shell(
-        root_dir,
-        permissions,
-        mode,
-        sandbox,
-        ChatWorkspaceStore::default(),
-        web_cache_dir,
-    )
-}
-
+///
+/// `shell_mode` is always the configured one: there is deliberately no variant
+/// that infers it, because inferring meant a host shell whenever no sandbox was
+/// set, even where the configuration disabled the shell.
 pub fn per_agent_runtime_with_shell(
     root_dir: &str,
     permissions: ToolPermissions,
@@ -170,6 +149,27 @@ impl TurnTransaction for ReloadingTransaction {
 /// composed the tools — the daemon's project store, or a client's own session
 /// store — and `None` disables the cache rather than guessing a location: a
 /// client must never bring a project `.koteli` into being by reading a page.
+/// Definitions of the tools a turn granted `permissions` is offered.
+///
+/// For a client that estimates its context but never runs the tools — the
+/// daemon runs them. They are built over the working tree with a host shell:
+/// neither choice changes a definition, and probing a sandbox or creating a
+/// store only to read definitions would be waste.
+pub fn tool_definitions(
+    root_dir: &str,
+    permissions: ToolPermissions,
+) -> Result<Vec<ToolDef>, ToolSetupError> {
+    let runtime = per_agent_runtime_with_shell(
+        root_dir,
+        permissions,
+        AgentShellMode::TransactionalHost,
+        None,
+        ChatWorkspaceStore::WorkingTreeOnly,
+        None,
+    )?;
+    Ok(runtime.tools().iter().map(|tool| tool.def()).collect())
+}
+
 fn web_tools(enabled: bool, cache_dir: Option<&Path>) -> Vec<Arc<dyn Tool>> {
     if !enabled {
         return Vec::new();

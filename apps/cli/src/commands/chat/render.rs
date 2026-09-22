@@ -1,5 +1,5 @@
 use koteli_protocol::{ChatAgentEvent, ChatConfirmationAction};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 
 use crate::error::{CliError, CliResult};
 
@@ -26,6 +26,20 @@ pub(super) struct ConfirmationAnswer {
     pub(super) action: ChatConfirmationAction,
 }
 
+/// Longest tool-argument preview shown inline, in characters.
+const TOOL_ARGS_PREVIEW_CHARS: usize = 200;
+
+/// Cut `text` to at most `max_chars` characters, marking the cut.
+///
+/// WHY: tool arguments routinely carry non-ASCII file content, and slicing by
+/// byte offset panics mid-character — which would kill the REPL mid-turn.
+fn preview(text: &str, max_chars: usize) -> String {
+    match text.char_indices().nth(max_chars) {
+        Some((cut, _)) => format!("{}...", &text[..cut]),
+        None => text.to_owned(),
+    }
+}
+
 pub(super) fn format_retry_delay(delay_ms: u64) -> String {
     if delay_ms.is_multiple_of(1000) {
         format!("{}s", delay_ms / 1000)
@@ -34,9 +48,15 @@ pub(super) fn format_retry_delay(delay_ms: u64) -> String {
     }
 }
 
+/// Render one agent step, reading a confirmation answer from `input` when the
+/// step asks for one.
+///
+/// `input` is the REPL's own reader: a second reader over the same stdin would
+/// buffer lines the other never sees.
 pub(super) async fn render_chat_event(
     event: ChatAgentEvent,
     streamed_reasoning: &mut String,
+    input: &mut (impl AsyncBufRead + Unpin),
 ) -> CliResult<Option<ConfirmationAnswer>> {
     match event {
         ChatAgentEvent::Retry(status) => {
@@ -71,11 +91,7 @@ pub(super) async fn render_chat_event(
         ChatAgentEvent::ToolCallMade { name, args, .. } => {
             println!("\n\x1b[33m[tool: {name}]\x1b[0m");
             if let Ok(args_str) = serde_json::to_string_pretty(&args) {
-                if args_str.len() > 200 {
-                    println!("{}...", &args_str[..200]);
-                } else {
-                    println!("{args_str}");
-                }
+                println!("{}", preview(&args_str, TOOL_ARGS_PREVIEW_CHARS));
             }
         }
         ChatAgentEvent::ToolSuccess { output, .. } => {
@@ -88,9 +104,7 @@ pub(super) async fn render_chat_event(
             print!("\x1b[33m{details} [Y/n] \x1b[0m");
             tokio::io::stdout().flush().await?;
             let mut answer = String::new();
-            tokio::io::BufReader::new(tokio::io::stdin())
-                .read_line(&mut answer)
-                .await?;
+            input.read_line(&mut answer).await?;
             return Ok(Some(ConfirmationAnswer {
                 confirmation_id: id,
                 action: confirmation_action(&answer),
@@ -102,6 +116,8 @@ pub(super) async fn render_chat_event(
             estimated_tokens,
             percent,
         } => eprintln!("warning: context at {percent}% ({estimated_tokens} estimated tokens)"),
+        // History is the REPL's concern, not the terminal's.
+        ChatAgentEvent::Transcript { .. } => {}
         ChatAgentEvent::Done => {}
         ChatAgentEvent::Error(error) => {
             return Err(CliError::OperationFailed(format!(
@@ -132,6 +148,48 @@ mod tests {
         assert_eq!(format_retry_delay(2000), "2s");
         assert_eq!(format_retry_delay(0), "0s");
         assert_eq!(format_retry_delay(250), "250ms");
+    }
+
+    #[test]
+    fn previews_cut_on_character_boundaries() {
+        // Three bytes per character: a byte-offset cut at 200 lands mid-char.
+        let japanese = "あ".repeat(TOOL_ARGS_PREVIEW_CHARS + 50);
+
+        let shown = preview(&japanese, TOOL_ARGS_PREVIEW_CHARS);
+
+        assert_eq!(
+            shown,
+            format!("{}...", "あ".repeat(TOOL_ARGS_PREVIEW_CHARS))
+        );
+        assert_eq!(preview("short", TOOL_ARGS_PREVIEW_CHARS), "short");
+        let exact = "x".repeat(TOOL_ARGS_PREVIEW_CHARS);
+        assert_eq!(preview(&exact, TOOL_ARGS_PREVIEW_CHARS), exact);
+    }
+
+    #[tokio::test]
+    async fn a_confirm_request_reads_its_answer_from_the_given_input() {
+        let request = || ChatAgentEvent::ConfirmRequest {
+            id: "c1".into(),
+            name: "write_file".into(),
+            details: "notes.txt".into(),
+        };
+
+        let mut yes: &[u8] = b"y\nleft for the next prompt\n";
+        let allowed = render_chat_event(request(), &mut String::new(), &mut yes)
+            .await
+            .unwrap()
+            .expect("a confirm request must produce an answer");
+        let mut closed: &[u8] = b"";
+        let denied = render_chat_event(request(), &mut String::new(), &mut closed)
+            .await
+            .unwrap()
+            .expect("a closed input still answers");
+
+        assert_eq!(allowed.confirmation_id, "c1");
+        assert_eq!(allowed.action, ChatConfirmationAction::AllowOnce);
+        // Exactly one line consumed: the rest belongs to the REPL.
+        assert_eq!(yes, b"left for the next prompt\n");
+        assert_eq!(denied.action, ChatConfirmationAction::Deny);
     }
 
     #[test]

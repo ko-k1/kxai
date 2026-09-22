@@ -994,51 +994,6 @@ mod tests {
     }
 
     #[test]
-    fn daemon_disconnect_fails_busy_turn_and_keeps_retry() {
-        use koteli_core::chat::ChatConfig;
-        use std::sync::Arc;
-
-        let root = test_root("disconnect-busy-turn");
-        let mut app = test_app(&root);
-        let hanging = crate::model::chat::ChatModel::new(
-            Arc::new(HangBackend),
-            Vec::new(),
-            ChatConfig::default(),
-        );
-        app.set_chat_model(hanging);
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            app.chat_model_mut().unwrap().send("doomed prompt".into());
-            app.chat_model_mut().unwrap().poll_events();
-            assert!(app.chat_model().unwrap().agent_busy);
-        });
-
-        // `fail_busy_chat_turns` is the disconnect path's turn handling
-        // without the store rebind (which would target the real user dir).
-        app.fail_busy_chat_turns();
-
-        // The hung turn terminates as an error with its retry staged, so a
-        // close right after still reopens retryable.
-        let chat = app.chat_model().unwrap();
-        assert!(!chat.agent_busy);
-        assert!(
-            chat.entries
-                .last()
-                .is_some_and(|entry| entry.text.contains("error: daemon disconnected"))
-        );
-        assert!(chat.retry_turn_needs_sync());
-        assert_eq!(
-            chat.pending_retry_turn(),
-            Some([koteli_core::tool::ChatMessage::user("doomed prompt")].as_slice())
-        );
-
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
     fn error_turn_footer_and_prompt_survive_close_and_reopen() {
         use koteli_core::chat::ChatConfig;
         use std::sync::Arc;
@@ -1957,6 +1912,54 @@ mod tests {
         assert!(matches!(app.mode, Mode::Chat));
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn quit_cancels_owned_turns_in_the_daemon_but_not_observed_ones() {
+        use koteli_core::chat::ChatConfig;
+        use std::sync::Arc;
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let _entered = runtime.enter();
+        for observed in [false, true] {
+            let root = test_root(if observed {
+                "quit-observed"
+            } else {
+                "quit-owned"
+            });
+            let mut app = test_app(&root);
+            app.set_chat_model(crate::model::chat::ChatModel::new(
+                Arc::new(HangBackend),
+                Vec::new(),
+                ChatConfig::default(),
+            ));
+            // A dead port: only whether a cancellation is attempted matters.
+            app.connection
+                .chat_daemon_endpoint
+                .replace(Some(koteli_protocol::DaemonEndpoint::loopback(1)));
+            let chat = app.chat_model_mut().unwrap();
+            chat.bind_conversation(Some(uuid::Uuid::now_v7()));
+            if observed {
+                let (_events, event_rx) = tokio::sync::mpsc::channel(1);
+                let (_result, result_rx) = tokio::sync::oneshot::channel();
+                chat.observe_remote_turn(Vec::new(), event_rx, result_rx, tokio::spawn(async {}));
+            } else {
+                chat.send("owned prompt".into());
+                chat.poll_events();
+            }
+            assert!(app.chat_model().unwrap().agent_busy);
+
+            let cancellations = app.sync_chat_session_for_quit();
+
+            // An observed turn belongs to another client; quitting here must
+            // not stop it.
+            assert_eq!(cancellations.len(), usize::from(!observed));
+            assert!(!app.chat_model().unwrap().agent_busy);
+            let _ = std::fs::remove_dir_all(root);
+        }
     }
 
     #[test]

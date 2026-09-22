@@ -29,8 +29,8 @@ impl App {
 
         let root = self.session.current_dir.clone();
         let ChatRuntime {
-            backend,
-            tools,
+            launcher,
+            tool_defs,
             config,
             model_name,
             project_root,
@@ -51,7 +51,7 @@ impl App {
         let Some((agent_name, model_name)) = self.chat_model_mut().map(|chat| {
             chat.current_agent = agent_type;
             chat.project_root = project_root.clone();
-            chat.switch_agent(backend, tools, config, model_name);
+            chat.switch_agent(launcher, tool_defs, config, model_name);
             (
                 chat.current_agent.name().to_string(),
                 chat.model_name.clone(),
@@ -158,8 +158,8 @@ impl App {
             .unwrap_or(AgentType::Ask);
         let root = self.session.current_dir.clone();
         let ChatRuntime {
-            backend,
-            tools,
+            launcher,
+            tool_defs,
             config,
             model_name,
             project_root,
@@ -178,7 +178,7 @@ impl App {
         let token_usage = info.token_usage;
         let compact_head = info.compact_head;
 
-        let mut chat = ChatModel::new(backend, tools, config);
+        let mut chat = ChatModel::with_launcher(launcher, tool_defs, config);
         chat.bind_conversation(Some(session_id));
         chat.project_root = project_root.clone();
         chat.current_agent = agent_type;
@@ -211,8 +211,8 @@ impl App {
     pub(super) fn open_chat_with_agent(&mut self, agent_type: AgentType) {
         let root = self.session.current_dir.clone();
         let ChatRuntime {
-            backend,
-            tools,
+            launcher,
+            tool_defs,
             config,
             model_name,
             project_root,
@@ -228,7 +228,7 @@ impl App {
                 return;
             }
         };
-        let mut chat = ChatModel::new(backend, tools, config);
+        let mut chat = ChatModel::with_launcher(launcher, tool_defs, config);
         chat.current_agent = agent_type;
         chat.model_name = model_name;
         chat.project_root = project_root.clone();
@@ -241,10 +241,9 @@ impl App {
     pub(in crate::app) fn refresh_chat_runtime(&mut self) {
         let root = self.session.current_dir.clone();
         let project_root = resolve_project_root(Path::new(&root));
-        let daemon_client = self.connection.daemon.daemon_client();
-        let daemon_root = self.connection.daemon.get_project_root().map(str::to_owned);
         let profiles = self.connection.daemon.get_agent_profiles().clone();
         let default_model = self.connection.daemon.get_llm_model().map(str::to_owned);
+        let endpoint = self.connection.chat_daemon_endpoint.clone();
         let Some(workspace) = self.chat.workspace.as_mut() else {
             return;
         };
@@ -252,16 +251,14 @@ impl App {
         for tab in workspace.tabs_mut() {
             tab.chat.project_root = project_root.clone();
             let agent = tab.chat.current_agent;
-            let tools = load_agent_tools(
+            let tool_defs = load_agent_tool_defs(
                 agent,
                 &root,
-                daemon_client.clone(),
-                daemon_root.as_deref(),
                 profiles
                     .get(agent.profile_name())
                     .map(|profile| profile.tool_permissions),
             );
-            let Ok(tools) = tools else {
+            let Ok(tool_defs) = tool_defs else {
                 continue;
             };
             let model = profiles
@@ -269,7 +266,12 @@ impl App {
                 .map(|profile| profile.model.clone())
                 .or_else(|| default_model.clone())
                 .unwrap_or_else(|| "daemon".into());
-            tab.chat.replace_runtime(tools, model);
+            let launcher = std::sync::Arc::new(crate::daemon::DaemonTurnLauncher::new(
+                endpoint.clone(),
+                agent.profile_name(),
+                root.clone(),
+            ));
+            tab.chat.replace_turn_runtime(launcher, tool_defs, model);
         }
     }
 

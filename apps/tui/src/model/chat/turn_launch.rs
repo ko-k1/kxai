@@ -1,0 +1,54 @@
+//! Where a chat turn runs, as the model sees it.
+//!
+//! WHY: the model owns turn *state* — busy flags, retry staging, footers — but
+//! not the loop that produces it. Production turns run inside the daemon, which
+//! executes every tool; tests run the core agent in this process against fake
+//! backends. Both hand back the same event stream and result, so the model's
+//! state machine is exercised identically either way.
+
+use koteli_core::chat::{ChatConfig, ChatEvent, FailedTurn};
+use koteli_core::tool::ChatMessage;
+use koteli_shared::context::ContextManifest;
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+use super::AgentTurnResult;
+
+/// What one turn runs.
+pub(crate) enum TurnInput {
+    /// New messages appended to the history.
+    Fresh(Vec<ChatMessage>),
+    /// A turn that failed earlier, replayed against the same history.
+    Retry(FailedTurn),
+}
+
+/// Everything one turn needs from the model.
+pub(crate) struct TurnRequest {
+    /// The conversation before this turn.
+    pub(crate) history: Vec<ChatMessage>,
+    pub(crate) input: TurnInput,
+    /// Prompt, destructive-tool policy, and limits for this turn.
+    pub(crate) config: ChatConfig,
+    /// Manifest of the previous provider call, so this turn's first call can
+    /// report what changed.
+    pub(crate) previous_manifest: Option<ContextManifest>,
+    /// Conversation identity: how the daemon resolves and cancels the turn.
+    pub(crate) conversation_id: String,
+}
+
+/// A running turn.
+pub(crate) struct TurnStream {
+    /// Every step, ending in `Done` or `Error`.
+    pub(crate) events: mpsc::Receiver<ChatEvent>,
+    /// The conversation once the turn ends; dropped unsent when the turn's
+    /// driver dies, which the model reads as "fall back to the pre-turn state".
+    pub(crate) result: oneshot::Receiver<AgentTurnResult>,
+    /// Drives the turn; aborting it stops this client's part of the turn.
+    pub(crate) task: JoinHandle<()>,
+}
+
+/// Starts turns somewhere the model does not need to know about.
+pub(crate) trait TurnLauncher: Send + Sync {
+    /// Start `request`. Must be called inside a Tokio runtime.
+    fn launch(&self, request: TurnRequest) -> TurnStream;
+}

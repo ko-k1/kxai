@@ -125,22 +125,12 @@ impl App {
         self.connection.chat_daemon_endpoint.clear();
         self.connection.daemon = DaemonHandle::disconnected();
         self.session.current_dir = self.session.terminal_dir.clone();
-        self.fail_busy_chat_turns();
+        // WHY: busy turns are left running. Each follows its daemon turn on a
+        // connection of its own, which re-attaches if it can and reports the
+        // turn lost if it cannot. Failing them here — on the word of this
+        // control connection alone — would offer a retry for a turn the
+        // daemon may still finish, running the prompt twice.
         self.rebind_session_store_to_daemon();
-    }
-
-    /// Fail fast any locally owned busy turns: their workers hang on the
-    /// dead connection and would otherwise never terminate, losing the
-    /// prompt on close. Remote observations resolve through their own
-    /// attach streams and are left alone.
-    pub(crate) fn fail_busy_chat_turns(&mut self) {
-        if let Some(workspace) = self.chat.workspace.as_mut() {
-            for tab in workspace.tabs_mut() {
-                if tab.chat.agent_busy && !tab.chat.remote_observation {
-                    tab.chat.fail_active_turn("daemon disconnected");
-                }
-            }
-        }
     }
 }
 
@@ -205,6 +195,41 @@ mod tests {
                 .status_message
                 .starts_with("Daemon connection failed:")
         );
+    }
+
+    #[tokio::test]
+    async fn a_daemon_disconnect_leaves_a_running_turn_to_its_own_stream() {
+        struct Hangs;
+
+        #[async_trait::async_trait]
+        impl koteli_core::chat::ChatBackend for Hangs {
+            async fn chat(
+                &self,
+                _messages: &[koteli_core::tool::ChatMessage],
+                _system_prompt: Option<&str>,
+                _tools: &[koteli_core::tool::ToolDef],
+            ) -> Result<koteli_core::chat::ChatResponse, koteli_core::chat::ChatFailure>
+            {
+                future::pending().await
+            }
+        }
+
+        let mut app = App::new_disconnected();
+        app.connection.connected = true;
+        app.set_chat_model(crate::model::chat::ChatModel::new(
+            std::sync::Arc::new(Hangs),
+            Vec::new(),
+            koteli_core::chat::ChatConfig::default(),
+        ));
+        let chat = app.chat_model_mut().unwrap();
+        chat.send("still running".into());
+        chat.poll_events();
+        assert!(app.chat_model().unwrap().agent_busy);
+
+        app.handle_daemon_disconnect();
+
+        // The turn's own stream decides: it re-attaches or reports the loss.
+        assert!(app.chat_model().unwrap().agent_busy);
     }
 
     #[tokio::test]

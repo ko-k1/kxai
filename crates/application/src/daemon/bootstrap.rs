@@ -34,7 +34,7 @@ use super::config::ResolvedDaemonConfig;
 use super::provider_health::{
     HealthTrackingBackend, ProviderHealth, UnavailableBackend, initial_status,
 };
-use super::{DaemonApplication, DaemonStatusSettings, EventService};
+use super::{AgentWorkspaceSettings, DaemonApplication, DaemonStatusSettings, EventService};
 
 pub struct DaemonRuntime {
     application: Arc<DaemonApplication>,
@@ -236,6 +236,15 @@ pub async fn bootstrap_daemon_runtime(
             context_window: config.context_window,
             auto_compact: config.auto_compact,
             auto_compact_threshold: config.auto_compact_threshold,
+        },
+        AgentWorkspaceSettings {
+            project_root: config.project_root.clone(),
+            shell_mode: config
+                .agent_shell
+                .as_ref()
+                .map(|shell| shell.mode)
+                .unwrap_or_default(),
+            sandbox: config.agent_sandbox.clone(),
         },
     ));
 

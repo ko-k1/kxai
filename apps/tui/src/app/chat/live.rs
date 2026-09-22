@@ -109,11 +109,7 @@ impl App {
         if let Some(endpoint) = self.connection.chat_daemon_endpoint.current()
             && let Some(conversation_id) = tab.chat.conversation_id()
         {
-            let endpoint = endpoint.clone();
-            let conversation_id = conversation_id.to_string();
-            tokio::spawn(async move {
-                let _ = crate::daemon::cancel_live_conversation(endpoint, conversation_id).await;
-            });
+            spawn_daemon_cancel(endpoint, conversation_id.to_string());
         }
         tab.chat.interrupt();
         true
@@ -251,5 +247,19 @@ pub(super) fn failed_request_already_held(
             &staged[index - messages.len()]
         };
         expected.role == held.role && expected.content == held.content
+    })
+}
+
+/// Ask the daemon to stop `conversation_id`'s turn and refuse its automatic
+/// continuations.
+pub(super) fn spawn_daemon_cancel(
+    endpoint: koteli_protocol::DaemonEndpoint,
+    conversation_id: String,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        if let Err(error) = crate::daemon::cancel_live_conversation(endpoint, conversation_id).await
+        {
+            tracing::warn!("chat turn could not be cancelled in the daemon: {error}");
+        }
     })
 }

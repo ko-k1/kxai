@@ -2,21 +2,70 @@
 
 use super::*;
 
+/// Daemon cancellations started by a quit.
+///
+/// WHY: a turn runs in the daemon, so interrupting it here only stops this
+/// client's view of it. Quitting records the turn as interrupted; without the
+/// cancellation the daemon would finish it — writing files — behind a
+/// transcript that says it stopped.
+pub(crate) struct QuitCancellations(Vec<tokio::task::JoinHandle<()>>);
+
+impl QuitCancellations {
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Block until every cancellation lands or `grace` passes.
+    ///
+    /// Must run outside the async runtime, as the TUI's main loop does: the
+    /// runtime is about to shut down and would drop the requests unsent.
+    pub(crate) fn wait(self, grace: std::time::Duration) {
+        if self.0.is_empty() {
+            return;
+        }
+        let pending = async {
+            for task in self.0 {
+                let _ = task.await;
+            }
+        };
+        let _ = tokio::runtime::Handle::current()
+            .block_on(async { tokio::time::timeout(grace, pending).await });
+    }
+}
+
 impl App {
     /// Final flush for application quit: a turn still running at quit time
     /// would otherwise be aborted on drop with no footer, no retry sidecar,
     /// and its prompt only in task memory — losing the user message on
     /// reopen. Interrupting first terminates every busy turn through the
     /// normal path so the same tick persists everything.
-    pub fn sync_chat_session_for_quit(&mut self) {
+    ///
+    /// Turns this TUI owns are also cancelled in the daemon. Observed turns
+    /// are left running: they belong to another client, which quitting here
+    /// must not stop.
+    pub fn sync_chat_session_for_quit(&mut self) -> QuitCancellations {
+        let endpoint = self.connection.chat_daemon_endpoint.current();
+        let mut cancellations = Vec::new();
         if let Some(workspace) = self.chat.workspace.as_mut() {
             for tab in workspace.tabs_mut() {
-                if tab.chat.agent_busy {
-                    tab.chat.interrupt();
+                if !tab.chat.agent_busy {
+                    continue;
                 }
+                if !tab.chat.remote_observation
+                    && let (Some(endpoint), Some(conversation_id)) =
+                        (endpoint.clone(), tab.chat.conversation_id())
+                {
+                    cancellations.push(super::live::spawn_daemon_cancel(
+                        endpoint,
+                        conversation_id.to_string(),
+                    ));
+                }
+                tab.chat.interrupt();
             }
         }
         self.sync_chat_session();
+        QuitCancellations(cancellations)
     }
 
     pub fn sync_chat_session(&mut self) {

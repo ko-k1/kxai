@@ -3,10 +3,9 @@ use std::time::{Duration, Instant};
 
 use chrono::Local;
 use koteli_core::chat::{
-    CHAT_EVENT_CHANNEL_CAPACITY, ChatBackend, ChatConfig, ChatEvent, ConfirmationAction,
-    ConversationalAgent, FailedTurn,
+    CHAT_EVENT_CHANNEL_CAPACITY, ChatConfig, ChatEvent, ConfirmationAction, FailedTurn,
 };
-use koteli_core::tool::{AgentToolRuntime, ChatMessage};
+use koteli_core::tool::{ChatMessage, ToolDef};
 use tokio::sync::mpsc;
 
 use crate::model::thinking::{ThinkingAnimation, ThinkingPattern};
@@ -14,7 +13,8 @@ use crate::session::StoredTurnLogEntry;
 
 use super::{
     AgentTurnResult, ChatEntry, ChatEntryKind, ChatModel, PendingResponseFooter, PendingTurnFooter,
-    PreparedChatTurn, ToolActionState, TurnFooterAnchor,
+    PreparedChatTurn, ToolActionState, TurnFooterAnchor, TurnInput, TurnLauncher, TurnRequest,
+    TurnStream,
 };
 
 pub struct PendingConfirmation {
@@ -130,17 +130,6 @@ impl ChatModel {
         }
         self.abort_active_turn();
         self.terminate_active_turn(Some(super::INTERRUPTED_STATUS.to_string()));
-    }
-
-    /// Fail the active turn because the daemon connection died, keeping the
-    /// error marker plus the retryable prompt. Remote observations resolve
-    /// through their own attach stream and are left alone.
-    pub fn fail_active_turn(&mut self, reason: impl Into<String>) {
-        if !self.agent_busy || self.remote_observation {
-            return;
-        }
-        self.abort_active_turn();
-        self.terminate_active_turn(Some(format!("error: {}", reason.into())));
     }
 
     /// Abort the running worker and adopt its pre-turn snapshot as the
@@ -408,15 +397,15 @@ impl ChatModel {
         }
     }
 
-    pub fn switch_agent(
+    pub(crate) fn switch_agent(
         &mut self,
-        backend: Arc<dyn ChatBackend>,
-        tools: impl Into<AgentToolRuntime>,
+        launcher: Arc<dyn TurnLauncher>,
+        tool_defs: Vec<ToolDef>,
         config: ChatConfig,
         model_name: String,
     ) {
-        self.backend = backend;
-        self.tools = tools.into();
+        self.launcher = launcher;
+        self.tool_defs = tool_defs;
         self.config = config;
         self.invalidate_context_token_estimate();
         self.context_window = self.config.context_window;
@@ -434,9 +423,17 @@ impl ChatModel {
         ));
     }
 
-    pub fn replace_runtime(&mut self, tools: AgentToolRuntime, model_name: String) {
+    /// Swap where turns run and what they are offered, as one unit so the two
+    /// always describe the same workspace. A busy tab keeps its current turn's.
+    pub(crate) fn replace_turn_runtime(
+        &mut self,
+        launcher: Arc<dyn TurnLauncher>,
+        tool_defs: Vec<ToolDef>,
+        model_name: String,
+    ) {
         if !self.agent_busy {
-            self.tools = tools;
+            self.launcher = launcher;
+            self.tool_defs = tool_defs;
             self.invalidate_context_token_estimate();
             self.model_name = model_name;
         }
@@ -573,6 +570,12 @@ impl ChatModel {
 
         while let Ok(event) = self.event_rx.try_recv() {
             changed = true;
+            // WHY: a turn is paused while it asks, so any later step means the
+            // question was settled elsewhere — another attached client, or the
+            // daemon's expiry. A prompt left open would answer nobody.
+            if !matches!(event, ChatEvent::ConfirmRequest { .. }) {
+                self.pending_confirmation = None;
+            }
             match event {
                 ChatEvent::Retry(status) => {
                     if status.reset_partial
@@ -749,16 +752,32 @@ impl ChatModel {
             self.notify_warn("Nothing to retry.");
             return;
         }
-        let backend = self.backend.clone();
-        let tools = self.tools.clone();
-        let config = self.config.clone();
-        let previous_manifest = self.last_chat_manifest.clone();
-        let conversation_id = self.conversation_id.clone();
-        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
-        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<AgentTurnResult>();
+        // WHY: the conversation id is how an interrupt cancels the turn where
+        // it runs. It is normally the session id, bound by the sync that follows
+        // a send; minting one here keeps a turn cancellable when that write
+        // failed.
+        let conversation_id = self
+            .conversation_id
+            .get_or_insert_with(|| uuid::Uuid::now_v7().to_string())
+            .clone();
+        let input = match retry.clone() {
+            Some(failed) => TurnInput::Retry(failed),
+            None => TurnInput::Fresh(prepared.clone()),
+        };
+        let TurnStream {
+            events,
+            result,
+            task,
+        } = self.launcher.launch(TurnRequest {
+            history: messages.clone(),
+            input,
+            config: self.config.clone(),
+            previous_manifest: self.last_chat_manifest.clone(),
+            conversation_id,
+        });
 
-        self.event_rx = rx;
-        self.result_rx = done_rx;
+        self.event_rx = events;
+        self.result_rx = result;
         self.agent_busy = true;
         self.thinking_started_at = Some(Instant::now());
         self.retry_status = None;
@@ -774,28 +793,7 @@ impl ChatModel {
             ))
         });
         self.active_turn_had_tool = false;
-
-        let handle = tokio::spawn(async move {
-            let mut agent = ConversationalAgent::with_runtime(backend, tools, config);
-            agent.conversation.messages = messages;
-            agent.conversation.request_context.previous_manifest = previous_manifest;
-            agent.conversation.request_context.conversation_id = conversation_id;
-            let result = if let Some(failed) = retry {
-                agent.restore_failed_turn(failed);
-                agent.retry_failed_turn(tx.clone()).await
-            } else {
-                agent.process_prepared_turn(prepared, tx.clone()).await
-            };
-            if let Err(e) = result {
-                let _ = tx.send(ChatEvent::Error(e)).await;
-            }
-            let failed_turn = agent.take_failed_turn();
-            let _ = done_tx.send(AgentTurnResult {
-                messages: agent.conversation.messages,
-                failed_turn,
-            });
-        });
-        self.task_handle = Some(handle);
+        self.task_handle = Some(task);
     }
 
     pub fn advance_thinking(&mut self, elapsed: Duration) -> bool {
@@ -857,6 +855,7 @@ impl ChatModel {
 mod tests {
     use super::*;
     use async_trait::async_trait;
+    use koteli_core::chat::ChatBackend;
     use koteli_core::chat::ChatResponse;
     use koteli_core::chat::ChatRetryStatus;
     use koteli_core::chat::LlmRequestContext;
@@ -876,6 +875,58 @@ mod tests {
             log: Vec::new(),
             tool_durations_ms: Default::default(),
         });
+    }
+
+    #[test]
+    fn a_later_step_closes_a_confirmation_answered_elsewhere() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+        let (response, _answer) = tokio::sync::oneshot::channel();
+        tx.try_send(ChatEvent::ConfirmRequest {
+            id: "c1".into(),
+            name: "write_file".into(),
+            details: "notes.txt".into(),
+            response,
+        })
+        .unwrap();
+        chat.poll_events();
+        assert!(chat.pending_confirmation.is_some());
+
+        // Another client answered (or the daemon expired it): the turn moved on.
+        tx.try_send(ChatEvent::ToolError {
+            id: "c1".into(),
+            name: "write_file".into(),
+            error: "denied".into(),
+        })
+        .unwrap();
+        chat.poll_events();
+
+        assert!(chat.pending_confirmation.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_launched_turn_always_has_a_conversation_to_cancel_by() {
+        let mut unbound = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        assert!(unbound.conversation_id().is_none());
+        unbound.send("hello".into());
+        unbound.poll_events();
+
+        let mut bound = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let session_id = uuid::Uuid::now_v7();
+        bound.bind_conversation(Some(session_id));
+        bound.send("hello".into());
+        bound.poll_events();
+
+        assert!(
+            unbound.conversation_id().is_some(),
+            "an interrupt needs an id to cancel the daemon turn by"
+        );
+        assert_eq!(
+            bound.conversation_id(),
+            Some(session_id.to_string().as_str()),
+            "a bound session keeps its own id"
+        );
     }
 
     struct NoopBackend;
@@ -2235,32 +2286,6 @@ mod tests {
             Some([ChatMessage::user("queued prompt")].as_slice())
         );
         assert!(chat.retry_turn_needs_sync());
-    }
-
-    #[test]
-    fn disconnect_failure_keeps_error_marker_and_retry() {
-        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
-        chat.model_name = "qwen-3".into();
-        chat.agent_busy = true;
-        chat.active_failed_turn = Some(koteli_core::chat::FailedTurn::prepared(
-            vec![ChatMessage::user("doomed prompt")],
-            0,
-        ));
-        chat.thinking_started_at = Some(Instant::now());
-
-        chat.fail_active_turn("daemon disconnected");
-
-        assert!(!chat.agent_busy);
-        let footer = chat.entries.last().unwrap();
-        assert_eq!(footer.kind, ChatEntryKind::ResponseFooter);
-        assert!(footer.text.contains("error: daemon disconnected"));
-        assert_eq!(footer.text, chat.pending_turn_footers()[0].footer_text());
-        assert_eq!(
-            chat.pending_retry_turn(),
-            Some([ChatMessage::user("doomed prompt")].as_slice())
-        );
-        chat.retry_last_input();
-        assert!(chat.has_queued_turn());
     }
 
     #[test]

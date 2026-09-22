@@ -11,6 +11,10 @@ reading_order: 5
 
 Status: **Current accepted decision** as of 2026-09-22.
 
+> Amended the same day, after acceptance: see
+> [Amendment (2026-09-22)](#amendment-2026-09-22). The accepted text below is
+> unchanged; where the amendment disagrees with it, the amendment is current.
+
 **Date:** 2026-09-22
 
 Supersedes the client-side half of
@@ -147,6 +151,69 @@ the workspace half-changed — while adding a round trip per call.
   never shells out.
 - `apps/cli/src/commands/chat/session.rs` — tokens accumulate into the reply,
   and a failed turn drains every remaining delta before reporting.
+
+## Amendment (2026-09-22)
+
+Recorded after acceptance, as the TUI moved onto daemon turns and review found
+gaps in the accepted design. Each item states what it changes.
+
+1. **The turn root is confined to the daemon's project** (extends Decision 4).
+   The root must be the project root or a directory inside it; a relative root
+   resolves against the project, and both sides are canonicalized so `..` and
+   symlinks cannot step out. The daemon socket is unauthenticated loopback, so
+   without this any local process could aim write-capable tools anywhere the
+   daemon's user can write. A TUI connected to another project's daemon through
+   the user-wide endpoint can no longer chat with tools in its own directory.
+2. **The turn hands its history back** (replaces the Consequence "the agent's
+   own tool messages stay daemon-side"). A client sends the prior conversation
+   as `history` and the new turn as `messages`, kept apart so a failure rolls
+   back only the turn. Every turn ends with `ChatAgentEvent::Transcript` — the
+   whole conversation, tool calls and results included — published before
+   `Done` and before the terminal state. A failed turn's transcript is the
+   rolled-back conversation plus a `failed_turn`; a client retries by sending it
+   back as `retry`, and the daemon checks its offsets against the history
+   before the core agent slices with them.
+3. **One agent turn per conversation.** A client can lose sight of a turn — a
+   dropped connection looks like a failure — while the daemon runs it on. The
+   daemon therefore refuses to start a turn while the conversation's previous
+   agent turn is still running (`TurnInProgress`, reported as a conflict), so a
+   retry cannot run the same prompt twice concurrently.
+4. **A lost attachment is not a lost turn.** A client re-attaches from the last
+   update it received, up to three consecutive tries, before reporting the turn
+   lost. Sessions report `oldest_cursor`, the oldest update they still replay:
+   a late observer attaches there instead of at 0, and a client that fell
+   behind resumes there, since one turn can outgrow the bounded replay. The TUI
+   no longer fails busy turns when its control connection drops; each turn's
+   own stream decides.
+5. **The shell follows the daemon's configuration** (tightens Decision 5). A
+   turn's shell uses the configured `[agent_shell].mode` and `[agent_sandbox]`;
+   the earlier composition inferred a host shell whenever no sandbox was set.
+6. **The migration is complete** (replaces the incremental-migration
+   Consequence). The TUI reaches turns through a `TurnLauncher`: production
+   launches daemon turns, and tests run the core agent in-process against fake
+   backends. Any attached client may answer a confirmation; the first answer
+   wins, and a later step closes the prompt elsewhere. Clients no longer run
+   tools — the TUI only reads their definitions to estimate its context — so
+   `run_agent_task`, the TUI's client-side delegation tool, and the `@agent`
+   mention that drove it are removed rather than moved.
+
+Verification added for the amendment:
+
+- `crates/application/src/daemon/chat.rs` — a root outside the project is
+  refused, including through `..`; a retry must fit its history; a conversation
+  takes one agent turn at a time.
+- `crates/application/src/daemon/chat/agent.rs` — a turn ends with a transcript
+  holding its tool traffic; a failed turn rolls back only itself and hands back
+  its retry; a retry replays its prepared messages.
+- `crates/application/src/daemon/chat/session.rs` — the snapshot names the
+  oldest cursor a late client can attach at.
+- `apps/tui/src/daemon/chat.rs` — a daemon turn starts, streams, and answers its
+  confirmation on a separate connection; a dropped attachment resumes where it
+  left off; a daemon that is gone is reported lost after bounded re-attaches;
+  an observer attaches at the oldest retained update.
+- `apps/tui/src/update/chat.rs` and `apps/tui/src/app/connection.rs` — quitting
+  cancels the turns this TUI owns and leaves observed ones running; a daemon
+  disconnect leaves a running turn to its own stream.
 
 ## Related documents
 

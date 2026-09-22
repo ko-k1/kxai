@@ -300,7 +300,7 @@ Future, not dormant production code.
 
 **Token Budget** — A limit on the number of LLM tokens a task can consume. Prevents token runaway.
 
-**Tool** — An executable capability registered with the ConversationalAgent. Defined by a `ToolDef` (name, description, JSON Schema for args) and an async `call` method. Current catalogs may include `search_files`, `grep_code`, `read_file`, `write_file`, structured `run_command`, `run_shell`, `run_agent_task`, `web_search`, and `web_fetch`; profile permissions determine which are present.
+**Tool** — An executable capability registered with the ConversationalAgent. Defined by a `ToolDef` (name, description, JSON Schema for args) and an async `call` method. Current catalogs may include `search_files`, `grep_code`, `read_file`, `write_file`, structured `run_command`, `run_shell`, `web_search`, and `web_fetch`; profile permissions determine which are present.
 
 **ToolCall** — A structured request from the LLM to invoke a tool. Contains `id` (correlation), `name`, and `args` matching the tool's JSON Schema. The `ConversationalAgent` routes `ToolCall`s to the matching `Tool` and returns the `ToolResult` back to the LLM.
 

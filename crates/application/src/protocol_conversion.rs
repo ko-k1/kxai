@@ -6,7 +6,7 @@
 
 use koteli_core::chat::{
     ChatEvent, ChatFailure, ChatResponse, ChatRetryStatus, ChatStreamDelta, ConfirmationAction,
-    LlmRequestContext,
+    FailedTurn, LlmRequestContext,
 };
 use koteli_core::model::ProviderState;
 use koteli_core::tool::{ChatMessage, ChatRole, ToolCall, ToolDef};
@@ -190,6 +190,132 @@ pub fn chat_agent_event_from_core(
     (wire_event, None)
 }
 
+/// What a client does with one wire agent event.
+///
+/// WHY: two wire events have no plain core counterpart. A confirmation needs a
+/// reply channel the client owns, and the transcript is turn state rather than
+/// something to render. Naming both keeps a client's bridge a single match.
+pub enum ClientAgentStep {
+    /// Render this event.
+    Event(ChatEvent),
+    /// Render `event`, then send whatever arrives on `answer` back to the
+    /// daemon quoting `id`. A dropped sender means no answer: the daemon's
+    /// expiry denies the call.
+    Confirm {
+        event: ChatEvent,
+        id: String,
+        answer: oneshot::Receiver<ConfirmationAction>,
+    },
+    /// The conversation after the turn, and how to retry it if it failed.
+    Transcript {
+        messages: Vec<ChatMessage>,
+        failed_turn: Option<FailedTurn>,
+    },
+}
+
+/// Convert one wire agent event into what a client renders or keeps.
+///
+/// The inverse of [`chat_agent_event_from_core`]: a client renders a daemon
+/// turn with the same code that rendered its own.
+pub fn chat_agent_event_to_core(event: wire::ChatAgentEvent) -> ClientAgentStep {
+    let event = match event {
+        wire::ChatAgentEvent::Retry(status) => ChatEvent::Retry(chat_retry_to_core(status)),
+        wire::ChatAgentEvent::Token { text } => ChatEvent::Token(text),
+        wire::ChatAgentEvent::ThoughtDelta { text } => ChatEvent::ThoughtDelta(text),
+        wire::ChatAgentEvent::ThoughtCompleted { text, duration_ms } => {
+            ChatEvent::ThoughtCompleted {
+                text,
+                duration: std::time::Duration::from_millis(duration_ms),
+            }
+        }
+        wire::ChatAgentEvent::ToolCallMade { id, name, args } => {
+            ChatEvent::ToolCallMade { id, name, args }
+        }
+        wire::ChatAgentEvent::ToolSuccess { id, output } => ChatEvent::ToolSuccess { id, output },
+        wire::ChatAgentEvent::ToolError { id, name, error } => {
+            ChatEvent::ToolError { id, name, error }
+        }
+        wire::ChatAgentEvent::ConfirmRequest { id, name, details } => {
+            let (response, answer) = oneshot::channel();
+            return ClientAgentStep::Confirm {
+                event: ChatEvent::ConfirmRequest {
+                    id: id.clone(),
+                    name,
+                    details,
+                    response,
+                },
+                id,
+                answer,
+            };
+        }
+        wire::ChatAgentEvent::TokenUsage { tokens } => ChatEvent::TokenUsage(tokens),
+        wire::ChatAgentEvent::LlmCallCompleted(telemetry) => {
+            ChatEvent::LlmCallCompleted(*telemetry)
+        }
+        wire::ChatAgentEvent::ContextWarning {
+            estimated_tokens,
+            percent,
+        } => ChatEvent::ContextWarning {
+            estimated_tokens,
+            percent,
+        },
+        wire::ChatAgentEvent::Transcript {
+            messages,
+            failed_turn,
+        } => {
+            return ClientAgentStep::Transcript {
+                messages: messages.into_iter().map(chat_message_to_core).collect(),
+                failed_turn: failed_turn.map(failed_turn_to_core),
+            };
+        }
+        wire::ChatAgentEvent::Done => ChatEvent::Done,
+        wire::ChatAgentEvent::Error(failure) => ChatEvent::Error(chat_failure_to_core(failure)),
+    };
+    ClientAgentStep::Event(event)
+}
+
+/// Convert a failed turn to its wire form.
+pub fn failed_turn_from_core(failed: FailedTurn) -> wire::ChatFailedTurn {
+    wire::ChatFailedTurn {
+        prepared: failed
+            .prepared
+            .into_iter()
+            .map(chat_message_from_core)
+            .collect(),
+        turn_start: u64::try_from(failed.turn_start).unwrap_or(u64::MAX),
+        checkpoint_len: u64::try_from(failed.checkpoint_len).unwrap_or(u64::MAX),
+        retry_allowed: failed.retry_allowed,
+    }
+}
+
+/// Convert a wire failed turn back to the core form.
+///
+/// Offsets saturate rather than wrap; the daemon still checks them against the
+/// history before retrying, since they arrive from a client.
+pub fn failed_turn_to_core(failed: wire::ChatFailedTurn) -> FailedTurn {
+    FailedTurn {
+        prepared: failed
+            .prepared
+            .into_iter()
+            .map(chat_message_to_core)
+            .collect(),
+        turn_start: usize::try_from(failed.turn_start).unwrap_or(usize::MAX),
+        checkpoint_len: usize::try_from(failed.checkpoint_len).unwrap_or(usize::MAX),
+        retry_allowed: failed.retry_allowed,
+    }
+}
+
+/// Convert a core confirmation answer to its wire form.
+pub fn confirmation_action_from_core(action: ConfirmationAction) -> wire::ChatConfirmationAction {
+    match action {
+        ConfirmationAction::AllowOnce => wire::ChatConfirmationAction::AllowOnce,
+        ConfirmationAction::AllowSession => wire::ChatConfirmationAction::AllowSession,
+        ConfirmationAction::AllowDir => wire::ChatConfirmationAction::AllowDir,
+        ConfirmationAction::AskAgent(message) => wire::ChatConfirmationAction::AskAgent { message },
+        ConfirmationAction::Deny => wire::ChatConfirmationAction::Deny,
+    }
+}
+
 /// Convert a client's confirmation answer to the core action.
 pub fn confirmation_action_to_core(action: wire::ChatConfirmationAction) -> ConfirmationAction {
     match action {
@@ -224,7 +350,8 @@ pub fn chat_message_to_core(message: wire::ChatMessage) -> ChatMessage {
     }
 }
 
-fn chat_message_from_core(message: ChatMessage) -> wire::ChatMessage {
+/// Convert one core message to its wire representation.
+pub fn chat_message_from_core(message: ChatMessage) -> wire::ChatMessage {
     wire::ChatMessage {
         role: match message.role {
             ChatRole::User => wire::ChatRole::User,
@@ -342,6 +469,120 @@ fn chat_retry_from_core(status: ChatRetryStatus) -> wire::ChatRetryStatus {
 mod tests {
     use super::*;
     use koteli_shared::context::ContextTrust;
+
+    /// A wire event after a trip through the client-side conversion and back.
+    fn through_client(event: wire::ChatAgentEvent) -> serde_json::Value {
+        let ClientAgentStep::Event(core) = chat_agent_event_to_core(event) else {
+            panic!("a renderable event must convert to a core event");
+        };
+        serde_json::to_value(chat_agent_event_from_core(core).0).unwrap()
+    }
+
+    #[test]
+    fn renderable_agent_events_survive_the_client_conversion() {
+        let events = [
+            wire::ChatAgentEvent::Token { text: "hi".into() },
+            wire::ChatAgentEvent::ThoughtDelta { text: "hm".into() },
+            wire::ChatAgentEvent::ThoughtCompleted {
+                text: "done".into(),
+                duration_ms: 1_250,
+            },
+            wire::ChatAgentEvent::ToolCallMade {
+                id: "t1".into(),
+                name: "read_file".into(),
+                args: serde_json::json!({ "path": "a.rs" }),
+            },
+            wire::ChatAgentEvent::ToolSuccess {
+                id: "t1".into(),
+                output: "ok".into(),
+            },
+            wire::ChatAgentEvent::ToolError {
+                id: "t1".into(),
+                name: "read_file".into(),
+                error: "missing".into(),
+            },
+            wire::ChatAgentEvent::TokenUsage { tokens: 7 },
+            wire::ChatAgentEvent::ContextWarning {
+                estimated_tokens: 900,
+                percent: 90,
+            },
+            wire::ChatAgentEvent::Done,
+        ];
+        for event in events {
+            let expected = serde_json::to_value(&event).unwrap();
+            assert_eq!(through_client(event), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_client_confirmation_answer_reaches_the_step_receiver() {
+        let step = chat_agent_event_to_core(wire::ChatAgentEvent::ConfirmRequest {
+            id: "c1".into(),
+            name: "write_file".into(),
+            details: "notes.txt".into(),
+        });
+        let ClientAgentStep::Confirm {
+            event: ChatEvent::ConfirmRequest { id, response, .. },
+            id: step_id,
+            answer,
+        } = step
+        else {
+            panic!("a confirm request must become a confirmation step");
+        };
+
+        response.send(ConfirmationAction::AllowSession).unwrap();
+
+        assert_eq!((id.as_str(), step_id.as_str()), ("c1", "c1"));
+        assert!(matches!(
+            answer.await.unwrap(),
+            ConfirmationAction::AllowSession
+        ));
+    }
+
+    #[test]
+    fn a_transcript_step_carries_messages_and_the_failed_turn() {
+        let failed = FailedTurn {
+            prepared: vec![ChatMessage::user("write it")],
+            turn_start: 1,
+            checkpoint_len: 1,
+            retry_allowed: false,
+        };
+        let step = chat_agent_event_to_core(wire::ChatAgentEvent::Transcript {
+            messages: vec![chat_message_from_core(ChatMessage::user("earlier"))],
+            failed_turn: Some(failed_turn_from_core(failed.clone())),
+        });
+
+        let ClientAgentStep::Transcript {
+            messages,
+            failed_turn: Some(restored),
+        } = step
+        else {
+            panic!("a failed transcript must keep its retry");
+        };
+
+        assert_eq!(messages, [ChatMessage::user("earlier")]);
+        assert_eq!(restored.prepared, failed.prepared);
+        assert_eq!(
+            (restored.turn_start, restored.checkpoint_len),
+            (failed.turn_start, failed.checkpoint_len)
+        );
+        assert!(!restored.retry_allowed);
+    }
+
+    #[test]
+    fn every_confirmation_action_round_trips() {
+        for action in [
+            ConfirmationAction::AllowOnce,
+            ConfirmationAction::AllowSession,
+            ConfirmationAction::AllowDir,
+            ConfirmationAction::AskAgent("use a temp file".into()),
+            ConfirmationAction::Deny,
+        ] {
+            let wire = confirmation_action_from_core(action);
+            let back = confirmation_action_from_core(confirmation_action_to_core(wire.clone()));
+            assert_eq!(back, wire);
+        }
+    }
 
     #[test]
     fn chat_request_round_trip_preserves_trust_tools_and_context() {

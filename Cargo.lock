@@ -3107,7 +3107,6 @@ dependencies = [
  "dotenvy",
  "globset",
  "koteli-agents",
- "koteli-client",
  "koteli-core",
  "koteli-infrastructure",
  "koteli-protocol",

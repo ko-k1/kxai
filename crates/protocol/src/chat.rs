@@ -397,6 +397,10 @@ pub struct ChatSessionResult {
     pub status: ChatSessionStatus,
     /// Cursor immediately after the newest delta produced by the session.
     pub next_cursor: u64,
+    /// Oldest cursor the session still replays; attaching earlier is a gap.
+    /// Absent from older daemons, which read as 0.
+    #[serde(default)]
+    pub oldest_cursor: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<ChatCompletionResult>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -410,6 +414,13 @@ pub struct ChatSessionResolveResult {
     pub session_id: String,
     pub status: ChatSessionStatus,
     pub next_cursor: u64,
+    /// Oldest cursor the session still replays.
+    ///
+    /// WHY: a session keeps a bounded replay, and one agent turn can outgrow
+    /// it. A client joining late attaches here rather than at 0, which would
+    /// be a gap. Absent from older daemons, which read as 0.
+    #[serde(default)]
+    pub oldest_cursor: u64,
     /// Request that created the current provider stream. Late observers use
     /// this to reconstruct complete tool-loop history at terminal delivery.
     pub request: ChatCompletionParams,

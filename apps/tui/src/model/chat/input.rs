@@ -6,7 +6,6 @@ use super::ChatModel;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MentionKind {
-    Agent,
     Folder,
     File,
 }
@@ -14,15 +13,13 @@ pub enum MentionKind {
 impl MentionKind {
     pub(crate) fn rank(self) -> u8 {
         match self {
-            Self::Agent => 0,
-            Self::Folder => 1,
-            Self::File => 2,
+            Self::Folder => 0,
+            Self::File => 1,
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Agent => "agent",
             Self::Folder => "folder",
             Self::File => "file",
         }
@@ -232,10 +229,6 @@ impl ChatModel {
         self.clear_mentions();
     }
 
-    pub fn has_tool(&self, name: &str) -> bool {
-        self.tools.iter().any(|tool| tool.def().name == name)
-    }
-
     pub fn mention_picker_active(&self) -> bool {
         self.mention_trigger.is_some()
     }
@@ -294,22 +287,13 @@ impl ChatModel {
             return false;
         };
 
-        if candidate.kind != MentionKind::Agent
-            && self
-                .input_mentions
-                .iter()
-                .any(|mention| mention.kind == candidate.kind && mention.target == candidate.target)
+        if self
+            .input_mentions
+            .iter()
+            .any(|mention| mention.kind == candidate.kind && mention.target == candidate.target)
         {
             self.remove_active_mention_query();
             return true;
-        }
-        if candidate.kind == MentionKind::Agent
-            && let Some(index) = self
-                .input_mentions
-                .iter()
-                .position(|mention| mention.kind == MentionKind::Agent)
-        {
-            self.remove_completed_mention(index);
         }
 
         let Some(start) = self.mention_trigger else {
@@ -822,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn mention_trigger_and_fuzzy_ties_use_agent_folder_file_order() {
+    fn mention_trigger_and_fuzzy_ties_use_folder_file_order() {
         let mut chat = chat();
         chat.insert_at_cursor('x');
         assert!(!chat.insert_at_cursor('@'));
@@ -832,23 +816,18 @@ mod tests {
         chat.set_mention_candidates(vec![
             candidate(MentionKind::File, "src/lib.rs"),
             candidate(MentionKind::Folder, "src/"),
-            candidate(MentionKind::Agent, "src"),
         ]);
         for ch in "src".chars() {
             chat.insert_at_cursor(ch);
         }
 
-        assert_eq!(chat.mention_candidate_count(), 3);
+        assert_eq!(chat.mention_candidate_count(), 2);
         assert_eq!(
             chat.mention_candidate_at(0).unwrap().kind,
-            MentionKind::Agent
-        );
-        assert_eq!(
-            chat.mention_candidate_at(1).unwrap().kind,
             MentionKind::Folder
         );
         assert_eq!(
-            chat.mention_candidate_at(2).unwrap().kind,
+            chat.mention_candidate_at(1).unwrap().kind,
             MentionKind::File
         );
 
@@ -888,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_paths_are_deduplicated_and_agent_mentions_replace() {
+    fn duplicate_paths_are_deduplicated() {
         let mut chat = chat();
         chat.insert_at_cursor('@');
         chat.set_mention_candidates(vec![candidate(MentionKind::File, "src/lib.rs")]);
@@ -898,16 +877,6 @@ mod tests {
         chat.complete_selected_mention();
         assert_eq!(chat.input, "@src/lib.rs ");
         assert_eq!(chat.completed_mentions().len(), 1);
-
-        chat.clear_input();
-        chat.insert_at_cursor('@');
-        chat.set_mention_candidates(vec![candidate(MentionKind::Agent, "planner")]);
-        chat.complete_selected_mention();
-        chat.insert_at_cursor('@');
-        chat.set_mention_candidates(vec![candidate(MentionKind::Agent, "reviewer")]);
-        chat.complete_selected_mention();
-        assert_eq!(chat.input, "@reviewer ");
-        assert_eq!(chat.completed_mentions()[0].target, "reviewer");
     }
 
     #[test]

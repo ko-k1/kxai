@@ -239,6 +239,9 @@ fn session_error_response(request_id: u64, error: ChatSessionError) -> ResponseE
         error @ ChatSessionError::Detached => {
             ResponseEnvelope::coded_err(request_id, ProtocolErrorCode::Internal, error.to_string())
         }
+        error @ ChatSessionError::TurnInProgress => {
+            ResponseEnvelope::coded_err(request_id, ProtocolErrorCode::Conflict, error.to_string())
+        }
         ChatSessionError::Provider(failure) => ResponseEnvelope::chat_err(request_id, failure),
     }
 }

@@ -1,9 +1,12 @@
 mod agent;
 mod entry;
 mod events;
+#[cfg(test)]
+mod in_process;
 mod input;
 mod notifications;
 mod session;
+mod turn_launch;
 mod turn_log;
 mod workspace;
 
@@ -11,11 +14,14 @@ pub use self::agent::AgentType;
 pub use self::entry::{ChatEntry, ChatEntryKind};
 pub(crate) use self::entry::{ToolActionState, duration_to_millis, tool_expanded_by_default};
 pub use self::events::PendingConfirmation;
+#[cfg(test)]
+pub(crate) use self::in_process::InProcessTurns;
 pub use self::input::{
     InputMention, MentionCandidate, MentionKind, PreparedChatTurn, SLASH_COMMANDS,
     displayed_slash_commands, matching_slash_commands,
 };
 pub use self::notifications::ChatNotification;
+pub(crate) use self::turn_launch::{TurnInput, TurnLauncher, TurnRequest, TurnStream};
 pub use self::workspace::{ChatTabId, ChatWorkspace, PaneLayout, SpatialDirection};
 
 use std::cell::Cell;
@@ -24,10 +30,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use koteli_core::chat::ChatRetryStatus;
-use koteli_core::chat::{
-    CHAT_EVENT_CHANNEL_CAPACITY, ChatBackend, ChatConfig, ChatEvent, FailedTurn,
-};
-use koteli_core::tool::{AgentToolRuntime, ChatMessage};
+use koteli_core::chat::{CHAT_EVENT_CHANNEL_CAPACITY, ChatConfig, ChatEvent, FailedTurn};
+use koteli_core::tool::{ChatMessage, ToolDef};
 use koteli_shared::context::{ContextManifest, LlmCallTelemetry};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -82,8 +86,11 @@ pub struct ChatModel {
     estimated_context_tokens_cache: Cell<Option<u64>>,
     pub model_name: String,
     pub project_root: std::path::PathBuf,
-    backend: Arc<dyn ChatBackend>,
-    tools: AgentToolRuntime,
+    /// Where this tab's turns run.
+    launcher: Arc<dyn TurnLauncher>,
+    /// Definitions of the tools a turn offers the model — counted into context
+    /// estimates. The tools themselves run wherever `launcher` runs the turn.
+    tool_defs: Vec<ToolDef>,
     config: ChatConfig,
     input_history: Vec<String>,
     pub history_index: Option<usize>,
@@ -272,7 +279,7 @@ impl ChatModel {
         let tokens = koteli_core::model::context::estimate_request_tokens(
             Some(&self.config.system_prompt),
             &self.messages,
-            &self.tools.iter().map(|tool| tool.def()).collect::<Vec<_>>(),
+            &self.tool_defs,
         );
         self.estimated_context_tokens_cache.set(Some(tokens));
         tokens
@@ -288,7 +295,7 @@ impl ChatModel {
         koteli_core::model::context::estimate_request_tokens(
             Some(&self.config.system_prompt),
             &messages,
-            &self.tools.iter().map(|tool| tool.def()).collect::<Vec<_>>(),
+            &self.tool_defs,
         )
     }
 
@@ -297,7 +304,7 @@ impl ChatModel {
         let fixed = koteli_core::model::context::estimate_request_tokens(
             Some(&self.config.system_prompt),
             &[],
-            &self.tools.iter().map(|tool| tool.def()).collect::<Vec<_>>(),
+            &self.tool_defs,
         );
         Some((window / 2).saturating_sub(fixed))
     }
@@ -330,9 +337,25 @@ impl ChatModel {
         (input > 0).then(|| cached.saturating_mul(100).saturating_div(input).min(100) as u8)
     }
 
+    /// A tab whose turns run the core agent in this process.
+    #[cfg(test)]
     pub fn new(
-        backend: Arc<dyn ChatBackend>,
-        tools: impl Into<AgentToolRuntime>,
+        backend: Arc<dyn koteli_core::chat::ChatBackend>,
+        tools: impl Into<koteli_core::tool::AgentToolRuntime>,
+        config: ChatConfig,
+    ) -> Self {
+        let tools = tools.into();
+        let tool_defs = tools.iter().map(|tool| tool.def()).collect();
+        Self::with_launcher(
+            Arc::new(InProcessTurns::new(backend, tools)),
+            tool_defs,
+            config,
+        )
+    }
+
+    pub(crate) fn with_launcher(
+        launcher: Arc<dyn TurnLauncher>,
+        tool_defs: Vec<ToolDef>,
         config: ChatConfig,
     ) -> Self {
         let (_tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
@@ -376,8 +399,8 @@ impl ChatModel {
             estimated_context_tokens_cache: Cell::new(None),
             model_name: String::new(),
             project_root: std::env::current_dir().unwrap_or_default(),
-            backend,
-            tools: tools.into(),
+            launcher,
+            tool_defs,
             context_window: config.context_window,
             config,
             input_history: Vec::new(),
@@ -425,9 +448,9 @@ impl ChatModel {
     }
 
     pub fn blank_with_current_defaults(&self, notice: impl Into<String>) -> Self {
-        let mut chat = Self::new(
-            self.backend.clone(),
-            self.tools.clone(),
+        let mut chat = Self::with_launcher(
+            self.launcher.clone(),
+            self.tool_defs.clone(),
             self.config.clone(),
         );
         chat.current_agent = self.current_agent;
@@ -540,6 +563,7 @@ mod tests {
     use super::*;
     use async_trait::async_trait;
     use chrono::{DateTime, Utc};
+    use koteli_core::chat::ChatBackend;
     use koteli_core::chat::ChatResponse;
     use koteli_core::tool::{ChatRole, ToolCall, ToolDef};
     use std::time::Duration;
@@ -664,7 +688,7 @@ mod tests {
 
         chat.current_agent = AgentType::Build;
         chat.switch_agent(
-            backend,
+            Arc::new(InProcessTurns::new(backend, Vec::new())),
             Vec::new(),
             ChatConfig {
                 context_window: Some(321),
@@ -849,7 +873,7 @@ mod tests {
         assert!(chat.estimated_context_tokens() > first);
 
         chat.switch_agent(
-            backend,
+            Arc::new(InProcessTurns::new(backend, Vec::new())),
             Vec::new(),
             ChatConfig {
                 system_prompt: "changed system prompt".repeat(20),

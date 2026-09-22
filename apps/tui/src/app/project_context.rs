@@ -23,20 +23,8 @@ impl ProjectContext {
         }
     }
 
-    pub(crate) fn mention_candidates(
-        &self,
-        agents: impl IntoIterator<Item = (String, String)>,
-    ) -> Vec<MentionCandidate> {
+    pub(crate) fn mention_candidates(&self) -> Vec<MentionCandidate> {
         let mut entries = BTreeMap::<(u8, String), MentionCandidate>::new();
-        for (name, description) in agents {
-            let candidate = MentionCandidate {
-                kind: MentionKind::Agent,
-                target: name,
-                description,
-            };
-            entries.insert((candidate.kind.rank(), candidate.target.clone()), candidate);
-        }
-
         for entry in self.workspace.entries() {
             let candidate = candidate_for(entry);
             entries.insert((candidate.kind.rank(), candidate.target.clone()), candidate);
@@ -57,10 +45,7 @@ impl ProjectContext {
         let mut ordered = mentions.to_vec();
         ordered.sort_by_key(|mention| mention.range.start);
 
-        for mention in ordered
-            .iter()
-            .filter(|mention| mention.kind != MentionKind::Agent)
-        {
+        for mention in &ordered {
             if !seen.insert((mention.kind, mention.target.clone())) {
                 continue;
             }
@@ -69,32 +54,12 @@ impl ProjectContext {
                     .workspace
                     .file_attachment(&mention.target, &mut inline_file_bytes),
                 MentionKind::Folder => self.workspace.directory_attachment(&mention.target),
-                MentionKind::Agent => unreachable!("agent mentions are filtered above"),
             };
             let message_index = messages.len();
             if !attachment.is_metadata_only() {
                 attachment_fallbacks.push((message_index, attachment.metadata));
             }
             messages.push(attachment.message);
-        }
-
-        if let Some(agent) = ordered
-            .iter()
-            .rev()
-            .find(|mention| mention.kind == MentionKind::Agent)
-        {
-            let targets = ordered
-                .iter()
-                .filter(|mention| mention.kind != MentionKind::Agent)
-                .map(|mention| mention.target.as_str())
-                .collect::<Vec<_>>();
-            messages.push(ChatMessage::user_instruction(
-                format!(
-                    "Delegate this direct user request through the run_agent_task tool using agent profile {:?}. Pass {:?} as targets; use [\".\"] when that list is empty. Do not perform the delegated task directly.",
-                    agent.target, targets
-                ),
-                "generated_agent_delegation",
-            ));
         }
 
         PreparedChatTurn::with_attachment_fallbacks(visible_prompt, messages, attachment_fallbacks)
@@ -146,18 +111,17 @@ mod tests {
     }
 
     #[test]
-    fn candidates_list_agents_first_and_mark_folders_with_a_trailing_separator() {
+    fn candidates_list_folders_first_with_a_trailing_separator() {
         let root = project(&[("src/lib.rs", "")]);
         let context = ProjectContext::new(root.path());
 
-        let candidates = context.mention_candidates([("planner".into(), "Plan".into())]);
+        let candidates = context.mention_candidates();
         let targets = candidates
             .iter()
             .map(|candidate| candidate.target.as_str())
             .collect::<Vec<_>>();
 
-        assert_eq!(targets.first(), Some(&"planner"));
-        assert!(targets.contains(&"src/"));
+        assert_eq!(targets.first(), Some(&"src/"));
         assert!(targets.contains(&"src/lib.rs"));
     }
 
@@ -191,46 +155,5 @@ mod tests {
         );
 
         assert_eq!(turn.messages.len(), 2);
-    }
-
-    #[test]
-    fn an_agent_mention_appends_a_delegation_instruction_naming_the_targets() {
-        let root = project(&[("notes.txt", "hello")]);
-        let context = ProjectContext::new(root.path());
-
-        let turn = context.prepare_turn(
-            "do this".into(),
-            &[
-                mention(0, MentionKind::File, "notes.txt"),
-                mention(2, MentionKind::Agent, "planner"),
-            ],
-        );
-
-        let directive = turn.messages.last().unwrap();
-        assert_eq!(directive.trust, ContextTrust::UserInstruction);
-        assert_eq!(
-            directive.source.as_deref(),
-            Some("generated_agent_delegation")
-        );
-        assert!(directive.content.contains("planner"));
-        assert!(directive.content.contains("notes.txt"));
-    }
-
-    #[test]
-    fn a_turn_without_an_agent_mention_carries_no_delegation_instruction() {
-        let root = project(&[("notes.txt", "hello")]);
-        let context = ProjectContext::new(root.path());
-
-        let turn = context.prepare_turn(
-            "inspect".into(),
-            &[mention(0, MentionKind::File, "notes.txt")],
-        );
-
-        assert!(
-            !turn
-                .messages
-                .iter()
-                .any(|message| message.source.as_deref() == Some("generated_agent_delegation"))
-        );
     }
 }

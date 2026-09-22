@@ -316,10 +316,11 @@ fn serve_provider_request(mut stream: TcpStream, stop: Arc<AtomicBool>) {
                 })],
             );
         } else if request_text.contains("PHASE10_CONFIRM_TOOL") {
+            // Any destructive tool will do: the scenario only needs the
+            // confirmation prompt, then a denial.
             let arguments = serde_json::json!({
-                "description": "Phase 10 confirmation task",
-                "targets": ["phase10.txt"],
-                "kind": "review"
+                "path": "phase10.txt",
+                "content": "written only if the prompt is accepted"
             })
             .to_string();
             write_sse(
@@ -332,7 +333,7 @@ fn serve_provider_request(mut stream: TcpStream, stop: Arc<AtomicBool>) {
                                 "id": "phase10-confirm-call",
                                 "type": "function",
                                 "function": {
-                                    "name": "run_agent_task",
+                                    "name": "write_file",
                                     "arguments": arguments
                                 }
                             }]

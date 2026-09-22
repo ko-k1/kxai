@@ -31,6 +31,8 @@ pub enum ChatSessionError {
     CursorAhead { requested: u64, next: u64 },
     #[error("chat session attachment disconnected")]
     Detached,
+    #[error("a turn is already running for this conversation; wait for it or interrupt it")]
+    TurnInProgress,
     #[error("{0}")]
     Provider(ChatFailure),
 }
@@ -39,6 +41,8 @@ pub enum ChatSessionError {
 pub(super) struct SessionSnapshot {
     pub status: ChatSessionStatus,
     pub next_cursor: u64,
+    /// Oldest cursor still in the replay buffer; `next_cursor` when empty.
+    pub oldest_cursor: u64,
     pub terminal: Option<SessionTerminal>,
 }
 
@@ -102,6 +106,10 @@ impl ChatSession {
         SessionSnapshot {
             status,
             next_cursor: state.next_cursor,
+            oldest_cursor: state
+                .replay
+                .front()
+                .map_or(state.next_cursor, |delta| delta.cursor),
             terminal: state.terminal.clone(),
         }
     }
@@ -423,6 +431,33 @@ mod tests {
                 oldest: 1
             })
         ));
+    }
+
+    #[tokio::test]
+    async fn the_snapshot_names_the_oldest_cursor_a_late_client_can_attach_at() {
+        let session = Arc::new(ChatSession::new("bounded".into(), request()));
+        let empty = session.snapshot().await;
+        assert_eq!((empty.oldest_cursor, empty.next_cursor), (0, 0));
+
+        for index in 0..=CHAT_SESSION_REPLAY_CAPACITY {
+            session
+                .publish(ChatStreamDelta::content(index.to_string()))
+                .await;
+        }
+        let overflowed = session.snapshot().await;
+        assert_eq!(overflowed.oldest_cursor, 1);
+        let retained = u64::try_from(CHAT_SESSION_REPLAY_CAPACITY).unwrap();
+        assert_eq!(overflowed.next_cursor, retained + 1);
+
+        // Attaching at the reported cursor replays what is kept, gap-free.
+        let (output, mut deltas) = mpsc::channel(CHAT_SESSION_REPLAY_CAPACITY + 1);
+        let attachment = tokio::spawn({
+            let session = session.clone();
+            async move { session.attach(overflowed.oldest_cursor, output).await }
+        });
+        assert_eq!(deltas.recv().await.unwrap().cursor, 1);
+        assert!(session.finish(Ok(completion("done"))).await);
+        assert!(attachment.await.unwrap().is_ok());
     }
 
     #[tokio::test]

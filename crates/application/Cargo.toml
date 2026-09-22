@@ -7,7 +7,6 @@ edition.workspace = true
 koteli-shared = { path = "../shared" }
 koteli-core = { path = "../core" }
 koteli-protocol = { path = "../protocol" }
-koteli-client = { path = "../client" }
 koteli-infrastructure = { path = "../infrastructure" }
 globset = "0.4"
 koteli-agents = { path = "../agents" }

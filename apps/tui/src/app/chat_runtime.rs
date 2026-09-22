@@ -1,14 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use koteli_core::chat::{ChatBackend, ChatConfig};
-use koteli_core::tool::AgentToolRuntime;
+use koteli_core::chat::ChatConfig;
+use koteli_core::tool::ToolDef;
 
 use crate::daemon::{DaemonHandle, SharedDaemonEndpoint};
-use crate::model::chat::AgentType;
+use crate::model::chat::{AgentType, TurnLauncher};
 
 use super::config::{
-    load_agent_backend, load_agent_tools, resolve_allow_destructive, resolve_project_root,
+    load_agent_launcher, load_agent_tool_defs, resolve_allow_destructive, resolve_project_root,
 };
 
 /// Assembled backend/tools/config for one agent tab.
@@ -18,8 +18,8 @@ use super::config::{
 /// `open_chat_with_agent`; a single builder keeps profile/permission/
 /// auto-compact handling in one place.
 pub(crate) struct ChatRuntime {
-    pub(crate) backend: Arc<dyn ChatBackend>,
-    pub(crate) tools: AgentToolRuntime,
+    pub(crate) launcher: Arc<dyn TurnLauncher>,
+    pub(crate) tool_defs: Vec<ToolDef>,
     pub(crate) config: ChatConfig,
     pub(crate) model_name: String,
     pub(crate) project_root: PathBuf,
@@ -36,13 +36,11 @@ pub(crate) fn build_chat_runtime(
     daemon_endpoint: SharedDaemonEndpoint,
 ) -> Result<ChatRuntime, String> {
     let project_root = resolve_project_root(Path::new(root));
-    let (backend, model_name, system_prompt, context_window) =
-        load_agent_backend(agent_type, daemon, daemon_endpoint);
-    let tools = load_agent_tools(
+    let (launcher, model_name, system_prompt, context_window) =
+        load_agent_launcher(agent_type, daemon, daemon_endpoint, root);
+    let tool_defs = load_agent_tool_defs(
         agent_type,
         root,
-        daemon.daemon_client(),
-        daemon.get_project_root(),
         daemon
             .get_agent_profiles()
             .get(agent_type.profile_name())
@@ -59,8 +57,8 @@ pub(crate) fn build_chat_runtime(
         ..Default::default()
     };
     Ok(ChatRuntime {
-        backend,
-        tools,
+        launcher,
+        tool_defs,
         config,
         model_name,
         project_root,

@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use koteli_core::chat::{
-    CHAT_STREAM_CHANNEL_CAPACITY, ChatConfig, ConfirmationAction, ConversationalAgent,
+    CHAT_STREAM_CHANNEL_CAPACITY, ChatConfig, ConfirmationAction, ConversationalAgent, FailedTurn,
 };
-use koteli_core::tool::ChatRole;
+use koteli_core::tool::{ChatMessage, ChatRole};
 use koteli_infrastructure::model::SamplingChatBackend;
 use koteli_protocol::{
     ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentEvent, ChatAgentStartParams,
@@ -22,7 +22,8 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 
 use super::session::ChatSession;
 use crate::protocol_conversion::{
-    chat_agent_event_from_core, chat_failure_from_core, confirmation_action_to_core,
+    chat_agent_event_from_core, chat_failure_from_core, chat_message_from_core,
+    confirmation_action_to_core, failed_turn_from_core,
 };
 
 /// Confirmation replies parked while a client decides, keyed by session and
@@ -42,29 +43,61 @@ pub(super) type PendingConfirmations =
 /// the turn the same way an explicit refusal would.
 pub(super) const CONFIRMATION_TIMEOUT: Duration = Duration::from_secs(300);
 
+/// What one agent turn runs.
+pub(super) enum AgentTurnInput {
+    /// New messages appended to the history.
+    Fresh(Vec<ChatMessage>),
+    /// A turn that failed earlier, replayed against the same history.
+    Retry(FailedTurn),
+}
+
+/// The conversation a turn continues.
+pub(super) struct TurnHistory {
+    pub(super) messages: Vec<ChatMessage>,
+    pub(super) conversation_id: String,
+    pub(super) previous_manifest: Option<koteli_shared::context::ContextManifest>,
+}
+
 /// Everything one agent turn needs, resolved before the task is spawned so a
 /// configuration error fails the RPC instead of the session.
 pub(super) struct PreparedAgentTurn {
     pub(super) agent: ConversationalAgent,
-    pub(super) messages: Vec<koteli_core::tool::ChatMessage>,
+    pub(super) input: AgentTurnInput,
 }
 
 impl PreparedAgentTurn {
-    /// Build the agent and its workspace tools for `params`.
+    /// Build the agent, seeded with `history`, around its workspace tools.
     pub(super) fn new(
         backend: Arc<dyn koteli_core::model::SamplingBackend>,
         tools: koteli_core::tool::AgentToolRuntime,
         config: ChatConfig,
-        messages: Vec<koteli_core::tool::ChatMessage>,
+        history: TurnHistory,
+        input: AgentTurnInput,
     ) -> Self {
-        Self {
-            agent: ConversationalAgent::with_runtime(
-                Arc::new(SamplingChatBackend(backend)),
-                tools,
-                config,
-            ),
-            messages,
-        }
+        Self::with_chat_backend(
+            Arc::new(SamplingChatBackend(backend)),
+            tools,
+            config,
+            history,
+            input,
+        )
+    }
+
+    fn with_chat_backend(
+        backend: Arc<dyn koteli_core::chat::ChatBackend>,
+        tools: koteli_core::tool::AgentToolRuntime,
+        config: ChatConfig,
+        history: TurnHistory,
+        input: AgentTurnInput,
+    ) -> Self {
+        let mut agent = ConversationalAgent::with_runtime(backend, tools, config);
+        // WHY: seeding the history, rather than prepending it to the turn,
+        // puts the transaction boundary at this turn: a failure rolls back
+        // only what this turn added.
+        agent.conversation.messages = history.messages;
+        agent.conversation.request_context.conversation_id = Some(history.conversation_id);
+        agent.conversation.request_context.previous_manifest = history.previous_manifest;
+        Self { agent, input }
     }
 }
 
@@ -78,10 +111,7 @@ pub(super) async fn run_turn(
     pending: PendingConfirmations,
     confirmation_timeout: Duration,
 ) {
-    let PreparedAgentTurn {
-        mut agent,
-        messages,
-    } = prepared;
+    let PreparedAgentTurn { mut agent, input } = prepared;
     let (event_tx, mut event_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
 
     let forward = {
@@ -90,6 +120,10 @@ pub(super) async fn run_turn(
         async move {
             while let Some(event) = event_rx.recv().await {
                 let (wire, response) = chat_agent_event_from_core(event);
+                // Held back and published after the transcript; see below.
+                if matches!(wire, ChatAgentEvent::Done) {
+                    continue;
+                }
                 // Park the reply channel *before* publishing, so a client that
                 // answers the instant it sees the request finds it waiting.
                 if let (ChatAgentEvent::ConfirmRequest { id, .. }, Some(response)) =
@@ -104,20 +138,59 @@ pub(super) async fn run_turn(
         }
     };
 
-    let (outcome, ()) = tokio::join!(agent.process_prepared_turn(messages, event_tx), forward);
+    let turn = async {
+        match input {
+            AgentTurnInput::Fresh(messages) => {
+                agent.process_prepared_turn(messages, event_tx).await
+            }
+            AgentTurnInput::Retry(failed) => {
+                agent.restore_failed_turn(failed);
+                agent.retry_failed_turn(event_tx).await
+            }
+        }
+    };
+    let (outcome, ()) = tokio::join!(turn, forward);
 
     // Drop any question the turn left unanswered: its sender is dead weight,
     // and keeping it would leak one entry per abandoned confirmation.
-    pending
-        .lock()
-        .await
-        .retain(|(session_id, _), _| session_id != &session.id);
+    forget_session(&pending, &session.id).await;
 
+    // INVARIANT: the transcript precedes `Done` and the terminal state, so a
+    // client that sees the turn end already holds the history to continue
+    // from — the rolled-back one, with its retry, when the turn failed.
+    let messages = agent
+        .conversation
+        .messages
+        .iter()
+        .cloned()
+        .map(chat_message_from_core)
+        .collect();
+    let failed_turn = agent.take_failed_turn().map(failed_turn_from_core);
+    session
+        .publish_event(ChatAgentEvent::Transcript {
+            messages,
+            failed_turn,
+        })
+        .await;
     let terminal = match outcome {
-        Ok(()) => Ok(final_result(&agent)),
+        Ok(()) => {
+            session.publish_event(ChatAgentEvent::Done).await;
+            Ok(final_result(&agent))
+        }
         Err(failure) => Err(chat_failure_from_core(failure)),
     };
     session.finish(terminal).await;
+}
+
+/// Drop every confirmation `session_id` left parked.
+///
+/// Dropping a sender denies its call, so this is safe on any path that ends a
+/// turn — normal completion or an interrupt that aborted the task mid-wait.
+pub(super) async fn forget_session(pending: &PendingConfirmations, session_id: &str) {
+    pending
+        .lock()
+        .await
+        .retain(|(parked_session, _), _| parked_session != session_id);
 }
 
 /// Deny one confirmation if no client answers it in time.
@@ -179,22 +252,21 @@ pub(super) async fn confirm(
 
 /// Resolve the effective agent configuration for one turn.
 ///
-/// A named profile's prompt loses to an explicit override, because a client
-/// that states a prompt is describing this turn, not the profile.
+/// The system prompt follows the same precedence as a plain completion, so a
+/// profile means the same thing whichever path serves it.
 pub(super) fn turn_config(
     params: &ChatAgentStartParams,
     profile_prompt: Option<String>,
     context_window: Option<u64>,
 ) -> ChatConfig {
     let default = ChatConfig::default();
+    let system_prompt =
+        super::effective_system_prompt(profile_prompt.as_deref(), params.system_prompt.as_deref())
+            .map_or(default.system_prompt.clone(), str::to_owned);
     ChatConfig {
         allow_destructive: params.allow_destructive,
         context_window,
-        system_prompt: params
-            .system_prompt
-            .clone()
-            .or(profile_prompt)
-            .unwrap_or(default.system_prompt),
+        system_prompt,
         ..default
     }
 }
@@ -254,7 +326,53 @@ mod tests {
         }
     }
 
+    /// Refuses every request, so the turn ends in a failure.
+    struct AlwaysFails;
+
+    #[async_trait]
+    impl ChatBackend for AlwaysFails {
+        async fn chat(
+            &self,
+            _messages: &[ChatMessage],
+            _system_prompt: Option<&str>,
+            _tools: &[ToolDef],
+        ) -> Result<ChatResponse, ChatFailure> {
+            Err(ChatFailure::invalid("provider refused"))
+        }
+    }
+
     fn turn(root: &tempfile::TempDir, allow_destructive: bool) -> PreparedAgentTurn {
+        turn_with(
+            root,
+            Arc::new(WritesThenAnswers {
+                calls: AtomicUsize::new(0),
+            }),
+            allow_destructive,
+        )
+    }
+
+    fn turn_with(
+        root: &tempfile::TempDir,
+        backend: Arc<dyn ChatBackend>,
+        allow_destructive: bool,
+    ) -> PreparedAgentTurn {
+        turn_after(
+            root,
+            backend,
+            allow_destructive,
+            Vec::new(),
+            AgentTurnInput::Fresh(vec![ChatMessage::user("write notes")]),
+        )
+    }
+
+    /// A turn continuing `history`, built the way the daemon builds one.
+    fn turn_after(
+        root: &tempfile::TempDir,
+        backend: Arc<dyn ChatBackend>,
+        allow_destructive: bool,
+        history: Vec<ChatMessage>,
+        input: AgentTurnInput,
+    ) -> PreparedAgentTurn {
         let tools = per_agent_runtime_with_shell(
             &root.path().to_string_lossy(),
             ToolPermissions {
@@ -269,19 +387,20 @@ mod tests {
             None,
         )
         .unwrap();
-        PreparedAgentTurn {
-            agent: ConversationalAgent::with_runtime(
-                Arc::new(WritesThenAnswers {
-                    calls: AtomicUsize::new(0),
-                }),
-                tools,
-                ChatConfig {
-                    allow_destructive,
-                    ..ChatConfig::default()
-                },
-            ),
-            messages: vec![ChatMessage::user("write notes")],
-        }
+        PreparedAgentTurn::with_chat_backend(
+            backend,
+            tools,
+            ChatConfig {
+                allow_destructive,
+                ..ChatConfig::default()
+            },
+            TurnHistory {
+                messages: history,
+                conversation_id: "conversation-1".into(),
+                previous_manifest: None,
+            },
+            input,
+        )
     }
 
     fn session() -> Arc<ChatSession> {
@@ -345,10 +464,145 @@ mod tests {
             "from the daemon",
             "the daemon, not the client, must have written the file"
         );
-        let steps = names(&published(&session).await);
+        let events = published(&session).await;
+        let steps = names(&events);
         assert!(steps.contains(&"tool_call_made".to_string()), "{steps:?}");
         assert!(steps.contains(&"tool_success".to_string()), "{steps:?}");
         assert!(pending.lock().await.is_empty());
+
+        // The turn hands back the whole history, tool traffic included, so
+        // the client's next turn does not forget what the tool returned — and
+        // does so before `Done`, so a client that stops at the end has it.
+        let [
+            ..,
+            ChatAgentEvent::Transcript {
+                messages,
+                failed_turn: None,
+            },
+            ChatAgentEvent::Done,
+        ] = events.as_slice()
+        else {
+            panic!("a successful turn must end with its transcript, then done: {steps:?}");
+        };
+        let wire = serde_json::to_value(messages).unwrap();
+        let roles: Vec<_> = messages.iter().map(|message| message.role).collect();
+        assert_eq!(
+            roles,
+            [
+                koteli_protocol::ChatRole::User,
+                koteli_protocol::ChatRole::Assistant,
+                koteli_protocol::ChatRole::Tool,
+                koteli_protocol::ChatRole::Assistant,
+            ]
+        );
+        assert_eq!(wire[1]["tool_calls"][0]["id"], "call-1");
+        assert_eq!(wire[2]["tool_call_id"], "call-1");
+        assert_eq!(wire[3]["content"], "wrote it");
+    }
+
+    #[tokio::test]
+    async fn a_failed_turn_rolls_back_only_itself_and_hands_back_its_retry() {
+        let root = tempfile::tempdir().unwrap();
+        let session = session();
+        let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+        let history = vec![
+            ChatMessage::user("earlier"),
+            ChatMessage::assistant("earlier answer"),
+        ];
+
+        run_turn(
+            turn_after(
+                &root,
+                Arc::new(AlwaysFails),
+                true,
+                history.clone(),
+                AgentTurnInput::Fresh(vec![ChatMessage::user("write notes")]),
+            ),
+            session.clone(),
+            pending,
+            CONFIRMATION_TIMEOUT,
+        )
+        .await;
+
+        let events = published(&session).await;
+        let steps = names(&events);
+        let Some(ChatAgentEvent::Transcript {
+            messages,
+            failed_turn: Some(failed),
+        }) = events.last()
+        else {
+            panic!("a failed turn must end with its rolled-back transcript: {steps:?}");
+        };
+        // The history survives; only the failed turn left it.
+        let kept: Vec<_> = messages.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(kept, ["earlier", "earlier answer"]);
+        assert_eq!((failed.turn_start, failed.checkpoint_len), (2, 2));
+        assert_eq!(failed.prepared[0].content, "write notes");
+        assert!(failed.retry_allowed);
+        assert!(!steps.contains(&"done".to_string()), "{steps:?}");
+    }
+
+    #[tokio::test]
+    async fn a_retried_turn_replays_its_prepared_messages() {
+        let root = tempfile::tempdir().unwrap();
+        let session = session();
+        let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+        let history = vec![ChatMessage::user("earlier")];
+
+        run_turn(
+            turn_after(
+                &root,
+                Arc::new(WritesThenAnswers {
+                    calls: AtomicUsize::new(0),
+                }),
+                true,
+                history.clone(),
+                AgentTurnInput::Retry(FailedTurn::prepared(
+                    vec![ChatMessage::user("write notes")],
+                    history.len(),
+                )),
+            ),
+            session.clone(),
+            pending,
+            CONFIRMATION_TIMEOUT,
+        )
+        .await;
+
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("notes.txt")).unwrap(),
+            "from the daemon"
+        );
+        let events = published(&session).await;
+        let Some(ChatAgentEvent::Transcript {
+            messages,
+            failed_turn: None,
+        }) = events.iter().rev().nth(1)
+        else {
+            panic!("a successful retry must publish its transcript before done");
+        };
+        let contents: Vec<_> = messages.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(contents[..2], ["earlier", "write notes"]);
+        assert_eq!(contents.last(), Some(&"wrote it"));
+    }
+
+    #[tokio::test]
+    async fn forgetting_a_session_drops_only_its_own_confirmations() {
+        let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+        let (mine, _mine_rx) = oneshot::channel();
+        let (theirs, _theirs_rx) = oneshot::channel();
+        pending
+            .lock()
+            .await
+            .insert(("session-1".into(), "c1".into()), mine);
+        pending
+            .lock()
+            .await
+            .insert(("session-2".into(), "c1".into()), theirs);
+
+        forget_session(&pending, "session-1").await;
+
+        let remaining: Vec<_> = pending.lock().await.keys().cloned().collect();
+        assert_eq!(remaining, [("session-2".to_string(), "c1".to_string())]);
     }
 
     #[tokio::test]

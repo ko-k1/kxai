@@ -17,31 +17,36 @@ the TUI chat workspace (the GUI has no chat flow). Ownership split:
 `core/chat.rs` (conversation state, confirmations, retries, telemetry, shared
 tool loop), `core/tool.rs` (transport-neutral `Tool` interface),
 `infrastructure/tools/` (file/search/process adapters),
-`application/chat_tools/` (local + daemon-backed child-task composition),
+`application/chat_tools/` (tool composition from a permission grant),
 `application/daemon/chat/agent.rs` (the daemon-owned turn),
-`cli/commands/chat/` (CLI client), `tui/app/config.rs` (TUI catalog from the
-active profile's `ToolPermissions`). Provider-native calls convert to shared
-`ToolCall`/`ChatEvent` before any UI renders them.
+`cli/commands/chat/` (CLI client), `tui/daemon/chat.rs` (TUI client).
+Provider-native calls convert to shared `ToolCall`/`ChatEvent` before any UI
+renders them.
 
-Where the loop runs differs per client. CLI chat starts a daemon turn over
+The loop runs in the daemon for every client. A client starts a turn over
 `chat_agent.start` and only renders it: the loop, its tools, and its workspace
-writes execute behind the daemon boundary, and confirmations are answered by id
-over `chat_agent.confirm`. The TUI still drives its own in-process loop. See
+writes execute behind the daemon boundary, confined to the daemon's project
+root. Confirmations are answered by id over `chat_agent.confirm`, from any
+attached client. Every turn ends with a transcript the client sends back next
+turn; a failed turn's transcript is the rolled-back conversation plus what a
+retry needs. The TUI keeps only tool *definitions*, to estimate its context.
+Interrupting, or quitting while a turn this TUI started is running, cancels
+the turn in the daemon. A conversation runs one agent turn at a time, and a
+client whose connection drops re-attaches from the last update it received
+rather than treating the turn as failed. See
 [ADR-0005](../adr/0005-daemon-owned-agent-loop.md).
 
 ## Tool availability and authorization
 
 Presence is authorization; confirmation is a separate step:
-`read = false` omits search/grep/read; `write = false` omits write-file and
-child coding tasks; `execute = false` omits process tools. A present
+`read = false` omits search/grep/read; `write = false` omits write-file;
+`execute = false` omits process tools. A present
 destructive tool still emits `ConfirmRequest` until the session authorizes it —
 confirmation never adds an omitted tool or overrides a profile permission.
-TUI prompts load under the same profile that composes the catalog. A daemon
-turn uses the named profile's grant verbatim; without a named profile it gets
-read/write/web and never `run_command`, because shell is the one capability a
-per-call confirmation cannot bound. The TUI offers daemon-backed
-`run_agent_task` only when connected to the same project root with write
-permission.
+A turn names its profile, and the daemon uses that profile's grant verbatim;
+without a named profile it gets read/write/web and never `run_command`, because
+shell is the one capability a per-call confirmation cannot bound. The shell
+itself follows the daemon's configured `[agent_shell].mode`.
 
 ## Built-in tool contracts
 
@@ -52,17 +57,17 @@ permission.
 | `read_file` | `{ path, max_lines? }` | Bounded regular file under the project |
 | `write_file` | `{ path, content, create_parents? }` | Bounded content under the project |
 | `run_command` | `{ program, args?, workdir?, timeout_secs? }` | Allowlisted program, direct exec, no shell string |
-| `run_agent_task` | `{ description, targets?, kind?, agent? }` | Child task via local runtime or same-project daemon |
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
-| `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached in the daemon store, or in the client's own session store when it does not own one |
+| `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached in the daemon's project store |
 
 `web_search` and `web_fetch` require the `web` permission (default on) and
 return third-party content labelled as untrusted data, never instructions. See
 [Web tools](../core/web-tools.md) for backends and network boundaries.
 
-No `ask_llm`, `run_coding_task`, chat undo store, or GUI chat catalog exists.
-Old TUI sessions may render retired tool names — renderer compatibility never
-makes those tools available.
+No `ask_llm`, `run_coding_task`, `run_agent_task`, chat undo store, or GUI
+chat catalog exists; a chat turn cannot submit a child task, and the TUI has no
+`@agent` delegation mention. Old TUI sessions may render retired tool names —
+renderer compatibility never makes those tools available.
 
 ## Project path boundary
 

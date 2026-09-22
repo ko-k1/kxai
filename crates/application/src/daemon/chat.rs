@@ -6,6 +6,7 @@ mod session;
 pub use session::ChatSessionError;
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,6 +14,7 @@ use koteli_core::chat::{
     CHAT_STREAM_CHANNEL_CAPACITY, ChatBackend, ChatFailure, ChatResponse, ChatStreamDelta,
 };
 use koteli_infrastructure::model::SamplingChatBackend;
+use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellMode};
 use koteli_protocol::{
     ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatCompletionDelta,
     ChatCompletionParams, ChatCompletionResult, ChatSessionCancelledResult, ChatSessionDelta,
@@ -26,9 +28,10 @@ use uuid::Uuid;
 use session::ChatSession;
 
 use crate::ApplicationBehaviorFactory;
+use crate::chat_tools::{ChatWorkspaceStore, per_agent_runtime_with_shell};
 use crate::protocol_conversion::{
     chat_failure_from_core, chat_message_to_core, chat_request_to_core, chat_response_from_core,
-    chat_stream_delta_from_core,
+    chat_stream_delta_from_core, failed_turn_to_core,
 };
 
 /// Describe an agent turn as the completion request it stands in for.
@@ -37,17 +40,37 @@ use crate::protocol_conversion::{
 /// client can show what is running. An agent turn has no single provider
 /// request, so it reports the turn's inputs instead.
 fn agent_turn_request(params: &ChatAgentStartParams) -> ChatCompletionParams {
+    // The conversation as it stood once the turn began: what an observer
+    // shows while the turn streams.
+    let turn = match &params.retry {
+        Some(retry) => &retry.prepared,
+        None => &params.messages,
+    };
     ChatCompletionParams {
         profile_name: params.profile.clone(),
-        messages: params.messages.clone(),
+        messages: params.history.iter().chain(turn).cloned().collect(),
         system_prompt: params.system_prompt.clone(),
         tools: Vec::new(),
         request_context: koteli_protocol::LlmRequestContext {
-            purpose: "chat_agent".into(),
+            purpose: koteli_protocol::CHAT_AGENT_PURPOSE.into(),
             conversation_id: Some(params.conversation_id.clone()),
             ..koteli_protocol::LlmRequestContext::default()
         },
     }
+}
+
+/// Pick the system prompt for one request, completion or agent turn alike.
+///
+/// A named profile's prompt wins: the profile is the configured contract for
+/// what the agent is. A blank one means "not set", not "run with no prompt".
+/// Otherwise the caller's prompt applies.
+fn effective_system_prompt<'a>(
+    profile_prompt: Option<&'a str>,
+    caller_prompt: Option<&'a str>,
+) -> Option<&'a str> {
+    profile_prompt
+        .filter(|prompt| !prompt.trim().is_empty())
+        .or(caller_prompt)
 }
 
 /// Decide what one agent turn may touch.
@@ -66,9 +89,77 @@ fn turn_permissions(profile_grant: Option<ToolPermissions>) -> ToolPermissions {
     })
 }
 
+/// Refuse a retry whose offsets do not fit the history it arrived with.
+///
+/// WHY: the offsets come from a client, and the core agent slices the
+/// conversation with them. Out-of-range values would panic inside the daemon's
+/// turn task instead of failing one request.
+fn validate_retry(
+    history_len: usize,
+    retry: &koteli_protocol::ChatFailedTurn,
+) -> Result<(), String> {
+    let history_len = u64::try_from(history_len).unwrap_or(u64::MAX);
+    if retry.turn_start <= retry.checkpoint_len && retry.checkpoint_len <= history_len {
+        return Ok(());
+    }
+    Err(format!(
+        "retry offsets {}..{} do not fit a history of {history_len} messages",
+        retry.turn_start, retry.checkpoint_len
+    ))
+}
+
+/// How daemon agent turns build their workspace.
+#[derive(Clone, Debug)]
+pub struct AgentWorkspaceSettings {
+    /// Project this daemon serves; turns never operate outside it.
+    pub project_root: PathBuf,
+    /// The configured `[agent_shell].mode`, honored as tasks honor it.
+    pub shell_mode: AgentShellMode,
+    /// The configured `[agent_sandbox]`, required when the shell runs in OCI.
+    pub sandbox: Option<AgentSandboxConfig>,
+}
+
+/// Resolve the workspace an agent turn asked for, refusing anything outside
+/// the project this daemon serves.
+///
+/// WHY: the daemon socket is unauthenticated loopback, and an agent turn
+/// writes files. Without this check any local process could aim the daemon's
+/// tools at a directory outside the project — a boundary tasks already keep.
+/// Both sides are canonicalized so `..` segments and symlinks cannot step out.
+/// A relative root resolves against the project, since the daemon cannot know
+/// the client's working directory.
+fn confined_turn_root(project_root: &Path, requested: &str) -> Result<PathBuf, String> {
+    let project = std::fs::canonicalize(project_root).map_err(|error| {
+        format!(
+            "project root {} is unavailable: {error}",
+            project_root.display()
+        )
+    })?;
+    let requested_path = Path::new(requested);
+    let candidate = if requested_path.is_absolute() {
+        requested_path.to_path_buf()
+    } else {
+        project.join(requested_path)
+    };
+    let root = std::fs::canonicalize(&candidate)
+        .map_err(|error| format!("turn root {requested} is unavailable: {error}"))?;
+    if !root.starts_with(&project) {
+        return Err(format!(
+            "turn root {} is outside the project {}",
+            root.display(),
+            project.display()
+        ));
+    }
+    if !root.is_dir() {
+        return Err(format!("turn root {} is not a directory", root.display()));
+    }
+    Ok(root)
+}
+
 #[derive(Clone)]
 pub struct ChatService {
     behaviors: Arc<ApplicationBehaviorFactory>,
+    workspace: AgentWorkspaceSettings,
     sessions: Arc<Mutex<HashMap<String, SessionEntry>>>,
     conversation_sessions: Arc<Mutex<HashMap<String, String>>>,
     /// Conversations a client has explicitly interrupted/cancelled. While a
@@ -86,9 +177,13 @@ struct SessionEntry {
 }
 
 impl ChatService {
-    pub fn new(behaviors: Arc<ApplicationBehaviorFactory>) -> Self {
+    pub fn new(
+        behaviors: Arc<ApplicationBehaviorFactory>,
+        workspace: AgentWorkspaceSettings,
+    ) -> Self {
         Self {
             behaviors,
+            workspace,
             sessions: Arc::new(Mutex::new(HashMap::new())),
             conversation_sessions: Arc::new(Mutex::new(HashMap::new())),
             conversation_interrupted: Arc::new(Mutex::new(HashSet::new())),
@@ -242,36 +337,80 @@ impl ChatService {
             .map_err(|error| {
                 ChatSessionError::Provider(koteli_protocol::ChatFailure::invalid(error.to_string()))
             })?;
+        let invalid = |message: String| {
+            ChatSessionError::Provider(koteli_protocol::ChatFailure::invalid(message))
+        };
+        let root =
+            confined_turn_root(&self.workspace.project_root, &params.root).map_err(invalid)?;
+        if let Some(retry) = &params.retry {
+            validate_retry(params.history.len(), retry).map_err(invalid)?;
+        }
         let permissions = turn_permissions(resolved.permissions);
-        let tools = crate::chat_tools::per_agent_runtime(&params.root, permissions, None, None)
-            .map_err(|error| {
-                ChatSessionError::Provider(koteli_protocol::ChatFailure::invalid(error.to_string()))
-            })?;
+        // The daemon owns the project store, so fetched pages cache beside it
+        // rather than per client.
+        let web_cache_dir =
+            koteli_infrastructure::tools::daemon_web_cache_dir(&self.workspace.project_root);
+        let tools = per_agent_runtime_with_shell(
+            &root.to_string_lossy(),
+            permissions,
+            self.workspace.shell_mode,
+            self.workspace.sandbox.as_ref(),
+            ChatWorkspaceStore::Project,
+            Some(&web_cache_dir),
+        )
+        .map_err(|error| invalid(error.to_string()))?;
         let config = agent::turn_config(&params, resolved.prompt, resolved.context_window);
-        let messages = params
-            .messages
-            .iter()
-            .cloned()
-            .map(chat_message_to_core)
-            .collect();
-        let prepared = agent::PreparedAgentTurn::new(resolved.backend, tools, config, messages);
+        let history = agent::TurnHistory {
+            messages: params
+                .history
+                .iter()
+                .cloned()
+                .map(chat_message_to_core)
+                .collect(),
+            conversation_id: params.conversation_id.clone(),
+            previous_manifest: params.previous_manifest.clone(),
+        };
+        let input = match params.retry.clone() {
+            Some(retry) => agent::AgentTurnInput::Retry(failed_turn_to_core(retry)),
+            None => agent::AgentTurnInput::Fresh(
+                params
+                    .messages
+                    .iter()
+                    .cloned()
+                    .map(chat_message_to_core)
+                    .collect(),
+            ),
+        };
+        let prepared =
+            agent::PreparedAgentTurn::new(resolved.backend, tools, config, history, input);
 
         self.expire_sessions().await;
         let session = Arc::new(ChatSession::new(
             Uuid::now_v7().to_string(),
             agent_turn_request(&params),
         ));
-        self.sessions.lock().await.insert(
-            session.id.clone(),
-            SessionEntry {
-                session: session.clone(),
-                last_access: Instant::now(),
-            },
-        );
-        self.conversation_sessions
-            .lock()
-            .await
-            .insert(params.conversation_id.clone(), session.id.clone());
+        {
+            // WHY: a client can lose sight of its turn — a dropped connection
+            // looks like a failure — while the daemon runs it on. A second
+            // turn for the conversation would then run the same prompt again,
+            // concurrently, against the same workspace.
+            // INVARIANT: checked and bound under one lock, so two starts for
+            // one conversation cannot both find it idle.
+            let mut bindings = self.conversation_sessions.lock().await;
+            if let Some(current) = bindings.get(&params.conversation_id)
+                && self.agent_turn_running(current).await
+            {
+                return Err(ChatSessionError::TurnInProgress);
+            }
+            self.sessions.lock().await.insert(
+                session.id.clone(),
+                SessionEntry {
+                    session: session.clone(),
+                    last_access: Instant::now(),
+                },
+            );
+            bindings.insert(params.conversation_id.clone(), session.id.clone());
+        }
         self.conversation_interrupted
             .lock()
             .await
@@ -334,6 +473,7 @@ impl ChatService {
             session_id: session.id.clone(),
             status: snapshot.status,
             next_cursor: snapshot.next_cursor,
+            oldest_cursor: snapshot.oldest_cursor,
             result,
             failure,
         })
@@ -365,6 +505,7 @@ impl ChatService {
             session_id: session.id.clone(),
             status: snapshot.status,
             next_cursor: snapshot.next_cursor,
+            oldest_cursor: snapshot.oldest_cursor,
             request: session.request.clone(),
             interrupted,
         })
@@ -400,9 +541,11 @@ impl ChatService {
             }
             Err(error) => return Err(error),
         };
-        Ok(ChatSessionCancelledResult {
-            cancelled: session.interrupt().await,
-        })
+        let cancelled = session.interrupt().await;
+        // Interrupting aborts the turn's task before it can clean up after
+        // itself, so its parked questions are dropped here instead.
+        agent::forget_session(&self.pending_confirmations, &session_id).await;
+        Ok(ChatSessionCancelledResult { cancelled })
     }
 
     async fn run(
@@ -420,11 +563,8 @@ impl ChatService {
                     reason: error.to_string(),
                 })
             })?;
-        let system_prompt = resolved
-            .prompt
-            .as_deref()
-            .filter(|prompt| !prompt.trim().is_empty())
-            .or(params.system_prompt.as_deref());
+        let system_prompt =
+            effective_system_prompt(resolved.prompt.as_deref(), params.system_prompt.as_deref());
         params.request_context.context_window = resolved.context_window;
         let backend = SamplingChatBackend(resolved.backend);
 
@@ -451,6 +591,15 @@ impl ChatService {
                     .await
             }
         }
+    }
+
+    /// Whether `session_id` is an agent turn that has not finished.
+    async fn agent_turn_running(&self, session_id: &str) -> bool {
+        let Ok(session) = self.session(session_id).await else {
+            return false;
+        };
+        session.request.request_context.purpose == koteli_protocol::CHAT_AGENT_PURPOSE
+            && session.status() == ChatSessionStatus::Running
     }
 
     async fn session(&self, session_id: &str) -> Result<Arc<ChatSession>, ChatSessionError> {
@@ -556,6 +705,166 @@ mod tests {
             !fallback.bash,
             "shell is unbounded by confirmation, so it needs a named profile"
         );
+    }
+
+    #[test]
+    fn a_turn_root_must_stay_inside_the_project() {
+        let base = tempfile::tempdir().unwrap();
+        let project = base.path().join("project");
+        std::fs::create_dir_all(project.join("src")).unwrap();
+        std::fs::create_dir_all(base.path().join("elsewhere")).unwrap();
+        std::fs::write(project.join("README.md"), "readme").unwrap();
+        let canonical = std::fs::canonicalize(&project).unwrap();
+        let text = |path: &Path| path.to_string_lossy().into_owned();
+
+        let accepted = [
+            (text(&project), canonical.clone()),
+            (text(&project.join("src")), canonical.join("src")),
+            // Relative roots resolve against the project, not the daemon's cwd.
+            ("src".to_owned(), canonical.join("src")),
+            (".".to_owned(), canonical.clone()),
+        ];
+        for (requested, expected) in accepted {
+            assert_eq!(
+                confined_turn_root(&project, &requested).as_deref(),
+                Ok(expected.as_path()),
+                "{requested} must be accepted"
+            );
+        }
+
+        let refused = [
+            text(&base.path().join("elsewhere")),
+            // `..` cannot step out once both sides are canonical.
+            text(&project.join("..").join("elsewhere")),
+            "../elsewhere".to_owned(),
+            text(&project.join("missing")),
+            // Inside the project but not a directory.
+            text(&project.join("README.md")),
+        ];
+        for requested in refused {
+            assert!(
+                confined_turn_root(&project, &requested).is_err(),
+                "{requested} must be refused"
+            );
+        }
+    }
+
+    fn start_params(root: &Path) -> ChatAgentStartParams {
+        ChatAgentStartParams {
+            conversation_id: "conversation".into(),
+            root: root.to_string_lossy().into_owned(),
+            history: Vec::new(),
+            messages: vec![koteli_protocol::ChatMessage::user("hello")],
+            retry: None,
+            previous_manifest: None,
+            profile: None,
+            system_prompt: None,
+            allow_destructive: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_conversation_takes_one_agent_turn_at_a_time() {
+        let project = tempfile::tempdir().unwrap();
+        let config = crate::daemon::resolve_daemon_config(
+            crate::daemon::DaemonConfigOverrides::default(),
+            crate::daemon::DaemonFileConfig::default(),
+            project.path().to_path_buf(),
+        )
+        .unwrap();
+        let runtime = crate::daemon::bootstrap_daemon_runtime(&config)
+            .await
+            .unwrap();
+        let application = runtime.application();
+        let chat = application.chat();
+        // A turn still running on the conversation — as a client that lost
+        // its connection leaves one.
+        let running = Arc::new(ChatSession::new(
+            "running-turn".into(),
+            agent_turn_request(&start_params(project.path())),
+        ));
+        chat.sessions.lock().await.insert(
+            running.id.clone(),
+            SessionEntry {
+                session: running.clone(),
+                last_access: Instant::now(),
+            },
+        );
+        chat.conversation_sessions
+            .lock()
+            .await
+            .insert("conversation".into(), running.id.clone());
+
+        let refused = chat.start_agent_turn(start_params(project.path())).await;
+
+        assert!(
+            matches!(refused, Err(ChatSessionError::TurnInProgress)),
+            "a second turn must not run beside the first"
+        );
+        assert!(
+            running
+                .finish(Ok(ChatCompletionResult {
+                    content: String::new(),
+                    reasoning: String::new(),
+                    reasoning_signature: None,
+                    provider_state: None,
+                    tool_calls: Vec::new(),
+                    token_usage: 0,
+                    telemetry: None,
+                }))
+                .await
+        );
+        let started = chat
+            .start_agent_turn(start_params(project.path()))
+            .await
+            .expect("a finished turn frees the conversation");
+        assert_ne!(started.session_id, running.id);
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn a_retry_must_fit_the_history_it_arrives_with() {
+        let retry = |turn_start, checkpoint_len| koteli_protocol::ChatFailedTurn {
+            prepared: Vec::new(),
+            turn_start,
+            checkpoint_len,
+            retry_allowed: true,
+        };
+
+        for (turn_start, checkpoint_len) in [(0, 0), (2, 2), (1, 3), (3, 3)] {
+            assert!(
+                validate_retry(3, &retry(turn_start, checkpoint_len)).is_ok(),
+                "{turn_start}..{checkpoint_len} fits three messages"
+            );
+        }
+        for (turn_start, checkpoint_len) in [(4, 4), (2, 1), (0, 4), (u64::MAX, u64::MAX)] {
+            assert!(
+                validate_retry(3, &retry(turn_start, checkpoint_len)).is_err(),
+                "{turn_start}..{checkpoint_len} must be refused before the agent slices with it"
+            );
+        }
+    }
+
+    #[test]
+    fn a_non_empty_profile_prompt_wins_over_the_caller() {
+        let cases = [
+            (Some("profile"), Some("caller"), Some("profile")),
+            (Some("profile"), None, Some("profile")),
+            // Blank means unset, so the caller's prompt still applies.
+            (Some(""), Some("caller"), Some("caller")),
+            (Some("  \n"), Some("caller"), Some("caller")),
+            (None, Some("caller"), Some("caller")),
+            (Some(""), None, None),
+            (None, None, None),
+        ];
+        for (profile, caller, expected) in cases {
+            assert_eq!(
+                effective_system_prompt(profile, caller),
+                expected,
+                "profile {profile:?}, caller {caller:?}"
+            );
+        }
     }
 
     #[test]

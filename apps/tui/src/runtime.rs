@@ -21,6 +21,12 @@ mod schedule;
 use self::schedule::{FrameSchedule, RenderMetrics, read_event_batch};
 
 const DIAGNOSTIC_LOG_INTERVAL: Duration = Duration::from_secs(5);
+/// How long quitting waits for the daemon to cancel this TUI's running turns.
+///
+/// WHY: bounded so an unreachable daemon cannot hang the exit. The cost is the
+/// one case where quitting leaves a turn running: a daemon too slow to answer
+/// within the grace finishes the turn on its own.
+const QUIT_CANCEL_GRACE: Duration = Duration::from_secs(2);
 const TERMINAL_BUFFER_CAPACITY: usize = 64 * 1024;
 const SYNCHRONIZED_OUTPUT_BEGIN: &[u8] = b"\x1b[?2026h";
 const SYNCHRONIZED_OUTPUT_END: &[u8] = b"\x1b[?2026l";
@@ -614,7 +620,7 @@ fn run_loop<C: TerminalControl>(
                             // Busy turns are interrupted first: aborting them
                             // on drop would strand their prompts outside any
                             // persisted state.
-                            app.sync_chat_session_for_quit();
+                            app.sync_chat_session_for_quit().wait(QUIT_CANCEL_GRACE);
                             return Ok(());
                         }
                     }

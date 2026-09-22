@@ -8,22 +8,7 @@ impl App {
     }
 
     pub fn refresh_chat_mention_candidates(&mut self) {
-        let supports_agents = self
-            .chat_model()
-            .is_some_and(|chat| chat.has_tool("run_agent_task"));
-        let agents = if supports_agents {
-            self.connection
-                .daemon
-                .get_agent_profiles()
-                .iter()
-                .filter(|(name, _)| name.as_str() != "compactor")
-                .map(|(name, profile)| (name.clone(), profile.description.clone()))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let candidates =
-            ProjectContext::new(self.mention_project_root()).mention_candidates(agents);
+        let candidates = ProjectContext::new(self.mention_project_root()).mention_candidates();
         if let Some(chat) = self.chat_model_mut()
             && chat.mention_picker_active()
         {

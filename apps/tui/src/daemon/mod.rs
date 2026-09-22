@@ -7,7 +7,9 @@ mod ledger;
 mod service;
 
 pub use chat::DaemonChatBackend;
-pub(crate) use chat::{LiveChatObservation, cancel_live_conversation, observe_live_conversation};
+pub(crate) use chat::{
+    DaemonTurnLauncher, LiveChatObservation, cancel_live_conversation, observe_live_conversation,
+};
 pub use endpoint::SharedDaemonEndpoint;
 pub use ledger::ChatSessionLedger;
 pub use service::DaemonCommandError;
@@ -67,10 +69,6 @@ impl DaemonHandle {
 
     pub fn get_auto_compact_threshold(&self) -> u8 {
         self.auto_compact_threshold
-    }
-
-    pub fn daemon_client(&self) -> Option<Arc<tokio::sync::Mutex<DaemonClient>>> {
-        self.client.clone()
     }
 
     pub fn endpoint(&self) -> Option<&DaemonEndpoint> {

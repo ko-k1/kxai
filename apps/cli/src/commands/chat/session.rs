@@ -1,7 +1,7 @@
 use koteli_protocol::{
     ChatAgentConfirmParams, ChatAgentEvent, ChatAgentStartParams, ChatMessage, ChatSessionDelta,
 };
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 
 use crate::error::CliResult;
@@ -32,10 +32,12 @@ pub(super) async fn run_chat_session(
     // this process is watching. A pid is unique among live processes, which is
     // exactly the window in which a conversation is addressable.
     let conversation_id = format!("koteli-cli-{}", std::process::id());
-    // The daemon turn is stateless, so the full conversation travels with each
-    // request; the agent's own tool messages stay daemon-side.
+    // The daemon turn is stateless, so the conversation travels with each
+    // request and comes back, tool traffic included, as the turn's transcript.
     let mut history: Vec<ChatMessage> = Vec::new();
 
+    // The only reader over stdin: confirmation answers are read through it
+    // too, so neither side buffers a line the other needed.
     let stdin = tokio::io::stdin();
     let mut reader = tokio::io::BufReader::new(stdin);
 
@@ -63,37 +65,73 @@ pub(super) async fn run_chat_session(
             _ => {}
         }
 
-        history.push(ChatMessage::user(input));
+        let turn = vec![ChatMessage::user(input)];
 
         let started = gateway
             .start_agent_turn(ChatAgentStartParams {
                 conversation_id: conversation_id.clone(),
                 root: root.to_string(),
-                messages: history.clone(),
+                history: history.clone(),
+                messages: turn.clone(),
+                retry: None,
+                previous_manifest: None,
                 profile: None,
                 system_prompt: system_prompt.clone(),
                 allow_destructive,
             })
             .await?;
 
-        let reply = stream_turn(&*gateway, &started.session_id, started.next_cursor).await?;
-        history.push(ChatMessage::assistant(reply));
+        let outcome = stream_turn(
+            &*gateway,
+            &started.session_id,
+            started.next_cursor,
+            &mut reader,
+        )
+        .await?;
+        history = outcome.into_history(history.into_iter().chain(turn).collect());
         println!();
     }
 
     Ok(())
 }
 
-/// Render one daemon turn, answering confirmations by id, and return the
-/// assistant text so the next turn can carry it.
+/// What one daemon turn left behind for the REPL.
+#[derive(Debug)]
+struct TurnOutcome {
+    /// The daemon's whole conversation after the turn, when it sent one.
+    transcript: Option<Vec<ChatMessage>>,
+    /// Streamed assistant text, kept only for when no transcript arrives.
+    reply: String,
+}
+
+impl TurnOutcome {
+    /// The history to send with the next turn, given the history sent with
+    /// this one.
+    ///
+    /// WHY: the transcript is authoritative — it holds the tool calls and
+    /// results that streamed text cannot reconstruct. Falling back to the text
+    /// keeps the conversation going against a daemon that omits it.
+    fn into_history(self, sent: Vec<ChatMessage>) -> Vec<ChatMessage> {
+        match self.transcript {
+            Some(messages) => messages,
+            None => sent
+                .into_iter()
+                .chain(std::iter::once(ChatMessage::assistant(self.reply)))
+                .collect(),
+        }
+    }
+}
+
+/// Render one daemon turn, answering confirmations by id.
 async fn stream_turn(
     gateway: &impl ChatAgentGateway,
     session_id: &str,
     cursor: u64,
-) -> CliResult<String> {
+    input: &mut (impl AsyncBufRead + Unpin),
+) -> CliResult<TurnOutcome> {
     let (tx, mut rx) = mpsc::channel(DELTA_CHANNEL_CAPACITY);
     let attach = gateway.attach_session(session_id, cursor, tx);
-    let render = render_deltas(gateway, session_id, &mut rx);
+    let render = render_deltas(gateway, session_id, &mut rx, input);
 
     let (attached, rendered) = tokio::join!(attach, render);
     attached?;
@@ -104,8 +142,10 @@ async fn render_deltas(
     gateway: &impl ChatAgentGateway,
     session_id: &str,
     deltas: &mut mpsc::Receiver<ChatSessionDelta>,
-) -> CliResult<String> {
+    input: &mut (impl AsyncBufRead + Unpin),
+) -> CliResult<TurnOutcome> {
     let mut reply = String::new();
+    let mut transcript = None;
     let mut streamed_reasoning = String::new();
     let mut failure = None;
 
@@ -118,21 +158,36 @@ async fn render_deltas(
         if failure.is_some() {
             continue;
         }
-        if let ChatAgentEvent::Token { text } = event.as_ref() {
+        let event = match *event {
+            // A failed turn's transcript is irrelevant here: the failure
+            // ends the REPL through the attach result.
+            ChatAgentEvent::Transcript { messages, .. } => {
+                transcript = Some(messages);
+                continue;
+            }
+            other => other,
+        };
+        if let ChatAgentEvent::Token { text } = &event {
             reply.push_str(text);
         }
-        match render_chat_event(*event, &mut streamed_reasoning).await {
+        match render_chat_event(event, &mut streamed_reasoning, input).await {
             Ok(None) => {}
             Ok(Some(answer)) => {
-                if let Err(error) = gateway
+                let confirmed = gateway
                     .confirm_agent_tool(ChatAgentConfirmParams {
                         session_id: session_id.to_owned(),
                         confirmation_id: answer.confirmation_id,
                         action: answer.action,
                     })
-                    .await
-                {
-                    failure = Some(error);
+                    .await;
+                match confirmed {
+                    // The daemon denies a question nobody answered in time, so
+                    // say so rather than let the user think the tool ran.
+                    Ok(result) if !result.delivered => eprintln!(
+                        "confirmation arrived after the daemon stopped waiting; the tool was denied"
+                    ),
+                    Ok(_) => {}
+                    Err(error) => failure = Some(error),
                 }
             }
             Err(error) => failure = Some(error),
@@ -141,22 +196,37 @@ async fn render_deltas(
 
     match failure {
         Some(error) => Err(error),
-        None => Ok(reply),
+        None => Ok(TurnOutcome { transcript, reply }),
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
     use async_trait::async_trait;
     use koteli_protocol::{
-        ChatAgentConfirmResult, ChatFailure, ChatSessionStartResult, ChatSessionStatus,
+        ChatAgentConfirmResult, ChatConfirmationAction, ChatFailure, ChatRole,
+        ChatSessionStartResult, ChatSessionStatus,
     };
 
     use super::*;
 
     /// Stands in for the daemon so the REPL's rendering can be driven from a
-    /// channel; turns are started elsewhere, so only confirmations are recorded.
-    struct RecordingGateway;
+    /// channel; it records every confirmation it is sent.
+    struct RecordingGateway {
+        confirmations: Mutex<Vec<ChatAgentConfirmParams>>,
+        delivered: bool,
+    }
+
+    impl RecordingGateway {
+        fn new() -> Self {
+            Self {
+                confirmations: Mutex::new(Vec::new()),
+                delivered: true,
+            }
+        }
+    }
 
     #[async_trait]
     impl ChatAgentGateway for RecordingGateway {
@@ -182,9 +252,12 @@ mod tests {
 
         async fn confirm_agent_tool(
             &self,
-            _params: ChatAgentConfirmParams,
+            params: ChatAgentConfirmParams,
         ) -> CliResult<ChatAgentConfirmResult> {
-            Ok(ChatAgentConfirmResult { delivered: true })
+            self.confirmations.lock().unwrap().push(params);
+            Ok(ChatAgentConfirmResult {
+                delivered: self.delivered,
+            })
         }
     }
 
@@ -208,45 +281,165 @@ mod tests {
         )
     }
 
+    /// Queue `deltas` and close the channel, as a finished turn would.
+    async fn finished(deltas: Vec<ChatSessionDelta>) -> mpsc::Receiver<ChatSessionDelta> {
+        let (tx, rx) = mpsc::channel(deltas.len().max(1));
+        for delta in deltas {
+            tx.send(delta).await.unwrap();
+        }
+        rx
+    }
+
+    fn no_input() -> &'static [u8] {
+        b""
+    }
+
     #[tokio::test]
-    async fn token_events_accumulate_into_the_assistant_reply() {
-        let (tx, mut rx) = mpsc::channel(8);
-        tx.send(token(0, "hello ")).await.unwrap();
-        tx.send(delta(1, ChatAgentEvent::TokenUsage { tokens: 3 }))
+    async fn a_transcript_replaces_the_history_sent_with_the_turn() {
+        let mut tool_result = ChatMessage::assistant("fn main() {}");
+        tool_result.role = ChatRole::Tool;
+        tool_result.tool_call_id = Some("t1".into());
+        let transcript = vec![
+            ChatMessage::user("read it"),
+            ChatMessage::assistant("Let me read the file."),
+            tool_result,
+            ChatMessage::assistant("It is empty."),
+        ];
+        let mut rx = finished(vec![
+            token(0, "Let me read the file."),
+            token(1, "It is empty."),
+            delta(2, ChatAgentEvent::Done),
+            delta(
+                3,
+                ChatAgentEvent::Transcript {
+                    messages: transcript.clone(),
+                    failed_turn: None,
+                },
+            ),
+        ])
+        .await;
+
+        let outcome = render_deltas(
+            &RecordingGateway::new(),
+            "session",
+            &mut rx,
+            &mut no_input(),
+        )
+        .await
+        .expect("a completed turn renders without error");
+        let history = outcome.into_history(vec![ChatMessage::user("read it")]);
+
+        // Not the streamed text fused into one reply: the tool result survives.
+        assert_eq!(history, transcript);
+    }
+
+    #[tokio::test]
+    async fn without_a_transcript_the_streamed_reply_is_appended() {
+        let mut rx = finished(vec![
+            token(0, "hello "),
+            delta(1, ChatAgentEvent::TokenUsage { tokens: 3 }),
+            token(2, "world"),
+            delta(3, ChatAgentEvent::Done),
+        ])
+        .await;
+
+        let outcome = render_deltas(
+            &RecordingGateway::new(),
+            "session",
+            &mut rx,
+            &mut no_input(),
+        )
+        .await
+        .unwrap();
+        let history = outcome.into_history(vec![ChatMessage::user("hi")]);
+
+        assert_eq!(
+            history,
+            [
+                ChatMessage::user("hi"),
+                ChatMessage::assistant("hello world")
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_confirm_request_is_answered_by_id_through_the_gateway() {
+        let gateway = RecordingGateway::new();
+        let mut rx = finished(vec![delta(
+            0,
+            ChatAgentEvent::ConfirmRequest {
+                id: "c7".into(),
+                name: "write_file".into(),
+                details: "notes.txt".into(),
+            },
+        )])
+        .await;
+        let mut input: &[u8] = b"yes\n";
+
+        render_deltas(&gateway, "session", &mut rx, &mut input)
             .await
             .unwrap();
-        tx.send(token(2, "world")).await.unwrap();
-        tx.send(delta(3, ChatAgentEvent::Done)).await.unwrap();
-        drop(tx);
 
-        let reply = render_deltas(&RecordingGateway, "session", &mut rx)
+        assert_eq!(
+            *gateway.confirmations.lock().unwrap(),
+            [ChatAgentConfirmParams {
+                session_id: "session".into(),
+                confirmation_id: "c7".into(),
+                action: ChatConfirmationAction::AllowOnce,
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_late_confirmation_does_not_fail_the_turn() {
+        let gateway = RecordingGateway {
+            delivered: false,
+            ..RecordingGateway::new()
+        };
+        let mut rx = finished(vec![
+            delta(
+                0,
+                ChatAgentEvent::ConfirmRequest {
+                    id: "c1".into(),
+                    name: "write_file".into(),
+                    details: "notes.txt".into(),
+                },
+            ),
+            token(1, "I could not write it."),
+        ])
+        .await;
+        let mut input: &[u8] = b"y\n";
+
+        let outcome = render_deltas(&gateway, "session", &mut rx, &mut input)
             .await
-            .expect("a completed turn renders without error");
+            .expect("an expired question is the daemon's denial, not a CLI failure");
 
-        // Only assistant text carries forward; steps stay daemon-side.
-        assert_eq!(reply, "hello world");
+        assert_eq!(outcome.reply, "I could not write it.");
     }
 
     #[tokio::test]
     async fn a_text_only_delta_is_ignored_by_an_agent_turn() {
-        let (tx, mut rx) = mpsc::channel(4);
-        tx.send(ChatSessionDelta {
+        let mut rx = finished(vec![ChatSessionDelta {
             session_id: "session".into(),
             cursor: 0,
             reasoning: String::new(),
             content: "from the plain completion path".into(),
             retry: None,
             event: None,
-        })
+        }])
+        .await;
+
+        let outcome = render_deltas(
+            &RecordingGateway::new(),
+            "session",
+            &mut rx,
+            &mut no_input(),
+        )
         .await
         .unwrap();
-        drop(tx);
 
-        let reply = render_deltas(&RecordingGateway, "session", &mut rx)
-            .await
-            .unwrap();
-
-        assert_eq!(reply, "");
+        assert_eq!(outcome.reply, "");
+        assert!(outcome.transcript.is_none());
     }
 
     #[tokio::test]
@@ -266,9 +459,14 @@ mod tests {
             }
         });
 
-        let error = render_deltas(&RecordingGateway, "session", &mut rx)
-            .await
-            .expect_err("an error event must fail the turn");
+        let error = render_deltas(
+            &RecordingGateway::new(),
+            "session",
+            &mut rx,
+            &mut no_input(),
+        )
+        .await
+        .expect_err("an error event must fail the turn");
 
         producer.await.expect("every delta must be drained");
         assert_eq!(error.exit_status(), 5);

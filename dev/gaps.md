@@ -207,7 +207,6 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | `koteli task list/status/cancel/retry` | 🟢 Done | Typed gateway operations with validated IDs and text/JSON output. |
 | `koteli config/trace/log/metrics` | 🟢 Done | Strict config plus text/JSON or NDJSON contracts. |
 | `koteli agent list/kill` | 🟢 Done | Typed daemon operations. |
-| Chat agent `run_agent_task` tool | 🟢 Done | Application-owned local task service; daemon task tool remains available for same-root TUI use. |
 | `/undo` command | ❌ Not started | Not built. |
 | `koteli agent inspect` | ❌ Blocked | No daemon RPC; CLI returns explicit unsupported status rather than placeholder success. |
 

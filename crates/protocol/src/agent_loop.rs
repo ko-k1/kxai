@@ -5,10 +5,16 @@
 //! serializable twin: the confirmation sender stays parked in the daemon and
 //! the client answers by id over [`crate::RpcMethod::ChatAgentConfirm`].
 
-use koteli_shared::context::LlmCallTelemetry;
+use koteli_shared::context::{ContextManifest, LlmCallTelemetry};
 use serde::{Deserialize, Serialize};
 
 use crate::chat::{ChatFailure, ChatMessage, ChatRetryStatus};
+
+/// `request_context.purpose` of a session running a daemon agent turn.
+///
+/// WHY: `chat_session.resolve` reports sessions of every kind; a client that
+/// follows agent turns tells them apart from plain completions by this tag.
+pub const CHAT_AGENT_PURPOSE: &str = "chat_agent";
 
 /// How a client answered a daemon-held confirmation request.
 ///
@@ -32,7 +38,8 @@ pub enum ChatConfirmationAction {
 /// One observable step of a daemon-run agent turn.
 ///
 /// The variants track `koteli_core::chat::ChatEvent` so a client renders the
-/// daemon loop exactly as it rendered its own.
+/// daemon loop exactly as it rendered its own; [`ChatAgentEvent::Transcript`]
+/// is the one daemon-originated addition.
 /// Not `PartialEq`: the `Error` payload wraps `LLMError`, which does not
 /// compare, and `ToolCallMade` carries free-form JSON. Tests compare encoded
 /// frames instead.
@@ -74,10 +81,45 @@ pub enum ChatAgentEvent {
     LlmCallCompleted(Box<LlmCallTelemetry>),
     /// The conversation is approaching the context window.
     ContextWarning { estimated_tokens: u64, percent: u8 },
+    /// The whole conversation as the daemon holds it once the turn ends, tool
+    /// calls and results included.
+    ///
+    /// WHY: the daemon turn is stateless, so the client carries the
+    /// conversation into the next turn. Rebuilding it from streamed text would
+    /// drop every tool result and fuse the text of separate provider calls;
+    /// this is the exact history to send back.
+    ///
+    /// Published on failure too: `messages` is then the conversation after the
+    /// agent rolled the turn back, and `failed_turn` says how to retry it.
+    /// INVARIANT: published before [`ChatAgentEvent::Done`] and before the
+    /// session's terminal state, so a client that sees the end has this.
+    Transcript {
+        messages: Vec<ChatMessage>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failed_turn: Option<ChatFailedTurn>,
+    },
     /// The turn finished normally.
     Done,
     /// The turn ended in a failure.
     Error(ChatFailure),
+}
+
+/// A turn the agent rolled back, with what a retry needs to replay it.
+///
+/// Mirrors `koteli_core::chat::FailedTurn`. Offsets index the conversation
+/// the turn ran against, so a retry must send that same history back.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatFailedTurn {
+    /// The turn's own messages, when they were rolled out of history.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prepared: Vec<ChatMessage>,
+    /// Where the turn began in the conversation.
+    pub turn_start: u64,
+    /// How much of the conversation survived the failure; greater than
+    /// `turn_start` when completed tool work was kept.
+    pub checkpoint_len: u64,
+    /// False once a tool may have had side effects, so replaying is unsafe.
+    pub retry_allowed: bool,
 }
 
 /// Parameters for starting a daemon-run agent turn.
@@ -85,13 +127,30 @@ pub enum ChatAgentEvent {
 pub struct ChatAgentStartParams {
     /// Conversation this turn belongs to, used to resolve and cancel it.
     pub conversation_id: String,
-    /// Workspace the daemon's tools operate on.
+    /// Workspace the daemon's tools operate on: the daemon's project root or a
+    /// directory inside it. A relative path resolves against the project root;
+    /// anything outside the project is refused.
     ///
     /// WHY: the daemon serves clients from any directory, so the turn names
     /// its own root instead of inheriting the daemon's working directory.
     pub root: String,
-    /// Full turn to append, including any attachment messages.
+    /// The conversation before this turn.
+    ///
+    /// WHY: kept apart from `messages` so a failure rolls back only this
+    /// turn. Sent as one list, the history would count as part of the turn.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<ChatMessage>,
+    /// This turn's messages, including any attachment messages. Ignored when
+    /// `retry` is set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub messages: Vec<ChatMessage>,
+    /// Retry this failed turn against `history` instead of running `messages`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry: Option<ChatFailedTurn>,
+    /// Manifest of the conversation's previous provider call, so the first call
+    /// of this turn can report what changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_manifest: Option<ContextManifest>,
     /// Named agent profile, or the configured default when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
@@ -207,6 +266,54 @@ mod tests {
     }
 
     #[test]
+    fn a_transcript_carries_tool_calls_and_results_across_the_wire() {
+        let call = crate::chat::ToolCall {
+            id: "t1".into(),
+            name: "read_file".into(),
+            args: serde_json::json!({ "path": "src/lib.rs" }),
+        };
+        let mut assistant = ChatMessage::assistant("");
+        assistant.tool_calls.push(call);
+        let mut tool_result = ChatMessage::assistant("fn main() {}");
+        tool_result.role = crate::chat::ChatRole::Tool;
+        tool_result.tool_call_id = Some("t1".into());
+        let event = ChatAgentEvent::Transcript {
+            messages: vec![ChatMessage::user("read it"), assistant, tool_result],
+            failed_turn: None,
+        };
+
+        let wire = reencoded(&event);
+
+        assert_eq!(wire, encoded(&event));
+        assert_eq!(wire["event"], "transcript");
+        assert_eq!(wire["messages"][1]["tool_calls"][0]["id"], "t1");
+        assert_eq!(wire["messages"][2]["tool_call_id"], "t1");
+        assert!(
+            wire.get("failed_turn").is_none(),
+            "a successful turn has nothing to retry"
+        );
+    }
+
+    #[test]
+    fn a_failed_transcript_carries_its_retry() {
+        let event = ChatAgentEvent::Transcript {
+            messages: vec![ChatMessage::user("earlier")],
+            failed_turn: Some(ChatFailedTurn {
+                prepared: vec![ChatMessage::user("write it")],
+                turn_start: 1,
+                checkpoint_len: 1,
+                retry_allowed: true,
+            }),
+        };
+
+        let wire = reencoded(&event);
+
+        assert_eq!(wire, encoded(&event));
+        assert_eq!(wire["failed_turn"]["turn_start"], 1);
+        assert_eq!(wire["failed_turn"]["prepared"][0]["content"], "write it");
+    }
+
+    #[test]
     fn a_confirmation_action_carries_its_ask_agent_message() {
         let action = ChatConfirmationAction::AskAgent {
             message: "use a temp file".into(),
@@ -223,7 +330,10 @@ mod tests {
         let params = ChatAgentStartParams {
             conversation_id: "conv".into(),
             root: ".".into(),
+            history: Vec::new(),
             messages: Vec::new(),
+            retry: None,
+            previous_manifest: None,
             profile: None,
             system_prompt: None,
             allow_destructive: false,
@@ -231,7 +341,20 @@ mod tests {
 
         let json = serde_json::to_value(&params).unwrap();
 
-        assert!(json.get("profile").is_none());
-        assert!(json.get("system_prompt").is_none());
+        for absent in [
+            "history",
+            "messages",
+            "retry",
+            "previous_manifest",
+            "profile",
+            "system_prompt",
+        ] {
+            assert!(json.get(absent).is_none(), "{absent} must be omitted");
+        }
+        // The minimal form still decodes, so older senders stay valid.
+        let decoded: ChatAgentStartParams =
+            serde_json::from_value(serde_json::json!({ "conversation_id": "c", "root": "." }))
+                .unwrap();
+        assert!(decoded.history.is_empty() && decoded.retry.is_none());
     }
 }
