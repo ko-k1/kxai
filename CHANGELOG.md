@@ -56,6 +56,12 @@
   `docs/adr/0008-graph-projected-worker-context.md`.
 
 ### Changed
+- **Trackers and roadmap synced** (`dev/`, `docs/vision/roadmap.md`): status,
+  progress, gaps, and tasks record the daemon-owned chat turns, chat
+  delegation, the code graph and worker code map, the HTTP origin guard, and
+  the current gate (1162 tests). The stale ConPTY acceptance scenarios and
+  the unauthenticated daemon are listed as known gaps. `web_search` and
+  `web_fetch` are ticked in the roadmap, and Phase 3 is now Partial.
 - **Two-level `.koteli` configuration** (`crates/shared/src/config_dir.rs`):
   configuration is read from `~/.koteli` and `<project>/.koteli`, merged by
   top-level `koteli.toml` key with the project winning. The layout is

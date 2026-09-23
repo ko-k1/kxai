@@ -1,6 +1,6 @@
 ---
 title: Project Progress
-last_updated: 2026-07-26
+last_updated: 2026-09-23
 ---
 
 # Project Progress
@@ -45,7 +45,13 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | Real LLM agent execution | ✅ done | `CodeWorkerAgent` receives the profile-resolved `SamplingBackend`; the `mock` selector uses `OfflineBackend` |
 | Config loading | ✅ done | Application-owned strict TOML, CLI precedence, `.env`, offline `mock` default |
 | Endpoint discovery | ✅ done | Atomic diagnostic project/user records, legacy reads, precedence/fallback diagnostics, instance-safe cleanup |
-| Shutdown ownership | ✅ done | TCP/HTTP/runtime tasks have graceful and abort-and-join deadlines |
+| Shutdown ownership | ✅ done | TCP/HTTP/runtime tasks have graceful and abort-and-join deadlines; code-index builds stop between files |
+| Daemon-owned chat turns | ✅ done | CLI and TUI turns run in the daemon, one turn per conversation at a time (ADR-0005) |
+| Chat delegation (`run_coding_task`) | ✅ done | Turns granted write + bash hand scoped changes to the task pipeline and get the outcome back (ADR-0006) |
+| Code graph for chat | ✅ done | `find_symbol`, `find_references`, `call_graph` over a tree-sitter index, warmed at daemon start (ADR-0007) |
+| Worker code map | ✅ done | Workers get a ≤16 KiB map of their files' callers/callees; creation waits ≤1 s for the index (ADR-0008) |
+| Web tools | ✅ done | `web_search` and `web_fetch` for chat turns granted `web` |
+| HTTP origin guard | ✅ done | Non-loopback `Host` or foreign `Origin` refused with 403; no CORS headers |
 
 ### CLI — koteli (90%)
 
@@ -78,7 +84,8 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | Shell service | ✅ done | Bounded input and retained/joined PTY workers |
 | Auto-refresh | ✅ done | 5-second typed service command |
 | Chat/render boundaries | ✅ done | Bounded 256-event/64-stream delivery, render-owned caches/geometry, immutable session and shell snapshots |
-| Phase 10 terminal gate | ✅ done | Three Windows ConPTY scenarios cover reconnect/task/graph/chat/session/manual+automatic compaction/shell/resize/theme/restoration |
+| Chat turns in the daemon | ✅ done | `TurnLauncher` seam; production re-attaches a dropped stream from the oldest cursor |
+| Phase 10 terminal gate | ⚠️ stale | The three Windows ConPTY scenarios expect the dashboard at startup; the TUI now opens on chat, and all 3 failed when last run (2026-09-22) |
 
 ### Documentation (refactor scope complete)
 
@@ -114,9 +121,9 @@ See [docs/vision/roadmap.md](../docs/vision/roadmap.md) for the new phased plan.
 | Phase | Status | Description |
 |-------|--------|-------------|
 | 0 — Foundation | ✅ Complete | Task system, event bus, agent lifecycle, LLM backends, chat |
-| 1 — Chat-First | 🔶 Partial | TaskKind → String done. Agent generalization, decomposition, web tools pending |
+| 1 — Chat-First | 🔶 Partial | TaskKind → String, chat default, chat-driven task delegation, and web tools done. Agent generalization, `data_analyze`, and live sub-task progress pending |
 | 2 — Node Graph | 🔶 Partial | Event types and TUI graph view are implemented; web and GUI graph views remain Future |
-| 3 — General Tools | ❌ Not started | Web search, data analysis, research, creative tools |
+| 3 — General Tools | 🔶 Partial | `web_search` and `web_fetch` done; data analysis, creative, and integration tools pending |
 | 4 — Orchestration | ❌ Not started | Recursive spawning, negotiation, persistent memory |
 
 ## Known Gaps
@@ -124,10 +131,11 @@ See [docs/vision/roadmap.md](../docs/vision/roadmap.md) for the new phased plan.
 > See [`gaps.md`](gaps.md) for a comprehensive analysis of all gaps between
 > aspirational docs and current implementation.
 
-1. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
-2. **Node graph visualization partial** — the TUI renderer exists; web and GUI
+1. **Stale ConPTY acceptance suite** — see the TUI table above
+2. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
+3. **Node graph visualization partial** — the TUI renderer exists; web and GUI
    graph views remain pending
-3. **No undo system** — `/undo` command in chat not yet built
-4. **General-purpose worker absent** — the implemented `CodeWorkerAgent` is
+4. **No undo system** — `/undo` command in chat not yet built
+5. **General-purpose worker absent** — the implemented `CodeWorkerAgent` is
    intentionally file-scoped; non-code worker behavior remains future product
    work

@@ -1,11 +1,53 @@
 ---
 title: Project Tasks
-last_updated: 2026-07-26
+last_updated: 2026-09-23
 ---
 
 # Project Tasks
 
 ## Active
+
+### T-036: Warm the code index at daemon start
+- **Status**: ✅ done (`9619443`) | **Priority**: medium | **Area**: application/daemon
+- **Depends on**: T-035
+- **Desc**: The daemon builds each distinct code graph in the background once
+  startup has succeeded, and closes them at shutdown so a running parse stops
+  between files and writes nothing.
+- **Acceptance passed**: warm-up and close tests, a bootstrap test that the
+  index is built without a query and closed after shutdown; a live daemon
+  indexed this repository (306 files) about 2.8 s after listening in a debug
+  build. Full finalize gate green (1162 tests).
+
+### T-035: Graph-projected worker context (ADR-0008)
+- **Status**: ✅ done (`bd565e8`) | **Priority**: high | **Area**: application/agents/semantic
+- **Depends on**: T-033
+- **Desc**: Task workers receive a ≤16 KiB code map of their Rust targets —
+  callers one level up, callees two down, match provenance, and quoted
+  headers — that states what it could not cover and never fails a task.
+  Worker creation waits at most 1 s for the index because the runtime builds
+  behaviors inline in its dispatch loop.
+- **Acceptance passed**: projection, worker-context, factory, and
+  `definitions_in` tests; mutation checks on path normalization; full gate.
+
+### T-034: Serve the HTTP API to its own origin only
+- **Status**: ✅ done (`81241f4`) | **Priority**: critical | **Area**: daemon/security
+- **Desc**: Replaced permissive CORS with a guard refusing a non-loopback
+  `Host` (DNS rebinding) or a foreign `Origin` (including preflight-free
+  body-less POSTs) with 403; dropped `tower-http`.
+- **Acceptance passed**: 17-case header table and a live-listener test that
+  fails with the guard removed; full gate.
+
+### T-033: Syntactic code graph for chat turns (ADR-0007)
+- **Status**: ✅ done (`273b393`) | **Priority**: high | **Area**: semantic/application
+- **Desc**: `koteli-semantic` left quarantine as a pure tree-sitter crate;
+  chat turns granted `read` get `find_symbol`, `find_references`, and
+  `call_graph` with edge provenance.
+
+### T-032: Daemon-owned chat turns and task delegation (ADR-0005, ADR-0006)
+- **Status**: ✅ done (`e0ad44b`, `59fdf54`, `673c812`) | **Priority**: high | **Area**: application/tui/cli
+- **Desc**: CLI and TUI chat turns run in the daemon; `run_agent_task` was
+  removed; turns granted write + bash delegate scoped coding tasks through
+  `run_coding_task`.
 
 ### T-031: Phase 12 compatibility release verification
 - **Status**: ✅ done | **Priority**: high | **Area**: repository/docs/release
@@ -350,6 +392,25 @@ last_updated: 2026-07-26
 - **Status**: pending | **Priority**: low | **Area**: daemon
 - **Desc**: Add PID file, graceful shutdown timeout, health check endpoint,
   and `--daemonize` flag for background operation.
+
+### B-005: Update the ConPTY acceptance scenarios for a chat-first TUI
+- **Status**: pending | **Priority**: medium | **Area**: tui/tests
+- **Desc**: `terminal_acceptance` expects the task dashboard at startup; the
+  TUI now opens on chat, and all 3 scenarios failed when last run
+  (2026-09-22). Rewrite the scenarios' startup expectations and re-sign the
+  Phase 10 matrix.
+
+### B-006: Code-graph tools for task workers
+- **Status**: pending | **Priority**: low | **Area**: application/agents
+- **Desc**: Offer `find_symbol`/`find_references`/`call_graph` to workers over
+  a view that includes the worker's private overlay (see ADR-0008,
+  alternative 1).
+
+### B-007: Authenticate daemon clients
+- **Status**: pending | **Priority**: medium | **Area**: daemon/security
+- **Desc**: Neither the loopback TCP socket nor the HTTP API authenticates
+  callers; any local process can submit tasks whose validation runs
+  model-written code.
 
 ### B-004: Protocol versioning
 - **Status**: ✅ done | **Priority**: low | **Area**: protocol/client

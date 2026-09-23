@@ -10,7 +10,7 @@ reading_order: 1
 # Roadmap
 
 Status: **Current product roadmap with explicit implementation labels** as of
-2026-09-22.
+2026-09-23.
 
 The numbered product phases on this page predate the separate
 [package-by-package refactoring plan](../../plans/package-by-package-refactoring-plan.md);
@@ -26,7 +26,7 @@ labels describe product scope, not release promises:
 | Phase 0: Foundation | Current; refactor compatibility evidence complete |
 | Phase 1: Chat-First | Partial |
 | Phase 2: Node Graph | Partial; TUI only |
-| Phase 3: General Tools | Future |
+| Phase 3: General Tools | Partial; web tools only |
 | Phase 4: Advanced Orchestration | Future |
 
 ## Refactoring status
@@ -69,7 +69,9 @@ labels describe product scope, not release promises:
   `OfflineBackend`, selected through provider configuration
 - Conversational agent with tool-use (search, grep, read, write, run commands)
   and a syntactic Rust code graph (`find_symbol`, `find_references`,
-  `call_graph`; [ADR-0007](../adr/0007-syntactic-code-graph.md))
+  `call_graph`; [ADR-0007](../adr/0007-syntactic-code-graph.md)), which also
+  gives each task worker a code map of its files' callers and callees
+  ([ADR-0008](../adr/0008-graph-projected-worker-context.md))
 - CLI (`koteli`), TUI (`koteli`), daemon (`kotelid`), and Windows-focused GUI
   task client (`koteli-gui`)
 - HTTP REST API + SSE event stream + SPA dashboard
@@ -84,7 +86,9 @@ labels describe product scope, not release promises:
 ### 1.1 Open Task Types
 - [x] `TaskKind` enum replaced with `String` — any kind of task, defined at runtime
 - [ ] Remove code-specific assumptions from agent prompts and tools
-- [ ] Add general-purpose tools: `web_search`, `web_fetch`, `data_analyze`
+- [x] Add web tools: `web_search` and `web_fetch`, offered to chat turns
+  granted `web`
+- [ ] Add `data_analyze`
 
 ### 1.2 Chat as Default Entry Point
 - [x] `koteli` without arguments opens chat session
@@ -128,13 +132,15 @@ labels describe product scope, not release promises:
 
 ## Phase 3: General-Purpose Tool Ecosystem
 
-Status: **Future**.
+Status: **Partial** — the research tools `web_search` and `web_fetch` exist;
+everything else in this phase is Future.
 
 **Goal:** Make koteli useful for non-developers with a rich tool ecosystem.
 
 ### 3.1 Research & OSINT Tools
-- [ ] `web_search` — Search web, return results
-- [ ] `web_fetch` — Fetch URL, extract and summarize content
+- [x] `web_search` — Search web, return results
+- [x] `web_fetch` — Fetch URL and extract its readable content (summarizing
+  is left to the model)
 - [ ] `data_analyze` — Process CSV/JSON data, produce charts
 
 ### 3.2 Creative & Writing Tools

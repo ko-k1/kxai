@@ -1,7 +1,7 @@
 ---
 title: Implementation Gaps
 subtitle: What the docs describe vs. what actually exists
-last_updated: 2026-07-26
+last_updated: 2026-09-23
 ---
 
 # Implementation Gaps
@@ -56,7 +56,7 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Call Graph | 🟡 Partial | Syntactic edges tagged with provenance; method calls on other values match by name only; no type resolution. |
 | Ownership Graph | ⚪ Design | Not indexed; the old in-memory stub was removed. |
 | Impact Analysis Engine | ⚪ Design | Not implemented. |
-| Semantic Index Cache | ⚪ Design | In-memory only, refreshed by file stamp; nothing is persisted. |
+| Semantic Index Cache | 🟡 Partial | In-memory, built in the background at daemon start and refreshed by file stamp; nothing is persisted. |
 
 ## Model Router (aspirational: docs/operations/model-router.md)
 
@@ -193,6 +193,10 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Config loading | 🟢 Done | Strict application resolver, offline mock default, CLI/file/env precedence. |
 | Endpoint discovery | 🟢 Done | Atomic diagnostic project/user records, exact precedence, legacy reads, and instance-safe cleanup. |
 | Typed client strictness | 🟢 Done | Complete endpoints are retained for every socket; mismatched IDs/types/versions/results and disconnects are explicit errors. |
+| Chat turns | 🟢 Done | CLI and TUI turns run in the daemon with its tools; one turn per conversation at a time (ADR-0005). |
+| Chat → task delegation | 🟢 Done | `run_coding_task` submits a scoped coding task and returns its outcome to the turn (ADR-0006). Live sub-task progress in the conversation is Future. |
+| HTTP origin guard | 🟢 Done | Non-loopback `Host` or foreign `Origin` is refused with 403; no CORS headers. |
+| Authentication | ❌ Not started | Neither the TCP socket nor the HTTP API authenticates callers; both listen on loopback only. |
 | Rate limiting | ❌ Not started | No request throttling on TCP or HTTP. |
 
 ## CLI (koteli)
@@ -232,7 +236,7 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Session persistence | 🟢 Done | Versioned dual-read migration, multi-file transactions, Windows atomic replacement, and startup recovery fixtures. |
 | Shell ownership | 🟢 Done | Bounded input queue and retained/joined PTY workers. |
 | Chat render/domain split | 🟢 Done | Transcript/tool caches, overlay/detail/input geometry, and workspace tab/pane hit areas live in `RenderState`; session and shell views use immutable snapshots. |
-| Phase 10 interactive matrix | ✅ Closed | Three explicit Windows ConPTY scenarios cover reconnect/task/graph/chat/session/manual+automatic compaction/shell/resize/theme/cancellation/confirmation/interruption and terminal restoration. |
+| Phase 10 interactive matrix | 🟡 Stale | The three explicit Windows ConPTY scenarios expect the dashboard at startup; since the TUI opens on chat, all 3 failed when last run (2026-09-22). They need updating, not the TUI. |
 | Keyboard navigation | 🟢 Done | j/k, Enter, Esc, r, c, t, q. |
 | Auto-refresh | 🟢 Done | 5-second timer. |
 

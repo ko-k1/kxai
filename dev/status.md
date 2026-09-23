@@ -1,6 +1,6 @@
 ---
 title: Project Status
-last_updated: 2026-07-26
+last_updated: 2026-09-23
 build_command: cargo check --workspace --all-targets
 test_command: cargo test --workspace
 ---
@@ -8,16 +8,18 @@ test_command: cargo test --workspace
 # Project Status
 
 ## Build
-- **Status**: Phase 12 refactor compatibility release candidate passes
+- **Status**: Finalize gate green on Windows at `9619443` (2026-09-23)
 - **Env**: None required
 - **Edition**: Rust 2024
-- **Verification**: dependency/source boundary audit, formatting, all-target
-  check, strict Clippy, 640 tests across 32 suites, 10 focused GUI tests,
-  6 focused semantic tests, 253 focused TUI tests,
-  3 explicit Windows ConPTY acceptance scenarios, persistence/recovery
-  fixtures, reducer/service tests, generated dependency graph, 202+ local
-  Markdown links, four Criterion benchmark groups, release binaries, and diff
-  hygiene
+- **Verification**: formatting, all-target check, strict Clippy, 1162 passing
+  tests (440 TUI, 277 infrastructure, 136 application, 53 CLI, 45 agents,
+  42 core, 29 client, 28 protocol, 24 daemon, 22 semantic, 21 shared, 10 GUI,
+  and 35 in integration suites), dependency/source boundary audit, generated
+  dependency graph, and 316 local Markdown links across 68 files
+- **Ignored by default**: 3 Windows ConPTY `terminal_acceptance` scenarios and
+  8 live `web_tools_live` tests. The ConPTY scenarios are stale: when last run
+  (2026-09-22) all 3 failed because they expect the task dashboard at startup,
+  while the TUI now opens on chat
 - **Known toolchain notice**: upstream `proc-macro-error2 v2.0.1` is reported
   as future-incompatible; no workspace warning is accepted by strict Clippy
 
@@ -40,9 +42,9 @@ test_command: cargo test --workspace
 
 | App | Status | Usage | Notes |
 |-----|--------|-------|-------|
-| **kotelid** (daemon) | ✅ working | `kotelid --port 42137 --http-port 8080` | TCP IPC + HTTP dashboard. Cancel/retry work on both paths. SSE event streaming |
+| **kotelid** (daemon) | ✅ working | `kotelid --port 42137 --http-port 8080` | TCP IPC + HTTP dashboard; runs every chat turn (CLI and TUI) with its tools; warms the project's code index at start. The HTTP API serves only its own origin |
 | **koteli** (CLI) | ✅ working | `koteli task create "fix" --targets src/main.rs` | Gateway-backed self-contained/connected tasks, chat, task/agent/status/config/trace/log/metrics, text/JSON output |
-| **koteli** | ✅ working; Phase 10 complete | `koteli` | Reducer/effect input, grouped state, supervised bounded daemon/chat/shell work, render-owned caches/geometry, immutable snapshots, versioned recoverable sessions, signed-off ConPTY matrix |
+| **koteli** (TUI) | ✅ working | `koteli` | Opens on chat; turns run in the daemon and re-attach after a dropped stream. Reducer/effect input, bounded services, versioned recoverable sessions. ConPTY acceptance scenarios are stale (see Build) |
 | **koteli-gui** | ✅ isolated/tested task client | `koteli-gui` | Pure reducer/model tests, active-endpoint gateway, bounded event memory, and visible failures; platform UI remains Windows-focused |
 
 ## Architecture Overview
@@ -71,6 +73,10 @@ test_command: cargo test --workspace
 | `crates/shared/src/id.rs` | `TaskId` with `FromStr` |
 | `crates/application/src/agent/` | Profile/backend/repository composition and behavior routing |
 | `crates/application/src/daemon/` | Daemon config/bootstrap and typed task/agent/chat/event/status services |
+| `crates/application/src/daemon/chat/agent.rs` | Daemon-owned chat turns (ADR-0005) |
+| `crates/application/src/daemon/chat/coding_task.rs` | `run_coding_task` delegation from chat to the task pipeline (ADR-0006) |
+| `crates/application/src/code_graph/` | Code-graph service, chat tools, and worker code map (ADR-0007, ADR-0008) |
+| `crates/semantic/src/` | Pure tree-sitter extraction and `CodeIndex` |
 | `crates/agents/src/worker/` | Validated file-scoped `CodeWorkerAgent` behavior |
 | `crates/agents/src/coordinator.rs` | Multi-file child decomposition and outcome reconciliation |
 | `crates/client/src/client.rs` | Typed `DaemonClient` requests and endpoint-correct subscription entry points |
@@ -95,10 +101,17 @@ test_command: cargo test --workspace
 
 ## Known Gaps
 
-1. **Docs partially synced** — core docs (architecture, configuration, interaction-model, roadmap, INDEX, glossary) synced. Still aspirational: `security-model.md`, `event-system.md`, `observability.md`, `coding-restriction.md`, `future-directions.md`
-2. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
-3. **No undo system** — `/undo` command in chat not yet built
-4. **Inspecting agents via CLI** — `koteli agent inspect` has no RPC and returns
+1. **Stale ConPTY acceptance suite** — `terminal_acceptance` expects the
+   dashboard at startup; the TUI now opens on chat (3/3 failing when last run)
+2. **Unauthenticated daemon socket** — any local process can reach the TCP
+   daemon; turns are confined to the daemon's project. The HTTP API refuses
+   other origins but has no authentication either
+3. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
+4. **Docs partially synced** — still aspirational: `security-model.md`,
+   `event-system.md`, `observability.md`, `coding-restriction.md`,
+   `future-directions.md`
+5. **No undo system** — `/undo` command in chat not yet built
+6. **Inspecting agents via CLI** — `koteli agent inspect` has no RPC and returns
    the documented unsupported exit status
 
 ## Common Commands
