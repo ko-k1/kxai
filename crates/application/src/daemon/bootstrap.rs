@@ -44,6 +44,8 @@ use super::{
 pub struct DaemonRuntime {
     application: Arc<DaemonApplication>,
     runtime_task: Option<JoinHandle<()>>,
+    /// Each distinct code graph, closed at shutdown so no parse outlives it.
+    code_graphs: Vec<CodeGraphService>,
 }
 
 impl DaemonRuntime {
@@ -56,6 +58,7 @@ impl DaemonRuntime {
             .runtime_task
             .take()
             .expect("daemon runtime task missing");
+        self.close_code_graphs();
         if let Err(error) = self.application.shutdown().await {
             runtime_task.abort();
             let _ = runtime_task.await;
@@ -71,10 +74,17 @@ impl DaemonRuntime {
             }
         }
     }
+
+    fn close_code_graphs(&self) {
+        for graph in &self.code_graphs {
+            graph.close();
+        }
+    }
 }
 
 impl Drop for DaemonRuntime {
     fn drop(&mut self) {
+        self.close_code_graphs();
         if let Some(task) = &self.runtime_task {
             task.abort();
         }
@@ -216,13 +226,21 @@ pub async fn bootstrap_daemon_runtime(
         }
     }
     let code_graph = CodeGraphService::new(config.project_root.clone());
+    let task_graph = task_code_graph(config, &code_graph);
+    let code_graphs: Vec<CodeGraphService> = std::iter::once(code_graph.clone())
+        .chain(
+            task_graph
+                .clone()
+                .filter(|graph| !graph.is_same(&code_graph)),
+        )
+        .collect();
     let behaviors = create_behavior_factory(
         backend,
         repository.clone(),
         model_name.clone(),
         config,
         profiles,
-        task_code_graph(config, &code_graph),
+        task_graph,
     );
     let workspaces = WorkspaceService::new(repository);
 
@@ -268,9 +286,16 @@ pub async fn bootstrap_daemon_runtime(
         chat,
     ));
 
+    // WHY last: only a daemon that started owns graphs to close, so no
+    // warm-up outlives a failed bootstrap. Detached, since it must not delay
+    // startup; `close` at shutdown ends it between files.
+    for graph in &code_graphs {
+        drop(graph.warm());
+    }
     Ok(DaemonRuntime {
         application,
         runtime_task: Some(runtime_task),
+        code_graphs,
     })
 }
 
@@ -411,5 +436,37 @@ mod tests {
         assert!(!serialized.contains("status-must-not-leak-this-secret"));
 
         runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_code_index_is_warmed_at_start_and_closed_at_shutdown() {
+        let project_root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(project_root.path().join("src")).unwrap();
+        std::fs::write(project_root.path().join("src/lib.rs"), "pub fn run() {}\n").unwrap();
+        let config = resolve_daemon_config(
+            DaemonConfigOverrides::default(),
+            DaemonFileConfig::default(),
+            project_root.path().to_path_buf(),
+        )
+        .unwrap();
+
+        let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
+        // WHY one graph: tasks commit to the project, so workers share the
+        // chat turns' index rather than parsing the project twice.
+        assert_eq!(runtime.code_graphs.len(), 1);
+        let graph = runtime.code_graphs[0].clone();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while graph.read().await.is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the index was built without any query");
+
+        runtime.shutdown().await.unwrap();
+        assert!(matches!(
+            graph.refresh().await,
+            Err(crate::code_graph::CodeGraphError::Closed)
+        ));
     }
 }

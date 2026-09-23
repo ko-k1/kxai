@@ -43,8 +43,11 @@
   16 KiB, keeps whole entries, and states what it could not cover: targets
   outside the index, skipped files, the size limit, or a refresh still
   running. Worker creation, which the runtime runs inline in its dispatch
-  loop, waits at most 1 s for the index; a longer refresh — typically the
-  first after a daemon start — finishes in the background for the next task.
+  loop, waits at most 1 s for the index; a longer refresh finishes in the
+  background for the next task. The daemon builds each project's index in the
+  background as soon as it has started, so the first task and the first chat
+  query usually find it ready; shutdown stops a running build between files
+  and writes nothing, so it never delays the daemon's exit.
   It never fails a task; when the files already fill the worker's 4 MiB
   context it is replaced by a note. Chat turns and workers
   share one index per project. `CodeWorkerInput::with_code_map`,

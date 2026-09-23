@@ -574,3 +574,40 @@ fn definitions_match_the_tools_a_turn_is_given() {
         );
     }
 }
+
+#[tokio::test]
+async fn warm_builds_the_index_before_any_query() {
+    let root = project();
+    let service = CodeGraphService::new(root.path().to_path_buf());
+
+    service.warm().await.unwrap();
+
+    assert_eq!(service.read().await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_closed_graph_stops_a_waiting_refresh_and_writes_nothing() {
+    let root = project();
+    let service = CodeGraphService::new(root.path().to_path_buf());
+
+    // WHY hold the lock: the refresh is in flight, waiting its turn, when the
+    // daemon shuts down.
+    let held = service.inner.refresh.lock().await;
+    let waiting = tokio::spawn({
+        let service = service.clone();
+        async move { service.refresh().await }
+    });
+    service.close();
+    drop(held);
+
+    assert!(matches!(
+        waiting.await.unwrap(),
+        Err(CodeGraphError::Closed)
+    ));
+    assert!(matches!(
+        service.refresh().await,
+        Err(CodeGraphError::Closed)
+    ));
+    service.warm().await.unwrap();
+    assert!(service.read().await.is_empty());
+}

@@ -37,10 +37,11 @@ flagged. `CodeIndex` keeps each file's results with a size-and-mtime stamp.
 added, or hidden files.
 
 `koteli-application::code_graph::CodeGraphService` owns one index per daemon
-project. It is built on the first query and refreshed before every query:
-changed files are parsed again, deleted ones dropped, and files that failed
-are retried only once they change. Listing and parsing run on blocking
-threads.
+project. The daemon starts building it in the background as soon as it has
+started, and refreshes it before every query: changed files are parsed again,
+deleted ones dropped, and files that failed are retried only once they
+change. Listing and parsing run on blocking threads. Shutdown stops a running
+parse between files, and a refresh cut short writes nothing.
 
 ## Chat tools
 
@@ -97,7 +98,8 @@ page required six things of any production use:
 - No name resolution: items a macro generates, trait dispatch through
   generics or `dyn`, `use` imports and re-exports, and calls through a field
   (`self.inner.run()`) are not resolved.
-- Rebuilt at every daemon start; the first query pays the full cost.
+- Rebuilt at every daemon start, in the background; a query that arrives
+  before the build finishes waits for it (a task worker waits at most 1 s).
 - Concurrent queries on one project wait for each other's refresh.
 - Task-pipeline workers do not get the tools; they receive a code map of
   their files' callers and callees instead

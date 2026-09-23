@@ -90,7 +90,10 @@ has, and a language server is an external process per language.
 ## Consequences
 
 - A daemon's first query pays the whole indexing cost; later queries
-  re-parse only the files that changed.
+  re-parse only the files that changed. Amended 2026-09-23: the daemon builds
+  the index in the background once it has started, so the first query
+  usually finds it ready; shutdown stops a build between files
+  ([ADR-0008](0008-graph-projected-worker-context.md)).
 - Concurrent queries on one project wait for each other's refresh, so no file
   is parsed twice; a refresh that finds nothing changed costs one listing of
   the project.

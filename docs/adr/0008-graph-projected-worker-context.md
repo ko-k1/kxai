@@ -77,7 +77,10 @@ the model's context is the first step toward a context compiler.
 - Worker creation waits at most 1 s for an index refresh. The first index
   after a daemon start usually takes longer, so the first task often runs
   without a map, while the index it started finishes for the next one.
-  Future: warm the index when the daemon starts.
+  Amended 2026-09-23: the daemon now builds every graph in the background once
+  it has started (`CodeGraphService::warm`), and closes them at shutdown so a
+  running build stops between files and writes nothing. Only a task that
+  arrives before that build finishes runs without a map.
 - The map reflects the files on disk when the worker is built. It does not
   follow the worker's own edits, so workers still do not get the chat tools,
   whose answers would be stale against the worker's private overlay.
