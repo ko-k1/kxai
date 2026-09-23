@@ -203,6 +203,12 @@ node-graph views are Future.
 Every run starts Axum on loopback; `--http-port`/`http_port` changes the
 default `42138` (not an enable switch).
 
+The API is unauthenticated, so it serves only its own origin: a request whose
+`Host` is not a loopback address, or whose `Origin` is anything other than
+`http://<Host>`, is refused with `403` and `permission_denied`. No CORS
+headers are sent. Clients that send no `Origin` (the CLI, curl, the
+dashboard's own GETs and `EventSource`) are unaffected.
+
 | Method | Route | Description |
 |--------|-------|-------------|
 | GET | `/` | SPA dashboard (task list/detail/submit; REST + SSE push) |

@@ -1,14 +1,20 @@
 //! Loopback HTTP controller backed by the same application services as TCP.
 
 use std::convert::Infallible;
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::rejection::JsonRejection;
 use axum::{
     Json, Router,
-    extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode},
+    extract::{Path, Query, Request, State},
+    http::{
+        HeaderMap, StatusCode,
+        header::{HOST, ORIGIN},
+        uri::Authority,
+    },
+    middleware::{self, Next},
     response::{
         Html, IntoResponse, Response,
         sse::{Event as SseEvent, KeepAlive, Sse},
@@ -87,8 +93,62 @@ fn router(state: HttpState) -> Router {
         .route("/api/tasks/{id}/retry", post(retry_task))
         .route("/api/status", get(status_handler))
         .route("/api/events", get(event_stream_handler))
-        .layer(tower_http::cors::CorsLayer::permissive())
+        .layer(middleware::from_fn(same_origin_only))
         .with_state(state)
+}
+
+/// Rejects requests that a web page on another origin could have sent.
+async fn same_origin_only(request: Request, next: Next) -> Response {
+    match check_origin(request.headers()) {
+        Ok(()) => next.run(request).await,
+        Err(error) => error.into_response(),
+    }
+}
+
+// WHY: the API is unauthenticated and a submitted or retried task runs
+// model-written code through validation, so no other site may drive it. A
+// loopback bind alone does not stop a browser: a page can POST body-less
+// routes cross-site without a preflight, and DNS rebinding makes a hostile
+// name resolve to 127.0.0.1. Requiring a loopback `Host` defeats rebinding;
+// requiring any `Origin` to be this daemon's own defeats cross-site
+// requests. Clients that send no `Origin` (CLI, curl, same-origin GETs,
+// EventSource) are not browsers acting for another site.
+fn check_origin(headers: &HeaderMap) -> Result<(), ApiError> {
+    let host = headers
+        .get(HOST)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| ApiError::forbidden("missing or unreadable Host header"))?;
+    if !is_loopback_authority(host) {
+        return Err(ApiError::forbidden(format!(
+            "Host `{host}` is not a loopback address"
+        )));
+    }
+    let Some(origin) = headers.get(ORIGIN) else {
+        return Ok(());
+    };
+    let origin = origin
+        .to_str()
+        .map_err(|_| ApiError::forbidden("unreadable Origin header"))?;
+    if origin.eq_ignore_ascii_case(&format!("http://{host}")) {
+        Ok(())
+    } else {
+        Err(ApiError::forbidden(format!(
+            "cross-origin request from `{origin}` refused"
+        )))
+    }
+}
+
+fn is_loopback_authority(authority: &str) -> bool {
+    let Ok(authority) = authority.parse::<Authority>() else {
+        return false;
+    };
+    let host = authority.host();
+    let host = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host);
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 async fn root_handler() -> Html<&'static str> {
@@ -331,6 +391,14 @@ impl ApiError {
         Self::invalid(format!("invalid JSON request body: {}", error.body_text()))
     }
 
+    fn forbidden(message: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            ProtocolErrorCode::PermissionDenied,
+            message.into(),
+        )
+    }
+
     fn invalid(message: impl Into<String>) -> Self {
         Self::new(
             StatusCode::BAD_REQUEST,
@@ -452,6 +520,108 @@ mod tests {
         headers.insert("last-event-id", "invalid".parse().unwrap());
         let error = requested_cursor(None, &headers).unwrap_err();
         assert_eq!(error.body.code, ProtocolErrorCode::InvalidRequest);
+    }
+
+    #[test]
+    fn origin_guard_admits_only_this_daemons_own_origin() {
+        let cases: &[(Option<&str>, Option<&str>, bool)] = &[
+            // Host, Origin, admitted
+            (Some("127.0.0.1:42138"), None, true),
+            (Some("localhost:42138"), None, true),
+            (Some("[::1]:42138"), None, true),
+            (Some("LOCALHOST"), None, true),
+            (
+                Some("127.0.0.1:42138"),
+                Some("http://127.0.0.1:42138"),
+                true,
+            ),
+            (Some("localhost:8080"), Some("http://localhost:8080"), true),
+            (Some("127.0.0.1:42138"), Some("http://evil.example"), false),
+            (
+                Some("127.0.0.1:42138"),
+                Some("http://localhost:42138"),
+                false,
+            ),
+            (
+                Some("127.0.0.1:42138"),
+                Some("http://127.0.0.1:9999"),
+                false,
+            ),
+            (
+                Some("127.0.0.1:42138"),
+                Some("https://127.0.0.1:42138"),
+                false,
+            ),
+            (Some("127.0.0.1:42138"), Some("null"), false),
+            (Some("evil.example:42138"), None, false),
+            (Some("evil.example"), Some("http://evil.example"), false),
+            (Some("127.0.0.1.evil.example"), None, false),
+            (Some("[::2]:42138"), None, false),
+            (Some("not a host"), None, false),
+            (None, None, false),
+        ];
+        for &(host, origin, admitted) in cases {
+            let mut headers = HeaderMap::new();
+            if let Some(host) = host {
+                headers.insert(HOST, host.parse().unwrap());
+            }
+            if let Some(origin) = origin {
+                headers.insert(ORIGIN, origin.parse().unwrap());
+            }
+            match check_origin(&headers) {
+                Ok(()) => assert!(admitted, "admitted {host:?} {origin:?}"),
+                Err(error) => {
+                    assert!(!admitted, "refused {host:?} {origin:?}");
+                    assert_eq!(error.status, StatusCode::FORBIDDEN);
+                    assert_eq!(error.body.code, ProtocolErrorCode::PermissionDenied);
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn served_routes_refuse_cross_origin_requests() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let (shutdown_tx, shutdown) = watch::channel(false);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve_http(listener, application, shutdown));
+
+        // WHY: a body-less POST needs no preflight, so the guard itself must
+        // refuse it before the handler runs.
+        let cross_site = raw_post(address, Some("http://evil.example")).await;
+        assert!(cross_site.starts_with("HTTP/1.1 403"), "{cross_site}");
+        assert!(cross_site.contains("permission_denied"), "{cross_site}");
+        assert!(
+            !cross_site
+                .to_ascii_lowercase()
+                .contains("access-control-allow-origin"),
+            "{cross_site}"
+        );
+
+        // Without an Origin the request reaches the handler, which rejects
+        // the malformed task id on its own terms.
+        let local = raw_post(address, None).await;
+        assert!(local.starts_with("HTTP/1.1 400"), "{local}");
+
+        shutdown_tx.send(true).unwrap();
+        server.await.unwrap().unwrap();
+        runtime.shutdown().await.unwrap();
+    }
+
+    async fn raw_post(address: std::net::SocketAddr, origin: Option<&str>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let origin = origin.map_or(String::new(), |origin| format!("Origin: {origin}\r\n"));
+        let request = format!(
+            "POST /api/tasks/not-a-task-id/cancel HTTP/1.1\r\nHost: {address}\r\n{origin}\
+             Content-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        response
     }
 
     fn decode_result<T: serde::de::DeserializeOwned>(response: ResponseEnvelope) -> T {

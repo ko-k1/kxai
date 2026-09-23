@@ -74,6 +74,18 @@
   `NotImplemented` parser, `SemanticIndex`, graph collections, and
   `ExperimentalError` stubs are removed.
 
+### Security
+- **The HTTP API serves only its own origin** (`apps/kotelid/src/http.rs`):
+  the loopback listener answered every origin with permissive CORS, so any web
+  page open in a browser could submit or retry tasks — whose validation runs
+  model-written code — and read the event stream. A request is now refused
+  with `403` and `permission_denied` when its `Host` is not a loopback address
+  (defeating DNS rebinding) or when it carries an `Origin` other than
+  `http://<Host>` (including body-less `cancel`/`retry` POSTs, which need no
+  preflight). No CORS headers are sent, and the `tower-http` dependency is
+  gone. The dashboard, the CLI, and other clients that send no `Origin` are
+  unaffected.
+
 ## [0.1.0] — 2026-07-26
 
 ### Compatibility release
