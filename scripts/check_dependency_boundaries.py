@@ -28,6 +28,7 @@ ALLOWED_INTERNAL_DEPENDENCIES: dict[str, set[str]] = {
         "koteli-client",
         "koteli-infrastructure",
         "koteli-agents",
+        "koteli-semantic",
     },
     # Executables are composition roots, but "composition root" is not a blank
     # cheque: each one still declares the layers it is allowed to compose.
@@ -122,6 +123,7 @@ RAW_RPC_METHOD_EXEMPTIONS = {
     # HTML class/id word marking newsletter chrome in readable-page extraction.
     ("crates/infrastructure/src/tools/web/readable.rs", '"subscribe"'),
 }
+SEMANTIC_IMPURE_API = re.compile(r"\b(?:std::fs|std::net|std::process|tokio)\b")
 PRODUCTION_MOCK_TYPE = re.compile(
     r"\b(?:struct|enum|union|trait|type)\s+(Mock[A-Za-z0-9_]*)\b"
 )
@@ -207,6 +209,23 @@ GUI_PURE_MODEL_FORBIDDEN = (
     "std::fs",
     "std::env",
 )
+CFG_TEST_ATTRIBUTE = re.compile(r"(?m)^[ \t]*#\[cfg\(test\)\]")
+RUST_COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+
+
+def production_part(source: str) -> str:
+    """The source before its first `#[cfg(test)]` attribute.
+
+    WHY line-anchored: a doc comment that mentions the attribute must not end
+    the production part early and hide the code after it from every check.
+    """
+    match = CFG_TEST_ATTRIBUTE.search(source)
+    return source if match is None else source[: match.start()]
+
+
+def without_comments(source: str) -> str:
+    """`source` with its comments blanked, keeping line numbers."""
+    return RUST_COMMENT.sub(lambda match: "\n" * match.group(0).count("\n"), source)
 
 
 def cargo_metadata() -> dict[str, object]:
@@ -276,11 +295,6 @@ def dependency_errors(graph: dict[str, set[str]]) -> list[str]:
             f"stale KNOWN_BOUNDARY_DEBT entry {package} -> {dependency}: the "
             f"dependency is gone, so remove the entry ({reason})"
         )
-    for package, dependencies in graph.items():
-        if package != "koteli-semantic" and "koteli-semantic" in dependencies:
-            errors.append(
-                f"{package} must not depend on quarantined koteli-semantic"
-            )
     return errors
 
 
@@ -327,7 +341,7 @@ def raw_rpc_method_errors() -> list[str]:
             if path == canonical:
                 continue
             source = path.read_text(encoding="utf-8")
-            production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+            production_source = production_part(source)
             for match in RAW_RPC_METHOD.finditer(production_source):
                 line = production_source.count("\n", 0, match.start()) + 1
                 display_path = path.relative_to(ROOT).as_posix()
@@ -349,7 +363,7 @@ def production_mock_type_errors() -> list[str]:
         if "test_support" in relative_parts or path.name == "tests.rs":
             continue
         source = path.read_text(encoding="utf-8")
-        production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+        production_source = production_part(source)
         for match in PRODUCTION_MOCK_TYPE.finditer(production_source):
             line = production_source.count("\n", 0, match.start()) + 1
             display_path = path.relative_to(ROOT).as_posix()
@@ -382,7 +396,7 @@ def agent_composition_errors() -> list[str]:
     agents_root = ROOT / "crates" / "agents" / "src"
     for path in agents_root.rglob("*.rs"):
         source = path.read_text(encoding="utf-8")
-        production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+        production_source = production_part(source)
         for pattern, explanation in (
             (
                 REMOVED_AGENT_SYMBOL,
@@ -414,7 +428,7 @@ def client_endpoint_errors() -> list[str]:
     client_root = ROOT / "crates" / "client" / "src"
     for path in client_root.rglob("*.rs"):
         source = path.read_text(encoding="utf-8")
-        production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+        production_source = production_part(source)
         for match in REMOVED_CLIENT_SYMBOL.finditer(production_source):
             line = production_source.count("\n", 0, match.start()) + 1
             display_path = path.relative_to(ROOT).as_posix()
@@ -426,7 +440,7 @@ def client_endpoint_errors() -> list[str]:
     for source_root in (ROOT / "crates", ROOT / "apps"):
         for path in source_root.rglob("*.rs"):
             source = path.read_text(encoding="utf-8")
-            production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+            production_source = production_part(source)
             for match in PORT_ONLY_DAEMON_CONNECTION.finditer(production_source):
                 line = production_source.count("\n", 0, match.start()) + 1
                 display_path = path.relative_to(ROOT).as_posix()
@@ -444,7 +458,7 @@ def cli_composition_errors() -> list[str]:
     cli_root = ROOT / "apps" / "cli" / "src"
     for path in cli_root.rglob("*.rs"):
         source = path.read_text(encoding="utf-8")
-        production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+        production_source = production_part(source)
         for match in CLI_RUNTIME_ASSEMBLY.finditer(production_source):
             line = production_source.count("\n", 0, match.start()) + 1
             display_path = path.relative_to(ROOT).as_posix()
@@ -484,7 +498,7 @@ def tui_boundary_errors() -> list[str]:
     view_root = tui_root / "view"
     for path in view_root.rglob("*.rs"):
         source = path.read_text(encoding="utf-8")
-        production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+        production_source = production_part(source)
         for forbidden in ("SessionStore", "ShellSession"):
             if forbidden in production_source:
                 display_path = path.relative_to(ROOT).as_posix()
@@ -499,7 +513,7 @@ def tui_boundary_errors() -> list[str]:
             if path.name == "test_support.rs":
                 continue
             source = path.read_text(encoding="utf-8")
-            production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+            production_source = production_part(source)
             for match in TUI_FILESYSTEM_IO.finditer(production_source):
                 line = production_source.count("\n", 0, match.start()) + 1
                 display_path = path.relative_to(ROOT).as_posix()
@@ -510,7 +524,7 @@ def tui_boundary_errors() -> list[str]:
 
     entry_path = tui_root / "model" / "chat" / "entry.rs"
     entry_source = entry_path.read_text(encoding="utf-8")
-    entry_production = entry_source.split("#[cfg(test)]", maxsplit=1)[0]
+    entry_production = production_part(entry_source)
     for forbidden in FORBIDDEN_CHAT_ENTRY_RENDER_STATE:
         if forbidden in entry_production:
             errors.append(
@@ -520,7 +534,7 @@ def tui_boundary_errors() -> list[str]:
 
     workspace_path = tui_root / "model" / "chat" / "workspace.rs"
     workspace_source = workspace_path.read_text(encoding="utf-8")
-    workspace_production = workspace_source.split("#[cfg(test)]", maxsplit=1)[0]
+    workspace_production = production_part(workspace_source)
     workspace_struct = re.search(
         r"pub struct ChatWorkspace\s*\{(?P<body>.*?)^\}",
         workspace_production,
@@ -576,7 +590,7 @@ def gui_boundary_errors() -> list[str]:
 
     for path in gui_root.rglob("*.rs"):
         source = path.read_text(encoding="utf-8")
-        production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+        production_source = production_part(source)
         for match in UNBOUNDED_CHANNEL.finditer(production_source):
             line = production_source.count("\n", 0, match.start()) + 1
             display_path = path.relative_to(ROOT).as_posix()
@@ -599,7 +613,7 @@ def port_implementation_errors() -> list[str]:
         ):
             continue
         source = path.read_text(encoding="utf-8")
-        production_source = source.split("#[cfg(test)]", maxsplit=1)[0]
+        production_source = production_part(source)
         match = PORT_IMPL.search(production_source)
         if match is None:
             continue
@@ -623,14 +637,28 @@ def port_implementation_errors() -> list[str]:
     return errors
 
 
-def semantic_boundary_errors(graph: dict[str, set[str]]) -> list[str]:
-    """Keep the experimental semantic crate disconnected from production."""
+def semantic_boundary_errors() -> list[str]:
+    """Keep the code-graph crate pure: parsing and graph queries only.
+
+    WHY: the application owns reading the project and running CPU-bound
+    parsing off the async runtime; the crate stays testable from strings.
+    Its empty workspace-dependency set is enforced by the map above.
+    """
     errors: list[str] = []
-    for package, dependencies in graph.items():
-        if package != "koteli-semantic" and "koteli-semantic" in dependencies:
+    semantic_root = ROOT / "crates" / "semantic" / "src"
+    for path in sorted(semantic_root.rglob("*.rs")):
+        if path.name == "tests.rs":
+            continue
+        source = path.read_text(encoding="utf-8")
+        # WHY without comments: docs may name `tokio::test` or `std::fs`
+        # while describing what the code recognizes or avoids.
+        production_source = without_comments(production_part(source))
+        for match in SEMANTIC_IMPURE_API.finditer(production_source):
+            line = production_source.count("\n", 0, match.start()) + 1
+            display_path = path.relative_to(ROOT).as_posix()
             errors.append(
-                f"{package} depends on experimental koteli-semantic; "
-                "keep it disconnected from production packages"
+                f"{display_path}:{line} uses {match.group(0)}; koteli-semantic "
+                "stays free of I/O and async runtimes"
             )
     return errors
 
@@ -649,7 +677,7 @@ def main() -> int:
     errors.extend(tui_boundary_errors())
     errors.extend(gui_boundary_errors())
     errors.extend(port_implementation_errors())
-    errors.extend(semantic_boundary_errors(graph))
+    errors.extend(semantic_boundary_errors())
 
     if errors:
         print("Dependency boundary violations:", file=sys.stderr)

@@ -1,0 +1,447 @@
+use std::time::Duration;
+
+use super::*;
+use crate::extract_rust;
+
+const STAMP: FileStamp = FileStamp {
+    len: 0,
+    modified: 0,
+};
+
+const PARSER: &str = r#"pub struct Parser;
+impl Parser {
+    pub fn new() -> Self { Self::build() }
+    fn build() -> Self { helper(); Parser }
+    pub fn run(&self) { self.step(); }
+    fn step(&self) {}
+}
+fn helper() {}
+"#;
+
+const LEXER: &str = r#"pub struct Lexer;
+impl Lexer {
+    pub fn new() -> Self { Lexer }
+    fn step(&self) {}
+}
+pub fn helper() {}
+pub fn tokenize() {
+    let lexer = Lexer::new();
+    lexer.step();
+    helper();
+    parser::helper();
+    shout!();
+    Vec::<u8>::new();
+}
+macro_rules! shout { () => {} }
+"#;
+
+const SELF_CALLS: &str = r#"pub struct Walker;
+impl Walker {
+    pub fn walk(&self) { self.step(); self.visit(); }
+    fn step(&self) {}
+}
+pub struct Visitor;
+impl Visitor {
+    fn visit(&self) {}
+}
+trait Shape {
+    fn area(&self) -> f64;
+    fn describe(&self) { self.area(); }
+}
+"#;
+
+const MIXED: &str = r#"pub struct Cache;
+impl Cache {
+    fn get(&self) {}
+    fn warm(&self, other: &Cache) { other.get(); self.get(); other.get(); self.get(); }
+}
+fn outer(cache: &Cache) { inner(cache); }
+fn inner(cache: &Cache) { cache.get(); }
+"#;
+
+const CYCLE: &str = r#"fn a() { b(); }
+fn b() { c(); a(); }
+fn c() { b(); }
+fn d() { a(); a(); }
+"#;
+
+fn index_of(files: &[(&str, &str)]) -> CodeIndex {
+    let mut index = CodeIndex::new();
+    for (path, source) in files {
+        let symbols = extract_rust(source, Duration::from_secs(5)).expect("fixture parses");
+        index.insert((*path).to_owned(), STAMP, symbols);
+    }
+    index
+}
+
+fn fixture() -> CodeIndex {
+    index_of(&[("src/parser.rs", PARSER), ("src/lexer.rs", LEXER)])
+}
+
+fn no_overlay() -> (BTreeMap<String, FileSymbols>, HashSet<String>) {
+    (BTreeMap::new(), HashSet::new())
+}
+
+/// The one definition `query` names; the fixture must make it unique.
+fn only<'a>(view: &IndexView<'a>, query: &str, file: &str) -> Definition<'a> {
+    let found: Vec<_> = view
+        .find_symbol(query, None)
+        .into_iter()
+        .filter(|definition| definition.file == file)
+        .collect();
+    assert_eq!(found.len(), 1, "{query} in {file}: {found:?}");
+    found[0]
+}
+
+/// `(qualified name @ file, provenance, candidates, sites)` for each node of
+/// a tree level.
+fn level(nodes: &[CallNode<'_>]) -> Vec<(String, &'static str, usize, usize)> {
+    nodes
+        .iter()
+        .map(|node| {
+            (
+                format!(
+                    "{} @ {}",
+                    node.symbol.symbol.qualified_name(),
+                    node.symbol.file
+                ),
+                node.provenance.describe(),
+                node.candidates,
+                node.sites,
+            )
+        })
+        .collect()
+}
+
+fn name_only<'a>(functions: usize, names: &[&'a str], candidates: usize) -> NameOnly<'a> {
+    NameOnly {
+        functions,
+        names: names.to_vec(),
+        candidates,
+    }
+}
+
+#[test]
+fn symbols_are_found_by_name_owner_and_kind() {
+    let index = fixture();
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+    let names = |query: &str, kind: Option<SymbolKind>| -> Vec<String> {
+        view.find_symbol(query, kind)
+            .iter()
+            .map(|definition| format!("{}:{}", definition.file, definition.symbol.line))
+            .collect()
+    };
+
+    // Path then line order.
+    assert_eq!(names("new", None), ["src/lexer.rs:3", "src/parser.rs:3"]);
+    assert_eq!(names("Parser::new", None), ["src/parser.rs:3"]);
+    assert_eq!(names("crate::lexer::Lexer::new", None), ["src/lexer.rs:3"]);
+    assert_eq!(
+        names("helper", Some(SymbolKind::Function)),
+        ["src/lexer.rs:6", "src/parser.rs:8"]
+    );
+    assert!(names("helper", Some(SymbolKind::Method)).is_empty());
+    assert_eq!(
+        names("Parser", Some(SymbolKind::Struct)),
+        ["src/parser.rs:1"]
+    );
+    assert!(names("missing", None).is_empty());
+
+    // A free item is qualified by a module or file it lives in, as call
+    // sites qualify it; a leading `::` qualifies nothing.
+    assert_eq!(names("lexer::helper", None), ["src/lexer.rs:6"]);
+    assert_eq!(names("parser::helper", None), ["src/parser.rs:8"]);
+    assert!(
+        names("lexer::build", None).is_empty(),
+        "an owned item needs its owner"
+    );
+    assert!(names("parser::tokenize", None).is_empty());
+    assert_eq!(names("::tokenize", None), ["src/lexer.rs:7"]);
+    assert_eq!(
+        names("crate::helper", None),
+        ["src/lexer.rs:6", "src/parser.rs:8"]
+    );
+    assert_eq!(view.file_count(), 2);
+}
+
+#[test]
+fn references_list_every_call_site_by_name_with_its_caller() {
+    let index = fixture();
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    let found: Vec<_> = view
+        .references("helper")
+        .iter()
+        .map(|reference| {
+            (
+                reference.file,
+                reference.call.line,
+                reference
+                    .caller
+                    .map(|caller| caller.symbol.qualified_name()),
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        found,
+        [
+            ("src/lexer.rs", 10, Some("tokenize".to_owned())),
+            ("src/lexer.rs", 11, Some("tokenize".to_owned())),
+            ("src/parser.rs", 4, Some("Parser::build".to_owned())),
+        ]
+    );
+    assert!(view.references("missing").is_empty());
+}
+
+#[test]
+fn each_call_form_is_matched_and_tagged_by_its_own_rule() {
+    let index = fixture();
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+    let tokenize = only(&view, "tokenize", "src/lexer.rs");
+
+    let callees = view.call_graph(tokenize, Direction::Callees, 1, 50);
+
+    assert_eq!(
+        level(&callees.nodes),
+        [
+            // The qualifier picks the owner, not every `new`.
+            ("Lexer::new @ src/lexer.rs".into(), "qualified", 1, 1),
+            // A plain call prefers the calling file's function.
+            ("helper @ src/lexer.rs".into(), "by name", 1, 1),
+            // A module path names the file the function lives in.
+            ("helper @ src/parser.rs".into(), "qualified", 1, 1),
+            ("shout @ src/lexer.rs".into(), "macro", 1, 1),
+        ],
+        "`Vec::<u8>::new()` names nothing in the index, so it has no edge"
+    );
+    assert_eq!(
+        callees.name_only,
+        name_only(2, &["step"], 2),
+        "`lexer.step()` may reach either `step`: summarized, not listed"
+    );
+    assert!(!callees.truncated);
+
+    let tight = view.call_graph(tokenize, Direction::Callees, 1, 4);
+    assert_eq!(tight.nodes.len(), 4);
+    assert!(
+        !tight.truncated,
+        "name-only calls take no part of the budget"
+    );
+    let tighter = view.call_graph(tokenize, Direction::Callees, 1, 3);
+    assert!(tighter.truncated);
+    assert_eq!(tighter.name_only, name_only(2, &["step"], 2));
+}
+
+#[test]
+fn callers_follow_the_same_rules_backwards() {
+    let index = fixture();
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    let build = only(&view, "Parser::build", "src/parser.rs");
+    let callers = view.call_graph(build, Direction::Callers, 1, 50);
+    assert_eq!(
+        level(&callers.nodes),
+        [("Parser::new @ src/parser.rs".into(), "qualified", 1, 1)],
+        "`Self::build()` is qualified by the impl's type"
+    );
+    assert!(callers.name_only.is_empty());
+
+    let helper = only(&view, "helper", "src/parser.rs");
+    let callers = view.call_graph(helper, Direction::Callers, 1, 50);
+    assert_eq!(
+        level(&callers.nodes),
+        [
+            ("tokenize @ src/lexer.rs".into(), "qualified", 1, 1),
+            ("Parser::build @ src/parser.rs".into(), "by name", 1, 1),
+        ],
+        "the plain `helper()` in lexer.rs reaches lexer's own helper instead"
+    );
+
+    let step = only(&view, "Parser::step", "src/parser.rs");
+    let callers = view.call_graph(step, Direction::Callers, 1, 50);
+    assert_eq!(
+        level(&callers.nodes),
+        [("Parser::run @ src/parser.rs".into(), "self method", 1, 1)]
+    );
+    assert_eq!(
+        callers.name_only,
+        name_only(1, &["step"], 2),
+        "`lexer.step()` in tokenize may reach this `step` or Lexer's"
+    );
+}
+
+#[test]
+fn self_calls_reach_the_callers_own_type_before_any_same_named_method() {
+    let index = index_of(&[("src/walk.rs", SELF_CALLS)]);
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    let walk = only(&view, "Walker::walk", "src/walk.rs");
+    let callees = view.call_graph(walk, Direction::Callees, 1, 50);
+    assert_eq!(
+        level(&callees.nodes),
+        [("Walker::step @ src/walk.rs".into(), "self method", 1, 1)]
+    );
+    assert_eq!(
+        callees.name_only,
+        name_only(1, &["visit"], 1),
+        "Walker has no `visit`, so `self.visit()` is matched by name only"
+    );
+
+    let describe = only(&view, "Shape::describe", "src/walk.rs");
+    let callees = view.call_graph(describe, Direction::Callees, 1, 50);
+    assert_eq!(
+        level(&callees.nodes),
+        [("Shape::area @ src/walk.rs".into(), "self method", 1, 1)],
+        "in a default method, `self` has the trait's own methods"
+    );
+}
+
+#[test]
+fn a_precise_match_outranks_a_name_only_one_to_the_same_function() {
+    let index = index_of(&[("src/cache.rs", MIXED)]);
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    let warm = only(&view, "Cache::warm", "src/cache.rs");
+    let callees = view.call_graph(warm, Direction::Callees, 1, 50);
+    assert_eq!(
+        level(&callees.nodes),
+        [("Cache::get @ src/cache.rs".into(), "self method", 1, 2)],
+        "two `self.get()` calls count; the two `other.get()` calls do not"
+    );
+    assert!(callees.name_only.is_empty());
+
+    let get = only(&view, "Cache::get", "src/cache.rs");
+    let callers = view.call_graph(get, Direction::Callers, 1, 50);
+    assert_eq!(
+        level(&callers.nodes),
+        [("Cache::warm @ src/cache.rs".into(), "self method", 1, 2)]
+    );
+    assert_eq!(
+        callers.name_only,
+        name_only(1, &["get"], 1),
+        "`cache.get()` in inner is summarized"
+    );
+
+    let outer = only(&view, "outer", "src/cache.rs");
+    let tree = view.call_graph(outer, Direction::Callees, 2, 50);
+    assert_eq!(
+        level(&tree.nodes),
+        [("inner @ src/cache.rs".into(), "by name", 1, 1)]
+    );
+    assert!(tree.name_only.is_empty());
+    assert!(tree.nodes[0].children.is_empty());
+    assert_eq!(
+        tree.nodes[0].name_only,
+        name_only(1, &["get"], 1),
+        "each node carries its own summary"
+    );
+}
+
+#[test]
+fn deep_trees_cut_cycles_count_repeat_calls_and_respect_the_budget() {
+    let index = index_of(&[("src/cycle.rs", CYCLE)]);
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+    let a = only(&view, "a", "src/cycle.rs");
+
+    let tree = view.call_graph(a, Direction::Callees, 3, 50);
+
+    // a → b → { c → b (seen), a (seen) }
+    assert_eq!(tree.nodes.len(), 1);
+    let b = &tree.nodes[0];
+    assert_eq!(b.symbol.symbol.name, "b");
+    assert!(!b.repeated);
+    let below_b: Vec<_> = b
+        .children
+        .iter()
+        .map(|node| (node.symbol.symbol.name.as_str(), node.repeated))
+        .collect();
+    assert_eq!(below_b, [("c", false), ("a", true)]);
+    let below_c: Vec<_> = b.children[0]
+        .children
+        .iter()
+        .map(|node| (node.symbol.symbol.name.as_str(), node.repeated))
+        .collect();
+    assert_eq!(below_c, [("b", true)]);
+
+    let d = only(&view, "d", "src/cycle.rs");
+    let twice = view.call_graph(d, Direction::Callees, 1, 50);
+    assert_eq!(
+        level(&twice.nodes),
+        [("a @ src/cycle.rs".into(), "by name", 1, 2)]
+    );
+
+    let budgeted = view.call_graph(a, Direction::Callees, 3, 1);
+    assert_eq!(budgeted.nodes.len(), 1);
+    assert!(budgeted.nodes[0].children.is_empty());
+    assert!(budgeted.truncated, "the budget ran out before c was added");
+
+    let clamped = view.call_graph(a, Direction::Callees, 99, 50);
+    assert_eq!(clamped.nodes[0].children[0].children.len(), 1);
+    assert!(
+        clamped.nodes[0].children[0].children[0].children.is_empty(),
+        "depth is clamped to MAX_CALL_DEPTH"
+    );
+}
+
+#[test]
+fn an_overlay_replaces_adds_and_hides_files_for_one_view() {
+    let index = index_of(&[
+        ("src/lib.rs", "pub fn old_name() {}\n"),
+        ("src/gone.rs", "pub fn doomed() {}\n"),
+    ]);
+    let overlay = BTreeMap::from([
+        (
+            "src/lib.rs".to_owned(),
+            extract_rust("pub fn new_name() {}\n", Duration::from_secs(5)).unwrap(),
+        ),
+        (
+            "src/extra.rs".to_owned(),
+            extract_rust("pub fn added() {}\n", Duration::from_secs(5)).unwrap(),
+        ),
+    ]);
+    let hidden = HashSet::from(["src/gone.rs".to_owned()]);
+
+    let view = index.view(&overlay, &hidden);
+
+    assert!(view.find_symbol("old_name", None).is_empty());
+    assert_eq!(view.find_symbol("new_name", None).len(), 1);
+    assert_eq!(view.find_symbol("added", None).len(), 1);
+    assert!(view.find_symbol("doomed", None).is_empty());
+    assert_eq!(view.file_count(), 2);
+    // The index itself is untouched: another reader still sees the disk.
+    let (none, nothing) = no_overlay();
+    assert_eq!(
+        index
+            .view(&none, &nothing)
+            .find_symbol("old_name", None)
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn stamps_insertions_and_removals_track_what_is_indexed() {
+    let mut index = CodeIndex::new();
+    assert!(index.is_empty());
+    let stamp = FileStamp {
+        len: 10,
+        modified: 42,
+    };
+
+    index.insert("src/a.rs".into(), stamp, FileSymbols::default());
+
+    assert_eq!(index.stamp("src/a.rs"), Some(stamp));
+    assert_eq!(index.stamp("src/b.rs"), None);
+    assert_eq!(index.paths().collect::<Vec<_>>(), ["src/a.rs"]);
+    assert!(index.remove("src/a.rs"));
+    assert!(!index.remove("src/a.rs"));
+    assert_eq!(index.len(), 0);
+}

@@ -9,11 +9,11 @@ reading_order: 3
 
 # Project structure
 
-Status: **Current** as of 2026-07-26.
+Status: **Current** as of 2026-09-22.
 
 This page describes the checked-in workspace. Future distributed workers,
-storage backends, semantic indexing, and feature flags are not presented as
-current structure.
+storage backends, persisted or resolved semantic indexing, and feature flags
+are not presented as current structure.
 
 ## Workspace packages
 
@@ -26,16 +26,16 @@ koteli/
 │   ├── client/          daemon client and endpoint discovery
 │   ├── infrastructure/  filesystem, model, process, validation adapters
 │   ├── agents/          worker and coordinator behavior
-│   └── application/     provider/agent/tool composition
+│   ├── application/     provider/agent/tool composition
+│   └── semantic/        pure syntactic code graph (tree-sitter)
 ├── apps/
 │   ├── cli/             `koteli` terminal commands and self-contained assembly
 │   ├── kotelid/           daemon TCP and loopback HTTP servers
 │   ├── tui/             ratatui task/chat/session client
 │   └── gui/             GPUI task client
-├── scripts/
-│   ├── check_dependency_boundaries.py
-│   └── generate_dependency_graph.py
-└── crates/semantic/     quarantined experimental workspace crate
+└── scripts/
+    ├── check_dependency_boundaries.py
+    └── generate_dependency_graph.py
 ```
 
 ## Enforced dependency direction
@@ -73,7 +73,9 @@ also checks the symbol-level boundaries that manifests cannot express:
 - GUI model/reducer code is GPUI- and runtime-independent;
 - GUI task operations use the active client gateway rather than importing
   `koteli-client` in `app.rs`;
-- production packages do not depend on the experimental semantic crate.
+- `koteli-semantic` has no workspace dependency, only `koteli-application`
+  depends on it, and its sources use no `std::fs`, `std::net`,
+  `std::process`, or `tokio`.
 
 ## Package responsibilities
 
@@ -207,6 +209,8 @@ chat_tools/          the interactive workspace runtime: one transactional tool
                      catalog whose repository adapter callers pick by intent
                      (`ChatWorkspaceStore`) instead of injecting a port, and
                      whose agent-ignore policy it loads itself
+code_graph/          the daemon's per-project code index (`CodeGraphService`)
+                     and the find_symbol/find_references/call_graph tools
 daemon/
   application.rs     immutable task/agent/chat/event/status facade
   config.rs          file/override resolution and startup validation
@@ -258,12 +262,15 @@ fallback.
 - `apps/gui` is a client-facing GPUI executable with a pure model/reducer,
   active-client daemon gateway, and no agent/provider composition.
 
-## Experimental package
+## Semantic package
 
-`crates/semantic` is a non-publishable workspace member so its contracts are
-compiled and tested. Parser/index/query/cache operations return explicit
-`NotImplemented` errors. The dependency checker prevents production packages
-from consuming it; workspace membership is not an implicit capability claim.
+`crates/semantic` is a pure library: tree-sitter extraction of Rust
+definitions and call sites, and a `CodeIndex` that answers lookups,
+references, and call trees with each edge's provenance. It takes file
+contents from its caller and never reads the filesystem. The daemon's
+`code_graph` service in `koteli-application` is its only consumer. See
+[Semantic indexing](../operations/semantic-indexing.md) and
+[ADR-0007](../adr/0007-syntactic-code-graph.md).
 
 ## Verification
 

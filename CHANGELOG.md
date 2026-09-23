@@ -20,6 +20,20 @@
   failed turn whose delegated work may have merged is no longer retryable.
   `WorkspaceRepository::staged_paths` and `EventService::task_history` support
   it. See `docs/adr/0006-chat-delegates-coding-tasks.md`.
+- **Code-graph tools for chat turns** (`crates/semantic/`,
+  `crates/application/src/code_graph/`): a daemon chat turn granted `read`
+  gets `find_symbol`, `find_references`, and `call_graph`, answered from an
+  in-memory tree-sitter index of the project's Rust files. The daemon builds
+  it on the first query and re-parses only changed files before each one.
+  Every call edge says how it was matched — `qualified`, `self method`, `by
+  name`, or `macro` — with its candidate count when several definitions share
+  the name. Method calls on other values match by name only and are summed up
+  per function instead of listed. Items are named as `name`, `Owner::name`,
+  or `module::name`. Test code is marked, and a turn sees its own staged
+  files; a turn rooted in a subdirectory sees nothing named outside it. Parsing is bounded per file (1 MiB, 2 s) and in total
+  (20 000 files), and the listing honours the agent-ignore policy and skips
+  `CACHEDIR.TAG` directories such as `target/`. The TUI names the three tools
+  in its tool-call headings. See `docs/adr/0007-syntactic-code-graph.md`.
 
 ### Changed
 - **Two-level `.koteli` configuration** (`crates/shared/src/config_dir.rs`):
@@ -49,6 +63,16 @@
   `/init` alone, which now generates the same contents the user level gets
   instead of a three-line `koteli.toml` of its own. Project discovery stops at the home directory, so `~/.koteli`
   is never mistaken for a project root.
+- **`koteli-semantic` leaves quarantine** (`crates/semantic/`,
+  `scripts/check_dependency_boundaries.py`): the crate is now the pure
+  syntactic code graph behind the chat tools, with `koteli-application` as its
+  one consumer. The boundary check allows that edge and forbids `std::fs`,
+  `std::net`, `std::process`, and `tokio` in the crate's code, outside
+  comments. Every source check now ends a file's production part at its first
+  line-leading `#[cfg(test)]` attribute, so a doc comment that mentions the
+  attribute no longer hides the code after it. Its
+  `NotImplemented` parser, `SemanticIndex`, graph collections, and
+  `ExperimentalError` stubs are removed.
 
 ## [0.1.0] — 2026-07-26
 

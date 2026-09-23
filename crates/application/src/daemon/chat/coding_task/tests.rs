@@ -527,20 +527,11 @@ async fn losing_sight_of_a_task_cancels_it() {
 }
 
 #[test]
-fn targets_map_between_the_turn_root_and_the_repository() {
-    let cases = [
-        ("", "src/lib.rs", "src/lib.rs"),
-        ("", ".", "."),
-        ("", "src/", "src/"),
-        ("crate", "src/lib.rs", "crate/src/lib.rs"),
-        ("crate", ".", "crate/"),
-        ("crate", "src/", "crate/src/"),
-        ("a/b", "x.rs", "a/b/x.rs"),
-    ];
-    for (prefix, turn, repository) in cases {
-        assert_eq!(in_repository(prefix, turn), repository, "{prefix}: {turn}");
-        assert_eq!(in_turn(prefix, repository), turn, "{prefix}: {repository}");
-    }
+fn a_report_names_targets_as_the_turn_does_and_outside_ones_as_they_are() {
+    assert_eq!(in_turn("crate", "crate/src/lib.rs"), "src/lib.rs");
+    assert_eq!(in_turn("crate", "crate/"), ".");
+    // The mapping itself is `chat_tools::paths`'; a report never drops a
+    // sub-task just because it lies outside the turn root.
     assert_eq!(in_turn("crate", "crates/x.rs"), "crates/x.rs");
 }
 

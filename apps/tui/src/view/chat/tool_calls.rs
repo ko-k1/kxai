@@ -418,6 +418,28 @@ fn semantic_tool_heading(
                 ]
             })
             .map(|heading| (heading, false)),
+        "find_symbol" => value("name")
+            .map(|name| vec![verb("Finding", "Found"), Span::raw(" "), pattern_span(name)])
+            .map(|heading| (heading, false)),
+        "find_references" => value("name")
+            .map(|name| {
+                vec![
+                    verb("Finding references to", "Found references to"),
+                    Span::raw(" "),
+                    pattern_span(name),
+                ]
+            })
+            .map(|heading| (heading, false)),
+        "call_graph" => value("symbol")
+            .map(|symbol| {
+                let heading = if value("direction") == Some("callees") {
+                    verb("Tracing callees of", "Traced callees of")
+                } else {
+                    verb("Tracing callers of", "Traced callers of")
+                };
+                vec![heading, Span::raw(" "), pattern_span(symbol)]
+            })
+            .map(|heading| (heading, false)),
         // `run_agent_task` is the retired client-side name, still in old sessions.
         "run_coding_task" | "run_agent_task" => value("description")
             .map(|description| {
@@ -568,6 +590,12 @@ fn success_output_summary(parsed: &ParsedToolCall<'_>, output: &str) -> Option<S
             coding_task_outcome(first_line(output).unwrap_or_default()),
             TOOL_SUMMARY_MAX_CHARS,
         ),
+        // The first line already says what was found: "2 definitions of `x`".
+        "find_symbol" | "find_references" => truncate_summary(
+            first_line(output).unwrap_or_default().trim_end_matches(':'),
+            TOOL_SUMMARY_MAX_CHARS,
+        ),
+        "call_graph" => call_graph_summary(output),
         _ => count_summary(non_empty(), "line", "lines"),
     };
     Some(summary)
@@ -611,6 +639,22 @@ fn command_output_summary(output: &str) -> String {
     match exit_code {
         Some(code) if code != "0" => format!("exit {code} · {rows}"),
         _ => rows,
+    }
+}
+
+/// The edges a call graph lists (`- ` lines), noting any calls it summed
+/// up by method name (`+ ` lines) instead of listing.
+fn call_graph_summary(output: &str) -> String {
+    let lines = || output.lines().map(str::trim_start);
+    let listed = count_summary(
+        lines().filter(|line| line.starts_with("- ")).count(),
+        "edge",
+        "edges",
+    );
+    if lines().any(|line| line.starts_with("+ ")) {
+        format!("{listed}, more by name only")
+    } else {
+        listed
     }
 }
 
@@ -1943,6 +1987,22 @@ mod tests {
                 "tool Delegated fix the parser",
             ),
             (
+                r#"[find_symbol] {"name":"Parser::new"}"#,
+                "tool Found Parser::new",
+            ),
+            (
+                r#"[find_references] {"name":"helper"}"#,
+                "tool Found references to helper",
+            ),
+            (
+                r#"[call_graph] {"symbol":"tokenize","direction":"callees"}"#,
+                "tool Traced callees of tokenize",
+            ),
+            (
+                r#"[call_graph] {"symbol":"tokenize","direction":"callers"}"#,
+                "tool Traced callers of tokenize",
+            ),
+            (
                 r#"[learn_add] {"content":"prefer stdlib"}"#,
                 "tool Remembered prefer stdlib",
             ),
@@ -2001,6 +2061,12 @@ mod tests {
                 "Delegating fix it",
                 "Delegated fix it",
             ),
+            (r#"[find_symbol] {"name":"x"}"#, "Finding x", "Found x"),
+            (
+                r#"[call_graph] {"symbol":"x","direction":"callers"}"#,
+                "Tracing callers of x",
+                "Traced callers of x",
+            ),
             (r#"[custom_tool] {}"#, "Custom tool", "Custom tool"),
         ];
 
@@ -2049,6 +2115,21 @@ mod tests {
                 r#"[run_coding_task] {"description":"add a parser","targets":["src/parse.rs"]}"#,
                 "Coding task task-1 merged: its change is committed.\nTargets: src/parse.rs",
                 "Delegated add a parser · merged: its change is committed.",
+            ),
+            (
+                r#"[find_symbol] {"name":"new"}"#,
+                "2 definitions of `new`:\nsrc/a.rs:3  method  A::new  pub\nsrc/b.rs:3  method  B::new  pub",
+                "Found new · 2 definitions of `new`",
+            ),
+            (
+                r#"[call_graph] {"symbol":"run","direction":"callees"}"#,
+                "Callees of run (src/a.rs:1), 2 levels deep:\n- step  src/a.rs:4  [by name; line 2]\n  - leaf  src/a.rs:6  [by name; line 5]\n(Syntactic index of 1 Rust file.)",
+                "Traced callees of run · 2 edges",
+            ),
+            (
+                r#"[call_graph] {"symbol":"refresh","direction":"callers"}"#,
+                "Callers of S::refresh (src/a.rs:9), 1 level deep:\n+ 2 callers call .refresh() on a value whose type syntax cannot see\n(Syntactic index of 1 Rust file.)",
+                "Traced callers of refresh · 0 edges, more by name only",
             ),
             ("[custom_tool] {}", r#"{"enabled":true}"#, "· 1 line"),
         ];

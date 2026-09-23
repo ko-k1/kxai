@@ -1,0 +1,576 @@
+use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
+
+use koteli_core::repository::{Repository, WorkspaceRepository};
+use koteli_core::tool::{Tool, ToolResult};
+use koteli_infrastructure::repository::WorkingTreeRepository;
+use serde_json::{Value, json};
+
+use super::*;
+
+const PARSER: &str = r#"pub struct Parser;
+impl Parser {
+    pub fn new() -> Self { Self::build() }
+    fn build() -> Self { helper(); Parser }
+    pub fn run(&self) { self.step(); }
+    fn step(&self) {}
+}
+fn helper() {}
+"#;
+
+const LEXER: &str = r#"pub struct Lexer;
+impl Lexer {
+    pub fn new() -> Self { Lexer }
+    fn step(&self) {}
+}
+pub fn helper() {}
+pub fn tokenize() {
+    let lexer = Lexer::new();
+    lexer.step();
+    helper();
+    parser::helper();
+    shout!();
+    Vec::<u8>::new();
+}
+macro_rules! shout { () => {} }
+"#;
+
+fn write(root: &Path, relative: &str, contents: impl AsRef<[u8]>) {
+    let path = root.join(relative);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, contents).unwrap();
+}
+
+fn project() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    write(root.path(), "src/parser.rs", PARSER);
+    write(root.path(), "src/lexer.rs", LEXER);
+    root
+}
+
+struct Tools {
+    find_symbol: Arc<dyn Tool>,
+    find_references: Arc<dyn Tool>,
+    call_graph: Arc<dyn Tool>,
+    overlay: Arc<WorkspaceRepository>,
+}
+
+fn tools_for(project_root: &Path, turn_root: &Path) -> Tools {
+    let service = CodeGraphService::new(project_root.to_path_buf());
+    let overlay = Arc::new(WorkspaceRepository::new(Arc::new(
+        WorkingTreeRepository::new(turn_root.to_path_buf()),
+    )));
+    let tools = turn_tools(&service, turn_root, overlay.clone());
+    let named = |name: &str| {
+        tools
+            .iter()
+            .find(|tool| tool.def().name == name)
+            .cloned()
+            .unwrap_or_else(|| panic!("{name} is offered"))
+    };
+    Tools {
+        find_symbol: named("find_symbol"),
+        find_references: named("find_references"),
+        call_graph: named("call_graph"),
+        overlay,
+    }
+}
+
+async fn text(tool: &Arc<dyn Tool>, args: Value) -> String {
+    match tool.call(args.clone()).await {
+        ToolResult::Text(text) => text,
+        ToolResult::Error(error) => panic!("{args} failed: {error}"),
+    }
+}
+
+async fn error(tool: &Arc<dyn Tool>, args: Value) -> String {
+    match tool.call(args.clone()).await {
+        ToolResult::Error(error) => error,
+        ToolResult::Text(text) => panic!("{args} must fail: {text}"),
+    }
+}
+
+#[tokio::test]
+async fn a_refresh_follows_additions_changes_and_deletions() {
+    let root = project();
+    let service = CodeGraphService::new(root.path().to_path_buf());
+
+    let first = service.refresh().await.unwrap();
+    assert_eq!(
+        first,
+        IndexStatus {
+            files: 2,
+            skipped: 0,
+            truncated: false
+        }
+    );
+
+    // A different length is a different stamp, whatever the clock says.
+    write(
+        root.path(),
+        "src/lexer.rs",
+        "pub fn renamed_entirely() {}\n",
+    );
+    write(root.path(), "src/extra.rs", "pub fn extra() {}\n");
+    std::fs::remove_file(root.path().join("src/parser.rs")).unwrap();
+    let second = service.refresh().await.unwrap();
+
+    assert_eq!(second.files, 2);
+    let index = service.read().await;
+    let (overlay, hidden) = (BTreeMap::new(), HashSet::new());
+    let view = index.view(&overlay, &hidden);
+    assert!(view.find_symbol("tokenize", None).is_empty());
+    assert_eq!(view.find_symbol("renamed_entirely", None).len(), 1);
+    assert_eq!(view.find_symbol("extra", None).len(), 1);
+    assert!(view.find_symbol("Parser", None).is_empty());
+}
+
+#[tokio::test]
+async fn files_that_cannot_be_indexed_are_counted_until_they_change() {
+    let root = project();
+    let oversized = usize::try_from(MAX_FILE_BYTES).unwrap() + 1;
+    write(root.path(), "src/big.rs", "a".repeat(oversized));
+    write(root.path(), "src/binary.rs", [0xff, 0xfe, 0x00]);
+    let service = CodeGraphService::new(root.path().to_path_buf());
+
+    let status = service.refresh().await.unwrap();
+    assert_eq!(
+        status,
+        IndexStatus {
+            files: 2,
+            skipped: 2,
+            truncated: false
+        }
+    );
+    assert_eq!(service.refresh().await.unwrap().skipped, 2);
+
+    write(root.path(), "src/binary.rs", "pub fn fixed() {}\n");
+    assert_eq!(
+        service.refresh().await.unwrap(),
+        IndexStatus {
+            files: 3,
+            skipped: 1,
+            truncated: false
+        },
+        "a changed file is tried again"
+    );
+}
+
+#[tokio::test]
+async fn find_symbol_lists_definitions_with_paths_kinds_and_visibility() {
+    let root = project();
+    let tools = tools_for(root.path(), root.path());
+
+    let found = text(&tools.find_symbol, json!({ "name": "new" })).await;
+    assert!(found.starts_with("2 definitions of `new`:"), "{found}");
+    assert!(
+        found.contains("src/lexer.rs:3  method  Lexer::new  pub"),
+        "{found}"
+    );
+    assert!(
+        found.contains("src/parser.rs:3  method  Parser::new  pub"),
+        "{found}"
+    );
+    assert!(
+        found.ends_with("(Syntactic index of 2 Rust files.)"),
+        "{found}"
+    );
+
+    let owned = text(&tools.find_symbol, json!({ "name": "Parser::new" })).await;
+    assert!(
+        owned.starts_with("1 definition of `Parser::new`:"),
+        "{owned}"
+    );
+
+    let structs = text(
+        &tools.find_symbol,
+        json!({ "name": "Lexer", "kind": "struct" }),
+    )
+    .await;
+    assert!(
+        structs.contains("src/lexer.rs:1  struct  Lexer  pub"),
+        "{structs}"
+    );
+
+    let missing = text(&tools.find_symbol, json!({ "name": "absent" })).await;
+    assert!(
+        missing.starts_with("No definition named `absent`"),
+        "{missing}"
+    );
+
+    let limited = text(
+        &tools.find_symbol,
+        json!({ "name": "new", "max_results": 1 }),
+    )
+    .await;
+    assert!(
+        limited.contains("… and 1 more; raise max_results"),
+        "{limited}"
+    );
+}
+
+#[tokio::test]
+async fn find_references_lists_call_sites_with_their_callers() {
+    let root = project();
+    let tools = tools_for(root.path(), root.path());
+
+    let found = text(&tools.find_references, json!({ "name": "helper" })).await;
+
+    assert!(found.starts_with("3 call sites name `helper`"), "{found}");
+    assert!(
+        found.contains("src/lexer.rs:10  call  in tokenize"),
+        "{found}"
+    );
+    assert!(
+        found.contains("src/lexer.rs:11  call  in tokenize"),
+        "{found}"
+    );
+    assert!(
+        found.contains("src/parser.rs:4  call  in Parser::build"),
+        "{found}"
+    );
+    let none = text(&tools.find_references, json!({ "name": "absent" })).await;
+    assert!(
+        none.starts_with("Nothing in the code index calls `absent`"),
+        "{none}"
+    );
+}
+
+#[tokio::test]
+async fn call_graph_shows_each_edge_with_how_it_was_matched() {
+    let root = project();
+    let tools = tools_for(root.path(), root.path());
+
+    let callees = text(
+        &tools.call_graph,
+        json!({ "symbol": "tokenize", "direction": "callees" }),
+    )
+    .await;
+    assert!(
+        callees.starts_with("Callees of tokenize (src/lexer.rs:7), 1 level deep"),
+        "{callees}"
+    );
+    for edge in [
+        "- Lexer::new  src/lexer.rs:3  [qualified; line 8]",
+        "- helper  src/lexer.rs:6  [by name; line 10]",
+        "- helper  src/parser.rs:8  [qualified; line 11]",
+        "- shout  src/lexer.rs:15  [macro; line 12]",
+        "+ method calls matched by name only (.step()) could reach 2 methods in the index, or \
+         methods outside it; the receivers' types decide",
+    ] {
+        assert!(callees.contains(edge), "missing {edge:?} in {callees}");
+    }
+    assert!(
+        !callees.contains("- Lexer::step") && !callees.contains("- Parser::step"),
+        "`lexer.step()` is summarized, not listed: {callees}"
+    );
+
+    let callers = text(
+        &tools.call_graph,
+        json!({ "symbol": "Parser::build", "direction": "callers", "depth": 2 }),
+    )
+    .await;
+    assert!(callers.contains("2 levels deep"), "{callers}");
+    assert!(
+        callers.contains("- Parser::new  src/parser.rs:3  [qualified; line 3]"),
+        "{callers}"
+    );
+
+    let absent = text(
+        &tools.call_graph,
+        json!({ "symbol": "absent", "direction": "callers" }),
+    )
+    .await;
+    assert!(
+        absent.starts_with("No function or method named `absent`"),
+        "{absent}"
+    );
+}
+
+#[tokio::test]
+async fn call_graph_counts_candidates_and_sums_up_name_only_callers() {
+    let root = project();
+    write(root.path(), "src/main.rs", "fn main() { helper(); }\n");
+    let tools = tools_for(root.path(), root.path());
+
+    let callees = text(
+        &tools.call_graph,
+        json!({ "symbol": "main", "direction": "callees" }),
+    )
+    .await;
+    for edge in [
+        "- helper  src/lexer.rs:6  [by name; line 1, 2 candidates]",
+        "- helper  src/parser.rs:8  [by name; line 1, 2 candidates]",
+    ] {
+        assert!(callees.contains(edge), "missing {edge:?} in {callees}");
+    }
+
+    let callers = text(
+        &tools.call_graph,
+        json!({ "symbol": "Parser::step", "direction": "callers" }),
+    )
+    .await;
+    assert!(
+        callers.contains("- Parser::run  src/parser.rs:5  [self method; line 5]"),
+        "{callers}"
+    );
+    assert!(
+        callers.contains(
+            "+ 1 caller calls .step() on a value whose type syntax cannot see: matched by \
+             method name only, and 2 methods in the index have that name (find_references \
+             lists these calls)"
+        ),
+        "{callers}"
+    );
+    assert!(!callers.contains("- tokenize"), "{callers}");
+}
+
+#[tokio::test]
+async fn test_code_is_marked_wherever_it_is_listed() {
+    let root = project();
+    write(
+        root.path(),
+        "src/checks.rs",
+        "#[test]\nfn lexes() { tokenize(); }\n",
+    );
+    let tools = tools_for(root.path(), root.path());
+
+    let defined = text(&tools.find_symbol, json!({ "name": "lexes" })).await;
+    assert!(
+        defined.contains("src/checks.rs:2  function  lexes (test)  private"),
+        "{defined}"
+    );
+    let shipped = text(&tools.find_symbol, json!({ "name": "tokenize" })).await;
+    assert!(
+        shipped.contains("src/lexer.rs:7  function  tokenize  pub"),
+        "{shipped}"
+    );
+
+    let references = text(&tools.find_references, json!({ "name": "tokenize" })).await;
+    assert!(
+        references.contains("src/checks.rs:2  call  in lexes (test)"),
+        "{references}"
+    );
+
+    let callers = text(
+        &tools.call_graph,
+        json!({ "symbol": "tokenize", "direction": "callers" }),
+    )
+    .await;
+    assert!(
+        callers.contains("- lexes (test)  src/checks.rs:2  [by name; line 2]"),
+        "{callers}"
+    );
+}
+
+#[tokio::test]
+async fn an_ambiguous_call_graph_name_lists_its_candidates() {
+    let root = project();
+    let tools = tools_for(root.path(), root.path());
+
+    let refused = error(
+        &tools.call_graph,
+        json!({ "symbol": "new", "direction": "callers" }),
+    )
+    .await;
+
+    assert!(
+        refused.starts_with("`new` names 2 functions; pass one as Owner::name or module::name:"),
+        "{refused}"
+    );
+    assert!(refused.contains("Lexer::new (src/lexer.rs:3)"), "{refused}");
+    assert!(
+        refused.contains("Parser::new (src/parser.rs:3)"),
+        "{refused}"
+    );
+
+    // Free functions have no owner: their module or file tells them apart.
+    let shared = error(
+        &tools.call_graph,
+        json!({ "symbol": "helper", "direction": "callers" }),
+    )
+    .await;
+    assert!(shared.starts_with("`helper` names 2 functions"), "{shared}");
+    let chosen = text(
+        &tools.call_graph,
+        json!({ "symbol": "parser::helper", "direction": "callers" }),
+    )
+    .await;
+    assert!(
+        chosen.starts_with("Callers of helper (src/parser.rs:8)"),
+        "{chosen}"
+    );
+}
+
+#[tokio::test]
+async fn call_graph_shows_what_lies_inside_the_root_beyond_code_outside_it() {
+    let root = tempfile::tempdir().unwrap();
+    write(
+        root.path(),
+        "app/src/main.rs",
+        "fn main() { bridge(); hidden(); }\npub fn back() {}\n",
+    );
+    write(
+        root.path(),
+        "lib/src/lib.rs",
+        "pub fn bridge() { back(); }\npub fn hidden() {}\n",
+    );
+    let tools = tools_for(root.path(), &root.path().join("app"));
+
+    let callees = text(
+        &tools.call_graph,
+        json!({ "symbol": "main", "direction": "callees", "depth": 2 }),
+    )
+    .await;
+    // `back` is called from outside the root, so its call line is not shown.
+    assert!(
+        callees.contains("\n- (outside this turn's root)\n  - back  src/main.rs:2  [by name]\n"),
+        "{callees}"
+    );
+    assert!(
+        callees.contains("\n1 edge outside this turn's root is not shown.\n"),
+        "`hidden` leads nowhere inside the root: {callees}"
+    );
+
+    let callers = text(
+        &tools.call_graph,
+        json!({ "symbol": "back", "direction": "callers", "depth": 2 }),
+    )
+    .await;
+    assert!(
+        callers.contains(
+            "\n- (outside this turn's root)\n  - main  src/main.rs:1  [by name; line 1]\n"
+        ),
+        "{callers}"
+    );
+
+    let shallow = text(
+        &tools.call_graph,
+        json!({ "symbol": "back", "direction": "callers" }),
+    )
+    .await;
+    assert!(
+        shallow.contains("\n1 edge outside this turn's root is not shown.\n"),
+        "{shallow}"
+    );
+    assert!(
+        !shallow.contains("Nothing in the code index calls it"),
+        "an edge outside the root is still an edge: {shallow}"
+    );
+
+    for answer in [&callees, &callers, &shallow] {
+        for outside in ["bridge", "hidden", "lib/"] {
+            assert!(!answer.contains(outside), "{outside} leaked: {answer}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn malformed_arguments_are_refused() {
+    let root = project();
+    let tools = tools_for(root.path(), root.path());
+
+    for args in [
+        json!({}),
+        json!({ "name": "  " }),
+        json!({ "name": "x".repeat(MAX_NAME_CHARS_FOR_TESTS + 1) }),
+        json!({ "name": "x", "kind": "impl" }),
+        json!({ "name": "x", "max_results": 0 }),
+        json!({ "name": "x", "max_results": 1_000 }),
+    ] {
+        error(&tools.find_symbol, args).await;
+    }
+    error(&tools.find_references, json!({ "name": 3 })).await;
+    for args in [
+        json!({ "symbol": "tokenize" }),
+        json!({ "symbol": "tokenize", "direction": "sideways" }),
+        json!({ "symbol": "tokenize", "direction": "callers", "depth": 4 }),
+        json!({ "symbol": "tokenize", "direction": "callers", "max_nodes": 0 }),
+    ] {
+        error(&tools.call_graph, args).await;
+    }
+}
+
+/// The tools' name limit, restated so the test notices if it moves.
+const MAX_NAME_CHARS_FOR_TESTS: usize = 200;
+
+#[tokio::test]
+async fn a_turn_sees_its_own_changes_and_only_its_own_root() {
+    let root = tempfile::tempdir().unwrap();
+    write(
+        root.path(),
+        "app/src/main.rs",
+        "fn main() { helper(); }\nfn helper() {}\n",
+    );
+    write(root.path(), "other/src/lib.rs", "pub fn helper() {}\n");
+    let turn_root = root.path().join("app");
+    let tools = tools_for(root.path(), &turn_root);
+
+    let found = text(&tools.find_symbol, json!({ "name": "helper" })).await;
+    assert!(
+        found.starts_with("1 definition of `helper`:"),
+        "other/ is outside the turn root: {found}"
+    );
+    assert!(
+        found.contains("src/main.rs:2  function  helper  private"),
+        "{found}"
+    );
+
+    tools
+        .overlay
+        .write_file(Path::new("src/fresh.rs"), b"pub fn staged_only() {}\n")
+        .await
+        .unwrap();
+    tools
+        .overlay
+        .delete_file(Path::new("src/main.rs"))
+        .await
+        .unwrap();
+
+    let staged = text(&tools.find_symbol, json!({ "name": "staged_only" })).await;
+    assert!(
+        staged.contains("src/fresh.rs:1  function  staged_only  pub"),
+        "{staged}"
+    );
+    let deleted = text(&tools.find_symbol, json!({ "name": "main" })).await;
+    assert!(
+        deleted.starts_with("No definition named `main`"),
+        "{deleted}"
+    );
+}
+
+#[test]
+fn a_turn_outside_the_project_gets_no_code_graph_tools() {
+    let base = tempfile::tempdir().unwrap();
+    let project = base.path().join("project");
+    let elsewhere = base.path().join("elsewhere");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let service = CodeGraphService::new(project.clone());
+    let overlay = Arc::new(WorkspaceRepository::new(Arc::new(
+        WorkingTreeRepository::new(elsewhere.clone()),
+    )));
+
+    assert!(turn_tools(&service, &elsewhere, overlay.clone()).is_empty());
+    assert_eq!(turn_tools(&service, &project, overlay).len(), 3);
+}
+
+#[test]
+fn definitions_match_the_tools_a_turn_is_given() {
+    let root = project();
+    let tools = tools_for(root.path(), root.path());
+
+    let names: Vec<_> = definitions().into_iter().map(|def| def.name).collect();
+
+    assert_eq!(names, ["find_symbol", "find_references", "call_graph"]);
+    for tool in [
+        &tools.find_symbol,
+        &tools.find_references,
+        &tools.call_graph,
+    ] {
+        assert!(
+            !tool.def().is_destructive,
+            "reading the index changes nothing"
+        );
+    }
+}

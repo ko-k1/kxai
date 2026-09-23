@@ -1,0 +1,299 @@
+use super::*;
+
+const BUDGET: Duration = Duration::from_secs(5);
+
+const SOURCE: &str = r#"pub mod outer {
+    pub(crate) struct Parser;
+    impl Parser {
+        pub fn new() -> Self { Self::build() }
+        fn build() -> Self { Parser }
+    }
+    impl std::fmt::Display for Parser {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "p") }
+    }
+}
+pub trait Visit {
+    type Output;
+    const LIMIT: usize = 3;
+    fn visit(&self);
+    fn walk(&self) { self.visit() }
+}
+enum Mode { A }
+type Alias = u8;
+static COUNT: u32 = 0;
+macro_rules! shout { () => {} }
+fn free() {
+    fn nested() {}
+    helper();
+    Parser::new();
+    outer::Parser::new();
+    shout!();
+    let parsed = "1".parse::<u8>();
+}
+const LATE: u8 = compute();
+"#;
+
+fn extracted() -> FileSymbols {
+    let symbols = extract_rust(SOURCE, BUDGET).expect("the fixture parses");
+    assert!(!symbols.has_errors, "the fixture is valid Rust");
+    symbols
+}
+
+#[test]
+fn every_definition_kind_is_found_with_its_owner_module_and_line() {
+    let symbols = extracted();
+
+    let found: Vec<_> = symbols
+        .definitions
+        .iter()
+        .map(|symbol| {
+            (
+                symbol.name.as_str(),
+                symbol.kind,
+                symbol.owner.as_deref(),
+                symbol.module_path.join("::"),
+                symbol.visibility,
+                symbol.line,
+            )
+        })
+        .collect();
+    let outer = String::from("outer");
+    let top = String::new();
+    use SymbolKind as K;
+    use Visibility as V;
+    assert_eq!(
+        found,
+        [
+            ("outer", K::Module, None, top.clone(), V::Public, 1),
+            ("Parser", K::Struct, None, outer.clone(), V::PubCrate, 2),
+            (
+                "new",
+                K::Method,
+                Some("Parser"),
+                outer.clone(),
+                V::Public,
+                4
+            ),
+            (
+                "build",
+                K::Method,
+                Some("Parser"),
+                outer.clone(),
+                V::Private,
+                5
+            ),
+            // A trait impl's methods belong to the implementing type.
+            (
+                "fmt",
+                K::Method,
+                Some("Parser"),
+                outer.clone(),
+                V::Private,
+                8
+            ),
+            ("Visit", K::Trait, None, top.clone(), V::Public, 11),
+            (
+                "Output",
+                K::Type,
+                Some("Visit"),
+                top.clone(),
+                V::Private,
+                12
+            ),
+            (
+                "LIMIT",
+                K::Const,
+                Some("Visit"),
+                top.clone(),
+                V::Private,
+                13
+            ),
+            // A signature without a body is still a method of its trait.
+            (
+                "visit",
+                K::Method,
+                Some("Visit"),
+                top.clone(),
+                V::Private,
+                14
+            ),
+            (
+                "walk",
+                K::Method,
+                Some("Visit"),
+                top.clone(),
+                V::Private,
+                15
+            ),
+            ("Mode", K::Enum, None, top.clone(), V::Private, 17),
+            ("Alias", K::Type, None, top.clone(), V::Private, 18),
+            ("COUNT", K::Static, None, top.clone(), V::Private, 19),
+            ("shout", K::Macro, None, top.clone(), V::Private, 20),
+            ("free", K::Function, None, top.clone(), V::Private, 21),
+            // A function nested in a function is free, not a method.
+            ("nested", K::Function, None, top.clone(), V::Private, 22),
+            ("LATE", K::Const, None, top, V::Private, 29),
+        ]
+    );
+    let new = &symbols.definitions[2];
+    assert_eq!(new.qualified_name(), "Parser::new");
+    assert_eq!(new.end_line, 4);
+}
+
+#[test]
+fn every_call_kind_is_found_with_its_enclosing_function() {
+    let symbols = extracted();
+    let caller_name = |call: &CallSite| {
+        call.caller
+            .map(|index| symbols.definitions[index].qualified_name())
+    };
+
+    let found: Vec<_> = symbols
+        .calls
+        .iter()
+        .map(|call| {
+            (
+                call.name.as_str(),
+                call.kind.clone(),
+                call.line,
+                caller_name(call),
+            )
+        })
+        .collect();
+    let qualified = |owner: &str| CallKind::Qualified(owner.into());
+    let within = |name: &str| Some(name.to_owned());
+    assert_eq!(
+        found,
+        [
+            // `Self` is the enclosing impl's type.
+            ("build", qualified("Parser"), 4, within("Parser::new")),
+            ("write", CallKind::Macro, 8, within("Parser::fmt")),
+            // A call on `self` is told apart from one on any other value.
+            ("visit", CallKind::SelfMethod, 15, within("Visit::walk")),
+            ("helper", CallKind::Plain, 23, within("free")),
+            ("new", qualified("Parser"), 24, within("free")),
+            // Only the segment before the name is kept.
+            ("new", qualified("Parser"), 25, within("free")),
+            ("shout", CallKind::Macro, 26, within("free")),
+            // A turbofish method call is still a method call.
+            ("parse", CallKind::Method, 27, within("free")),
+            // Outside any function there is no caller.
+            ("compute", CallKind::Plain, 29, None),
+        ]
+    );
+}
+
+#[test]
+fn a_call_on_self_is_told_apart_from_one_on_a_field_of_self() {
+    let source = "impl Walker {\n    fn walk(&self) { self.step(); self.inner.step(); Self::step(self); }\n}\n";
+
+    let symbols = extract_rust(source, BUDGET).unwrap();
+
+    let kinds: Vec<_> = symbols.calls.iter().map(|call| call.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        [
+            CallKind::SelfMethod,
+            CallKind::Method,
+            CallKind::Qualified("Walker".into()),
+        ]
+    );
+}
+
+#[test]
+fn test_code_is_marked_by_its_attributes_and_by_its_module() {
+    let source = r#"fn shipped() {}
+#[test]
+fn unit() {}
+#[tokio::test(flavor = "multi_thread")]
+async fn asynchronous() {}
+#[cfg(test)]
+/// A doc comment between the attribute and the item.
+fn only_in_tests() {}
+#[cfg(test)]
+mod tests {
+    fn helper() {}
+    struct Fixture;
+}
+#[cfg(test)]
+impl Shipped {
+    fn fake() -> Self { Shipped }
+}
+#[derive(Debug)]
+struct Shipped;
+#[testing]
+fn not_a_test_attribute() {}
+"#;
+
+    let symbols = extract_rust(source, BUDGET).unwrap();
+
+    let marked: Vec<_> = symbols
+        .definitions
+        .iter()
+        .map(|symbol| (symbol.name.as_str(), symbol.is_test))
+        .collect();
+    assert_eq!(
+        marked,
+        [
+            ("shipped", false),
+            ("unit", true),
+            ("asynchronous", true),
+            ("only_in_tests", true),
+            ("tests", true),
+            ("helper", true),
+            ("Fixture", true),
+            ("fake", true),
+            ("Shipped", false),
+            ("not_a_test_attribute", false),
+        ]
+    );
+}
+
+#[test]
+fn a_malformed_file_keeps_what_recovery_found_and_says_so() {
+    let source = "fn good() { helper(); }\nfn broken( {\n";
+
+    let symbols = extract_rust(source, BUDGET).expect("error recovery still yields a tree");
+
+    assert!(symbols.has_errors);
+    assert!(
+        symbols
+            .definitions
+            .iter()
+            .any(|symbol| symbol.name == "good"),
+        "{:?}",
+        symbols.definitions
+    );
+    assert!(symbols.calls.iter().any(|call| call.name == "helper"));
+}
+
+#[test]
+fn an_exhausted_budget_is_an_error_not_a_partial_result() {
+    let source = "fn f() { a(); }\n".repeat(20_000);
+
+    let outcome = extract_rust(&source, Duration::ZERO);
+
+    assert_eq!(outcome, Err(ExtractError::Budget(Duration::ZERO)));
+}
+
+#[test]
+fn deep_nesting_is_walked_without_recursion() {
+    // Deep enough to overflow a recursive walk on a test thread's stack.
+    let depth = 50_000;
+    let source = format!(
+        "fn f() {{ {}inner(){} }}",
+        "(".repeat(depth),
+        ")".repeat(depth)
+    );
+
+    let symbols = extract_rust(&source, Duration::from_secs(30)).expect("deep nesting parses");
+
+    assert!(symbols.calls.iter().any(|call| call.name == "inner"));
+}
+
+#[test]
+fn an_empty_file_defines_nothing() {
+    let symbols = extract_rust("", BUDGET).unwrap();
+
+    assert_eq!(symbols, FileSymbols::default());
+}

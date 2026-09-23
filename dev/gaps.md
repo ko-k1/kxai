@@ -40,23 +40,23 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Domain Memory (per-lead) | ⚪ Design | Not implemented. |
 | Task Memory (per-worker) | ⚪ Design | Not implemented. |
 | Ephemeral Context | ⚪ Design | Not implemented. |
-| Structural Memory (tree-sitter AST) | ⚪ Design | `koteli-semantic` is explicitly experimental and returns `NotImplemented` for parsing; no structural-memory integration exists. |
+| Structural Memory (tree-sitter AST) | ⚪ Design | The syntactic code graph (ADR-0007) answers chat-tool queries only; nothing feeds agent context from it. |
 | Episodic Memory (append-only log) | ⚪ Design | Not implemented. |
 | Context Assembly algorithm (7-step) | ⚪ Design | Agent receives raw file content + Cargo.toml. No pruning, no semantic retrieval, no relevance scoring. |
 | Cache strategy (L1/L2/L3) | ⚪ Design | Not implemented. |
 
-## Semantic Analysis (aspirational: docs/operations/semantic-indexing.md)
+## Semantic Analysis (partial: docs/operations/semantic-indexing.md)
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| `koteli-semantic` crate | 🟡 Quarantined | Non-publishable workspace member with explicit unsupported contracts and no production consumers. |
-| AST Parser (tree-sitter) | ⚪ Design | Parser-shaped APIs return explicit `NotImplemented`; no parser dependency or integration exists. |
-| Symbol Table | 🟡 Experimental | Tested in-memory collection only; not populated by parsing or used in production. |
-| Dependency Graph | 🟡 Experimental | Tested in-memory collection only; no production integration. |
-| Call Graph | 🟡 Experimental | Tested in-memory collection only; no production integration. |
-| Ownership Graph | 🟡 Experimental | Tested in-memory collection only; no production integration. |
+| `koteli-semantic` crate | ✅ Current | Pure syntactic code graph; `koteli-application`'s code-graph service is its one consumer (ADR-0007). |
+| AST Parser (tree-sitter) | ✅ Current | `tree-sitter` 0.27 with `tree-sitter-rust` 0.24; Rust only; size-, time-, and file-count-bounded. |
+| Symbol Table | ✅ Current | Built from parsed definitions; answers `find_symbol`. |
+| Dependency Graph | ⚪ Design | Module and crate dependencies are not indexed; the old in-memory stub was removed. |
+| Call Graph | 🟡 Partial | Syntactic edges tagged with provenance; method calls on other values match by name only; no type resolution. |
+| Ownership Graph | ⚪ Design | Not indexed; the old in-memory stub was removed. |
 | Impact Analysis Engine | ⚪ Design | Not implemented. |
-| Semantic Index Cache | ⚪ Design | Not implemented. |
+| Semantic Index Cache | ⚪ Design | In-memory only, refreshed by file stamp; nothing is persisted. |
 
 ## Model Router (aspirational: docs/operations/model-router.md)
 

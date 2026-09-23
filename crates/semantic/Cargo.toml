@@ -6,3 +6,5 @@ publish = false
 
 [dependencies]
 thiserror.workspace = true
+tree-sitter.workspace = true
+tree-sitter-rust.workspace = true

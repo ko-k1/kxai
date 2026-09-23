@@ -9,7 +9,7 @@ reading_order: 2
 
 # Architecture
 
-Status: **Current** as of 2026-07-26.
+Status: **Current** as of 2026-09-22.
 
 ## Running forms
 
@@ -211,9 +211,9 @@ defined in focused `koteli-protocol` modules and reuse `koteli-shared` IDs,
 events, errors, and context telemetry over the one-way `protocol -> shared`
 edge; `koteli-shared` owns no transport types. Core owns the provider-neutral
 conversation model with explicit conversion in
-`koteli-application::protocol_conversion`. `crates/semantic` is non-publishable
-and experimental: its analysis APIs return `NotImplemented` and production
-never depends on it.
+`koteli-application::protocol_conversion`. `crates/semantic` is a pure
+syntactic code graph whose only consumer is `koteli-application`'s
+`code_graph` service; the checker keeps it free of I/O and async runtimes.
 
 ## Enforced package skeleton
 

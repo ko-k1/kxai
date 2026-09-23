@@ -15,7 +15,7 @@ crates/client/         typed DaemonClient + endpoint discovery
 crates/infrastructure/ concrete adapters (model/repo/tools/process/validation/workflow)
 crates/agents/         worker + coordinator behavior only (no provider/env/fs wiring)
 crates/application/    cross-layer composition (profiles, backends, daemon services)
-crates/semantic/       QUARANTINED experimental — no production package may depend on it
+crates/semantic/       pure syntactic code graph (tree-sitter); only application depends on it
 apps/cli/ (koteli)       terminal adapter, gateway + commands, text/JSON output, stable exits 0-5
 apps/kotelid/            TCP (:42137) + loopback HTTP daemon, thin controllers only
 apps/tui/              ratatui client: model/update/view/session/daemon/shell split
@@ -66,7 +66,7 @@ cargo run -p koteli
 ## Boundaries (highest value per token)
 
 - Allowed: `crates/<touched-crate>/`, its tests, `docs/` pages for behavior you changed.
-- Ask first: `migrations/` or persisted schemas (add a new migration/guide, never rewrite an applied one); new production dependencies; `crates/semantic/` (quarantined); file deletion/rename.
+- Ask first: `migrations/` or persisted schemas (add a new migration/guide, never rewrite an applied one); new production dependencies; file deletion/rename.
 - NEVER: commit `.koteli/` or secrets; edit `docs/generated/` by hand (regenerate via `python scripts/generate_dependency_graph.py`); edit `*.gen.*` or applied migrations; declare `Mock*` types in production code (fakes live under `#[cfg(test)]` / `test_support` only).
 - NEVER put secrets, credentials, or personal data in code, comments, docs, logs, or this file. Reason: this file ships in context and in git.
 

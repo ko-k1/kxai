@@ -30,7 +30,8 @@ use uuid::Uuid;
 use session::ChatSession;
 
 use crate::ApplicationBehaviorFactory;
-use crate::chat_tools::{ChatWorkspaceStore, turn_workspace};
+use crate::chat_tools::{ChatWorkspaceStore, TurnWorkspace, turn_workspace};
+use crate::code_graph::{self, CodeGraphService};
 use crate::protocol_conversion::{
     chat_failure_from_core, chat_message_to_core, chat_request_to_core, chat_response_from_core,
     chat_stream_delta_from_core, failed_turn_to_core,
@@ -180,6 +181,8 @@ pub struct ChatService {
     pending_confirmations: agent::PendingConfirmations,
     /// Where turns delegate coding work, when this daemon can take it.
     coding_tasks: Option<CodingTaskPipeline>,
+    /// The project's code graph, shared by every turn's code-graph tools.
+    code_graph: CodeGraphService,
 }
 
 struct SessionEntry {
@@ -195,6 +198,7 @@ impl ChatService {
         workspace: AgentWorkspaceSettings,
         coding_tasks: Option<CodingTaskPipeline>,
     ) -> Self {
+        let code_graph = CodeGraphService::new(workspace.project_root.clone());
         Self {
             behaviors,
             workspace,
@@ -203,6 +207,7 @@ impl ChatService {
             conversation_interrupted: Arc::new(Mutex::new(HashSet::new())),
             pending_confirmations: Arc::new(Mutex::new(HashMap::new())),
             coding_tasks,
+            code_graph,
         }
     }
 
@@ -374,6 +379,14 @@ impl ChatService {
             Some(&web_cache_dir),
         )
         .map_err(|error| invalid(error.to_string()))?;
+        // Reading the code graph is reading the project, so `read` grants it.
+        let workspace = if permissions.read {
+            code_graph::turn_tools(&self.code_graph, &root, workspace.overlay().clone())
+                .into_iter()
+                .fold(workspace, TurnWorkspace::with_tool)
+        } else {
+            workspace
+        };
         let delegated = coding_task::DelegatedWork::default();
         let delegation = self.coding_tasks.as_ref().and_then(|pipeline| {
             pipeline.tool_for_turn(coding_task::DelegatingTurn {

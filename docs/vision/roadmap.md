@@ -68,6 +68,8 @@ labels describe product scope, not release promises:
 - LLM backends: Anthropic, Gemini, OpenAI-compatible, and deterministic
   `OfflineBackend`, selected through provider configuration
 - Conversational agent with tool-use (search, grep, read, write, run commands)
+  and a syntactic Rust code graph (`find_symbol`, `find_references`,
+  `call_graph`; [ADR-0007](../adr/0007-syntactic-code-graph.md))
 - CLI (`koteli`), TUI (`koteli`), daemon (`kotelid`), and Windows-focused GUI
   task client (`koteli-gui`)
 - HTTP REST API + SSE event stream + SPA dashboard

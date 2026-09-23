@@ -12,7 +12,7 @@ solely in that package's tests.
 |---|---|---|
 | `koteli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-protocol`, `koteli-shared` | _(none)_ |
 | `koteli-agents` | `koteli-core`, `koteli-shared` | _(none)_ |
-| `koteli-application` | `koteli-agents`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` | _(none)_ |
+| `koteli-application` | `koteli-agents`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-semantic`, `koteli-shared` | _(none)_ |
 | `koteli-cli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` | _(none)_ |
 | `koteli-client` | `koteli-protocol`, `koteli-shared` | _(none)_ |
 | `koteli-core` | `koteli-shared` | _(none)_ |
@@ -48,6 +48,7 @@ graph TD
     koteli_core --> koteli_application
     koteli_infrastructure --> koteli_application
     koteli_protocol --> koteli_application
+    koteli_semantic --> koteli_application
     koteli_shared --> koteli_application
     koteli_application --> koteli_cli
     koteli_client --> koteli_cli

@@ -10,6 +10,7 @@ koteli-protocol = { path = "../protocol" }
 koteli-infrastructure = { path = "../infrastructure" }
 globset = "0.4"
 koteli-agents = { path = "../agents" }
+koteli-semantic = { path = "../semantic" }
 tokio.workspace = true
 async-trait.workspace = true
 serde.workspace = true

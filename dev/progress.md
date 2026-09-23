@@ -26,7 +26,7 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | `koteli-client` — DaemonClient, EventStream | ✅ done | Typed RPCs, strict private framing, complete endpoint retention, diagnostic discovery, checkpoints/resync |
 | `koteli-agents` — code worker/coordinator | ✅ done | `CodeWorkerAgent` consumes a validated immutable context; `CoordinatorAgent` reconciles child runtime snapshots |
 | `koteli-application` — composition | ✅ done | Profiles/providers, repository scope, behavior routing, daemon config/bootstrap, and typed daemon services |
-| `crates/semantic` — experimental contracts | ✅ quarantined | Non-publishable workspace member; real in-memory graph/table behavior, explicit `NotImplemented` parser/index contracts, no production consumers |
+| `crates/semantic` — syntactic code graph | ✅ done | tree-sitter extraction of Rust definitions and calls, `CodeIndex` with edge provenance; consumed only by `koteli-application`'s code-graph service (ADR-0007) |
 | `koteli-infrastructure` — model/repository/process adapters | ✅ done | Transactional filesystem repository, verified content-addressed stores, capability enforcement, bounded provider/process adapters, and focused fault suites |
 
 ### Daemon — kotelid (80%)

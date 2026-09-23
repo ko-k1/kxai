@@ -39,7 +39,7 @@ rather than treating the turn as failed. See
 ## Tool availability and authorization
 
 Presence is authorization; confirmation is a separate step:
-`read = false` omits search/grep/read; `write = false` omits write-file;
+`read = false` omits search/grep/read and the code-graph tools; `write = false` omits write-file;
 `execute = false` omits process tools; `run_coding_task` needs both `write`
 and `execute`, because validating a delegated change builds and tests the
 project. A present
@@ -57,11 +57,20 @@ itself follows the daemon's configured `[agent_shell].mode`.
 | `search_files` | `{ pattern, max_results? }` | Project-relative paths; skips Git, session, internal store, agent-ignore entries |
 | `grep_code` | `{ pattern, path_glob?, max_results? }` | Bounded regular files under the project |
 | `read_file` | `{ path, max_lines? }` | Bounded regular file under the project |
+| `find_symbol` | `{ name, kind?, max_results? }` | Daemon turns only; Rust definitions from the syntactic code index, paths relative to the turn root |
+| `find_references` | `{ name, max_results? }` | Daemon turns only; call sites naming `name` as written, each with its enclosing function |
+| `call_graph` | `{ symbol, direction, depth?, max_nodes? }` | Daemon turns only; callers or callees 1–3 levels deep, each edge tagged with how it was matched |
 | `write_file` | `{ path, content, create_parents? }` | Bounded content under the project |
 | `run_command` | `{ program, args?, workdir?, timeout_secs? }` | Allowlisted program, direct exec, no shell string |
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
 | `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached in the daemon's project store |
 | `run_coding_task` | `{ description, targets, kind? }` | Destructive; 1–8 targets relative to the turn root, never a path the turn already changed; submits one task and waits for its outcome |
+
+The three code-graph tools read the daemon's in-memory index of the
+project's Rust files, which also sees the turn's own staged files; they are
+offered when the turn is rooted inside the project. See
+[Semantic indexing](../operations/semantic-indexing.md) for what an edge's
+provenance means and where the index stops.
 
 `web_search` and `web_fetch` require the `web` permission (default on) and
 return third-party content labelled as untrusted data, never instructions. See

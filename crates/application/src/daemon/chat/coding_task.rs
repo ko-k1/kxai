@@ -28,6 +28,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tracing::{info, warn};
 
 use crate::chat_tools::coding_task::{self, CodingTaskArgs, without_covered};
+use crate::chat_tools::paths::{root_prefix, to_inner, to_outer};
 use crate::daemon::{EventService, build_task};
 use report::{Settled, TaskStory, render};
 
@@ -232,7 +233,7 @@ impl CodingTaskPipeline {
         if !coding_task::delegation_granted(turn.permissions) {
             return None;
         }
-        let prefix = match repository_prefix(&self.repository_root, &turn.root) {
+        let prefix = match root_prefix(&self.repository_root, &turn.root) {
             Ok(prefix) => prefix,
             Err(reason) => {
                 info!("run_coding_task is not offered: {reason}");
@@ -349,29 +350,6 @@ impl CodingTaskPipeline {
     }
 }
 
-/// Where `turn_root` sits inside `repository_root`, as a `/`-joined prefix
-/// that is empty when they are the same directory.
-fn repository_prefix(repository_root: &Path, turn_root: &Path) -> Result<String, String> {
-    let canonical = |path: &Path| {
-        std::fs::canonicalize(path)
-            .map_err(|error| format!("{} is unavailable: {error}", path.display()))
-    };
-    let repository = canonical(repository_root)?;
-    let turn = canonical(turn_root)?;
-    let relative = turn.strip_prefix(&repository).map_err(|_| {
-        format!(
-            "turn root {} is outside the task repository {}",
-            turn.display(),
-            repository.display()
-        )
-    })?;
-    Ok(relative
-        .components()
-        .map(|component| component.as_os_str().to_string_lossy().into_owned())
-        .collect::<Vec<_>>()
-        .join("/"))
-}
-
 /// Whether delegating `target` reaches `path`: the path itself, or anything
 /// under it.
 ///
@@ -384,28 +362,10 @@ fn reaches(target: &str, path: &Path) -> bool {
     target == "." || path.starts_with(Path::new(target))
 }
 
-/// `target`, relative to the turn root, as the task repository names it.
-fn in_repository(prefix: &str, target: &str) -> String {
-    match (prefix.is_empty(), target) {
-        (true, _) => target.to_owned(),
-        (false, ".") => format!("{prefix}/"),
-        (false, _) => format!("{prefix}/{target}"),
-    }
-}
-
-/// A repository-relative `target` as the turn names it.
+/// A repository-relative `target` as the turn names it; a target outside the
+/// turn root is shown as the repository names it.
 fn in_turn<'a>(prefix: &str, target: &'a str) -> &'a str {
-    if prefix.is_empty() {
-        return target;
-    }
-    match target
-        .strip_prefix(prefix)
-        .and_then(|rest| rest.strip_prefix('/'))
-    {
-        Some("") => ".",
-        Some(rest) => rest,
-        None => target,
-    }
+    to_inner(prefix, target).unwrap_or(target)
 }
 
 /// `run_coding_task` bound to one turn.
@@ -529,9 +489,7 @@ impl RunCodingTask {
             llm_provider: self.profile.clone(),
             ..SubmitTaskParams::new(
                 args.description.as_str(),
-                targets
-                    .iter()
-                    .map(|target| in_repository(&self.prefix, target)),
+                targets.iter().map(|target| to_outer(&self.prefix, target)),
                 args.kind.as_str(),
             )
         };

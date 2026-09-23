@@ -1,6 +1,7 @@
 //! Application-owned composition of interactive chat tools.
 
 pub(crate) mod coding_task;
+pub(crate) mod paths;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -205,9 +206,9 @@ impl TurnTransaction for ReloadingTransaction {
 /// For a client that estimates its context but never runs the tools — the
 /// daemon runs them. They are built over the working tree with a host shell:
 /// neither choice changes a definition, and probing a sandbox or creating a
-/// store only to read definitions would be waste. A grant that allows
-/// delegation also counts `run_coding_task`, which a daemon adds to such
-/// turns.
+/// store only to read definitions would be waste. A daemon adds more tools
+/// to its turns, so they are counted too: the code-graph tools under `read`,
+/// and `run_coding_task` for a grant that allows delegation.
 pub fn tool_definitions(
     root_dir: &str,
     permissions: ToolPermissions,
@@ -224,6 +225,13 @@ pub fn tool_definitions(
         .tools()
         .iter()
         .map(|tool| tool.def())
+        .chain(
+            permissions
+                .read
+                .then(crate::code_graph::definitions)
+                .into_iter()
+                .flatten(),
+        )
         .chain(coding_task::delegation_granted(permissions).then(coding_task::definition))
         .collect())
 }
@@ -427,6 +435,31 @@ mod tests {
             .contains(&coding_task::CODING_TASK_TOOL.to_owned()),
             "composition alone never runs it; only a daemon turn adds it"
         );
+    }
+
+    #[test]
+    fn definitions_count_the_code_graph_tools_under_read() {
+        let root = tempfile::tempdir().unwrap();
+        let root_text = root.path().to_string_lossy();
+        let graph_tools = |read| {
+            let grant = ToolPermissions {
+                read,
+                write: false,
+                bash: false,
+                web: false,
+            };
+            tool_definitions(&root_text, grant)
+                .unwrap()
+                .into_iter()
+                .map(|def| def.name)
+                .filter(|name| {
+                    ["find_symbol", "find_references", "call_graph"].contains(&name.as_str())
+                })
+                .count()
+        };
+
+        assert_eq!(graph_tools(true), 3);
+        assert_eq!(graph_tools(false), 0, "the index reads the project");
     }
 
     #[test]

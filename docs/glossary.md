@@ -9,7 +9,7 @@ reading_order: 0
 
 # Glossary
 
-Status: **Mixed Current and Future terminology** as of 2026-07-26. Entries
+Status: **Mixed Current and Future terminology** as of 2026-09-22. Entries
 marked Design, Planned, Future, or Not implemented are not capability claims.
 
 ## A
@@ -79,10 +79,11 @@ session index.
 
 **CLI** — Command-line interface for interacting with the system (`koteli task create`, `koteli chat`, `koteli status`, etc.).
 
-**Code Graph** — *(Experimental)* The in-memory node/edge collection in the
-quarantined `koteli-semantic` workspace crate. Its collection helpers are real,
-but parsing, indexing, querying, impact analysis, and persistence are not
-implemented and return explicit `NotImplemented` errors.
+**Code Graph** — The daemon's in-memory, syntactic index of a project's Rust
+files (`koteli-semantic`, served by `koteli-application::code_graph`): where
+names are defined, which calls name them, and who calls whom. Chat turns
+query it with `find_symbol`, `find_references`, and `call_graph`. It is
+rebuilt at each daemon start and resolves no types; see Edge Provenance.
 
 **CodeWorkerAgent** — The concrete `koteli-agents` behavior for a validated
 file-scoped code task. It consumes an immutable `WorkerContext`, runs the
@@ -131,6 +132,11 @@ exists in code; `TaskBudget` covers tokens, duration, and retries only.
 **Domain Memory** — *(Design / not yet implemented)* The memory layer containing domain-specific knowledge. Not implemented — `MemoryStore` trait exists but has no implementation.
 
 ## E
+
+**Edge Provenance** — How a code-graph call edge was matched to its
+definition: `qualified`, `self method`, `by name`, or `macro`. Method calls on
+any other value match by method name only and are summarized rather than
+listed, because syntax cannot see the receiver's type.
 
 **Escalation** — The process of delegating a tool call from a child node to its parent when the child lacks the required capability. The parent executes the operation on behalf of the child and returns the result.
 
@@ -263,11 +269,9 @@ policy.
 
 **Semantic Conflict** — A conflict where a change breaks a meaning-level contract (trait, interface, schema) even if no file lines overlap.
 
-**Semantic Index** — *(Experimental / not implemented)* The proposed
-deterministic code-understanding layer. The non-publishable `koteli-semantic`
-workspace crate exposes quarantined contracts and tested in-memory graph and
-symbol-table helpers, but every analysis pipeline entry point returns an
-explicit `NotImplemented` error and production packages cannot depend on it.
+**Semantic Index** — The deterministic code-understanding layer. Today it is
+the syntactic Code Graph for Rust; resolved (type-aware) edges, impact
+analysis, and a persisted cache are Future.
 
 **Semantic Lock** — *(Future)* A proposed lock on a meaning-level resource.
 No semantic lock manager exists today.
@@ -302,7 +306,7 @@ Future, not dormant production code.
 
 **Token Budget** — A limit on the number of LLM tokens a task can consume. Prevents token runaway.
 
-**Tool** — An executable capability registered with the ConversationalAgent. Defined by a `ToolDef` (name, description, JSON Schema for args) and an async `call` method. Current catalogs may include `search_files`, `grep_code`, `read_file`, `write_file`, structured `run_command`, `run_shell`, `web_search`, and `web_fetch`; profile permissions determine which are present.
+**Tool** — An executable capability registered with the ConversationalAgent. Defined by a `ToolDef` (name, description, JSON Schema for args) and an async `call` method. Current catalogs may include `search_files`, `grep_code`, `read_file`, `find_symbol`, `find_references`, `call_graph`, `write_file`, structured `run_command`, `run_shell`, `web_search`, `web_fetch`, and `run_coding_task`; profile permissions determine which are present.
 
 **ToolCall** — A structured request from the LLM to invoke a tool. Contains `id` (correlation), `name`, and `args` matching the tool's JSON Schema. The `ConversationalAgent` routes `ToolCall`s to the matching `Tool` and returns the `ToolResult` back to the LLM.
 

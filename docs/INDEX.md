@@ -6,7 +6,7 @@ description: AI-friendly manifest of all documentation. Machine-parseable metada
 # Documentation Index
 
 Status: **Current manifest of mixed Current, Experimental, and Future
-documents** as of 2026-07-26. An entry lists what a document discusses; it does
+documents** as of 2026-09-22. An entry lists what a document discusses; it does
 not by itself claim that every listed concept is implemented.
 
 > **⚠️ Many documents describe aspirational features not yet implemented.**
@@ -450,13 +450,14 @@ task_type: concept
 priority: required
 reading_order: 5
 concepts:
-  - Experimental non-publishable workspace crate
-  - Real in-memory graph and symbol-table contracts
-  - Explicit NotImplemented parser, index, query, and cache errors
-  - No production consumers
-  - Future parsing, impact analysis, and persistence
-depends_on: [architecture/architecture.md]
-referenced_by: [operations/knowledge-compression.md, agents/memory-model.md, core/consistency-model.md]
+  - Syntactic Rust code graph (tree-sitter definitions and call sites)
+  - Daemon-owned in-memory index refreshed by file stamp
+  - Chat tools find_symbol, find_references, call_graph
+  - Edge provenance and name-only summaries
+  - Untrusted-source bounds and the six production prerequisites
+  - Future resolved edges, impact analysis, and persistence
+depends_on: [architecture/architecture.md, adr/0007-syntactic-code-graph.md]
+referenced_by: [operations/knowledge-compression.md, agents/memory-model.md, core/consistency-model.md, agents/conversational-agent.md, architecture/project-structure.md, adr/0007-syntactic-code-graph.md]
 contains_decisions: false
 ```
 
@@ -525,15 +526,15 @@ concepts:
   - Conversational agent (interactive LLM REPL with tool-use)
   - Tool trait hierarchy (ToolDef, ToolCall, ToolResult)
   - ChatEvent stream (Token, ToolCallMade, ToolSuccess, ToolError, ConfirmRequest, Done)
-  - Permission-composed tools (search_files, grep_code, read_file, write_file, structured run_command, web_search, web_fetch, run_coding_task)
+  - Permission-composed tools (search_files, grep_code, read_file, find_symbol, find_references, call_graph, write_file, structured run_command, web_search, web_fetch, run_coding_task)
   - Provider-agnostic tool calling (Anthropic tool_use, Gemini functionCall, OpenAI tool_calls)
   - Safety: authorization before confirmation, canonical project paths
   - Isolated overlay validation for child coding tasks (not an OS sandbox)
   - Chat delegation of coding tasks to the task pipeline (run_coding_task)
   - Visibility levels (collapsed/expanded per UI layer)
   - CLI REPL, TUI chat mode, GUI chat (planned)
-depends_on: [agents/agent-model.md, architecture/architecture.md]
-referenced_by: [core/workflow.md, adr/0004-conversational-agent.md, adr/0006-chat-delegates-coding-tasks.md]
+depends_on: [agents/agent-model.md, architecture/architecture.md, operations/semantic-indexing.md]
+referenced_by: [core/workflow.md, adr/0004-conversational-agent.md, adr/0006-chat-delegates-coding-tasks.md, adr/0007-syntactic-code-graph.md, operations/semantic-indexing.md]
 contains_decisions: false
 ```
 
@@ -665,7 +666,7 @@ concepts:
   - Protocol and application package ownership
   - Core ports and infrastructure adapters
   - Executable composition boundaries
-  - Experimental semantic crate quarantine
+  - Pure semantic crate with a single application consumer
 depends_on: [architecture/architecture.md]
 referenced_by: [migrations/phase-12-compatibility-release.md]
 contains_decisions: true
@@ -680,7 +681,7 @@ reading_order: 3
 concepts:
   - Direct workspace dependencies from cargo metadata
   - Complete package dependency diagram
-  - Experimental semantic crate isolation
+  - Semantic crate consumed only by application
 depends_on: [architecture/project-structure.md]
 referenced_by: [architecture/project-structure.md]
 contains_decisions: false
@@ -857,7 +858,23 @@ concepts:
   - Rationale: One in-process implementation for every client; outcomes from the reliable runtime snapshot
   - Consequences: Staged targets refused, delegation budget, cancel on interrupt, a landed delegation pins the turn
 depends_on: [adr/0005-daemon-owned-agent-loop.md, agents/conversational-agent.md, core/workflow.md]
-referenced_by: [agents/conversational-agent.md, vision/roadmap.md]
+referenced_by: [agents/conversational-agent.md, vision/roadmap.md, adr/0007-syntactic-code-graph.md]
+contains_decisions: true
+```
+
+### adr/0007-syntactic-code-graph.md
+```yaml
+title: ADR-0007 A Syntactic Code Graph for Chat Turns
+task_type: decision
+priority: required
+reading_order: 7
+status: Accepted
+concepts:
+  - Decision: A daemon-owned tree-sitter index of Rust code behind three read-only chat tools
+  - Rationale: Deterministic, dependency-free navigation; provenance keeps answers honest
+  - Consequences: koteli-semantic leaves quarantine, name-only method calls summarized, no persistence
+depends_on: [operations/semantic-indexing.md, agents/conversational-agent.md, architecture/project-structure.md]
+referenced_by: [operations/semantic-indexing.md, architecture/project-structure.md, vision/roadmap.md]
 contains_decisions: true
 ```
 
@@ -922,6 +939,7 @@ agents/conversational-agent.md
   → adr/0004-conversational-agent.md
   → adr/0005-daemon-owned-agent-loop.md
   → adr/0006-chat-delegates-coding-tasks.md
+  → adr/0007-syntactic-code-graph.md
   → agents/agent-model.md
   → core/workflow.md
   → architecture/architecture.md

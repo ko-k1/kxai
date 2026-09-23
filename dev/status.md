@@ -27,7 +27,7 @@ test_command: cargo test --workspace
 | `koteli-core` | lib | ✅ | ✅ |
 | `koteli-protocol` | lib | ✅ | ✅ |
 | `koteli-client` | lib | ✅ | ✅ |
-| `koteli-semantic` | experimental lib | ✅ | ✅ |
+| `koteli-semantic` | lib | ✅ | ✅ |
 | `koteli-infrastructure` | lib | ✅ | ✅ |
 | `koteli-agents` | lib | ✅ | ✅ |
 | `koteli-application` | lib | ✅ | ✅ |
