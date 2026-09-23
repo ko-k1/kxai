@@ -445,3 +445,22 @@ async fn cap_enforcer_allows_read_write_with_proper_cap() {
     let content = enforcer.read_file(&path).await.unwrap();
     assert_eq!(content, b"allowed");
 }
+
+#[tokio::test]
+async fn reading_a_missing_file_reports_file_not_found() {
+    // WHY: workers tell a target they may create apart from a broken read by
+    // this variant, as the `Repository` contract and the in-memory adapter do.
+    let (_dir, repo) = test_repo();
+    repo.write_file(&PathBuf::from("present.txt"), b"here")
+        .await
+        .unwrap();
+
+    assert_eq!(
+        repo.read_file(&PathBuf::from("present.txt")).await.unwrap(),
+        b"here"
+    );
+    assert!(matches!(
+        repo.read_file(&PathBuf::from("src/missing.txt")).await,
+        Err(RepoError::FileNotFound(path)) if path == std::path::Path::new("src/missing.txt")
+    ));
+}

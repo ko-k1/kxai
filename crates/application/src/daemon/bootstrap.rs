@@ -439,6 +439,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_project_task_creating_a_new_file_starts_its_worker() {
+        // WHY: the filesystem repository once reported a missing target as an
+        // I/O error, so every task creating a file failed before its worker
+        // started. Only a real project-mode daemon exercises that adapter.
+        // Whether the change then merges is up to validation, which this test
+        // leaves alone: the project is not a Rust workspace.
+        let project_root = tempfile::tempdir().unwrap();
+        let config = resolve_daemon_config(
+            DaemonConfigOverrides::default(),
+            DaemonFileConfig::default(),
+            project_root.path().to_path_buf(),
+        )
+        .unwrap();
+        let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
+        let application = runtime.application();
+
+        let task_id = application
+            .tasks()
+            .submit_task(koteli_protocol::SubmitTaskParams::new(
+                "create a new file",
+                ["notes/new.txt"],
+                "auto",
+            ))
+            .await
+            .unwrap();
+        let history = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let state = application.tasks().get_task(task_id).await.unwrap().state;
+                if matches!(state.as_str(), "Merged" | "Failed" | "Cancelled") {
+                    break application.events().task_history(task_id).await;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the task reached a terminal state");
+
+        let events: Vec<String> = history
+            .iter()
+            .map(|record| format!("{:?}", record.event))
+            .collect();
+        // INVARIANT: the runtime publishes `TaskStarted` only once the
+        // task's behavior, and so its worker context, was built.
+        assert!(
+            events.iter().any(|event| event.starts_with("TaskStarted")),
+            "{events:#?}"
+        );
+        assert!(
+            !events.iter().any(|event| event.contains("SpawnFailed")),
+            "{events:#?}"
+        );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn the_code_index_is_warmed_at_start_and_closed_at_shutdown() {
         let project_root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(project_root.path().join("src")).unwrap();

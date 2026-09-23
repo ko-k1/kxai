@@ -243,6 +243,9 @@ impl App {
         let project_root = resolve_project_root(Path::new(&root));
         let profiles = self.connection.daemon.get_agent_profiles().clone();
         let default_model = self.connection.daemon.get_llm_model().map(str::to_owned);
+        let default_window = self.connection.daemon.get_context_window();
+        let auto_compact = self.connection.daemon.get_auto_compact();
+        let auto_compact_threshold = self.connection.daemon.get_auto_compact_threshold();
         let endpoint = self.connection.chat_daemon_endpoint.clone();
         let Some(workspace) = self.chat.workspace.as_mut() else {
             return;
@@ -272,6 +275,14 @@ impl App {
                 root.clone(),
             ));
             tab.chat.replace_turn_runtime(launcher, tool_defs, model);
+            // Same precedence as `load_agent_launcher`: the agent's profile,
+            // then the daemon-wide window.
+            let context_window = profiles
+                .get(agent.profile_name())
+                .and_then(|profile| profile.context_window)
+                .or(default_window);
+            tab.chat
+                .apply_daemon_limits(context_window, auto_compact, auto_compact_threshold);
         }
     }
 

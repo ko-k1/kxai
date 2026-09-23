@@ -8,18 +8,17 @@ test_command: cargo test --workspace
 # Project Status
 
 ## Build
-- **Status**: Finalize gate green on Windows at `9619443` (2026-09-23)
+- **Status**: Finalize gate and ConPTY acceptance green on Windows (2026-09-23)
 - **Env**: None required
 - **Edition**: Rust 2024
-- **Verification**: formatting, all-target check, strict Clippy, 1162 passing
-  tests (440 TUI, 277 infrastructure, 136 application, 53 CLI, 45 agents,
+- **Verification**: formatting, all-target check, strict Clippy, 1167 passing
+  tests (442 TUI, 279 infrastructure, 137 application, 53 CLI, 45 agents,
   42 core, 29 client, 28 protocol, 24 daemon, 22 semantic, 21 shared, 10 GUI,
   and 35 in integration suites), dependency/source boundary audit, generated
   dependency graph, and 316 local Markdown links across 68 files
 - **Ignored by default**: 3 Windows ConPTY `terminal_acceptance` scenarios and
-  8 live `web_tools_live` tests. The ConPTY scenarios are stale: when last run
-  (2026-09-22) all 3 failed because they expect the task dashboard at startup,
-  while the TUI now opens on chat
+  8 live `web_tools_live` tests. The ConPTY scenarios pass (2026-09-23, run
+  explicitly with `--ignored --test-threads=1`)
 - **Known toolchain notice**: upstream `proc-macro-error2 v2.0.1` is reported
   as future-incompatible; no workspace warning is accepted by strict Clippy
 
@@ -44,7 +43,7 @@ test_command: cargo test --workspace
 |-----|--------|-------|-------|
 | **kotelid** (daemon) | ✅ working | `kotelid --port 42137 --http-port 8080` | TCP IPC + HTTP dashboard; runs every chat turn (CLI and TUI) with its tools; warms the project's code index at start. The HTTP API serves only its own origin |
 | **koteli** (CLI) | ✅ working | `koteli task create "fix" --targets src/main.rs` | Gateway-backed self-contained/connected tasks, chat, task/agent/status/config/trace/log/metrics, text/JSON output |
-| **koteli** (TUI) | ✅ working | `koteli` | Opens on chat; turns run in the daemon and re-attach after a dropped stream. Reducer/effect input, bounded services, versioned recoverable sessions. ConPTY acceptance scenarios are stale (see Build) |
+| **koteli** (TUI) | ✅ working | `koteli` | Opens on chat; turns run in the daemon and re-attach after a dropped stream. Reducer/effect input, bounded services, versioned recoverable sessions, signed-off ConPTY scenarios |
 | **koteli-gui** | ✅ isolated/tested task client | `koteli-gui` | Pure reducer/model tests, active-endpoint gateway, bounded event memory, and visible failures; platform UI remains Windows-focused |
 
 ## Architecture Overview
@@ -101,8 +100,10 @@ test_command: cargo test --workspace
 
 ## Known Gaps
 
-1. **Stale ConPTY acceptance suite** — `terminal_acceptance` expects the
-   dashboard at startup; the TUI now opens on chat (3/3 failing when last run)
+1. **TUI compaction estimate runs low** — the TUI decides automatic
+   compaction on its own token estimate, which ran about 30% below the
+   daemon's measured usage in the ConPTY fixture, so a 51% threshold fires
+   near 75% of real usage
 2. **Unauthenticated daemon socket** — any local process can reach the TCP
    daemon; turns are confined to the daemon's project. The HTTP API refuses
    other origins but has no authentication either

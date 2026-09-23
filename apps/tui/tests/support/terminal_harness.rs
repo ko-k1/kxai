@@ -10,6 +10,19 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
+/// Longest a task may take to be validated and merged.
+///
+/// WHY: project-mode validation builds, lints, and tests the change with
+/// `cargo`, which takes well over the few seconds a screen update does.
+const VALIDATION_WAIT: Duration = Duration::from_secs(120);
+
+/// Most turns the automatic-compaction step sends before giving up.
+///
+/// WHY 5: with the fixture's window, compaction ran before turn 4 when
+/// measured (2026-09-23), and the daemon's limit is reached only around a
+/// seventh uncompacted turn; 5 leaves a turn of slack on both sides.
+const MAX_AUTO_COMPACTION_TURNS: usize = 5;
+
 const START_SIZE: PtySize = PtySize {
     rows: 30,
     cols: 100,
@@ -35,6 +48,21 @@ impl TestProject {
         Self { root }
     }
 
+    /// Make the project a minimal Rust crate.
+    ///
+    /// WHY: project-mode validation refuses anything but a Rust workspace, so
+    /// a task can only merge in a crate.
+    fn make_rust_crate(&self) {
+        std::fs::write(
+            self.root.join("Cargo.toml"),
+            "[package]\nname = \"phase10_fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+             [workspace]\n",
+        )
+        .expect("write fixture manifest");
+        std::fs::create_dir_all(self.root.join("src")).expect("create fixture src");
+        std::fs::write(self.root.join("src/lib.rs"), "").expect("write fixture library root");
+    }
+
     fn configure_mock_profiles(&self) {
         let config_dir = self.root.join(".koteli");
         std::fs::create_dir_all(&config_dir).expect("create isolated daemon config");
@@ -43,12 +71,21 @@ impl TestProject {
             "auto_compact = false\nauto_compact_threshold = 80\n",
         )
         .expect("write deterministic compaction defaults");
+        // WHY 4000: three manual turns must fit, and automatic compaction at
+        // 51% must run after at least one automatic turn but before the
+        // daemon's hard limit. Measured 2026-09-23 from the context gauge, a
+        // daemon turn's fixed part (system prompt and tool definitions) is
+        // about 1720 tokens and each turn adds 400-450, so the third manual
+        // request is about 2850. The TUI decides compaction on its own
+        // estimate, which ran about 30% below the gauge, so the 51% line
+        // falls a few turns into the automatic step. Re-measure if the chat
+        // tool catalog grows a lot.
         std::fs::write(
             config_dir.join("agents.toml"),
             "[default]\n\
              provider = \"mock\"\n\
              model = \"offline\"\n\
-             context-window = 2500\n\
+             context-window = 4000\n\
              \n\
              [agent.build]\n\
              [agent.planner]\n\
@@ -476,9 +513,11 @@ impl TerminalHarness {
         let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_koteli"));
         command.cwd(project_root);
         command.env("TERM", "xterm-256color");
-        let local_app_data = project_root.join(".acceptance-local-app-data");
-        command.env("LOCALAPPDATA", &local_app_data);
-        command.env("APPDATA", local_app_data);
+        // WHY: configuration and sessions live under `~/.koteli`; making the
+        // isolated project the child's home keeps the developer's own
+        // settings and sessions out of the run, as the daemon harness does.
+        command.env("HOME", project_root);
+        command.env("USERPROFILE", project_root);
         command.env(
             "KOTELI_TUI_SHELL",
             r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
@@ -550,12 +589,32 @@ impl TerminalHarness {
         self.parser.screen_mut().set_size(rows, cols);
     }
 
+    /// Whether `needle` was ever drawn, even if it has since scrolled away.
+    fn has_rendered(&self, needle: &str) -> bool {
+        String::from_utf8_lossy(&self.raw_output).contains(needle)
+    }
+
+    /// A position in the output, for [`Self::rendered_since`].
+    fn output_mark(&self) -> usize {
+        self.raw_output.len()
+    }
+
+    /// Whether `needle` was drawn at or after `mark`.
+    fn rendered_since(&self, mark: usize, needle: &str) -> bool {
+        String::from_utf8_lossy(&self.raw_output[mark.min(self.raw_output.len())..])
+            .contains(needle)
+    }
+
     fn screen(&self) -> String {
         self.parser.screen().contents()
     }
 
     fn wait_for(&mut self, needle: &str) -> String {
-        let deadline = Instant::now() + Duration::from_secs(8);
+        self.wait_for_within(needle, Duration::from_secs(8))
+    }
+
+    fn wait_for_within(&mut self, needle: &str, timeout: Duration) -> String {
+        let deadline = Instant::now() + timeout;
         loop {
             self.pump(Duration::from_millis(100));
             let screen = self.screen();
@@ -646,8 +705,30 @@ impl TerminalHarness {
         }
     }
 
-    fn exit_cleanly(mut self) {
+    /// Quit from a task menu, where a bare `q` quits.
+    fn quit_from_tasks(mut self) {
         self.send(b"q");
+        self.wait_for_clean_exit();
+    }
+
+    /// Quit from chat, the start page, where `q` is text and `/quit` quits.
+    fn quit_from_chat(mut self) {
+        self.send_line("/quit");
+        self.wait_for_clean_exit();
+    }
+
+    /// Open the task list from chat.
+    fn open_tasks(&mut self) {
+        self.send_line("/tasks");
+    }
+
+    /// Leave a task menu for chat; Esc no longer steps back to the list.
+    fn back_to_chat(&mut self) {
+        self.send(b"\x1b");
+        self.wait_for("Ask (");
+    }
+
+    fn wait_for_clean_exit(&mut self) {
         let deadline = Instant::now() + Duration::from_secs(8);
         let status = loop {
             self.pump(Duration::from_millis(50));
@@ -655,7 +736,7 @@ impl TerminalHarness {
                 break status;
             }
             if Instant::now() >= deadline {
-                self.record_failure("koteli did not exit after q");
+                self.record_failure("koteli did not exit after its quit command");
             }
         };
         assert!(status.success(), "koteli exit status: {status:?}");
@@ -743,8 +824,12 @@ pub(super) fn disconnected_chat_theme_resize_and_terminal_restoration() {
     let project = TestProject::new("disconnected");
     let mut terminal = TerminalHarness::spawn(&project.root);
 
+    // WHY: chat is the start page, and works without a daemon.
+    let start = terminal.wait_for("Ask (daemon)");
+    assert!(start.contains("Looking for daemon"));
+    terminal.open_tasks();
     let disconnected = terminal.wait_for("m connection options");
-    assert!(disconnected.contains("Looking for daemon"));
+    assert!(disconnected.contains("Esc open chat"));
 
     terminal.send(b"m");
     let manual = terminal.wait_for("Manual Connect");
@@ -759,21 +844,25 @@ pub(super) fn disconnected_chat_theme_resize_and_terminal_restoration() {
     terminal.resize(30, 100);
     terminal.wait_for("connection options");
 
-    terminal.send(b"i");
+    terminal.send(b"\x1b");
     terminal.wait_for("Ask (daemon)");
     terminal.send_line("/theme");
     let theme_picker = terminal.wait_for("Apply theme colors to shell");
     assert!(theme_picker.contains("Enter apply"));
     terminal.send(b"\x1b");
-    terminal.wait_for("Ask (daemon)");
+    terminal.wait_until_absent("Apply theme colors to shell");
+    // WHY: with nothing left to dismiss, a bare Esc stays in chat.
     terminal.send(b"\x1b");
-    terminal.wait_for("Looking for daemon");
+    terminal.pump(Duration::from_millis(300));
+    let still_chat = terminal.wait_for("Ask (daemon)");
+    assert!(!still_chat.contains("m connection options"));
 
-    terminal.exit_cleanly();
+    terminal.quit_from_chat();
 }
 
 pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
     let project = TestProject::new("daemon");
+    project.make_rust_crate();
     project.configure_mock_profiles();
     let port = unused_loopback_port();
     let mut http_port = unused_loopback_port();
@@ -783,6 +872,8 @@ pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
     let mut daemon = DaemonHarness::spawn(&project.root, port, http_port);
     let mut terminal = TerminalHarness::spawn(&project.root);
 
+    terminal.wait_for("Ask (");
+    terminal.open_tasks();
     terminal.wait_for("[n] new");
 
     terminal.send(b"n");
@@ -792,7 +883,7 @@ pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
     terminal.send(b"phase10.txt");
     terminal.send(b"\r");
     terminal.wait_for("Phase 10 terminal task");
-    terminal.wait_for("Merged");
+    terminal.wait_for_within("Merged", VALIDATION_WAIT);
 
     terminal.send(b"\r");
     terminal.wait_for("Task Detail");
@@ -802,7 +893,8 @@ pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
     terminal.wait_until_absent("Output:");
     terminal.send(b"\r");
     terminal.wait_for("Output:");
-    terminal.send(b"\x1b");
+    terminal.back_to_chat();
+    terminal.open_tasks();
     terminal.wait_for("[n] new");
 
     terminal.send(b"\r");
@@ -810,11 +902,11 @@ pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
     terminal.send(b"c");
     terminal.wait_for("Failed to");
     terminal.send(b"t");
-    terminal.send(b"\x1b");
+    terminal.back_to_chat();
+    terminal.open_tasks();
     terminal.wait_for_count("Phase 10 terminal task", 2);
 
-    terminal.send(b"i");
-    terminal.wait_for("Ask (");
+    terminal.back_to_chat();
     for (label, end_marker) in [
         ("one", "ONE_END"),
         ("two", "TWO_END"),
@@ -860,21 +952,45 @@ pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
 
     terminal.send_line("/compact auto 51");
     terminal.wait_for("Auto-compaction enabled at 51%.");
-    for (label, end_marker) in [
-        ("one", "AUTO_ONE_END"),
-        ("two", "AUTO_TWO_END"),
-        ("three", "AUTO_THREE_END"),
-    ] {
+    // WHY a bounded search, not a fixed turn: which turn crosses 51% depends
+    // on the size of the chat tool catalog and system prompt, which change
+    // with the product. The contract is that compaction runs before a queued
+    // turn once history has grown, and the conversation carries on after it.
+    let automatic_step = terminal.output_mark();
+    let mut compacted_before = None;
+    for turn in 1..=MAX_AUTO_COMPACTION_TURNS {
+        let end_marker = format!("AUTO_{turn}_END");
         let prompt = format!(
-            "Phase 10 automatic compaction {label} {} {end_marker}",
+            "Phase 10 automatic compaction {turn} {} {end_marker}",
             "bounded context ".repeat(40)
         );
         terminal.send_line(&prompt);
-        if label == "three" {
-            terminal.wait_for("Auto-compacting before the queued turn");
-            terminal.wait_for("Conversation compacted.");
-        }
         terminal.wait_for(&format!("{end_marker}]"));
+        if terminal.has_rendered("Auto-compacting before the queued turn") {
+            compacted_before = Some(turn);
+            break;
+        }
+    }
+    let compacted_before = compacted_before.unwrap_or_else(|| {
+        terminal.record_failure(&format!(
+            "no automatic compaction within {MAX_AUTO_COMPACTION_TURNS} turns at 51%"
+        ))
+    });
+    // WHY print it: the turn moves as the chat catalog grows, and the
+    // fixture's window is chosen from it (see `configure_mock_profiles`).
+    eprintln!("automatic compaction ran before turn {compacted_before}");
+    if compacted_before == 1 {
+        terminal.record_failure(
+            "compaction ran before the first automatic turn: the window leaves no room",
+        );
+    }
+    // WHY since the mark: the manual `/compact` above already drew
+    // "Conversation compacted.". The notice and the result share a frame, so
+    // their order in the output says nothing.
+    if !terminal.rendered_since(automatic_step, "Conversation compacted.")
+        || terminal.has_rendered("Compaction failed")
+    {
+        terminal.record_failure("automatic compaction did not complete");
     }
 
     terminal.wait_for("Ask · offline");
@@ -890,7 +1006,7 @@ pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
     terminal.wait_for("Shell exited");
     terminal.send(b"\x18");
     terminal.wait_for("Ask (");
-    terminal.send(b"\x1b");
+    terminal.open_tasks();
     terminal.wait_for("[n] new");
 
     daemon.stop();
@@ -899,13 +1015,14 @@ pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
     terminal.send(b"r");
     terminal.wait_for("[n] new");
 
-    terminal.exit_cleanly();
+    terminal.quit_from_tasks();
 }
 
 pub(super) fn controlled_provider_cancellation_confirmation_and_interrupt() {
     let provider = FakeProviderServer::spawn();
     let base_url = provider.base_url();
     let project = TestProject::new("controlled-provider");
+    project.make_rust_crate();
     project.configure_openai_profiles(&base_url);
     let port = unused_loopback_port();
     let mut http_port = unused_loopback_port();
@@ -915,6 +1032,8 @@ pub(super) fn controlled_provider_cancellation_confirmation_and_interrupt() {
     let _daemon = DaemonHarness::spawn_openai(&project.root, port, http_port, &base_url);
     let mut terminal = TerminalHarness::spawn(&project.root);
 
+    terminal.wait_for("Ask (");
+    terminal.open_tasks();
     terminal.wait_for("[n] new");
     terminal.send(b"n");
     terminal.wait_for("Description");
@@ -930,14 +1049,14 @@ pub(super) fn controlled_provider_cancellation_confirmation_and_interrupt() {
     terminal.send(b"\r");
     terminal.wait_for("Task Detail");
     terminal.send(b"t");
-    terminal.send(b"\x1b");
+    terminal.back_to_chat();
+    terminal.open_tasks();
     terminal.wait_for_count("PHASE10_CANCEL_TASK", 2);
     terminal.send(b"j");
     terminal.send(b"c");
     terminal.wait_for_count("Cancelled", 2);
 
-    terminal.send(b"i");
-    terminal.wait_for("Ask (");
+    terminal.back_to_chat();
     terminal.send_line("PHASE10_CONFIRM_TOOL");
     terminal.wait_for("Allow destructive tool?");
     terminal.send(b"\x1b");
@@ -952,9 +1071,9 @@ pub(super) fn controlled_provider_cancellation_confirmation_and_interrupt() {
 
     terminal.send_line("PHASE10_AFTER_INTERRUPT");
     terminal.wait_for("NORMAL_DONE");
-    terminal.send(b"\x1b");
+    terminal.open_tasks();
     terminal.wait_for("[n] new");
     terminal.wait_for_count("Cancelled", 2);
 
-    terminal.exit_cleanly();
+    terminal.quit_from_tasks();
 }

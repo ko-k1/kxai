@@ -439,6 +439,24 @@ impl ChatModel {
         }
     }
 
+    /// Take the daemon's context window and auto-compaction defaults for this
+    /// tab's agent. A tab's own `/compact auto` choice still wins.
+    ///
+    /// WHY: a tab built before the first connection knows no window, and
+    /// without one neither the context gauge nor automatic compaction works.
+    pub(crate) fn apply_daemon_limits(
+        &mut self,
+        context_window: Option<u64>,
+        auto_compact: bool,
+        auto_compact_threshold: u8,
+    ) {
+        self.config.context_window = context_window;
+        self.config.auto_compact = auto_compact;
+        self.config.auto_compact_threshold = auto_compact_threshold;
+        self.context_window = context_window;
+        self.invalidate_context_token_estimate();
+    }
+
     /// A terminal event arrived: record the outcome, then close the turn as
     /// soon as the worker's result lands. Only an open turn can close, and
     /// only once: anything else would render a second footer for it.

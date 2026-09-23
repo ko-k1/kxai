@@ -76,6 +76,32 @@ impl DaemonHandle {
         }
     }
 
+    /// A disconnected handle reporting one agent profile's context window and
+    /// the daemon's auto-compaction defaults, as a connection would.
+    #[cfg(test)]
+    pub(crate) fn with_test_limits(
+        profile: &str,
+        context_window: Option<u64>,
+        auto_compact: bool,
+        auto_compact_threshold: u8,
+    ) -> Self {
+        let mut handle = Self::disconnected();
+        handle.agent_profiles.insert(
+            profile.to_owned(),
+            koteli_protocol::AgentProfileEntry {
+                name: profile.to_owned(),
+                description: String::new(),
+                provider: "mock".into(),
+                model: "offline".into(),
+                context_window,
+                tool_permissions: koteli_shared::task::ToolPermissions::default(),
+            },
+        );
+        handle.auto_compact = auto_compact;
+        handle.auto_compact_threshold = auto_compact_threshold;
+        handle
+    }
+
     pub(super) fn apply_status(&mut self, status: DaemonStatusResult) {
         self.project_root = status.project_root;
         self.llm_model = status.llm_model;

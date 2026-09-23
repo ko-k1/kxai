@@ -236,7 +236,8 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Session persistence | 🟢 Done | Versioned dual-read migration, multi-file transactions, Windows atomic replacement, and startup recovery fixtures. |
 | Shell ownership | 🟢 Done | Bounded input queue and retained/joined PTY workers. |
 | Chat render/domain split | 🟢 Done | Transcript/tool caches, overlay/detail/input geometry, and workspace tab/pane hit areas live in `RenderState`; session and shell views use immutable snapshots. |
-| Phase 10 interactive matrix | 🟡 Stale | The three explicit Windows ConPTY scenarios expect the dashboard at startup; since the TUI opens on chat, all 3 failed when last run (2026-09-22). They need updating, not the TUI. |
+| Phase 10 interactive matrix | ✅ Closed | The three explicit Windows ConPTY scenarios start on chat and pass (2026-09-23). |
+| Compaction estimate | 🟡 Partial | The TUI decides automatic compaction on its own token estimate, which ran about 30% below the daemon's measured usage, so compaction fires later than its threshold. |
 | Keyboard navigation | 🟢 Done | j/k, Enter, Esc, r, c, t, q. |
 | Auto-refresh | 🟢 Done | 5-second timer. |
 

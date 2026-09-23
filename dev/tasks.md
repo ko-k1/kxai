@@ -7,6 +7,21 @@ last_updated: 2026-09-23
 
 ## Active
 
+### T-037: Chat-first ConPTY acceptance, and the regressions it exposed
+- **Status**: ✅ done | **Priority**: high | **Area**: tui/infrastructure
+- **Desc**: The three Windows ConPTY scenarios now start on chat, reach tasks
+  with `/tasks`, return with Esc, and quit with `/quit` or `q`; the TUI child
+  is isolated through `HOME`/`USERPROFILE`, merging scenarios use a minimal
+  Rust crate, and automatic compaction is checked by a bounded search.
+  Updating them exposed two regressions, both fixed with failing-first tests:
+  `FilesystemRepository` and `WorkingTreeRepository` reported a missing file
+  as an I/O error, so every daemon task creating a file failed before its
+  worker started; and a chat tab opened before the first connection never
+  learned the daemon's context window, which silently disabled automatic
+  compaction and the context gauge.
+- **Acceptance passed**: all 3 ConPTY scenarios pass on repeated runs;
+  adapter, daemon-level, and TUI connection tests fail without their fixes.
+
 ### T-036: Warm the code index at daemon start
 - **Status**: ✅ done (`9619443`) | **Priority**: medium | **Area**: application/daemon
 - **Depends on**: T-035
@@ -394,11 +409,16 @@ last_updated: 2026-09-23
   and `--daemonize` flag for background operation.
 
 ### B-005: Update the ConPTY acceptance scenarios for a chat-first TUI
-- **Status**: pending | **Priority**: medium | **Area**: tui/tests
-- **Desc**: `terminal_acceptance` expects the task dashboard at startup; the
-  TUI now opens on chat, and all 3 scenarios failed when last run
-  (2026-09-22). Rewrite the scenarios' startup expectations and re-sign the
-  Phase 10 matrix.
+- **Status**: ✅ done (T-037) | **Priority**: medium | **Area**: tui/tests
+- **Desc**: `terminal_acceptance` expected the task dashboard at startup.
+
+### B-008: Align the TUI's compaction estimate with the daemon's
+- **Status**: pending | **Priority**: medium | **Area**: tui/application
+- **Desc**: The TUI decides automatic compaction on its own estimate of the
+  request (its system prompt and tool list), which ran about 30% below the
+  daemon's measured usage in the ConPTY fixture, so a 51% threshold fired
+  near 75% of real usage. Base the decision on what the daemon sends, or on
+  its last reported usage.
 
 ### B-006: Code-graph tools for task workers
 - **Status**: pending | **Priority**: low | **Area**: application/agents

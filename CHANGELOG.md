@@ -100,6 +100,24 @@
   `NotImplemented` parser, `SemanticIndex`, graph collections, and
   `ExperimentalError` stubs are removed.
 
+### Fixed
+- **Daemon tasks that create a file start again** (`crates/infrastructure/src/repository/`):
+  `FilesystemRepository` and `WorkingTreeRepository` reported reading a
+  missing file as an I/O error rather than `FileNotFound`, so a worker could
+  not tell a target it may create from a broken read, and every project-mode
+  task creating a new file failed before its worker started.
+- **Chat learns the daemon's context window on connect** (`apps/tui/src/app/chat/session.rs`):
+  chat is the start page, so its tab is built before the first connection
+  and knew no context window; the context gauge showed `?` and automatic
+  compaction never ran, even after `/compact auto`. Connecting now applies
+  the agent profile's window and the daemon's auto-compaction defaults; a
+  tab's own `/compact auto` choice still wins.
+- **ConPTY acceptance scenarios match the chat-first TUI** (`apps/tui/tests/`):
+  they start on chat, reach tasks with `/tasks`, and quit with `/quit` or
+  `q`. The TUI under test is isolated through `HOME`/`USERPROFILE`, which
+  configuration now reads, instead of the app-data variables it no longer
+  does.
+
 ### Security
 - **The HTTP API serves only its own origin** (`apps/kotelid/src/http.rs`):
   the loopback listener answered every origin with permissive CORS, so any web

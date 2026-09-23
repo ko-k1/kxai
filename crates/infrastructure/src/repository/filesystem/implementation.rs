@@ -58,9 +58,16 @@ impl Repository for FilesystemRepository {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
         let _guard = self.mutation_lock.read().await;
         let resolved = self.resolve(path)?;
-        tokio::fs::read(&resolved)
-            .await
-            .map_err(|error| Self::io_error("reading repository file", path, error))
+        tokio::fs::read(&resolved).await.map_err(|error| {
+            // WHY: the `Repository` contract reports a missing file as
+            // `FileNotFound`; a worker reads that as a target it may create,
+            // and any other I/O error as a failure.
+            if error.kind() == std::io::ErrorKind::NotFound {
+                RepoError::FileNotFound(path.to_path_buf())
+            } else {
+                Self::io_error("reading repository file", path, error)
+            }
+        })
     }
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {

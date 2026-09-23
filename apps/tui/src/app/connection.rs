@@ -143,6 +143,47 @@ mod tests {
     use tokio::net::TcpListener;
 
     #[tokio::test]
+    async fn connecting_gives_the_open_chat_the_daemons_context_limits() {
+        // WHY: chat is the start page, so its tab is built before the first
+        // connection completes and knows no context window; without one,
+        // automatic compaction never runs.
+        let mut app = App::new_disconnected();
+        let agent = app.chat_model().unwrap().current_agent;
+        assert_eq!(app.chat_model().unwrap().context_window, None);
+
+        app.apply_daemon_connection(
+            DaemonHandle::with_test_limits(agent.profile_name(), Some(4096), false, 60),
+            Vec::new(),
+        );
+
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.context_window, Some(4096));
+        // No override on this tab, so these are the daemon's defaults.
+        assert!(!chat.effective_auto_compact());
+        assert_eq!(chat.effective_auto_compact_threshold(), 60);
+    }
+
+    #[tokio::test]
+    async fn connecting_keeps_a_tabs_own_auto_compaction_choice() {
+        let mut app = App::new_disconnected();
+        let agent = app.chat_model().unwrap().current_agent;
+        app.chat_model_mut().unwrap().auto_compact_override =
+            Some(crate::session::AutoCompactOverride {
+                enabled: true,
+                threshold: 51,
+            });
+
+        app.apply_daemon_connection(
+            DaemonHandle::with_test_limits(agent.profile_name(), Some(4096), false, 90),
+            Vec::new(),
+        );
+
+        let chat = app.chat_model().unwrap();
+        assert!(chat.effective_auto_compact());
+        assert_eq!(chat.effective_auto_compact_threshold(), 51);
+    }
+
+    #[tokio::test]
     async fn connection_attempt_does_not_block_app_startup() {
         let mut app = App::new_disconnected();
 

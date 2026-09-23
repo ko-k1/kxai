@@ -85,7 +85,7 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | Auto-refresh | ✅ done | 5-second typed service command |
 | Chat/render boundaries | ✅ done | Bounded 256-event/64-stream delivery, render-owned caches/geometry, immutable session and shell snapshots |
 | Chat turns in the daemon | ✅ done | `TurnLauncher` seam; production re-attaches a dropped stream from the oldest cursor |
-| Phase 10 terminal gate | ⚠️ stale | The three Windows ConPTY scenarios expect the dashboard at startup; the TUI now opens on chat, and all 3 failed when last run (2026-09-22) |
+| Phase 10 terminal gate | ✅ done | The three Windows ConPTY scenarios start on chat and pass again (2026-09-23); updating them surfaced and fixed two regressions (new-file tasks, chat context window) |
 
 ### Documentation (refactor scope complete)
 
@@ -131,7 +131,8 @@ See [docs/vision/roadmap.md](../docs/vision/roadmap.md) for the new phased plan.
 > See [`gaps.md`](gaps.md) for a comprehensive analysis of all gaps between
 > aspirational docs and current implementation.
 
-1. **Stale ConPTY acceptance suite** — see the TUI table above
+1. **TUI compaction estimate runs low** — automatic compaction fires later
+   than its threshold says (see `status.md`)
 2. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
 3. **Node graph visualization partial** — the TUI renderer exists; web and GUI
    graph views remain pending

@@ -138,7 +138,15 @@ impl Repository for WorkingTreeRepository {
                     .into(),
             });
         }
-        std::fs::read(&full).map_err(|error| Self::io_error("read_file", &full, error))
+        std::fs::read(&full).map_err(|error| {
+            // WHY: the `Repository` contract reports a missing file as
+            // `FileNotFound`, naming the relative path the caller asked for.
+            if error.kind() == std::io::ErrorKind::NotFound {
+                RepoError::FileNotFound(path)
+            } else {
+                Self::io_error("read_file", &full, error)
+            }
+        })
     }
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
@@ -365,6 +373,24 @@ mod tests {
             changes,
             reasoning: "test".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn reading_a_missing_file_reports_file_not_found() {
+        let (dir, repository) = repo();
+        std::fs::write(dir.path().join("present.txt"), b"here").unwrap();
+
+        assert_eq!(
+            repository
+                .read_file(Path::new("present.txt"))
+                .await
+                .expect("read succeeds"),
+            b"here"
+        );
+        assert!(matches!(
+            repository.read_file(Path::new("src/missing.txt")).await,
+            Err(RepoError::FileNotFound(path)) if path == Path::new("src/missing.txt")
+        ));
     }
 
     #[tokio::test]

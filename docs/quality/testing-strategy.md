@@ -118,9 +118,14 @@ parser tests assert `ChatStreamSaturated` on full synchronous streams and
 tolerance of closed receivers.
 
 Windows-only ignored `apps/tui/tests/terminal_acceptance.rs` drives the real
-binary through ConPTY (isolated daemon, app-data, loopback ports, explicit
-PowerShell, controlled local OpenAI-compatible server for cancellation/
-confirmation/interruption proofs, alternate-screen restoration):
+binary through ConPTY (isolated daemon, a temporary project that doubles as
+the child processes' home, loopback ports, explicit PowerShell, controlled
+local OpenAI-compatible server for cancellation/confirmation/interruption
+proofs, alternate-screen restoration). Each scenario starts on chat, the TUI's
+start page, and reaches the task list with `/tasks`. Scenarios that merge a
+task use a minimal Rust crate, because project-mode validation runs `cargo`
+on the change; the automatic-compaction step prints the turn compaction ran
+before, which the fixture's context window is chosen from:
 
 ```powershell
 cargo build -p kotelid
