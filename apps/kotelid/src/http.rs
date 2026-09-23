@@ -95,6 +95,8 @@ pub async fn serve_http(
 fn router(state: HttpState) -> Router {
     Router::new()
         .route("/", get(root_handler))
+        .route("/healthz", get(health_handler))
+        .route("/api/openapi.json", get(openapi_handler))
         .route("/api/tasks", get(list_tasks).post(submit_task))
         .route("/api/tasks/{id}", get(get_task))
         .route("/api/tasks/{id}/cancel", post(cancel_task))
@@ -129,6 +131,11 @@ enum Session {
 /// dashboard needs no token handling; `HttpOnly` keeps it out of page
 /// scripts and `SameSite=Strict` off other sites' requests.
 async fn require_session(State(state): State<HttpState>, request: Request, next: Next) -> Response {
+    // WHY open: supervisors and scripts probe liveness without the token,
+    // and the answer reveals nothing else.
+    if request.uri().path() == HEALTH_PATH {
+        return next.run(request).await;
+    }
     match session(request.uri(), request.headers(), &state.token) {
         Session::Valid => next.run(request).await,
         Session::Login => {
@@ -251,6 +258,23 @@ fn is_loopback_authority(authority: &str) -> bool {
 
 async fn root_handler() -> Html<&'static str> {
     Html(include_str!("../web/index.html"))
+}
+
+/// The one route that needs no token.
+pub(crate) const HEALTH_PATH: &str = "/healthz";
+
+async fn health_handler() -> &'static str {
+    "ok"
+}
+
+/// The OpenAPI document of this API, kept beside the dashboard page.
+const OPENAPI: &str = include_str!("../web/openapi.json");
+
+async fn openapi_handler() -> impl IntoResponse {
+    (
+        [(axum::http::header::CONTENT_TYPE, "application/json")],
+        OPENAPI,
+    )
 }
 
 async fn list_tasks(State(state): State<HttpState>) -> Result<Json<Vec<TaskSummary>>, ApiError> {
@@ -875,6 +899,124 @@ mod tests {
         )
         .await;
         assert!(with_cookie.starts_with("HTTP/1.1 200"), "{with_cookie}");
+
+        shutdown_tx.send(true).unwrap();
+        server.await.unwrap().unwrap();
+        runtime.shutdown().await.unwrap();
+    }
+
+    /// The `(METHOD, path)` pairs `router()` declares, read from its source.
+    ///
+    /// WHY the source: a router cannot list its routes, and a copied list
+    /// would drift from both the router and the spec.
+    fn declared_routes() -> std::collections::BTreeSet<(String, String)> {
+        let source = include_str!("http.rs");
+        let body = &source[source.find("fn router(").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap_or(body.len())];
+        body.lines()
+            .filter_map(|line| line.trim().strip_prefix(".route(\""))
+            .flat_map(|rest| {
+                let (path, handlers) = rest.split_once('"').unwrap();
+                ["get", "post", "put", "delete", "patch"]
+                    .into_iter()
+                    .filter(move |method| {
+                        handlers.contains(&format!("{method}("))
+                            || handlers.contains(&format!(".{method}("))
+                    })
+                    .map(move |method| (method.to_uppercase(), path.to_owned()))
+            })
+            .collect()
+    }
+
+    fn documented_routes() -> std::collections::BTreeSet<(String, String)> {
+        let spec: serde_json::Value = serde_json::from_str(OPENAPI).unwrap();
+        spec["paths"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .flat_map(|(path, item)| {
+                item.as_object()
+                    .unwrap()
+                    .keys()
+                    .filter(|key| ["get", "post", "put", "delete", "patch"].contains(&key.as_str()))
+                    .map(move |method| (method.to_uppercase(), path.clone()))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_openapi_document_lists_exactly_the_served_routes() {
+        let declared = declared_routes();
+        assert!(declared.len() >= 10, "{declared:?}");
+        assert_eq!(documented_routes(), declared);
+    }
+
+    /// The status line of one request, read without waiting for the body,
+    /// which for the event stream never ends.
+    async fn raw_status(
+        address: std::net::SocketAddr,
+        method: &str,
+        path: &str,
+        headers: &[&str],
+    ) -> String {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let headers: String = headers
+            .iter()
+            .map(|header| format!("{header}\r\n"))
+            .collect();
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {address}\r\n{headers}\
+             Content-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).await.unwrap();
+        line
+    }
+
+    #[tokio::test]
+    async fn every_documented_operation_is_served_and_health_needs_no_token() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let (shutdown_tx, shutdown) = watch::channel(false);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve_http(
+            listener,
+            application,
+            test_support::token(),
+            shutdown,
+        ));
+
+        for (method, path) in documented_routes() {
+            let path = path.replace("{id}", "not-a-task-id");
+            let status = raw_status(address, &method, &path, &[BEARER]).await;
+            assert!(
+                status.starts_with("HTTP/1.1 "),
+                "{method} {path}: {status:?}"
+            );
+            assert!(
+                !status.contains(" 404 ") && !status.contains(" 405 "),
+                "{method} {path}: {status}"
+            );
+        }
+
+        let served = raw_request(address, "GET", "/api/openapi.json", &[BEARER]).await;
+        assert!(served.contains("\"openapi\": \"3.1.0\""), "{served}");
+
+        let health = raw_request(address, "GET", HEALTH_PATH, &[]).await;
+        assert!(health.starts_with("HTTP/1.1 200"), "{health}");
+        assert!(health.ends_with("ok"), "{health}");
+        // The origin guard still runs first.
+        let foreign = raw_request(
+            address,
+            "GET",
+            HEALTH_PATH,
+            &["Origin: http://evil.example"],
+        )
+        .await;
+        assert!(foreign.starts_with("HTTP/1.1 403"), "{foreign}");
 
         shutdown_tx.send(true).unwrap();
         server.await.unwrap().unwrap();

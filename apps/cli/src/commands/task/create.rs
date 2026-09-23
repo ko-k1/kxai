@@ -134,18 +134,41 @@ async fn run_task_create(
     }
 }
 
+/// Most times one wait reopens a lost event stream.
+///
+/// WHY a few, not one: a daemon under load can drop a slow reader more than
+/// once, while a daemon that is gone fails every attempt at once.
+const MAX_RECONNECTS: usize = 3;
+
+/// Pause before reopening a lost event stream.
+const RECONNECT_DELAY: Duration = Duration::from_millis(500);
+
 async fn wait_for_task(
     events: &mut (dyn EventSubscription + Send),
     task_id: TaskId,
     render_events: bool,
     output: &mut impl Write,
 ) -> CliResult<TaskCompletion> {
+    let mut reconnects = 0;
     loop {
-        let record = events.recv().await?.ok_or_else(|| {
-            CliError::Unavailable(format!(
-                "event stream closed before task {task_id} completed"
-            ))
-        })?;
+        let lost = match events.recv().await {
+            Ok(Some(record)) => Ok(record),
+            Ok(None) => Err("the event stream closed".to_owned()),
+            Err(CliError::Unavailable(cause)) => Err(cause),
+            Err(error) => return Err(error),
+        };
+        let record = match lost {
+            Ok(record) => record,
+            Err(_) if reconnects < MAX_RECONNECTS => {
+                reconnects += 1;
+                tokio::time::sleep(RECONNECT_DELAY).await;
+                match events.reconnect().await {
+                    Ok(()) => continue,
+                    Err(error) => return Err(lost_daemon(task_id, &error.to_string())),
+                }
+            }
+            Err(cause) => return Err(lost_daemon(task_id, &cause)),
+        };
         if record.event.task_id() != Some(task_id) {
             continue;
         }
@@ -158,6 +181,18 @@ async fn wait_for_task(
             return Ok(completion);
         }
     }
+}
+
+/// The error for a wait whose daemon could not be reached again.
+///
+/// WHY say what to do: the task was submitted and may still finish, and the
+/// only other place its outcome lives is the daemon's memory.
+fn lost_daemon(task_id: TaskId, cause: &str) -> CliError {
+    CliError::Unavailable(format!(
+        "lost the daemon while waiting for task {task_id} ({cause}). If the daemon is still \
+         running, `koteli task status {task_id}` shows the outcome; a restarted daemon no \
+         longer knows the task, since it keeps tasks in memory"
+    ))
 }
 
 /// WHY: progress lines share the unified event message; only the framing
@@ -281,6 +316,132 @@ mod tests {
                 record(Event::TaskCompleted(task_id, Ok(()))),
             ]),
         }
+    }
+
+    /// One step of a scripted event stream.
+    enum Step {
+        Deliver(Box<EventRecord>),
+        Lose,
+        Close,
+    }
+
+    /// An event stream that loses its connection when told to.
+    struct ScriptedSubscription {
+        steps: VecDeque<Step>,
+        reconnects: Vec<CliResult<()>>,
+        reconnected: usize,
+    }
+
+    #[async_trait]
+    impl EventSubscription for ScriptedSubscription {
+        async fn recv(&mut self) -> CliResult<Option<EventRecord>> {
+            match self.steps.pop_front() {
+                Some(Step::Deliver(record)) => Ok(Some(*record)),
+                Some(Step::Lose) => Err(CliError::Unavailable("connection closed".into())),
+                Some(Step::Close) | None => Ok(None),
+            }
+        }
+
+        async fn reconnect(&mut self) -> CliResult<()> {
+            self.reconnected += 1;
+            if self.reconnects.is_empty() {
+                Ok(())
+            } else {
+                self.reconnects.remove(0)
+            }
+        }
+    }
+
+    fn scripted(steps: Vec<Step>, reconnects: Vec<CliResult<()>>) -> ScriptedSubscription {
+        ScriptedSubscription {
+            steps: steps.into(),
+            reconnects,
+            reconnected: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lost_stream_is_reopened_and_the_wait_finishes() {
+        let task_id = TaskId::new();
+        let mut events = scripted(
+            vec![
+                Step::Deliver(Box::new(record(Event::TaskStarted(task_id)))),
+                Step::Lose,
+                Step::Close,
+                Step::Deliver(Box::new(record(Event::TaskCompleted(task_id, Ok(()))))),
+            ],
+            Vec::new(),
+        );
+
+        let completion = wait_for_task(&mut events, task_id, false, &mut Vec::new())
+            .await
+            .unwrap();
+
+        assert!(matches!(completion, TaskCompletion::Completed));
+        assert_eq!(events.reconnected, 2);
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_stays_gone_is_reported_with_the_task_to_check() {
+        let task_id = TaskId::new();
+        let mut events = scripted(
+            vec![Step::Lose],
+            vec![Err(CliError::Unavailable("connection refused".into()))],
+        );
+
+        let error = wait_for_task(&mut events, task_id, false, &mut Vec::new())
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.exit_status(), 3);
+        let message = error.to_string();
+        assert!(
+            message.contains(&format!("koteli task status {task_id}")),
+            "{message}"
+        );
+        assert!(message.contains("connection refused"), "{message}");
+        assert!(message.contains("restarted daemon"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_keeps_dropping_is_given_up_on() {
+        let task_id = TaskId::new();
+        let mut events = scripted(
+            (0..=MAX_RECONNECTS).map(|_| Step::Lose).collect(),
+            Vec::new(),
+        );
+
+        let error = wait_for_task(&mut events, task_id, false, &mut Vec::new())
+            .await
+            .unwrap_err();
+
+        assert_eq!(events.reconnected, MAX_RECONNECTS);
+        assert!(error.to_string().contains(&task_id.to_string()), "{error}");
+    }
+
+    #[tokio::test]
+    async fn other_errors_are_not_retried() {
+        struct Broken(usize);
+
+        #[async_trait]
+        impl EventSubscription for Broken {
+            async fn recv(&mut self) -> CliResult<Option<EventRecord>> {
+                Err(CliError::internal(anyhow::anyhow!("malformed frame")))
+            }
+
+            async fn reconnect(&mut self) -> CliResult<()> {
+                self.0 += 1;
+                Ok(())
+            }
+        }
+
+        let mut events = Broken(0);
+        let error = wait_for_task(&mut events, TaskId::new(), false, &mut Vec::new())
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.exit_status(), 1);
+        assert_eq!(events.0, 0);
     }
 
     fn create_args() -> TaskCreateArgs {

@@ -1,0 +1,399 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "kotelid HTTP API",
+    "version": "1",
+    "description": "Loopback HTTP API of the koteli daemon. It serves only its own origin: a non-loopback Host, or an Origin other than http://<Host>, is refused with 403. Every route except /healthz needs the daemon's client token (see ADR-0009), as a bearer token or the koteli_session cookie that a `koteli dashboard` login link sets. The token is in ~/.koteli/auth/<tcp-port>.token and changes on every daemon start."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:42138",
+      "description": "Default port; `kotelid --http-port` changes it, and daemon.json records it as `http_port`."
+    }
+  ],
+  "security": [
+    { "bearerToken": [] },
+    { "sessionCookie": [] }
+  ],
+  "paths": {
+    "/": {
+      "get": {
+        "operationId": "dashboard",
+        "summary": "The web dashboard, or a login through a token link",
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "query",
+            "required": false,
+            "description": "The client token. A correct one answers 303 to / and sets the session cookie.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The dashboard page, for a request carrying the session cookie.",
+            "content": { "text/html": { "schema": { "type": "string" } } }
+          },
+          "303": {
+            "description": "Login accepted; redirects to / with `Set-Cookie: koteli_session=<token>; HttpOnly; SameSite=Strict; Path=/`.",
+            "headers": {
+              "Location": { "schema": { "type": "string", "const": "/" } },
+              "Set-Cookie": { "schema": { "type": "string" } }
+            }
+          },
+          "401": {
+            "description": "No valid session: a page explaining how to get a login link.",
+            "content": { "text/html": { "schema": { "type": "string" } } }
+          }
+        }
+      }
+    },
+    "/healthz": {
+      "get": {
+        "operationId": "health",
+        "summary": "Liveness probe",
+        "description": "Answers while the daemon is serving. Needs no token and reveals nothing but liveness.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The daemon is serving.",
+            "content": { "text/plain": { "schema": { "type": "string", "const": "ok" } } }
+          }
+        }
+      }
+    },
+    "/api/openapi.json": {
+      "get": {
+        "operationId": "openapi",
+        "summary": "This document",
+        "responses": {
+          "200": {
+            "description": "The OpenAPI document of this daemon's HTTP API.",
+            "content": { "application/json": { "schema": { "type": "object" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+    "/api/status": {
+      "get": {
+        "operationId": "status",
+        "summary": "Daemon status snapshot",
+        "responses": {
+          "200": {
+            "description": "Scheduler, event journal, and provider state.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DaemonStatus" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "500": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/tasks": {
+      "get": {
+        "operationId": "listTasks",
+        "summary": "List task summaries",
+        "responses": {
+          "200": {
+            "description": "Every task the daemon holds, in memory; a restarted daemon starts empty.",
+            "content": {
+              "application/json": {
+                "schema": { "type": "array", "items": { "$ref": "#/components/schemas/TaskSummary" } }
+              }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "500": { "$ref": "#/components/responses/Error" }
+        }
+      },
+      "post": {
+        "operationId": "submitTask",
+        "summary": "Submit a task",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/SubmitTask" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The task was queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["task_id"],
+                  "properties": { "task_id": { "type": "string" } }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "500": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/tasks/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/TaskId" }],
+      "get": {
+        "operationId": "getTask",
+        "summary": "One task summary",
+        "responses": {
+          "200": {
+            "description": "The task.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/TaskSummary" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/tasks/{id}/cancel": {
+      "parameters": [{ "$ref": "#/components/parameters/TaskId" }],
+      "post": {
+        "operationId": "cancelTask",
+        "summary": "Cancel a task",
+        "responses": {
+          "200": {
+            "description": "Cancellation was requested.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["cancelled"],
+                  "properties": { "cancelled": { "type": "string", "description": "The task ID." } }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/tasks/{id}/retry": {
+      "parameters": [{ "$ref": "#/components/parameters/TaskId" }],
+      "post": {
+        "operationId": "retryTask",
+        "summary": "Retry a terminal task as a new task",
+        "responses": {
+          "200": {
+            "description": "A new task was queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["retried", "new_task_id"],
+                  "properties": {
+                    "retried": { "type": "string" },
+                    "new_task_id": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/events": {
+      "get": {
+        "operationId": "events",
+        "summary": "Server-sent event stream of the event journal",
+        "description": "Replays retained records from the requested cursor, then continues live. Each `event` message carries its journal cursor as the SSE id. When the requested history is no longer retained, a single terminal `gap` message says where to resume after refreshing snapshots.",
+        "parameters": [
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "First cursor to deliver. Takes precedence over Last-Event-ID.",
+            "schema": { "type": "integer", "minimum": 0 }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "description": "Last cursor delivered; the stream resumes after it.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`event` messages carry an EventFrame; a terminal `gap` message carries an EventGap.",
+            "content": { "text/event-stream": { "schema": { "type": "string" } } }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "500": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "The client token from ~/.koteli/auth/<tcp-port>.token."
+      },
+      "sessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "koteli_session",
+        "description": "Set by opening a `koteli dashboard` login link."
+      }
+    },
+    "parameters": {
+      "TaskId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string" }
+      }
+    },
+    "responses": {
+      "Error": {
+        "description": "The request failed; the body says why.",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+        }
+      },
+      "Unauthorized": {
+        "description": "No valid bearer token or session cookie.",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["code", "message"],
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "invalid_request",
+              "method_not_found",
+              "not_found",
+              "conflict",
+              "permission_denied",
+              "provider",
+              "internal"
+            ]
+          },
+          "message": { "type": "string" }
+        }
+      },
+      "SubmitTask": {
+        "type": "object",
+        "required": ["targets"],
+        "properties": {
+          "description": { "type": "string", "default": "untitled" },
+          "targets": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Repository-relative files the task may change."
+          },
+          "kind": { "type": "string", "default": "implement" },
+          "retry_limit": { "type": ["integer", "null"], "minimum": 0, "maximum": 255 }
+        },
+        "additionalProperties": true
+      },
+      "TaskSummary": {
+        "type": "object",
+        "required": ["id", "description", "kind", "state", "created_at"],
+        "properties": {
+          "id": { "type": "string" },
+          "description": { "type": "string" },
+          "kind": { "type": "string" },
+          "state": {
+            "type": "string",
+            "description": "Lifecycle state, such as Pending, Running, Merged, Failed, or Cancelled."
+          },
+          "created_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "DaemonStatus": {
+        "type": "object",
+        "required": ["running_tasks", "queued_tasks", "total_events", "uptime_secs"],
+        "properties": {
+          "total_tasks": { "type": "integer" },
+          "running_tasks": { "type": "integer" },
+          "queued_tasks": { "type": "integer" },
+          "total_events": { "type": "integer" },
+          "uptime_secs": { "type": "integer" },
+          "subscriber_count": { "type": "integer" },
+          "project_root": { "type": ["string", "null"] },
+          "llm_provider": { "type": ["string", "null"] },
+          "llm_model": { "type": ["string", "null"] },
+          "provider_status": {
+            "oneOf": [{ "$ref": "#/components/schemas/ProviderStatus" }, { "type": "null" }]
+          },
+          "provider_statuses": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/components/schemas/ProviderStatus" }
+          },
+          "context_window": { "type": ["integer", "null"] },
+          "auto_compact": { "type": "boolean" },
+          "auto_compact_threshold": { "type": ["integer", "null"] }
+        }
+      },
+      "ProviderStatus": {
+        "type": "object",
+        "required": ["provider", "state", "updated_at"],
+        "properties": {
+          "provider": { "type": "string" },
+          "model": { "type": ["string", "null"] },
+          "state": { "type": "string" },
+          "last_error_kind": { "type": ["string", "null"] },
+          "last_error_message": { "type": ["string", "null"] },
+          "last_checked_at": { "type": ["string", "null"] },
+          "updated_at": { "type": "string" }
+        },
+        "additionalProperties": true
+      },
+      "EventFrame": {
+        "type": "object",
+        "required": ["subscription_id", "cursor", "event"],
+        "properties": {
+          "subscription_id": { "type": "integer", "description": "Always 0 over HTTP." },
+          "cursor": { "type": "integer" },
+          "event": {
+            "type": "object",
+            "description": "An event record: the event, its agent, timestamp, and reasoning.",
+            "additionalProperties": true
+          }
+        }
+      },
+      "EventGap": {
+        "type": "object",
+        "required": [
+          "reason",
+          "requested_cursor",
+          "oldest_available_cursor",
+          "next_cursor",
+          "resync_required"
+        ],
+        "properties": {
+          "reason": { "type": "string", "enum": ["history_unavailable", "cursor_ahead"] },
+          "requested_cursor": { "type": "integer" },
+          "last_delivered_cursor": { "type": ["integer", "null"] },
+          "oldest_available_cursor": { "type": "integer" },
+          "next_cursor": { "type": "integer" },
+          "resync_required": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

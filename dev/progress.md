@@ -54,6 +54,8 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | HTTP origin guard | ✅ done | Non-loopback `Host` or foreign `Origin` refused with 403; no CORS headers |
 | Client authentication | ✅ done | Per-start token in `~/.koteli/auth/<port>.token`; TCP `authenticate` first, HTTP bearer or session cookie via `koteli dashboard` (ADR-0009) |
 | Worker graph tools | ✅ done | Workers granted `read` query the code graph over their private overlay |
+| Background start + health | ✅ done | `kotelid --daemonize`, token-free `GET /healthz`, graceful `SIGTERM` on Unix |
+| OpenAPI document | ✅ done | `apps/kotelid/web/openapi.json`, served at `/api/openapi.json`, kept equal to the routes by a test |
 
 ### CLI — koteli (90%)
 
@@ -61,7 +63,7 @@ The project has shifted from "AI-assisted software development" to **general-pur
 |-----------|--------|-------|
 | `koteli` (default — opens chat) | ✅ done | No args opens interactive chat with mock provider |
 | `task create` (self-contained) | ✅ done | Shared gateway use case with subscribe-before-submit, typed filtering, timeout, and owned shutdown |
-| `task create --connect` | ✅ done | Same use case through typed `DaemonGateway` |
+| `task create --connect` | ✅ done | Same use case through typed `DaemonGateway`; reopens a dropped event stream, then names the task to check |
 | `chat` (explicit) | ✅ done | Interactive readline session with tool calls |
 | `start` (daemon mode) | ✅ done | Loop with heartbeat + ctrl-c |
 | `task list` / `status` / `cancel` / `retry` | ✅ done | Typed gateway operations with validated IDs and text/JSON output |

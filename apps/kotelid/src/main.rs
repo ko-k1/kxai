@@ -10,5 +10,8 @@ async fn main() -> anyhow::Result<()> {
         .init();
 
     let cli = Cli::parse();
+    if cli.daemonize {
+        return kotelid::daemonize::launch().await;
+    }
     kotelid::server::run(cli).await
 }

@@ -190,11 +190,20 @@ Usage: kotelid [OPTIONS]
       --llm-temperature <TEMPERATURE>
       --context-window <TOKENS>
       --http-port <HTTP_PORT>
+      --daemonize
 ```
 
 The TCP and HTTP listeners are both always started on `127.0.0.1`. The
 `--http-port` option changes the always-on HTTP/REST/SSE listener; it is not an
 enable switch.
+
+`--daemonize` starts the daemon in the background with the same options: it
+detaches from the terminal, appends its output to `~/.koteli/kotelid.log`, and
+the command returns once the daemon answers `GET /healthz`, printing its pid,
+ports, log, and how to stop it. A daemon stops gracefully on Ctrl+C, and on
+Unix also on `SIGTERM` (`kill <pid>`), removing its endpoint and token files;
+each shutdown step has a deadline. The running daemon's pid is recorded in
+`daemon.json` (`pid`), which serves as its PID file.
 
 ## Credential resolution
 

@@ -67,6 +67,9 @@ needs no browser.
   daemon reports that the daemon does not support authentication.
 - A dashboard session ends when the daemon restarts, since the token
   changes; the page says to run `koteli dashboard` again.
+- Amended 2026-09-24: `GET /healthz` needs no token. It answers `200 ok` and
+  nothing else, so supervisors and `kotelid --daemonize` can probe liveness;
+  the origin guard still applies.
 - Processes of the daemon's own user remain trusted, as the
   [security model](../core/security-model.md) already assumes.
 - A client sends the token to whatever listens on the port it named. If a

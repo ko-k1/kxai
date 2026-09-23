@@ -165,6 +165,11 @@ subscribe-before-submit, wait, filter, timeout, and render use case;
 runtime/provider flags are rejected with `--connect` and belong to `kotelid`
 startup.
 
+If the daemon's event stream is lost while `--connect` waits, the CLI reopens
+it from the next undelivered event, up to three times. When the daemon cannot
+be reached again it exits `3`, naming the task and `koteli task status <id>`;
+a restarted daemon no longer knows the task, since it keeps tasks in memory.
+
 Chat runs a tool-capable REPL (`koteli chat [--provider <name>]
 [--allow-destructive]`); see
 [`conversational-agent.md`](conversational-agent.md). The TUI chat view
@@ -230,6 +235,12 @@ connection; `koteli-client` does this itself, reading the token from
 | POST | `/api/tasks/{id}/cancel`, `/retry` | Cancel / retry |
 | GET | `/api/status` | Running/queued tasks, event count, uptime |
 | GET | `/api/events` | SSE event stream |
+| GET | `/api/openapi.json` | This API's OpenAPI 3.1 document |
+| GET | `/healthz` | Liveness probe; `200 ok`, no token needed |
+
+The OpenAPI document's source is
+[`apps/kotelid/web/openapi.json`](../../apps/kotelid/web/openapi.json); a test
+keeps it equal to the served routes.
 
 SSE event IDs are global journal cursors: browsers reconnect from
 `Last-Event-ID` or `?cursor=<next>`; an uncovered cursor yields a terminal

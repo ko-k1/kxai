@@ -41,6 +41,8 @@ pub struct Cli {
     pub llm_temperature: Option<f64>,
     pub context_window: Option<u64>,
     pub http_port: Option<u16>,
+    /// Start in the background and return once the daemon is serving.
+    pub daemonize: bool,
 }
 
 impl fmt::Debug for Cli {
@@ -61,6 +63,7 @@ impl fmt::Debug for Cli {
             .field("llm_temperature", &self.llm_temperature)
             .field("context_window", &self.context_window)
             .field("http_port", &self.http_port)
+            .field("daemonize", &self.daemonize)
             .finish()
     }
 }
@@ -111,6 +114,11 @@ struct RawCli {
     /// Loopback HTTP dashboard/API port.
     #[arg(long)]
     http_port: Option<u16>,
+
+    /// Start in the background, logging to ~/.koteli/kotelid.log, and return
+    /// once the daemon is serving.
+    #[arg(long)]
+    daemonize: bool,
 }
 
 impl Cli {
@@ -149,6 +157,7 @@ impl Cli {
             llm_temperature: raw.llm_temperature,
             context_window: raw.context_window,
             http_port: raw.http_port,
+            daemonize: raw.daemonize,
         }
     }
 }
@@ -204,6 +213,7 @@ mod tests {
             llm_temperature: Some(0.4),
             context_window: Some(32_000),
             http_port: Some(5002),
+            daemonize: false,
         }
         .into_overrides();
 

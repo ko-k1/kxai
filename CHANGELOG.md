@@ -60,6 +60,21 @@
   `find_symbol`, `find_references`, and `call_graph`, answered over the
   worker's private overlay, so a query sees what the worker has written but
   not yet merged. See the 2026-09-24 amendment to ADR-0008.
+- **`kotelid --daemonize`** (`apps/kotelid/src/daemonize.rs`): starts the
+  daemon in the background with the same options, logging to
+  `~/.koteli/kotelid.log`, and returns once it answers `/healthz`, printing
+  its pid, ports, log, and stop command. On Windows the launcher keeps its
+  own standard handles out of the child, so `$(kotelid --daemonize)` does not
+  hang on an inherited pipe. On Unix the daemon now also stops gracefully on
+  `SIGTERM`. `daemon.json`'s `pid` is its PID record.
+- **`GET /healthz` and `GET /api/openapi.json`** (`apps/kotelid/src/http.rs`,
+  `apps/kotelid/web/openapi.json`): a token-free liveness probe, and the HTTP
+  API's OpenAPI 3.1 document, which a test keeps equal to the served routes.
+- **The CLI survives a dropped event stream** (`apps/cli/src/commands/task/create.rs`):
+  `task create --connect` reopens a lost stream from the next undelivered
+  event, up to three times; when the daemon stays unreachable it exits `3`
+  naming the task and `koteli task status <id>`, instead of a bare
+  "connection closed".
 - **`koteli dashboard`** (`apps/cli/src/commands/dashboard.rs`): prints a
   login link for the daemon's web dashboard, text or JSON. `daemon.json`
   gains the daemon's `http_port` for it.

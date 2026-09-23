@@ -9,7 +9,7 @@ use koteli_protocol::{
 use koteli_shared::event::EventRecord;
 use koteli_shared::id::{AgentId, TaskId};
 
-use crate::error::CliResult;
+use crate::error::{CliError, CliResult};
 
 mod daemon;
 mod local;
@@ -80,6 +80,17 @@ pub trait ChatAgentGateway: Send + Sync {
 #[async_trait]
 pub trait EventSubscription: Send {
     async fn recv(&mut self) -> CliResult<Option<EventRecord>>;
+
+    /// Reopen the stream after a lost connection, resuming at the first
+    /// event not yet delivered.
+    ///
+    /// Streams that cannot lose their connection, such as the in-process
+    /// runtime's, keep this default.
+    async fn reconnect(&mut self) -> CliResult<()> {
+        Err(CliError::Unavailable(
+            "this event stream cannot reconnect".into(),
+        ))
+    }
 }
 
 #[async_trait]

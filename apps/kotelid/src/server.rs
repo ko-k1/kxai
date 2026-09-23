@@ -74,7 +74,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     }
 
     let first_exit = tokio::select! {
-        signal = tokio::signal::ctrl_c() => FirstExit::Signal(signal),
+        signal = stop_requested() => FirstExit::Signal(signal),
         result = &mut tcp_server => FirstExit::Tcp(result),
         result = &mut http_server => FirstExit::Http(result),
     };
@@ -118,6 +118,27 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     match failure {
         Some(error) => Err(error),
         None => Ok(()),
+    }
+}
+
+/// Wait for a request to stop: Ctrl+C, and on Unix also `SIGTERM`.
+///
+/// WHY SIGTERM: a background daemon (`--daemonize`) has no terminal to press
+/// Ctrl+C in; `kill` is how it is stopped, and it must still remove its
+/// endpoint and token files on the way out.
+async fn stop_requested() -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mut terminate =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+        tokio::select! {
+            signal = tokio::signal::ctrl_c() => signal,
+            _ = terminate.recv() => Ok(()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        tokio::signal::ctrl_c().await
     }
 }
 

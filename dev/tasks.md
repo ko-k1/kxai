@@ -7,6 +7,35 @@ last_updated: 2026-09-23
 
 ## Active
 
+### T-043: Daemon lifecycle: background start and health probe
+- **Status**: ✅ done | **Priority**: low | **Area**: daemon
+- **Desc**: `kotelid --daemonize` relaunches itself detached (Windows
+  detached process with its standard handles kept private; Unix new process
+  group), logs to `~/.koteli/kotelid.log`, and returns once the daemon
+  publishes its endpoint and answers the token-free `GET /healthz`. The daemon
+  stops gracefully on `SIGTERM` on Unix. `daemon.json`'s `pid` is the PID
+  record; shutdown deadlines already existed.
+- **Acceptance passed**: argument-filtering and readiness tests; a live
+  Windows run returned in under a second with its output captured, served
+  `/healthz` and the CLI after the parent exited, and reported a failed start
+  with the log tail and exit 1.
+
+### T-042: OpenAPI document for the HTTP API
+- **Status**: ✅ done | **Priority**: low | **Area**: daemon/docs
+- **Desc**: OpenAPI 3.1 in `apps/kotelid/web/openapi.json`, served at
+  `/api/openapi.json`, covering auth, errors, and the SSE stream.
+- **Acceptance passed**: the documented and declared routes are equal, and
+  every documented operation is served (neither 404 nor 405); the test fails
+  when an operation is removed from the document.
+
+### T-041: CLI waits survive a dropped event stream
+- **Status**: ✅ done | **Priority**: low | **Area**: cli
+- **Desc**: `task create --connect` reopens a lost stream from the next
+  undelivered event, up to three times, then exits 3 naming the task and
+  `koteli task status <id>`.
+- **Acceptance passed**: reopen, give-up, repeated-drop, and no-retry-on-
+  other-errors tests; the reopen test fails with reconnection disabled.
+
 ### T-040: Authenticate daemon clients (ADR-0009)
 - **Status**: ✅ done | **Priority**: high | **Area**: daemon/client/cli/security
 - **Desc**: A per-start 256-bit token in `~/.koteli/auth/<tcp-port>.token`
@@ -428,19 +457,17 @@ last_updated: 2026-09-23
 ## Backlog
 
 ### B-001: CLI daemon disconnect reconnect
-- **Status**: pending | **Priority**: low | **Area**: cli
-- **Desc**: When the daemon goes down, the CLI should detect disconnection
-  and either retry or show a clear error with reconnection instructions.
+- **Status**: ✅ done (T-041) | **Priority**: low | **Area**: cli
+- **Desc**: Reconnect up to three times, then a message naming the task.
 
 ### B-002: OpenAPI spec for HTTP API
-- **Status**: pending | **Priority**: low | **Area**: docs
-- **Desc**: Generate/author an OpenAPI 3.0 spec for the HTTP API at
-  `/api/tasks`, `/api/status`, `/api/events` for tool integration.
+- **Status**: ✅ done (T-042) | **Priority**: low | **Area**: docs/daemon
+- **Desc**: `apps/kotelid/web/openapi.json`, served at `/api/openapi.json`.
 
 ### B-003: Daemon process lifecycle
-- **Status**: pending | **Priority**: low | **Area**: daemon
-- **Desc**: Add PID file, graceful shutdown timeout, health check endpoint,
-  and `--daemonize` flag for background operation.
+- **Status**: ✅ done (T-043) | **Priority**: low | **Area**: daemon
+- **Desc**: `--daemonize`, `/healthz`, SIGTERM; `daemon.json` is the PID
+  record; shutdown deadlines already existed.
 
 ### B-005: Update the ConPTY acceptance scenarios for a chat-first TUI
 - **Status**: ✅ done (T-037) | **Priority**: medium | **Area**: tui/tests

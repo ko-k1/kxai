@@ -122,6 +122,13 @@ impl EventSubscription for DaemonEventSubscription {
             .map(|frame| frame.map(|frame| frame.event))
             .map_err(map_request_error)
     }
+
+    async fn reconnect(&mut self) -> CliResult<()> {
+        // WHY the stream's own reconnect: it resumes at the next undelivered
+        // cursor, so no event is shown twice or skipped.
+        self.0 = self.0.reconnect().await.map_err(map_request_error)?;
+        Ok(())
+    }
 }
 
 #[async_trait]
