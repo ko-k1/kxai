@@ -80,6 +80,18 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **Semantic World architecture docs** (`docs/semantic/`, ADR-0010): the
+  proposed semantic/cognitive architecture — Semantic World, semantic blocks,
+  entities, world and cognitive state, Context Compiler, interaction routing,
+  cognitive transactions, evidence and causal graphs, semantic agents and
+  verification, semantic memory — is documented as a Future design in 16
+  pages, each saying what already exists. ADR-0010 accepts it as the
+  architectural direction. `architecture/architecture.md` maps its layers onto
+  the current runtime; the consistency and agent models absorb its
+  versioned-world consistency and its split of execution from cognitive
+  state; semantic memory supersedes the memory hierarchy design; the roadmap
+  gains a Semantic World track. The glossary defines the new terms and marks
+  the superseded memory terms.
 - **Trackers and roadmap synced** (`dev/`, `docs/vision/roadmap.md`): status,
   progress, gaps, and tasks record the daemon-owned chat turns, chat
   delegation, the code graph and worker code map, the HTTP origin guard, and

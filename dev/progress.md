@@ -106,6 +106,7 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | Project Structure | ✅ updated | Previously synced |
 | Configuration | ✅ updated | Previously synced |
 | dev/ files | ✅ updated | Progress, status, tasks, gaps |
+| Semantic World design | ✅ new | `docs/semantic/` (Future) and ADR-0010; architecture page maps it onto the runtime |
 
 ### Package refactor phases
 

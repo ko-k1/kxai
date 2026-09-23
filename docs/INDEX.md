@@ -26,11 +26,12 @@ Documents are organized into category directories by concern:
 | `architecture/` | System structure, crate layout, configuration, chat compaction |
 | `core/` | Runtime components: tasks, scheduler, events, repository, security, consistency, workflow |
 | `mcp/` | Protocol layer: tools, resources, sampling, MCP server architecture |
-| `agents/` | Agent model, memory hierarchy, interaction surfaces |
+| `agents/` | Agent model, memory model, interaction surfaces |
 | `quality/` | Testing, error handling, failure modes, coding restrictions |
 | `operations/` | Observability, model routing, knowledge compression, semantic indexing, project management |
 | `migrations/` | Breaking API and behavior migration guides |
 | `plans/` | Point-in-time plans (historical once complete) |
+| `semantic/` | Future Semantic World design (ADR-0010): world state, context compiler, evidence, memory |
 | `adr/` | Architecture Decision Records |
 
 Cross-references between docs use relative paths (`../category/file.md`). The two root-level files — `INDEX.md` (this file) and `glossary.md` — reference others as `category/file.md`.
@@ -179,13 +180,10 @@ task_type: concept
 priority: required
 reading_order: 5
 concepts:
-  - Memory hierarchy (Global → Domain → Task → Ephemeral)
-  - Memory by function (Structural, Episodic, Semantic, Working)
-  - Functional-to-hierarchy mapping
-  - TTL and eviction policy per layer
-  - Context assembly algorithm (7-step pipeline)
-  - Cache strategy (L1/L2/L3, invalidation)
-depends_on: [architecture/architecture.md, operations/semantic-indexing.md]
+  - What exists: the MemoryStore trait, and structural memory as the code graph
+  - Design superseded by semantic memory (ADR-0010)
+  - Anti-patterns carried over
+depends_on: [semantic/semantic-memory.md, adr/0010-semantic-world-direction.md, operations/semantic-indexing.md]
 referenced_by: [operations/knowledge-compression.md, core/workflow.md]
 contains_decisions: false
 ```
@@ -578,6 +576,297 @@ contains_decisions: false
 
 ---
 
+## Semantic World Design
+
+The Future architectural direction accepted by ADR-0010. Every page is labelled
+Future or Partial; the Current runtime is described by the sections above.
+
+### semantic/overview.md
+```yaml
+title: Semantic architecture overview
+task_type: design
+priority: recommended
+reading_order: 1
+status: Future
+concepts:
+  - Principle
+  - Recommended Reading Order
+  - Relationship
+  - Architecture
+depends_on: [semantic/semantic-world.md, semantic/context-compiler.md, architecture/architecture.md, adr/0010-semantic-world-direction.md, vision/roadmap.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/semantic-world.md
+```yaml
+title: Semantic World
+task_type: design
+priority: recommended
+reading_order: 2
+status: Future
+concepts:
+  - Core Model
+  - Goals
+  - Non-Goals
+  - Semantic State
+  - Evidence
+depends_on: [semantic/overview.md, semantic/semantic-block.md, semantic/entity-model.md, semantic/world-state.md, semantic/cognitive-state.md, semantic/context-compiler.md, semantic/semantic-consistency.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/semantic-block.md
+```yaml
+title: Semantic Block
+task_type: design
+priority: recommended
+reading_order: 3
+status: Future
+concepts:
+  - Conceptual Structure
+  - Initial Block Types
+  - Content vs Meaning
+  - Provenance
+  - Scope
+depends_on: [semantic/semantic-world.md, semantic/entity-model.md, semantic/semantic-memory.md, semantic/evidence-graph.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/entity-model.md
+```yaml
+title: Entity Model
+task_type: design
+priority: recommended
+reading_order: 4
+status: Future
+concepts:
+  - Structure
+  - Initial Entity Types
+  - Identity
+  - State
+  - Requirements and Constraints
+depends_on: [semantic/semantic-world.md, semantic/semantic-block.md, semantic/context-compiler.md, operations/semantic-indexing.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/world-state.md
+```yaml
+title: World State
+task_type: design
+priority: recommended
+reading_order: 5
+status: Future
+concepts:
+  - Authority
+  - Versioning
+  - Observation
+  - Staleness
+  - Impact Analysis
+depends_on: [semantic/semantic-world.md, semantic/cognitive-state.md, semantic/cognitive-transaction.md, semantic/semantic-consistency.md, core/task-system.md, core/repository-model.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/cognitive-state.md
+```yaml
+title: Cognitive State
+task_type: design
+priority: recommended
+reading_order: 6
+status: Future
+concepts:
+  - Core Distinction
+  - Components
+  - Epistemic Discipline
+  - Cognitive Integrity
+  - Lifecycle
+depends_on: [semantic/world-state.md, semantic/semantic-agent.md, semantic/state-model.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/context-compiler.md
+```yaml
+title: Context Compiler
+task_type: design
+priority: recommended
+reading_order: 7
+status: Partial
+concepts:
+  - Inputs
+  - Output
+  - Projection
+  - Context Selection
+  - Conversation
+depends_on: [semantic/semantic-world.md, semantic/semantic-block.md, semantic/cognitive-state.md, semantic/semantic-memory.md, adr/0008-graph-projected-worker-context.md, architecture/smart-compaction.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/interaction-routing.md
+```yaml
+title: Interaction Routing
+task_type: design
+priority: recommended
+reading_order: 8
+status: Future
+concepts:
+  - Principle
+  - Interaction Classes
+  - Scope
+  - Simple vs Complex
+  - Task Injection
+depends_on: [semantic/semantic-world.md, semantic/state-model.md, semantic/cognitive-transaction.md, agents/interaction-model.md, adr/0006-chat-delegates-coding-tasks.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/state-model.md
+```yaml
+title: State Model
+task_type: design
+priority: recommended
+reading_order: 9
+status: Future
+concepts:
+  - Layers
+  - World
+  - Task
+  - Cognitive
+  - Interaction
+depends_on: [semantic/world-state.md, semantic/cognitive-state.md, semantic/interaction-routing.md, core/task-system.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/semantic-consistency.md
+```yaml
+title: Semantic Consistency
+task_type: design
+priority: recommended
+reading_order: 10
+status: Future
+concepts:
+  - Single Authority
+  - Versioned State
+  - Optimistic Cognitive Consistency
+  - Semantic Consistency
+  - Conflict
+depends_on: [semantic/world-state.md, semantic/cognitive-transaction.md, core/consistency-model.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/cognitive-transaction.md
+```yaml
+title: Cognitive Transaction
+task_type: design
+priority: recommended
+reading_order: 11
+status: Future
+concepts:
+  - Model
+  - Optimistic Cognition
+  - Preconditions
+  - World Mutation
+  - Outcomes
+depends_on: [semantic/semantic-consistency.md, semantic/world-state.md, semantic/causal-graph.md, core/workflow.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/evidence-graph.md
+```yaml
+title: Evidence Graph
+task_type: design
+priority: recommended
+reading_order: 12
+status: Future
+concepts:
+  - Model
+  - Evidence Types
+  - Verification
+  - Adversarial Verification
+  - Unknown
+depends_on: [semantic/verification-model.md, semantic/semantic-block.md, semantic/causal-graph.md, core/workflow.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/causal-graph.md
+```yaml
+title: Causal Graph
+task_type: design
+priority: recommended
+reading_order: 13
+status: Future
+concepts:
+  - Nodes
+  - Edges
+  - Use Cases
+  - Interruption
+depends_on: [semantic/evidence-graph.md, semantic/cognitive-transaction.md, core/event-system.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/semantic-agent.md
+```yaml
+title: Semantic Agent
+task_type: design
+priority: recommended
+reading_order: 14
+status: Future
+concepts:
+  - Boundary
+  - Agent Output
+  - Capability
+  - Handoff
+  - Agent model extension
+depends_on: [semantic/cognitive-state.md, semantic/verification-model.md, semantic/context-compiler.md, agents/agent-model.md, core/security-model.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/verification-model.md
+```yaml
+title: Verification Model
+task_type: design
+priority: recommended
+reading_order: 15
+status: Future
+concepts:
+  - Principle
+  - Verification Paths
+  - Independent Verification
+  - Prover / Falsifier
+  - Result States
+depends_on: [semantic/evidence-graph.md, semantic/semantic-agent.md, core/workflow.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
+### semantic/semantic-memory.md
+```yaml
+title: Semantic Memory
+task_type: design
+priority: recommended
+reading_order: 16
+status: Future
+concepts:
+  - Memory Is Not Context
+  - Stored Objects
+  - Retrieval
+  - Consolidation
+  - Memory architecture
+depends_on: [semantic/semantic-block.md, semantic/context-compiler.md, agents/memory-model.md, adr/0010-semantic-world-direction.md]
+referenced_by: [architecture/architecture.md, adr/0010-semantic-world-direction.md]
+contains_decisions: false
+```
+
 ## Development Documents
 
 ### quality/testing-strategy.md
@@ -913,6 +1202,23 @@ referenced_by: [core/security-model.md, agents/interaction-model.md, adr/0005-da
 contains_decisions: true
 ```
 
+### adr/0010-semantic-world-direction.md
+```yaml
+title: ADR-0010 Semantic World as the Architectural Direction
+task_type: decision
+priority: required
+reading_order: 10
+status: Accepted
+concepts:
+  - Decision: Context becomes a projection of structured, versioned world state; the runtime stays the authority
+  - Decision: Existing runtime is the substrate; old pages absorb improvements; docs/semantic holds the design
+  - Decision: Semantic memory supersedes the memory hierarchy design
+  - Open questions: semantic state write granularity, first-action judgment
+depends_on: [semantic/overview.md, architecture/architecture.md, agents/memory-model.md, vision/roadmap.md, adr/0007-syntactic-code-graph.md, adr/0008-graph-projected-worker-context.md]
+referenced_by: [architecture/architecture.md, agents/memory-model.md, agents/agent-model.md, core/consistency-model.md, vision/roadmap.md, semantic/overview.md]
+contains_decisions: true
+```
+
 ---
 
 ## Reading Paths
@@ -946,6 +1252,19 @@ vision/vision.md
   → core/scheduler.md
   → operations/knowledge-compression.md
   → architecture/smart-compaction.md
+```
+
+### Semantic World (Future direction)
+```
+adr/0010-semantic-world-direction.md
+  → semantic/overview.md
+  → semantic/semantic-world.md
+  → semantic/context-compiler.md
+  → semantic/world-state.md
+  → semantic/cognitive-transaction.md
+  → semantic/evidence-graph.md
+  → semantic/semantic-memory.md
+  → vision/roadmap.md
 ```
 
 ### Implementation (Phase 1-2)

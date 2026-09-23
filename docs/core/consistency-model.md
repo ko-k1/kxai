@@ -10,7 +10,7 @@ reading_order: 5
 # Consistency model
 
 Status: **Current file-level behavior with Future semantic design** as of
-2026-07-26.
+2026-09-24.
 
 ## Current behavior
 
@@ -58,10 +58,27 @@ handled errors, not a durable cross-process transaction log.
 
 ## Future design
 
-Semantic locking, stable versioned reads, automatic rebase, multi-level
-conflict detection, distributed leases, and configurable consistency levels
-remain **Future** product work. The experimental semantic crate is deliberately
-disconnected and cannot supply these capabilities.
+**Future.** The current optimistic check generalizes from file bytes to the
+world an agent reasoned about ([ADR-0010](../adr/0010-semantic-world-direction.md)):
+
+- **Versioned world.** State changes advance a world version; an agent records
+  the version, entity versions, assumptions, and evidence it reasoned against.
+- **Validate before commit.** A proposal commits only if those preconditions
+  still hold — today's original-content hash is the byte-level special case.
+  Otherwise the runtime re-observes, then rebases or replans; it does not
+  retry blindly.
+- **Explicit conflict.** Contradicting evidence produces a `CONFLICT` state,
+  never silent last-write-wins for semantic claims.
+- **Dependency-aware invalidation.** A change suspends or replans only the
+  work that depends on what changed, instead of stopping everything.
+
+See [Semantic Consistency](../semantic/semantic-consistency.md) and
+[Cognitive Transaction](../semantic/cognitive-transaction.md). Semantic locks
+([ADR-0003](../adr/0003-semantic-locking.md)), stable snapshot reads,
+distributed leases, and configurable consistency levels also remain Future.
+The semantic crate now serves the syntactic code graph
+([ADR-0007](../adr/0007-syntactic-code-graph.md)); it resolves no types and
+supplies none of these capabilities.
 
 See [Repository Model](repository-model.md), [Security Model](security-model.md),
 and [Semantic Indexing](../operations/semantic-indexing.md).
@@ -69,6 +86,7 @@ and [Semantic Indexing](../operations/semantic-indexing.md).
 ## Related documents
 
 - [Scheduler](scheduler.md)
+- [Semantic Consistency](../semantic/semantic-consistency.md) (Future)
 - [Workflow](workflow.md)
 - [Repository Model](repository-model.md)
 - [Semantic indexing](../operations/semantic-indexing.md)

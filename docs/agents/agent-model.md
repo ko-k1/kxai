@@ -10,7 +10,7 @@ reading_order: 1
 # Agent Model
 
 Status: **Future general-agent design with a limited Current code-worker and
-coordinator subset** as of 2026-07-26.
+coordinator subset** as of 2026-09-24.
 
 > **⚠️ Aspirational design document.** The full agent hierarchy (Coordinator, Domain Lead),
 > lifecycle FSM with 8 states, and suspension mechanism described here are **not yet implemented**.
@@ -114,10 +114,35 @@ and retry.
 ```
 On matching event: if spawn conditions met → spawn, assign capabilities,
 assemble context, execute; else queue for later.
-On validation failure: if retries remain → Retry (escalate model tier,
-reassemble context with errors, re-execute); else RetryExhausted →
-escalate to human with task + error history.
+On validation failure: first determine whether the world changed or the
+hypothesis was wrong. World changed → re-observe and rebase or replan.
+Hypothesis wrong, retries remaining → Retry (escalate model tier, reassemble
+context with errors, re-execute); else RetryExhausted → escalate to human
+with task + error history.
 ```
+
+## Semantic extension
+
+**Future** ([ADR-0010](../adr/0010-semantic-world-direction.md); detail in
+[Semantic Agent](../semantic/semantic-agent.md)). The actor model above stays;
+agents gain an explicit relation to the shared world:
+
+- **Two separate axes.** Execution state (running, suspended, completed,
+  failed) is tracked apart from cognitive state (known, unknown, hypothesis,
+  stale, conflict). One enum must not encode both.
+- **Text grants no authority.** Capabilities bound what an agent may observe,
+  propose, or execute; a valid-looking instruction from a model changes
+  nothing until the runtime validates it. This is already how code workers
+  run.
+- **Compiled context.** Agents receive a projection chosen by the
+  [Context Compiler](../semantic/context-compiler.md), never an omniscient
+  transcript; the worker code map is the first such projection.
+- **Semantic handoff.** A handoff passes task, entity, state, evidence,
+  unknowns, assumptions, dependencies, and intent by reference, so the
+  receiver does not reconstruct them from history.
+- **Results are evidence.** Agent output enters the
+  [Evidence Graph](../semantic/evidence-graph.md) and may need independent or
+  deterministic verification before it counts as fact.
 
 ---
 
@@ -126,6 +151,7 @@ escalate to human with task + error history.
 | Document | Relationship |
 |----------|-------------|
 | [Architecture](../architecture/architecture.md) | The hierarchy and event bus agents operate on |
+| [Semantic Agent](../semantic/semantic-agent.md) | Future semantic extension of agents |
 | [Event System](../core/event-system.md) | Message types and event bus for agent communication |
 | [Security Model](../core/security-model.md) | Capability enforcement and confirmation policy |
 | [Workflow](../core/workflow.md) | How agents participate in the end-to-end flow |

@@ -31,19 +31,29 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Suspension mechanism | ⚪ Design | No agent suspension exists. Cancellation sends shutdown message; no resume/pause. |
 | Spawn conditions (complexity, impact) | ⚪ Design | All tasks are treated equally; no complexity scoring. |
 
-## Memory (aspirational: docs/agents/memory-model.md)
+## Memory (design: docs/semantic/semantic-memory.md)
+
+The earlier memory hierarchy (Global/Domain/Task/Ephemeral layers, L1–L3
+cache, 7-step context assembly) was superseded by semantic memory in ADR-0010
+and is no longer tracked.
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| `MemoryStore` trait | 🟡 Partial | Trait defined in `crates/agents/src/memory.rs` but has no implementations. |
-| Global Memory (persistent SQL) | ⚪ Design | Not implemented. |
-| Domain Memory (per-lead) | ⚪ Design | Not implemented. |
-| Task Memory (per-worker) | ⚪ Design | Not implemented. |
-| Ephemeral Context | ⚪ Design | Not implemented. |
-| Structural Memory (tree-sitter AST) | 🟡 Partial | The syntactic code graph (ADR-0007) answers chat-tool queries and projects a code map into each task worker's context (ADR-0008). |
-| Episodic Memory (append-only log) | ⚪ Design | Not implemented. |
-| Context Assembly algorithm (7-step) | 🟡 Partial | Worker receives its files, Cargo.toml, and a bounded code map of callers/callees from the code graph (ADR-0008). No pruning of file content or relevance scoring. |
-| Cache strategy (L1/L2/L3) | ⚪ Design | Not implemented. |
+| `MemoryStore` trait | 🟡 Partial | Trait defined in `crates/core/src/memory/mod.rs` with the old layer names; no implementations. |
+| Structural memory (tree-sitter) | 🟡 Partial | The syntactic code graph (ADR-0007) answers chat-tool and worker queries and projects a code map into each task worker's context (ADR-0008). |
+| Semantic memory (blocks, entities, evidence, decisions, failures, unknowns) | ⚪ Design | Not implemented. |
+
+## Semantic World (design: docs/semantic/, ADR-0010)
+
+| Component | Status | Reality |
+|-----------|--------|---------|
+| Context Compiler | 🟡 Partial | The worker code map is the first projection: bounded, provenance-tagged, and explicit about what it could not cover. No general compiler. |
+| Semantic World, world state, world versions | ⚪ Design | Authoritative state exists per subsystem (tasks, repository snapshots, event journal) with no single world version. |
+| Semantic blocks and entities | ⚪ Design | Code symbols exist in the code graph; they are not entities. |
+| Cognitive state and cognitive transactions | ⚪ Design | Byte-level optimistic commit (original-content hashes) is the only precursor. |
+| Evidence graph and verification | ⚪ Design | The validation pipeline is a deterministic judge for code changes; code-graph edges carry provenance. |
+| Causal graph | ⚪ Design | Event records can name a parent event; no typed causal edges. |
+| Interaction routing | ⚪ Design | Chat turns delegate coding tasks by model choice; no deterministic router. |
 
 ## Semantic Analysis (partial: docs/operations/semantic-indexing.md)
 

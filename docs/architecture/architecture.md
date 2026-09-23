@@ -1,7 +1,7 @@
 ---
 title: Architecture
 tags: [core, system-structure, daemon, client]
-related: [../vision/vision.md, ../core/event-system.md, project-structure.md, ../agents/conversational-agent.md]
+related: [../vision/vision.md, ../core/event-system.md, project-structure.md, ../agents/conversational-agent.md, ../semantic/overview.md, ../adr/0010-semantic-world-direction.md]
 glossary: [Daemon, DaemonClient, Event Bus, Runtime, Scheduler, Repository, SamplingBackend]
 priority: required
 reading_order: 2
@@ -9,7 +9,8 @@ reading_order: 2
 
 # Architecture
 
-Status: **Current** as of 2026-09-22.
+Status: **Current runtime, with the Future semantic direction mapped onto it** as of
+2026-09-24.
 
 ## Running forms
 
@@ -36,6 +37,46 @@ and TUI run chat turns in the daemon
 ([ADR-0005](../adr/0005-daemon-owned-agent-loop.md)); a turn that may write and
 execute can hand a coding task to the pipeline with `run_coding_task`
 ([ADR-0006](../adr/0006-chat-delegates-coding-tasks.md)).
+
+## Core principle
+
+> AI is cognition, not infrastructure.
+
+The runtime owns state, scheduling, dependency management, permissions,
+persistence, validation, eventing, consistency, and every state change.
+Models own interpretation, reasoning, hypotheses, planning, and language. A
+model proposes; the runtime validates and commits. Everything below applies
+this split, and the [Semantic World](../semantic/overview.md) direction
+([ADR-0010](../adr/0010-semantic-world-direction.md)) extends it from files
+and tasks to what agents know.
+
+## Layers: today and the semantic direction
+
+```text
+            Interaction routing                         Future
+                   │
+            Semantic World ── world state, entities,    Future
+                   │          blocks, evidence, causal history
+            Context Compiler ─────────────────────────  Partial: worker code map
+                   │
+            Agents / models → intent, proposal          Current (code workers, chat turns)
+                   │
+            Runtime validation → commit                 Current (workflow, capabilities)
+                   │
+            Observation → event journal, repository     Current (volatile journal, snapshots)
+```
+
+| Layer | Status | Today |
+|---|---|---|
+| [Interaction routing](../semantic/interaction-routing.md) | Future | Chat turns delegate by model choice (`run_coding_task`) |
+| [Semantic World](../semantic/semantic-world.md), [world state](../semantic/world-state.md) | Future | Authoritative state exists per subsystem, with no world version |
+| [Context Compiler](../semantic/context-compiler.md) | Partial | The [worker code map](../adr/0008-graph-projected-worker-context.md), over the [code graph](../adr/0007-syntactic-code-graph.md) |
+| [Cognitive transactions](../semantic/cognitive-transaction.md), [consistency](../core/consistency-model.md) | Future over Current | Original-content hashes checked before commit |
+| [Evidence](../semantic/evidence-graph.md) and [verification](../semantic/verification-model.md) | Future over Current | The validation pipeline judges code changes |
+| [Causal graph](../semantic/causal-graph.md) | Future | Cursor-ordered event journal with optional parent events |
+| [Semantic memory](../semantic/semantic-memory.md) | Future | None |
+
+The rest of this page describes the Current layers.
 
 ## Core runtime
 
@@ -258,6 +299,8 @@ application/core interfaces.
 ## Related documents
 
 - [Project structure](project-structure.md)
+- [Semantic architecture overview](../semantic/overview.md) (Future direction)
+- [ADR-0010: Semantic World as the architectural direction](../adr/0010-semantic-world-direction.md)
 - [Event system](../core/event-system.md)
 - [Repository model](../core/repository-model.md)
 - [Workflow](../core/workflow.md)

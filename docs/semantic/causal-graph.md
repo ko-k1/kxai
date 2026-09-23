@@ -1,0 +1,94 @@
+---
+title: Causal Graph
+tags: [semantic-world, causality, provenance, history]
+related: [evidence-graph.md, cognitive-transaction.md, ../core/event-system.md]
+glossary: [Causal Graph]
+priority: recommended
+reading_order: 13
+---
+
+# Causal Graph
+
+Status: **Future design, proposed; nothing of it is built** as of 2026-09-24.
+
+This page is part of the [Semantic World proposal](overview.md), accepted as the architectural direction by [ADR-0010](../adr/0010-semantic-world-direction.md). It describes intended behavior; the current runtime is described by the pages it links to.
+
+## Purpose
+
+The Causal Graph records why state or events followed from previous state, actions, observations, decisions, and mutations.
+
+A log answers "what happened". A causal graph additionally represents "what led to it".
+
+## Nodes
+
+Possible nodes:
+
+```text
+Observation
+Action
+Decision
+State Change
+Task
+Agent Result
+Failure
+User Interaction
+Evidence
+```
+
+## Edges
+
+Possible relationships:
+
+```text
+caused_by
+depends_on
+observed_after
+invalidated_by
+derived_from
+verified_by
+supersedes
+triggered_by
+```
+
+## Use Cases
+
+- task diagnosis
+- failure analysis
+- impact analysis
+- state reconstruction
+- agent handoff
+- interruption handling
+- provenance
+- explaining why a result exists
+
+## Interruption
+
+A user mutation can become a causal node:
+
+```text
+User Interaction
+      ↓
+World Mutation
+      ↓
+Affected Entity
+      ↓
+Invalidated Task Assumption
+      ↓
+Replan
+```
+
+## Summary
+
+The Causal Graph complements the event journal by preserving causal relationships needed for reasoning and recovery.
+
+## What exists today
+
+The [event journal](../core/event-system.md) records what happened, in
+cursor order, and an event record can name a parent event. It is bounded and
+volatile, and has no typed causal edges.
+
+## Related documents
+
+- [Evidence Graph](evidence-graph.md)
+- [Cognitive Transaction](cognitive-transaction.md)
+- [Event system](../core/event-system.md)

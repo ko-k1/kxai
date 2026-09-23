@@ -7,6 +7,17 @@ last_updated: 2026-09-23
 
 ## Active
 
+### T-044: Semantic World architecture docs (ADR-0010)
+- **Status**: ✅ done | **Priority**: high | **Area**: docs
+- **Desc**: Brought the proposed semantic architecture into `docs/semantic/`
+  (16 pages, conformed to the document manifest, each labelled Future or
+  Partial with what exists today), accepted it as the direction in ADR-0010,
+  mapped it onto the current runtime in `architecture/architecture.md`, merged
+  its better parts into the consistency, agent, and memory models and the
+  roadmap, and superseded the old memory hierarchy.
+- **Acceptance passed**: local-link check across all docs; every factual
+  "exists today" note checked against code or an existing page.
+
 ### T-043: Daemon lifecycle: background start and health probe
 - **Status**: ✅ done | **Priority**: low | **Area**: daemon
 - **Desc**: `kotelid --daemonize` relaunches itself detached (Windows

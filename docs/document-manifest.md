@@ -25,6 +25,7 @@ any document, follow this manifest.
 | `quality/` | Testing, error handling, failure modes, coding restrictions |
 | `operations/` | Observability, model routing, deploy runbooks, indexing |
 | `mcp/` | MCP tools, resources, sampling, server architecture |
+| `semantic/` | The Future Semantic World design (ADR-0010); every page labelled Future or Partial |
 | `adr/` | Architecture Decision Records (immutable once accepted) |
 | `migrations/` | Breaking-change migration contracts (consolidated guides only; remove once superseded) |
 | `generated/` | Generated output only — never edit by hand |

@@ -35,6 +35,11 @@ and exchange length-prefixed JSON frames.
          HTTP clients → kotelid :42138 → REST API + SSE event stream + SPA dashboard
 ```
 
+How human input will be routed — answer, new task, task injection, world
+mutation — is a separate Future design:
+[Interaction Routing](../semantic/interaction-routing.md). This page covers the
+client surfaces that exist.
+
 ## TCP IPC Protocol
 
 Listens on `127.0.0.1:42137` (configurable). Each frame: 4-byte u32LE length,

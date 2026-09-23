@@ -70,6 +70,10 @@ budget (default 4000), and mark over-budget items "available on request".
 | Task Memory | Full content for targets; summaries for dependencies | 10:1 |
 | Ephemeral | Current reasoning chain only | 1:1 |
 
+The memory layers named above (Domain, Task) are from the memory hierarchy that
+[ADR-0010](../adr/0010-semantic-world-direction.md) superseded; the ratios still
+describe compression targets for the [Context Compiler](../semantic/context-compiler.md).
+
 ## Context Assembly Flow
 
 Task created → scope determined → semantic index consulted → dependency graph

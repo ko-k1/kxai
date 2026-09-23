@@ -57,6 +57,8 @@ node to a child. No signed grant or MCP verification path exists today.
 
 **Capability Security** — The security model where agents have explicit, scoped permissions enforced at every operation.
 
+**Causal Graph** — *(Future)* Typed relations recording why a state or event followed from earlier state, actions, observations, and decisions. See [semantic/causal-graph.md](semantic/causal-graph.md).
+
 **CCR (Compress-Cache-Retrieve)** — *(Not implemented)* A proposed compaction
 pattern where original payloads are stored by hash and compacted text refers
 to them through a retrieval marker. Phase 10 removed the uncalled TUI helper
@@ -102,6 +104,12 @@ shared model/tool loop against a capability-scoped repository, and returns
 deterministically ordered file changes. It is intentionally not a
 general-purpose knowledge worker.
 
+**Cognitive Integrity** — *(Future)* How far an agent's recognized world stays consistent with authoritative World State. See [semantic/cognitive-state.md](semantic/cognitive-state.md).
+
+**Cognitive State** — *(Future)* What an agent knows, believes, assumes, hypothesizes, and intends; may be wrong, unlike World State. See [semantic/cognitive-state.md](semantic/cognitive-state.md).
+
+**Cognitive Transaction** — *(Future)* Reasoning against a world version whose preconditions are validated before commit; on mismatch the runtime re-observes, then rebases or replans. See [semantic/cognitive-transaction.md](semantic/cognitive-transaction.md).
+
 **Commit** — The act of merging a validated change proposal into the main codebase.
 
 **Complexity Score** — *(Design / not implemented)* A proposed deterministic
@@ -112,7 +120,9 @@ exists in code; `TaskBudget` covers tokens, duration, and retries only.
 
 **Context** — The information passed to an agent/LLM for a task. Composed from memory layers and compressed by the knowledge compression pipeline.
 
-**Context Assembly** — The process of constructing the optimal context for a task from the memory hierarchy.
+**Context Assembly** — *(Superseded design, [ADR-0010](adr/0010-semantic-world-direction.md))* Constructing a task's context from the withdrawn memory hierarchy. See Context Compiler.
+
+**Context Compiler** — *(Partial)* The boundary that projects structured state into the bounded context of one model call. The worker Code Map is its first projection. See [semantic/context-compiler.md](semantic/context-compiler.md).
 
 **Context Pollution** — Degradation of AI response quality caused by irrelevant or outdated information in the context.
 
@@ -140,7 +150,7 @@ exists in code; `TaskBudget` covers tokens, duration, and retries only.
 
 **Domain Lead** — *(Design / not yet implemented)* A long-lived agent that owns domain context. Not implemented.
 
-**Domain Memory** — *(Design / not yet implemented)* The memory layer containing domain-specific knowledge. Not implemented — `MemoryStore` trait exists but has no implementation.
+**Domain Memory** — *(Superseded design, [ADR-0010](adr/0010-semantic-world-direction.md))* A layer of the withdrawn memory hierarchy. See Semantic Memory.
 
 ## E
 
@@ -149,11 +159,13 @@ definition: `qualified`, `self method`, `by name`, or `macro`. Method calls on
 any other value match by method name only and are summarized rather than
 listed, because syntax cannot see the receiver's type.
 
+**Entity** — *(Future)* A stable semantic subject — service, task, requirement, bug — whose identity survives changes to its description, state, or evidence. See [semantic/entity-model.md](semantic/entity-model.md).
+
 **Escalation** — The process of delegating a tool call from a child node to its parent when the child lacks the required capability. The parent executes the operation on behalf of the child and returns the result.
 
-**Ephemeral Context** — The current LLM context window. Discarded after each inference call.
+**Ephemeral Context** — *(Superseded design, [ADR-0010](adr/0010-semantic-world-direction.md))* The per-call context layer of the withdrawn memory hierarchy. See Context Compiler.
 
-**Episodic Memory** — Records of past events and outcomes. Used to avoid repeating past mistakes.
+**Episodic Memory** — *(Superseded design, [ADR-0010](adr/0010-semantic-world-direction.md))* Past outcomes in the withdrawn memory hierarchy; semantic memory keeps decisions, failures, and events as blocks. See Semantic Memory.
 
 **Event** — A typed message on the event bus representing something that happened in the system.
 
@@ -165,6 +177,8 @@ not depend on live event delivery.
 append-only sequence. Current koteli does not use event sourcing; its bounded
 volatile journal supports observation replay only.
 
+**Evidence Graph** — *(Future)* How claims are supported, challenged, verified, or left unresolved. See [semantic/evidence-graph.md](semantic/evidence-graph.md).
+
 ## F
 
 **Failure Mode** — A specific way the system can fail. Each failure mode has defined detection, recovery, and prevention mechanisms.
@@ -173,7 +187,7 @@ volatile journal supports observation replay only.
 
 ## G
 
-**Global Memory** — *(Design / not yet implemented)* The top-level memory layer. Not implemented.
+**Global Memory** — *(Superseded design, [ADR-0010](adr/0010-semantic-world-direction.md))* The top layer of the withdrawn memory hierarchy. See Semantic Memory.
 
 ## H
 
@@ -182,6 +196,8 @@ volatile journal supports observation replay only.
 ## I
 
 **Impact Analysis** — *(Design / not yet implemented)* Deterministic analysis of what breaks if a given file/symbol changes. Requires semantic index.
+
+**Interaction Class** — *(Future)* What a human input is to the runtime: an answer, a new task, a task injection, a world mutation, or a system command. See [semantic/interaction-routing.md](semantic/interaction-routing.md).
 
 **Isolation** — The principle that workers operate on isolated snapshots and cannot interfere with each other.
 
@@ -207,7 +223,7 @@ No Log Store or `log/*` MCP tools exist today.
 
 **MCP (Model Context Protocol)** — *(Design / not yet implemented in this form)* A protocol layer for AI tools. Current koteli uses a simpler TCP IPC protocol (length-prefixed JSON) for daemon-client communication and a `SamplingBackend` trait for LLM abstraction. MCP integration is planned for the distributed phase.
 
-**Memory Hierarchy** — *(Design / not yet implemented)* Planned 4-layer memory structure. Only `MemoryStore` trait interface exists.
+**Memory Hierarchy** — *(Superseded design, [ADR-0010](adr/0010-semantic-world-direction.md))* The earlier four-layer memory design; only the `MemoryStore` trait interface exists. See Semantic Memory.
 
 **Memory Pollution** — See Context Pollution.
 
@@ -278,6 +294,10 @@ policy.
 
 **Scheduler** — The deterministic component that manages task ordering, resource allocation, and execution planning.
 
+**Semantic Agent** — *(Future)* An agent that exchanges structured semantic state — observations, claims, hypotheses, intents — with the runtime instead of raw conversation alone. See [semantic/semantic-agent.md](semantic/semantic-agent.md).
+
+**Semantic Block** — *(Future)* The persistent unit of structured information: content with meaning, provenance, scope, state, and relations. See [semantic/semantic-block.md](semantic/semantic-block.md).
+
 **Semantic Conflict** — A conflict where a change breaks a meaning-level contract (trait, interface, schema) even if no file lines overlap.
 
 **Semantic Index** — The deterministic code-understanding layer. Today it is
@@ -287,7 +307,11 @@ analysis, and a persisted cache are Future.
 **Semantic Lock** — *(Future)* A proposed lock on a meaning-level resource.
 No semantic lock manager exists today.
 
-**Semantic Memory** — High-level knowledge about coding style, architecture decisions, and design tradeoffs.
+**Semantic Memory** — *(Future)* Durable, provenance-carrying semantic blocks, entities, evidence, decisions, failures, and unknowns, from which the Context Compiler projects model context. Supersedes the memory hierarchy. See [semantic/semantic-memory.md](semantic/semantic-memory.md).
+
+**Semantic State** — *(Future)* The epistemic status of a semantic object: `UNKNOWN`, `UNVERIFIED`, `PARTIAL`, `VERIFIED`, `FAILED`, `CONFLICT`, `STALE`, or `SUPERSEDED`. See [semantic/semantic-world.md](semantic/semantic-world.md).
+
+**Semantic World** — *(Future)* The shared, structured, versioned representation of the environment koteli operates in; context is a projection of it. See [semantic/overview.md](semantic/overview.md) and ADR-0010.
 
 **Smart Compaction** — The former name for an uncalled prototype family
 removed in Phase 10. Current TUI compaction performs whole-turn split,
@@ -313,7 +337,9 @@ Future, not dormant production code.
 
 **Task Graph** — The DAG of task dependencies. The scheduler traverses this graph to determine execution order.
 
-**Task Memory** — Task-specific context assembled fresh for each task. Discarded on completion.
+**Task Injection** — *(Future)* Work a user adds while a task runs, becoming a task or dependency rather than transcript text. See [semantic/interaction-routing.md](semantic/interaction-routing.md).
+
+**Task Memory** — *(Superseded design, [ADR-0010](adr/0010-semantic-world-direction.md))* A layer of the withdrawn memory hierarchy. See Context Compiler.
 
 **Token Budget** — A limit on the number of LLM tokens a task can consume. Prevents token runaway.
 
@@ -331,6 +357,10 @@ Future, not dormant production code.
 
 **tree-sitter** — *(Proposed)* The parser framework intended for deterministic AST parsing and semantic analysis. Not currently a workspace dependency.
 
+## U
+
+**Unknown** — *(Future)* An explicit record that knowledge is missing; actionable, and never silently turned into true, false, or failure. See [semantic/semantic-block.md](semantic/semantic-block.md).
+
 ## V
 
 **Validation Pipeline** — The multi-stage deterministic check (AST → TypeCheck → Lint → Security → Tests) before any merge.
@@ -347,7 +377,11 @@ behavior is `CodeWorkerAgent`, which accepts one writable file scope.
 catalog, model context, prompt, budget, clock, and event sink assembled before
 execution.
 
-**Working Memory** — The current task's active reasoning state. Ephemeral and task-scoped.
+**Working Memory** — *(Superseded design, [ADR-0010](adr/0010-semantic-world-direction.md))* A memory type of the withdrawn memory hierarchy. See Cognitive State.
+
+**World State** — *(Future)* The runtime's authoritative, versioned state of what it controls; only the runtime changes it. See [semantic/world-state.md](semantic/world-state.md).
+
+**World Version** — *(Future)* The identity of one World State; reasoning records the version it read, and commits check it. See [semantic/world-state.md](semantic/world-state.md).
 
 ## Related documents
 

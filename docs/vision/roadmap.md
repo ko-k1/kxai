@@ -10,7 +10,7 @@ reading_order: 1
 # Roadmap
 
 Status: **Current product roadmap with explicit implementation labels** as of
-2026-09-23.
+2026-09-24.
 
 The numbered product phases on this page predate the separate
 [package-by-package refactoring plan](../../plans/package-by-package-refactoring-plan.md);
@@ -28,6 +28,7 @@ labels describe product scope, not release promises:
 | Phase 2: Node Graph | Partial; TUI only |
 | Phase 3: General Tools | Partial; web tools only |
 | Phase 4: Advanced Orchestration | Future |
+| Semantic World track (S1–S5) | Future; first Context Compiler slice built |
 
 ## Refactoring status
 
@@ -180,6 +181,45 @@ Status: **Future**.
 - [ ] Agent output sharing
 - [ ] Collaborative orchestration
 
+## Semantic World track
+
+Status: **Future**, the architectural direction accepted by
+[ADR-0010](../adr/0010-semantic-world-direction.md); design in
+[`docs/semantic/`](../semantic/overview.md). It runs beside the product phases
+above: they decide what koteli does, this track decides how it knows.
+
+```text
+Agent runtime → orchestration → Semantic World → context compilation
+  → cognitive transactions → persistent, verifiable cognition
+```
+
+### S1 Semantic foundation
+- [ ] [Semantic World](../semantic/semantic-world.md), [semantic blocks](../semantic/semantic-block.md), [entities](../semantic/entity-model.md), and versioned [world state](../semantic/world-state.md)
+- [ ] Explicit `UNKNOWN`, `CONFLICT`, and `STALE` states with provenance
+- [x] Structural code entities as a syntactic graph with edge provenance ([ADR-0007](../adr/0007-syntactic-code-graph.md)) — a precursor, not yet entities
+
+### S2 Cognitive boundary
+- [ ] [Cognitive state](../semantic/cognitive-state.md), the [semantic agent](../semantic/semantic-agent.md) interface, and [interaction routing](../semantic/interaction-routing.md)
+- [ ] Task vs conversation separation
+- [x] First [Context Compiler](../semantic/context-compiler.md) projection: the worker code map ([ADR-0008](../adr/0008-graph-projected-worker-context.md))
+
+### S3 Verification and consistency
+- [ ] [Evidence graph](../semantic/evidence-graph.md), [causal graph](../semantic/causal-graph.md), and [cognitive transactions](../semantic/cognitive-transaction.md)
+- [ ] Versioned world state and dependency-aware invalidation
+- [ ] Adversarial verification (prover, falsifier, deterministic judge)
+
+### S4 Runtime integration
+- [ ] Semantic objects on the event system, scheduler, repository, and task projections
+- [ ] Semantic handoff between agents and [semantic memory](../semantic/semantic-memory.md) with lifecycle management
+
+### S5 Adaptive orchestration
+- [ ] Capability profiling and model routing on measured task characteristics
+- [ ] Specialized agents
+- [ ] Lightweight routing for simple interactions; full orchestration only for complex tasks
+
+The goal is not to make every interaction complex, but to make complexity
+available when a task needs it while conversation and simple tasks stay cheap.
+
 ## Anti-Patterns to Avoid
 
 - Building distributed features before the single-process version works
@@ -194,5 +234,6 @@ Status: **Future**.
 ## Related documents
 
 - [Vision](../vision/vision.md)
+- [Semantic architecture overview](../semantic/overview.md)
 - [Architecture](../architecture/architecture.md)
 - [Node graph — live agent orchestration visualization](../operations/node-graph.md)
