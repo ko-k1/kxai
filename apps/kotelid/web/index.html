@@ -660,10 +660,29 @@ function updateEventLog(ev, eventName, payload, taskNid) {
   el.scrollTop = el.scrollHeight;
 }
 
+// A session ends when the daemon restarts: each start has a new token, so
+// the old cookie no longer admits this page. Say how to get back in.
+let sessionOver = false;
+function sessionEnded() {
+  if (sessionOver) return;
+  sessionOver = true;
+  if (eventSource) eventSource.close();
+  document.body.textContent = '';
+  const note = document.createElement('p');
+  note.style.cssText = 'font-family: sans-serif; padding: 2rem;';
+  note.textContent = 'This dashboard session has ended, most likely because the daemon ' +
+    'restarted. Run `koteli dashboard` and open the new link.';
+  document.body.appendChild(note);
+}
+
 // Fetch /api/status every 5 seconds
 async function refreshStatus() {
   try {
     const r = await fetch('/api/status');
+    if (r.status === 401) {
+      sessionEnded();
+      return;
+    }
     const s = await r.json();
     document.getElementById('stat-running').innerHTML = `▶ running: ${s.running_tasks}`;
     document.getElementById('stat-queued').innerHTML = `⏳ queued: ${s.queued_tasks}`;

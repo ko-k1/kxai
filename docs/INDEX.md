@@ -386,8 +386,9 @@ concepts:
   - Command and shell policy
   - Exact validation/commit binding
   - Trust assumptions, secret/network limits, and no OS sandbox
-depends_on: [agents/agent-model.md, core/repository-model.md]
-referenced_by: [architecture/configuration.md, quality/failure-mode.md]
+  - Daemon client authentication with a per-start token
+depends_on: [agents/agent-model.md, core/repository-model.md, adr/0009-authenticated-daemon-clients.md]
+referenced_by: [architecture/configuration.md, quality/failure-mode.md, adr/0009-authenticated-daemon-clients.md]
 contains_decisions: false
 ```
 
@@ -508,11 +509,12 @@ concepts:
   - TCP IPC protocol (length-prefixed JSON frames)
   - Project → user-wide → default endpoint discovery
   - Disconnect checkpoints and snapshot-resync gap recovery
-  - CLI commands (task, agent, chat, start, status, trace, log, config, metrics)
+  - CLI commands (task, agent, chat, start, status, dashboard, trace, log, config, metrics)
   - TUI terminal dashboard (Ratatui)
   - HTTP REST API + SSE event stream + SPA dashboard
-depends_on: [architecture/architecture.md, architecture/configuration.md]
-referenced_by: []
+  - Client authentication (TCP `authenticate`, HTTP login link and session cookie)
+depends_on: [architecture/architecture.md, architecture/configuration.md, adr/0009-authenticated-daemon-clients.md]
+referenced_by: [adr/0009-authenticated-daemon-clients.md]
 contains_decisions: false
 ```
 
@@ -892,6 +894,22 @@ concepts:
   - Consequences: Worker creation waits at most 1 s for the index, map reflects disk not the worker's overlay, Rust only
 depends_on: [adr/0007-syntactic-code-graph.md, agents/worker-agent.md, operations/semantic-indexing.md]
 referenced_by: [agents/worker-agent.md, adr/0007-syntactic-code-graph.md]
+contains_decisions: true
+```
+
+### adr/0009-authenticated-daemon-clients.md
+```yaml
+title: ADR-0009 Authenticated Daemon Clients
+task_type: decision
+priority: required
+reading_order: 9
+status: Accepted
+concepts:
+  - Decision: A per-start client token in ~/.koteli/auth/<tcp-port>.token, required on every TCP connection and HTTP request
+  - Rationale: The user's filesystem permissions become the daemon's trust boundary; one check per connection
+  - Consequences: Older clients are refused, dashboard sessions end on restart, same-user processes stay trusted
+depends_on: [core/security-model.md, agents/interaction-model.md, adr/0005-daemon-owned-agent-loop.md, adr/0006-chat-delegates-coding-tasks.md]
+referenced_by: [core/security-model.md, agents/interaction-model.md, adr/0005-daemon-owned-agent-loop.md, adr/0006-chat-delegates-coding-tasks.md]
 contains_decisions: true
 ```
 

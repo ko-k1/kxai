@@ -84,6 +84,11 @@ the model's context is the first step toward a context compiler.
 - The map reflects the files on disk when the worker is built. It does not
   follow the worker's own edits, so workers still do not get the chat tools,
   whose answers would be stale against the worker's private overlay.
+  Amended 2026-09-24: workers granted `read` now get `find_symbol`,
+  `find_references`, and `call_graph`, answered over the worker's private
+  overlay, so a query sees what the worker has written but not yet merged
+  (alternative 1 below). The code map itself still reflects the files on
+  disk when the worker is built.
 - Rust only, with ADR-0007's resolution limits.
 
 ## Alternatives considered
@@ -93,7 +98,8 @@ the model's context is the first step toward a context compiler.
 Lets the model ask exactly what it needs, but costs a tool round per question,
 and the index reads the disk while the worker's edits live in its overlay, so
 answers about its own changes would be wrong. Future, with an overlay-aware
-view.
+view. Adopted 2026-09-24 alongside the code map: the tools read through the
+worker's overlay (see Consequences).
 
 ### 2. Include whole neighbor files
 

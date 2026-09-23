@@ -94,7 +94,7 @@ fn validate_persisted_endpoint(endpoint: &DaemonEndpoint) -> Result<()> {
 }
 
 /// Replace `path` in one step so a reader never observes a partial record.
-fn atomic_replace(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn atomic_replace(path: &Path, bytes: &[u8]) -> Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     // INVARIANT: the temporary shares the destination's directory, so `persist`
     // is a same-filesystem rename and cannot degrade into a copy.
@@ -180,6 +180,8 @@ mod tests {
             instance_id: Some(instance_id.to_owned()),
             started_at_unix_ms: Some(pid.into()),
             project_root: Some("project".to_owned()),
+            http_port: None,
+            auth_token: None,
         }
     }
 

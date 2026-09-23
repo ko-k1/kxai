@@ -10,6 +10,7 @@ use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 use tracing::{error, info};
 
+use crate::auth::{AuthToken, AuthTokenFile};
 use crate::config::Cli;
 use crate::endpoint::{EndpointFiles, build_daemon_endpoint};
 use crate::handler::handle_connection;
@@ -28,7 +29,20 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
 
     let runtime = bootstrap_daemon_runtime(&config).await?;
     let application = runtime.application();
-    let daemon_endpoint = build_daemon_endpoint(tcp_address, &config.project_root);
+    // WHY before the endpoint files: a client that can discover the daemon
+    // must also find its token.
+    let token_file = match publish_token(tcp_address.port()) {
+        Ok(file) => file,
+        Err(error) => {
+            if let Err(shutdown_error) = runtime.shutdown().await {
+                error!(%shutdown_error, "runtime cleanup failed after token setup error");
+            }
+            return Err(error);
+        }
+    };
+    let token = token_file.token().clone();
+    let daemon_endpoint =
+        build_daemon_endpoint(tcp_address, http_address.port(), &config.project_root);
     let endpoint_files = match EndpointFiles::publish(&config.project_root, daemon_endpoint) {
         Ok(files) => files,
         Err(error) => {
@@ -43,11 +57,13 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     let mut tcp_server = tokio::spawn(serve_tcp(
         tcp_listener,
         application.clone(),
+        token.clone(),
         shutdown_rx.clone(),
     ));
     let mut http_server = tokio::spawn(crate::http::serve_http(
         http_listener,
         application,
+        token,
         shutdown_rx,
     ));
 
@@ -90,6 +106,7 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
         record_failure(&mut failure, error);
     }
     drop(endpoint_files);
+    drop(token_file);
     if let Err(error) = runtime.shutdown().await {
         record_failure(
             &mut failure,
@@ -104,9 +121,19 @@ pub async fn run(cli: Cli) -> anyhow::Result<()> {
     }
 }
 
+/// Generate this start's client token and write it where clients look.
+fn publish_token(port: u16) -> anyhow::Result<AuthTokenFile> {
+    let path = koteli_shared::config_dir::auth_token(port)
+        .context("no home directory to hold the daemon's client token")?;
+    let file = AuthTokenFile::publish(path.clone(), AuthToken::generate()?)?;
+    info!("daemon client token written to {}", path.display());
+    Ok(file)
+}
+
 pub(crate) async fn serve_tcp(
     listener: TcpListener,
     application: Arc<DaemonApplication>,
+    token: AuthToken,
     mut shutdown: watch::Receiver<bool>,
 ) -> std::io::Result<()> {
     let mut connections = JoinSet::new();
@@ -124,6 +151,7 @@ pub(crate) async fn serve_tcp(
                         connections.spawn(handle_connection(
                             stream,
                             application.clone(),
+                            token.clone(),
                             shutdown.clone(),
                         ));
                     }
@@ -225,8 +253,14 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
-        let server = tokio::spawn(serve_tcp(listener, application.clone(), shutdown_rx));
+        let server = tokio::spawn(serve_tcp(
+            listener,
+            application.clone(),
+            test_support::token(),
+            shutdown_rx,
+        ));
         let mut client = TcpStream::connect(address).await.unwrap();
+        test_support::authenticate(&mut client).await;
         let request = RequestEnvelope::new(
             1,
             RpcMethod::Subscribe.to_string(),
@@ -259,12 +293,14 @@ mod tests {
         let server = tokio::spawn(crate::http::serve_http(
             listener,
             application.clone(),
+            test_support::token(),
             shutdown_rx,
         ));
         let mut client = TcpStream::connect(address).await.unwrap();
         client
             .write_all(
-                b"GET /api/events HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n",
+                b"GET /api/events HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\
+                  Authorization: Bearer test-token\r\n\r\n",
             )
             .await
             .unwrap();

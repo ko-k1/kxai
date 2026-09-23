@@ -85,7 +85,9 @@ in-process runtime and returns its outcome as the tool result.
 - **One implementation for every client.** The CLI, the TUI, and any later
   GUI chat reach it through the daemon turn.
 - **No new power for an unauthenticated caller.** Any local process can
-  already submit the same task directly.
+  already submit the same task directly. Amended 2026-09-24: callers must
+  now authenticate ([ADR-0009](0009-authenticated-daemon-clients.md)), so
+  this holds for any authenticated client.
 - **No wire change.** The outcome is an ordinary tool result.
 - **Correctness rides the reliable outcome**, not a subscription that can lag
   or report a gap.

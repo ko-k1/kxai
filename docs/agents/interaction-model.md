@@ -67,14 +67,16 @@ never skipped while hunting a later match.
 Malformed records are reported while discovery continues; duplicate host/port
 candidates keep the highest-precedence source. Current records hold `host`,
 `port`, `pid`, daemon `version`, `endpoint_version`, optional
-`protocol_version`, opaque `instance_id`, `started_at_unix_ms`, and diagnostic
-`project_root`, and are replaced atomically. Legacy host-less records still
+`protocol_version`, opaque `instance_id`, `started_at_unix_ms`, diagnostic
+`project_root`, and the dashboard's `http_port`, and are replaced atomically.
+They never hold the client token. Legacy host-less records still
 decode as loopback schema 0.
 
 ### Supported Methods
 
 | Method | Params | Returns |
 |--------|--------|---------|
+| `authenticate` | `token`; first request on every connection | `authenticated` |
 | `submit_task` | `description`, `targets`, `kind` | `task_id` |
 | `list_tasks` | — | `Vec<TaskSummary>` |
 | `get_task` | `task_id` | `TaskSummary` |
@@ -143,6 +145,7 @@ Daemon Control:
 
 System:
   koteli status | koteli trace <task-id> | koteli log <task-id>
+  koteli dashboard                 # login link for the web dashboard
   koteli config show | koteli config validate | koteli metrics
 
 Output:
@@ -203,11 +206,21 @@ node-graph views are Future.
 Every run starts Axum on loopback; `--http-port`/`http_port` changes the
 default `42138` (not an enable switch).
 
-The API is unauthenticated, so it serves only its own origin: a request whose
-`Host` is not a loopback address, or whose `Origin` is anything other than
-`http://<Host>`, is refused with `403` and `permission_denied`. No CORS
-headers are sent. Clients that send no `Origin` (the CLI, curl, the
-dashboard's own GETs and `EventSource`) are unaffected.
+The API serves only its own origin: a request whose `Host` is not a loopback
+address, or whose `Origin` is anything other than `http://<Host>`, is refused
+with `403` and `permission_denied`. No CORS headers are sent.
+
+Every route also needs the daemon's client token
+([ADR-0009](../adr/0009-authenticated-daemon-clients.md)), as
+`Authorization: Bearer <token>` or the `koteli_session` cookie; without it the
+answer is `401` and `permission_denied`. `koteli dashboard` prints a login
+link, `http://127.0.0.1:<http-port>/?token=…`, which sets that cookie
+(`HttpOnly`, `SameSite=Strict`) and redirects to the dashboard. A session
+ends when the daemon restarts; run `koteli dashboard` again.
+
+TCP clients send `authenticate { token }` as the first request on every
+connection; `koteli-client` does this itself, reading the token from
+`~/.koteli/auth/<tcp-port>.token`.
 
 | Method | Route | Description |
 |--------|-------|-------------|

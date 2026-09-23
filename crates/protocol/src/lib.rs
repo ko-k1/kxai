@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod agent_loop;
+pub mod auth;
 pub mod chat;
 pub mod envelope;
 pub mod error;
@@ -20,6 +21,7 @@ pub mod workspace;
 
 pub use agent::*;
 pub use agent_loop::*;
+pub use auth::*;
 pub use chat::*;
 pub use envelope::*;
 pub use error::ProtocolError;

@@ -41,6 +41,9 @@ pub enum Command {
     /// Show system status
     Status,
 
+    /// Print a login link for the daemon's web dashboard
+    Dashboard,
+
     /// Show trace for a task
     Trace(commands::trace::TraceCommand),
 
@@ -68,6 +71,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
             commands::start::handle_start(command).await
         }
         Some(Command::Status) => commands::status::handle_status(output).await,
+        Some(Command::Dashboard) => commands::dashboard::handle_dashboard(output).await,
         Some(Command::Trace(command)) => commands::trace::handle_trace(command, output).await,
         Some(Command::Log(command)) => commands::trace::handle_log(command, output).await,
         Some(Command::Metrics) => commands::status::handle_metrics(output).await,
@@ -108,7 +112,16 @@ mod tests {
         assert_eq!(
             names,
             [
-                "task", "agent", "chat", "start", "status", "trace", "log", "metrics", "config"
+                "task",
+                "agent",
+                "chat",
+                "start",
+                "status",
+                "dashboard",
+                "trace",
+                "log",
+                "metrics",
+                "config"
             ]
         );
     }

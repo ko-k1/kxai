@@ -143,6 +143,8 @@ mod tests {
             instance_id: Some("gui-gateway".into()),
             started_at_unix_ms: None,
             project_root: Some("C:/project".into()),
+            http_port: None,
+            auth_token: None,
         };
         let target = ConnectionTarget::Endpoint(endpoint.clone());
 

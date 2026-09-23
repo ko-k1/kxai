@@ -104,7 +104,9 @@ has, and a language server is an external process per language.
 - The index is rebuilt at every daemon start; nothing is persisted.
 - Task-pipeline workers do not get the tools. Amended 2026-09-23: workers
   receive a code map projected from this index instead
-  ([ADR-0008](0008-graph-projected-worker-context.md)).
+  ([ADR-0008](0008-graph-projected-worker-context.md)). Amended 2026-09-24:
+  workers granted `read` also get the three tools, answered over their own
+  private overlay as a chat turn's are over its staged files.
 
 ## Alternatives considered
 

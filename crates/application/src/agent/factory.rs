@@ -19,7 +19,7 @@ use koteli_shared::task::{Task, ToolPermissions};
 
 use super::backend_registry::{BackendRegistry, BackendResolutionError};
 use super::profile_resolver::{AgentProfileResolver, ProfileResolutionError};
-use super::repository_scope::prepare_code_repository;
+use super::repository_scope::{PreparedCodeRepository, prepare_code_repository};
 use crate::code_graph::CodeGraphService;
 
 /// Model selection used by the daemon's conversational chat boundary.
@@ -216,18 +216,39 @@ impl ApplicationBehaviorFactory {
             system_prompt,
             resolved.context_window,
         );
-        let input = CodeWorkerInput::new(
-            task.clone(),
-            agent_id,
-            prepared.repository,
-            prepared.tools,
-            model,
-        );
+        let tools = self.worker_tools(task, &prepared);
+        let input = CodeWorkerInput::new(task.clone(), agent_id, prepared.repository, tools, model);
         let input = match self.code_map(task).await {
             Some(code_map) => input.with_code_map(code_map),
             None => input,
         };
         Ok(Box::new(self.code_behaviors.create(input).await?))
+    }
+
+    /// The worker's tools: its repository tools, plus the code-graph tools
+    /// when a graph is configured and the task may read.
+    ///
+    /// WHY the overlay: the graph answers from the files on disk, and the
+    /// worker's own edits live in its private overlay until the task merges;
+    /// passing the overlay lets a query see what the worker just wrote.
+    fn worker_tools(
+        &self,
+        task: &Task,
+        prepared: &PreparedCodeRepository,
+    ) -> Vec<Arc<dyn koteli_core::tool::Tool>> {
+        let mut tools = prepared.tools.clone();
+        if let Some(graph) = self
+            .code_graph
+            .as_ref()
+            .filter(|_| task.tool_permissions.read)
+        {
+            tools.extend(crate::code_graph::turn_tools(
+                graph,
+                graph.root(),
+                prepared.workspace.clone(),
+            ));
+        }
+        tools
     }
 
     /// The code map of `task`'s files, when a graph is configured and the
@@ -469,6 +490,73 @@ mod tests {
         blind.tool_permissions.read = false;
         assert_eq!(with_graph.code_map(&blind).await, None);
         assert_eq!(without_graph.code_map(&task(&["src/lib.rs"])).await, None);
+    }
+
+    #[tokio::test]
+    async fn workers_query_the_code_graph_including_their_own_staged_edits() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src")).unwrap();
+        std::fs::write(
+            root.path().join("src/lib.rs"),
+            "pub fn run() {}
+",
+        )
+        .unwrap();
+        let repository: Arc<dyn Repository> = Arc::new(
+            koteli_infrastructure::repository::WorkingTreeRepository::new(
+                root.path().to_path_buf(),
+            ),
+        );
+        let with_graph = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository.clone(),
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        )
+        .with_code_graph(CodeGraphService::new(root.path().to_path_buf()));
+        let task = task(&["src/lib.rs"]);
+
+        let prepared = prepare_code_repository(repository.clone(), &task, AgentId::new());
+        // WHY staged, not on disk: a worker's edits stay in its private
+        // overlay until the task merges, and its queries must still see them.
+        prepared
+            .workspace
+            .write_file(
+                std::path::Path::new("src/lib.rs"),
+                b"pub fn run() { helper(); }
+fn helper() {}
+",
+            )
+            .await
+            .unwrap();
+        let tools = with_graph.worker_tools(&task, &prepared);
+        let find_symbol = tools
+            .iter()
+            .find(|tool| tool.def().name == "find_symbol")
+            .expect("a reading worker gets the code-graph tools");
+        let found = find_symbol
+            .call(serde_json::json!({ "name": "helper" }))
+            .await;
+        assert!(format!("{found:?}").contains("src/lib.rs:2"), "{found:?}");
+
+        let mut blind = task.clone();
+        blind.tool_permissions.read = false;
+        let blind_prepared = prepare_code_repository(repository.clone(), &blind, AgentId::new());
+        let names = |tools: Vec<Arc<dyn koteli_core::tool::Tool>>| {
+            tools.iter().map(|tool| tool.def().name).collect::<Vec<_>>()
+        };
+        assert!(
+            !names(with_graph.worker_tools(&blind, &blind_prepared))
+                .contains(&"find_symbol".to_string())
+        );
+        let without_graph = factory(repository, HashMap::new());
+        assert!(
+            !names(without_graph.worker_tools(&task, &prepared))
+                .contains(&"find_symbol".to_string())
+        );
     }
 
     #[tokio::test]

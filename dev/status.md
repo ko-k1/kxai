@@ -11,11 +11,11 @@ test_command: cargo test --workspace
 - **Status**: Finalize gate and ConPTY acceptance green on Windows (2026-09-23)
 - **Env**: None required
 - **Edition**: Rust 2024
-- **Verification**: formatting, all-target check, strict Clippy, 1172 passing
-  tests (447 TUI, 279 infrastructure, 137 application, 53 CLI, 45 agents,
-  42 core, 29 client, 28 protocol, 24 daemon, 22 semantic, 21 shared, 10 GUI,
+- **Verification**: formatting, all-target check, strict Clippy, 1183 passing
+  tests (447 TUI, 279 infrastructure, 138 application, 55 CLI, 45 agents,
+  42 core, 30 daemon, 30 protocol, 29 client, 22 semantic, 21 shared, 10 GUI,
   and 35 in integration suites), dependency/source boundary audit, generated
-  dependency graph, and 316 local Markdown links across 68 files
+  dependency graph, and 326 local Markdown links across 69 files
 - **Ignored by default**: 3 Windows ConPTY `terminal_acceptance` scenarios and
   8 live `web_tools_live` tests. The ConPTY scenarios pass (2026-09-23, run
   explicitly with `--ignored --test-threads=1`)
@@ -41,7 +41,7 @@ test_command: cargo test --workspace
 
 | App | Status | Usage | Notes |
 |-----|--------|-------|-------|
-| **kotelid** (daemon) | ✅ working | `kotelid --port 42137 --http-port 8080` | TCP IPC + HTTP dashboard; runs every chat turn (CLI and TUI) with its tools; warms the project's code index at start. The HTTP API serves only its own origin |
+| **kotelid** (daemon) | ✅ working | `kotelid --port 42137 --http-port 8080` | TCP IPC + HTTP dashboard; runs every chat turn (CLI and TUI) with its tools; warms the project's code index at start. Clients authenticate with a per-start token (`koteli dashboard` for the browser) |
 | **koteli** (CLI) | ✅ working | `koteli task create "fix" --targets src/main.rs` | Gateway-backed self-contained/connected tasks, chat, task/agent/status/config/trace/log/metrics, text/JSON output |
 | **koteli** (TUI) | ✅ working | `koteli` | Opens on chat; turns run in the daemon and re-attach after a dropped stream. Reducer/effect input, bounded services, versioned recoverable sessions, signed-off ConPTY scenarios |
 | **koteli-gui** | ✅ isolated/tested task client | `koteli-gui` | Pure reducer/model tests, active-endpoint gateway, bounded event memory, and visible failures; platform UI remains Windows-focused |
@@ -100,15 +100,12 @@ test_command: cargo test --workspace
 
 ## Known Gaps
 
-1. **Unauthenticated daemon socket** — any local process can reach the TCP
-   daemon; turns are confined to the daemon's project. The HTTP API refuses
-   other origins but has no authentication either
-2. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
-3. **Docs partially synced** — still aspirational: `security-model.md`,
+1. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
+2. **Docs partially synced** — still aspirational: `security-model.md`,
    `event-system.md`, `observability.md`, `coding-restriction.md`,
    `future-directions.md`
-4. **No undo system** — `/undo` command in chat not yet built
-5. **Inspecting agents via CLI** — `koteli agent inspect` has no RPC and returns
+3. **No undo system** — `/undo` command in chat not yet built
+4. **Inspecting agents via CLI** — `koteli agent inspect` has no RPC and returns
    the documented unsupported exit status
 
 ## Common Commands

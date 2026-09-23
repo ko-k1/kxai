@@ -10,8 +10,8 @@ use axum::{
     Json, Router,
     extract::{Path, Query, Request, State},
     http::{
-        HeaderMap, StatusCode,
-        header::{HOST, ORIGIN},
+        HeaderMap, HeaderValue, StatusCode, Uri,
+        header::{AUTHORIZATION, COOKIE, HOST, LOCATION, ORIGIN, SET_COOKIE},
         uri::Authority,
     },
     middleware::{self, Next},
@@ -35,9 +35,15 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tracing::error;
 
+use crate::auth::AuthToken;
+
+/// Cookie a browser holds after opening a dashboard login link.
+const SESSION_COOKIE: &str = "koteli_session";
+
 #[derive(Clone)]
 struct HttpState {
     application: Arc<DaemonApplication>,
+    token: AuthToken,
     shutdown: watch::Receiver<bool>,
 }
 
@@ -73,10 +79,12 @@ enum SseSource {
 pub async fn serve_http(
     listener: TcpListener,
     application: Arc<DaemonApplication>,
+    token: AuthToken,
     shutdown: watch::Receiver<bool>,
 ) -> std::io::Result<()> {
     let state = HttpState {
         application,
+        token,
         shutdown: shutdown.clone(),
     };
     axum::serve(listener, router(state))
@@ -93,8 +101,98 @@ fn router(state: HttpState) -> Router {
         .route("/api/tasks/{id}/retry", post(retry_task))
         .route("/api/status", get(status_handler))
         .route("/api/events", get(event_stream_handler))
+        // WHY this order: the last layer runs first, so a foreign origin is
+        // refused before any credential is looked at.
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_session,
+        ))
         .layer(middleware::from_fn(same_origin_only))
         .with_state(state)
+}
+
+/// What a request proves about its caller.
+#[derive(Debug, PartialEq, Eq)]
+enum Session {
+    /// A valid session cookie or bearer token.
+    Valid,
+    /// A dashboard login link carrying the right token.
+    Login,
+    /// Nothing valid.
+    Missing,
+}
+
+/// Admit requests that carry the daemon's token, turning a dashboard login
+/// link into a session cookie.
+///
+/// WHY a cookie: `fetch` and `EventSource` send it on their own, so the
+/// dashboard needs no token handling; `HttpOnly` keeps it out of page
+/// scripts and `SameSite=Strict` off other sites' requests.
+async fn require_session(State(state): State<HttpState>, request: Request, next: Next) -> Response {
+    match session(request.uri(), request.headers(), &state.token) {
+        Session::Valid => next.run(request).await,
+        Session::Login => {
+            let cookie = format!(
+                "{SESSION_COOKIE}={}; HttpOnly; SameSite=Strict; Path=/",
+                state.token.as_str()
+            );
+            let mut response = StatusCode::SEE_OTHER.into_response();
+            let headers = response.headers_mut();
+            headers.insert(LOCATION, HeaderValue::from_static("/"));
+            match HeaderValue::from_str(&cookie) {
+                Ok(cookie) => {
+                    headers.insert(SET_COOKIE, cookie);
+                }
+                Err(_) => return ApiError::unauthorized().into_response(),
+            }
+            response
+        }
+        Session::Missing if request.uri().path() == "/" => {
+            (StatusCode::UNAUTHORIZED, Html(LOGIN_HELP)).into_response()
+        }
+        Session::Missing => ApiError::unauthorized().into_response(),
+    }
+}
+
+const LOGIN_HELP: &str = "<!doctype html><title>koteli</title>\
+<p>This dashboard needs a login link. Run <code>koteli dashboard</code> and \
+open the link it prints.</p>";
+
+fn session(uri: &Uri, headers: &HeaderMap, token: &AuthToken) -> Session {
+    if uri.path() == "/"
+        && let Some(candidate) = uri.query().and_then(|query| query_value(query, "token"))
+    {
+        return if token.matches(candidate) {
+            Session::Login
+        } else {
+            Session::Missing
+        };
+    }
+    let bearer = headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "));
+    let cookie = headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().strip_prefix(SESSION_COOKIE)?.strip_prefix('='));
+    if bearer
+        .into_iter()
+        .chain(cookie)
+        .any(|candidate| token.matches(candidate))
+    {
+        Session::Valid
+    } else {
+        Session::Missing
+    }
+}
+
+fn query_value<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
 }
 
 /// Rejects requests that a web page on another origin could have sent.
@@ -391,6 +489,16 @@ impl ApiError {
         Self::invalid(format!("invalid JSON request body: {}", error.body_text()))
     }
 
+    fn unauthorized() -> Self {
+        Self::new(
+            StatusCode::UNAUTHORIZED,
+            ProtocolErrorCode::PermissionDenied,
+            "authentication required: open the dashboard through `koteli dashboard`, or send \
+             `Authorization: Bearer <token>` with the token in ~/.koteli/auth/<port>.token"
+                .into(),
+        )
+    }
+
     fn forbidden(message: impl Into<String>) -> Self {
         Self::new(
             StatusCode::FORBIDDEN,
@@ -435,6 +543,7 @@ mod tests {
         let (_shutdown_tx, shutdown) = watch::channel(false);
         let state = HttpState {
             application: application.clone(),
+            token: test_support::token(),
             shutdown,
         };
 
@@ -487,6 +596,7 @@ mod tests {
         let (_shutdown_tx, shutdown) = watch::channel(false);
         let state = HttpState {
             application: application.clone(),
+            token: test_support::token(),
             shutdown,
         };
         let tcp = dispatch_request(
@@ -585,11 +695,16 @@ mod tests {
         let (shutdown_tx, shutdown) = watch::channel(false);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(serve_http(listener, application, shutdown));
+        let server = tokio::spawn(serve_http(
+            listener,
+            application,
+            test_support::token(),
+            shutdown,
+        ));
 
         // WHY: a body-less POST needs no preflight, so the guard itself must
-        // refuse it before the handler runs.
-        let cross_site = raw_post(address, Some("http://evil.example")).await;
+        // refuse it before the handler runs, even with a valid token.
+        let cross_site = raw_post(address, &["Origin: http://evil.example", BEARER]).await;
         assert!(cross_site.starts_with("HTTP/1.1 403"), "{cross_site}");
         assert!(cross_site.contains("permission_denied"), "{cross_site}");
         assert!(
@@ -601,7 +716,7 @@ mod tests {
 
         // Without an Origin the request reaches the handler, which rejects
         // the malformed task id on its own terms.
-        let local = raw_post(address, None).await;
+        let local = raw_post(address, &[BEARER]).await;
         assert!(local.starts_with("HTTP/1.1 400"), "{local}");
 
         shutdown_tx.send(true).unwrap();
@@ -609,19 +724,161 @@ mod tests {
         runtime.shutdown().await.unwrap();
     }
 
-    async fn raw_post(address: std::net::SocketAddr, origin: Option<&str>) -> String {
+    const BEARER: &str = "Authorization: Bearer test-token";
+
+    async fn raw_post(address: std::net::SocketAddr, headers: &[&str]) -> String {
+        raw_request(address, "POST", "/api/tasks/not-a-task-id/cancel", headers).await
+    }
+
+    async fn raw_request(
+        address: std::net::SocketAddr,
+        method: &str,
+        path: &str,
+        headers: &[&str],
+    ) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-        let origin = origin.map_or(String::new(), |origin| format!("Origin: {origin}\r\n"));
+        let headers: String = headers
+            .iter()
+            .map(|header| format!("{header}\r\n"))
+            .collect();
         let request = format!(
-            "POST /api/tasks/not-a-task-id/cancel HTTP/1.1\r\nHost: {address}\r\n{origin}\
+            "{method} {path} HTTP/1.1\r\nHost: {address}\r\n{headers}\
              Content-Length: 0\r\nConnection: close\r\n\r\n"
         );
         stream.write_all(request.as_bytes()).await.unwrap();
         let mut response = String::new();
         stream.read_to_string(&mut response).await.unwrap();
         response
+    }
+
+    #[test]
+    fn a_session_is_proven_by_the_token_alone() {
+        let token = test_support::token();
+        let headers = |pairs: &[(axum::http::HeaderName, &str)]| {
+            let mut headers = HeaderMap::new();
+            for (name, value) in pairs {
+                headers.append(name, value.parse().unwrap());
+            }
+            headers
+        };
+        let uri = |uri: &str| uri.parse::<Uri>().unwrap();
+        let cases: &[(&str, HeaderMap, Session)] = &[
+            ("/api/tasks", headers(&[]), Session::Missing),
+            (
+                "/api/tasks",
+                headers(&[(AUTHORIZATION, "Bearer test-token")]),
+                Session::Valid,
+            ),
+            (
+                "/api/tasks",
+                headers(&[(AUTHORIZATION, "Bearer wrong")]),
+                Session::Missing,
+            ),
+            (
+                "/api/tasks",
+                headers(&[(AUTHORIZATION, "test-token")]),
+                Session::Missing,
+            ),
+            (
+                "/api/tasks",
+                headers(&[(COOKIE, "koteli_session=test-token")]),
+                Session::Valid,
+            ),
+            (
+                "/api/tasks",
+                headers(&[(COOKIE, "theme=dark; koteli_session=test-token")]),
+                Session::Valid,
+            ),
+            (
+                "/api/tasks",
+                headers(&[(COOKIE, "koteli_session=wrong")]),
+                Session::Missing,
+            ),
+            (
+                "/api/tasks",
+                headers(&[(COOKIE, "other_session=test-token")]),
+                Session::Missing,
+            ),
+            ("/", headers(&[]), Session::Missing),
+            ("/?token=test-token", headers(&[]), Session::Login),
+            ("/?x=1&token=test-token", headers(&[]), Session::Login),
+            ("/?token=wrong", headers(&[]), Session::Missing),
+            // A link only logs in at the dashboard's root.
+            (
+                "/api/tasks?token=test-token",
+                headers(&[]),
+                Session::Missing,
+            ),
+            (
+                "/",
+                headers(&[(COOKIE, "koteli_session=test-token")]),
+                Session::Valid,
+            ),
+        ];
+        for (path, headers, expected) in cases {
+            assert_eq!(
+                &session(&uri(path), headers, &token),
+                expected,
+                "{path} {headers:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_dashboard_logs_in_through_a_token_link() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let (shutdown_tx, shutdown) = watch::channel(false);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve_http(
+            listener,
+            application,
+            test_support::token(),
+            shutdown,
+        ));
+
+        let bare = raw_request(address, "GET", "/", &[]).await;
+        assert!(bare.starts_with("HTTP/1.1 401"), "{bare}");
+        assert!(bare.contains("koteli dashboard"), "{bare}");
+
+        let api = raw_request(address, "GET", "/api/status", &[]).await;
+        assert!(api.starts_with("HTTP/1.1 401"), "{api}");
+        assert!(api.contains("permission_denied"), "{api}");
+
+        let wrong = raw_request(address, "GET", "/?token=wrong", &[]).await;
+        assert!(wrong.starts_with("HTTP/1.1 401"), "{wrong}");
+
+        let login = raw_request(address, "GET", "/?token=test-token", &[]).await;
+        assert!(login.starts_with("HTTP/1.1 303"), "{login}");
+        let lower = login.to_ascii_lowercase();
+        assert!(lower.contains("location: /\r\n"), "{login}");
+        let cookie = login
+            .lines()
+            .find(|line| line.to_ascii_lowercase().starts_with("set-cookie:"))
+            .expect("the login sets a session cookie");
+        for attribute in [
+            "koteli_session=test-token",
+            "HttpOnly",
+            "SameSite=Strict",
+            "Path=/",
+        ] {
+            assert!(cookie.contains(attribute), "{cookie}");
+        }
+
+        let with_cookie = raw_request(
+            address,
+            "GET",
+            "/api/status",
+            &["Cookie: koteli_session=test-token"],
+        )
+        .await;
+        assert!(with_cookie.starts_with("HTTP/1.1 200"), "{with_cookie}");
+
+        shutdown_tx.send(true).unwrap();
+        server.await.unwrap().unwrap();
+        runtime.shutdown().await.unwrap();
     }
 
     fn decode_result<T: serde::de::DeserializeOwned>(response: ResponseEnvelope) -> T {

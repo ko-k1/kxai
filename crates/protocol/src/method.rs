@@ -4,6 +4,9 @@ use std::str::FromStr;
 /// Canonical identifiers for every supported daemon RPC operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RpcMethod {
+    /// Prove the caller may use this daemon; the first request on every
+    /// connection.
+    Authenticate,
     /// Submit a new task.
     SubmitTask,
     /// List task summaries.
@@ -59,6 +62,7 @@ impl RpcMethod {
     /// Return the stable spelling carried in request envelopes.
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Authenticate => "authenticate",
             Self::SubmitTask => "submit_task",
             Self::ListTasks => "list_tasks",
             Self::GetTask => "get_task",
@@ -103,6 +107,7 @@ impl FromStr for RpcMethod {
 
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
+            "authenticate" => Ok(Self::Authenticate),
             "submit_task" => Ok(Self::SubmitTask),
             "list_tasks" => Ok(Self::ListTasks),
             "get_task" => Ok(Self::GetTask),
@@ -139,6 +144,7 @@ mod tests {
     #[test]
     fn method_names_preserve_existing_wire_spellings() {
         for method in [
+            RpcMethod::Authenticate,
             RpcMethod::SubmitTask,
             RpcMethod::ListTasks,
             RpcMethod::GetTask,

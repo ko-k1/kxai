@@ -164,6 +164,9 @@ gaps in the accepted design. Each item states what it changes.
    without this any local process could aim write-capable tools anywhere the
    daemon's user can write. A TUI connected to another project's daemon through
    the user-wide endpoint can no longer chat with tools in its own directory.
+   Amended 2026-09-24: clients now authenticate with a per-start token
+   ([ADR-0009](0009-authenticated-daemon-clients.md)); the confinement stays,
+   since an authenticated client is still bounded by the daemon's project.
 2. **The turn hands its history back** (replaces the Consequence "the agent's
    own tool messages stay daemon-side"). A client sends the prior conversation
    as `history` and the new turn as `messages`, kept apart so a failure rolls

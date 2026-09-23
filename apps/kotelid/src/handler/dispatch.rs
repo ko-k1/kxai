@@ -2,8 +2,9 @@
 
 use koteli_application::daemon::{DaemonApplication, DaemonApplicationError};
 use koteli_protocol::{
-    AgentIdParams, AgentKilledResult, RequestEnvelope, ResponseEnvelope, RpcMethod,
-    SubmitTaskParams, TaskCancelledResult, TaskCreatedResult, TaskIdParams, TaskRetriedResult,
+    AgentIdParams, AgentKilledResult, AuthenticateResult, RequestEnvelope, ResponseEnvelope,
+    RpcMethod, SubmitTaskParams, TaskCancelledResult, TaskCreatedResult, TaskIdParams,
+    TaskRetriedResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 
@@ -19,6 +20,14 @@ pub(super) async fn dispatch(
     state: &DaemonApplication,
 ) -> ResponseEnvelope {
     match request.method.parse::<RpcMethod>() {
+        // WHY: the connection authenticated before any dispatch; a repeat is
+        // harmless and answered the same way.
+        Ok(RpcMethod::Authenticate) => serialized_response(
+            request.id,
+            AuthenticateResult {
+                authenticated: true,
+            },
+        ),
         Ok(RpcMethod::SubmitTask) => submit_task(request, state).await,
         Ok(RpcMethod::ListTasks) => list_tasks(request, state).await,
         Ok(RpcMethod::GetTask) => get_task(request, state).await,

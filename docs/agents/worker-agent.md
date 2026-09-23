@@ -56,7 +56,10 @@ concrete adapters stay outside `koteli-agents`.
   repository paths, and multiple writable targets fail before execution with
   `CodeWorkerBuildError`.
 - Worker tools keep the existing names and core argument schemas:
-  `read_file`, `write_file`, `search_files`, and `grep_code`.
+  `read_file`, `write_file`, `search_files`, and `grep_code`. A worker
+  granted `read` in a daemon whose task repository is on disk also gets
+  `find_symbol`, `find_references`, and `call_graph`, which answer over its
+  private overlay and so see its own unmerged edits.
 - Write enforcement stays layered: task writable paths are checked by the
   worker tool and repository capabilities are still enforced by
   `CapabilityEnforcer`.

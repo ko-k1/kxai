@@ -12,6 +12,9 @@ use koteli_shared::task::{ContextKind, Scope, Task};
 pub(crate) struct PreparedCodeRepository {
     pub(crate) repository: Arc<dyn Repository>,
     pub(crate) tools: Vec<Arc<dyn Tool>>,
+    /// The worker's private overlay beneath its capability checks, so
+    /// read-only views such as the code graph see the worker's own edits.
+    pub(crate) workspace: Arc<WorkspaceRepository>,
 }
 
 pub(crate) fn prepare_code_repository(
@@ -46,9 +49,12 @@ pub(crate) fn prepare_code_repository(
         });
     }
 
-    let workspace: Arc<dyn Repository> = Arc::new(WorkspaceRepository::new(base));
-    let repository: Arc<dyn Repository> =
-        Arc::new(CapabilityEnforcer::new(workspace, agent_id, capabilities));
+    let workspace = Arc::new(WorkspaceRepository::new(base));
+    let repository: Arc<dyn Repository> = Arc::new(CapabilityEnforcer::new(
+        workspace.clone() as Arc<dyn Repository>,
+        agent_id,
+        capabilities,
+    ));
     let writable_paths = if permissions.write {
         task.writable_paths()
     } else {
@@ -56,7 +62,11 @@ pub(crate) fn prepare_code_repository(
     };
     let tools =
         koteli_agents::code_repository_tools(repository.clone(), permissions.read, writable_paths);
-    PreparedCodeRepository { repository, tools }
+    PreparedCodeRepository {
+        repository,
+        tools,
+        workspace,
+    }
 }
 
 fn resource_pattern(id: &str) -> ResourcePattern {

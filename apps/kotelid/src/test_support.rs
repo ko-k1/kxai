@@ -4,7 +4,34 @@ use koteli_application::daemon::{
     DaemonApplication, DaemonConfigOverrides, DaemonFileConfig, DaemonRuntime,
     bootstrap_daemon_runtime, resolve_daemon_config,
 };
+use koteli_protocol::{AuthenticateParams, RequestEnvelope, ResponseEnvelope, RpcMethod, frame};
 use tempfile::TempDir;
+use tokio::net::TcpStream;
+
+use crate::auth::AuthToken;
+
+/// The client token test daemons are served with.
+pub const TEST_TOKEN: &str = "test-token";
+
+pub fn token() -> AuthToken {
+    AuthToken::fixed(TEST_TOKEN)
+}
+
+/// Authenticate a raw test connection with [`TEST_TOKEN`].
+pub async fn authenticate(stream: &mut TcpStream) {
+    let request = RequestEnvelope::new(
+        0,
+        RpcMethod::Authenticate.to_string(),
+        serde_json::to_value(AuthenticateParams {
+            token: TEST_TOKEN.into(),
+        })
+        .unwrap(),
+    );
+    frame::send_frame(stream, &request).await.unwrap();
+    let response: ResponseEnvelope =
+        serde_json::from_value(frame::recv_frame(stream).await.unwrap().unwrap()).unwrap();
+    assert!(response.error.is_none(), "{:?}", response.error);
+}
 
 /// Boots a daemon runtime rooted in a throwaway project directory.
 ///

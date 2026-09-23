@@ -7,6 +7,27 @@ last_updated: 2026-09-23
 
 ## Active
 
+### T-040: Authenticate daemon clients (ADR-0009)
+- **Status**: ✅ done | **Priority**: high | **Area**: daemon/client/cli/security
+- **Desc**: A per-start 256-bit token in `~/.koteli/auth/<tcp-port>.token`
+  (user-only, removed on exit, never in a project or `daemon.json`); TCP
+  connections must `authenticate` first or are refused and closed; HTTP needs
+  a bearer token or the `koteli_session` cookie, set by the login link
+  `koteli dashboard` prints; the dashboard says when its session ended.
+- **Acceptance passed**: token, gate, session-rule, login-flow, redaction,
+  and dashboard-link tests (the gate test fails with the gate disabled); a
+  live daemon refused a token-less and a wrong-token connection and served
+  the CLI and a cookie-holding browser client; the ConPTY suite passes
+  against the authenticating daemon.
+
+### T-039: Code-graph tools for task workers
+- **Status**: ✅ done | **Priority**: low | **Area**: application
+- **Desc**: Workers granted `read` get `find_symbol`, `find_references`, and
+  `call_graph` over their private overlay, so queries see their own
+  unmerged edits.
+- **Acceptance passed**: a factory test finds a function the worker only
+  staged, and fails when the tools get a fresh overlay instead.
+
 ### T-038: Automatic compaction that helps, once
 - **Status**: ✅ done | **Priority**: medium | **Area**: tui
 - **Desc**: Automatic compaction now cuts history to half its trigger, less
@@ -433,16 +454,12 @@ last_updated: 2026-09-23
   sits just under the lowest threshold, so it was due again on the next turn.
 
 ### B-006: Code-graph tools for task workers
-- **Status**: pending | **Priority**: low | **Area**: application/agents
-- **Desc**: Offer `find_symbol`/`find_references`/`call_graph` to workers over
-  a view that includes the worker's private overlay (see ADR-0008,
-  alternative 1).
+- **Status**: ✅ done (T-039) | **Priority**: low | **Area**: application/agents
+- **Desc**: Offered to workers over their private overlay.
 
 ### B-007: Authenticate daemon clients
-- **Status**: pending | **Priority**: medium | **Area**: daemon/security
-- **Desc**: Neither the loopback TCP socket nor the HTTP API authenticates
-  callers; any local process can submit tasks whose validation runs
-  model-written code.
+- **Status**: ✅ done (T-040) | **Priority**: medium | **Area**: daemon/security
+- **Desc**: Per-start client token; see ADR-0009.
 
 ### B-004: Protocol versioning
 - **Status**: ✅ done | **Priority**: low | **Area**: protocol/client

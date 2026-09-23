@@ -48,6 +48,7 @@ cargo run -p kotelid -- --http-port 8080
 cargo run -p koteli-cli
 cargo run -p koteli-cli -- chat
 cargo run -p koteli-cli -- task create "test task" --targets src/main.rs
+cargo run -p koteli-cli -- dashboard   # login link for the daemon's web dashboard
 cargo run -p koteli
 ```
 

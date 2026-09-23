@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod chat;
 pub mod config;
+pub mod dashboard;
 pub(crate) mod ids;
 pub mod init;
 pub mod start;

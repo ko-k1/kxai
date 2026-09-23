@@ -52,6 +52,8 @@ The project has shifted from "AI-assisted software development" to **general-pur
 | Worker code map | ✅ done | Workers get a ≤16 KiB map of their files' callers/callees; creation waits ≤1 s for the index (ADR-0008) |
 | Web tools | ✅ done | `web_search` and `web_fetch` for chat turns granted `web` |
 | HTTP origin guard | ✅ done | Non-loopback `Host` or foreign `Origin` refused with 403; no CORS headers |
+| Client authentication | ✅ done | Per-start token in `~/.koteli/auth/<port>.token`; TCP `authenticate` first, HTTP bearer or session cookie via `koteli dashboard` (ADR-0009) |
+| Worker graph tools | ✅ done | Workers granted `read` query the code graph over their private overlay |
 
 ### CLI — koteli (90%)
 

@@ -8,7 +8,10 @@ use std::sync::Arc;
 
 use koteli_application::daemon::DaemonApplication;
 use koteli_protocol::frame as transport;
-use koteli_protocol::{ProtocolErrorCode, RequestEnvelope, ResponseEnvelope, RpcMethod};
+use koteli_protocol::{
+    AuthenticateParams, AuthenticateResult, ProtocolErrorCode, RequestEnvelope, ResponseEnvelope,
+    RpcMethod,
+};
 use tokio::io::BufReader;
 use tokio::net::TcpStream;
 use tokio::sync::{Mutex, watch};
@@ -16,6 +19,7 @@ use tracing::{info, warn};
 
 use self::response::{method_not_found_response, send_response, unsupported_version_response};
 use self::subscription::SubscriptionSet;
+use crate::auth::AuthToken;
 
 pub(crate) type SharedWriter = Arc<Mutex<tokio::net::tcp::OwnedWriteHalf>>;
 
@@ -27,11 +31,15 @@ pub(crate) async fn dispatch_request(
 }
 
 /// Serve one TCP client until it disconnects or daemon shutdown is requested.
+///
+/// The first request must authenticate with `token`; see [`authenticate`].
 pub async fn handle_connection(
     stream: TcpStream,
     state: Arc<DaemonApplication>,
+    token: AuthToken,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    let mut authenticated = false;
     let (reader, writer) = stream.into_split();
     let writer = Arc::new(Mutex::new(writer));
     let mut reader = BufReader::new(reader);
@@ -79,6 +87,25 @@ pub async fn handle_connection(
                 break;
             }
             continue;
+        }
+
+        if !authenticated {
+            match authenticate(&request, &token) {
+                Authentication::Accepted(response) => {
+                    authenticated = true;
+                    if send_response(&writer, &response).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
+                Authentication::Refused(response) => {
+                    // WHY close: an unauthenticated peer gets one answer, so
+                    // it cannot use the socket to probe the API.
+                    let _ = send_response(&writer, &response).await;
+                    warn!("closing unauthenticated client connection");
+                    break;
+                }
+            }
         }
 
         match request.method.parse::<RpcMethod>() {
@@ -134,6 +161,49 @@ pub async fn handle_connection(
     subscriptions.shutdown().await;
 }
 
+/// Check a connection's first request: it must be `authenticate` carrying
+/// the daemon's token.
+///
+/// WHY: the daemon runs model-written code for its callers, and loopback
+/// admits every local user and process; the token file is readable by the
+/// daemon's user only.
+fn authenticate(request: &RequestEnvelope, token: &AuthToken) -> Authentication {
+    let denied = |message: &str| {
+        Authentication::Refused(ResponseEnvelope::coded_err(
+            request.id,
+            ProtocolErrorCode::PermissionDenied,
+            message,
+        ))
+    };
+    if request.method != RpcMethod::Authenticate.as_str() {
+        return denied(
+            "authentication required: send `authenticate` first with the token in \
+             ~/.koteli/auth/<port>.token (clients older than this daemon cannot; upgrade them)",
+        );
+    }
+    let Ok(params) = serde_json::from_value::<AuthenticateParams>(request.params.clone()) else {
+        return denied("invalid `authenticate` parameters");
+    };
+    if !token.matches(&params.token) {
+        return denied("invalid daemon token");
+    }
+    let result = AuthenticateResult {
+        authenticated: true,
+    };
+    Authentication::Accepted(ResponseEnvelope::ok(
+        request.id,
+        serde_json::to_value(result).unwrap_or_default(),
+    ))
+}
+
+/// The answer to a connection's first request.
+enum Authentication {
+    /// Serve the connection.
+    Accepted(ResponseEnvelope),
+    /// Answer once, then close the connection.
+    Refused(ResponseEnvelope),
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -152,6 +222,98 @@ mod tests {
     use crate::test_support;
 
     #[tokio::test]
+    async fn connections_must_authenticate_before_anything_else() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let server = tokio::spawn({
+            let application = application.clone();
+            async move {
+                for _ in 0..3 {
+                    let (stream, _) = listener.accept().await.unwrap();
+                    handle_connection(
+                        stream,
+                        application.clone(),
+                        test_support::token(),
+                        shutdown_rx.clone(),
+                    )
+                    .await;
+                }
+            }
+        });
+        let status = RequestEnvelope::new(
+            1,
+            RpcMethod::DaemonStatus.to_string(),
+            serde_json::Value::Null,
+        );
+        let authenticate = |token: &str| {
+            RequestEnvelope::new(
+                0,
+                RpcMethod::Authenticate.to_string(),
+                serde_json::json!({ "token": token }),
+            )
+        };
+        let exchange = |requests: Vec<RequestEnvelope>| async move {
+            let mut client = TcpStream::connect(address).await.unwrap();
+            let mut responses = Vec::new();
+            for request in requests {
+                // WHY tolerate errors: once the daemon has closed a refused
+                // connection, a further send or receive fails outright.
+                if frame::send_frame(&mut client, &request).await.is_err() {
+                    break;
+                }
+                match frame::recv_frame(&mut client).await {
+                    Ok(Some(value)) => {
+                        responses.push(serde_json::from_value::<ResponseEnvelope>(value).unwrap())
+                    }
+                    Ok(None) | Err(_) => break,
+                }
+            }
+            // The daemon closes a refused connection after its one answer.
+            // WHY a bound: a connection left open must fail the test, not hang it.
+            let next = tokio::time::timeout(Duration::from_secs(2), frame::recv_frame(&mut client));
+            let closed = matches!(next.await, Ok(Ok(None) | Err(_)));
+            (responses, closed)
+        };
+
+        // No authentication: refused, then closed.
+        let (responses, closed) = exchange(vec![status.clone()]).await;
+        assert_eq!(
+            responses[0].error_code,
+            Some(ProtocolErrorCode::PermissionDenied)
+        );
+        assert!(closed);
+
+        // A wrong token: refused, and the request after it never runs.
+        let (responses, closed) = exchange(vec![authenticate("wrong"), status.clone()]).await;
+        assert_eq!(responses.len(), 1);
+        assert_eq!(
+            responses[0].error_code,
+            Some(ProtocolErrorCode::PermissionDenied)
+        );
+        assert!(closed);
+
+        // The right token: accepted, and requests are served.
+        let mut client = TcpStream::connect(address).await.unwrap();
+        for request in [authenticate(test_support::TEST_TOKEN), status] {
+            frame::send_frame(&mut client, &request).await.unwrap();
+            let response: ResponseEnvelope =
+                serde_json::from_value(frame::recv_frame(&mut client).await.unwrap().unwrap())
+                    .unwrap();
+            assert!(response.error.is_none(), "{:?}", response.error);
+        }
+        drop(client);
+
+        shutdown_tx.send(true).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), server)
+            .await
+            .unwrap()
+            .unwrap();
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn subscription_ack_precedes_cursor_bearing_events() {
         let (_project_root, runtime, application) = test_support::daemon().await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -161,10 +323,11 @@ mod tests {
             let application = application.clone();
             async move {
                 let (stream, _) = listener.accept().await.unwrap();
-                handle_connection(stream, application, shutdown_rx).await;
+                handle_connection(stream, application, test_support::token(), shutdown_rx).await;
             }
         });
         let mut client = TcpStream::connect(address).await.unwrap();
+        test_support::authenticate(&mut client).await;
         let request = RequestEnvelope::new(
             7,
             RpcMethod::Subscribe.to_string(),
@@ -209,7 +372,8 @@ mod tests {
     async fn second_client_resolves_and_attaches_to_same_conversation() {
         let (_project_root, runtime, application) = test_support::daemon().await;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        let mut endpoint = DaemonEndpoint::loopback(listener.local_addr().unwrap().port());
+        endpoint.auth_token = Some(koteli_protocol::ClientToken::new(test_support::TEST_TOKEN));
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let server = tokio::spawn({
             let application = application.clone();
@@ -220,6 +384,7 @@ mod tests {
                     connections.push(tokio::spawn(handle_connection(
                         stream,
                         application.clone(),
+                        test_support::token(),
                         shutdown_rx.clone(),
                     )));
                 }

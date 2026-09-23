@@ -55,6 +55,15 @@
   `IndexView::definitions_in` support it. See
   `docs/adr/0008-graph-projected-worker-context.md`.
 
+- **Task workers query the code graph** (`crates/application/src/agent/`):
+  a worker granted `read` in a daemon whose task repository is on disk gets
+  `find_symbol`, `find_references`, and `call_graph`, answered over the
+  worker's private overlay, so a query sees what the worker has written but
+  not yet merged. See the 2026-09-24 amendment to ADR-0008.
+- **`koteli dashboard`** (`apps/cli/src/commands/dashboard.rs`): prints a
+  login link for the daemon's web dashboard, text or JSON. `daemon.json`
+  gains the daemon's `http_port` for it.
+
 ### Changed
 - **Trackers and roadmap synced** (`dev/`, `docs/vision/roadmap.md`): status,
   progress, gaps, and tasks record the daemon-owned chat turns, chat
@@ -128,6 +137,19 @@
   does.
 
 ### Security
+- **Daemon clients authenticate** (`apps/kotelid/src/auth.rs`,
+  `crates/client/src/client.rs`): each daemon start writes a 256-bit token
+  to `~/.koteli/auth/<tcp-port>.token`, readable by the daemon's user only
+  and removed when the daemon stops. Every TCP connection must send
+  `authenticate { token }` first; anything else is refused with
+  `permission_denied` and closed. Every HTTP route needs the token as a
+  bearer token or the `koteli_session` cookie, which a `koteli dashboard`
+  link sets (`HttpOnly`, `SameSite=Strict`). `koteli-client` reads the token
+  by port for every socket it opens, so the CLI, TUI, and GUI authenticate
+  on their own. Clients from before this change are refused. The token is
+  never written to a project's `.koteli` or into `daemon.json`, and is
+  redacted from debug output. Adds the `getrandom` dependency. See
+  `docs/adr/0009-authenticated-daemon-clients.md`.
 - **The HTTP API serves only its own origin** (`apps/kotelid/src/http.rs`):
   the loopback listener answered every origin with permissive CORS, so any web
   page open in a browser could submit or retry tasks — whose validation runs

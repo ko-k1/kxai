@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use koteli_protocol::{CURRENT_ENDPOINT_VERSION, DaemonEndpoint};
+use koteli_protocol::{CURRENT_ENDPOINT_VERSION, ClientToken, DaemonEndpoint};
 
 use koteli_shared::config_dir;
 
@@ -238,6 +238,17 @@ pub fn daemon_endpoint_path(project_root: &Path) -> PathBuf {
     config_dir::project_endpoint(project_root)
 }
 
+/// The client token of the daemon on TCP `port`, from the user's token file.
+///
+/// `None` when there is no home directory or no readable token: a daemon
+/// that requires one then refuses the connection and says where to look.
+pub fn read_auth_token(port: u16) -> Option<ClientToken> {
+    let path = config_dir::auth_token(port)?;
+    let token = std::fs::read_to_string(path).ok()?;
+    let token = token.trim();
+    (!token.is_empty()).then(|| ClientToken::new(token))
+}
+
 /// Read and validate `daemon.json` from a specific path.
 pub fn read_endpoint_file(path: &Path) -> Result<DaemonEndpoint, ClientError> {
     let contents = std::fs::read_to_string(path)
@@ -347,6 +358,8 @@ mod tests {
             instance_id: instance_id.map(str::to_owned),
             started_at_unix_ms: Some(pid.into()),
             project_root: Some("project".into()),
+            http_port: None,
+            auth_token: None,
         }
     }
 

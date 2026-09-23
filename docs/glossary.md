@@ -77,6 +77,11 @@ session index.
 
 **Chat Session** — An interactive conversation between a user and the ConversationalAgent. State includes conversation history.
 
+**Client Token** — A daemon's per-start secret in
+`~/.koteli/auth/<tcp-port>.token`, readable only by the daemon's user. TCP
+clients send it first on every connection; the HTTP API takes it as a bearer
+token or a session cookie set by a `koteli dashboard` link. See ADR-0009.
+
 **CLI** — Command-line interface for interacting with the system (`koteli task create`, `koteli chat`, `koteli status`, etc.).
 
 **Code Graph** — The daemon's in-memory, syntactic index of a project's Rust

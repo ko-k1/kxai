@@ -18,6 +18,7 @@ pub(crate) mod file;
 /// Build the endpoint DTO published for CLI/TUI/GUI discovery.
 pub(crate) fn build_daemon_endpoint(
     tcp_address: SocketAddr,
+    http_port: u16,
     project_root: &Path,
 ) -> DaemonEndpoint {
     let started_at_unix_ms = current_unix_time_ms();
@@ -35,6 +36,9 @@ pub(crate) fn build_daemon_endpoint(
         )),
         started_at_unix_ms: Some(started_at_unix_ms),
         project_root: Some(project_root.to_string_lossy().into_owned()),
+        http_port: Some(http_port),
+        // WHY: the token reaches clients through the user's token file only.
+        auth_token: None,
     }
 }
 
@@ -135,6 +139,8 @@ mod tests {
             instance_id: Some(instance_id.to_owned()),
             started_at_unix_ms: Some(pid.into()),
             project_root: Some(root.to_string_lossy().into_owned()),
+            http_port: None,
+            auth_token: None,
         }
     }
 

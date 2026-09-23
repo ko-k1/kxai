@@ -56,6 +56,22 @@ pub fn user_endpoint() -> Option<PathBuf> {
     home().map(|dir| dir.join(ENDPOINT_FILE))
 }
 
+/// The directory of daemon client tokens, `~/.koteli/auth`.
+pub fn auth_dir() -> Option<PathBuf> {
+    home().map(|dir| dir.join("auth"))
+}
+
+/// The client token of the daemon listening on TCP `port`,
+/// `~/.koteli/auth/<port>.token`, or `None` without a home directory.
+///
+/// WHY by port and under home only: a client that knows just a port (a
+/// manual connection) must still find the token, and a project's `.koteli`
+/// may sit in a checkout other users can read, so the secret never goes
+/// there.
+pub fn auth_token(port: u16) -> Option<PathBuf> {
+    auth_dir().map(|dir| dir.join(format!("{port}.token")))
+}
+
 /// The home and project config files, in increasing order of precedence.
 ///
 /// Callers read them in order and let each later file override the keys it

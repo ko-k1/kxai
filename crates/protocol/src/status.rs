@@ -42,6 +42,15 @@ pub struct DaemonEndpoint {
     pub started_at_unix_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_root: Option<String>,
+    /// Loopback port of the daemon's HTTP API and dashboard.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http_port: Option<u16>,
+    /// The token a client authenticates with; `None` looks it up by port.
+    ///
+    /// WHY skipped: endpoint records are written into project directories
+    /// other users may read, and the secret must never reach one.
+    #[serde(skip)]
+    pub auth_token: Option<crate::ClientToken>,
 }
 
 impl DaemonEndpoint {
@@ -57,6 +66,8 @@ impl DaemonEndpoint {
             instance_id: None,
             started_at_unix_ms: None,
             project_root: None,
+            http_port: None,
+            auth_token: None,
         }
     }
 

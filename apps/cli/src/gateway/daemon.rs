@@ -30,6 +30,11 @@ impl DaemonGateway {
         let current_dir = std::env::current_dir().map_err(CliError::internal)?;
         Self::connect(&current_dir).await
     }
+
+    /// The endpoint this gateway reached.
+    pub fn endpoint(&self) -> &koteli_protocol::DaemonEndpoint {
+        self.client.endpoint()
+    }
 }
 
 #[async_trait]

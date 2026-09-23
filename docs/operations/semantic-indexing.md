@@ -101,17 +101,17 @@ page required six things of any production use:
 - Rebuilt at every daemon start, in the background; a query that arrives
   before the build finishes waits for it (a task worker waits at most 1 s).
 - Concurrent queries on one project wait for each other's refresh.
-- Task-pipeline workers do not get the tools; they receive a code map of
-  their files' callers and callees instead
+- Task-pipeline workers granted `read` get the tools, answered over the
+  worker's private overlay, and also receive a code map of their files'
+  callers and callees
   ([ADR-0008](../adr/0008-graph-projected-worker-context.md)). The map
-  reflects the files on disk, not the worker's own uncommitted edits.
+  reflects the files on disk when the worker is built; the tools also see
+  the worker's own uncommitted edits.
 
 ## Future
 
 - Resolved edges from a language server, tagged with their own provenance.
 - More languages, impact analysis, and a persisted, versioned cache.
-- Code-graph tools for task-pipeline workers, over a view that includes the
-  worker's private overlay.
 
 ## Verification
 

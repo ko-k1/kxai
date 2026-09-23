@@ -4,16 +4,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use koteli_protocol::{
-    AgentIdParams, AgentKilledResult, AgentProfileEntry, ChatAgentConfirmParams,
-    ChatAgentConfirmResult, ChatAgentStartParams, ChatCompletionDelta, ChatCompletionParams,
-    ChatCompletionResult, ChatConfirmationAction, ChatSessionAttachParams, ChatSessionCancelParams,
-    ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
-    ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
-    ChatStreamDelta, DaemonEndpoint, DaemonStatusResult, RequestEnvelope, RpcMethod,
-    SubmitTaskParams, SubscribeFilter, SubscribeParams, SubscribeResult, TaskCancelledResult,
-    TaskCreatedResult, TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams,
-    WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams,
-    WorkspaceOpenResult,
+    AgentIdParams, AgentKilledResult, AgentProfileEntry, AuthenticateParams, AuthenticateResult,
+    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatCompletionDelta,
+    ChatCompletionParams, ChatCompletionResult, ChatConfirmationAction, ChatSessionAttachParams,
+    ChatSessionCancelParams, ChatSessionCancelledResult, ChatSessionDeltaFrame,
+    ChatSessionIdParams, ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult,
+    ChatSessionStartResult, ChatStreamDelta, ClientToken, DaemonEndpoint, DaemonStatusResult,
+    ProtocolErrorCode, RequestEnvelope, RpcMethod, SubmitTaskParams, SubscribeFilter,
+    SubscribeParams, SubscribeResult, TaskCancelledResult, TaskCreatedResult, TaskIdParams,
+    TaskRetriedResult, TaskSummary, WorkspaceCallParams, WorkspaceCallResult,
+    WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use serde::Serialize;
@@ -586,11 +586,44 @@ impl DaemonClient {
     }
 }
 
+/// Open a socket to `endpoint` and authenticate it.
+///
+/// WHY every socket: the daemon authenticates connections, not clients, and
+/// requests, subscriptions, and chat streams each use their own.
 async fn open_socket(endpoint: &DaemonEndpoint) -> Result<TcpStream, ClientError> {
     let authority = endpoint.authority();
-    TcpStream::connect(&authority)
+    let mut stream = TcpStream::connect(&authority)
         .await
-        .map_err(|error| ClientError::ConnectionRefused(format!("{authority}: {error}")))
+        .map_err(|error| ClientError::ConnectionRefused(format!("{authority}: {error}")))?;
+    let token = match &endpoint.auth_token {
+        Some(token) => Some(token.clone()),
+        None => discovery::read_auth_token(endpoint.port),
+    };
+    // WHY go on without one: the daemon then refuses with a message naming
+    // the token file, which says more than a client-side guess could.
+    if let Some(token) = token {
+        authenticate(&mut stream, &token).await?;
+    }
+    Ok(stream)
+}
+
+async fn authenticate(stream: &mut TcpStream, token: &ClientToken) -> Result<(), ClientError> {
+    let request = RequestEnvelope::new(
+        0,
+        RpcMethod::Authenticate.to_string(),
+        serde_json::to_value(AuthenticateParams {
+            token: token.as_str().to_owned(),
+        })?,
+    );
+    let response = connection::request(stream, &request).await?;
+    if response.error_code == Some(ProtocolErrorCode::MethodNotFound) {
+        return Err(ClientError::Daemon {
+            code: response.error_code,
+            message: "the daemon does not support client authentication; upgrade kotelid".into(),
+        });
+    }
+    let _: AuthenticateResult = connection::response_result(response, RpcMethod::Authenticate)?;
+    Ok(())
 }
 
 #[cfg(test)]
