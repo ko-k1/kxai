@@ -1,6 +1,7 @@
 //! Application-owned daemon runtime assembly.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,13 +29,17 @@ use tracing::info;
 
 use crate::ApplicationBehaviorFactory;
 use crate::agent::RuntimeInstallError;
+use crate::code_graph::CodeGraphService;
 use crate::workspace::WorkspaceService;
 
 use super::config::ResolvedDaemonConfig;
 use super::provider_health::{
     HealthTrackingBackend, ProviderHealth, UnavailableBackend, initial_status,
 };
-use super::{AgentWorkspaceSettings, DaemonApplication, DaemonStatusSettings, EventService};
+use super::{
+    AgentWorkspaceSettings, ChatService, CodingTaskPipeline, DaemonApplication,
+    DaemonStatusSettings, EventService,
+};
 
 pub struct DaemonRuntime {
     application: Arc<DaemonApplication>,
@@ -210,12 +215,14 @@ pub async fn bootstrap_daemon_runtime(
             AgentShellMode::TransactionalHost => {}
         }
     }
+    let code_graph = CodeGraphService::new(config.project_root.clone());
     let behaviors = create_behavior_factory(
         backend,
         repository.clone(),
         model_name.clone(),
         config,
         profiles,
+        task_code_graph(config, &code_graph),
     );
     let workspaces = WorkspaceService::new(repository);
 
@@ -223,9 +230,30 @@ pub async fn bootstrap_daemon_runtime(
     let runtime_handle = runtime.handle();
     behaviors.install_runtime(runtime_handle.clone())?;
     let runtime_task = tokio::spawn(async move { runtime.run().await });
+    let events = EventService::new(event_bus);
+    // `None` in memory mode, so turns there are not offered delegation.
+    let coding_tasks = config
+        .repo_path
+        .clone()
+        .map(|root| CodingTaskPipeline::new(runtime_handle.clone(), events.clone(), root));
+    let chat = ChatService::new(
+        behaviors.clone(),
+        AgentWorkspaceSettings {
+            project_root: config.project_root.clone(),
+            shell_mode: config
+                .agent_shell
+                .as_ref()
+                .map(|shell| shell.mode)
+                .unwrap_or_default(),
+            sandbox: config.agent_sandbox.clone(),
+            task_repository_root: config.repo_path.clone(),
+        },
+        coding_tasks,
+        code_graph,
+    );
     let application = Arc::new(DaemonApplication::new(
         runtime_handle,
-        EventService::new(event_bus),
+        events,
         provider_health,
         behaviors,
         workspaces,
@@ -237,17 +265,7 @@ pub async fn bootstrap_daemon_runtime(
             auto_compact: config.auto_compact,
             auto_compact_threshold: config.auto_compact_threshold,
         },
-        AgentWorkspaceSettings {
-            project_root: config.project_root.clone(),
-            shell_mode: config
-                .agent_shell
-                .as_ref()
-                .map(|shell| shell.mode)
-                .unwrap_or_default(),
-            sandbox: config.agent_sandbox.clone(),
-            // `None` in memory mode, so turns there are not offered delegation.
-            task_repository_root: config.repo_path.clone(),
-        },
+        chat,
     ));
 
     Ok(DaemonRuntime {
@@ -314,8 +332,9 @@ fn create_behavior_factory(
     model_name: String,
     config: &ResolvedDaemonConfig,
     profiles: HashMap<String, AgentProfile>,
+    code_graph: Option<CodeGraphService>,
 ) -> Arc<ApplicationBehaviorFactory> {
-    Arc::new(ApplicationBehaviorFactory::with_profiles_and_context(
+    let factory = ApplicationBehaviorFactory::with_profiles_and_context(
         backend,
         repository,
         model_name,
@@ -323,7 +342,33 @@ fn create_behavior_factory(
         config.llm_api_key.clone(),
         config.context_window,
         profiles,
-    ))
+    );
+    Arc::new(match code_graph {
+        Some(code_graph) => factory.with_code_graph(code_graph),
+        None => factory,
+    })
+}
+
+/// The code graph task workers read: the chat turns' own when tasks commit to
+/// the project, one of its own for another task repository, and none in
+/// memory mode.
+///
+/// WHY share: one index per directory, so a project is parsed once however
+/// many turns and tasks ask about it.
+fn task_code_graph(
+    config: &ResolvedDaemonConfig,
+    project_graph: &CodeGraphService,
+) -> Option<CodeGraphService> {
+    let task_root = config.repo_path.as_ref()?;
+    let same = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    };
+    Some(if same(task_root, &config.project_root) {
+        project_graph.clone()
+    } else {
+        CodeGraphService::new(task_root.clone())
+    })
 }
 
 #[cfg(test)]

@@ -193,12 +193,13 @@ struct SessionEntry {
 impl ChatService {
     /// `coding_tasks` is where turns that may write and execute delegate
     /// coding work; `None` withholds `run_coding_task` from every turn.
+    /// `code_graph` must index `workspace.project_root`.
     pub fn new(
         behaviors: Arc<ApplicationBehaviorFactory>,
         workspace: AgentWorkspaceSettings,
         coding_tasks: Option<CodingTaskPipeline>,
+        code_graph: CodeGraphService,
     ) -> Self {
-        let code_graph = CodeGraphService::new(workspace.project_root.clone());
         Self {
             behaviors,
             workspace,

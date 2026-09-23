@@ -5,6 +5,7 @@
 //! one service for its project, and every turn queries it through the tools
 //! in [`tools`].
 
+mod projection;
 mod tools;
 
 pub(crate) use tools::{definitions, turn_tools};

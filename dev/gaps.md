@@ -40,9 +40,9 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Domain Memory (per-lead) | ⚪ Design | Not implemented. |
 | Task Memory (per-worker) | ⚪ Design | Not implemented. |
 | Ephemeral Context | ⚪ Design | Not implemented. |
-| Structural Memory (tree-sitter AST) | ⚪ Design | The syntactic code graph (ADR-0007) answers chat-tool queries only; nothing feeds agent context from it. |
+| Structural Memory (tree-sitter AST) | 🟡 Partial | The syntactic code graph (ADR-0007) answers chat-tool queries and projects a code map into each task worker's context (ADR-0008). |
 | Episodic Memory (append-only log) | ⚪ Design | Not implemented. |
-| Context Assembly algorithm (7-step) | ⚪ Design | Agent receives raw file content + Cargo.toml. No pruning, no semantic retrieval, no relevance scoring. |
+| Context Assembly algorithm (7-step) | 🟡 Partial | Worker receives its files, Cargo.toml, and a bounded code map of callers/callees from the code graph (ADR-0008). No pruning of file content or relevance scoring. |
 | Cache strategy (L1/L2/L3) | ⚪ Design | Not implemented. |
 
 ## Semantic Analysis (partial: docs/operations/semantic-indexing.md)

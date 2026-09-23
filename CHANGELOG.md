@@ -34,6 +34,23 @@
   (20 000 files), and the listing honours the agent-ignore policy and skips
   `CACHEDIR.TAG` directories such as `target/`. The TUI names the three tools
   in its tool-call headings. See `docs/adr/0007-syntactic-code-graph.md`.
+- **Task workers get a code map of their files** (`crates/application/src/code_graph/projection.rs`,
+  `crates/agents/src/worker/context.rs`): when the daemon's task repository
+  is on disk, each code worker's context gains, after its files, a map of
+  every definition in its Rust targets — callers one level up, callees two
+  levels down, how each call was matched, and the header of each definition
+  in another file. Test callers are counted, not listed. The map is at most
+  16 KiB, keeps whole entries, and states what it could not cover: targets
+  outside the index, skipped files, the size limit, or a refresh still
+  running. Worker creation, which the runtime runs inline in its dispatch
+  loop, waits at most 1 s for the index; a longer refresh — typically the
+  first after a daemon start — finishes in the background for the next task.
+  It never fails a task; when the files already fill the worker's 4 MiB
+  context it is replaced by a note. Chat turns and workers
+  share one index per project. `CodeWorkerInput::with_code_map`,
+  `ApplicationBehaviorFactory::with_code_graph`, and
+  `IndexView::definitions_in` support it. See
+  `docs/adr/0008-graph-projected-worker-context.md`.
 
 ### Changed
 - **Two-level `.koteli` configuration** (`crates/shared/src/config_dir.rs`):

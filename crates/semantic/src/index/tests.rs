@@ -445,3 +445,29 @@ fn stamps_insertions_and_removals_track_what_is_indexed() {
     assert!(!index.remove("src/a.rs"));
     assert_eq!(index.len(), 0);
 }
+
+#[test]
+fn definitions_in_lists_one_files_items_in_line_order() {
+    let index = fixture();
+    let (overlay, hidden) = no_overlay();
+    let view = index.view(&overlay, &hidden);
+
+    let names: Vec<_> = view
+        .definitions_in("src/parser.rs")
+        .expect("the file is indexed")
+        .iter()
+        .map(|definition| (definition.symbol.qualified_name(), definition.symbol.line))
+        .collect();
+    let expected = [
+        ("Parser", 1),
+        ("Parser::new", 3),
+        ("Parser::build", 4),
+        ("Parser::run", 5),
+        ("Parser::step", 6),
+        ("helper", 8),
+    ]
+    .map(|(name, line)| (name.to_owned(), line));
+    assert_eq!(names, expected);
+
+    assert!(view.definitions_in("src/missing.rs").is_none());
+}

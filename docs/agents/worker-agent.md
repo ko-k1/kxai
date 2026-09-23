@@ -1,10 +1,10 @@
 ---
 title: Worker Agent
 tags: [agent, worker, coordinator, code-task, tool-loop]
-related: [agent-model.md, ../core/workflow.md, ../core/security-model.md, ../migrations/phase-12-compatibility-release.md]
+related: [agent-model.md, ../adr/0008-graph-projected-worker-context.md, ../core/workflow.md, ../core/security-model.md, ../migrations/phase-12-compatibility-release.md]
 priority: required
 reading_order: 5
-last_updated: 2026-09-09
+last_updated: 2026-09-23
 ---
 
 # Worker Agent
@@ -25,6 +25,12 @@ repository adapters inside the agent crate. It resolves the profile/backend,
 creates a capability-scoped workspace and explicit tool catalog, selects the
 prompt/context window, and passes a complete `CodeWorkerInput` to
 `CodeBehaviorFactory`.
+
+When the daemon's task repository is on disk, the factory also adds a code
+map of the task's Rust targets: each definition's callers and callees from the
+syntactic code graph, with how each call was matched and the headers of
+definitions in other files. The worker receives it as untrusted text after its
+files. See [ADR-0008](../adr/0008-graph-projected-worker-context.md).
 
 ## Architecture
 
@@ -58,6 +64,8 @@ concrete adapters stay outside `koteli-agents`.
   tool catalog. Snapshot hashes remain available for optimistic write
   conflict checks without exposing file content to a write-only worker.
 - Eager context is bounded to 1 MiB per repository file and 4 MiB in total.
+  The code map is at most 16 KiB, counts toward the total, and is replaced by
+  a note rather than failing the task when the files already fill it.
   Repository tool reads/writes are limited to 1 MiB, search output to 200
   paths, and grep output to 50 bounded lines from at most 100 files.
 - Worker write isolation is real, but stable snapshot reads are still partial:
@@ -93,6 +101,7 @@ the breaking Rust API mapping.
 ## Related documents
 
 - [Agent Model](agent-model.md)
+- [ADR-0008: Graph-Projected Context for Task Workers](../adr/0008-graph-projected-worker-context.md)
 - [Workflow](../core/workflow.md)
 - [Security Model](../core/security-model.md)
 - [Phase 12 compatibility release migration](../migrations/phase-12-compatibility-release.md)

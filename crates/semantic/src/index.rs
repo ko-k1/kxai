@@ -221,6 +221,24 @@ impl<'a> IndexView<'a> {
         self.files.len()
     }
 
+    /// Every definition in `file`, in line order; `None` when the view does
+    /// not hold the file.
+    pub fn definitions_in(&self, file: &str) -> Option<Vec<Definition<'a>>> {
+        let (&file, symbols) = self.files.get_key_value(file)?;
+        let mut found: Vec<_> = symbols
+            .definitions
+            .iter()
+            .enumerate()
+            .map(|(index, symbol)| Definition {
+                file,
+                index,
+                symbol,
+            })
+            .collect();
+        found.sort_by_key(|definition| definition.symbol.line);
+        Some(found)
+    }
+
     /// Definitions matching `query` — `name`, `Owner::name`, or
     /// `module::name` — and `kind` when given, in path then line order.
     pub fn find_symbol(&self, query: &str, kind: Option<SymbolKind>) -> Vec<Definition<'a>> {

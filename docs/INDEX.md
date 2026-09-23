@@ -552,8 +552,9 @@ concepts:
   - Repository-backed worker tools
   - Task writable-scope enforcement
   - Reliable coordinator child lifecycle
-depends_on: [agents/conversational-agent.md, core/workflow.md, core/security-model.md]
-referenced_by: [dev/tasks.md]
+  - Code map of callers and callees projected from the code graph
+depends_on: [agents/conversational-agent.md, core/workflow.md, core/security-model.md, adr/0008-graph-projected-worker-context.md]
+referenced_by: [dev/tasks.md, adr/0008-graph-projected-worker-context.md]
 contains_decisions: false
 ```
 
@@ -874,7 +875,23 @@ concepts:
   - Rationale: Deterministic, dependency-free navigation; provenance keeps answers honest
   - Consequences: koteli-semantic leaves quarantine, name-only method calls summarized, no persistence
 depends_on: [operations/semantic-indexing.md, agents/conversational-agent.md, architecture/project-structure.md]
-referenced_by: [operations/semantic-indexing.md, architecture/project-structure.md, vision/roadmap.md]
+referenced_by: [operations/semantic-indexing.md, architecture/project-structure.md, vision/roadmap.md, adr/0008-graph-projected-worker-context.md]
+contains_decisions: true
+```
+
+### adr/0008-graph-projected-worker-context.md
+```yaml
+title: ADR-0008 Graph-Projected Context for Task Workers
+task_type: decision
+priority: required
+reading_order: 8
+status: Accepted
+concepts:
+  - Decision: Task workers receive a bounded code map of their files' callers and callees
+  - Rationale: Deterministic retrieval belongs to the system; provenance travels with each edge
+  - Consequences: Worker creation waits at most 1 s for the index, map reflects disk not the worker's overlay, Rust only
+depends_on: [adr/0007-syntactic-code-graph.md, agents/worker-agent.md, operations/semantic-indexing.md]
+referenced_by: [agents/worker-agent.md, adr/0007-syntactic-code-graph.md]
 contains_decisions: true
 ```
 
@@ -923,6 +940,7 @@ architecture/architecture.md
   → agents/agent-model.md
   → agents/conversational-agent.md
   → agents/worker-agent.md
+  → adr/0008-graph-projected-worker-context.md
   → core/repository-model.md
   → core/security-model.md
   → quality/coding-restriction.md

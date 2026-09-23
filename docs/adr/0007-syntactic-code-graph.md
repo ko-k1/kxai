@@ -99,7 +99,9 @@ has, and a language server is an external process per language.
   (`self.inner.run()`) are not resolved; field calls are summarized as
   name-only.
 - The index is rebuilt at every daemon start; nothing is persisted.
-- Task-pipeline workers do not get the tools.
+- Task-pipeline workers do not get the tools. Amended 2026-09-23: workers
+  receive a code map projected from this index instead
+  ([ADR-0008](0008-graph-projected-worker-context.md)).
 
 ## Alternatives considered
 

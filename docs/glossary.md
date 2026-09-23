@@ -82,8 +82,14 @@ session index.
 **Code Graph** — The daemon's in-memory, syntactic index of a project's Rust
 files (`koteli-semantic`, served by `koteli-application::code_graph`): where
 names are defined, which calls name them, and who calls whom. Chat turns
-query it with `find_symbol`, `find_references`, and `call_graph`. It is
-rebuilt at each daemon start and resolves no types; see Edge Provenance.
+query it with `find_symbol`, `find_references`, and `call_graph`; task
+workers receive a Code Map from it. It is rebuilt at each daemon start and
+resolves no types; see Edge Provenance.
+
+**Code Map** — Text projected from the Code Graph into a task worker's
+context: each definition in the task's Rust files with its callers, its
+callees, how each call was matched, and the headers of definitions elsewhere.
+At most 16 KiB; it states what it could not cover. See ADR-0008.
 
 **CodeWorkerAgent** — The concrete `koteli-agents` behavior for a validated
 file-scoped code task. It consumes an immutable `WorkerContext`, runs the

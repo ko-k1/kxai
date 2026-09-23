@@ -99,13 +99,17 @@ page required six things of any production use:
   (`self.inner.run()`) are not resolved.
 - Rebuilt at every daemon start; the first query pays the full cost.
 - Concurrent queries on one project wait for each other's refresh.
-- Task-pipeline workers do not get the tools.
+- Task-pipeline workers do not get the tools; they receive a code map of
+  their files' callers and callees instead
+  ([ADR-0008](../adr/0008-graph-projected-worker-context.md)). The map
+  reflects the files on disk, not the worker's own uncommitted edits.
 
 ## Future
 
 - Resolved edges from a language server, tagged with their own provenance.
 - More languages, impact analysis, and a persisted, versioned cache.
-- Code-graph tools for task-pipeline workers.
+- Code-graph tools for task-pipeline workers, over a view that includes the
+  worker's private overlay.
 
 ## Verification
 
@@ -119,6 +123,7 @@ python scripts/check_dependency_boundaries.py
 ## Related documents
 
 - [ADR-0007: A Syntactic Code Graph for Chat Turns](../adr/0007-syntactic-code-graph.md)
+- [ADR-0008: Graph-Projected Context for Task Workers](../adr/0008-graph-projected-worker-context.md)
 - [Conversational agent](../agents/conversational-agent.md)
 - [Architecture](../architecture/architecture.md)
 - [Knowledge Compression](knowledge-compression.md)

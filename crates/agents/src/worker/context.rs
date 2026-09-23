@@ -53,6 +53,7 @@ pub struct CodeWorkerInput {
     repository: Arc<dyn Repository>,
     tools: Vec<Arc<dyn Tool>>,
     model: CodeModelContext,
+    code_map: Option<String>,
 }
 
 impl CodeWorkerInput {
@@ -69,7 +70,19 @@ impl CodeWorkerInput {
             repository,
             tools,
             model,
+            code_map: None,
         }
+    }
+
+    /// Adds a summary of the code around the task's files, such as who calls
+    /// what they define and what it calls.
+    ///
+    /// WHY opaque text: the application layer derives it from its code graph,
+    /// and this crate stays free of the graph's types. The worker treats it as
+    /// untrusted repository content, like the files themselves.
+    pub fn with_code_map(mut self, code_map: String) -> Self {
+        self.code_map = Some(code_map);
+        self
     }
 }
 
@@ -142,7 +155,12 @@ impl WorkerContext {
             return Err(CodeWorkerBuildError::ZeroTokenBudget);
         }
 
-        let messages = assemble_context(&input.task, input.repository.as_ref()).await?;
+        let messages = assemble_context(
+            &input.task,
+            input.repository.as_ref(),
+            input.code_map.as_deref(),
+        )
+        .await?;
         let max_tokens = input.task.budget.max_tokens;
         Ok(Self {
             task: input.task,
@@ -193,6 +211,7 @@ fn validate_task_shape(task: &Task) -> Result<(), CodeWorkerBuildError> {
 async fn assemble_context(
     task: &Task,
     repo: &dyn Repository,
+    code_map: Option<&str>,
 ) -> Result<Vec<ChatMessage>, CodeWorkerBuildError> {
     let mut messages = vec![ChatMessage::user_instruction(
         format!("task: {}", task.description),
@@ -275,6 +294,19 @@ async fn assemble_context(
             format!("file: Cargo.toml\n{}", content),
             "repository_file:Cargo.toml",
         ));
+    }
+
+    if let Some(code_map) = code_map.filter(|_| task.tool_permissions.read) {
+        // WHY omitted rather than failed: the map is a hint derived from files
+        // the worker can read itself, so it must never cost the task.
+        let content = if total_context_bytes.saturating_add(code_map.len())
+            > MAX_CONTEXT_TOTAL_BYTES
+        {
+            "code map omitted: the task's files already fill the worker's context limit".to_owned()
+        } else {
+            code_map.to_owned()
+        };
+        messages.push(ChatMessage::untrusted_user(content, "worker_code_map"));
     }
 
     Ok(messages)

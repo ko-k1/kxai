@@ -168,6 +168,17 @@ async fn build_worker_with_factory(
     repo: Arc<TestRepository>,
     factory: CodeBehaviorFactory,
 ) -> Result<CodeWorkerAgent, CodeWorkerBuildError> {
+    factory
+        .create(worker_input(task, agent_id, backend, repo))
+        .await
+}
+
+fn worker_input(
+    task: Task,
+    agent_id: AgentId,
+    backend: Arc<dyn SamplingBackend>,
+    repo: Arc<TestRepository>,
+) -> CodeWorkerInput {
     let writable_paths = if task.tool_permissions.write {
         task.writable_paths()
     } else {
@@ -185,11 +196,7 @@ async fn build_worker_with_factory(
         build_code_system_prompt(&task.target_paths()),
         None,
     );
-    factory
-        .create(CodeWorkerInput::new(
-            task, agent_id, repository, tools, model,
-        ))
-        .await
+    CodeWorkerInput::new(task, agent_id, repository, tools, model)
 }
 
 async fn worker_build_error(task: Task, repo: Arc<TestRepository>) -> CodeWorkerBuildError {
@@ -819,4 +826,95 @@ async fn worker_grep_code_uses_path_glob_filter() {
                     && !result.contains("README.md")
         )
     }));
+}
+
+/// The `(source, content)` of each message the worker's first model call
+/// carried.
+async fn first_turn_messages(
+    input: CodeWorkerInput,
+    backend: Arc<ScriptedBackend>,
+) -> Vec<(String, String)> {
+    let agent = CodeBehaviorFactory::default().create(input).await.unwrap();
+    let mut mailbox = Mailbox::new(AgentId::new());
+    agent.execute(&mut mailbox, &EventBus::new()).await.unwrap();
+    let conversations = backend.conversations.lock().unwrap();
+    conversations[0]
+        .messages
+        .iter()
+        .map(|message| {
+            (
+                message.source.clone().unwrap_or_default(),
+                message.content.clone(),
+            )
+        })
+        .collect()
+}
+
+fn position_of(messages: &[(String, String)], source: &str) -> Option<usize> {
+    messages.iter().position(|(from, _)| from == source)
+}
+
+#[tokio::test]
+async fn worker_context_carries_the_code_map_after_the_files() {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let map = "code map for src/lib.rs: old is called by main";
+
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
+    let input = worker_input(
+        task("src/lib.rs"),
+        AgentId::new(),
+        backend.clone(),
+        repo.clone(),
+    )
+    .with_code_map(map.into());
+    let with_map = first_turn_messages(input, backend).await;
+
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
+    let input = worker_input(task("src/lib.rs"), AgentId::new(), backend.clone(), repo);
+    let without_map = first_turn_messages(input, backend).await;
+
+    let file_at = position_of(&with_map, "repository_file:src/lib.rs").expect("file in context");
+    let map_at = position_of(&with_map, "worker_code_map").expect("code map in context");
+    assert!(file_at < map_at, "{with_map:?}");
+    assert!(with_map[map_at].1.contains(map), "{with_map:?}");
+    assert_eq!(with_map.len(), without_map.len() + 1);
+    assert_eq!(position_of(&without_map, "worker_code_map"), None);
+}
+
+#[tokio::test]
+async fn worker_context_omits_a_code_map_that_would_overflow_it_without_failing() {
+    const MIB: usize = 1024 * 1024;
+
+    let repo = Arc::new(TestRepository::new());
+    let mut full = task("src/context_0.rs");
+    for index in 1..4 {
+        full.context_refs.push(ContextRef {
+            kind: ContextKind::File,
+            id: format!("src/context_{index}.rs"),
+            scope: Scope::ReadOnly,
+        });
+    }
+    for index in 0..4 {
+        // WHY a little short of 1 MiB: the four files fit on their own but
+        // leave less room than the map needs.
+        repo.write_file(
+            &PathBuf::from(format!("src/context_{index}.rs")),
+            &vec![b'x'; MIB - 16],
+        )
+        .await
+        .unwrap();
+    }
+    let map = "m".repeat(1024);
+
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
+    let input =
+        worker_input(full, AgentId::new(), backend.clone(), repo).with_code_map(map.clone());
+    let messages = first_turn_messages(input, backend).await;
+
+    let map_at = position_of(&messages, "worker_code_map").expect("a code map note");
+    assert!(messages[map_at].1.contains("code map omitted"));
+    assert!(!messages[map_at].1.contains(&map));
 }

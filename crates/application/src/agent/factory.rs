@@ -20,6 +20,7 @@ use koteli_shared::task::{Task, ToolPermissions};
 use super::backend_registry::{BackendRegistry, BackendResolutionError};
 use super::profile_resolver::{AgentProfileResolver, ProfileResolutionError};
 use super::repository_scope::prepare_code_repository;
+use crate::code_graph::CodeGraphService;
 
 /// Model selection used by the daemon's conversational chat boundary.
 pub struct ResolvedChatBackend {
@@ -66,6 +67,8 @@ pub struct ApplicationBehaviorFactory {
     repository: Arc<dyn Repository>,
     code_behaviors: CodeBehaviorFactory,
     runtime: OnceLock<RuntimeHandle>,
+    /// The code graph of `repository`'s files, when they are on disk.
+    code_graph: Option<CodeGraphService>,
 }
 
 impl ApplicationBehaviorFactory {
@@ -131,7 +134,18 @@ impl ApplicationBehaviorFactory {
             repository,
             code_behaviors: CodeBehaviorFactory::default(),
             runtime: OnceLock::new(),
+            code_graph: None,
         }
+    }
+
+    /// Give each code worker a code map of its files from `code_graph`,
+    /// which must index the files `repository` serves.
+    ///
+    /// WHY opt-in: a worker over an in-memory repository edits files the
+    /// graph has never seen, and a map of other files would mislead it.
+    pub fn with_code_graph(mut self, code_graph: CodeGraphService) -> Self {
+        self.code_graph = Some(code_graph);
+        self
     }
 
     /// Install the runtime used to submit coordinator child tasks.
@@ -209,7 +223,29 @@ impl ApplicationBehaviorFactory {
             prepared.tools,
             model,
         );
+        let input = match self.code_map(task).await {
+            Some(code_map) => input.with_code_map(code_map),
+            None => input,
+        };
         Ok(Box::new(self.code_behaviors.create(input).await?))
+    }
+
+    /// The code map of `task`'s files, when a graph is configured and the
+    /// task may read.
+    async fn code_map(&self, task: &Task) -> Option<String> {
+        let graph = self
+            .code_graph
+            .as_ref()
+            .filter(|_| task.tool_permissions.read)?;
+        // WHY `/`: the index keys files by their `/`-separated relative path
+        // on every platform; an absolute target names nothing in it.
+        let targets: Vec<String> = task
+            .target_paths()
+            .iter()
+            .filter(|path| path.is_relative())
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect();
+        graph.code_map(&targets).await
     }
 }
 
@@ -388,6 +424,51 @@ mod tests {
 
         runtime_handle.shutdown().await.unwrap();
         runtime_task.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn workers_get_a_code_map_only_from_a_configured_graph_they_may_read() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(root.path().join("src")).unwrap();
+        std::fs::write(
+            root.path().join("src/lib.rs"),
+            "pub fn run() { helper(); }\nfn helper() {}\n",
+        )
+        .unwrap();
+        let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+        let without_graph = factory(repository.clone(), HashMap::new());
+        let with_graph = ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(OfflineBackend),
+            repository,
+            "offline".into(),
+            "mock".into(),
+            None,
+            None,
+            HashMap::new(),
+        )
+        .with_code_graph({
+            // WHY warm: the factory waits only briefly for a refresh, and this
+            // test is about what reaches the worker, not index timing.
+            let graph = CodeGraphService::new(root.path().to_path_buf());
+            graph.refresh().await.unwrap();
+            graph
+        });
+
+        let map = with_graph
+            .code_map(&task(&["src/lib.rs"]))
+            .await
+            .expect("a Rust target with a graph gets a map");
+        assert!(map.lines().any(|line| line == "## src/lib.rs"), "{map}");
+        assert!(map.contains("- helper  line 2  [by name]"), "{map}");
+
+        // WHY: a Windows-style target names the same indexed file.
+        let windows = with_graph.code_map(&task(&[r"src\lib.rs"])).await.unwrap();
+        assert_eq!(windows, map);
+
+        let mut blind = task(&["src/lib.rs"]);
+        blind.tool_permissions.read = false;
+        assert_eq!(with_graph.code_map(&blind).await, None);
+        assert_eq!(without_graph.code_map(&task(&["src/lib.rs"])).await, None);
     }
 
     #[tokio::test]
