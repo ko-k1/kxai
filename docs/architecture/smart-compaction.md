@@ -50,6 +50,21 @@ Thresholds outside 51–95 percent are rejected. If the prepared turn is still
 too large after compaction, attachment fallbacks are reduced before the turn
 is sent.
 
+The two paths cut to different history budgets. `/compact` keeps history
+within half the window. Automatic compaction keeps it within half the
+*trigger*, less the request's fixed part (system prompt and tool definitions)
+and the summary's budget, so the next request lands well below the trigger;
+with the manual target it landed just under the lowest threshold and
+compaction ran again before every turn. Before compacting automatically, the
+TUI also estimates the request afterwards — fixed part, summary budget, kept
+turns, the queued turn, and room for one more of its size — and:
+
+- sends the turn uncompacted while only the latest turn exists, since a
+  compaction keeps that turn whole and needs an earlier one to cut;
+- skips compaction when the estimate is still at the trigger, because the
+  fixed part takes most of the window, and says so once per tab: a larger
+  window or a higher threshold is needed.
+
 ## Summary contract
 
 `llm_extract::extract_session_summary` asks the compactor to preserve:

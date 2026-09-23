@@ -101,6 +101,15 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **Automatic compaction no longer repeats before every turn** (`apps/tui/src/model/chat/mod.rs`):
+  it cut history to the manual target of half the window, which sits just
+  under the lowest threshold (51%), so the next request was over the trigger
+  again. It now cuts to half its trigger, less the request's fixed part and
+  the summary budget, and runs only when the result leaves room for another
+  turn. While only one turn exists it waits; when the system prompt and
+  tools take so much of the window that compacting cannot help, it says so
+  once per tab instead of compacting on every turn. `/compact` keeps its
+  half-window target. The TUI estimate was not the cause, as first recorded.
 - **Daemon tasks that create a file start again** (`crates/infrastructure/src/repository/`):
   `FilesystemRepository` and `WorkingTreeRepository` reported reading a
   missing file as an I/O error rather than `FileNotFound`, so a worker could

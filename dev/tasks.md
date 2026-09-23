@@ -7,6 +7,19 @@ last_updated: 2026-09-23
 
 ## Active
 
+### T-038: Automatic compaction that helps, once
+- **Status**: ✅ done | **Priority**: medium | **Area**: tui
+- **Desc**: Automatic compaction now cuts history to half its trigger, less
+  the request's fixed part and the summary budget, instead of the manual
+  half-window target; it runs only when the compacted request leaves room
+  for another turn below the trigger, waits quietly while only one turn
+  exists, and otherwise warns once per tab that the window is too small. The
+  ConPTY fixture uses a window where compaction can help (8000) and detects
+  compaction by the context gauge dropping, not by transient notice text.
+- **Acceptance passed**: model tests for each outcome (the next-turn test
+  fails with the old target); the ConPTY scenario compacts before turn 7 and
+  not again on turn 8, on repeated runs.
+
 ### T-037: Chat-first ConPTY acceptance, and the regressions it exposed
 - **Status**: ✅ done | **Priority**: high | **Area**: tui/infrastructure
 - **Desc**: The three Windows ConPTY scenarios now start on chat, reach tasks
@@ -412,13 +425,12 @@ last_updated: 2026-09-23
 - **Status**: ✅ done (T-037) | **Priority**: medium | **Area**: tui/tests
 - **Desc**: `terminal_acceptance` expected the task dashboard at startup.
 
-### B-008: Align the TUI's compaction estimate with the daemon's
-- **Status**: pending | **Priority**: medium | **Area**: tui/application
-- **Desc**: The TUI decides automatic compaction on its own estimate of the
-  request (its system prompt and tool list), which ran about 30% below the
-  daemon's measured usage in the ConPTY fixture, so a 51% threshold fired
-  near 75% of real usage. Base the decision on what the daemon sends, or on
-  its last reported usage.
+### B-008: Automatic compaction repeating before every turn
+- **Status**: ✅ done (T-038) | **Priority**: medium | **Area**: tui
+- **Desc**: Logged first as a TUI estimate running 30% below the daemon's;
+  that was wrong — the estimate matches the context gauge. The real defect
+  was automatic compaction cutting to the manual half-window target, which
+  sits just under the lowest threshold, so it was due again on the next turn.
 
 ### B-006: Code-graph tools for task workers
 - **Status**: pending | **Priority**: low | **Area**: application/agents

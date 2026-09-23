@@ -1,6 +1,7 @@
 //! Preparing and dispatching a chat turn, including @-mention candidates.
 
 use super::*;
+use crate::model::chat::AutoCompaction;
 
 impl App {
     fn mention_project_root(&self) -> std::path::PathBuf {
@@ -39,11 +40,24 @@ impl App {
             return;
         }
 
-        let should_compact = self
-            .chat_model()
-            .is_some_and(|chat| chat.should_auto_compact_turn(&turn.messages));
-        if should_compact && self.start_chat_compaction(Some(turn.clone()), true) {
-            return;
+        let plan = self.chat_model().map_or(AutoCompaction::NotDue, |chat| {
+            chat.auto_compaction_for(&turn.messages)
+        });
+        match plan {
+            AutoCompaction::Compact { .. } => {
+                if self.start_chat_compaction(Some(turn.clone()), true) {
+                    return;
+                }
+            }
+            AutoCompaction::Unhelpful {
+                fixed_tokens,
+                window,
+            } => {
+                if let Some(chat) = self.chat_model_mut() {
+                    chat.warn_unhelpful_auto_compaction(fixed_tokens, window);
+                }
+            }
+            AutoCompaction::NotDue | AutoCompaction::NothingToCut => {}
         }
         let sent = if let Some(chat) = self.chat_model_mut() {
             chat.fit_prepared_turn(&mut turn);

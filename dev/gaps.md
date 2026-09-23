@@ -237,7 +237,7 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Shell ownership | 🟢 Done | Bounded input queue and retained/joined PTY workers. |
 | Chat render/domain split | 🟢 Done | Transcript/tool caches, overlay/detail/input geometry, and workspace tab/pane hit areas live in `RenderState`; session and shell views use immutable snapshots. |
 | Phase 10 interactive matrix | ✅ Closed | The three explicit Windows ConPTY scenarios start on chat and pass (2026-09-23). |
-| Compaction estimate | 🟡 Partial | The TUI decides automatic compaction on its own token estimate, which ran about 30% below the daemon's measured usage, so compaction fires later than its threshold. |
+| Automatic compaction | 🟢 Done | Cuts to half its trigger, so it is not due again on the next turn, and is skipped with a one-time notice when the request's fixed part leaves compaction nothing to gain. |
 | Keyboard navigation | 🟢 Done | j/k, Enter, Esc, r, c, t, q. |
 | Auto-refresh | 🟢 Done | 5-second timer. |
 

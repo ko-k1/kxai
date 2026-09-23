@@ -100,8 +100,15 @@ impl App {
             base_telemetry,
         )) = self.chat_model().and_then(|chat| {
             let messages = chat.messages.clone();
-            let split =
-                crate::compaction::whole_turn_split(&messages, chat.compaction_message_target())?;
+            // WHY two targets: `/compact` cuts to half the window as asked;
+            // automatic compaction cuts to half its trigger so it is not due
+            // again on the next turn.
+            let target = if automatic {
+                chat.auto_compaction_message_target()
+            } else {
+                chat.compaction_message_target()
+            };
+            let split = crate::compaction::whole_turn_split(&messages, target)?;
             let before_tokens = crate::compaction::estimate_messages_tokens(&messages);
             Some((
                 messages,

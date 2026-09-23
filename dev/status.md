@@ -11,8 +11,8 @@ test_command: cargo test --workspace
 - **Status**: Finalize gate and ConPTY acceptance green on Windows (2026-09-23)
 - **Env**: None required
 - **Edition**: Rust 2024
-- **Verification**: formatting, all-target check, strict Clippy, 1167 passing
-  tests (442 TUI, 279 infrastructure, 137 application, 53 CLI, 45 agents,
+- **Verification**: formatting, all-target check, strict Clippy, 1172 passing
+  tests (447 TUI, 279 infrastructure, 137 application, 53 CLI, 45 agents,
   42 core, 29 client, 28 protocol, 24 daemon, 22 semantic, 21 shared, 10 GUI,
   and 35 in integration suites), dependency/source boundary audit, generated
   dependency graph, and 316 local Markdown links across 68 files
@@ -100,19 +100,15 @@ test_command: cargo test --workspace
 
 ## Known Gaps
 
-1. **TUI compaction estimate runs low** — the TUI decides automatic
-   compaction on its own token estimate, which ran about 30% below the
-   daemon's measured usage in the ConPTY fixture, so a 51% threshold fires
-   near 75% of real usage
-2. **Unauthenticated daemon socket** — any local process can reach the TCP
+1. **Unauthenticated daemon socket** — any local process can reach the TCP
    daemon; turns are confined to the daemon's project. The HTTP API refuses
    other origins but has no authentication either
-3. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
-4. **Docs partially synced** — still aspirational: `security-model.md`,
+2. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
+3. **Docs partially synced** — still aspirational: `security-model.md`,
    `event-system.md`, `observability.md`, `coding-restriction.md`,
    `future-directions.md`
-5. **No undo system** — `/undo` command in chat not yet built
-6. **Inspecting agents via CLI** — `koteli agent inspect` has no RPC and returns
+4. **No undo system** — `/undo` command in chat not yet built
+5. **Inspecting agents via CLI** — `koteli agent inspect` has no RPC and returns
    the documented unsupported exit status
 
 ## Common Commands

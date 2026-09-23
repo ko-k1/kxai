@@ -409,6 +409,7 @@ impl ChatModel {
         self.config = config;
         self.invalidate_context_token_estimate();
         self.context_window = self.config.context_window;
+        self.unhelpful_auto_compaction_reported = false;
         self.model_name = model_name;
         self.last_chat_manifest = None;
         self.thinking_started_at = None;
@@ -454,6 +455,7 @@ impl ChatModel {
         self.config.auto_compact = auto_compact;
         self.config.auto_compact_threshold = auto_compact_threshold;
         self.context_window = context_window;
+        self.unhelpful_auto_compaction_reported = false;
         self.invalidate_context_token_estimate();
     }
 

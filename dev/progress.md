@@ -131,12 +131,10 @@ See [docs/vision/roadmap.md](../docs/vision/roadmap.md) for the new phased plan.
 > See [`gaps.md`](gaps.md) for a comprehensive analysis of all gaps between
 > aspirational docs and current implementation.
 
-1. **TUI compaction estimate runs low** — automatic compaction fires later
-   than its threshold says (see `status.md`)
-2. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
-3. **Node graph visualization partial** — the TUI renderer exists; web and GUI
+1. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
+2. **Node graph visualization partial** — the TUI renderer exists; web and GUI
    graph views remain pending
-4. **No undo system** — `/undo` command in chat not yet built
-5. **General-purpose worker absent** — the implemented `CodeWorkerAgent` is
+3. **No undo system** — `/undo` command in chat not yet built
+4. **General-purpose worker absent** — the implemented `CodeWorkerAgent` is
    intentionally file-scoped; non-code worker behavior remains future product
    work

@@ -18,10 +18,10 @@ const VALIDATION_WAIT: Duration = Duration::from_secs(120);
 
 /// Most turns the automatic-compaction step sends before giving up.
 ///
-/// WHY 5: with the fixture's window, compaction ran before turn 4 when
-/// measured (2026-09-23), and the daemon's limit is reached only around a
-/// seventh uncompacted turn; 5 leaves a turn of slack on both sides.
-const MAX_AUTO_COMPACTION_TURNS: usize = 5;
+/// WHY 10: history crossed 51% of the fixture's window before turn 7 when
+/// measured (2026-09-24), and the daemon's own limit is many turns further
+/// out.
+const MAX_AUTO_COMPACTION_TURNS: usize = 10;
 
 const START_SIZE: PtySize = PtySize {
     rows: 30,
@@ -71,21 +71,19 @@ impl TestProject {
             "auto_compact = false\nauto_compact_threshold = 80\n",
         )
         .expect("write deterministic compaction defaults");
-        // WHY 4000: three manual turns must fit, and automatic compaction at
-        // 51% must run after at least one automatic turn but before the
-        // daemon's hard limit. Measured 2026-09-23 from the context gauge, a
-        // daemon turn's fixed part (system prompt and tool definitions) is
-        // about 1720 tokens and each turn adds 400-450, so the third manual
-        // request is about 2850. The TUI decides compaction on its own
-        // estimate, which ran about 30% below the gauge, so the 51% line
-        // falls a few turns into the automatic step. Re-measure if the chat
-        // tool catalog grows a lot.
+        // WHY 8000: automatic compaction must be able to help. A daemon turn's
+        // fixed part (system prompt and tool definitions) is about 1720 tokens
+        // (measured 2026-09-23), and a compaction at 51% keeps the latest turn
+        // plus a summary of up to a tenth of the window; below about 6200
+        // tokens that still sits over the trigger, and the TUI rightly skips
+        // it. The manual step sends enough turns for `/compact` to have
+        // history above its half-window target to cut.
         std::fs::write(
             config_dir.join("agents.toml"),
             "[default]\n\
              provider = \"mock\"\n\
              model = \"offline\"\n\
-             context-window = 4000\n\
+             context-window = 8000\n\
              \n\
              [agent.build]\n\
              [agent.planner]\n\
@@ -594,15 +592,20 @@ impl TerminalHarness {
         String::from_utf8_lossy(&self.raw_output).contains(needle)
     }
 
-    /// A position in the output, for [`Self::rendered_since`].
-    fn output_mark(&self) -> usize {
-        self.raw_output.len()
-    }
-
-    /// Whether `needle` was drawn at or after `mark`.
-    fn rendered_since(&self, mark: usize, needle: &str) -> bool {
-        String::from_utf8_lossy(&self.raw_output[mark.min(self.raw_output.len())..])
-            .contains(needle)
+    /// The used tokens the context gauge shows: `2930` in `ctx ▬▬ 2930/8000`,
+    /// `12300` in `ctx ▬▬ 12.3K/256K`.
+    fn context_gauge(&self) -> Option<u64> {
+        let screen = self.screen();
+        let after = &screen[screen.find("ctx ")? + "ctx ".len()..];
+        let number: String = after
+            .chars()
+            .skip_while(|character| !character.is_ascii_digit())
+            .take_while(|character| character.is_ascii_digit() || *character == '.')
+            .collect();
+        let value: f64 = number.parse().ok()?;
+        let unit = after[after.find(&number)? + number.len()..].chars().next();
+        let scale = if unit == Some('K') { 1_000.0 } else { 1.0 };
+        Some((value * scale) as u64)
     }
 
     fn screen(&self) -> String {
@@ -860,6 +863,24 @@ pub(super) fn disconnected_chat_theme_resize_and_terminal_restoration() {
     terminal.quit_from_chat();
 }
 
+/// Send automatic-compaction turn `turn` and return the context gauge before
+/// and after it.
+fn send_automatic_turn(terminal: &mut TerminalHarness, turn: usize) -> (u64, u64) {
+    let before = terminal.context_gauge().unwrap_or(0);
+    let end_marker = format!("AUTO_{turn}_END");
+    let prompt = format!(
+        "Phase 10 automatic compaction {turn} {} {end_marker}",
+        "bounded context ".repeat(40)
+    );
+    terminal.send_line(&prompt);
+    terminal.wait_for(&format!("{end_marker}]"));
+    terminal.pump(Duration::from_millis(300));
+    let Some(after) = terminal.context_gauge() else {
+        terminal.record_failure("the context gauge is not showing")
+    };
+    (before, after)
+}
+
 pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
     let project = TestProject::new("daemon");
     project.make_rust_crate();
@@ -907,10 +928,16 @@ pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
     terminal.wait_for_count("Phase 10 terminal task", 2);
 
     terminal.back_to_chat();
+    // WHY six turns: `/compact` cuts to half the window, so the history must
+    // outgrow that first; prompts stay short enough to show whole in the
+    // input box, which `send_line` checks before pressing Enter.
     for (label, end_marker) in [
         ("one", "ONE_END"),
         ("two", "TWO_END"),
         ("three", "THREE_END"),
+        ("four", "FOUR_END"),
+        ("five", "FIVE_END"),
+        ("six", "SIX_END"),
     ] {
         let prompt = format!(
             "Phase 10 chat {label} {} {end_marker}",
@@ -935,7 +962,7 @@ pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
     terminal.send_line("/session");
     terminal.wait_for("Select Session");
     terminal.send(b"\r");
-    terminal.wait_for("THREE_END]");
+    terminal.wait_for("SIX_END]");
 
     terminal.send_line("/session");
     terminal.wait_for("Select Session");
@@ -955,27 +982,26 @@ pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
     // WHY a bounded search, not a fixed turn: which turn crosses 51% depends
     // on the size of the chat tool catalog and system prompt, which change
     // with the product. The contract is that compaction runs before a queued
-    // turn once history has grown, and the conversation carries on after it.
-    let automatic_step = terminal.output_mark();
+    // turn once history has grown, shrinks the context, is not due again on
+    // the very next turn, and the conversation carries on.
+    //
+    // WHY the gauge, not the notice: a turn only ever raises the context
+    // gauge, so a drop across a turn is a compaction. The notices are
+    // transient and redrawn cell by cell, so their text is an unreliable
+    // signal in the terminal output.
     let mut compacted_before = None;
     for turn in 1..=MAX_AUTO_COMPACTION_TURNS {
-        let end_marker = format!("AUTO_{turn}_END");
-        let prompt = format!(
-            "Phase 10 automatic compaction {turn} {} {end_marker}",
-            "bounded context ".repeat(40)
-        );
-        terminal.send_line(&prompt);
-        terminal.wait_for(&format!("{end_marker}]"));
-        if terminal.has_rendered("Auto-compacting before the queued turn") {
+        let (before, after) = send_automatic_turn(&mut terminal, turn);
+        if after < before {
             compacted_before = Some(turn);
             break;
         }
     }
-    let compacted_before = compacted_before.unwrap_or_else(|| {
+    let Some(compacted_before) = compacted_before else {
         terminal.record_failure(&format!(
             "no automatic compaction within {MAX_AUTO_COMPACTION_TURNS} turns at 51%"
         ))
-    });
+    };
     // WHY print it: the turn moves as the chat catalog grows, and the
     // fixture's window is chosen from it (see `configure_mock_profiles`).
     eprintln!("automatic compaction ran before turn {compacted_before}");
@@ -984,13 +1010,16 @@ pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
             "compaction ran before the first automatic turn: the window leaves no room",
         );
     }
-    // WHY since the mark: the manual `/compact` above already drew
-    // "Conversation compacted.". The notice and the result share a frame, so
-    // their order in the output says nothing.
-    if !terminal.rendered_since(automatic_step, "Conversation compacted.")
-        || terminal.has_rendered("Compaction failed")
+    let (before, after) = send_automatic_turn(&mut terminal, compacted_before + 1);
+    if after <= before {
+        terminal.record_failure(&format!(
+            "automatic compaction ran again on the next turn: {before} -> {after}"
+        ));
+    }
+    if terminal.has_rendered("Compaction failed")
+        || terminal.has_rendered("compacting history cannot")
     {
-        terminal.record_failure("automatic compaction did not complete");
+        terminal.record_failure("automatic compaction failed or was reported as unhelpful");
     }
 
     terminal.wait_for("Ask · offline");

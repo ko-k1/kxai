@@ -123,6 +123,9 @@ pub struct ChatModel {
     pub last_telemetry: Option<LlmCallTelemetry>,
     pub last_chat_manifest: Option<ContextManifest>,
     pub auto_compact_override: Option<AutoCompactOverride>,
+    /// The user was told this tab's window is too small for automatic
+    /// compaction to help; told once, not before every turn.
+    unhelpful_auto_compaction_reported: bool,
     last_seen_token_usage: u64,
     session_synced_len: usize,
     session_synced_token_usage: u64,
@@ -260,6 +263,19 @@ pub(crate) fn message_tail_matches(messages: &[ChatMessage], prepared: &[ChatMes
             .all(|(message, prepared)| message == prepared)
 }
 
+/// What automatic compaction does before a queued turn.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AutoCompaction {
+    /// Below the threshold, or automatic compaction is off.
+    NotDue,
+    /// Due, but only the latest turn exists and it is kept whole.
+    NothingToCut,
+    /// Due, but no compaction gets the request below the threshold.
+    Unhelpful { fixed_tokens: u64, window: u64 },
+    /// Compact, keeping the messages from `split` on.
+    Compact { split: usize },
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct PendingResponseFooter {
     pub(crate) agent: String,
@@ -316,6 +332,97 @@ impl ChatModel {
         self.effective_auto_compact()
             && self.projected_context_tokens_for(turn).saturating_mul(100)
                 >= window.saturating_mul(self.effective_auto_compact_threshold() as u64)
+    }
+
+    /// The request's fixed part: system prompt and tool definitions.
+    fn fixed_request_tokens(&self) -> u64 {
+        koteli_core::model::context::estimate_request_tokens(
+            Some(&self.config.system_prompt),
+            &[],
+            &self.tool_defs,
+        )
+    }
+
+    fn auto_compaction_trigger(&self, window: u64) -> u64 {
+        window.saturating_mul(self.effective_auto_compact_threshold() as u64) / 100
+    }
+
+    /// The history budget an automatic compaction cuts down to.
+    ///
+    /// WHY half the trigger: the manual target (half the window) sits just
+    /// under the lowest threshold (51%), so compacting to it put the next
+    /// request straight back over the trigger and compaction ran before every
+    /// turn. Half the trigger leaves as much room to grow as was freed.
+    pub fn auto_compaction_message_target(&self) -> Option<u64> {
+        let window = self.context_window?;
+        let summary = crate::compaction::summary_output_limit(Some(window));
+        Some(
+            (self.auto_compaction_trigger(window) / 2)
+                .saturating_sub(self.fixed_request_tokens())
+                .saturating_sub(summary),
+        )
+    }
+
+    /// What automatic compaction should do before `turn` is sent.
+    pub fn auto_compaction_for(&self, turn: &[ChatMessage]) -> AutoCompaction {
+        let Some(window) = self.context_window else {
+            return AutoCompaction::NotDue;
+        };
+        if !self.should_auto_compact_turn(turn) {
+            return AutoCompaction::NotDue;
+        }
+        let user_turns = self
+            .messages
+            .iter()
+            .filter(|message| message.is_direct_user_request())
+            .count();
+        // WHY: a compaction keeps the latest turn whole, so it needs an
+        // earlier one to cut; early in a conversation that is normal.
+        if user_turns < 2 {
+            return AutoCompaction::NothingToCut;
+        }
+        let unhelpful = AutoCompaction::Unhelpful {
+            fixed_tokens: self.fixed_request_tokens(),
+            window,
+        };
+        let Some(split) = crate::compaction::whole_turn_split(
+            &self.messages,
+            self.auto_compaction_message_target(),
+        ) else {
+            // History already fits the budget, so the fixed part and the
+            // queued turn alone are what exceed the trigger.
+            return unhelpful;
+        };
+        let removed = crate::compaction::estimate_messages_tokens(&self.messages[..split]);
+        let summary = crate::compaction::summary_output_limit(Some(window)).min(removed);
+        let mut kept = self.messages[split..].to_vec();
+        kept.extend_from_slice(turn);
+        let after = koteli_core::model::context::estimate_request_tokens(
+            Some(&self.config.system_prompt),
+            &kept,
+            &self.tool_defs,
+        )
+        .saturating_add(summary);
+        // WHY room for one more turn: a compaction landing just under the
+        // trigger would be due again as soon as the answer arrives.
+        let next_turn = crate::compaction::estimate_messages_tokens(turn);
+        if after.saturating_add(next_turn) >= self.auto_compaction_trigger(window) {
+            unhelpful
+        } else {
+            AutoCompaction::Compact { split }
+        }
+    }
+
+    /// Tell the user, once per tab, that automatic compaction cannot help.
+    pub fn warn_unhelpful_auto_compaction(&mut self, fixed_tokens: u64, window: u64) {
+        if std::mem::replace(&mut self.unhelpful_auto_compaction_reported, true) {
+            return;
+        }
+        self.notify_warn(format!(
+            "Automatic compaction is off for this window: the system prompt and tools take \
+             ~{fixed_tokens} of {window} tokens, so compacting history cannot get below the \
+             threshold. Use a larger context window or a higher /compact auto threshold."
+        ));
     }
 
     pub fn fit_prepared_turn(&self, turn: &mut PreparedChatTurn) {
@@ -427,6 +534,7 @@ impl ChatModel {
             last_telemetry: None,
             last_chat_manifest: None,
             auto_compact_override: None,
+            unhelpful_auto_compaction_reported: false,
             last_seen_token_usage: 0,
             session_synced_len: 0,
             session_synced_token_usage: 0,
@@ -840,6 +948,112 @@ mod tests {
         chat.auto_compact_override = None;
         chat.context_window = None;
         assert!(!chat.should_auto_compact_turn(&turn));
+    }
+
+    /// A chat with `turns` whole turns of `turn_chars` characters on each
+    /// side, a system prompt of `prompt_chars`, and automatic compaction at
+    /// `threshold`% of `window`.
+    fn chat_with_history(
+        window: u64,
+        threshold: u8,
+        prompt_chars: usize,
+        turns: usize,
+        turn_chars: usize,
+    ) -> ChatModel {
+        let mut chat = ChatModel::new(
+            Arc::new(NoopBackend),
+            Vec::new(),
+            ChatConfig {
+                context_window: Some(window),
+                auto_compact: true,
+                auto_compact_threshold: threshold,
+                system_prompt: "s".repeat(prompt_chars),
+                ..ChatConfig::default()
+            },
+        );
+        chat.messages = (0..turns)
+            .flat_map(|turn| {
+                [
+                    ChatMessage::user(format!("{turn}{}", "u".repeat(turn_chars))),
+                    ChatMessage::assistant(format!("{turn}{}", "a".repeat(turn_chars))),
+                ]
+            })
+            .collect();
+        chat
+    }
+
+    #[test]
+    fn an_automatic_compaction_is_not_due_again_on_the_next_turn() {
+        // WHY 51%: the lowest threshold sits just above the manual target of
+        // half the window, the case where compaction used to repeat before
+        // every turn.
+        let mut chat = chat_with_history(4_000, 51, 20, 20, 200);
+        let turn = [ChatMessage::user("q".repeat(200))];
+
+        let AutoCompaction::Compact { split } = chat.auto_compaction_for(&turn) else {
+            panic!("{:?}", chat.auto_compaction_for(&turn));
+        };
+        assert!(chat.messages[split].is_direct_user_request());
+
+        // A summary as large as its budget, then the queued turn's answer.
+        let summary_budget = crate::compaction::summary_output_limit(Some(4_000));
+        let kept = chat.messages[split..].to_vec();
+        chat.apply_persisted_compaction("s".repeat(summary_budget as usize * 4), kept);
+        chat.messages.push(turn[0].clone());
+        chat.messages.push(ChatMessage::assistant("a".repeat(200)));
+
+        let next = [ChatMessage::user("r".repeat(200))];
+        assert_eq!(chat.auto_compaction_for(&next), AutoCompaction::NotDue);
+    }
+
+    #[test]
+    fn automatic_compaction_that_cannot_get_below_its_trigger_is_skipped() {
+        // WHY: the fixed request (system prompt and tools) takes most of the
+        // window, so cutting history never gets the next request below 51%;
+        // compacting anyway would repeat before every turn.
+        let chat = chat_with_history(1_000, 51, 1_600, 2, 200);
+        let turn = [ChatMessage::user("q".repeat(200))];
+
+        assert!(chat.should_auto_compact_turn(&turn));
+        assert!(matches!(
+            chat.auto_compaction_for(&turn),
+            AutoCompaction::Unhelpful { window: 1_000, .. }
+        ));
+    }
+
+    #[test]
+    fn automatic_compaction_waits_until_a_whole_turn_can_be_cut() {
+        let chat = chat_with_history(1_000, 51, 20, 1, 1_200);
+        let turn = [ChatMessage::user("q".repeat(200))];
+
+        assert!(chat.should_auto_compact_turn(&turn));
+        assert_eq!(
+            chat.auto_compaction_for(&turn),
+            AutoCompaction::NothingToCut
+        );
+    }
+
+    #[test]
+    fn automatic_compaction_is_not_due_below_its_trigger() {
+        let chat = chat_with_history(10_000, 80, 20, 2, 200);
+        let turn = [ChatMessage::user("q")];
+
+        assert_eq!(chat.auto_compaction_for(&turn), AutoCompaction::NotDue);
+    }
+
+    #[test]
+    fn an_unhelpful_automatic_compaction_is_reported_once() {
+        let mut chat = chat_with_history(1_000, 51, 1_600, 2, 200);
+
+        chat.warn_unhelpful_auto_compaction(420, 1_000);
+        chat.warn_unhelpful_auto_compaction(420, 1_000);
+
+        let warnings = chat
+            .notifications
+            .iter()
+            .filter(|notice| notice.text.contains("Automatic compaction is off"))
+            .count();
+        assert_eq!(warnings, 1);
     }
 
     #[test]
