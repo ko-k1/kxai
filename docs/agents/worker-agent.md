@@ -4,7 +4,7 @@ tags: [agent, worker, coordinator, code-task, tool-loop]
 related: [agent-model.md, ../adr/0008-graph-projected-worker-context.md, ../core/workflow.md, ../core/security-model.md, ../migrations/phase-12-compatibility-release.md]
 priority: required
 reading_order: 5
-last_updated: 2026-09-23
+last_updated: 2026-09-29
 ---
 
 # Worker Agent
@@ -41,7 +41,7 @@ concrete adapters stay outside `koteli-agents`.
 |--------|----------------|
 | `koteli-core::tool_loop` | Generic model/tool turn loop over `ChatBackend`, `Tool`, `ToolDef`, `ToolCall`, and `ToolResult` |
 | `koteli-core::chat` | Interactive conversation state, destructive-tool confirmation, and chat UI event mapping |
-| `koteli-agents::repository_tools` | Repository-backed `read_file`, `write_file`, `search_files`, and `grep_code` tools |
+| `koteli-agents::repository_tools` | Repository-backed `read_file`, `write_file`, `search_files`, `grep_code`, and `data_analyze` tools |
 | `koteli-agents::worker::context` | Task-shape/path/resource validation and immutable context assembly |
 | `koteli-agents::worker::factory` | Agent-owned `CodeBehaviorFactory` and injected monotonic clock |
 | `koteli-agents::worker` | `CodeWorkerAgent` execution, backend adapter, event observer, and deterministic change extraction |
@@ -56,7 +56,8 @@ concrete adapters stay outside `koteli-agents`.
   repository paths, and multiple writable targets fail before execution with
   `CodeWorkerBuildError`.
 - Worker tools keep the existing names and core argument schemas:
-  `read_file`, `write_file`, `search_files`, and `grep_code`. A worker
+  `read_file`, `write_file`, `search_files`, `grep_code`, and `data_analyze`
+  (CSV/JSON summary, read-gated like the other read tools). A worker
   granted `read` in a daemon whose task repository is on disk also gets
   `find_symbol`, `find_references`, and `call_graph`, which answer over its
   private overlay and so see its own unmerged edits.

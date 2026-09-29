@@ -86,10 +86,10 @@ labels describe product scope, not release promises:
 
 ### 1.1 Open Task Types
 - [x] `TaskKind` enum replaced with `String` — any kind of task, defined at runtime
-- [ ] Remove code-specific assumptions from agent prompts and tools
+- [x] Remove code-specific assumptions from agent prompts and tools — generic prompt with opt-in Rust hint; `Cargo.toml` auto-inject and binary hint only for code targets
 - [x] Add web tools: `web_search` and `web_fetch`, offered to chat turns
   granted `web`
-- [ ] Add `data_analyze`
+- [x] Add `data_analyze` — `data_analyze { path, max_rows? }` summarizes CSV/JSON (counts, columns/keys, samples, numeric stats), bounded and read-gated
 
 ### 1.2 Chat as Default Entry Point
 - [x] `koteli` without arguments opens chat session
@@ -104,9 +104,9 @@ labels describe product scope, not release promises:
 - [ ] Sub-agent progress streams into the conversation while it runs (Future)
 
 ### 1.4 Generalize Agent Behavior
-- [ ] Remove code-specific system prompts (Cargo.toml, binary crate, etc.)
-- [ ] Make tool selection data-driven rather than hardcoded
-- [ ] Support non-code outputs (reports, analysis, research notes)
+- [x] Remove code-specific system prompts (Cargo.toml, binary crate, etc.) — generic worker prompt; Rust/binary text only for `.rs`/`Cargo.toml` targets
+- [x] Make tool selection data-driven rather than hardcoded — `planned_turn_tools` table with parity test over the permission matrix
+- [x] Support non-code outputs (reports, analysis, research notes) — non-Rust workspaces skip cargo checks; markdown/data tasks validate and merge
 
 ## Phase 2: Node Graph Visualization
 

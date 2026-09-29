@@ -62,6 +62,8 @@ cargo run -p koteli
 - State the outcome, not the steps; then explore before editing. Read the target crate + its `docs/` page first — do not paste whole docs into context.
 - Scope big tasks first: for anything touching >2 files, plan (files, behavior changes, tests) and get agreement before writing code.
 - Stay in scope: only touch task-assigned files + explicit read-only deps. Out-of-scope path → stop and ask.
+- Validate plan before editing: confirm files exist, are in scope, and approach is feasible; if not, discard plan and recreate. Reason: invalid plans cause out-of-scope edits and wasted retries.
+- Check dirty tree before editing: run `git status`/`git diff` and review uncommitted work; fix small issues and commit minimal working state; if largely broken, refactor then re-review until clean (restart review from zero if still dirty); start new edits only from clean tree. Reason: editing on a dirty tree hides breakage and mixes concerns.
 - One task per session; verify by execution (run the commands, paste the verbatim error). Do not claim "done" from reading code alone.
 
 ## Boundaries (highest value per token)
@@ -110,6 +112,7 @@ Flag only what CI cannot: boundary violations below, missing success/failure tes
 - [ ] `cargo fmt` clean; Clippy strict (`-D warnings`) clean — fix the lint, no new `#[allow]`.
 - [ ] Full finalize gate green on Windows (commands above); if `Cargo.toml` changed, regenerated `crate-dependencies.md`.
 - [ ] No scope, secret, or boundary violations; errors on stderr, stdout parseable.
+- [ ] Reviewed `git diff`/`status`; verified no scope/secret/boundary/docs violation against `docs/core/security-model.md`, `docs/quality/coding-restriction.md`, `docs/document-manifest.md`. Reason: diff review is the only cheap catch for boundary drift CI misses.
 
 Notes: `--workspace` = all packages; `--all-targets` = lib + bins + tests + benches + examples. `fmt --check` is read-only; fix with `cargo fmt --all`. Finalize failures are release blockers: reproduce with a regression test first, fix, then re-run the whole gate (not just one package).
 

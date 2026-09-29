@@ -56,7 +56,7 @@ pub struct ToolPermissions {
 
 TUI tool composition omits tools that are not authorized:
 
-- no `read`: no search, grep, or file-read tool;
+- no `read`: no search, grep, data_analyze, or file-read tool;
 - no `write`: no file-write or child coding-task tool;
 - no `execute`: no process tool;
 - no `shell`: no shell command tool.
@@ -127,7 +127,7 @@ confirm whether the requested path exists.
 The current adapters bound high-risk inputs:
 
 - chat reads, writes, and grep inputs are limited to 1 MiB per file;
-- repository-backed worker read/grep tools reject files over 1 MiB;
+- repository-backed worker read/grep/data_analyze tools reject files over 1 MiB;
 - each `.koteli/.agentignore` and root `.agentignore` is limited to 256 KiB;
 - agent config and prompt files are limited to 1 MiB;
 - materialized validation rejects individual files over 16 MiB;

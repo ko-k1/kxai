@@ -24,7 +24,7 @@ use events::WorkerLoopObserver;
 pub use clock::{SystemWorkerClock, WorkerClock};
 pub use context::{CodeModelContext, CodeWorkerBuildError, CodeWorkerInput};
 pub use factory::CodeBehaviorFactory;
-pub use prompt::build_code_system_prompt;
+pub use prompt::{build_code_system_prompt, build_generic_system_prompt, is_code_target};
 
 /// File-scoped code behavior with a complete immutable execution context.
 pub struct CodeWorkerAgent {

@@ -7,6 +7,11 @@ last_updated: 2026-09-23
 
 ## Active
 
+### T-045: Phase-1 generalization (neutral prompts, catalog, non-Rust validation, `data_analyze`)
+- **Status**: ✅ done | **Priority**: high | **Area**: agents/application/infrastructure/core
+- **Desc**: Language-neutral worker prompt with opt-in Rust/binary hint (`is_code_target`); `Cargo.toml` auto-inject only for code targets. `planned_turn_tools` data-driven turn table with permission-matrix parity test. Non-Rust workspaces skip cargo checks; UTF-8 covers all text. New read-gated `data_analyze { path, max_rows? }` (bounded CSV/JSON summary). Roadmap 1.1/1.4 ticked; worker/conversational/workflow/security docs synced.
+- **Acceptance passed**: TDD red→green per slice (prompt, catalog parity, non-Rust skip + invalid-UTF8 reject, CSV stats + missing/invalid-JSON reject); focused `test -p koteli-agents/koteli-application/koteli-infrastructure/koteli-core`, full `test --workspace --all-targets`, strict Clippy, `check_dependency_boundaries.py`, markdown links green.
+
 ### T-044: Semantic World architecture docs (ADR-0010)
 - **Status**: ✅ done | **Priority**: high | **Area**: docs
 - **Desc**: Brought the proposed semantic architecture into `docs/semantic/`

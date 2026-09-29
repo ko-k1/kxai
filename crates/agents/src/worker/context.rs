@@ -15,7 +15,7 @@ use koteli_shared::task::{ContextKind, Scope, Task};
 use crate::task_shape::{FileContextError, validate_file_context_refs};
 
 use super::clock::WorkerClock;
-use super::prompt::is_binary_target;
+use super::prompt::{is_binary_target, is_code_target};
 
 const MAX_TOOL_TURNS: u32 = 25;
 const MAX_TOOL_TURN_CONTINUATIONS: u32 = 7;
@@ -278,6 +278,7 @@ async fn assemble_context(
     }
 
     if task.tool_permissions.read
+        && task.target_paths().iter().any(|path| is_code_target(path))
         && !task
             .target_paths()
             .iter()

@@ -27,6 +27,7 @@ pub fn code_repository_tools(
             Arc::new(RepositoryReadFile::new(repo.clone())) as Arc<dyn Tool>,
             Arc::new(RepositorySearchFiles::new(repo.clone())) as Arc<dyn Tool>,
             Arc::new(RepositoryGrepCode::new(repo.clone())) as Arc<dyn Tool>,
+            Arc::new(RepositoryDataAnalyze::new(repo.clone())) as Arc<dyn Tool>,
         ]);
     }
     if !writable_paths.is_empty() {
@@ -483,6 +484,206 @@ impl Tool for RepositoryGrepCode {
     }
 }
 
+/// Repository-backed `data_analyze` tool: bounded CSV/JSON summary.
+///
+/// WHY: Phase-1 generalization needs a non-code read tool. It answers
+/// through the `Repository` port (capability- and ignore-checked by the
+/// caller) and never touches the filesystem, network, or environment.
+pub struct RepositoryDataAnalyze {
+    repo: Arc<dyn Repository>,
+}
+
+impl RepositoryDataAnalyze {
+    /// Build the tool over `repo`.
+    pub fn new(repo: Arc<dyn Repository>) -> Self {
+        Self { repo }
+    }
+}
+
+const MAX_DATA_ANALYZE_ROWS: usize = 20;
+const MAX_DATA_ANALYZE_OUTPUT_BYTES: usize = 8 * 1024;
+
+#[async_trait]
+impl Tool for RepositoryDataAnalyze {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "data_analyze".into(),
+            description: "Summarize a CSV or JSON data file: row/column counts, column names, sample rows, and numeric min/max/mean. Read-only; use read_file for full content.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "path": { "type": "string", "description": "Relative path to a .csv, .json, or text data file" },
+                    "max_rows": { "type": "integer", "description": "Sample rows to show (default 5, max 20)", "default": 5 }
+                },
+                "required": ["path"]
+            }),
+            is_destructive: false,
+        }
+    }
+
+    async fn call(&self, args: Value) -> ToolResult {
+        let Some(path) = path_arg(&args) else {
+            return ToolResult::Error("missing 'path' argument".into());
+        };
+        let max_rows = args
+            .get("max_rows")
+            .and_then(Value::as_u64)
+            .map_or(5, |value| (value as usize).clamp(1, MAX_DATA_ANALYZE_ROWS));
+
+        let data = match self.repo.read_file(&path).await {
+            Ok(data) if data.len() > MAX_REPOSITORY_TOOL_FILE_BYTES => {
+                return ToolResult::Error(format!(
+                    "data_analyze error: {} exceeds the {}-byte tool limit",
+                    path.display(),
+                    MAX_REPOSITORY_TOOL_FILE_BYTES
+                ));
+            }
+            Ok(data) => data,
+            Err(error) => return ToolResult::Error(format!("data_analyze error: {error}")),
+        };
+        let content = match String::from_utf8(data) {
+            Ok(content) => content,
+            Err(_) => {
+                return ToolResult::Error(format!(
+                    "data_analyze error: {} is not valid UTF-8 text",
+                    path.display()
+                ));
+            }
+        };
+        let output = if is_json_path(&path, &content) {
+            summarize_json(&content, max_rows)
+        } else {
+            summarize_csv(&content, max_rows)
+        };
+        ToolResult::Text(truncate_bytes(output, MAX_DATA_ANALYZE_OUTPUT_BYTES))
+    }
+}
+
+fn is_json_path(path: &std::path::Path, content: &str) -> bool {
+    if path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+    {
+        return true;
+    }
+    let trimmed = content.trim_start();
+    trimmed.starts_with('{') || trimmed.starts_with('[')
+}
+
+fn summarize_csv(content: &str, max_rows: usize) -> String {
+    let mut lines = content.lines().filter(|line| !line.trim().is_empty());
+    let Some(header) = lines.next() else {
+        return "data_analyze: file is empty".to_owned();
+    };
+    let columns: Vec<String> = header
+        .split(',')
+        .map(|cell| cell.trim().to_string())
+        .collect();
+    let rows: Vec<Vec<String>> = lines
+        .map(|line| {
+            line.split(',')
+                .map(|cell| cell.trim().to_string())
+                .collect()
+        })
+        .collect();
+    let mut output = format!(
+        "{} rows x {} columns\ncolumns: {}\n",
+        rows.len(),
+        columns.len(),
+        columns.join(", ")
+    );
+    for (index, row) in rows.iter().take(max_rows).enumerate() {
+        output.push_str(&format!("row {}: {}\n", index + 1, row.join(", ")));
+    }
+    if rows.len() > max_rows {
+        output.push_str(&format!("... and {} more rows\n", rows.len() - max_rows));
+    }
+    // WHY numeric summary: min/max/mean answers "what is this data" without dumping it.
+    for (col_index, column) in columns.iter().enumerate() {
+        let numbers: Vec<f64> = rows
+            .iter()
+            .filter_map(|row| row.get(col_index)?.parse::<f64>().ok())
+            .collect();
+        if numbers.len() == rows.len() && !numbers.is_empty() {
+            let min = numbers.iter().cloned().fold(f64::INFINITY, f64::min);
+            let max = numbers.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+            let mean = numbers.iter().sum::<f64>() / numbers.len() as f64;
+            output.push_str(&format!("{column}: min={min}, max={max}, mean={mean:.2}\n"));
+        }
+    }
+    output
+}
+
+fn summarize_json(content: &str, max_rows: usize) -> String {
+    let value: serde_json::Value = match serde_json::from_str(content) {
+        Ok(value) => value,
+        Err(error) => return format!("data_analyze error: invalid JSON: {error}"),
+    };
+    match &value {
+        serde_json::Value::Array(items) => {
+            let mut output = format!("JSON array with {} items\n", items.len());
+            if let Some(serde_json::Value::Object(first)) = items.first() {
+                let keys: Vec<&String> = first.keys().collect();
+                output.push_str(&format!(
+                    "keys: {}\n",
+                    keys.iter()
+                        .map(|key| key.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+            for (index, item) in items.iter().take(max_rows).enumerate() {
+                let preview = serde_json::to_string(item).unwrap_or_default();
+                output.push_str(&format!(
+                    "item {}: {}\n",
+                    index + 1,
+                    truncate_chars_preview(&preview, 300)
+                ));
+            }
+            if items.len() > max_rows {
+                output.push_str(&format!("... and {} more items\n", items.len() - max_rows));
+            }
+            output
+        }
+        serde_json::Value::Object(map) => {
+            format!(
+                "JSON object with {} keys: {}\n",
+                map.len(),
+                map.keys()
+                    .map(|key| key.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }
+        _ => "JSON scalar value".to_owned(),
+    }
+}
+
+fn truncate_chars_preview(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    text.chars().take(max_chars).collect::<String>() + "..."
+}
+
+fn truncate_bytes(text: String, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text;
+    }
+    let split_at = text
+        .char_indices()
+        .map(|(index, _)| index)
+        .take_while(|index| *index <= max_bytes)
+        .last()
+        .unwrap_or(0);
+    format!(
+        "{}...\n[truncated {} bytes]",
+        &text[..split_at],
+        text.len() - split_at
+    )
+}
+
 fn path_arg(args: &Value) -> Option<PathBuf> {
     args.get("path")
         .and_then(|value| value.as_str())
@@ -519,8 +720,8 @@ mod tests {
     use crate::test_support::TestRepository;
 
     use super::{
-        RepositoryEditFile, RepositoryGrepCode, RepositoryReadFile, RepositorySearchFiles,
-        RepositoryWriteFile, code_repository_tools,
+        RepositoryDataAnalyze, RepositoryEditFile, RepositoryGrepCode, RepositoryReadFile,
+        RepositorySearchFiles, RepositoryWriteFile, code_repository_tools,
     };
 
     #[test]
@@ -530,6 +731,14 @@ mod tests {
 
         assert!(!names.iter().any(|name| name == "write_file"));
         assert!(!names.iter().any(|name| name == "edit_file"));
+    }
+
+    #[test]
+    fn read_only_worker_toolset_includes_data_analyze() {
+        let tools = code_repository_tools(Arc::new(TestRepository::new()), true, Vec::new());
+        let names: Vec<_> = tools.iter().map(|tool| tool.def().name).collect();
+
+        assert!(names.iter().any(|name| name == "data_analyze"));
     }
 
     #[test]
@@ -555,6 +764,41 @@ mod tests {
         let result = tool.call(serde_json::json!({ "path": "large.txt" })).await;
 
         assert!(matches!(result, ToolResult::Error(message) if message.contains("tool limit")));
+    }
+
+    #[tokio::test]
+    async fn data_analyze_summarizes_csv_with_stats() {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(Path::new("data.csv"), b"name,age\nana,30\nbob,40\n")
+            .await
+            .unwrap();
+        let tool = RepositoryDataAnalyze::new(repo);
+
+        let result = tool.call(serde_json::json!({ "path": "data.csv" })).await;
+
+        let ToolResult::Text(message) = result else {
+            panic!("expected text summary");
+        };
+        assert!(message.contains("2 rows x 2 columns"), "{message}");
+        assert!(message.contains("age"), "{message}");
+        assert!(message.contains("min=30"), "{message}");
+    }
+
+    #[tokio::test]
+    async fn data_analyze_rejects_missing_path_and_invalid_json() {
+        let repo = Arc::new(TestRepository::new());
+        let tool = RepositoryDataAnalyze::new(repo.clone());
+        let missing = tool.call(serde_json::json!({})).await;
+        assert!(matches!(missing, ToolResult::Error(message) if message.contains("'path'")));
+
+        repo.write_file(Path::new("bad.json"), b"{ invalid")
+            .await
+            .unwrap();
+        let invalid = tool.call(serde_json::json!({ "path": "bad.json" })).await;
+        let ToolResult::Text(message) = invalid else {
+            panic!("expected text error for invalid JSON");
+        };
+        assert!(message.contains("invalid JSON"), "{message}");
     }
 
     #[tokio::test]

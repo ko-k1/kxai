@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- **Phase-1 generalization: neutral prompts, catalog, non-Rust validation, `data_analyze`** (`crates/agents/src/worker/prompt.rs`, `context.rs`, `repository_tools.rs`, `crates/application/src/chat_tools/mod.rs`, `crates/infrastructure/src/validation.rs`, `crates/core/src/chat.rs`): workers use a language-neutral prompt with an opt-in Rust/binary hint (`is_code_target`); `Cargo.toml` auto-inject and `fn main` text only for code targets. `planned_turn_tools` is the data-driven tool table with a permission-matrix parity test. Non-Rust workspaces skip cargo checks instead of failing `Workspace`; UTF-8 covers all text. New read-gated `data_analyze { path, max_rows? }` summarizes CSV/JSON with bounded output. Roadmap 1.1/1.4 ticked.
 - **Chat turns delegate coding tasks** (`crates/application/src/daemon/chat/coding_task.rs`,
   `crates/application/src/chat_tools/coding_task.rs`): a daemon chat turn —
   CLI or TUI — granted both `write` and `bash` can call `run_coding_task {

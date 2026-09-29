@@ -141,14 +141,13 @@ impl CommandValidationPipeline {
 
     fn utf8_validation(&self, workspace: &WorkspaceView) -> ValidationResult {
         for change in workspace.changes() {
-            if change.path.ends_with(".rs")
-                && change.change_type != ChangeType::Delete
+            if change.change_type != ChangeType::Delete
                 && std::str::from_utf8(&change.new_content).is_err()
             {
                 return ValidationResult::failed(
                     "UTF-8",
                     true,
-                    format!("{} is not valid UTF-8 Rust source", change.path),
+                    format!("{} is not valid UTF-8 text", change.path),
                 );
             }
         }
@@ -236,16 +235,10 @@ impl ValidationPipeline for CommandValidationPipeline {
         task: &Task,
     ) -> Result<ValidationReport, SystemError> {
         let materialized = self.materialize(workspace).await?;
-        if !materialized.root().join("Cargo.toml").is_file() {
-            return Ok(ValidationReport {
-                results: vec![ValidationResult::failed(
-                    "Workspace",
-                    true,
-                    "only Rust workspaces with Cargo.toml are supported",
-                )],
-                validated_hashes: materialized.hashes(workspace)?,
-            });
-        }
+        // WHY Phase-1 generalization: non-Rust work (notes, reports, data)
+        // has no Cargo project. Cargo checks skip instead of failing; content
+        // checks still run so the change is validated.
+        let is_rust = materialized.root().join("Cargo.toml").is_file();
 
         let mut results = Vec::new();
         results.push(if self.config.run_ast {
@@ -254,7 +247,9 @@ impl ValidationPipeline for CommandValidationPipeline {
             self.disabled_result("UTF-8", true)
         });
         results.push(if self.config.run_typecheck {
-            if self.cargo_available {
+            if !is_rust {
+                ValidationResult::skipped("TypeCheck", false, "no Cargo.toml: not a Rust workspace")
+            } else if self.cargo_available {
                 self.run_command(
                     materialized.root(),
                     "TypeCheck",
@@ -270,7 +265,9 @@ impl ValidationPipeline for CommandValidationPipeline {
             self.disabled_result("TypeCheck", true)
         });
         results.push(if self.config.run_lint {
-            if self.cargo_available {
+            if !is_rust {
+                ValidationResult::skipped("Lint", false, "no Cargo.toml: not a Rust workspace")
+            } else if self.cargo_available {
                 self.run_command(
                     materialized.root(),
                     "Lint",
@@ -291,7 +288,9 @@ impl ValidationPipeline for CommandValidationPipeline {
             self.disabled_result("SourcePolicy", true)
         });
         results.push(if self.config.run_tests {
-            if self.cargo_available {
+            if !is_rust {
+                ValidationResult::skipped("Tests", false, "no Cargo.toml: not a Rust workspace")
+            } else if self.cargo_available {
                 self.run_command(
                     materialized.root(),
                     "Tests",
@@ -678,6 +677,86 @@ mod tests {
                 .all(|result| result.status == ValidationStatus::Skipped)
         );
         assert!(report.hashes_match(&workspace));
+    }
+
+    #[tokio::test]
+    async fn non_rust_workspace_skips_cargo_checks_instead_of_failing() {
+        use koteli_core::validation::ValidationStatus;
+        let project = tempfile::tempdir().unwrap();
+        fs::write(project.path().join("notes.md"), b"# notes\n").unwrap();
+        let pipeline = CommandValidationPipeline::new(
+            project.path().to_path_buf(),
+            ValidationConfig::default(),
+        );
+        let workspace = WorkspaceView::try_new(vec![FileChange {
+            path: "notes.md".into(),
+            old_hash: Some(content_hash(b"# notes\n")),
+            new_content: b"# updated\n".to_vec(),
+            change_type: ChangeType::Modify,
+        }])
+        .unwrap();
+        let mut md_task = task();
+        md_task.context_refs[0].id = "notes.md".into();
+
+        let report = pipeline.validate(&workspace, &md_task).await.unwrap();
+
+        assert!(
+            report.accepted(),
+            "non-Rust notes must validate: {report:?}"
+        );
+        assert!(
+            report
+                .results
+                .iter()
+                .filter(|r| r.check_name == "TypeCheck")
+                .all(|r| r.status == ValidationStatus::Skipped),
+            "{report:?}"
+        );
+        assert!(
+            report
+                .results
+                .iter()
+                .filter(|r| r.check_name == "Lint")
+                .all(|r| r.status == ValidationStatus::Skipped),
+            "{report:?}"
+        );
+        assert!(
+            report
+                .results
+                .iter()
+                .filter(|r| r.check_name == "Tests")
+                .all(|r| r.status == ValidationStatus::Skipped),
+            "{report:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn non_rust_workspace_rejects_invalid_utf8() {
+        let project = tempfile::tempdir().unwrap();
+        fs::write(project.path().join("notes.md"), b"# notes\n").unwrap();
+        let pipeline = CommandValidationPipeline::new(
+            project.path().to_path_buf(),
+            ValidationConfig::default(),
+        );
+        let workspace = WorkspaceView::try_new(vec![FileChange {
+            path: "notes.md".into(),
+            old_hash: Some(content_hash(b"# notes\n")),
+            new_content: vec![0xff, 0xfe, 0x41],
+            change_type: ChangeType::Modify,
+        }])
+        .unwrap();
+        let mut md_task = task();
+        md_task.context_refs[0].id = "notes.md".into();
+
+        let report = pipeline.validate(&workspace, &md_task).await.unwrap();
+
+        assert!(!report.accepted(), "{report:?}");
+        assert!(
+            report
+                .results
+                .iter()
+                .any(|r| r.check_name == "UTF-8" && r.is_failed())
+        );
     }
 
     #[tokio::test]

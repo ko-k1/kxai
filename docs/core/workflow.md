@@ -9,7 +9,7 @@ reading_order: 3
 
 # Workflow
 
-Status: **Current code-task validation and commit workflow** as of 2026-07-26.
+Status: **Current code-task validation and commit workflow** as of 2026-09-29.
 
 ## Current execution path
 
@@ -77,11 +77,11 @@ The base checkout is not the command working directory.
 
 | Check | Current behavior | Default hardness |
 |---|---|---|
-| `UTF-8` | Modified/created Rust source must be UTF-8 | hard |
-| `TypeCheck` | `cargo check --quiet` | hard |
-| `Lint` | `cargo clippy --quiet --no-deps -- -D warnings` | soft |
+| `UTF-8` | Modified/created text must be UTF-8 | hard |
+| `TypeCheck` | `cargo check --quiet`; skipped when the materialized root has no `Cargo.toml` | hard |
+| `Lint` | `cargo clippy --quiet --no-deps -- -D warnings`; skipped when the materialized root has no `Cargo.toml` | soft |
 | `SourcePolicy` | Rejects configured secret-key marker strings in proposed bytes | hard |
-| `Tests` | `cargo test --quiet` | soft |
+| `Tests` | `cargo test --quiet`; skipped when the materialized root has no `Cargo.toml` | soft |
 | `Semantic` | Confirms every proposed path is writable in the task scope | hard |
 
 The names describe current behavior: `UTF-8` is not a parser, `SourcePolicy`
@@ -90,6 +90,9 @@ analysis.
 
 Every result is `Passed`, `Failed`, or `Skipped`. Disabled checks are skipped.
 If Cargo is unavailable, required Cargo checks fail and optional checks skip.
+When the materialized root has no `Cargo.toml`, the three Cargo checks skip
+(a non-Rust workspace has nothing for them to build); content checks
+(`UTF-8`, `SourcePolicy`, `Semantic`) still run.
 Any failed result rejects commit; `is_hard` determines whether the resulting
 `WorkflowResult::ValidationFailed` is marked fatal for retry policy.
 

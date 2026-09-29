@@ -126,7 +126,7 @@ See [docs/vision/roadmap.md](../docs/vision/roadmap.md) for the new phased plan.
 | Phase | Status | Description |
 |-------|--------|-------------|
 | 0 — Foundation | ✅ Complete | Task system, event bus, agent lifecycle, LLM backends, chat |
-| 1 — Chat-First | 🔶 Partial | TaskKind → String, chat default, chat-driven task delegation, and web tools done. Agent generalization, `data_analyze`, and live sub-task progress pending |
+| 1 — Chat-First | 🔶 Partial | TaskKind → String, chat default, chat-driven task delegation, web tools, agent generalization, and `data_analyze` done. Live sub-task progress pending |
 | 2 — Node Graph | 🔶 Partial | Event types and TUI graph view are implemented; web and GUI graph views remain Future |
 | 3 — General Tools | 🔶 Partial | `web_search` and `web_fetch` done; data analysis, creative, and integration tools pending |
 | 4 — Orchestration | ❌ Not started | Recursive spawning, negotiation, persistent memory |

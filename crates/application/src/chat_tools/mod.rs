@@ -112,6 +112,57 @@ impl TurnWorkspace {
     }
 }
 
+/// One tool a chat turn may be offered, in composition order.
+///
+/// WHY Phase-1 generalization: turn tool selection was hardcoded `if`
+/// branches in `turn_workspace` plus a second copy in `tool_definitions`.
+/// `planned_turn_tools` is the one table and `turn_workspace` composes from
+/// it; the parity test renders it to names and compares against the runtime.
+/// Worker catalogs differ (per-task writable paths), so workers keep
+/// composing `code_repository_tools` directly.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum TurnTool {
+    ReadFile,
+    SearchFiles,
+    GrepCode,
+    DataAnalyze,
+    EditFile,
+    WriteFile,
+    WebSearch,
+    WebFetch,
+    Bash,
+}
+
+/// The single table deciding which tools a turn with `permissions` gets.
+///
+/// A `bash` grant with a disabled shell is omitted here; `turn_workspace`
+/// still rejects that combination with `ToolSetupError::Sandbox` instead of
+/// silently dropping the granted tool.
+pub(crate) fn planned_turn_tools(
+    permissions: ToolPermissions,
+    shell_mode: AgentShellMode,
+) -> Vec<TurnTool> {
+    let mut planned = Vec::new();
+    if permissions.read {
+        planned.extend([
+            TurnTool::ReadFile,
+            TurnTool::SearchFiles,
+            TurnTool::GrepCode,
+            TurnTool::DataAnalyze,
+        ]);
+    }
+    if permissions.write {
+        planned.extend([TurnTool::EditFile, TurnTool::WriteFile]);
+    }
+    if permissions.web {
+        planned.extend([TurnTool::WebSearch, TurnTool::WebFetch]);
+    }
+    if permissions.bash && !matches!(shell_mode, AgentShellMode::Disabled) {
+        planned.push(TurnTool::Bash);
+    }
+    planned
+}
+
 /// Compose one turn's workspace without sealing it; see
 /// [`per_agent_runtime_with_shell`] for the rules.
 pub(crate) fn turn_workspace(
@@ -138,14 +189,21 @@ pub(crate) fn turn_workspace(
     let filtered: Arc<dyn Repository> = Arc::new(AgentIgnoreRepository::new(base, policy.clone()));
     let workspace = Arc::new(WorkspaceRepository::new(filtered));
     let tool_repository: Arc<dyn Repository> = workspace.clone();
-    let writable_paths = if permissions.write {
+    let planned = planned_turn_tools(permissions, shell_mode);
+    let has = |tool: TurnTool| planned.contains(&tool);
+    let writable_paths = if has(TurnTool::WriteFile) {
         vec![std::path::PathBuf::from(".")]
     } else {
         Vec::new()
     };
-    let mut tools =
-        koteli_agents::code_repository_tools(tool_repository, permissions.read, writable_paths);
-    tools.extend(web_tools(permissions.web, web_cache_dir));
+    let mut tools = koteli_agents::code_repository_tools(
+        tool_repository,
+        has(TurnTool::ReadFile),
+        writable_paths,
+    );
+    if has(TurnTool::WebSearch) {
+        tools.extend(web_tools(true, web_cache_dir));
+    }
     if permissions.bash {
         match shell_mode {
             AgentShellMode::Disabled => {
@@ -281,6 +339,31 @@ mod tests {
 
     fn tool_names(runtime: &AgentToolRuntime) -> Vec<String> {
         runtime.iter().map(|tool| tool.def().name).collect()
+    }
+
+    /// Render the planned table to tool names; the parity test's expectation.
+    ///
+    /// WHY here and not in production: production composes `Tool` objects
+    /// from `TurnTool` identity (`planned.contains`), never from strings.
+    /// Names exist only to compare against runtime `def().name`s.
+    fn planned_names(permissions: ToolPermissions, shell_mode: AgentShellMode) -> Vec<String> {
+        planned_turn_tools(permissions, shell_mode)
+            .iter()
+            .map(|tool| {
+                match tool {
+                    TurnTool::ReadFile => "read_file",
+                    TurnTool::SearchFiles => "search_files",
+                    TurnTool::GrepCode => "grep_code",
+                    TurnTool::DataAnalyze => "data_analyze",
+                    TurnTool::EditFile => "edit_file",
+                    TurnTool::WriteFile => "write_file",
+                    TurnTool::WebSearch => "web_search",
+                    TurnTool::WebFetch => "web_fetch",
+                    TurnTool::Bash => "bash",
+                }
+                .to_string()
+            })
+            .collect()
     }
 
     #[test]
@@ -460,6 +543,36 @@ mod tests {
 
         assert_eq!(graph_tools(true), 3);
         assert_eq!(graph_tools(false), 0, "the index reads the project");
+    }
+
+    #[test]
+    fn catalog_matches_runtime_for_permission_matrix() {
+        let root = tempfile::tempdir().unwrap();
+        let matrix = [
+            (true, true, true, true),
+            (true, true, false, true),
+            (true, false, false, true),
+            (true, false, false, false),
+            (false, true, false, true),
+            (false, false, false, false),
+        ];
+        for (read, write, bash, web) in matrix {
+            let permissions = ToolPermissions {
+                read,
+                write,
+                bash,
+                web,
+            };
+            let runtime = runtime_with(&root, permissions, AgentShellMode::TransactionalHost);
+            let mut expected = planned_names(permissions, AgentShellMode::TransactionalHost);
+            expected.sort();
+            let mut actual = tool_names(&runtime);
+            actual.sort();
+            assert_eq!(
+                actual, expected,
+                "catalog must match runtime for {permissions:?}"
+            );
+        }
     }
 
     #[test]

@@ -8,7 +8,7 @@ reading_order: 4
 
 # Conversational Agent
 
-Status: **Current CLI/TUI chat behavior** as of 2026-09-22.
+Status: **Current CLI/TUI chat behavior** as of 2026-09-29.
 
 ## Current implementation
 
@@ -39,7 +39,7 @@ rather than treating the turn as failed. See
 ## Tool availability and authorization
 
 Presence is authorization; confirmation is a separate step:
-`read = false` omits search/grep/read and the code-graph tools; `write = false` omits write-file;
+`read = false` omits search/grep/read/data_analyze and the code-graph tools; `write = false` omits edit/write-file;
 `execute = false` omits process tools; `run_coding_task` needs both `write`
 and `execute`, because validating a delegated change builds and tests the
 project. A present
@@ -57,6 +57,7 @@ itself follows the daemon's configured `[agent_shell].mode`.
 | `search_files` | `{ pattern, max_results? }` | Project-relative paths; skips Git, session, internal store, agent-ignore entries |
 | `grep_code` | `{ pattern, path_glob?, max_results? }` | Bounded regular files under the project |
 | `read_file` | `{ path, max_lines? }` | Bounded regular file under the project |
+| `data_analyze` | `{ path, max_rows? }` | Bounded CSV/JSON summary (counts, columns/keys, samples, numeric stats); read-only |
 | `find_symbol` | `{ name, kind?, max_results? }` | Daemon turns only; Rust definitions from the syntactic code index, paths relative to the turn root |
 | `find_references` | `{ name, max_results? }` | Daemon turns only; call sites naming `name` as written, each with its enclosing function |
 | `call_graph` | `{ symbol, direction, depth?, max_nodes? }` | Daemon turns only; callers or callees 1–3 levels deep, each edge tagged with how it was matched |

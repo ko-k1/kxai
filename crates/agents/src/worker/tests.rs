@@ -855,6 +855,42 @@ fn position_of(messages: &[(String, String)], source: &str) -> Option<usize> {
 }
 
 #[tokio::test]
+async fn worker_context_omits_cargo_for_non_code_targets() {
+    use koteli_core::repository::Repository as _;
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("notes.md"), b"# notes")
+        .await
+        .unwrap();
+    repo.write_file(&PathBuf::from("Cargo.toml"), b"[package]")
+        .await
+        .unwrap();
+
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
+    let input = worker_input(task("notes.md"), AgentId::new(), backend.clone(), repo);
+    let messages = first_turn_messages(input, backend).await;
+
+    assert_eq!(position_of(&messages, "repository_file:Cargo.toml"), None);
+}
+
+#[tokio::test]
+async fn worker_context_keeps_cargo_for_rust_targets() {
+    use koteli_core::repository::Repository as _;
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    repo.write_file(&PathBuf::from("Cargo.toml"), b"[package]")
+        .await
+        .unwrap();
+
+    let backend = Arc::new(ScriptedBackend::new(vec![response("done", 1, vec![])]));
+    let input = worker_input(task("src/lib.rs"), AgentId::new(), backend.clone(), repo);
+    let messages = first_turn_messages(input, backend).await;
+
+    assert!(position_of(&messages, "repository_file:Cargo.toml").is_some());
+}
+
+#[tokio::test]
 async fn worker_context_carries_the_code_map_after_the_files() {
     let repo = Arc::new(TestRepository::new());
     repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
