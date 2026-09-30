@@ -7,6 +7,11 @@ last_updated: 2026-09-23
 
 ## Active
 
+### T-046: Stream `run_coding_task` progress into the turn (Roadmap 1.3)
+- **Status**: ✅ done | **Priority**: high | **Area**: core/protocol/application/cli/tui
+- **Desc**: Delegations subscribe to their task's events from the submission cursor and forward thinking/tool/output/build/test lines as display-only `ToolProgress` (`task_id`-correlated, truncated, 1 Hz, drop-on-full); retention gaps silence progress only. New `ChatEvent`/`ChatAgentEvent` variants with conversion round-trips; CLI dims lines under the tool block; TUI appends to the running entry (heading + newest 20). The turn publishes its event channel through a shared sink and releases it before joining the forwarder, so no retained sender wedges the turn. Roadmap 1.3, conversational-agent docs, gaps ledger, and changelog synced.
+- **Acceptance passed**: TDD red→green per slice (stream/silent/gap/saturated delegations, progress-line filter/truncate, sink set/deliver/drop, turn release, CLI render, TUI attach/orphan/trim, protocol round-trips); focused `test -p koteli-core/koteli-protocol/koteli-application/koteli-cli/koteli`, full `test --workspace --all-targets`, strict Clippy, `check_dependency_boundaries.py`, markdown links green.
+
 ### T-045: Phase-1 generalization (neutral prompts, catalog, non-Rust validation, `data_analyze`)
 - **Status**: ✅ done | **Priority**: high | **Area**: agents/application/infrastructure/core
 - **Desc**: Language-neutral worker prompt with opt-in Rust/binary hint (`is_code_target`); `Cargo.toml` auto-inject only for code targets. `planned_turn_tools` data-driven turn table with permission-matrix parity test. Non-Rust workspaces skip cargo checks; UTF-8 covers all text. New read-gated `data_analyze { path, max_rows? }` (bounded CSV/JSON summary). Roadmap 1.1/1.4 ticked; worker/conversational/workflow/security docs synced.

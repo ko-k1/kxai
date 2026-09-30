@@ -20,7 +20,7 @@ use koteli_protocol::{
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 
-use super::coding_task::DelegatedWork;
+use super::coding_task::{DelegatedWork, ProgressSink};
 use super::session::ChatSession;
 use crate::protocol_conversion::{
     chat_agent_event_from_core, chat_failure_from_core, chat_message_from_core,
@@ -66,6 +66,9 @@ pub(super) struct PreparedAgentTurn {
     pub(super) input: AgentTurnInput,
     /// Set once work this turn delegated may have been committed.
     pub(super) delegated: DelegatedWork,
+    /// Where `run_coding_task` streams progress while it waits. Filled with
+    /// the turn's event channel in `run_turn`; empty when nothing listens.
+    progress: ProgressSink,
 }
 
 impl PreparedAgentTurn {
@@ -104,12 +107,18 @@ impl PreparedAgentTurn {
             agent,
             input,
             delegated: DelegatedWork::default(),
+            progress: ProgressSink::default(),
         }
     }
 
     /// Track the work this turn's `run_coding_task` delegates.
     pub(super) fn with_delegated_work(self, delegated: DelegatedWork) -> Self {
         Self { delegated, ..self }
+    }
+
+    /// Stream `run_coding_task` progress into the turn's event channel.
+    pub(super) fn with_progress_sink(self, progress: ProgressSink) -> Self {
+        Self { progress, ..self }
     }
 }
 
@@ -127,8 +136,12 @@ pub(super) async fn run_turn(
         mut agent,
         input,
         delegated,
+        progress,
     } = prepared;
     let (event_tx, mut event_rx) = mpsc::channel(CHAT_STREAM_CHANNEL_CAPACITY);
+    // Publish the channel before the turn starts: a delegation tool built for
+    // this turn reads the sink the moment its call runs.
+    progress.set(event_tx.clone()).await;
 
     let forward = {
         let session = session.clone();
@@ -155,7 +168,7 @@ pub(super) async fn run_turn(
     };
 
     let turn = async {
-        match input {
+        let outcome = match input {
             AgentTurnInput::Fresh(messages) => {
                 agent.process_prepared_turn(messages, event_tx).await
             }
@@ -163,7 +176,12 @@ pub(super) async fn run_turn(
                 agent.restore_failed_turn(failed);
                 agent.retry_failed_turn(event_tx).await
             }
-        }
+        };
+        // Release the delegation progress sender before joining the
+        // forwarder: its retained clone would otherwise keep the event
+        // channel open and the join below would never complete.
+        progress.clear().await;
+        outcome
     };
     let (outcome, ()) = tokio::join!(turn, forward);
 
@@ -466,6 +484,31 @@ mod tests {
                     .to_owned()
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn a_finished_turn_releases_its_delegation_progress_channel() {
+        use crate::daemon::chat::coding_task::ProgressSink;
+
+        let root = tempfile::tempdir().unwrap();
+        let session = session();
+        let pending: PendingConfirmations = Arc::new(Mutex::new(HashMap::new()));
+        let progress = ProgressSink::default();
+
+        run_turn(
+            turn(&root, true).with_progress_sink(progress.clone()),
+            session.clone(),
+            pending.clone(),
+            CONFIRMATION_TIMEOUT,
+        )
+        .await;
+
+        assert!(
+            !progress.is_set(),
+            "the sink's retained sender would keep the event channel open \
+             and wedge the turn's join with its forwarder"
+        );
+        assert!(pending.lock().await.is_empty());
     }
 
     #[tokio::test]

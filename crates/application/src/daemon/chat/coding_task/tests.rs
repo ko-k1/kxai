@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 
+use koteli_core::chat::ChatEvent;
 use koteli_core::event::EventBus;
 use koteli_core::repository::Repository;
 use koteli_core::runtime::Runtime;
@@ -12,6 +13,7 @@ use koteli_infrastructure::workflow::TransactionalWorkflowDriver;
 use koteli_shared::error::{SystemError, TaskError};
 use serde_json::json;
 use tokio::sync::RwLock;
+use tokio::sync::mpsc;
 
 use super::*;
 use crate::ApplicationBehaviorFactory;
@@ -86,7 +88,15 @@ fn fake_runtime(
     readings: Vec<TaskReading>,
     history: impl Fn(TaskId) -> Vec<(Event, Option<String>)> + Send + Sync + 'static,
 ) -> (Arc<FakeRuntime>, EventService) {
-    let bus = Arc::new(EventBus::with_retention(256));
+    fake_runtime_with_retention(256, readings, history)
+}
+
+fn fake_runtime_with_retention(
+    retention: usize,
+    readings: Vec<TaskReading>,
+    history: impl Fn(TaskId) -> Vec<(Event, Option<String>)> + Send + Sync + 'static,
+) -> (Arc<FakeRuntime>, EventService) {
+    let bus = Arc::new(EventBus::with_retention(retention));
     let runtime = Arc::new(FakeRuntime {
         bus: bus.clone(),
         readings: Mutex::new(readings.into()),
@@ -127,6 +137,7 @@ fn turn(root: &Path, permissions: ToolPermissions) -> (DelegatingTurn, Delegated
             profile: Some("build".into()),
             overlay,
             delegated: delegated.clone(),
+            progress: ProgressSink::default(),
         },
         delegated,
     )
@@ -162,6 +173,55 @@ fn harness(
     history: impl Fn(TaskId) -> Vec<(Event, Option<String>)> + Send + Sync + 'static,
 ) -> Harness {
     harness_with(readings, history, fast())
+}
+
+/// A harness whose delegation streams progress into a fresh channel.
+///
+/// Production wires the turn's event channel here in `run_turn`; tests set it
+/// directly. The sender is returned too, so a test can saturate the channel
+/// first and prove a full channel only drops lines, never the delegation.
+async fn harness_with_sink(
+    readings: Vec<TaskReading>,
+    history: impl Fn(TaskId) -> Vec<(Event, Option<String>)> + Send + Sync + 'static,
+    retention: usize,
+    capacity: usize,
+) -> (Harness, mpsc::Sender<ChatEvent>, mpsc::Receiver<ChatEvent>) {
+    let repository = tempfile::tempdir().unwrap();
+    let (runtime, events) = fake_runtime_with_retention(retention, readings, history);
+    let pipeline = CodingTaskPipeline {
+        limits: fast(),
+        ..CodingTaskPipeline::with_runtime(runtime.clone(), events, repository.path().to_path_buf())
+    };
+    let (delegating, delegated) = turn(repository.path(), delegating_grant());
+    let (sender, receiver) = mpsc::channel(capacity);
+    delegating.progress.set(sender.clone()).await;
+    let overlay = delegating.overlay.clone();
+    let tool = pipeline
+        .tool_for_turn(delegating)
+        .expect("a writing, executing turn at the repository root delegates");
+    (
+        Harness {
+            _repository: repository,
+            runtime,
+            overlay,
+            delegated,
+            tool,
+        },
+        sender,
+        receiver,
+    )
+}
+
+/// Every progress line still waiting, asserting nothing else streams here.
+fn drain_progress(receiver: &mut mpsc::Receiver<ChatEvent>) -> Vec<(TaskId, String)> {
+    let mut lines = Vec::new();
+    while let Ok(event) = receiver.try_recv() {
+        let ChatEvent::ToolProgress { task_id, text } = event else {
+            panic!("only delegation progress streams here: {event:?}");
+        };
+        lines.push((task_id, text));
+    }
+    lines
 }
 
 fn call_args(targets: Value) -> Value {
@@ -657,4 +717,247 @@ async fn a_delegated_task_runs_through_the_runtime_to_a_merge() {
     assert!(delegated.committed());
     handle.shutdown().await.unwrap();
     running.await.unwrap();
+}
+
+fn worker_history(task_id: TaskId) -> Vec<(Event, Option<String>)> {
+    let agent = AgentId::new();
+    vec![
+        (
+            Event::AgentNodeThinking {
+                id: agent,
+                task_id,
+                step: "sketch the fix".into(),
+            },
+            None,
+        ),
+        (
+            Event::AgentNodeToolCall {
+                id: agent,
+                task_id,
+                tool: "write_file".into(),
+                args: "{}".into(),
+                result: "ok".into(),
+            },
+            None,
+        ),
+        (Event::TaskCompleted(task_id, Ok(())), None),
+    ]
+}
+
+/// Many slow polls before the merge: `select!` randomizes over ready arms, so
+/// a handful of polls could finish before the progress arm ever fires. Fifty
+/// polls make a starved progress arm impossible in practice (2^-50) while the
+/// wait still takes a tenth of a second.
+fn slow_merge() -> Vec<TaskReading> {
+    let mut readings = vec![reading(TaskState::Running); 50];
+    readings.push(reading(TaskState::Merged));
+    readings
+}
+
+#[tokio::test]
+async fn a_waiting_turn_streams_delegation_progress() {
+    let (harness, _sender, mut progress) =
+        harness_with_sink(slow_merge(), worker_history, 256, 64).await;
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    assert!(
+        matches!(result, ToolResult::Text(_)),
+        "streaming never changes the outcome: {result:?}"
+    );
+    let submitted = submitted_ids(&harness.runtime);
+    assert_eq!(submitted.len(), 1);
+    let lines = drain_progress(&mut progress);
+    assert!(
+        !lines.is_empty(),
+        "a waiting turn must hear its task while it runs"
+    );
+    for (task_id, text) in lines {
+        assert_eq!(task_id, submitted[0]);
+        assert!(!text.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_silent_task_streams_nothing_but_still_settles() {
+    let (harness, _sender, mut progress) =
+        harness_with_sink(vec![reading(TaskState::Merged)], |_| Vec::new(), 256, 64).await;
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    assert!(
+        matches!(result, ToolResult::Text(_)),
+        "nothing to stream is still a merge: {result:?}"
+    );
+    assert!(
+        drain_progress(&mut progress).is_empty(),
+        "no task events means no progress lines"
+    );
+}
+
+#[tokio::test]
+async fn a_lost_journal_silences_progress_without_losing_the_outcome() {
+    // Five journal records in a retention of two: the progress subscription
+    // starts past the oldest available cursor and fails with an explicit gap.
+    let history = |task_id: TaskId| {
+        let agent = AgentId::new();
+        (0..5)
+            .map(|step| {
+                (
+                    Event::AgentNodeThinking {
+                        id: agent,
+                        task_id,
+                        step: format!("step {step}"),
+                    },
+                    None,
+                )
+            })
+            .collect()
+    };
+    let (harness, _sender, mut progress) = harness_with_sink(slow_merge(), history, 2, 64).await;
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    assert!(
+        matches!(result, ToolResult::Text(_)),
+        "a retention gap only silences progress: {result:?}"
+    );
+    assert!(
+        drain_progress(&mut progress).is_empty(),
+        "a gapped subscription streams nothing"
+    );
+}
+
+#[tokio::test]
+async fn a_full_progress_channel_drops_lines_never_the_delegation() {
+    let (harness, sender, mut progress) =
+        harness_with_sink(slow_merge(), worker_history, 256, 1).await;
+    let task_id = TaskId::new();
+    sender
+        .try_send(ChatEvent::ToolProgress {
+            task_id,
+            text: "older".into(),
+        })
+        .expect("the channel starts empty");
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    assert!(
+        matches!(result, ToolResult::Text(_)),
+        "a saturated channel never blocks the wait: {result:?}"
+    );
+    let lines = drain_progress(&mut progress);
+    assert_eq!(
+        lines,
+        [(task_id, "older".into())],
+        "every delegation line was dropped, the outcome kept"
+    );
+}
+
+#[test]
+fn progress_lines_skip_noise_foreign_tasks_and_truncate() {
+    use chrono::Utc;
+    use koteli_shared::id::EventId;
+
+    let task = TaskId::new();
+    let relevant = HashSet::from([task]);
+    let record = |event: Event| EventRecord {
+        id: EventId::new(),
+        timestamp: Utc::now(),
+        agent_id: None,
+        event,
+        reasoning: None,
+        parent_id: None,
+    };
+    let line = |event: Event| progress_line(&record(event), &relevant);
+
+    assert!(line(Event::Tick).is_none());
+    assert!(
+        line(Event::AIThinkToken {
+            agent_id: AgentId::new(),
+            task_id: task,
+            token: "tok".into(),
+        })
+        .is_none(),
+        "per-token events would flood the turn"
+    );
+    assert!(
+        line(Event::LLMCallCompleted {
+            agent_id: AgentId::new(),
+            task_id: task,
+            telemetry: koteli_shared::context::LlmCallTelemetry::default(),
+        })
+        .is_none(),
+        "telemetry already arrives through the turn"
+    );
+    assert!(line(Event::TaskCreated(task)).is_none());
+    assert!(line(Event::TaskStarted(task)).is_none());
+    assert!(
+        line(Event::AgentNodeThinking {
+            id: AgentId::new(),
+            task_id: TaskId::new(),
+            step: "another task".into(),
+        })
+        .is_none(),
+        "the shared subscription sees every task"
+    );
+    let thinking = line(Event::AgentNodeThinking {
+        id: AgentId::new(),
+        task_id: task,
+        step: "sketch the fix".into(),
+    })
+    .expect("a thinking step streams");
+    assert!(thinking.contains("sketch the fix"), "{thinking}");
+    let failed = line(Event::TaskFailed(
+        task,
+        SystemError::Task(TaskError::ValidationFailed {
+            reasons: vec!["boom".into()],
+            is_fatal: true,
+        }),
+    ))
+    .expect("a terminal state streams");
+    assert!(failed.contains("boom"), "{failed}");
+
+    let long = line(Event::AgentNodeThinking {
+        id: AgentId::new(),
+        task_id: task,
+        step: "界".repeat(PROGRESS_LINE_CHARS + 50),
+    })
+    .expect("a long step streams truncated");
+    assert!(long.ends_with("..."), "{long}");
+    assert_eq!(
+        long.chars().count(),
+        PROGRESS_LINE_CHARS + 3,
+        "cut on a character boundary, never mid-character"
+    );
+}
+
+#[tokio::test]
+async fn an_unset_sink_drops_progress_silently() {
+    ProgressSink::default()
+        .publish(TaskId::new(), "nobody listens".into())
+        .await;
+}
+
+#[tokio::test]
+async fn a_set_sink_delivers_until_its_receiver_is_gone() {
+    let sink = ProgressSink::default();
+    assert!(!sink.is_set());
+    let (sender, mut receiver) = mpsc::channel(8);
+    sink.set(sender).await;
+    assert!(sink.is_set());
+
+    let task_id = TaskId::new();
+    sink.publish(task_id, "hello".into()).await;
+    let ChatEvent::ToolProgress {
+        task_id: delivered,
+        text,
+    } = receiver.recv().await.expect("a set sink delivers")
+    else {
+        panic!("only progress publishes here");
+    };
+    assert_eq!((delivered, text.as_str()), (task_id, "hello"));
+
+    drop(receiver);
+    sink.publish(task_id, "gone".into()).await;
 }

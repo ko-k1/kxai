@@ -91,8 +91,11 @@ offered only when the daemon's task repository is the project (not
 the turn's profile on a delegation budget
 (200 000 tokens, 600 s), is validated and committed by the workflow like any
 task, and several targets split into one sub-task each. A target is refused
-when the turn already changed that path or anything under it. The call waits,
-cancels the task 30 s past its budget, when the turn is interrupted, or when
+when the turn already changed that path or anything under it. The call waits —
+streaming the task's thinking steps, tool calls, outputs, and build/test
+results into the conversation as display-only progress lines (sampled at 1 Hz,
+never into history, silenced when the journal gaps) — cancels the task 30 s
+past its budget, when the turn is interrupted, or when
 it loses sight of the task, and returns the outcome: sub-task states, failure
 reasons, usage, and the agent's report labelled as model output. The commit happens outside the turn's
 transaction, so a failed turn whose delegated work may have merged cannot be

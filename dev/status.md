@@ -11,11 +11,11 @@ test_command: cargo test --workspace
 - **Status**: Finalize gate and ConPTY acceptance green on Windows (2026-09-23)
 - **Env**: None required
 - **Edition**: Rust 2024
-- **Verification**: formatting, all-target check, strict Clippy, 1192 passing
-  tests (447 TUI, 279 infrastructure, 138 application, 59 CLI, 45 agents,
+- **Verification**: formatting, all-target check, strict Clippy, 1215 passing
+  tests (450 TUI, 281 infrastructure, 147 application, 60 CLI, 53 agents,
   42 core, 35 daemon, 30 protocol, 29 client, 22 semantic, 21 shared, 10 GUI,
   and 35 in integration suites), dependency/source boundary audit, generated
-  dependency graph, and 327 local Markdown links across 69 files
+  dependency graph, and 557 local Markdown links across 85 files
 - **Ignored by default**: 3 Windows ConPTY `terminal_acceptance` scenarios and
   8 live `web_tools_live` tests. The ConPTY scenarios pass (2026-09-23, run
   explicitly with `--ignored --test-threads=1`)

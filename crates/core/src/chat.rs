@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use koteli_shared::context::LlmCallTelemetry;
+use koteli_shared::id::TaskId;
 use tokio::sync::mpsc;
 
 pub use crate::model::{
@@ -97,6 +98,16 @@ pub enum ChatEvent {
         id: String,
         name: String,
         error: String,
+    },
+    /// A delegated sub-agent reported progress while its tool call runs.
+    ///
+    /// WHY: `run_coding_task` waits up to ten minutes for the task pipeline.
+    /// Without a step between `ToolCallMade` and the result, the conversation
+    /// looks hung. Progress is display-only: it never enters the conversation
+    /// history, so it costs no context and cannot inject prompts into the turn.
+    ToolProgress {
+        task_id: TaskId,
+        text: String,
     },
     ConfirmRequest {
         id: String,

@@ -711,6 +711,22 @@ impl ChatModel {
                         });
                     }
                 }
+                ChatEvent::ToolProgress { text, .. } => {
+                    // Attach to the running tool call so progress collapses
+                    // with it once the call finishes. Without one — the turn
+                    // ended first — the line is dropped, not orphaned.
+                    if let Some(entry) = self.entries.iter_mut().rev().find(|entry| {
+                        matches!(
+                            &entry.action,
+                            Some(ToolActionState::Running { .. })
+                        )
+                    }) {
+                        entry.text.push_str("\n  … ");
+                        entry.text.push_str(&text);
+                        Self::trim_progress_lines(&mut entry.text);
+                        self.scroll_to_end();
+                    }
+                }
                 ChatEvent::TokenUsage(usage) => {
                     let delta = usage.saturating_sub(self.last_seen_token_usage);
                     self.token_usage = self.token_usage.saturating_add(delta);
@@ -851,6 +867,28 @@ impl ChatModel {
         self.turn_tool_durations_ms
             .insert(id.to_string(), super::duration_to_millis(duration));
         true
+    }
+
+    /// Most lines kept on a running tool-call entry: its heading plus progress.
+    ///
+    /// WHY: a ten-minute delegation sampled at 1 Hz appends hundreds of lines.
+    /// The entry is a status hint; the full story arrives with the tool result.
+    /// The heading (first line) always survives the trim.
+    const MAX_TOOL_ENTRY_LINES: usize = 21;
+
+    /// Keep a running tool-call entry's heading plus its newest progress lines.
+    fn trim_progress_lines(text: &mut String) {
+        if text.lines().count() <= Self::MAX_TOOL_ENTRY_LINES {
+            return;
+        }
+        let mut lines = text.lines();
+        let heading = lines.next().unwrap_or_default().to_owned();
+        let tail: Vec<&str> = lines.collect();
+        let keep = &tail[tail.len().saturating_sub(Self::MAX_TOOL_ENTRY_LINES - 1)..];
+        *text = std::iter::once(heading.as_str())
+            .chain(keep.iter().copied())
+            .collect::<Vec<_>>()
+            .join("\n");
     }
 
     fn fail_active_tool_actions(&mut self) {
@@ -1308,6 +1346,92 @@ mod tests {
         assert_eq!(timed, ["call-a", "call-b", "call-c"]);
         assert!(footer.tool_durations_ms["call-b"] >= 3_000);
         assert!(chat.turn_tool_durations_ms.is_empty());
+    }
+
+    #[test]
+    fn delegation_progress_attaches_to_the_running_tool_call() {
+        use koteli_shared::id::TaskId;
+
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+
+        tx.try_send(ChatEvent::ToolCallMade {
+            id: "call-1".into(),
+            name: "run_coding_task".into(),
+            args: serde_json::json!({}),
+        })
+        .unwrap();
+        chat.poll_events();
+        assert_eq!(chat.entries.len(), 1);
+
+        tx.try_send(ChatEvent::ToolProgress {
+            task_id: TaskId::new(),
+            text: "worker thinking".into(),
+        })
+        .unwrap();
+        chat.poll_events();
+
+        assert_eq!(chat.entries.len(), 1, "progress never opens its own entry");
+        assert!(chat.entries[0].text.contains("worker thinking"));
+        assert!(
+            matches!(
+                &chat.entries[0].action,
+                Some(ToolActionState::Running { .. })
+            ),
+            "the call still runs"
+        );
+
+        tx.try_send(ChatEvent::ToolSuccess {
+            id: "call-1".into(),
+            output: "merged".into(),
+        })
+        .unwrap();
+        chat.poll_events();
+
+        assert!(
+            chat.entries[0].text.contains("worker thinking"),
+            "finishing keeps the streamed trace"
+        );
+    }
+
+    #[test]
+    fn orphaned_progress_is_dropped_not_shown() {
+        use koteli_shared::id::TaskId;
+
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        let (tx, rx) = mpsc::channel(CHAT_EVENT_CHANNEL_CAPACITY);
+        chat.event_rx = rx;
+
+        tx.try_send(ChatEvent::ToolProgress {
+            task_id: TaskId::new(),
+            text: "nobody runs".into(),
+        })
+        .unwrap();
+        chat.poll_events();
+
+        assert!(
+            chat.entries.is_empty(),
+            "progress without a running call is dropped, not orphaned"
+        );
+    }
+
+    #[test]
+    fn running_entries_keep_their_heading_and_newest_progress() {
+        let mut text = "[run_coding_task] {}".to_owned();
+        for line in 0..30 {
+            text.push_str(&format!("\n  … line {line}"));
+        }
+        ChatModel::trim_progress_lines(&mut text);
+
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines.len(), 21);
+        assert!(lines[0].starts_with("[run_coding_task]"));
+        assert!(lines.last().unwrap().ends_with("line 29"));
+
+        let mut short = "[run_coding_task] {}".to_owned();
+        ChatModel::trim_progress_lines(&mut short);
+        assert_eq!(short, "[run_coding_task] {}");
     }
 
     #[tokio::test]

@@ -389,6 +389,7 @@ impl ChatService {
             workspace
         };
         let delegated = coding_task::DelegatedWork::default();
+        let progress = coding_task::ProgressSink::default();
         let delegation = self.coding_tasks.as_ref().and_then(|pipeline| {
             pipeline.tool_for_turn(coding_task::DelegatingTurn {
                 root: root.clone(),
@@ -396,6 +397,7 @@ impl ChatService {
                 profile: params.profile.clone(),
                 overlay: workspace.overlay().clone(),
                 delegated: delegated.clone(),
+                progress: progress.clone(),
             })
         });
         let tools = match delegation {
@@ -427,7 +429,8 @@ impl ChatService {
         };
         let prepared =
             agent::PreparedAgentTurn::new(resolved.backend, tools, config, history, input)
-                .with_delegated_work(delegated);
+                .with_delegated_work(delegated)
+                .with_progress_sink(progress);
 
         self.expire_sessions().await;
         let session = Arc::new(ChatSession::new(

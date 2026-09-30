@@ -204,7 +204,7 @@ and is no longer tracked.
 | Endpoint discovery | 🟢 Done | Atomic diagnostic project/user records, exact precedence, legacy reads, and instance-safe cleanup. |
 | Typed client strictness | 🟢 Done | Complete endpoints are retained for every socket; mismatched IDs/types/versions/results and disconnects are explicit errors. |
 | Chat turns | 🟢 Done | CLI and TUI turns run in the daemon with its tools; one turn per conversation at a time (ADR-0005). |
-| Chat → task delegation | 🟢 Done | `run_coding_task` submits a scoped coding task and returns its outcome to the turn (ADR-0006). Live sub-task progress in the conversation is Future. |
+| Chat → task delegation | 🟢 Done | `run_coding_task` submits a scoped coding task, streams its progress into the turn as display-only `ToolProgress` lines, and returns its outcome (ADR-0006). |
 | HTTP origin guard | 🟢 Done | Non-loopback `Host` or foreign `Origin` is refused with 403; no CORS headers. |
 | Authentication | 🟢 Done | A per-start client token readable by the daemon's user only; TCP connections authenticate first, HTTP takes a bearer token or a session cookie from a `koteli dashboard` link (ADR-0009). |
 | Rate limiting | ❌ Not started | No request throttling on TCP or HTTP. |

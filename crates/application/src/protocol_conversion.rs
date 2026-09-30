@@ -162,6 +162,9 @@ pub fn chat_agent_event_from_core(
         ChatEvent::ToolError { id, name, error } => {
             wire::ChatAgentEvent::ToolError { id, name, error }
         }
+        ChatEvent::ToolProgress { task_id, text } => {
+            wire::ChatAgentEvent::ToolProgress { task_id, text }
+        }
         ChatEvent::ConfirmRequest {
             id,
             name,
@@ -234,6 +237,9 @@ pub fn chat_agent_event_to_core(event: wire::ChatAgentEvent) -> ClientAgentStep 
         wire::ChatAgentEvent::ToolSuccess { id, output } => ChatEvent::ToolSuccess { id, output },
         wire::ChatAgentEvent::ToolError { id, name, error } => {
             ChatEvent::ToolError { id, name, error }
+        }
+        wire::ChatAgentEvent::ToolProgress { task_id, text } => {
+            ChatEvent::ToolProgress { task_id, text }
         }
         wire::ChatAgentEvent::ConfirmRequest { id, name, details } => {
             let (response, answer) = oneshot::channel();
@@ -469,6 +475,7 @@ fn chat_retry_from_core(status: ChatRetryStatus) -> wire::ChatRetryStatus {
 mod tests {
     use super::*;
     use koteli_shared::context::ContextTrust;
+    use koteli_shared::id::TaskId;
 
     /// A wire event after a trip through the client-side conversion and back.
     fn through_client(event: wire::ChatAgentEvent) -> serde_json::Value {
@@ -500,6 +507,10 @@ mod tests {
                 id: "t1".into(),
                 name: "read_file".into(),
                 error: "missing".into(),
+            },
+            wire::ChatAgentEvent::ToolProgress {
+                task_id: TaskId::new(),
+                text: "worker thinking".into(),
             },
             wire::ChatAgentEvent::TokenUsage { tokens: 7 },
             wire::ChatAgentEvent::ContextWarning {

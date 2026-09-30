@@ -6,6 +6,7 @@
 //! the client answers by id over [`crate::RpcMethod::ChatAgentConfirm`].
 
 use koteli_shared::context::{ContextManifest, LlmCallTelemetry};
+use koteli_shared::id::TaskId;
 use serde::{Deserialize, Serialize};
 
 use crate::chat::{ChatFailure, ChatMessage, ChatRetryStatus};
@@ -68,6 +69,12 @@ pub enum ChatAgentEvent {
         name: String,
         error: String,
     },
+    /// A delegated sub-agent reported progress while its tool call runs.
+    ///
+    /// WHY: the serializable twin of `koteli_core::chat::ChatEvent::ToolProgress`.
+    /// Display-only like its core counterpart: rendered under the running tool
+    /// call, never stored in the conversation history.
+    ToolProgress { task_id: TaskId, text: String },
     /// A destructive call is parked until the client answers with
     /// [`ChatConfirmationAction`] quoting `id`.
     ConfirmRequest {
@@ -244,6 +251,10 @@ mod tests {
                 id: "t1".into(),
                 name: "bash".into(),
                 error: "boom".into(),
+            },
+            ChatAgentEvent::ToolProgress {
+                task_id: TaskId::new(),
+                text: "thinking".into(),
             },
             ChatAgentEvent::TokenUsage { tokens: 10 },
             ChatAgentEvent::ContextWarning {

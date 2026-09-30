@@ -16,20 +16,22 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use koteli_core::chat::ChatEvent;
 use koteli_core::repository::WorkspaceRepository;
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
 use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use koteli_protocol::SubmitTaskParams;
-use koteli_shared::event::Event;
+use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::task::{Task, TaskBudget, TaskState, ToolPermissions};
 use serde_json::Value;
+use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 use tracing::{info, warn};
 
 use crate::chat_tools::coding_task::{self, CodingTaskArgs, without_covered};
 use crate::chat_tools::paths::{root_prefix, to_inner, to_outer};
-use crate::daemon::{EventService, build_task};
+use crate::daemon::{EventService, EventStreamFilter, build_task};
 use report::{Settled, TaskStory, render};
 
 /// Delegations one turn may start.
@@ -59,6 +61,19 @@ const WAIT_GRACE: Duration = Duration::from_secs(30);
 /// How often the runtime snapshot is read while a delegated task runs.
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
+/// Longest progress line forwarded to the turn, in characters.
+///
+/// WHY: `AgentNodeThinking` steps can carry whole paragraphs; the line is a
+/// status hint, not content, so it is cut on a character boundary.
+const PROGRESS_LINE_CHARS: usize = 200;
+
+/// Minimum gap between two progress lines of one delegation.
+///
+/// WHY: a coordinator plus workers can emit dozens of events per second, while
+/// the chat channel holds 256 deltas and the session replays 4 096. Progress
+/// is sampled, not forwarded wholesale.
+const PROGRESS_MIN_INTERVAL: Duration = Duration::from_secs(1);
+
 /// Whether a turn's delegated work may have reached the workspace.
 ///
 /// WHY: the task pipeline commits a delegated change itself, outside the
@@ -74,6 +89,51 @@ impl DelegatedWork {
 
     pub(super) fn committed(&self) -> bool {
         self.0.load(Ordering::Acquire)
+    }
+}
+
+/// Where a delegation publishes live progress, when its turn listens.
+///
+/// WHY: the tool is built before the turn's event channel exists — the channel
+/// is created inside `run_turn` — so the sender arrives through shared state
+/// instead of the constructor. `DelegatedWork` follows the same pattern in the
+/// other direction. Absent by default: callers that never set it keep the old
+/// blocking wait, which is also what every existing test does.
+#[derive(Clone, Debug, Default)]
+pub(super) struct ProgressSink(Arc<tokio::sync::Mutex<Option<mpsc::Sender<ChatEvent>>>>);
+
+impl ProgressSink {
+    /// Remember the turn's event channel. Called once by `run_turn`.
+    pub(super) async fn set(&self, sender: mpsc::Sender<ChatEvent>) {
+        *self.0.lock().await = Some(sender);
+    }
+
+    /// Offer one progress line to the turn. Never blocks: a full or closed
+    /// channel drops the line, and a turn that never set a sink skips it.
+    async fn publish(&self, task_id: TaskId, text: String) {
+        let guard = self.0.lock().await;
+        if let Some(sender) = guard.as_ref() {
+            let _ = sender.try_send(ChatEvent::ToolProgress { task_id, text });
+        }
+    }
+
+    /// Forget the turn's event channel.
+    ///
+    /// WHY: the channel stays open while any sender lives, and the forward
+    /// loop ends only at end-of-stream. Called when the turn future finishes —
+    /// no delegation is in flight then, the tool loop is sequential — so a
+    /// retained clone can never wedge the join with the forwarder.
+    pub(super) async fn clear(&self) {
+        *self.0.lock().await = None;
+    }
+
+    /// Whether a sender is currently published.
+    #[cfg(test)]
+    pub(super) fn is_set(&self) -> bool {
+        self.0
+            .try_lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
     }
 }
 
@@ -201,6 +261,8 @@ pub(super) struct DelegatingTurn {
     /// The overlay the turn's file tools write into.
     pub(super) overlay: Arc<WorkspaceRepository>,
     pub(super) delegated: DelegatedWork,
+    /// Where the delegation streams progress while it waits.
+    pub(super) progress: ProgressSink,
 }
 
 impl CodingTaskPipeline {
@@ -247,13 +309,28 @@ impl CodingTaskPipeline {
             profile: turn.profile,
             overlay: turn.overlay,
             delegated: turn.delegated,
+            progress: turn.progress,
             started: AtomicUsize::new(0),
         }))
     }
 
     /// Wait for `task_id` to end, cancelling it if the deadline passes first.
-    async fn settle(&self, task_id: TaskId) -> Settled {
+    ///
+    /// Progress lines from the task's own events stream into the turn while it
+    /// waits; a lost or lagged journal only silences progress, never the
+    /// outcome, which still comes from the runtime snapshot.
+    async fn settle(&self, task_id: TaskId, start_cursor: u64, progress: &ProgressSink) -> Settled {
         let mut owners = HashSet::new();
+        let mut relevant = HashSet::from([task_id]);
+        let mut stream = self
+            .events
+            .subscribe(EventStreamFilter::All, Some(start_cursor))
+            .await
+            .map_err(|error| {
+                warn!(task = %task_id, "delegation progress unavailable: {error}");
+            })
+            .ok();
+        let mut last_progress: Option<Instant> = None;
         let mut last = None;
         let deadline = Instant::now() + self.limits.deadline;
         let mut poll = tokio::time::interval(self.limits.poll);
@@ -262,10 +339,34 @@ impl CodingTaskPipeline {
             tokio::select! {
                 _ = poll.tick() => {}
                 () = tokio::time::sleep_until(deadline) => break,
+                frame = async {
+                    stream.as_mut().expect("progress arm is guarded").recv().await
+                }, if stream.is_some() => {
+                    match frame {
+                        Ok(Some(frame)) => {
+                            if let Some(line) = progress_line(&frame.record, &relevant) {
+                                let due = last_progress.is_none_or(|sent| {
+                                    sent.elapsed() >= PROGRESS_MIN_INTERVAL
+                                });
+                                if due {
+                                    progress.publish(task_id, line).await;
+                                    last_progress = Some(Instant::now());
+                                }
+                            }
+                        }
+                        Ok(None) => stream = None,
+                        Err(error) => {
+                            warn!(task = %task_id, "delegation progress stopped: {error}");
+                            stream = None;
+                        }
+                    }
+                    continue;
+                }
             }
             match self.runtime.read_task(task_id, &owners).await {
                 Ok(reading) => {
                     owners.extend(reading.agents.iter().copied());
+                    relevant.extend(reading.children.iter().map(|child| child.id));
                     if reading.state.is_terminal() {
                         let reading = self
                             .final_reading(task_id, owners)
@@ -350,6 +451,42 @@ impl CodingTaskPipeline {
     }
 }
 
+/// One display line for a delegated task's event, or `None` when the event is
+/// too noisy, too internal, or about another task.
+///
+/// WHY: per-token and telemetry events would flood the turn at dozens per
+/// second, and unrelated tasks share the same `All` subscription. What remains
+/// — thinking steps, tool calls, outputs, build and test results, terminal
+/// states — is what a watcher wants to see.
+fn progress_line(record: &EventRecord, relevant: &HashSet<TaskId>) -> Option<String> {
+    if record
+        .event
+        .task_id()
+        .is_none_or(|id| !relevant.contains(&id))
+    {
+        return None;
+    }
+    match &record.event {
+        Event::AIThinkToken { .. } | Event::LLMCallCompleted { .. } | Event::Tick => None,
+        Event::TaskCreated(_) | Event::TaskStarted(_) => None,
+        _ => {
+            let line = truncate_chars(&record.event.format_readable(), PROGRESS_LINE_CHARS);
+            (!line.is_empty()).then_some(line)
+        }
+    }
+}
+
+/// Cut `text` to at most `max` characters, marking the cut.
+///
+/// WHY: progress lines carry non-ASCII reasoning text, and slicing by byte
+/// offset panics mid-character — which would kill the delegation mid-wait.
+fn truncate_chars(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((cut, _)) => format!("{}...", &text[..cut]),
+        None => text.to_owned(),
+    }
+}
+
 /// Whether delegating `target` reaches `path`: the path itself, or anything
 /// under it.
 ///
@@ -378,6 +515,8 @@ struct RunCodingTask {
     profile: Option<String>,
     overlay: Arc<WorkspaceRepository>,
     delegated: DelegatedWork,
+    /// Where progress lines stream while the delegation waits.
+    progress: ProgressSink,
     /// Delegations this turn has started.
     started: AtomicUsize,
 }
@@ -403,6 +542,9 @@ impl RunCodingTask {
         self.refuse_staged(&targets)?;
         let task = self.task_for(&args, &targets)?;
         self.reserve()?;
+        // Captured before submission, so the progress subscription below sees
+        // every event the task will publish — including its dispatch.
+        let start_cursor = self.pipeline.events.next_cursor().await;
         let task_id = match self.pipeline.runtime.submit_task(task).await {
             Ok(task_id) => task_id,
             Err(error) => {
@@ -417,7 +559,10 @@ impl RunCodingTask {
             task_id,
             armed: true,
         };
-        let settled = self.pipeline.settle(task_id).await;
+        let settled = self
+            .pipeline
+            .settle(task_id, start_cursor, &self.progress)
+            .await;
         if matches!(settled, Settled::Lost { .. }) {
             // WHY: a call that lost sight of its task abandons it, which is
             // what the guard is for; every other outcome saw the task end or

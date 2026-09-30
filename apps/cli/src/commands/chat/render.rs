@@ -100,6 +100,9 @@ pub(super) async fn render_chat_event(
         ChatAgentEvent::ToolError { error, .. } => {
             println!("\x1b[31m✗ {error}\x1b[0m");
         }
+        ChatAgentEvent::ToolProgress { text, .. } => {
+            println!("  \x1b[2m… {text}\x1b[0m");
+        }
         ChatAgentEvent::ConfirmRequest { id, details, .. } => {
             print!("\x1b[33m{details} [Y/n] \x1b[0m");
             tokio::io::stdout().flush().await?;
@@ -164,6 +167,29 @@ mod tests {
         assert_eq!(preview("short", TOOL_ARGS_PREVIEW_CHARS), "short");
         let exact = "x".repeat(TOOL_ARGS_PREVIEW_CHARS);
         assert_eq!(preview(&exact, TOOL_ARGS_PREVIEW_CHARS), exact);
+    }
+
+    #[tokio::test]
+    async fn delegation_progress_renders_without_prompting() {
+        use koteli_shared::id::TaskId;
+
+        let mut input: &[u8] = b"";
+        let answer = render_chat_event(
+            ChatAgentEvent::ToolProgress {
+                task_id: TaskId::new(),
+                text: "worker thinking".into(),
+            },
+            &mut String::new(),
+            &mut input,
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            answer.is_none(),
+            "progress is display-only, never a question"
+        );
+        assert_eq!(input, b"", "rendering consumes no input");
     }
 
     #[tokio::test]

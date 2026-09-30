@@ -101,7 +101,10 @@ labels describe product scope, not release promises:
   ([ADR-0006](../adr/0006-chat-delegates-coding-tasks.md)); the client-side
   `run_agent_task` is removed
 - [x] Sub-agent results return to the conversation as the tool result
-- [ ] Sub-agent progress streams into the conversation while it runs (Future)
+- [x] Sub-agent progress streams into the conversation while it runs:
+  daemon turns publish `run_coding_task` progress (`ToolProgress`) from the
+  task's own events — thinking steps, tool calls, outputs, build/test results —
+  sampled at 1 Hz, display-only, never into history
 
 ### 1.4 Generalize Agent Behavior
 - [x] Remove code-specific system prompts (Cargo.toml, binary crate, etc.) — generic worker prompt; Rust/binary text only for `.rs`/`Cargo.toml` targets
