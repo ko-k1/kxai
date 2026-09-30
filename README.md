@@ -50,14 +50,14 @@ guide](docs/migrations/phase-12-compatibility-release.md).
 
 ```
                      ┌──────────────┐
-                     │   kotelid      │  ← TCP listener (:42137) + loopback HTTP server
+                     │   kotelid    │  ← TCP listener (:42137) + loopback HTTP server
                      │  (daemon)    │
                      └──────┬───────┘
                             │ TCP (length-prefixed JSON frames)
                ┌────────────┼──────────────┐
                ▼            ▼              ▼
          ┌──────────┐ ┌──────────┐ ┌──────────────┐
-         │ koteli     │ │ koteli │ │ koteli-gui     │
+         │ koteli   │ │ koteli   │ │ koteli-gui   │
          │ (CLI)    │ │ (TUI)    │ │ (GUI, gpui)  │
          └──────────┘ └──────────┘ └──────────────┘
 
