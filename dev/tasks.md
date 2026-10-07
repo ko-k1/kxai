@@ -1,11 +1,16 @@
 ---
 title: Project Tasks
-last_updated: 2026-09-23
+last_updated: 2026-10-01
 ---
 
 # Project Tasks
 
 ## Active
+
+### T-047: Phase-3 tools — `data_analyze` text charts, writing recipes (Roadmap 3.1/3.2)
+- **Status**: ✅ done | **Priority**: medium | **Area**: agents/application/docs
+- **Desc**: `data_analyze` gains `format: summary | vega | svg` — Vega-Lite bar spec or SVG bar chart of the first numeric column (CSV/JSON, quoted-field-aware parsing, bucket-capped pre-render so output stays well-formed in the 8 KiB budget). Read-gated, non-destructive, text-only; charts persist via `write_file`. `transform_content`/`generate_document` ship as documented recipes over `read_file`/`write_file` (no new tool/catalog churn). Conversational-agent tool table synced (`bash`, `write_file`, `data_analyze` schemas); roadmap 3.1/3.2 ticked; changelog synced.
+- **Acceptance passed**: TDD red→green (vega well-formed JSON, svg open/close tags + budget, 200-row bucket cap with total noted, non-numeric/unknown-format rejects, quoted-comma CSV); focused `test -p koteli-agents`, full `test --workspace --all-targets`, strict Clippy, `check_dependency_boundaries.py`, markdown links green.
 
 ### T-046: Stream `run_coding_task` progress into the turn (Roadmap 1.3)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/protocol/application/cli/tui

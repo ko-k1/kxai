@@ -26,7 +26,7 @@ labels describe product scope, not release promises:
 | Phase 0: Foundation | Current; refactor compatibility evidence complete |
 | Phase 1: Chat-First | Partial |
 | Phase 2: Node Graph | Partial; TUI only |
-| Phase 3: General Tools | Partial; web tools only |
+| Phase 3: General Tools | Partial; web tools, data summaries/charts, writing recipes |
 | Phase 4: Advanced Orchestration | Future |
 | Semantic World track (S1–S5) | Future; first Context Compiler slice built |
 
@@ -136,8 +136,10 @@ labels describe product scope, not release promises:
 
 ## Phase 3: General-Purpose Tool Ecosystem
 
-Status: **Partial** — the research tools `web_search` and `web_fetch` exist;
-everything else in this phase is Future.
+Status: **Partial** — the research tools `web_search` and `web_fetch`, the
+`data_analyze` summaries and text charts, and the `transform_content` /
+`generate_document` recipes exist; dedicated creative tools and integrations
+are Future.
 
 **Goal:** Make koteli useful for non-developers with a rich tool ecosystem.
 
@@ -145,12 +147,20 @@ everything else in this phase is Future.
 - [x] `web_search` — Search web, return results
 - [x] `web_fetch` — Fetch URL and extract its readable content (summarizing
   is left to the model)
-- [ ] `data_analyze` — Process CSV/JSON data, produce charts
+- [x] `data_analyze` — Process CSV/JSON data, produce charts: `format:
+  'vega'` returns a Vega-Lite bar spec and `'svg'` an SVG bar chart of the
+  first numeric column (text only, bucket-capped to fit the tool byte
+  budget); rendered-image charts remain Future
 
 ### 3.2 Creative & Writing Tools
-- [ ] `generate_document` — Produce structured markdown/text documents
+
+Status: **Partial as recipes** — rewriting and document production run over
+`read_file`/`write_file` (see the non-code writing recipes in the
+conversational-agent docs); no dedicated tools.
+
+- [x] `generate_document` — Produce structured markdown/text documents (recipe over `write_file`)
 - [ ] `create_image` — Generate or describe images
-- [ ] `transform_content` — Rewrite, translate, summarize
+- [x] `transform_content` — Rewrite, translate, summarize (recipe over `read_file`/`write_file`)
 
 ### 3.3 Integration Tools
 - [ ] `read_email` / `send_email` (optional, with auth)

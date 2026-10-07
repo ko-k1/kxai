@@ -40,8 +40,8 @@ rather than treating the turn as failed. See
 
 Presence is authorization; confirmation is a separate step:
 `read = false` omits search/grep/read/data_analyze and the code-graph tools; `write = false` omits edit/write-file;
-`execute = false` omits process tools; `run_coding_task` needs both `write`
-and `execute`, because validating a delegated change builds and tests the
+`bash = false` omits the shell tool; `run_coding_task` needs both `write`
+and `bash`, because validating a delegated change builds and tests the
 project. A present
 destructive tool still emits `ConfirmRequest` until the session authorizes it —
 confirmation never adds an omitted tool or overrides a profile permission.
@@ -57,12 +57,12 @@ itself follows the daemon's configured `[agent_shell].mode`.
 | `search_files` | `{ pattern, max_results? }` | Project-relative paths; skips Git, session, internal store, agent-ignore entries |
 | `grep_code` | `{ pattern, path_glob?, max_results? }` | Bounded regular files under the project |
 | `read_file` | `{ path, max_lines? }` | Bounded regular file under the project |
-| `data_analyze` | `{ path, max_rows? }` | Bounded CSV/JSON summary (counts, columns/keys, samples, numeric stats); read-only |
+| `data_analyze` | `{ path, max_rows?, format? }` | Bounded CSV/JSON summary (counts, columns/keys, samples, numeric stats); `format: 'vega'` returns a Vega-Lite bar spec and `'svg'` an SVG bar chart of the first numeric column, both text and bucket-capped; read-only |
 | `find_symbol` | `{ name, kind?, max_results? }` | Daemon turns only; Rust definitions from the syntactic code index, paths relative to the turn root |
 | `find_references` | `{ name, max_results? }` | Daemon turns only; call sites naming `name` as written, each with its enclosing function |
 | `call_graph` | `{ symbol, direction, depth?, max_nodes? }` | Daemon turns only; callers or callees 1–3 levels deep, each edge tagged with how it was matched |
-| `write_file` | `{ path, content, create_parents? }` | Bounded content under the project |
-| `run_command` | `{ program, args?, workdir?, timeout_secs? }` | Allowlisted program, direct exec, no shell string |
+| `write_file` | `{ path, content }` | Bounded content under the project, creating parent directories; overwrites |
+| `bash` | `{ command, timeout_secs? }` | Shell command in the turn workspace (transactional host or OCI sandbox per daemon config); risky commands need confirmation |
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
 | `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached in the daemon's project store |
 | `run_coding_task` | `{ description, targets, kind? }` | Destructive; 1–8 targets relative to the turn root, never a path the turn already changed; submits one task and waits for its outcome |
@@ -81,9 +81,19 @@ No `ask_llm`, `run_agent_task`, chat undo store, or GUI chat catalog exists,
 and the TUI has no `@agent` delegation mention. Old TUI sessions may render
 retired tool names — renderer compatibility never makes those tools available.
 
+## Non-code writing recipes
+
+Rewriting, translating, summarizing (`transform_content`), and producing
+structured documents (`generate_document`) are recipes over the existing
+tools, not separate tools: `read_file` (or `data_analyze` for CSV/JSON) to
+gather material, then `write_file` to persist the result (needs `write`;
+non-file findings go in the turn's final answer). Chart output persists the
+same way — `data_analyze` with `format: 'vega'` or `'svg'`, then `write_file`
+the returned text as `.json` or `.svg`.
+
 ## Delegating coding tasks
 
-A daemon turn granted both `write` and `execute` can hand a self-contained
+A daemon turn granted both `write` and `bash` can hand a self-contained
 change to the task pipeline with `run_coding_task`; a profile-less turn never
 gets it, since the pipeline's validation runs the project's tests. It is also
 offered only when the daemon's task repository is the project (not

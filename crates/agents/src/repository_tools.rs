@@ -502,18 +502,41 @@ impl RepositoryDataAnalyze {
 
 const MAX_DATA_ANALYZE_ROWS: usize = 20;
 const MAX_DATA_ANALYZE_OUTPUT_BYTES: usize = 8 * 1024;
+/// Maximum charted buckets per chart output.
+///
+/// WHY: chart output is structured text (`vega` JSON, `svg` XML) that must stay
+/// well-formed. The shared byte-truncation used for summaries would cut a
+/// chart mid-tag, so charts cap their data points *before* rendering instead.
+const MAX_CHART_BUCKETS: usize = 50;
+const MAX_CHART_LABEL_CHARS: usize = 40;
+/// Maximum chars for a chart title before rendering.
+///
+/// WHY: titles come from raw column/field names (untrusted, up to 1 MiB).
+/// Without a cap, one pathological header defeats the `render_chart`
+/// bucket-halving loop, which returns as-is once `buckets <= 8`.
+const MAX_CHART_TITLE_CHARS: usize = 80;
+
+/// Parse a cell as a finite `f64`.
+///
+/// WHY: `str::parse::<f64>` accepts `inf`, `-inf`, `NaN`, and `1e999` (→ inf).
+/// Those serialize as `null` in Vega JSON and as `width="NaN"` (invalid SVG),
+/// breaking the well-formed chart guarantee, so only finite values chart.
+fn parse_finite_f64(cell: &str) -> Option<f64> {
+    cell.parse::<f64>().ok().filter(|value| value.is_finite())
+}
 
 #[async_trait]
 impl Tool for RepositoryDataAnalyze {
     fn def(&self) -> ToolDef {
         ToolDef {
             name: "data_analyze".into(),
-            description: "Summarize a CSV or JSON data file: row/column counts, column names, sample rows, and numeric min/max/mean. Read-only; use read_file for full content.".into(),
+            description: "Summarize a CSV or JSON data file: row/column counts, column names, sample rows, and numeric min/max/mean. Set format to 'vega' for a Vega-Lite bar spec or 'svg' for an SVG bar chart of the first numeric column (both text, bounded); default 'summary'. max_rows applies to summary only; charts auto-cap to 50 buckets. Read-only; use read_file for full content.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "path": { "type": "string", "description": "Relative path to a .csv, .json, or text data file" },
-                    "max_rows": { "type": "integer", "description": "Sample rows to show (default 5, max 20)", "default": 5 }
+                    "max_rows": { "type": "integer", "description": "Sample rows to show for summary only (ignored for vega/svg; charts auto-cap to 50 buckets) (default 5, max 20)", "default": 5 },
+                    "format": { "type": "string", "description": "Output format: 'summary', 'vega', or 'svg' (default 'summary')", "default": "summary" }
                 },
                 "required": ["path"]
             }),
@@ -525,6 +548,15 @@ impl Tool for RepositoryDataAnalyze {
         let Some(path) = path_arg(&args) else {
             return ToolResult::Error("missing 'path' argument".into());
         };
+        let output_format = args
+            .get("format")
+            .and_then(Value::as_str)
+            .unwrap_or("summary");
+        if !matches!(output_format, "summary" | "vega" | "svg") {
+            return ToolResult::Error(format!(
+                "data_analyze error: unknown format '{output_format}'; use 'summary', 'vega', or 'svg'"
+            ));
+        }
         let max_rows = args
             .get("max_rows")
             .and_then(Value::as_u64)
@@ -550,12 +582,27 @@ impl Tool for RepositoryDataAnalyze {
                 ));
             }
         };
-        let output = if is_json_path(&path, &content) {
-            summarize_json(&content, max_rows)
+        if output_format == "summary" {
+            if is_json_path(&path, &content) {
+                return match summarize_json(&content, max_rows) {
+                    Ok(output) => {
+                        ToolResult::Text(truncate_bytes(output, MAX_DATA_ANALYZE_OUTPUT_BYTES))
+                    }
+                    Err(message) => ToolResult::Error(message),
+                };
+            }
+            let output = summarize_csv(&content, max_rows);
+            return ToolResult::Text(truncate_bytes(output, MAX_DATA_ANALYZE_OUTPUT_BYTES));
+        }
+        let chart = if is_json_path(&path, &content) {
+            chart_json(&content, output_format)
         } else {
-            summarize_csv(&content, max_rows)
+            chart_csv(&content, output_format)
         };
-        ToolResult::Text(truncate_bytes(output, MAX_DATA_ANALYZE_OUTPUT_BYTES))
+        match chart {
+            Ok(rendered) => ToolResult::Text(rendered),
+            Err(message) => ToolResult::Error(message),
+        }
     }
 }
 
@@ -576,17 +623,8 @@ fn summarize_csv(content: &str, max_rows: usize) -> String {
     let Some(header) = lines.next() else {
         return "data_analyze: file is empty".to_owned();
     };
-    let columns: Vec<String> = header
-        .split(',')
-        .map(|cell| cell.trim().to_string())
-        .collect();
-    let rows: Vec<Vec<String>> = lines
-        .map(|line| {
-            line.split(',')
-                .map(|cell| cell.trim().to_string())
-                .collect()
-        })
-        .collect();
+    let columns: Vec<String> = split_csv_line(header);
+    let rows: Vec<Vec<String>> = lines.map(split_csv_line).collect();
     let mut output = format!(
         "{} rows x {} columns\ncolumns: {}\n",
         rows.len(),
@@ -600,14 +638,15 @@ fn summarize_csv(content: &str, max_rows: usize) -> String {
         output.push_str(&format!("... and {} more rows\n", rows.len() - max_rows));
     }
     // WHY numeric summary: min/max/mean answers "what is this data" without dumping it.
+    // WHY finite only: inf/NaN would poison min/max/mean, matching chart filtering.
     for (col_index, column) in columns.iter().enumerate() {
         let numbers: Vec<f64> = rows
             .iter()
-            .filter_map(|row| row.get(col_index)?.parse::<f64>().ok())
+            .filter_map(|row| row.get(col_index).and_then(|cell| parse_finite_f64(cell)))
             .collect();
         if numbers.len() == rows.len() && !numbers.is_empty() {
-            let min = numbers.iter().cloned().fold(f64::INFINITY, f64::min);
-            let max = numbers.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+            let min = numbers.iter().copied().fold(f64::INFINITY, f64::min);
+            let max = numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             let mean = numbers.iter().sum::<f64>() / numbers.len() as f64;
             output.push_str(&format!("{column}: min={min}, max={max}, mean={mean:.2}\n"));
         }
@@ -615,12 +654,15 @@ fn summarize_csv(content: &str, max_rows: usize) -> String {
     output
 }
 
-fn summarize_json(content: &str, max_rows: usize) -> String {
+fn summarize_json(content: &str, max_rows: usize) -> Result<String, String> {
+    // WHY Error channel: all other data_analyze failures (missing path, oversize,
+    // non-UTF8, bad format, no numeric data) return ToolResult::Error, so invalid
+    // JSON must too; returning Text would give callers two shapes for one failure.
     let value: serde_json::Value = match serde_json::from_str(content) {
         Ok(value) => value,
-        Err(error) => return format!("data_analyze error: invalid JSON: {error}"),
+        Err(error) => return Err(format!("data_analyze error: invalid JSON: {error}")),
     };
-    match &value {
+    Ok(match &value {
         serde_json::Value::Array(items) => {
             let mut output = format!("JSON array with {} items\n", items.len());
             if let Some(serde_json::Value::Object(first)) = items.first() {
@@ -657,7 +699,308 @@ fn summarize_json(content: &str, max_rows: usize) -> String {
             )
         }
         _ => "JSON scalar value".to_owned(),
+    })
+}
+
+/// Split one CSV line into cells, honouring double-quoted fields.
+///
+/// WHY: chart aggregation bins rows by column, so `split(',')` would mis-bin
+/// any quoted field containing a comma. `""` inside a quoted field is one
+/// literal quote; surrounding whitespace is trimmed as before.
+fn split_csv_line(line: &str) -> Vec<String> {
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut chars = line.chars().peekable();
+    let mut quoted = false;
+    while let Some(ch) = chars.next() {
+        if quoted {
+            if ch == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    cell.push('"');
+                } else {
+                    quoted = false;
+                }
+            } else {
+                cell.push(ch);
+            }
+        } else if ch == '"' && cell.trim().is_empty() {
+            quoted = true;
+            cell.clear();
+        } else if ch == ',' {
+            cells.push(cell.trim().to_string());
+            cell = String::new();
+        } else {
+            cell.push(ch);
+        }
     }
+    // WHY single push: quoted and plain trailing cells render identically.
+    cells.push(cell.trim().to_string());
+    cells
+}
+
+/// Indices of columns whose every row parses as finite `f64` (at least one row).
+fn numeric_columns(rows: &[Vec<String>], column_count: usize) -> Vec<usize> {
+    (0..column_count)
+        .filter(|index| {
+            !rows.is_empty()
+                && rows.iter().all(|row| {
+                    row.get(*index)
+                        .is_some_and(|cell| parse_finite_f64(cell).is_some())
+                })
+        })
+        .collect()
+}
+
+fn truncate_label(label: &str) -> String {
+    truncate_chars_preview(label, MAX_CHART_LABEL_CHARS)
+}
+
+/// Bar-chart a CSV file's first numeric column as `vega` or `svg` text.
+///
+/// Labels come from the first non-numeric column, falling back to row numbers.
+/// Points are capped before rendering so the output is well-formed within the
+/// byte budget; truncation after rendering would cut JSON/XML mid-token.
+fn chart_csv(content: &str, output_format: &str) -> Result<String, String> {
+    let mut lines = content.lines().filter(|line| !line.trim().is_empty());
+    let Some(header) = lines.next() else {
+        return Err("data_analyze error: file is empty".to_owned());
+    };
+    let columns = split_csv_line(header);
+    let rows: Vec<Vec<String>> = lines.map(split_csv_line).collect();
+    let numeric = numeric_columns(&rows, columns.len());
+    let Some(value_index) = numeric.first().copied() else {
+        return Err("data_analyze error: no numeric column to chart".to_owned());
+    };
+    let value_name = columns
+        .get(value_index)
+        .cloned()
+        .unwrap_or_else(|| "value".to_owned());
+    let label_index = (0..columns.len()).find(|index| !numeric.contains(index));
+    let points: Vec<(String, f64)> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(row_number, row)| {
+            let value = row
+                .get(value_index)
+                .and_then(|cell| parse_finite_f64(cell))?;
+            let label = label_index
+                .and_then(|index| row.get(index))
+                .filter(|label| !label.is_empty())
+                .map(|label| truncate_label(label))
+                .unwrap_or_else(|| format!("row {}", row_number + 1));
+            Some((label, value))
+        })
+        .collect();
+    if points.is_empty() {
+        return Err("data_analyze error: no numeric rows to chart".to_owned());
+    }
+    Ok(render_chart(
+        output_format,
+        &format!("{value_name} by row"),
+        &points,
+    ))
+}
+
+/// Bar-chart a JSON file's first numeric series as `vega` or `svg` text.
+///
+/// Supports arrays of numbers and arrays of objects sharing a numeric field;
+/// anything else has no chartable series.
+fn chart_json(content: &str, output_format: &str) -> Result<String, String> {
+    let value: serde_json::Value = serde_json::from_str(content)
+        .map_err(|error| format!("data_analyze error: invalid JSON: {error}"))?;
+    let items = match &value {
+        serde_json::Value::Array(items) if !items.is_empty() => items,
+        _ => return Err("data_analyze error: no numeric data to chart".to_owned()),
+    };
+    if items.iter().all(|item| item.is_number()) {
+        let points: Vec<(String, f64)> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                // WHY finite only: JSON `1e999` decodes to inf, which would render
+                // as `null` (vega) or `width="NaN"` (svg).
+                item.as_f64()
+                    .filter(|value| value.is_finite())
+                    .map(|value| (format!("item {}", index + 1), value))
+            })
+            .collect();
+        if points.is_empty() {
+            return Err("data_analyze error: no numeric data to chart".to_owned());
+        }
+        return Ok(render_chart(output_format, "values by index", &points));
+    }
+    let objects: Vec<&serde_json::Map<String, serde_json::Value>> =
+        items.iter().filter_map(|item| item.as_object()).collect();
+    if objects.len() != items.len() {
+        return Err("data_analyze error: no numeric data to chart".to_owned());
+    }
+    let Some(value_key) = find_numeric_key(&objects) else {
+        return Err("data_analyze error: no numeric data to chart".to_owned());
+    };
+    let label_key = find_label_key(&objects, &value_key);
+    let points: Vec<(String, f64)> = objects
+        .iter()
+        .enumerate()
+        .filter_map(|(index, object)| {
+            let value = object
+                .get(&value_key)?
+                .as_f64()
+                .filter(|value| value.is_finite())?;
+            let label = label_key
+                .as_ref()
+                .and_then(|key| object.get(key)?.as_str())
+                .map(truncate_label)
+                .unwrap_or_else(|| format!("item {}", index + 1));
+            Some((label, value))
+        })
+        .collect();
+    if points.is_empty() {
+        return Err("data_analyze error: no numeric data to chart".to_owned());
+    }
+    Ok(render_chart(
+        output_format,
+        &format!("{value_key} by item"),
+        &points,
+    ))
+}
+
+/// First key whose value is finite-numeric in every object, if any.
+fn find_numeric_key(objects: &[&serde_json::Map<String, serde_json::Value>]) -> Option<String> {
+    objects
+        .first()
+        .map(|first| first.keys())
+        .into_iter()
+        .flatten()
+        .find(|key| {
+            objects.iter().all(|object| {
+                object
+                    .get(*key)
+                    .and_then(|v| v.as_f64())
+                    .is_some_and(|n| n.is_finite())
+            })
+        })
+        .cloned()
+}
+
+/// Preferred label key: `name`, then `label`, then the first all-string key
+/// that is not the value key.
+fn find_label_key(
+    objects: &[&serde_json::Map<String, serde_json::Value>],
+    value_key: &str,
+) -> Option<String> {
+    ["name", "label"]
+        .iter()
+        .map(|key| (*key).to_owned())
+        .chain(
+            objects
+                .first()
+                .map(|first| first.keys().cloned())
+                .into_iter()
+                .flatten(),
+        )
+        .find(|key| {
+            key != value_key
+                && objects
+                    .iter()
+                    .all(|object| object.get(key).is_some_and(|v| v.is_string()))
+        })
+}
+
+/// Render chart `points` as `vega` or `svg`, shrinking the bucket count until
+/// the well-formed output fits the tool byte budget.
+fn render_chart(output_format: &str, title: &str, points: &[(String, f64)]) -> String {
+    // WHY truncate first: bucket-halving alone cannot bound a pathological
+    // 8 KiB column name; an 80-char title plus 8 minimal buckets stays well
+    // under `MAX_DATA_ANALYZE_OUTPUT_BYTES`.
+    let title = truncate_chars_preview(title, MAX_CHART_TITLE_CHARS);
+    let mut buckets = points.len().clamp(1, MAX_CHART_BUCKETS);
+    loop {
+        let shown = &points[..buckets.min(points.len())];
+        let shown_title = if points.len() > buckets {
+            format!("{title} (showing first {buckets} of {})", points.len())
+        } else {
+            title.clone()
+        };
+        let rendered = match output_format {
+            "svg" => render_svg_bar(&shown_title, shown),
+            _ => render_vega_bar(&shown_title, shown),
+        };
+        if rendered.len() <= MAX_DATA_ANALYZE_OUTPUT_BYTES || buckets <= 8 {
+            return rendered;
+        }
+        buckets /= 2;
+    }
+}
+
+fn render_vega_bar(title: &str, points: &[(String, f64)]) -> String {
+    let values: Vec<Value> = points
+        .iter()
+        .map(|(label, value)| json!({ "label": label, "value": value }))
+        .collect();
+    serde_json::to_string(&json!({
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "title": title,
+        "data": { "values": values },
+        "mark": "bar",
+        "encoding": {
+            "x": { "field": "label", "type": "nominal", "axis": { "labelAngle": -45 } },
+            "y": { "field": "value", "type": "quantitative" }
+        }
+    }))
+    .unwrap_or_else(|_| "{\"data_analyze error\": \"failed to render chart\"}".to_owned())
+}
+
+fn xml_escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
+fn render_svg_bar(title: &str, points: &[(String, f64)]) -> String {
+    const WIDTH: f64 = 600.0;
+    const ROW_HEIGHT: f64 = 22.0;
+    const TOP: f64 = 34.0;
+    // WHY magnitude bars: one-directional bars cannot show sign, so a series
+    // containing negatives says so in its title instead of misplotting them.
+    let magnitudes = points.iter().any(|(_, value)| *value < 0.0);
+    let max = points
+        .iter()
+        .map(|(_, value)| value.abs())
+        .fold(0.0_f64, f64::max)
+        .max(1.0);
+    let height = TOP + points.len() as f64 * ROW_HEIGHT + 8.0;
+    let full_title = if magnitudes {
+        format!("{title} (bar lengths are magnitudes)")
+    } else {
+        title.to_owned()
+    };
+    let mut svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{WIDTH}\" height=\"{height}\" role=\"img\"><title>{}</title>",
+        xml_escape(&full_title)
+    );
+    for (index, (label, value)) in points.iter().enumerate() {
+        let bar_width = (value.abs() / max) * (WIDTH - 220.0);
+        let y = TOP + index as f64 * ROW_HEIGHT;
+        let short: String = label.chars().take(24).collect();
+        svg.push_str(&format!(
+            "<text x=\"8\" y=\"{}\" font-size=\"12\">{}</text><rect x=\"200\" y=\"{}\" width=\"{:.1}\" height=\"14\"/>",
+            y + 12.0,
+            xml_escape(&short),
+            y,
+            bar_width
+        ));
+    }
+    svg.push_str("</svg>");
+    svg
 }
 
 fn truncate_chars_preview(text: &str, max_chars: usize) -> String {
@@ -795,10 +1138,326 @@ mod tests {
             .await
             .unwrap();
         let invalid = tool.call(serde_json::json!({ "path": "bad.json" })).await;
-        let ToolResult::Text(message) = invalid else {
-            panic!("expected text error for invalid JSON");
+        assert!(
+            matches!(invalid, ToolResult::Error(ref message) if message.contains("invalid JSON")),
+            "got: {invalid:?}"
+        );
+        // WHY same channel for charts: summary and vega/svg must agree so
+        // callers branch on Text vs Error exactly once.
+        let invalid_chart = tool
+            .call(serde_json::json!({ "path": "bad.json", "format": "vega" }))
+            .await;
+        assert!(
+            matches!(invalid_chart, ToolResult::Error(ref message) if message.contains("invalid JSON")),
+            "got: {invalid_chart:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn data_analyze_charts_csv_to_vega_spec() {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(
+            Path::new("sales.csv"),
+            b"region,revenue\nnorth,30\nsouth,40\n",
+        )
+        .await
+        .unwrap();
+        let tool = RepositoryDataAnalyze::new(repo);
+
+        let result = tool
+            .call(serde_json::json!({ "path": "sales.csv", "format": "vega" }))
+            .await;
+
+        let ToolResult::Text(message) = result else {
+            panic!("expected vega chart text");
         };
-        assert!(message.contains("invalid JSON"), "{message}");
+        // WHY well-formed: chart output is never byte-truncated, so it must
+        // parse as JSON to prove the cap-before-render contract holds.
+        let spec: serde_json::Value = serde_json::from_str(&message).unwrap();
+        assert_eq!(
+            spec.get("$schema").and_then(|schema| schema.as_str()),
+            Some("https://vega.github.io/schema/vega-lite/v5.json"),
+            "{message}"
+        );
+        assert_eq!(
+            spec.pointer("/data/values")
+                .and_then(|values| values.as_array())
+                .map(Vec::len),
+            Some(2),
+            "{message}"
+        );
+    }
+
+    #[tokio::test]
+    async fn data_analyze_charts_csv_to_svg() {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(
+            Path::new("sales.csv"),
+            b"region,revenue\nnorth,30\nsouth,40\n",
+        )
+        .await
+        .unwrap();
+        let tool = RepositoryDataAnalyze::new(repo);
+
+        let result = tool
+            .call(serde_json::json!({ "path": "sales.csv", "format": "svg" }))
+            .await;
+
+        let ToolResult::Text(message) = result else {
+            panic!("expected svg chart text");
+        };
+        assert!(message.starts_with("<svg"), "{message}");
+        assert!(message.ends_with("</svg>"), "{message}");
+        assert!(message.contains("<rect"), "{message}");
+        assert!(message.len() <= 8 * 1024, "chart exceeds byte budget");
+    }
+
+    #[tokio::test]
+    async fn data_analyze_chart_caps_buckets_before_rendering() {
+        let repo = Arc::new(TestRepository::new());
+        let mut content = String::from("id,value\n");
+        for index in 0..200 {
+            content.push_str(&format!("r{index},{index}\n"));
+        }
+        repo.write_file(Path::new("big.csv"), content.as_bytes())
+            .await
+            .unwrap();
+        let tool = RepositoryDataAnalyze::new(repo);
+
+        let result = tool
+            .call(serde_json::json!({ "path": "big.csv", "format": "vega" }))
+            .await;
+
+        let ToolResult::Text(message) = result else {
+            panic!("expected vega chart text");
+        };
+        let spec: serde_json::Value = serde_json::from_str(&message).unwrap();
+        let values = spec
+            .pointer("/data/values")
+            .and_then(|values| values.as_array())
+            .unwrap();
+        assert!(
+            values.len() <= 50,
+            "expected bucket cap, got {}",
+            values.len()
+        );
+        assert!(message.contains("200"), "{message}");
+        assert!(message.len() <= 8 * 1024, "chart exceeds byte budget");
+    }
+
+    #[tokio::test]
+    async fn data_analyze_chart_rejects_non_numeric_and_bad_format() {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(Path::new("notes.csv"), b"title,body\nhello,world\n")
+            .await
+            .unwrap();
+        let tool = RepositoryDataAnalyze::new(repo);
+
+        let no_numeric = tool
+            .call(serde_json::json!({ "path": "notes.csv", "format": "svg" }))
+            .await;
+        assert!(
+            matches!(no_numeric, ToolResult::Error(ref message) if message.contains("no numeric")),
+            "got: {no_numeric:?}"
+        );
+
+        let bad_format = tool
+            .call(serde_json::json!({ "path": "notes.csv", "format": "png" }))
+            .await;
+        assert!(
+            matches!(bad_format, ToolResult::Error(ref message) if message.contains("unknown format")),
+            "got: {bad_format:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn data_analyze_csv_handles_quoted_fields_with_commas() {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(
+            Path::new("quoted.csv"),
+            b"city,population\n\"Springfield, IL\",30000\nReno,25000\n",
+        )
+        .await
+        .unwrap();
+        let tool = RepositoryDataAnalyze::new(repo);
+
+        let result = tool.call(serde_json::json!({ "path": "quoted.csv" })).await;
+
+        let ToolResult::Text(message) = result else {
+            panic!("expected text summary");
+        };
+        assert!(message.contains("2 rows x 2 columns"), "{message}");
+
+        let chart = tool
+            .call(serde_json::json!({ "path": "quoted.csv", "format": "vega" }))
+            .await;
+        let ToolResult::Text(spec) = chart else {
+            panic!("expected vega chart text, got: {chart:?}");
+        };
+        assert!(spec.contains("Springfield, IL"), "{spec}");
+    }
+
+    #[tokio::test]
+    async fn data_analyze_chart_falls_back_to_row_labels_without_text_columns() {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(Path::new("pairs.csv"), b"a,b\n1,2\n3,4\n")
+            .await
+            .unwrap();
+        let tool = RepositoryDataAnalyze::new(repo);
+
+        let result = tool
+            .call(serde_json::json!({ "path": "pairs.csv", "format": "vega" }))
+            .await;
+
+        let ToolResult::Text(spec) = result else {
+            panic!("expected vega chart text, got: {result:?}");
+        };
+        let parsed: serde_json::Value = serde_json::from_str(&spec).unwrap();
+        let values = parsed
+            .pointer("/data/values")
+            .and_then(|values| values.as_array())
+            .unwrap();
+        assert_eq!(values.len(), 2);
+        assert_eq!(
+            values[0].get("label").and_then(|label| label.as_str()),
+            Some("row 1"),
+            "{spec}"
+        );
+    }
+
+    #[tokio::test]
+    async fn data_analyze_svg_marks_negative_series_as_magnitudes() {
+        let repo = Arc::new(TestRepository::new());
+        repo.write_file(Path::new("pnl.csv"), b"desk,pnl\nfx,-30\nrates,40\n")
+            .await
+            .unwrap();
+        let tool = RepositoryDataAnalyze::new(repo);
+
+        let result = tool
+            .call(serde_json::json!({ "path": "pnl.csv", "format": "svg" }))
+            .await;
+
+        let ToolResult::Text(svg) = result else {
+            panic!("expected svg chart text, got: {result:?}");
+        };
+        assert!(svg.ends_with("</svg>"), "{svg}");
+        assert!(svg.contains("magnitudes"), "{svg}");
+    }
+
+    #[tokio::test]
+    async fn data_analyze_chart_rejects_non_finite_floats() {
+        let repo = Arc::new(TestRepository::new());
+        // WHY failure first: inf/NaN/overflow must not chart as null/NaN widths.
+        for (name, content) in [
+            ("inf.csv", "desk,pnl\nfx,inf\nrates,40\n"),
+            ("nan.csv", "desk,pnl\nfx,NaN\nrates,40\n"),
+            ("overflow.csv", "desk,pnl\nfx,1e999\nrates,40\n"),
+        ] {
+            repo.write_file(Path::new(name), content.as_bytes())
+                .await
+                .unwrap();
+        }
+        let tool = RepositoryDataAnalyze::new(repo.clone());
+        for name in ["inf.csv", "nan.csv", "overflow.csv"] {
+            for format in ["vega", "svg"] {
+                let result = tool
+                    .call(serde_json::json!({ "path": name, "format": format }))
+                    .await;
+                assert!(
+                    matches!(result, ToolResult::Error(ref m) if m.contains("no numeric")),
+                    "expected no-numeric error for {name}/{format}, got: {result:?}"
+                );
+            }
+        }
+        // WHY success counterpart: finite values in the same shape still chart,
+        // and the vega spec must not contain null values from non-finite floats.
+        repo.write_file(Path::new("ok.csv"), b"desk,pnl\nfx,30\nrates,40\n")
+            .await
+            .unwrap();
+        let vega = tool
+            .call(serde_json::json!({ "path": "ok.csv", "format": "vega" }))
+            .await;
+        let ToolResult::Text(spec) = vega else {
+            panic!("expected vega chart text, got: {vega:?}");
+        };
+        assert!(!spec.contains("null"), "{spec}");
+        let svg = tool
+            .call(serde_json::json!({ "path": "ok.csv", "format": "svg" }))
+            .await;
+        let ToolResult::Text(svg) = svg else {
+            panic!("expected svg chart text, got: {svg:?}");
+        };
+        assert!(!svg.contains("NaN"), "{svg}");
+        assert!(svg.ends_with("</svg>"), "{svg}");
+    }
+
+    #[tokio::test]
+    async fn data_analyze_chart_bounds_long_title_within_budget() {
+        let repo = Arc::new(TestRepository::new());
+        // WHY pathological header: 8 KiB column name stays under the 1 MiB file
+        // limit but would defeat bucket-halving without title truncation.
+        let long_name = "v".repeat(8 * 1024);
+        let mut content = format!("{long_name},label\n");
+        for index in 0..8 {
+            content.push_str(&format!("{index},r{index}\n"));
+        }
+        repo.write_file(Path::new("wide.csv"), content.as_bytes())
+            .await
+            .unwrap();
+        let tool = RepositoryDataAnalyze::new(repo);
+        // WHY failure shape would be over-budget output; success is bounded + valid.
+        for format in ["vega", "svg"] {
+            let result = tool
+                .call(serde_json::json!({ "path": "wide.csv", "format": format }))
+                .await;
+            let ToolResult::Text(rendered) = result else {
+                panic!("expected {format} chart text, got: {result:?}");
+            };
+            assert!(rendered.len() <= 8 * 1024, "chart exceeds byte budget");
+            assert!(rendered.contains("..."), "{rendered}");
+        }
+        let vega = tool
+            .call(serde_json::json!({ "path": "wide.csv", "format": "vega" }))
+            .await;
+        let ToolResult::Text(spec) = vega else {
+            panic!("expected vega chart text");
+        };
+        serde_json::from_str::<serde_json::Value>(&spec).unwrap();
+    }
+
+    #[tokio::test]
+    async fn data_analyze_max_rows_applies_to_summary_only() {
+        let repo = Arc::new(TestRepository::new());
+        let mut content = String::from("id,value\n");
+        for index in 0..10 {
+            content.push_str(&format!("r{index},{index}\n"));
+        }
+        repo.write_file(Path::new("ten.csv"), content.as_bytes())
+            .await
+            .unwrap();
+        let tool = RepositoryDataAnalyze::new(repo);
+        // WHY success for summary: max_rows=1 shows one row plus overflow note.
+        let summary = tool
+            .call(serde_json::json!({ "path": "ten.csv", "max_rows": 1 }))
+            .await;
+        let ToolResult::Text(text) = summary else {
+            panic!("expected text summary, got: {summary:?}");
+        };
+        assert!(text.contains("row 1:"), "{text}");
+        assert!(!text.contains("row 2:"), "{text}");
+        // WHY documented chart behavior: max_rows is ignored, full buckets render.
+        let chart = tool
+            .call(serde_json::json!({ "path": "ten.csv", "format": "vega", "max_rows": 1 }))
+            .await;
+        let ToolResult::Text(spec) = chart else {
+            panic!("expected vega chart text, got: {chart:?}");
+        };
+        let parsed: serde_json::Value = serde_json::from_str(&spec).unwrap();
+        let values = parsed
+            .pointer("/data/values")
+            .and_then(|v| v.as_array())
+            .unwrap();
+        assert_eq!(values.len(), 10, "{spec}");
     }
 
     #[tokio::test]
