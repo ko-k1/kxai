@@ -70,6 +70,13 @@ needs no browser.
 - Amended 2026-09-24: `GET /healthz` needs no token. It answers `200 ok` and
   nothing else, so supervisors and `kotelid --daemonize` can probe liveness;
   the origin guard still applies.
+- Amended 2026-10-13: the session cookie is `koteli_session_<http-port>` and
+  carries a secret drawn at each daemon start, not the token. Browsers scope
+  cookies by host, not port: one shared name let a second daemon's login log
+  the first out, and every local HTTP server the browser visits receives the
+  cookie, which therefore must not open the TCP API. Bearer tokens and login
+  links are unchanged. A cookie still reaches other local HTTP servers;
+  keeping it from them needs header-based dashboard auth (**Future**).
 - Processes of the daemon's own user remain trusted, as the
   [security model](../core/security-model.md) already assumes.
 - A client sends the token to whatever listens on the port it named. If a

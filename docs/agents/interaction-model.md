@@ -224,10 +224,11 @@ with `403` and `permission_denied`. No CORS headers are sent.
 
 Every route also needs the daemon's client token
 ([ADR-0009](../adr/0009-authenticated-daemon-clients.md)), as
-`Authorization: Bearer <token>` or the `koteli_session` cookie; without it the
-answer is `401` and `permission_denied`. `koteli-cli dashboard` prints a login
-link, `http://127.0.0.1:<http-port>/?token=…`, which sets that cookie
-(`HttpOnly`, `SameSite=Strict`) and redirects to the dashboard. A session
+`Authorization: Bearer <token>` or the `koteli_session_<http-port>` cookie;
+without it the answer is `401` and `permission_denied`. `koteli-cli dashboard`
+prints a login link, `http://127.0.0.1:<http-port>/?token=…`, which sets that
+cookie (`HttpOnly`, `SameSite=Strict`) to a per-start session secret, never
+the token itself, and redirects to the dashboard. A session
 ends when the daemon restarts; run `koteli-cli dashboard` again.
 
 TCP clients send `authenticate { token }` as the first request on every
