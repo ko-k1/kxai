@@ -172,52 +172,64 @@ fn wrap_line_skip(
     skip_leading_ws: bool,
 ) -> Vec<Line<'static>> {
     let max_width = max_width.max(1);
-    let chars: Vec<(char, Style)> = line
+    // WHY: measured per grapheme cluster, the unit ratatui places on screen.
+    // Per-`char` widths count `⚠️`/`1️⃣` as one cell while they occupy two,
+    // so rows overflowed the pane and ratatui clipped their tail.
+    // INVARIANT: `\r\n` splits into its two chars, so rows keep every char
+    // but `\n` — input cursor mapping (`visual_position`) counts on that.
+    let cells: Vec<(&str, Style)> = line
         .spans
         .iter()
-        .flat_map(|s| s.content.chars().map(|c| (c, s.style)))
+        .flat_map(|s| {
+            s.content.graphemes(true).flat_map(move |g| match g {
+                "\r\n" => vec![("\r", s.style), ("\n", s.style)],
+                g => vec![(g, s.style)],
+            })
+        })
         .collect();
+    let is_newline = |grapheme: &str| grapheme == "\n";
+    let is_space = |grapheme: &str| grapheme.chars().all(char::is_whitespace);
 
-    if line.width() <= max_width && !chars.iter().any(|(c, _)| *c == '\n') {
+    if line.width() <= max_width && !cells.iter().any(|(g, _)| is_newline(g)) {
         return vec![line.clone()];
     }
 
     let mut out = Vec::new();
     let mut start = 0;
-    while start < chars.len() {
+    while start < cells.len() {
         let mut raw_end = start;
         let mut width = 0;
         let mut nl_at = None;
-        while raw_end < chars.len() {
-            let ch = chars[raw_end].0;
-            if ch == '\n' {
+        while raw_end < cells.len() {
+            let grapheme = cells[raw_end].0;
+            if is_newline(grapheme) {
                 nl_at = Some(raw_end);
                 break;
             }
-            let ch_width = Line::from(ch.to_string()).width();
-            if raw_end > start && width + ch_width > max_width {
+            let cell_width = markdown::str_display_width(grapheme);
+            if raw_end > start && width + cell_width > max_width {
                 break;
             }
-            width += ch_width;
+            width += cell_width;
             raw_end += 1;
         }
         let end = nl_at.unwrap_or(raw_end);
 
-        let break_at = if nl_at.is_some() || end >= chars.len() {
+        let break_at = if nl_at.is_some() || end >= cells.len() {
             end
         } else {
             let mut pos = end;
-            while pos > start && !chars[pos - 1].0.is_whitespace() {
+            while pos > start && !is_space(cells[pos - 1].0) {
                 pos -= 1;
             }
             if pos > start { pos } else { end }
         };
 
         let mut spans: Vec<(String, Style)> = Vec::new();
-        for &(ch, style) in &chars[start..break_at] {
+        for &(grapheme, style) in &cells[start..break_at] {
             match spans.last_mut() {
-                Some((t, s)) if *s == style => t.push(ch),
-                _ => spans.push((ch.to_string(), style)),
+                Some((t, s)) if *s == style => t.push_str(grapheme),
+                _ => spans.push((grapheme.to_string(), style)),
             }
         }
         out.push(Line::from(
@@ -228,19 +240,39 @@ fn wrap_line_skip(
         ));
 
         start = break_at;
-        if start < chars.len() && chars[start].0 == '\n' {
+        if start < cells.len() && is_newline(cells[start].0) {
             start += 1;
         }
         if skip_leading_ws {
-            while start < chars.len() && chars[start].0.is_whitespace() && chars[start].0 != '\n' {
+            while start < cells.len() && is_space(cells[start].0) && !is_newline(cells[start].0) {
                 start += 1;
             }
         }
     }
-    if chars.last().map(|(c, _)| *c) == Some('\n') {
+    if cells.last().is_some_and(|(g, _)| is_newline(g)) {
         out.push(Line::from(Vec::<Span<'static>>::new()));
     }
     out
+}
+
+/// A dashed rule ending in its label, exactly `avail` cells wide.
+///
+/// WHY: sized by display width, not bytes: a non-ASCII label otherwise
+/// shortens the rule, and a label wider than the pane overflows it.
+fn render_separator(text: &str, avail: usize) -> Line<'static> {
+    let separator_style = Style::default().fg(theme().muted).bg(theme().background);
+    let background = Style::default().bg(theme().background);
+    if text.is_empty() {
+        return Line::from(Span::styled("─".repeat(avail), separator_style)).style(background);
+    }
+    let label = truncate_to_width(text, avail.saturating_sub(1));
+    let dashes = avail.saturating_sub(display_width(&label) + 1);
+    Line::from(vec![
+        Span::styled("─".repeat(dashes), separator_style),
+        Span::styled(" ", background),
+        Span::styled(label, separator_style),
+    ])
+    .style(background)
 }
 
 fn pad_line_to_width(line: &mut Line<'static>, width: usize, style: Style) {
@@ -853,25 +885,7 @@ fn draw_chat_pane(
                     render_labeled_plain_entry("err", theme().error, &entry.text, avail)
                 }
                 ChatEntryKind::ResponseFooter => render_response_footer(&entry.text, avail),
-                ChatEntryKind::Separator => {
-                    let separator_style = Style::default().fg(theme().muted).bg(theme().background);
-                    if entry.text.is_empty() {
-                        vec![
-                            Line::from(Span::styled("─".repeat(avail), separator_style))
-                                .style(Style::default().bg(theme().background)),
-                        ]
-                    } else {
-                        let dashes = avail.saturating_sub(entry.text.len() + 1);
-                        vec![
-                            Line::from(vec![
-                                Span::styled("─".repeat(dashes), separator_style),
-                                Span::styled(" ", Style::default().bg(theme().background)),
-                                Span::styled(entry.text.clone(), separator_style),
-                            ])
-                            .style(Style::default().bg(theme().background)),
-                        ]
-                    }
-                }
+                ChatEntryKind::Separator => vec![render_separator(&entry.text, avail)],
             };
             if pane_render.pending_detail_viewport_adjustment == Some(entry_idx) {
                 viewport_delta = 0 - old_toggle_line as isize;
@@ -2925,5 +2939,33 @@ mod tests {
             pinned_at_some_height,
             "sweep never pinned a header, so it proved nothing"
         );
+    }
+
+    #[test]
+    fn separator_fills_exact_width_for_any_label() {
+        let text = |line: &Line<'static>| -> String {
+            line.spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect()
+        };
+        for label in [
+            "",
+            "14:23",
+            "2026年10月13日",
+            "a-label-much-wider-than-the-pane",
+        ] {
+            for avail in [1usize, 12, 40] {
+                let line = render_separator(label, avail);
+                assert_eq!(
+                    line.width(),
+                    avail,
+                    "{label:?} at {avail}: {:?}",
+                    text(&line)
+                );
+            }
+        }
+        assert_eq!(text(&render_separator("14:23", 10)), "──── 14:23");
+        assert_eq!(text(&render_separator("a-long-label", 8)), " a-long…");
     }
 }

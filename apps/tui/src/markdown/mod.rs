@@ -10,14 +10,16 @@ pub(crate) use self::wrap::spans_text_width;
 pub(crate) use self::wrap::str_display_width;
 pub(crate) use self::wrap::truncate_spans_to_width;
 
-use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
+};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
 use crate::theme::theme;
 
 use self::code::{code_pane_line, highlight_code_lines};
-use self::sanitize::{strip_emojis, strip_html_tags};
+use self::sanitize::{strip_escape_sequences, strip_html_tags};
 use self::table::{fit_table_width, table_border};
 use self::wrap::{prefix_width, quote_prefix, trim_blank_edges, wrap_code_line, wrap_spans};
 
@@ -84,6 +86,8 @@ impl RenderState {
 struct ListFrame {
     ordered_next: Option<u64>,
     depth: usize,
+    /// Column where the current item's text starts (its marker's width).
+    content_indent: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -113,6 +117,8 @@ struct Renderer {
     in_code: bool,
     code_lang: Option<String>,
     code_buf: String,
+    /// Marker of an item whose first row has not been emitted yet.
+    item_marker: Option<Span<'static>>,
 }
 
 pub fn render_markdown(text: &str, options: MarkdownRenderOptions) -> Vec<Line<'static>> {
@@ -126,7 +132,8 @@ pub fn render_markdown(text: &str, options: MarkdownRenderOptions) -> Vec<Line<'
     parser_options.insert(Options::ENABLE_TASKLISTS);
     parser_options.insert(Options::ENABLE_GFM);
 
-    let parser = Parser::new_ext(text, parser_options);
+    let text = strip_escape_sequences(text);
+    let parser = Parser::new_ext(&text, parser_options);
     let mut renderer = Renderer {
         options,
         ..Renderer::default()
@@ -165,9 +172,25 @@ impl Renderer {
                 }
                 self.state.heading = Some(level);
             }
-            Tag::BlockQuote(_) => {
+            Tag::BlockQuote(kind) => {
                 self.flush();
                 self.state.quote_depth += 1;
+                // GitHub alerts: the parser consumes the `[!NOTE]` marker, so
+                // without a label row the alert reads as a plain quote.
+                if let Some(kind) = kind {
+                    let (label, color) = match kind {
+                        BlockQuoteKind::Note => ("Note", theme().accent),
+                        BlockQuoteKind::Tip => ("Tip", theme().success),
+                        BlockQuoteKind::Important => ("Important", theme().accent),
+                        BlockQuoteKind::Warning => ("Warning", theme().warn),
+                        BlockQuoteKind::Caution => ("Caution", theme().error),
+                    };
+                    self.spans.push(Span::styled(
+                        label,
+                        Style::default().fg(color).add_modifier(Modifier::BOLD),
+                    ));
+                    self.flush();
+                }
             }
             Tag::CodeBlock(kind) => {
                 self.flush();
@@ -184,10 +207,13 @@ impl Renderer {
                 };
             }
             Tag::List(start) => {
+                // The parent item's text must flush at the parent's indent.
+                self.flush();
                 let depth = self.lists.len();
                 self.lists.push(ListFrame {
                     ordered_next: start,
                     depth,
+                    content_indent: depth * 2,
                 });
             }
             Tag::Item => self.start_item(),
@@ -286,10 +312,7 @@ impl Renderer {
             return;
         }
 
-        let span = Span::styled(
-            strip_emojis(&strip_terminal_controls(text)),
-            self.state.style(),
-        );
+        let span = Span::styled(strip_terminal_controls(text), self.state.style());
         if self.in_table_cell {
             self.table_cell.push(span);
         } else {
@@ -350,11 +373,18 @@ impl Renderer {
 
     fn push_rule(&mut self) {
         self.flush();
-        let width = self.options.max_width.unwrap_or(72).max(1);
+        let start = self.lines.len();
+        let width = self
+            .options
+            .max_width
+            .unwrap_or(72)
+            .saturating_sub(prefix_width(&self.block_prefix()))
+            .max(1);
         self.lines.push(Line::from(Span::styled(
             "─".repeat(width),
             Style::default().fg(theme().rule),
         )));
+        self.prefix_block_lines(start);
     }
 
     fn start_item(&mut self) {
@@ -372,25 +402,58 @@ impl Renderer {
                 bullets[frame.depth.min(bullets.len() - 1)].to_string()
             }
         };
-        let indent = "  ".repeat(frame.depth);
-        self.spans.push(Span::styled(
-            format!("{indent}{marker}"),
+        let marker = format!("{}{marker}", "  ".repeat(frame.depth));
+        frame.content_indent = str_display_width(&marker);
+        self.item_marker = Some(Span::styled(
+            marker,
             Style::default().fg(theme().list_marker),
         ));
     }
 
+    /// Column where text inside the innermost list item starts.
+    fn list_indent(&self) -> usize {
+        self.lists.last().map_or(0, |frame| frame.content_indent)
+    }
+
+    /// Prefix every row of a non-paragraph block: quote bars, then the list
+    /// item's indent, so code, tables and rules stay inside their container.
+    fn block_prefix(&self) -> Vec<Span<'static>> {
+        let mut prefix = quote_prefix(self.state.quote_depth);
+        let indent = self.list_indent();
+        if indent > 0 {
+            prefix.push(Span::raw(" ".repeat(indent)));
+        }
+        prefix
+    }
+
+    fn prefix_block_lines(&mut self, start: usize) {
+        let prefix = self.block_prefix();
+        if prefix.is_empty() {
+            return;
+        }
+        for line in &mut self.lines[start..] {
+            let mut spans = prefix.clone();
+            spans.append(&mut line.spans);
+            line.spans = spans;
+        }
+    }
+
     fn flush(&mut self) {
-        if self.spans.is_empty() {
+        let marker = self.item_marker.take();
+        if self.spans.is_empty() && marker.is_none() {
             return;
         }
 
         let spans = std::mem::take(&mut self.spans);
         let prefix = quote_prefix(self.state.quote_depth);
+        // WHY: wrapped item rows hang under the item's text, not its marker;
+        // the marker is wrapped apart from the text so it never strands alone.
+        let indent = self.list_indent();
         let width = self
             .options
             .max_width
             .unwrap_or(usize::MAX)
-            .saturating_sub(prefix_width(&prefix))
+            .saturating_sub(prefix_width(&prefix) + indent)
             .max(1);
 
         let mut wrapped = wrap_spans(spans, width);
@@ -398,20 +461,28 @@ impl Renderer {
             wrapped.push(Line::from(""));
         }
 
-        for mut line in wrapped {
-            if !prefix.is_empty() {
-                let mut spans = prefix.clone();
-                spans.extend(line.spans);
-                line = Line::from(spans);
+        for (idx, line) in wrapped.into_iter().enumerate() {
+            let mut spans = prefix.clone();
+            match &marker {
+                Some(marker) if idx == 0 => spans.push(marker.clone()),
+                _ if indent > 0 => spans.push(Span::raw(" ".repeat(indent))),
+                _ => {}
             }
-            self.lines.push(line);
+            spans.extend(line.spans);
+            self.lines.push(Line::from(spans));
         }
     }
 
     fn render_code_block(&mut self, code: &str, lang: Option<&str>) {
         self.flush();
+        let start = self.lines.len();
 
-        let max_width = self.options.max_width.unwrap_or(80).max(4);
+        let max_width = self
+            .options
+            .max_width
+            .unwrap_or(80)
+            .saturating_sub(prefix_width(&self.block_prefix()))
+            .max(4);
         let label = lang.unwrap_or("code");
         let width = code_block_width(code, label, max_width);
         let label_text = code_block_label(label, width);
@@ -451,6 +522,7 @@ impl Renderer {
             format!("▔{}▔", "▔".repeat(width.saturating_sub(2))),
             Style::default().fg(theme().code_border),
         )));
+        self.prefix_block_lines(start);
     }
 
     fn render_table(&mut self) {
@@ -475,7 +547,14 @@ impl Renderer {
                 widths[idx] = widths[idx].max(spans_text_width(&cell.spans));
             }
         }
-        fit_table_width(&mut widths, self.options.max_width.unwrap_or(usize::MAX));
+        let start = self.lines.len();
+        fit_table_width(
+            &mut widths,
+            self.options
+                .max_width
+                .unwrap_or(usize::MAX)
+                .saturating_sub(prefix_width(&self.block_prefix())),
+        );
 
         self.lines
             .push(table_border("┌", "┬", "┐", &widths, theme().table_border));
@@ -552,6 +631,7 @@ impl Renderer {
 
         self.lines
             .push(table_border("└", "┴", "┘", &widths, theme().table_border));
+        self.prefix_block_lines(start);
     }
 }
 
@@ -673,6 +753,80 @@ mod tests {
     }
 
     #[test]
+    fn list_blocks_hang_under_item_text() {
+        for (source, width, expected) in [
+            (
+                "- alpha beta gamma delta epsilon zeta",
+                16,
+                vec!["• alpha beta", "  gamma delta", "  epsilon zeta"],
+            ),
+            (
+                "10. alpha beta gamma delta",
+                14,
+                vec!["10. alpha beta", "    gamma", "    delta"],
+            ),
+            (
+                "- a\n  - bbb ccc ddd eee",
+                12,
+                vec!["• a", "  ◦ bbb ccc", "    ddd eee"],
+            ),
+            (
+                "- First.\n\n  Second paragraph.\n\n- Next.",
+                40,
+                vec!["• First.", "  Second paragraph.", "• Next."],
+            ),
+            // Outside lists nothing is indented.
+            ("alpha beta gamma", 12, vec!["alpha beta", "gamma"]),
+        ] {
+            assert_eq!(plain(&render(source, width)), expected, "{source:?}");
+        }
+
+        let lines = render("1. Install:\n\n   ```sh\n   cargo build\n   ```", 30);
+        let text = plain(&lines);
+        assert_eq!(text[0], "1. Install:");
+        assert!(
+            text[1..].iter().all(|line| line.starts_with("   ")),
+            "{text:?}"
+        );
+        assert!(lines.iter().all(|line| line.width() <= 30));
+    }
+
+    #[test]
+    fn cjk_wraps_between_characters_with_line_break_rules() {
+        for (source, width, expected) in [
+            // The bullet keeps its text instead of stranding on its own row.
+            ("- 日本語の文章です", 10, vec!["• 日本語の", "  文章です"]),
+            // `。` may not start a line, so `お` moves down with it.
+            ("あいうえお。かきく", 10, vec!["あいうえ", "お。かきく"]),
+            (
+                "English 日本語テキスト",
+                12,
+                vec!["English 日本", "語テキスト"],
+            ),
+            // Latin words still break only at spaces.
+            ("alpha betagamma", 10, vec!["alpha", "betagamma"]),
+        ] {
+            assert_eq!(plain(&render(source, width)), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn quoted_blocks_keep_the_quote_bar_and_alerts_keep_their_label() {
+        let lines = render("> ```rust\n> let x = 1;\n> ```\n>\n> ---", 24);
+        let text = plain(&lines);
+        assert!(text.len() > 3);
+        assert!(text.iter().all(|line| line.starts_with("┃ ")), "{text:?}");
+        assert!(lines.iter().all(|line| line.width() <= 24));
+
+        assert_eq!(
+            plain(&render("> [!WARNING]\n> Careful.", 40)),
+            vec!["┃ Warning", "┃ Careful."]
+        );
+        // An unknown marker is not an alert: no label, text kept as written.
+        assert_eq!(plain(&render("> [!FOO] text", 40)), vec!["┃ [!FOO] text"]);
+    }
+
+    #[test]
     fn renders_blockquotes_and_rules() {
         let lines = render("> quoted\n\n---", 24);
         let text = plain(&lines).join("\n");
@@ -686,6 +840,16 @@ mod tests {
     }
 
     // ── HTML & terminal sanitization ────────────────────────────
+
+    #[test]
+    fn details_summary_marks_only_the_summary() {
+        let text = plain(&render(
+            "<details><summary>Click to expand</summary>Hidden body.</details>",
+            80,
+        ))
+        .join(" ");
+        assert_eq!(text, "▶ Click to expand Hidden body.");
+    }
 
     #[test]
     fn strips_html_tags() {
@@ -719,6 +883,48 @@ mod tests {
         ] {
             assert_no_terminal_controls(&render(case, 24));
         }
+    }
+
+    #[test]
+    fn escapes_split_by_markdown_brackets_leave_no_visible_remnant() {
+        let text = plain(&render(
+            "Red: \x1b[31mRED\x1b[0m end. OSC: \x1b]0;pwned\x07done.",
+            80,
+        ))
+        .join("\n");
+        assert_eq!(text, "Red: RED end. OSC: done.");
+
+        // Bracketed text that is not an escape sequence stays as written.
+        let text = plain(&render("keep [31m] and ]0; as typed", 80)).join("\n");
+        assert_eq!(text, "keep [31m] and ]0; as typed");
+    }
+
+    #[test]
+    fn terminal_text_drops_bidi_overrides_and_resolves_carriage_returns() {
+        assert_eq!(
+            strip_terminal_controls("a\u{202e}b\u{2066}c\u{2069}"),
+            "abc"
+        );
+        assert_eq!(
+            strip_terminal_controls("10%\r50%\r100%\r\nnext\tcol"),
+            "100%\nnext    col"
+        );
+        // Ordinary text, including RTL letters themselves, is untouched.
+        assert_eq!(strip_terminal_controls("שלום abc"), "שלום abc");
+    }
+
+    #[test]
+    fn keeps_symbols_and_emoji_in_prose_and_table_cells() {
+        let text = plain(&render(
+            "Symbols © ™ ✓ ★ ☐ → ▶ and 🎌 emoji.\n\n| State |\n| - |\n| ✅ |",
+            40,
+        ))
+        .join("\n");
+        assert!(text.contains("Symbols © ™ ✓ ★ ☐ → ▶ and 🎌 emoji."));
+        assert!(
+            text.contains("│ ✅"),
+            "emoji-only cell rendered empty: {text}"
+        );
     }
 
     // ── code blocks ─────────────────────────────────────────────

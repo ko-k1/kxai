@@ -19,9 +19,12 @@ pub(super) fn strip_html_tags(s: &str) -> String {
             }
             '>' => {
                 in_tag = false;
-                match tag.trim_matches('/').trim() {
-                    "br" => out.push(' '),
-                    "summary" => out.push_str("▶ "),
+                // WHY: `</summary>` trims to `summary` too; only the opening tag
+                // marks the disclosure, the closing one just separates the body.
+                let closing = tag.trim_start().starts_with('/');
+                match (tag.trim_matches('/').trim(), closing) {
+                    ("br", _) | ("summary", true) => out.push(' '),
+                    ("summary", false) => out.push_str("▶ "),
                     _ => {}
                 }
             }
@@ -33,18 +36,51 @@ pub(super) fn strip_html_tags(s: &str) -> String {
     collapse_ws(&out)
 }
 
+/// Remove only escape sequences, keeping tabs and line breaks.
+///
+/// WHY: markdown must see the escape-free source before it parses. `[` and
+/// `]` are markdown syntax, so the parser splits `ESC[31m` / `ESC]0;…` across
+/// text events; per-event stripping then sees a lone `ESC` and leaves the
+/// visible `[31m` remnant behind. Tabs and newlines stay: they are syntax.
+pub(super) fn strip_escape_sequences(s: &str) -> std::borrow::Cow<'_, str> {
+    TERMINAL_ESCAPE_RE.replace_all(s, "")
+}
+
+/// Text safe to place in a terminal cell: escape sequences, control and
+/// bidirectional-override characters removed, tabs expanded, and carriage
+/// returns resolved the way a terminal shows them.
 pub(crate) fn strip_terminal_controls(s: &str) -> String {
-    let cleaned = TERMINAL_ESCAPE_RE.replace_all(s, "");
+    let cleaned = strip_escape_sequences(s);
     let mut out = String::with_capacity(cleaned.len());
-    for ch in cleaned.chars() {
-        match ch {
-            '\t' => out.push_str("    "),
-            '\n' => out.push(ch),
-            ch if ch.is_control() => {}
-            ch => out.push(ch),
+    for (idx, line) in cleaned.split('\n').enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        // WHY: a lone `\r` returns the cursor and the rest overwrites the line
+        // (progress output), so only the last segment is what a terminal shows.
+        // Dropping the `\r` instead would glue the segments together.
+        let line = line.strip_suffix('\r').unwrap_or(line);
+        let line = line.rsplit('\r').next().unwrap_or(line);
+        for ch in line.chars() {
+            match ch {
+                '\t' => out.push_str("    "),
+                ch if ch.is_control() || is_bidi_control(ch) => {}
+                ch => out.push(ch),
+            }
         }
     }
     out
+}
+
+/// Bidirectional embedding, override and isolate controls.
+///
+/// WHY: they are format characters, not controls, so ratatui forwards them,
+/// and a terminal applying them can visually reorder the surrounding text.
+fn is_bidi_control(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
 }
 
 fn collapse_ws(s: &str) -> String {
@@ -62,47 +98,4 @@ fn collapse_ws(s: &str) -> String {
         }
     }
     out.trim().to_string()
-}
-
-fn is_emoji(c: char) -> bool {
-    matches!(
-        c as u32,
-        0x00A9 | 0x00AE
-            | 0x203C
-            | 0x2049
-            | 0x2122
-            | 0x2139
-            | 0x2194..=0x2199
-            | 0x21A9..=0x21AA
-            | 0x231A..=0x231B
-            | 0x2328
-            | 0x23CF
-            | 0x23E9..=0x23F3
-            | 0x23F8..=0x23FA
-            | 0x24C2
-            | 0x25AA..=0x25AB
-            | 0x25B6
-            | 0x25C0
-            | 0x25FB..=0x25FE
-            | 0x2600..=0x27BF
-            | 0x2934..=0x2935
-            | 0x2B05..=0x2B07
-            | 0x2B1B..=0x2B1C
-            | 0x2B50
-            | 0x2B55
-            | 0x3030
-            | 0x303D
-            | 0x3297
-            | 0x3299
-            | 0x200D
-            | 0x20E3
-            | 0xFE00..=0xFE0F
-            | 0x1F000..=0x1F9FF
-            | 0x1FA00..=0x1FAFF
-            | 0x1FB00..=0x1FBFF
-    )
-}
-
-pub(super) fn strip_emojis(s: &str) -> String {
-    s.chars().filter(|ch| !is_emoji(*ch)).collect()
 }
