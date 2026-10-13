@@ -39,4 +39,11 @@ pub trait WorkflowDriver: Send + Sync {
         changes: Vec<FileChange>,
         reasoning: String,
     ) -> Result<WorkflowResult, SystemError>;
+
+    /// Stops admitting new commits and waits until every in-flight commit has
+    /// finished, so the caller can abort workflow tasks without interrupting a
+    /// repository transaction halfway.
+    ///
+    /// Drivers that never mutate durable state keep the default no-op.
+    async fn quiesce(&self) {}
 }

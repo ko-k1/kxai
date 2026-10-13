@@ -52,7 +52,11 @@ pub struct ChatConfig {
     pub max_turns: u32,
     pub max_turn_continuations: u32,
     pub context_window: Option<u64>,
+    /// Whether a client that keeps local history compacts it automatically.
+    /// The tool loop never compacts; it only reports pressure.
     pub auto_compact: bool,
+    /// Context-window fill percentage at which a turn emits
+    /// [`ChatEvent::ContextWarning`]; clients compact on it.
     pub auto_compact_threshold: u8,
     pub system_prompt: String,
 }
@@ -65,7 +69,7 @@ impl Default for ChatConfig {
             max_turn_continuations: 4,
             context_window: None,
             auto_compact: true,
-            auto_compact_threshold: 80,
+            auto_compact_threshold: crate::tool_loop::DEFAULT_CONTEXT_WARNING_PERCENT,
             system_prompt: "\
 You are koteli, a helpful AI assistant integrated with a work tool. \
 Use only the tools exposed in the current session, and do not claim capabilities that are absent. \
@@ -361,7 +365,8 @@ impl ConversationalAgent {
             self.tool_runtime.tools(),
             &mut self.conversation,
             ToolLoopConfig::new(self.config.max_turns)
-                .with_max_continuations(self.config.max_turn_continuations),
+                .with_max_continuations(self.config.max_turn_continuations)
+                .with_context_warning_percent(self.config.auto_compact_threshold),
             &mut observer,
         )
         .await;

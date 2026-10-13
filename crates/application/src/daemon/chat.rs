@@ -127,6 +127,9 @@ pub struct AgentWorkspaceSettings {
     /// in the same files the turn reads; an in-memory task would report a
     /// change nobody can see.
     pub task_repository_root: Option<PathBuf>,
+    /// The configured `auto_compact_threshold`: the context-window fill
+    /// percentage at which a turn warns its client.
+    pub auto_compact_threshold: u8,
 }
 
 /// Resolve the workspace an agent turn asked for, refusing anything outside
@@ -405,7 +408,12 @@ impl ChatService {
             None => workspace,
         }
         .into_runtime();
-        let config = agent::turn_config(&params, resolved.prompt, resolved.context_window);
+        let config = agent::turn_config(
+            &params,
+            resolved.prompt,
+            resolved.context_window,
+            self.workspace.auto_compact_threshold,
+        );
         let history = agent::TurnHistory {
             messages: params
                 .history
@@ -809,6 +817,20 @@ mod tests {
             system_prompt: None,
             allow_destructive: false,
         }
+    }
+
+    #[test]
+    fn turn_config_warns_at_the_configured_compaction_threshold() {
+        let params = start_params(Path::new("."));
+        let configured = agent::turn_config(&params, None, Some(1_000), 60);
+        assert_eq!(configured.auto_compact_threshold, 60);
+        assert_eq!(configured.context_window, Some(1_000));
+
+        let default = agent::turn_config(&params, None, None, 80);
+        assert_ne!(
+            default.auto_compact_threshold,
+            configured.auto_compact_threshold
+        );
     }
 
     #[tokio::test]

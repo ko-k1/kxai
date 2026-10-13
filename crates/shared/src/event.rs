@@ -136,7 +136,10 @@ impl Event {
         match self {
             Event::TaskCreated(id) => format!("📋 Task created: {id}"),
             Event::TaskStarted(id) => format!("▶ Task started: {id}"),
-            Event::TaskCompleted(id, _) => format!("✅ Task completed: {id}"),
+            Event::TaskCompleted(id, Ok(())) => format!("✅ Task completed: {id}"),
+            // WHY: a completion carrying an error is a failure; rendering it
+            // as "completed" painted failed tasks green in the GUI and TUI.
+            Event::TaskCompleted(id, Err(err)) => format!("❌ Task failed: {id} — {err}"),
             Event::TaskFailed(id, err) => format!("❌ Task failed: {id} — {err}"),
             Event::TaskBlocked(id, deps) => {
                 format!("⏳ Task blocked: {id} (waiting for {} dep(s))", deps.len())
@@ -291,4 +294,25 @@ pub struct EventRecord {
     pub event: Event,
     pub reasoning: Option<String>,
     pub parent_id: Option<EventId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Event;
+    use crate::error::SystemError;
+    use crate::id::TaskId;
+
+    #[test]
+    fn successful_completion_reads_as_completed() {
+        let line = Event::TaskCompleted(TaskId::new(), Ok(())).format_readable();
+        assert!(line.starts_with("✅ Task completed"), "{line}");
+    }
+
+    #[test]
+    fn completion_with_an_error_reads_as_failed() {
+        let line = Event::TaskCompleted(TaskId::new(), Err(SystemError::Internal("boom".into())))
+            .format_readable();
+        assert!(line.starts_with("❌ Task failed"), "{line}");
+        assert!(line.contains("boom"), "{line}");
+    }
 }

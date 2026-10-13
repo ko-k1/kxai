@@ -427,6 +427,16 @@ mod tests {
 
     struct HangingWorkflow {
         calls: AtomicUsize,
+        quiesces: AtomicUsize,
+    }
+
+    impl HangingWorkflow {
+        fn new() -> Self {
+            Self {
+                calls: AtomicUsize::new(0),
+                quiesces: AtomicUsize::new(0),
+            }
+        }
     }
 
     #[async_trait]
@@ -441,6 +451,10 @@ mod tests {
         ) -> Result<WorkflowResult, SystemError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             std::future::pending().await
+        }
+
+        async fn quiesce(&self) {
+            self.quiesces.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -569,6 +583,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shutdown_quiesces_workflow_before_aborting_validation() {
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let workflow = Arc::new(HangingWorkflow::new());
+        let mut runtime = Runtime::new(
+            event_bus,
+            scheduler,
+            workflow.clone(),
+            Arc::new(ImmediateFactory),
+        );
+        let runtime_api = runtime.handle();
+        let runtime_task = tokio::spawn(async move { runtime.run().await });
+
+        runtime_api.submit_task(task()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while workflow.calls.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(workflow.quiesces.load(Ordering::SeqCst), 0);
+
+        runtime_api.shutdown().await.unwrap();
+        tokio::time::timeout(Duration::from_secs(2), runtime_task)
+            .await
+            .expect("shutdown must abort a workflow still validating")
+            .unwrap();
+
+        assert_eq!(workflow.quiesces.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
     async fn zero_duration_budget_fails_task_and_cleans_agent() {
         let event_bus = Arc::new(EventBus::new());
         let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
@@ -611,9 +658,7 @@ mod tests {
     async fn deadline_applies_across_agent_and_workflow_execution() {
         let event_bus = Arc::new(EventBus::new());
         let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
-        let workflow = Arc::new(HangingWorkflow {
-            calls: AtomicUsize::new(0),
-        });
+        let workflow = Arc::new(HangingWorkflow::new());
         let mut runtime = Runtime::new(
             event_bus.clone(),
             scheduler,

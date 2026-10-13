@@ -98,3 +98,104 @@ pub struct TaskSummary {
     pub state: String,
     pub created_at: String,
 }
+
+impl TaskSummary {
+    /// Display category of [`Self::state`].
+    pub fn state_category(&self) -> TaskStateCategory {
+        TaskStateCategory::from_state(&self.state)
+    }
+}
+
+/// Coarse display category of a task state string.
+///
+/// WHY: `TaskSummary::state` is the daemon's `TaskState` name (`"Running"`,
+/// `"Passed"`, ...). Clients colour and count by category; matching the raw
+/// string in each client drifted (lowercase literals that never matched), so
+/// the mapping lives once, beside the DTO.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskStateCategory {
+    /// Not started yet, or parked: pending, queued, retry, suspended.
+    Waiting,
+    /// An agent is working on it.
+    Active,
+    /// Finished and accepted: passed or merged.
+    Succeeded,
+    /// Finished without an accepted result.
+    Failed,
+    /// Stopped by a client or shutdown.
+    Cancelled,
+    /// A state this client does not know (a newer daemon).
+    Unknown,
+}
+
+impl TaskStateCategory {
+    /// Classify a state string case-insensitively, ignoring `_` separators,
+    /// so legacy lowercase spellings (`in_progress`, `completed`) still map.
+    pub fn from_state(state: &str) -> Self {
+        let normalized: String = state
+            .chars()
+            .filter(|character| *character != '_')
+            .map(|character| character.to_ascii_lowercase())
+            .collect();
+        match normalized.as_str() {
+            "pending" | "queued" | "retry" | "suspended" => Self::Waiting,
+            "running" | "inprogress" => Self::Active,
+            "passed" | "merged" | "completed" | "success" => Self::Succeeded,
+            "failed" | "retryexhausted" => Self::Failed,
+            "cancelled" => Self::Cancelled,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+#[cfg(test)]
+mod state_category_tests {
+    use koteli_shared::task::TaskState;
+
+    use super::TaskStateCategory;
+
+    #[test]
+    fn every_daemon_task_state_has_a_known_category() {
+        // INVARIANT: the daemon formats `TaskState` with `{:?}`; each variant
+        // must classify, or clients silently fall back to "unknown".
+        let cases = [
+            (TaskState::Pending, TaskStateCategory::Waiting),
+            (TaskState::Queued, TaskStateCategory::Waiting),
+            (TaskState::Running, TaskStateCategory::Active),
+            (TaskState::Passed, TaskStateCategory::Succeeded),
+            (TaskState::Failed, TaskStateCategory::Failed),
+            (TaskState::Retry, TaskStateCategory::Waiting),
+            (TaskState::RetryExhausted, TaskStateCategory::Failed),
+            (TaskState::Suspended, TaskStateCategory::Waiting),
+            (TaskState::Cancelled, TaskStateCategory::Cancelled),
+            (TaskState::Merged, TaskStateCategory::Succeeded),
+        ];
+        for (state, expected) in cases {
+            assert_eq!(
+                TaskStateCategory::from_state(&format!("{state:?}")),
+                expected,
+                "{state:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_spellings_map_and_unknown_states_do_not_guess() {
+        assert_eq!(
+            TaskStateCategory::from_state("in_progress"),
+            TaskStateCategory::Active
+        );
+        assert_eq!(
+            TaskStateCategory::from_state("completed"),
+            TaskStateCategory::Succeeded
+        );
+        assert_eq!(
+            TaskStateCategory::from_state("Exploded"),
+            TaskStateCategory::Unknown
+        );
+        assert_eq!(
+            TaskStateCategory::from_state(""),
+            TaskStateCategory::Unknown
+        );
+    }
+}

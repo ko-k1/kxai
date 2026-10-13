@@ -1,6 +1,6 @@
 use gpui::*;
 use koteli_gui::model::{FormField, ManualField, Nav, TextEdit};
-use koteli_protocol::TaskSummary;
+use koteli_protocol::{TaskStateCategory, TaskSummary};
 use koteli_shared::id::TaskId;
 
 use crate::app::App;
@@ -206,13 +206,13 @@ fn render_task_row(task: &TaskSummary, app_view: &WeakEntity<App>) -> impl IntoE
 }
 
 pub fn render_state_badge(state: &str) -> impl IntoElement {
-    let color = match state {
-        "running" | "in_progress" => theme::ACCENT_BLUE,
-        "completed" | "success" => theme::ACCENT_GREEN,
-        "failed" => theme::ACCENT_RED,
-        "queued" | "pending" => theme::ACCENT_ORANGE,
-        "cancelled" => theme::TEXT_MUTED,
-        _ => theme::TEXT_SECONDARY,
+    let color = match TaskStateCategory::from_state(state) {
+        TaskStateCategory::Active => theme::ACCENT_BLUE,
+        TaskStateCategory::Succeeded => theme::ACCENT_GREEN,
+        TaskStateCategory::Failed => theme::ACCENT_RED,
+        TaskStateCategory::Waiting => theme::ACCENT_ORANGE,
+        TaskStateCategory::Cancelled => theme::TEXT_MUTED,
+        TaskStateCategory::Unknown => theme::TEXT_SECONDARY,
     };
 
     div().w(px(80.)).child(

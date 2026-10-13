@@ -104,7 +104,7 @@ pub(super) async fn render_chat_event(
             println!("  \x1b[2m… {text}\x1b[0m");
         }
         ChatAgentEvent::ConfirmRequest { id, details, .. } => {
-            print!("\x1b[33m{details} [Y/n] \x1b[0m");
+            print!("\x1b[33m{details} {CONFIRMATION_HINT} \x1b[0m");
             tokio::io::stdout().flush().await?;
             let mut answer = String::new();
             input.read_line(&mut answer).await?;
@@ -130,6 +130,10 @@ pub(super) async fn render_chat_event(
     }
     Ok(None)
 }
+
+/// Answer hint shown after a confirmation request. The capital letter marks
+/// the default a blank answer takes, which [`confirmation_action`] makes deny.
+const CONFIRMATION_HINT: &str = "[y/N]";
 
 /// Anything but an explicit yes denies the call.
 ///
@@ -234,5 +238,18 @@ mod tests {
                 "{denied:?} must deny"
             );
         }
+    }
+
+    #[test]
+    fn hint_advertises_the_default_a_blank_answer_takes() {
+        assert_eq!(confirmation_action(""), ChatConfirmationAction::Deny);
+        assert!(
+            CONFIRMATION_HINT.contains('N'),
+            "deny must be the marked default"
+        );
+        assert!(
+            !CONFIRMATION_HINT.contains('Y'),
+            "allow must not look like the default"
+        );
     }
 }

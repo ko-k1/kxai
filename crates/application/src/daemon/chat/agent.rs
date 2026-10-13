@@ -294,11 +294,14 @@ pub(super) async fn confirm(
 /// Resolve the effective agent configuration for one turn.
 ///
 /// The system prompt follows the same precedence as a plain completion, so a
-/// profile means the same thing whichever path serves it.
+/// profile means the same thing whichever path serves it. The context warning
+/// fires at the daemon's configured `auto_compact_threshold`, the same value
+/// clients read from status to decide when to compact.
 pub(super) fn turn_config(
     params: &ChatAgentStartParams,
     profile_prompt: Option<String>,
     context_window: Option<u64>,
+    auto_compact_threshold: u8,
 ) -> ChatConfig {
     let default = ChatConfig::default();
     let system_prompt =
@@ -307,6 +310,7 @@ pub(super) fn turn_config(
     ChatConfig {
         allow_destructive: params.allow_destructive,
         context_window,
+        auto_compact_threshold,
         system_prompt,
         ..default
     }

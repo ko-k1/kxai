@@ -18,7 +18,16 @@ pub struct ToolLoopConfig {
     pub max_continuations: u32,
     pub max_total_tokens: Option<u64>,
     pub max_turn_message: String,
+    /// Context-window fill percentage at which the loop reports pressure, so
+    /// clients can compact before [`CONTEXT_OVERFLOW_PERCENT`] fails the turn.
+    pub context_warning_percent: u8,
 }
+
+/// Default for [`ToolLoopConfig::context_warning_percent`].
+pub const DEFAULT_CONTEXT_WARNING_PERCENT: u8 = 80;
+
+/// Fill percentage at which a request is refused as a context overflow.
+pub const CONTEXT_OVERFLOW_PERCENT: u8 = 95;
 
 impl ToolLoopConfig {
     pub fn new(max_turns: u32) -> Self {
@@ -27,7 +36,14 @@ impl ToolLoopConfig {
             max_continuations: 0,
             max_total_tokens: None,
             max_turn_message: "Reached maximum turn limit.".into(),
+            context_warning_percent: DEFAULT_CONTEXT_WARNING_PERCENT,
         }
+    }
+
+    /// Warn at `percent` of the context window instead of the default.
+    pub fn with_context_warning_percent(mut self, percent: u8) -> Self {
+        self.context_warning_percent = percent;
+        self
     }
 
     pub fn with_max_continuations(mut self, max_continuations: u32) -> Self {
@@ -130,14 +146,14 @@ pub async fn run_tool_loop(
                 .saturating_mul(100)
                 .saturating_div(window)
                 .min(100) as u8;
-            if percent >= 95 {
+            if percent >= CONTEXT_OVERFLOW_PERCENT {
                 return Err(LLMError::ContextOverflow {
                     tokens: estimated,
                     limit: window,
                 }
                 .into());
             }
-            if percent >= 80 {
+            if percent >= config.context_warning_percent {
                 observer.on_context_pressure(estimated, percent).await;
             }
         }
@@ -776,5 +792,43 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("Context overflow"));
         assert_eq!(guarded_backend.remaining(), 1);
+    }
+
+    /// Runs one turn over a conversation filled to ~60% of its window and
+    /// returns the pressure warnings the observer saw.
+    async fn warnings_at_sixty_percent(config: ToolLoopConfig) -> Vec<(u64, u8)> {
+        let backend = ScriptedBackend::new(vec![response("done", Vec::new())]);
+        let mut conversation = Conversation::new(None);
+        conversation
+            .messages
+            .push(ChatMessage::user("x".repeat(32)));
+        let estimate = estimate_conversation_tokens(&conversation, &[]);
+        conversation.request_context.context_window =
+            Some(estimate.saturating_mul(100).saturating_div(60));
+        let mut observer = PressureObserver {
+            warnings: Vec::new(),
+        };
+        run_tool_loop(&backend, &[], &mut conversation, config, &mut observer)
+            .await
+            .unwrap();
+        observer.warnings
+    }
+
+    #[tokio::test]
+    async fn configured_warning_percent_fires_below_the_default() {
+        let warnings =
+            warnings_at_sixty_percent(ToolLoopConfig::new(1).with_context_warning_percent(51))
+                .await;
+        assert_eq!(warnings.len(), 1);
+        assert!((51..DEFAULT_CONTEXT_WARNING_PERCENT).contains(&warnings[0].1));
+    }
+
+    #[tokio::test]
+    async fn default_warning_percent_stays_quiet_at_sixty_percent() {
+        assert!(
+            warnings_at_sixty_percent(ToolLoopConfig::new(1))
+                .await
+                .is_empty()
+        );
     }
 }

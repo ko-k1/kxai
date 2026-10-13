@@ -60,6 +60,13 @@ impl WorkingTreeRepository {
         &self.root
     }
 
+    /// WHY: a poisoned lock means another call panicked mid-update; the
+    /// repository runs inside the daemon event loop, so it reports a typed
+    /// error instead of propagating the panic.
+    fn poisoned<T>(lock: &str, error: std::sync::PoisonError<T>) -> RepoError {
+        RepoError::LockPoisoned(format!("{lock} lock poisoned: {error}"))
+    }
+
     fn io_error(operation: &str, path: &Path, error: std::io::Error) -> RepoError {
         RepoError::Io {
             operation: operation.into(),
@@ -187,7 +194,7 @@ impl Repository for WorkingTreeRepository {
         };
         self.snapshots
             .write()
-            .unwrap()
+            .map_err(|error| Self::poisoned("snapshot", error))?
             .insert(snapshot.id, snapshot.clone());
         Ok(snapshot)
     }
@@ -195,7 +202,7 @@ impl Repository for WorkingTreeRepository {
     async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError> {
         self.proposals
             .write()
-            .unwrap()
+            .map_err(|error| Self::poisoned("proposal", error))?
             .insert(proposal.id, proposal);
         Ok(())
     }
@@ -204,7 +211,7 @@ impl Repository for WorkingTreeRepository {
         let proposal = self
             .proposals
             .write()
-            .unwrap()
+            .map_err(|error| Self::poisoned("proposal", error))?
             .remove(&proposal_id)
             .ok_or_else(|| RepoError::Io {
                 operation: "commit".into(),
@@ -214,7 +221,7 @@ impl Repository for WorkingTreeRepository {
         if !self
             .snapshots
             .read()
-            .unwrap()
+            .map_err(|error| Self::poisoned("snapshot", error))?
             .contains_key(&proposal.based_on_snapshot)
         {
             return Err(RepoError::Io {
@@ -295,7 +302,7 @@ impl Repository for WorkingTreeRepository {
         }
         self.snapshots
             .write()
-            .unwrap()
+            .map_err(|error| Self::poisoned("snapshot", error))?
             .remove(&proposal.based_on_snapshot);
         Ok(CommitId::new())
     }
@@ -307,7 +314,10 @@ impl Repository for WorkingTreeRepository {
         // whose content store keeps them. The interactive chat path does not:
         // `WorkspaceTurnTransaction::rollback` discards its in-memory overlay
         // without ever reaching the base repository.
-        self.snapshots.write().unwrap().remove(&snapshot.id);
+        self.snapshots
+            .write()
+            .map_err(|error| Self::poisoned("snapshot", error))?
+            .remove(&snapshot.id);
         Err(RepoError::Io {
             operation: "rollback".into(),
             path: self.root.clone(),
@@ -614,5 +624,38 @@ mod tests {
             reason.contains("search_files"),
             "unhelpful reason: {reason}"
         );
+    }
+
+    fn poison(lock: &std::sync::RwLock<impl Sized + Send + Sync>) {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _guard = lock.write().unwrap();
+                    panic!("poison the lock for the test");
+                })
+                .join()
+                .unwrap_err();
+        });
+    }
+
+    #[tokio::test]
+    async fn a_poisoned_lock_is_a_typed_error_not_a_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let repository = WorkingTreeRepository::new(dir.path().to_path_buf());
+        poison(&repository.proposals);
+
+        let error = repository.commit(ProposalId::new()).await.unwrap_err();
+
+        assert!(matches!(error, RepoError::LockPoisoned(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn healthy_locks_still_report_a_missing_proposal() {
+        let dir = tempfile::tempdir().unwrap();
+        let repository = WorkingTreeRepository::new(dir.path().to_path_buf());
+
+        let error = repository.commit(ProposalId::new()).await.unwrap_err();
+
+        assert!(!matches!(error, RepoError::LockPoisoned(_)), "{error:?}");
     }
 }

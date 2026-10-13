@@ -141,6 +141,20 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **Daemon shutdown no longer aborts a commit halfway** (`crates/core/src/runtime/lifecycle.rs`,
+  `crates/infrastructure/src/workflow.rs`): commits run detached behind a gate and
+  `WorkflowDriver::quiesce` waits for them before workflow tasks are aborted, so a
+  stop can no longer leave originals in backups and an interrupted transaction that
+  blocks the next start.
+- **`auto_compact_threshold` now sets the daemon's context warning** (`crates/core/src/tool_loop.rs`,
+  `crates/application/src/daemon/chat/agent.rs`): the tool loop warned at a hard-coded 80%.
+- **Task states colour and count correctly in the GUI and TUI** (`crates/protocol/src/task.rs`):
+  clients matched lowercase literals the daemon never sends; `TaskStateCategory` maps
+  every `TaskState` once.
+- **A completion carrying an error renders as a failure** (`crates/shared/src/event.rs`).
+- **CLI confirmation hint reads `[y/N]`**, matching the blank-answer-denies default.
+- **The TUI no longer overwrites an unparsable `koteli.toml`** when saving `allow_destructive`.
+- **`WorkingTreeRepository` returns `LockPoisoned` instead of panicking** on a poisoned lock.
 - **Automatic compaction no longer repeats before every turn** (`apps/tui/src/model/chat/mod.rs`):
   it cut history to the manual target of half the window, which sits just
   under the lowest threshold (51%), so the next request was over the trigger
