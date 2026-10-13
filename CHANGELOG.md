@@ -84,6 +84,16 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **Model adapters share one SSE stream driver** (`crates/infrastructure/src/model/stream.rs`):
+  Anthropic, OpenAI-compatible, and Gemini streaming each copied the idle timeout,
+  decoding, error mapping, and early-close retry. Errors now always carry the request
+  id, every adapter charges the size budget on received bytes, usage estimates count
+  reasoning on every path, and the OpenAI adapter builds both requests with one
+  builder that sends `tool_call_id` only on tool messages.
+- **Infrastructure helpers deduplicated**: repository `io_error`/lock-poisoning/backup
+  helpers, `ProjectPathError → RepoError`, process-output rendering for `run_command`,
+  `bash`, and the workspace shell, web snippet elision (now within its limit), and
+  profile `api-key` resolution (now trimmed like `--llm-api-key`).
 - **The CLI names itself `koteli-cli`** (`apps/cli/src/lib.rs`, `apps/kotelid/`): help,
   the daemon's dashboard hint, and the reconnect hint said `koteli`, which is the TUI
   binary, so following them opened the TUI. Docs and AGENTS.md now use `koteli-cli`.

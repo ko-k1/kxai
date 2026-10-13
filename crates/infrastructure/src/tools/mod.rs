@@ -46,6 +46,27 @@ pub(crate) fn truncate_tool_output(value: &str, max_chars: usize) -> String {
     }
 }
 
+/// Characters of stdout and of stderr a process tool returns.
+const PROCESS_STREAM_CHARS: usize = 4000;
+
+/// Render a finished process for the model: exit code, then whichever of
+/// stdout and stderr is non-empty, each truncated.
+///
+/// WHY one renderer: `run_command`, `bash`, and the workspace shell each
+/// formatted this text themselves (one with its own truncation copy).
+pub(crate) fn render_process_output(output: &crate::process::ProcessOutput) -> String {
+    let mut parts = vec![format!("exit code: {}", output.exit_code)];
+    for (label, bytes) in [("stdout", &output.stdout), ("stderr", &output.stderr)] {
+        if !bytes.is_empty() {
+            parts.push(format!(
+                "{label}:\n{}",
+                truncate_tool_output(&String::from_utf8_lossy(bytes), PROCESS_STREAM_CHARS)
+            ));
+        }
+    }
+    parts.join("\n\n")
+}
+
 pub fn load_agentignore(project_root: &Path) -> Option<GlobSet> {
     let resolver = ProjectPathResolver::new(project_root).ok()?;
     let path = resolver.resolve_file(".koteli/.agentignore").ok()?;
@@ -103,5 +124,31 @@ mod tests {
         }
 
         assert!(load_agentignore(project.path()).is_none());
+    }
+
+    #[test]
+    fn process_output_renders_both_streams_and_truncates() {
+        let output = crate::process::ProcessOutput {
+            exit_code: 2,
+            stdout: "x".repeat(PROCESS_STREAM_CHARS + 1).into_bytes(),
+            stderr: b"boom".to_vec(),
+        };
+
+        let text = super::render_process_output(&output);
+
+        assert!(text.starts_with("exit code: 2\n\nstdout:\n"), "{text}");
+        assert!(text.contains("[output truncated at 4000 characters]"));
+        assert!(text.ends_with("stderr:\nboom"), "{text}");
+    }
+
+    #[test]
+    fn empty_streams_are_left_out() {
+        let output = crate::process::ProcessOutput {
+            exit_code: 0,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        };
+
+        assert_eq!(super::render_process_output(&output), "exit code: 0");
     }
 }

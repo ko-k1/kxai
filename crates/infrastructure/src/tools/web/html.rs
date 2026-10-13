@@ -217,7 +217,8 @@ fn resolve_href(tag: &str, base: Option<&Url>) -> Option<Url> {
     matches!(resolved.scheme(), "http" | "https").then_some(resolved)
 }
 
-fn elide(text: &str, max_chars: usize) -> String {
+/// Cut `text` to at most `max_chars` characters, ending in `…` when cut.
+pub(crate) fn elide(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_string();
     }
@@ -404,7 +405,8 @@ fn named_entity(name: &str) -> Option<&'static str> {
     })
 }
 
-fn collapse_whitespace(input: &str) -> String {
+/// Join every run of whitespace into one space and trim the ends.
+pub(crate) fn collapse_whitespace(input: &str) -> String {
     input.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

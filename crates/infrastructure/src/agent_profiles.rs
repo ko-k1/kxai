@@ -6,6 +6,7 @@ use koteli_shared::config_dir;
 use koteli_shared::task::ToolPermissions;
 use serde::Deserialize;
 
+use crate::model::provider::resolve_api_key_reference;
 use crate::project_path::ProjectPathResolver;
 
 const AGENTS_FILE: &str = "agents.toml";
@@ -62,15 +63,10 @@ struct RawDefaultSection {
     context_window: Option<u64>,
 }
 
-fn resolve_env_var(s: &str) -> String {
-    if let Some(rest) = s.strip_prefix("$env:") {
-        std::env::var(rest).unwrap_or_else(|_| {
-            tracing::warn!("resolve_env_var: environment variable '{rest}' not set");
-            String::new()
-        })
-    } else {
-        s.to_string()
-    }
+/// A profile's `api-key`, with `$env:NAME` references resolved; empty when
+/// unset. Same rules as the CLI's `--llm-api-key` (trimmed, empty = none).
+fn resolve_profile_api_key(key: &str) -> String {
+    resolve_api_key_reference(key).unwrap_or_default()
 }
 
 /// The `agents.toml` inside `koteli_dir`, with a resolver rooted at it.
@@ -204,8 +200,10 @@ fn load_agent_profiles_in(koteli_dir: &Path) -> HashMap<String, AgentProfile> {
             .unwrap_or_default()
             .to_string();
         let api_key = match &entry.api_key {
-            Some(key) => resolve_env_var(key),
-            None => default_api_key.map(resolve_env_var).unwrap_or_default(),
+            Some(key) => resolve_profile_api_key(key),
+            None => default_api_key
+                .map(resolve_profile_api_key)
+                .unwrap_or_default(),
         };
         let base_url = entry
             .base_url
@@ -547,5 +545,22 @@ prompt = { file = "../../../secret.txt" }
             std::fs::read_to_string(root.path().join(".agentignore")).unwrap(),
             "custom-only\n"
         );
+    }
+
+    #[test]
+    fn profile_api_keys_are_trimmed_literals() {
+        assert_eq!(
+            super::resolve_profile_api_key("  sk-literal \n"),
+            "sk-literal"
+        );
+    }
+
+    #[test]
+    fn unset_or_blank_profile_api_keys_resolve_to_empty() {
+        assert_eq!(
+            super::resolve_profile_api_key("$env:KOTELI_TEST_PROFILE_KEY_THAT_IS_NEVER_SET"),
+            ""
+        );
+        assert_eq!(super::resolve_profile_api_key("   "), "");
     }
 }

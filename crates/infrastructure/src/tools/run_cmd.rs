@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::process::{CommandPolicy, ProcessRunner};
 use crate::project_path::ProjectPathResolver;
 
-use super::truncate_tool_output;
+use super::render_process_output;
 
 pub struct RunCommand {
     runner: Result<ProcessRunner, String>,
@@ -97,22 +97,7 @@ impl Tool for RunCommand {
             )
             .await
         {
-            Ok(output) => {
-                let mut parts = vec![format!("exit code: {}", output.exit_code)];
-                if !output.stdout.is_empty() {
-                    parts.push(format!(
-                        "stdout:\n{}",
-                        truncate_tool_output(&String::from_utf8_lossy(&output.stdout), 4000)
-                    ));
-                }
-                if !output.stderr.is_empty() {
-                    parts.push(format!(
-                        "stderr:\n{}",
-                        truncate_tool_output(&String::from_utf8_lossy(&output.stderr), 4000)
-                    ));
-                }
-                ToolResult::Text(parts.join("\n\n"))
-            }
+            Ok(output) => ToolResult::Text(render_process_output(&output)),
             Err(error) => ToolResult::Error(error.to_string()),
         }
     }
