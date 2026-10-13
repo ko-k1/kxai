@@ -11,7 +11,10 @@ use crossterm::{
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use ratatui::{Terminal, backend::CrosstermBackend};
+use ratatui::{
+    Terminal,
+    backend::{Backend, CrosstermBackend},
+};
 
 use crate::app::{App, SynchronizedOutputMode};
 use crate::event::{handle_key, handle_mouse, handle_paste};
@@ -549,6 +552,20 @@ where
 
 type BufferedTerminal = Terminal<CrosstermBackend<BufWriter<io::Stdout>>>;
 
+/// Wipe the screen and force the next draw to repaint every cell.
+///
+/// WHY: `Terminal::clear` saves and restores the cursor with a
+/// cursor-position query (`ESC [6n`) and blocks on the reply. It runs inside
+/// the synchronized-output frame, where terminals such as WezTerm hold every
+/// byte until the frame ends, so the reply never arrives and startup fails
+/// with "The cursor position could not be read". For the fullscreen viewport
+/// `resize` clears the same screen and back buffer without that round trip,
+/// and each frame positions the cursor itself, so nothing needs restoring.
+fn reset_screen<B: Backend>(terminal: &mut Terminal<B>) -> Result<(), B::Error> {
+    let area = terminal.size()?.into();
+    terminal.resize(area)
+}
+
 pub fn run(app: &mut App) -> anyhow::Result<()> {
     with_terminal_session(SystemTerminalControl, |session| {
         let writer = BufWriter::with_capacity(TERMINAL_BUFFER_CAPACITY, io::stdout());
@@ -654,7 +671,7 @@ fn run_loop<C: TerminalControl>(
             let draw_started = Instant::now();
             session.synchronized_output(synchronized, || {
                 if clear_pending {
-                    terminal.clear()?;
+                    reset_screen(terminal)?;
                 }
                 terminal.draw(|f| crate::view::draw(f, app))?;
                 Ok(())
@@ -739,6 +756,94 @@ mod tests {
         EventBatch, MAINTENANCE_INTERVAL, clamp_terminal_poll_wait, frame_interval,
     };
     use super::*;
+
+    /// A terminal that never answers a cursor-position query, as WezTerm does
+    /// while a synchronized-output frame is open.
+    struct SilentCursorBackend(ratatui::backend::TestBackend);
+
+    fn never(error: std::convert::Infallible) -> io::Error {
+        match error {}
+    }
+
+    impl ratatui::backend::Backend for SilentCursorBackend {
+        type Error = io::Error;
+
+        fn draw<'a, I>(&mut self, content: I) -> io::Result<()>
+        where
+            I: Iterator<Item = (u16, u16, &'a ratatui::buffer::Cell)>,
+        {
+            self.0.draw(content).map_err(never)
+        }
+
+        fn hide_cursor(&mut self) -> io::Result<()> {
+            self.0.hide_cursor().map_err(never)
+        }
+
+        fn show_cursor(&mut self) -> io::Result<()> {
+            self.0.show_cursor().map_err(never)
+        }
+
+        fn get_cursor_position(&mut self) -> io::Result<ratatui::layout::Position> {
+            Err(io::Error::other(
+                "The cursor position could not be read within a normal duration",
+            ))
+        }
+
+        fn set_cursor_position<P: Into<ratatui::layout::Position>>(
+            &mut self,
+            position: P,
+        ) -> io::Result<()> {
+            self.0.set_cursor_position(position).map_err(never)
+        }
+
+        fn clear(&mut self) -> io::Result<()> {
+            self.0.clear().map_err(never)
+        }
+
+        fn clear_region(&mut self, clear_type: ratatui::backend::ClearType) -> io::Result<()> {
+            self.0.clear_region(clear_type).map_err(never)
+        }
+
+        fn size(&self) -> io::Result<ratatui::layout::Size> {
+            self.0.size().map_err(never)
+        }
+
+        fn window_size(&mut self) -> io::Result<ratatui::backend::WindowSize> {
+            self.0.window_size().map_err(never)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush().map_err(never)
+        }
+    }
+
+    #[test]
+    fn screen_reset_never_queries_the_cursor_and_forces_a_full_repaint() {
+        let backend = SilentCursorBackend(ratatui::backend::TestBackend::new(12, 3));
+        let mut terminal = Terminal::new(backend).unwrap();
+        let paint = |terminal: &mut Terminal<SilentCursorBackend>| {
+            terminal
+                .draw(|f| f.render_widget(ratatui::widgets::Paragraph::new("hello"), f.area()))
+                .map(|_| ())
+        };
+        paint(&mut terminal).unwrap();
+
+        // ratatui's own clear needs the cursor reply the terminal withholds.
+        assert!(terminal.clear().is_err());
+
+        reset_screen(&mut terminal).unwrap();
+        assert_eq!(
+            terminal.backend().0.buffer()[(0, 0)].symbol(),
+            " ",
+            "reset must wipe the screen"
+        );
+        paint(&mut terminal).unwrap();
+        assert_eq!(
+            terminal.backend().0.buffer()[(0, 0)].symbol(),
+            "h",
+            "the next draw must repaint every cell, not diff against stale content"
+        );
+    }
 
     #[test]
     fn frame_schedule_coalesces_event_bursts_without_advancing_maintenance() {
