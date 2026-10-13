@@ -107,8 +107,8 @@ impl ChatModel {
                 // so it reads in live order (prompt, then marker). Footer
                 // entries mirror `turn_footers` in order, so the moved ones
                 // are its tail: re-anchor them past the unsent prompt.
-                let moved_markers = self.take_recovered_prompt_markers();
-                let moved_from = self.turn_footers.len().saturating_sub(moved_markers.len());
+                let (moved_markers, moved_footers) = self.take_recovered_prompt_markers();
+                let moved_from = self.turn_footers.len().saturating_sub(moved_footers);
                 let past_prompt = self.messages.len() + prepared.len();
                 for footer in &mut self.turn_footers[moved_from..] {
                     footer.after_message_count = past_prompt;
@@ -146,26 +146,43 @@ impl ChatModel {
     /// shape older sessions persisted before errors merged their prompt).
     /// Without such a success marker the trailing markers stay put, since
     /// they may close a merged prompt already in history.
-    fn take_recovered_prompt_markers(&mut self) -> Vec<ChatEntry> {
-        if self
-            .entries
-            .iter()
-            .all(|entry| entry.kind == ChatEntryKind::ResponseFooter)
-        {
-            return std::mem::take(&mut self.entries);
+    ///
+    /// Returns the drained rows and how many footers they hold. A marker's
+    /// rows are its work log followed by the footer itself.
+    fn take_recovered_prompt_markers(&mut self) -> (Vec<ChatEntry>, usize) {
+        // WHY: grouped through `turn_footers`, not by scanning entry kinds: a
+        // discarded turn's log renders as ordinary thought/tool rows above
+        // its footer, so a footer-only scan stops at the log and leaves the
+        // `interrupted` marker stranded above the recovered prompt.
+        let rows = |footers: &[TurnFooterAnchor]| -> usize {
+            footers.iter().map(|footer| footer.log.len() + 1).sum()
+        };
+        // INVARIANT: footer groups are the only rows, so all of them move.
+        if rows(&self.turn_footers) == self.entries.len() {
+            return (std::mem::take(&mut self.entries), self.turn_footers.len());
         }
+        let history = self.messages.len();
         let trailing_start = self
-            .entries
+            .turn_footers
             .iter()
-            .rposition(|entry| entry.kind != ChatEntryKind::ResponseFooter)
+            .rposition(|footer| footer.after_message_count < history)
             .map_or(0, |index| index + 1);
-        let last_success = self.entries[trailing_start..]
+        let trailing = &self.turn_footers[trailing_start..];
+        let Some(last_success) = trailing
             .iter()
-            .rposition(|entry| !super::turn_footer_has_status(&entry.text));
-        match last_success {
-            Some(offset) => self.entries.split_off(trailing_start + offset + 1),
-            None => Vec::new(),
+            .rposition(|footer| !super::turn_footer_has_status(&footer.text))
+        else {
+            return (Vec::new(), 0);
+        };
+        let moved = &trailing[last_success + 1..];
+        let moved_rows = rows(moved);
+        // Never split mid-row: rows that don't match the anchors stay put.
+        if moved_rows > self.entries.len() {
+            return (Vec::new(), 0);
         }
+        let moved_footers = moved.len();
+        let start = self.entries.len() - moved_rows;
+        (self.entries.split_off(start), moved_footers)
     }
 
     #[cfg(test)]
