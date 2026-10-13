@@ -3,7 +3,7 @@
   "info": {
     "title": "kotelid HTTP API",
     "version": "1",
-    "description": "Loopback HTTP API of the koteli daemon. It serves only its own origin: a non-loopback Host, or an Origin other than http://<Host>, is refused with 403. Every route except /healthz needs the daemon's client token (see ADR-0009), as a bearer token or the koteli_session cookie that a `koteli dashboard` login link sets. The token is in ~/.koteli/auth/<tcp-port>.token and changes on every daemon start."
+    "description": "Loopback HTTP API of the koteli daemon. It serves only its own origin: a non-loopback Host, or an Origin other than http://<Host>, is refused with 403. Every route except /healthz needs the daemon's client token (see ADR-0009), as a bearer token, or the koteli_session_<http-port> cookie that a `koteli dashboard` login link sets (it carries a per-start session secret, not the token). The token is in ~/.koteli/auth/<tcp-port>.token and changes on every daemon start."
   },
   "servers": [
     {
@@ -36,7 +36,7 @@
             "content": { "text/html": { "schema": { "type": "string" } } }
           },
           "303": {
-            "description": "Login accepted; redirects to / with `Set-Cookie: koteli_session=<token>; HttpOnly; SameSite=Strict; Path=/`.",
+            "description": "Login accepted; redirects to / with `Set-Cookie: koteli_session_<http-port>=<session secret>; HttpOnly; SameSite=Strict; Path=/`.",
             "headers": {
               "Location": { "schema": { "type": "string", "const": "/" } },
               "Set-Cookie": { "schema": { "type": "string" } }
@@ -249,7 +249,7 @@
       "sessionCookie": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "koteli_session",
+        "name": "koteli_session_<http-port>",
         "description": "Set by opening a `koteli dashboard` login link."
       }
     },

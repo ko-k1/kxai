@@ -176,7 +176,21 @@ pub(crate) async fn serve_tcp(
                             shutdown.clone(),
                         ));
                     }
-                    Err(error) => break Err(error),
+                    Err(error) => {
+                        // WHY never fatal: one failed accept used to end the
+                        // whole daemon, every session with it. Exhausted file
+                        // descriptors (likely while agents run tool processes)
+                        // clear as processes exit; a peer that resets before
+                        // the accept is that peer's problem alone.
+                        let Some(delay) = accept_retry_delay(&error) else {
+                            continue;
+                        };
+                        error!(%error, "TCP accept failed; retrying");
+                        tokio::select! {
+                            () = crate::shutdown::requested(&mut shutdown) => break Ok(()),
+                            () = tokio::time::sleep(delay) => {}
+                        }
+                    }
                 }
             }
             joined = connections.join_next(), if !connections.is_empty() => {
@@ -211,6 +225,23 @@ pub(crate) async fn serve_tcp(
         }
     }
     result
+}
+
+/// Backoff before accepting again after `error`; `None` retries at once.
+///
+/// WHY: errors about one connection (reset or aborted before the accept)
+/// say nothing about the listener. Others, like EMFILE/ENFILE, persist for a
+/// moment, so an immediate retry would spin; the pause lets them clear.
+fn accept_retry_delay(error: &std::io::Error) -> Option<Duration> {
+    use std::io::ErrorKind;
+    match error.kind() {
+        ErrorKind::ConnectionAborted
+        | ErrorKind::ConnectionReset
+        | ErrorKind::ConnectionRefused
+        | ErrorKind::Interrupted
+        | ErrorKind::WouldBlock => None,
+        _ => Some(Duration::from_secs(1)),
+    }
 }
 
 fn record_failure(primary: &mut Option<anyhow::Error>, secondary: anyhow::Error) {
@@ -267,6 +298,29 @@ mod tests {
 
     use super::*;
     use crate::test_support;
+
+    #[test]
+    fn accept_errors_retry_instead_of_stopping_the_daemon() {
+        use std::io::{Error, ErrorKind};
+        for (error, expected) in [
+            (Error::from(ErrorKind::ConnectionAborted), None),
+            (Error::from(ErrorKind::ConnectionReset), None),
+            (Error::from(ErrorKind::ConnectionRefused), None),
+            (Error::from(ErrorKind::Interrupted), None),
+            (Error::from(ErrorKind::WouldBlock), None),
+            // EMFILE on Unix, WSAEMFILE on Windows: descriptors run out.
+            #[cfg(unix)]
+            (Error::from_raw_os_error(24), Some(Duration::from_secs(1))),
+            #[cfg(windows)]
+            (
+                Error::from_raw_os_error(10024),
+                Some(Duration::from_secs(1)),
+            ),
+            (Error::other("listener broke"), Some(Duration::from_secs(1))),
+        ] {
+            assert_eq!(accept_retry_delay(&error), expected, "{error}");
+        }
+    }
 
     #[tokio::test]
     async fn tcp_shutdown_joins_connections_and_subscriptions() {

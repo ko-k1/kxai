@@ -37,13 +37,46 @@ use tracing::error;
 
 use crate::auth::AuthToken;
 
-/// Cookie a browser holds after opening a dashboard login link.
-const SESSION_COOKIE: &str = "koteli_session";
+/// Name prefix of the cookie a browser holds after opening a dashboard login
+/// link; the daemon's HTTP port completes it.
+const SESSION_COOKIE_PREFIX: &str = "koteli_session_";
+
+/// The dashboard's session cookie: its name and the secret it carries.
+///
+/// WHY its own name and secret: browsers scope cookies by host, not port.
+/// Every daemon on 127.0.0.1 shared one `koteli_session` cookie, so a second
+/// dashboard's login logged the first one out, and every local HTTP server
+/// the browser visited received it — while its value was the daemon token,
+/// which also opens the TCP API. A per-port name keeps daemons apart, and a
+/// secret drawn at each start confines a leaked cookie to this dashboard.
+#[derive(Clone)]
+struct SessionCookie {
+    name: String,
+    secret: AuthToken,
+}
+
+impl SessionCookie {
+    fn for_port(port: u16) -> std::io::Result<Self> {
+        Ok(Self {
+            name: format!("{SESSION_COOKIE_PREFIX}{port}"),
+            secret: AuthToken::generate().map_err(std::io::Error::other)?,
+        })
+    }
+
+    fn header(&self) -> String {
+        format!(
+            "{}={}; HttpOnly; SameSite=Strict; Path=/",
+            self.name,
+            self.secret.as_str()
+        )
+    }
+}
 
 #[derive(Clone)]
 struct HttpState {
     application: Arc<DaemonApplication>,
     token: AuthToken,
+    cookie: SessionCookie,
     shutdown: watch::Receiver<bool>,
 }
 
@@ -82,9 +115,11 @@ pub async fn serve_http(
     token: AuthToken,
     shutdown: watch::Receiver<bool>,
 ) -> std::io::Result<()> {
+    let cookie = SessionCookie::for_port(listener.local_addr()?.port())?;
     let state = HttpState {
         application,
         token,
+        cookie,
         shutdown: shutdown.clone(),
     };
     axum::serve(listener, router(state))
@@ -136,13 +171,15 @@ async fn require_session(State(state): State<HttpState>, request: Request, next:
     if request.uri().path() == HEALTH_PATH {
         return next.run(request).await;
     }
-    match session(request.uri(), request.headers(), &state.token) {
+    match session(
+        request.uri(),
+        request.headers(),
+        &state.token,
+        &state.cookie,
+    ) {
         Session::Valid => next.run(request).await,
         Session::Login => {
-            let cookie = format!(
-                "{SESSION_COOKIE}={}; HttpOnly; SameSite=Strict; Path=/",
-                state.token.as_str()
-            );
+            let cookie = state.cookie.header();
             let mut response = StatusCode::SEE_OTHER.into_response();
             let headers = response.headers_mut();
             headers.insert(LOCATION, HeaderValue::from_static("/"));
@@ -165,7 +202,7 @@ const LOGIN_HELP: &str = "<!doctype html><title>koteli</title>\
 <p>This dashboard needs a login link. Run <code>koteli-cli dashboard</code> and \
 open the link it prints.</p>";
 
-fn session(uri: &Uri, headers: &HeaderMap, token: &AuthToken) -> Session {
+fn session(uri: &Uri, headers: &HeaderMap, token: &AuthToken, cookie: &SessionCookie) -> Session {
     if uri.path() == "/"
         && let Some(candidate) = uri.query().and_then(|query| query_value(query, "token"))
     {
@@ -179,17 +216,15 @@ fn session(uri: &Uri, headers: &HeaderMap, token: &AuthToken) -> Session {
         .get(AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "));
-    let cookie = headers
+    let session_cookie = headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
-        .filter_map(|pair| pair.trim().strip_prefix(SESSION_COOKIE)?.strip_prefix('='));
-    if bearer
-        .into_iter()
-        .chain(cookie)
-        .any(|candidate| token.matches(candidate))
-    {
+        .filter_map(|pair| pair.trim().split_once('='))
+        .filter(|(name, _)| *name == cookie.name)
+        .any(|(_, value)| cookie.secret.matches(value));
+    if session_cookie || bearer.is_some_and(|candidate| token.matches(candidate)) {
         Session::Valid
     } else {
         Session::Missing
@@ -551,6 +586,13 @@ mod tests {
     use crate::handler::dispatch_request;
     use crate::test_support;
 
+    fn test_cookie() -> SessionCookie {
+        SessionCookie {
+            name: "koteli_session_42138".into(),
+            secret: AuthToken::fixed("session-secret"),
+        }
+    }
+
     #[tokio::test]
     async fn tcp_and_http_controllers_share_typed_use_cases() {
         let (_project_root, runtime, application) = test_support::daemon().await;
@@ -558,6 +600,7 @@ mod tests {
         let state = HttpState {
             application: application.clone(),
             token: test_support::token(),
+            cookie: test_cookie(),
             shutdown,
         };
 
@@ -611,6 +654,7 @@ mod tests {
         let state = HttpState {
             application: application.clone(),
             token: test_support::token(),
+            cookie: test_cookie(),
             shutdown,
         };
         let tcp = dispatch_request(
@@ -797,17 +841,35 @@ mod tests {
             ),
             (
                 "/api/tasks",
-                headers(&[(COOKIE, "koteli_session=test-token")]),
+                headers(&[(COOKIE, "koteli_session_42138=session-secret")]),
                 Session::Valid,
             ),
             (
                 "/api/tasks",
-                headers(&[(COOKIE, "theme=dark; koteli_session=test-token")]),
+                headers(&[(COOKIE, "theme=dark; koteli_session_42138=session-secret")]),
                 Session::Valid,
             ),
             (
                 "/api/tasks",
-                headers(&[(COOKIE, "koteli_session=wrong")]),
+                headers(&[(COOKIE, "koteli_session_42138=wrong")]),
+                Session::Missing,
+            ),
+            // The daemon token is not a session secret: a cookie never
+            // carries what opens the TCP API.
+            (
+                "/api/tasks",
+                headers(&[(COOKIE, "koteli_session_42138=test-token")]),
+                Session::Missing,
+            ),
+            // Another daemon's (port's) cookie, or the old shared name.
+            (
+                "/api/tasks",
+                headers(&[(COOKIE, "koteli_session_42999=session-secret")]),
+                Session::Missing,
+            ),
+            (
+                "/api/tasks",
+                headers(&[(COOKIE, "koteli_session=session-secret")]),
                 Session::Missing,
             ),
             (
@@ -827,13 +889,14 @@ mod tests {
             ),
             (
                 "/",
-                headers(&[(COOKIE, "koteli_session=test-token")]),
+                headers(&[(COOKIE, "koteli_session_42138=session-secret")]),
                 Session::Valid,
             ),
         ];
+        let cookie = test_cookie();
         for (path, headers, expected) in cases {
             assert_eq!(
-                &session(&uri(path), headers, &token),
+                &session(&uri(path), headers, &token, &cookie),
                 expected,
                 "{path} {headers:?}"
             );
@@ -872,23 +935,34 @@ mod tests {
             .lines()
             .find(|line| line.to_ascii_lowercase().starts_with("set-cookie:"))
             .expect("the login sets a session cookie");
-        for attribute in [
-            "koteli_session=test-token",
-            "HttpOnly",
-            "SameSite=Strict",
-            "Path=/",
-        ] {
+        let name = format!("koteli_session_{}=", address.port());
+        for attribute in [name.as_str(), "HttpOnly", "SameSite=Strict", "Path=/"] {
             assert!(cookie.contains(attribute), "{cookie}");
         }
+        assert!(
+            !cookie.contains("test-token"),
+            "the token must not be the cookie: {cookie}"
+        );
+        let pair = cookie
+            .split_once(':')
+            .and_then(|(_, value)| value.trim().split(';').next())
+            .unwrap()
+            .to_owned();
 
-        let with_cookie = raw_request(
+        let with_cookie =
+            raw_request(address, "GET", "/api/status", &[&format!("Cookie: {pair}")]).await;
+        assert!(with_cookie.starts_with("HTTP/1.1 200"), "{with_cookie}");
+        let with_token_cookie = raw_request(
             address,
             "GET",
             "/api/status",
-            &["Cookie: koteli_session=test-token"],
+            &[&format!("Cookie: {name}test-token")],
         )
         .await;
-        assert!(with_cookie.starts_with("HTTP/1.1 200"), "{with_cookie}");
+        assert!(
+            with_token_cookie.starts_with("HTTP/1.1 401"),
+            "{with_token_cookie}"
+        );
 
         shutdown_tx.send(true).unwrap();
         server.await.unwrap().unwrap();

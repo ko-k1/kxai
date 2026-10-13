@@ -20,6 +20,14 @@ impl Runtime {
         let task_id = task.id;
         let agent_id = AgentId::new();
         self.transition_task(task_id, TaskState::Running).await?;
+        // WHY at first dispatch: the budget limits agent and workflow
+        // execution (docs/core/task-system.md). Started at submission, time
+        // spent queued for a worker or a dependency was charged to it, and a
+        // long wait failed the task with a zero budget before it ever ran.
+        // A retry keeps the first start, so the budget spans all attempts.
+        self.task_started_at
+            .entry(task_id)
+            .or_insert_with(Instant::now);
 
         let creation_timeout = self.remaining_task_time(&task);
         let behavior = match tokio::time::timeout(

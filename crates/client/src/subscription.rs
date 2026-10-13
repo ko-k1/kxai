@@ -1,10 +1,16 @@
 use std::collections::VecDeque;
 
+use koteli_protocol::frame::MAX_FRAME_BYTES;
 use koteli_protocol::{
-    DaemonEndpoint, EventFrame, EventGap, RequestEnvelope, RpcMethod, SubscribeFilter,
-    SubscriptionFrame, UnsubscribeParams, UnsubscribeResult,
+    DaemonEndpoint, EventFrame, EventGap, ProtocolError, RequestEnvelope, RpcMethod,
+    SubscribeFilter, SubscriptionFrame, UnsubscribeParams, UnsubscribeResult,
 };
+use serde_json::Value;
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
+
+/// Bytes reserved before each socket read of a subscription stream.
+const READ_CHUNK_BYTES: usize = 8 * 1024;
 
 use crate::client::DaemonClient;
 use crate::connection;
@@ -38,6 +44,8 @@ pub struct EventStream {
     pub(crate) last_cursor: Option<u64>,
     pub(crate) pending_frames: VecDeque<SubscriptionFrame>,
     pub(crate) endpoint: DaemonEndpoint,
+    /// Bytes read from `stream` that do not yet form a whole frame.
+    read_buf: Vec<u8>,
 }
 
 impl EventStream {
@@ -56,6 +64,7 @@ impl EventStream {
             last_cursor: None,
             pending_frames: VecDeque::new(),
             endpoint,
+            read_buf: Vec::new(),
         }
     }
 
@@ -90,10 +99,14 @@ impl EventStream {
     }
 
     /// Read the next event frame from this subscription.
+    ///
+    /// Cancel-safe: dropping the future mid-frame keeps the bytes read so far,
+    /// so it can race other work in `tokio::select!`.
     pub async fn recv(&mut self) -> Result<Option<EventFrame>, ClientError> {
         let frame = match self.pending_frames.pop_front() {
             Some(frame) => Some(frame),
-            None => connection::recv_frame(&mut self.stream)
+            None => self
+                .next_value()
                 .await?
                 .map(Self::decode_frame)
                 .transpose()?,
@@ -127,7 +140,7 @@ impl EventStream {
         );
         connection::send_frame(&mut self.stream, &request).await?;
         loop {
-            let Some(value) = connection::recv_frame(&mut self.stream).await? else {
+            let Some(value) = self.next_value().await? else {
                 return Err(ClientError::ConnectionClosed);
             };
             if let Ok(frame) = serde_json::from_value::<SubscriptionFrame>(value.clone()) {
@@ -142,6 +155,62 @@ impl EventStream {
             self.validate_subscription_id(result.unsubscribed)?;
             return Ok(());
         }
+    }
+
+    /// Read the next length-prefixed JSON frame, buffering partial reads.
+    ///
+    /// WHY: `frame::recv_frame` reads in several `read_exact` steps, and a
+    /// cancelled step discards what it consumed; the next read then parses
+    /// body bytes as a length prefix (the TUI's command/event `select!` hit
+    /// this as a spurious "frame too large" disconnect). Here the only await
+    /// is `read_buf`, which is cancel-safe, and frames decode from `read_buf`.
+    /// EOF before any byte is `None`; EOF mid-frame is an I/O error.
+    async fn next_value(&mut self) -> Result<Option<Value>, ClientError> {
+        loop {
+            if let Some(value) = self.take_buffered_frame()? {
+                return Ok(Some(value));
+            }
+            self.read_buf.reserve(READ_CHUNK_BYTES);
+            let read = self
+                .stream
+                .read_buf(&mut self.read_buf)
+                .await
+                .map_err(|error| ClientError::from(ProtocolError::from(error)))?;
+            if read == 0 {
+                if self.read_buf.is_empty() {
+                    return Ok(None);
+                }
+                return Err(ProtocolError::from(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "subscription closed mid-frame",
+                ))
+                .into());
+            }
+        }
+    }
+
+    /// Split one whole frame off the front of `read_buf`, if one is there.
+    fn take_buffered_frame(&mut self) -> Result<Option<Value>, ClientError> {
+        let len = match self.read_buf.as_slice() {
+            [a, b, c, d, ..] => u32::from_le_bytes([*a, *b, *c, *d]) as usize,
+            _ => return Ok(None),
+        };
+        // INVARIANT: rejected before buffering the body, as `recv_frame` does.
+        if len > MAX_FRAME_BYTES {
+            return Err(ProtocolError::FrameTooLarge {
+                len,
+                max: MAX_FRAME_BYTES,
+            }
+            .into());
+        }
+        let end = 4 + len;
+        if self.read_buf.len() < end {
+            return Ok(None);
+        }
+        let value = serde_json::from_slice(&self.read_buf[4..end])
+            .map_err(|error| ClientError::from(ProtocolError::from(error)))?;
+        self.read_buf.drain(..end);
+        Ok(Some(value))
     }
 
     fn decode_frame(value: serde_json::Value) -> Result<SubscriptionFrame, ClientError> {
@@ -294,6 +363,74 @@ mod tests {
         assert_eq!(queued.cursor, 31);
         assert_eq!(stream.checkpoint().next_cursor, 32);
         server.await.unwrap();
+    }
+
+    fn event_frame_bytes(subscription_id: u64, cursor: u64) -> Vec<u8> {
+        let json = serde_json::to_vec(&SubscriptionFrame::Event(Box::new(EventFrame {
+            subscription_id,
+            cursor,
+            event: record(),
+        })))
+        .unwrap();
+        let mut bytes = (json.len() as u32).to_le_bytes().to_vec();
+        bytes.extend(json);
+        bytes
+    }
+
+    #[tokio::test]
+    async fn recv_cancelled_mid_frame_resumes_without_losing_bytes() {
+        use tokio::io::AsyncWriteExt;
+        let (mut stream, mut server) = connected_stream(9, 1).await;
+        let first = event_frame_bytes(9, 1);
+        let second = event_frame_bytes(9, 2);
+        let (sent_half, release) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            server.write_all(&first[..first.len() / 2]).await.unwrap();
+            sent_half.send(()).unwrap();
+            release_rx.await.unwrap();
+            server.write_all(&first[first.len() / 2..]).await.unwrap();
+            server.write_all(&second).await.unwrap();
+            server
+        });
+        release.await.unwrap();
+
+        // A competing select! branch wins while the first frame is half read.
+        tokio::select! {
+            biased;
+            () = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+            _ = stream.recv() => panic!("the frame is still in flight"),
+        }
+        release_tx.send(()).unwrap();
+
+        assert_eq!(stream.recv().await.unwrap().unwrap().cursor, 1);
+        assert_eq!(stream.recv().await.unwrap().unwrap().cursor, 2);
+        drop(server.await.unwrap());
+        assert!(stream.recv().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn recv_rejects_oversized_and_truncated_frames() {
+        use tokio::io::AsyncWriteExt;
+        let (mut stream, mut server) = connected_stream(9, 1).await;
+        server
+            .write_all(&((MAX_FRAME_BYTES as u32) + 1).to_le_bytes())
+            .await
+            .unwrap();
+        assert!(matches!(
+            stream.recv().await.unwrap_err(),
+            ClientError::FrameTooLarge { .. }
+        ));
+
+        let (mut stream, mut server) = connected_stream(9, 1).await;
+        let frame = event_frame_bytes(9, 1);
+        server.write_all(&frame[..frame.len() - 3]).await.unwrap();
+        drop(server);
+        let error = stream.recv().await.unwrap_err();
+        assert!(
+            !matches!(error, ClientError::FrameTooLarge { .. }),
+            "truncated frame must be an I/O failure: {error:?}"
+        );
     }
 
     #[tokio::test]

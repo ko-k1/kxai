@@ -61,7 +61,6 @@ impl Runtime {
             }
             scheduler.dependencies_satisfied(task_id)
         };
-        self.task_started_at.insert(task_id, Instant::now());
 
         let failed_dependency = self.failed_dependency(&task).await;
         if let Some((dependency, reason)) = failed_dependency {

@@ -294,23 +294,46 @@ pub(crate) async fn run_bounded_output(
         .ok_or_else(|| ProcessError::Io("child stderr was not captured".into()))?;
 
     let operation = async {
-        let wait = async {
-            child
-                .wait()
-                .await
-                .map_err(|error| ProcessError::Io(error.to_string()))
-        };
-        let capture = async {
-            tokio::try_join!(
-                read_bounded_stream(stdout, "stdout", max_stream_bytes),
-                read_bounded_stream(stderr, "stderr", max_stream_bytes)
-            )
-        };
-        let (status, (stdout, stderr)) = tokio::try_join!(wait, capture)?;
+        let (mut stdout, mut stderr) = (Some(stdout), Some(stderr));
+        let (mut stdout_bytes, mut stderr_bytes) = (Vec::new(), Vec::new());
+        let (mut stdout_chunk, mut stderr_chunk) = ([0_u8; 8192], [0_u8; 8192]);
+        let mut status = None;
+        let mut drain_deadline = None;
+        // WHY one loop instead of joining "wait" with "read to EOF": a
+        // background grandchild (`server &`, a forking test runner) inherits
+        // the pipes and holds them open after the command itself exits, so
+        // EOF never comes and a finished command was reported as a timeout.
+        // After exit, output is drained only for `OUTPUT_DRAIN_GRACE`.
+        while status.is_none() || stdout.is_some() || stderr.is_some() {
+            tokio::select! {
+                read = read_open(&mut stdout, &mut stdout_chunk) => {
+                    let read = read.map_err(|error| ProcessError::Io(error.to_string()))?;
+                    if read == 0 {
+                        stdout = None;
+                    } else {
+                        append_bounded(&mut stdout_bytes, &stdout_chunk[..read], "stdout", max_stream_bytes)?;
+                    }
+                }
+                read = read_open(&mut stderr, &mut stderr_chunk) => {
+                    let read = read.map_err(|error| ProcessError::Io(error.to_string()))?;
+                    if read == 0 {
+                        stderr = None;
+                    } else {
+                        append_bounded(&mut stderr_bytes, &stderr_chunk[..read], "stderr", max_stream_bytes)?;
+                    }
+                }
+                exited = child.wait(), if status.is_none() => {
+                    status = Some(exited.map_err(|error| ProcessError::Io(error.to_string()))?);
+                    drain_deadline = Some(tokio::time::Instant::now() + OUTPUT_DRAIN_GRACE);
+                }
+                () = sleep_until_some(drain_deadline) => break,
+            }
+        }
+        let status = status.ok_or_else(|| ProcessError::Io("child exit status was lost".into()))?;
         Ok::<CapturedOutput, ProcessError>(CapturedOutput {
             status,
-            stdout,
-            stderr,
+            stdout: stdout_bytes,
+            stderr: stderr_bytes,
         })
     };
 
@@ -327,29 +350,48 @@ pub(crate) async fn run_bounded_output(
     }
 }
 
-async fn read_bounded_stream(
-    mut stream: impl AsyncRead + Unpin,
+/// How long output is still drained after the child exits.
+///
+/// WHY bounded: pipes held open by a background grandchild never reach EOF;
+/// output written before the exit is normally already buffered in the pipe.
+const OUTPUT_DRAIN_GRACE: Duration = Duration::from_millis(500);
+
+/// Read from `stream` while it is open; a closed stream never resolves.
+///
+/// WHY: `select!` builds every branch's future even when disabled, so the
+/// closed case must be a pending future rather than an unwrap. `read` is
+/// cancel-safe, so a losing branch drops no bytes.
+async fn read_open(
+    stream: &mut Option<impl AsyncRead + Unpin>,
+    chunk: &mut [u8],
+) -> std::io::Result<usize> {
+    match stream {
+        Some(stream) => stream.read(chunk).await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn sleep_until_some(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+fn append_bounded(
+    output: &mut Vec<u8>,
+    chunk: &[u8],
     stream_name: &'static str,
     limit: usize,
-) -> Result<Vec<u8>, ProcessError> {
-    let mut output = Vec::new();
-    let mut chunk = [0_u8; 8192];
-    loop {
-        let read = stream
-            .read(&mut chunk)
-            .await
-            .map_err(|error| ProcessError::Io(error.to_string()))?;
-        if read == 0 {
-            return Ok(output);
-        }
-        if output.len().saturating_add(read) > limit {
-            return Err(ProcessError::OutputLimitExceeded {
-                stream: stream_name,
-                limit,
-            });
-        }
-        output.extend_from_slice(&chunk[..read]);
+) -> Result<(), ProcessError> {
+    if output.len().saturating_add(chunk.len()) > limit {
+        return Err(ProcessError::OutputLimitExceeded {
+            stream: stream_name,
+            limit,
+        });
     }
+    output.extend_from_slice(chunk);
+    Ok(())
 }
 
 async fn terminate_child(child: &mut tokio::process::Child) {
@@ -385,11 +427,8 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use tokio::io::AsyncWriteExt;
-
     use super::{
-        CommandPolicy, ProcessError, ProcessRunner, ShellPolicy, read_bounded_stream,
-        run_bounded_output,
+        CommandPolicy, ProcessError, ProcessRunner, ShellPolicy, append_bounded, run_bounded_output,
     };
     use crate::project_path::ProjectPathResolver;
 
@@ -516,16 +555,13 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn output_capture_rejects_bytes_beyond_the_limit() {
-        let (mut writer, reader) = tokio::io::duplex(64);
-        let write = tokio::spawn(async move {
-            writer.write_all(&[b'x'; 33]).await.unwrap();
-        });
+    #[test]
+    fn output_capture_rejects_bytes_beyond_the_limit() {
+        let mut output = Vec::new();
+        append_bounded(&mut output, &[b'x'; 32], "stdout", 32).unwrap();
+        let error = append_bounded(&mut output, b"x", "stdout", 32).unwrap_err();
 
-        let error = read_bounded_stream(reader, "stdout", 32).await.unwrap_err();
-        write.await.unwrap();
-
+        assert_eq!(output.len(), 32);
         assert!(matches!(
             error,
             ProcessError::OutputLimitExceeded {
@@ -533,6 +569,23 @@ mod tests {
                 limit: 32
             }
         ));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn finished_command_is_not_held_open_by_a_background_grandchild() {
+        let mut command = tokio::process::Command::new("sh");
+        command.args(["-c", "sleep 5 & echo done; echo warn >&2"]);
+        let started = std::time::Instant::now();
+
+        let output = run_bounded_output(command, Duration::from_secs(3), 1024)
+            .await
+            .expect("a command that exited must not time out");
+
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"done\n");
+        assert_eq!(output.stderr, b"warn\n");
     }
 
     #[tokio::test]

@@ -66,6 +66,14 @@ impl Runtime {
     async fn handle_agent_completed(&mut self, output: AgentOutput) -> Result<(), SystemError> {
         let task_id = output.task_id;
         let agent_id = output.agent_id;
+        // WHY before the registry check: cancellation unregisters the agent
+        // and only asks it to stop; an agent that finishes its step anyway
+        // completes a task it no longer owns. That is expected, not a broken
+        // invariant (which published a second, bogus `TaskFailed`).
+        if self.task_state(task_id).await == Some(TaskState::Cancelled) {
+            self.remove_agents_for_task(task_id).await;
+            return Ok(());
+        }
         let registered_task = self.running_agents.read().await.get(&agent_id).copied();
         if registered_task != Some(task_id) {
             return Err(SystemError::Internal(format!(
@@ -74,10 +82,6 @@ impl Runtime {
         }
 
         match self.task_state(task_id).await {
-            Some(TaskState::Cancelled) => {
-                self.remove_agents_for_task(task_id).await;
-                return Ok(());
-            }
             Some(TaskState::Running) => {}
             Some(state) => {
                 return Err(SystemError::Internal(format!(

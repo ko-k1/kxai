@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io;
 use std::path::Path;
 
@@ -140,6 +141,65 @@ impl SessionStore {
         .map_err(io::Error::other)
     }
 
+    /// The catalog to write: the current file with only this instance's
+    /// change from `previous` to `next` applied on top.
+    ///
+    /// WHY: several TUIs share one `sessions.json`, and each holds the
+    /// catalog it last read. Writing that copy back whole dropped sessions
+    /// another instance created since — still on disk, but listed nowhere.
+    /// Sessions this instance removed stay removed; ones it added or changed
+    /// replace the file's; every other entry is the file's own. A missing or
+    /// unreadable file falls back to `previous`, the old whole-copy behavior.
+    pub(super) fn reconciled_index(
+        &self,
+        previous: &[SessionInfo],
+        next: &[SessionInfo],
+    ) -> Vec<SessionInfo> {
+        let same = |left: &SessionInfo, right: &SessionInfo| {
+            serde_json::to_value(left).ok() == serde_json::to_value(right).ok()
+        };
+        let removed: HashSet<Uuid> = previous
+            .iter()
+            .filter(|old| !next.iter().any(|new| new.id == old.id))
+            .map(|old| old.id)
+            .collect();
+        let changed: Vec<&SessionInfo> = next
+            .iter()
+            .filter(|new| {
+                !previous
+                    .iter()
+                    .any(|old| old.id == new.id && same(old, new))
+            })
+            .collect();
+        // A missing file means no instance has written one, so nothing on
+        // disk can be lost and `previous` is the catalog.
+        let on_disk = self
+            .sessions_file
+            .exists()
+            .then(|| Self::load_index_result(&self.sessions_file).ok())
+            .flatten();
+        let mut merged = match on_disk {
+            Some((sessions, _)) => sessions,
+            None => previous.to_vec(),
+        };
+        merged.retain(|session| !removed.contains(&session.id));
+        for session in changed {
+            match merged.iter_mut().find(|existing| existing.id == session.id) {
+                Some(existing) => *existing = session.clone(),
+                None => merged.push(session.clone()),
+            }
+        }
+        merged
+    }
+
+    /// Persist an in-place edit of `self.sessions` made from `previous`.
+    fn save_index_change(&mut self, previous: &[SessionInfo]) -> io::Result<()> {
+        let merged = self.reconciled_index(previous, &self.sessions);
+        self.write_sessions(&merged)?;
+        self.sessions = merged;
+        Ok(())
+    }
+
     fn write_sessions(&self, sessions: &[SessionInfo]) -> io::Result<()> {
         atomic_write(&self.sessions_file, &Self::serialize_index(sessions)?)
     }
@@ -223,6 +283,7 @@ impl SessionStore {
             return Ok(());
         }
 
+        let previous = self.sessions.clone();
         for id in &placeholder_ids {
             let path = self.sessions_dir.join(id.to_string());
             match std::fs::remove_dir_all(&path) {
@@ -239,7 +300,7 @@ impl SessionStore {
         {
             self.current_id = None;
         }
-        self.save_index_result()
+        self.save_index_change(&previous)
     }
 
     fn is_placeholder_session(&self, info: &SessionInfo) -> bool {
@@ -332,9 +393,10 @@ impl SessionStore {
         };
         std::fs::create_dir_all(self.sessions_dir.join(id.to_string()))?;
         let previous_current = self.current_id;
+        let previous = self.sessions.clone();
         self.sessions.push(info);
         self.current_id = Some(id);
-        if let Err(error) = self.save_index_result() {
+        if let Err(error) = self.save_index_change(&previous) {
             self.sessions.pop();
             self.current_id = previous_current;
             let _ = std::fs::remove_dir(self.sessions_dir.join(id.to_string()));
@@ -412,6 +474,7 @@ impl SessionStore {
         let mut sessions = self.sessions.clone();
         update(&mut sessions[index]);
         sessions[index].updated_at = Utc::now();
+        let sessions = self.reconciled_index(&self.sessions, &sessions);
         self.write_sessions(&sessions)?;
         self.sessions = sessions;
         Ok(())
@@ -435,6 +498,7 @@ impl SessionStore {
             return false;
         }
 
+        let sessions = self.reconciled_index(&self.sessions, &sessions);
         if let Err(error) = self.write_sessions(&sessions) {
             tracing::error!(
                 %session_id,
