@@ -1079,6 +1079,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn coordinator_cancellation_never_waits_on_its_own_full_command_queue() {
+        let (_bus, mut runtime) = slow_runtime(Duration::from_secs(60));
+        let coordinator = AgentId::new();
+        let mut parent = task();
+        parent.state = TaskState::Running;
+        let mut running_child = task();
+        running_child.owner = Some(coordinator);
+        let mut merged_child = task();
+        merged_child.owner = Some(coordinator);
+        merged_child.state = TaskState::Merged;
+        let (parent_id, running_id, merged_id) = (parent.id, running_child.id, merged_child.id);
+        {
+            let mut tasks = runtime.tasks.write().await;
+            for task in [parent, running_child, merged_child] {
+                tasks.insert(task.id, task);
+            }
+        }
+        runtime
+            .running_agents
+            .write()
+            .await
+            .insert(coordinator, parent_id);
+        let (mailbox, _mailbox_rx) = mpsc::channel(1);
+        runtime
+            .agent_mailboxes
+            .write()
+            .await
+            .insert(coordinator, mailbox);
+        // No actor drains the queue here, exactly as while it runs this cancel.
+        while runtime
+            .cmd_tx
+            .try_send(RuntimeCommand::Snapshot {
+                reply: oneshot::channel().0,
+            })
+            .is_ok()
+        {}
+
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            runtime.handle_cancel_task(parent_id),
+        )
+        .await
+        .expect("cancellation blocked on the runtime's own command queue")
+        .unwrap();
+
+        let tasks = runtime.tasks.read().await;
+        assert_eq!(tasks[&parent_id].state, TaskState::Cancelled);
+        assert_eq!(tasks[&running_id].state, TaskState::Cancelled);
+        assert_eq!(tasks[&merged_id].state, TaskState::Merged);
+    }
+
+    #[tokio::test]
     async fn failed_dependency_cancels_registered_dependent() {
         let fatal_failure = Ok(WorkflowResult::ValidationFailed {
             results: vec![ValidationResult {
