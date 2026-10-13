@@ -5,6 +5,7 @@ mod subscription;
 mod workspace;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use koteli_application::daemon::DaemonApplication;
 use koteli_protocol::frame as transport;
@@ -30,16 +31,34 @@ pub(crate) async fn dispatch_request(
     dispatch::dispatch(request, state).await
 }
 
+/// How long a new connection has to authenticate before it is closed.
+///
+/// WHY: a peer that never authenticates must not hold a connection (and a
+/// partly received frame of up to `MAX_FRAME_BYTES`) open indefinitely.
+const AUTHENTICATION_DEADLINE: Duration = Duration::from_secs(10);
+
 /// Serve one TCP client until it disconnects or daemon shutdown is requested.
 ///
-/// The first request must authenticate with `token`; see [`authenticate`].
+/// The first request must authenticate with `token`, within
+/// [`AUTHENTICATION_DEADLINE`]; see [`authenticate`].
 pub async fn handle_connection(
     stream: TcpStream,
     state: Arc<DaemonApplication>,
     token: AuthToken,
+    shutdown: watch::Receiver<bool>,
+) {
+    serve_connection(stream, state, token, shutdown, AUTHENTICATION_DEADLINE).await;
+}
+
+async fn serve_connection(
+    stream: TcpStream,
+    state: Arc<DaemonApplication>,
+    token: AuthToken,
     mut shutdown: watch::Receiver<bool>,
+    authentication_deadline: Duration,
 ) {
     let mut authenticated = false;
+    let authenticate_by = tokio::time::Instant::now() + authentication_deadline;
     let (reader, writer) = stream.into_split();
     let writer = Arc::new(Mutex::new(writer));
     let mut reader = BufReader::new(reader);
@@ -52,6 +71,10 @@ pub async fn handle_connection(
         let frame = tokio::select! {
             () = crate::shutdown::requested(&mut shutdown) => {
                 info!("closing client connection for daemon shutdown");
+                break;
+            }
+            () = tokio::time::sleep_until(authenticate_by), if !authenticated => {
+                warn!("closing client connection that did not authenticate in time");
                 break;
             }
             frame = transport::recv_frame(&mut reader) => frame,
@@ -76,14 +99,17 @@ pub async fn handle_connection(
                     ProtocolErrorCode::InvalidRequest,
                     format!("invalid request: {error}"),
                 );
-                if send_response(&writer, &response).await.is_err() {
+                // WHY close before authentication: an unauthenticated peer
+                // gets one answer, whatever it sent, so it cannot use the
+                // socket to probe the protocol.
+                if send_response(&writer, &response).await.is_err() || !authenticated {
                     break;
                 }
                 continue;
             }
         };
         if let Some(response) = unsupported_version_response(&request) {
-            if send_response(&writer, &response).await.is_err() {
+            if send_response(&writer, &response).await.is_err() || !authenticated {
                 break;
             }
             continue;
@@ -220,6 +246,80 @@ mod tests {
 
     use super::*;
     use crate::test_support;
+
+    #[tokio::test]
+    async fn unauthenticated_peers_get_one_answer_and_a_deadline() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (_shutdown_tx, shutdown_rx) = watch::channel(false);
+        let server = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(serve_connection(
+                    stream,
+                    application.clone(),
+                    test_support::token(),
+                    shutdown_rx.clone(),
+                    Duration::from_millis(200),
+                ));
+            }
+        });
+        async fn answer(client: &mut TcpStream) -> ResponseEnvelope {
+            serde_json::from_value(frame::recv_frame(client).await.unwrap().unwrap()).unwrap()
+        }
+        async fn closed(client: &mut TcpStream) -> bool {
+            let next = tokio::time::timeout(Duration::from_secs(2), frame::recv_frame(client));
+            matches!(next.await, Ok(Ok(None) | Err(_)))
+        }
+
+        // A malformed request before authentication: one answer, then closed.
+        let mut client = TcpStream::connect(address).await.unwrap();
+        frame::send_frame(&mut client, &serde_json::json!({ "not": "an envelope" }))
+            .await
+            .unwrap();
+        assert_eq!(
+            answer(&mut client).await.error_code,
+            Some(ProtocolErrorCode::InvalidRequest)
+        );
+        assert!(closed(&mut client).await);
+
+        // A silent peer is closed once the deadline passes.
+        let mut silent = TcpStream::connect(address).await.unwrap();
+        assert!(closed(&mut silent).await);
+
+        // Authenticated in time: the deadline no longer applies, and a
+        // malformed request is answered without closing the connection.
+        let mut client = TcpStream::connect(address).await.unwrap();
+        frame::send_frame(
+            &mut client,
+            &RequestEnvelope::new(
+                0,
+                RpcMethod::Authenticate.to_string(),
+                serde_json::json!({ "token": test_support::TEST_TOKEN }),
+            ),
+        )
+        .await
+        .unwrap();
+        assert!(answer(&mut client).await.error.is_none());
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        frame::send_frame(&mut client, &serde_json::json!({ "not": "an envelope" }))
+            .await
+            .unwrap();
+        assert_eq!(
+            answer(&mut client).await.error_code,
+            Some(ProtocolErrorCode::InvalidRequest)
+        );
+        let status = RequestEnvelope::new(
+            1,
+            RpcMethod::DaemonStatus.to_string(),
+            serde_json::Value::Null,
+        );
+        frame::send_frame(&mut client, &status).await.unwrap();
+        assert!(answer(&mut client).await.error.is_none());
+
+        server.abort();
+        runtime.shutdown().await.unwrap();
+    }
 
     #[tokio::test]
     async fn connections_must_authenticate_before_anything_else() {
