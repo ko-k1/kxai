@@ -32,6 +32,21 @@ fn is_whitespace(grapheme: &str) -> bool {
     grapheme.chars().all(char::is_whitespace)
 }
 
+/// Whether a line may break between `before` and `after` without a space.
+///
+/// WHY: CJK text has no spaces, so a space-only wrapper falls back to the
+/// last space it saw — stranding a list bullet or an English word on its
+/// own row. Wide (CJK) cells may break between each other, except where
+/// line-start/line-end punctuation rules (kinsoku) forbid it.
+fn wide_break_before(before: &str, after: &str) -> bool {
+    const NO_LINE_START: &str =
+        "、。，．・：；？！ー）」』】〕〉》｝］〙〗ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ々";
+    const NO_LINE_END: &str = "（「『【〔〈《｛［〘〖";
+    (grapheme_width(before) == 2 || grapheme_width(after) == 2)
+        && !after.chars().all(|ch| NO_LINE_START.contains(ch))
+        && !before.chars().all(|ch| NO_LINE_END.contains(ch))
+}
+
 pub(super) fn wrap_code_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
     let width = width.max(1);
     let mut out = Vec::new();
@@ -90,26 +105,35 @@ pub(super) fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'s
     let mut lines = Vec::new();
     let mut current: Vec<Cell> = Vec::new();
     let mut current_width = 0usize;
-    let mut last_space: Option<usize> = None;
 
     for (grapheme, style) in cells {
         if grapheme.contains('\n') {
             lines.push(cells_to_line(std::mem::take(&mut current)));
             current_width = 0;
-            last_space = None;
             continue;
         }
 
         current_width += grapheme_width(&grapheme);
-        if is_whitespace(&grapheme) {
-            last_space = Some(current.len());
-        }
         current.push((grapheme, style));
 
         if current_width > width {
-            let split_at = last_space.unwrap_or_else(|| current.len().saturating_sub(1));
-            let rest = current.split_off(split_at + usize::from(last_space.is_some()));
+            // Everything before the overflowing cell fits, so the latest
+            // opportunity gives the fullest line; with none, split the cell off.
+            let (line_end, rest_start) = (1..current.len())
+                .rev()
+                .find_map(|idx| {
+                    if is_whitespace(&current[idx].0) {
+                        Some((idx, idx + 1))
+                    } else if wide_break_before(&current[idx - 1].0, &current[idx].0) {
+                        Some((idx, idx))
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or((current.len() - 1, current.len() - 1));
+            let rest = current.split_off(rest_start);
             let mut line_cells = std::mem::take(&mut current);
+            line_cells.truncate(line_end);
             trim_trailing_ws(&mut line_cells);
             lines.push(cells_to_line(line_cells));
             current = rest;
@@ -118,12 +142,6 @@ pub(super) fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'s
                 .iter()
                 .map(|(grapheme, _)| grapheme_width(grapheme))
                 .sum();
-            last_space = current
-                .iter()
-                .enumerate()
-                .rev()
-                .find(|(_, (grapheme, _))| is_whitespace(grapheme))
-                .map(|(idx, _)| idx);
         }
     }
 
