@@ -219,8 +219,28 @@ fn normalize_relative(path: &Path) -> Result<PathBuf, ProjectPathError> {
     })
 }
 
+impl From<ProjectPathError> for koteli_shared::error::RepoError {
+    /// Every resolver failure surfaces to repository callers as an invalid
+    /// path carrying the offending path and the resolver's reason.
+    fn from(error: ProjectPathError) -> Self {
+        let path = match &error {
+            ProjectPathError::InvalidRoot { path, .. }
+            | ProjectPathError::InvalidPath { path, .. }
+            | ProjectPathError::Unavailable { path, .. }
+            | ProjectPathError::EscapesRoot { path }
+            | ProjectPathError::Oversized { path, .. } => path.clone(),
+        };
+        Self::InvalidPath {
+            path,
+            reason: error.to_string(),
+        }
+    }
+}
+
+/// Whether `metadata` describes a Windows reparse point (junction, mount
+/// point, or symlink); always `false` elsewhere.
 #[cfg(windows)]
-fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
 
     const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
@@ -228,7 +248,7 @@ fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-fn is_reparse_point(_metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_reparse_point(_metadata: &std::fs::Metadata) -> bool {
     false
 }
 

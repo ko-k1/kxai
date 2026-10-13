@@ -8,6 +8,8 @@ use async_trait::async_trait;
 use koteli_core::repository::{Repository, content_hash, validate_workspace_path};
 use koteli_core::validation::WorkspaceView;
 use koteli_shared::error::RepoError;
+
+use crate::repository::poisoned;
 use koteli_shared::event::{ChangeProposal, ChangeType, FileChange, FileEntry, RepoSnapshot};
 use koteli_shared::id::{CommitId, SnapshotId};
 
@@ -62,10 +64,7 @@ impl InMemoryRepository {
 impl Repository for InMemoryRepository {
     async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
         let path = validate_workspace_path(path)?;
-        let files = self
-            .files
-            .read()
-            .map_err(|e| RepoError::LockPoisoned(format!("read_file lock poisoned: {e:?}")))?;
+        let files = self.files.read().map_err(poisoned("read_file"))?;
         files
             .get(&path)
             .cloned()
@@ -74,10 +73,7 @@ impl Repository for InMemoryRepository {
 
     async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
         let path = validate_workspace_path(path)?;
-        let mut files = self
-            .files
-            .write()
-            .map_err(|e| RepoError::LockPoisoned(format!("write_file lock poisoned: {e:?}")))?;
+        let mut files = self.files.write().map_err(poisoned("write_file"))?;
         files.insert(path, content.to_vec());
         Ok(())
     }
@@ -87,7 +83,7 @@ impl Repository for InMemoryRepository {
         let selected: HashMap<PathBuf, Vec<u8>> = self
             .files
             .read()
-            .map_err(|e| RepoError::LockPoisoned(format!("snapshot lock poisoned: {e:?}")))?
+            .map_err(poisoned("snapshot"))?
             .iter()
             .filter(|(path, _)| Self::path_in_scope(path, &scope))
             .map(|(path, content)| (path.clone(), content.clone()))
@@ -107,9 +103,7 @@ impl Repository for InMemoryRepository {
             .collect();
         self.snapshots
             .write()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("snapshot store lock poisoned: {error:?}"))
-            })?
+            .map_err(poisoned("snapshot store"))?
             .insert(
                 id,
                 StoredSnapshot {
@@ -128,10 +122,7 @@ impl Repository for InMemoryRepository {
     async fn propose_change(&self, mut proposal: ChangeProposal) -> Result<(), RepoError> {
         let workspace = WorkspaceView::try_new(proposal.changes)?;
         proposal.changes = workspace.changes().to_vec();
-        let mut proposals = self
-            .proposals
-            .write()
-            .map_err(|e| RepoError::LockPoisoned(format!("propose_change lock poisoned: {e:?}")))?;
+        let mut proposals = self.proposals.write().map_err(poisoned("propose_change"))?;
         proposals.insert(proposal.id, proposal);
         Ok(())
     }
@@ -141,18 +132,13 @@ impl Repository for InMemoryRepository {
         proposal_id: koteli_shared::id::ProposalId,
     ) -> Result<CommitId, RepoError> {
         let proposal = {
-            let proposals = self.proposals.read().map_err(|e| {
-                RepoError::LockPoisoned(format!("commit proposal lock poisoned: {e:?}"))
-            })?;
+            let proposals = self.proposals.read().map_err(poisoned("commit proposal"))?;
             proposals
                 .get(&proposal_id)
                 .cloned()
                 .ok_or(RepoError::ProposalNotFound(proposal_id))?
         };
-        let mut files = self
-            .files
-            .write()
-            .map_err(|e| RepoError::LockPoisoned(format!("commit file lock poisoned: {e:?}")))?;
+        let mut files = self.files.write().map_err(poisoned("commit file"))?;
         let changes = proposal
             .changes
             .iter()
@@ -205,9 +191,7 @@ impl Repository for InMemoryRepository {
         drop(files);
         self.proposals
             .write()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("commit proposal lock poisoned: {error:?}"))
-            })?
+            .map_err(poisoned("commit proposal"))?
             .remove(&proposal_id);
         Ok(CommitId::new())
     }
@@ -216,18 +200,14 @@ impl Repository for InMemoryRepository {
         let stored = self
             .snapshots
             .read()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("rollback snapshot lock poisoned: {error:?}"))
-            })?
+            .map_err(poisoned("rollback snapshot"))?
             .get(&snapshot.id)
             .cloned()
             .ok_or_else(|| RepoError::RollbackFailed {
                 snapshot: snapshot.id,
                 reason: "snapshot is unknown to this repository".into(),
             })?;
-        let mut files = self.files.write().map_err(|error| {
-            RepoError::LockPoisoned(format!("rollback file lock poisoned: {error:?}"))
-        })?;
+        let mut files = self.files.write().map_err(poisoned("rollback file"))?;
         files.retain(|path, _| !Self::path_in_scope(path, &stored.scope));
         files.extend(stored.files);
         Ok(())
@@ -235,18 +215,12 @@ impl Repository for InMemoryRepository {
 
     async fn exists(&self, path: &Path) -> Result<bool, RepoError> {
         let path = validate_workspace_path(path)?;
-        let files = self
-            .files
-            .read()
-            .map_err(|e| RepoError::LockPoisoned(format!("exists lock poisoned: {e:?}")))?;
+        let files = self.files.read().map_err(poisoned("exists"))?;
         Ok(files.contains_key(&path))
     }
 
     async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, RepoError> {
-        let files = self
-            .files
-            .read()
-            .map_err(|e| RepoError::LockPoisoned(format!("glob lock poisoned: {e:?}")))?;
+        let files = self.files.read().map_err(poisoned("glob"))?;
         let globber = globset::Glob::new(pattern)
             .map_err(|e| RepoError::InvalidGlobPattern(e.to_string()))?;
         let matcher = globber.compile_matcher();
@@ -261,9 +235,7 @@ impl Repository for InMemoryRepository {
     }
 
     async fn diff(&self, from: &SnapshotId, to: &SnapshotId) -> Result<Vec<FileChange>, RepoError> {
-        let snapshots = self.snapshots.read().map_err(|error| {
-            RepoError::LockPoisoned(format!("diff snapshot lock poisoned: {error:?}"))
-        })?;
+        let snapshots = self.snapshots.read().map_err(poisoned("diff snapshot"))?;
         let from_files = &snapshots
             .get(from)
             .ok_or_else(|| RepoError::FileNotFound(PathBuf::from("from snapshot not found")))?

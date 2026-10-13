@@ -8,6 +8,8 @@ use async_trait::async_trait;
 use koteli_core::repository::Repository;
 use koteli_shared::capability::{Action, Capability};
 use koteli_shared::error::RepoError;
+
+use crate::repository::poisoned;
 use koteli_shared::event::{ChangeProposal, FileChange, RepoSnapshot};
 use koteli_shared::id::{AgentId, CommitId, ProposalId, SnapshotId};
 use tracing::warn;
@@ -98,9 +100,7 @@ impl Repository for CapabilityEnforcer {
         self.inner.propose_change(proposal).await?;
         self.authorized_proposals
             .lock()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("authorized proposal lock poisoned: {error}"))
-            })?
+            .map_err(poisoned("authorized proposal"))?
             .insert(proposal_id);
         Ok(())
     }
@@ -112,9 +112,7 @@ impl Repository for CapabilityEnforcer {
         let authorized = self
             .authorized_proposals
             .lock()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("authorized proposal lock poisoned: {error}"))
-            })?
+            .map_err(poisoned("authorized proposal"))?
             .contains(&proposal_id);
         if !authorized {
             return Err(RepoError::WriteDenied {
@@ -130,9 +128,7 @@ impl Repository for CapabilityEnforcer {
         let commit_id = self.inner.commit(proposal_id).await?;
         self.authorized_proposals
             .lock()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("authorized proposal lock poisoned: {error}"))
-            })?
+            .map_err(poisoned("authorized proposal"))?
             .remove(&proposal_id);
         Ok(commit_id)
     }
