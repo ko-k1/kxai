@@ -652,7 +652,7 @@ impl RunCodingTask {
 
     fn reserve(&self) -> Result<(), String> {
         self.started
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |started| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |started| {
                 (started < MAX_TASKS_PER_TURN).then_some(started + 1)
             })
             .map(|_| ())
