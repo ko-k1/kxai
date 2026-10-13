@@ -577,6 +577,41 @@ mod tests {
     }
 
     #[test]
+    fn plain_entries_wrap_emoji_sequences_within_width() {
+        for text in [
+            "⚠️⚠️⚠️⚠️⚠️⚠️⚠️⚠️⚠️⚠️⚠️⚠️",
+            "ok ✔️ ok ✔️ ok ✔️ ok ✔️ ok ✔️ ok ✔️",
+            "1️⃣2️⃣3️⃣4️⃣5️⃣6️⃣7️⃣8️⃣9️⃣",
+        ] {
+            for avail in [9usize, 12, 13] {
+                let rows = [
+                    render_user_message(text, avail),
+                    render_labeled_plain_entry("err", theme().error, text, avail),
+                    render_response_footer(&format!("Build|m|1s|error: {text}"), avail),
+                ];
+                for line in rows.iter().flatten() {
+                    assert!(
+                        line.width() <= avail,
+                        "{:?} overflows {avail}: {}",
+                        line_text(line),
+                        line.width()
+                    );
+                }
+                // Nothing is dropped: every grapheme still appears once.
+                let joined = lines_text(&rows[1]).join("");
+                assert_eq!(
+                    joined.matches(['⚠', '✔', '⃣']).count(),
+                    text.matches(['⚠', '✔', '⃣']).count()
+                );
+            }
+        }
+
+        // Double-width CJK keeps its exact width-based wrapping.
+        let lines = render_labeled_plain_entry("err", theme().error, "全角全角全角全角", 12);
+        assert_eq!(lines_text(&lines), vec!["err 全角全角", "    全角全角"]);
+    }
+
+    #[test]
     fn notification_content_wraps_within_pane_width() {
         let notifications = vec![ChatNotification {
             text: "A notification message that should wrap cleanly within the pane".into(),
