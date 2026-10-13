@@ -946,6 +946,67 @@ mod tests {
     }
 
     #[test]
+    fn writes_keep_sessions_another_instance_created_since() {
+        let root = test_root();
+        let mut first = SessionStore::new(&root);
+        let mut second = SessionStore::new(&root);
+        let first_id = first.create_session("Ask", "m");
+        let second_id = second.create_session("Ask", "m");
+        second
+            .append_chat_message(second_id, ChatMessage::user("from second"), "Ask", "m", 0)
+            .unwrap();
+
+        // The first instance writes without refreshing its catalog first.
+        first
+            .append_chat_message(first_id, ChatMessage::user("from first"), "Ask", "m", 0)
+            .unwrap();
+        first.update_token_usage(first_id, 7).unwrap();
+
+        let reopened = SessionStore::new(&root);
+        let listed = |store: &SessionStore, id| store.sessions.iter().any(|s| s.id == id);
+        assert!(listed(&reopened, first_id) && listed(&reopened, second_id));
+        assert!(
+            listed(&first, second_id),
+            "the writer adopts the merged catalog"
+        );
+        let second_info = reopened
+            .sessions
+            .iter()
+            .find(|s| s.id == second_id)
+            .unwrap();
+        assert_eq!(second_info.message_count, 1);
+        let first_info = reopened.sessions.iter().find(|s| s.id == first_id).unwrap();
+        assert_eq!((first_info.message_count, first_info.token_usage), (1, 7));
+    }
+
+    #[test]
+    fn deletes_and_renames_apply_without_touching_other_instances_sessions() {
+        let root = test_root();
+        let mut first = SessionStore::new(&root);
+        let doomed = first.create_session("Ask", "m");
+        let kept = first.create_session("Ask", "m");
+        let mut second = SessionStore::new(&root);
+        let other = second.create_session("Ask", "m");
+        second.rename_session(other, "Other instance").unwrap();
+
+        assert!(first.delete_session(doomed));
+        first.rename_session(kept, "Kept").unwrap();
+
+        let reopened = SessionStore::new(&root);
+        let titles: Vec<(Uuid, String)> = reopened
+            .sessions
+            .iter()
+            .map(|s| (s.id, s.title.clone()))
+            .collect();
+        assert!(!titles.iter().any(|(id, _)| *id == doomed), "{titles:?}");
+        assert!(titles.contains(&(kept, "Kept".to_string())), "{titles:?}");
+        assert!(
+            titles.contains(&(other, "Other instance".to_string())),
+            "{titles:?}"
+        );
+    }
+
+    #[test]
     fn running_instance_refreshes_titles_renamed_by_another_instance() {
         let root = test_root();
         let mut origin = SessionStore::new(&root);

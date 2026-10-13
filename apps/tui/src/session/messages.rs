@@ -90,6 +90,7 @@ impl SessionStore {
         }
 
         let messages = self.message_file_with_appended(session_id, &[stored])?;
+        let sessions = self.reconciled_index(&self.sessions, &sessions);
         commit_transaction(
             &self.sessions_dir,
             vec![
@@ -391,6 +392,7 @@ impl SessionStore {
             messages: removed.to_vec(),
         };
         let archive_contents = serde_json::to_vec_pretty(&archive).map_err(io::Error::other)?;
+        let sessions = self.reconciled_index(&self.sessions, &sessions);
 
         commit_transaction(
             &self.sessions_dir,
