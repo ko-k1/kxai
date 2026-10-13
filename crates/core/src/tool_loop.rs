@@ -41,8 +41,12 @@ impl ToolLoopConfig {
     }
 
     /// Warn at `percent` of the context window instead of the default.
+    ///
+    /// INVARIANT: capped below [`CONTEXT_OVERFLOW_PERCENT`]. The overflow check
+    /// runs first, so a warning at or above it could never fire; the daemon
+    /// accepts thresholds up to 95.
     pub fn with_context_warning_percent(mut self, percent: u8) -> Self {
-        self.context_warning_percent = percent;
+        self.context_warning_percent = percent.min(CONTEXT_OVERFLOW_PERCENT - 1);
         self
     }
 
@@ -830,5 +834,43 @@ mod tests {
                 .await
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn warning_percent_stays_below_the_overflow_cutoff() {
+        let capped = ToolLoopConfig::new(1).with_context_warning_percent(CONTEXT_OVERFLOW_PERCENT);
+        assert_eq!(capped.context_warning_percent, CONTEXT_OVERFLOW_PERCENT - 1);
+
+        let kept = ToolLoopConfig::new(1).with_context_warning_percent(60);
+        assert_eq!(kept.context_warning_percent, 60);
+    }
+
+    #[tokio::test]
+    async fn the_highest_configurable_threshold_still_warns_before_overflow() {
+        let backend = ScriptedBackend::new(vec![response("done", Vec::new())]);
+        let mut conversation = Conversation::new(None);
+        conversation
+            .messages
+            .push(ChatMessage::user("x".repeat(400)));
+        let estimate = estimate_conversation_tokens(&conversation, &[]);
+        // ~94% full: below the overflow cutoff, at the capped warning.
+        conversation.request_context.context_window =
+            Some(estimate.saturating_mul(100).saturating_div(94));
+        let mut observer = PressureObserver {
+            warnings: Vec::new(),
+        };
+
+        run_tool_loop(
+            &backend,
+            &[],
+            &mut conversation,
+            ToolLoopConfig::new(1).with_context_warning_percent(95),
+            &mut observer,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(observer.warnings.len(), 1);
+        assert_eq!(observer.warnings[0].1, 94);
     }
 }
