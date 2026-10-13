@@ -19,9 +19,12 @@ pub(super) fn strip_html_tags(s: &str) -> String {
             }
             '>' => {
                 in_tag = false;
-                match tag.trim_matches('/').trim() {
-                    "br" => out.push(' '),
-                    "summary" => out.push_str("▶ "),
+                // WHY: `</summary>` trims to `summary` too; only the opening tag
+                // marks the disclosure, the closing one just separates the body.
+                let closing = tag.trim_start().starts_with('/');
+                match (tag.trim_matches('/').trim(), closing) {
+                    ("br", _) | ("summary", true) => out.push(' '),
+                    ("summary", false) => out.push_str("▶ "),
                     _ => {}
                 }
             }

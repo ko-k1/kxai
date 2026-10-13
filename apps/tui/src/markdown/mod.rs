@@ -842,6 +842,16 @@ mod tests {
     // ── HTML & terminal sanitization ────────────────────────────
 
     #[test]
+    fn details_summary_marks_only_the_summary() {
+        let text = plain(&render(
+            "<details><summary>Click to expand</summary>Hidden body.</details>",
+            80,
+        ))
+        .join(" ");
+        assert_eq!(text, "▶ Click to expand Hidden body.");
+    }
+
+    #[test]
     fn strips_html_tags() {
         let lines = render("a <span>hidden</span><br>b", 80);
         let text = plain(&lines).join(" ");
