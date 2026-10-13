@@ -29,45 +29,12 @@ impl Runtime {
             .entry(task_id)
             .or_insert_with(Instant::now);
 
-        let creation_timeout = self.remaining_task_time(&task);
-        let behavior = match tokio::time::timeout(
-            creation_timeout,
-            self.behavior_factory.create_behavior(&task, agent_id),
-        )
-        .await
-        {
-            Ok(Ok(behavior)) => behavior,
-            Ok(Err(error)) => {
-                return self
-                    .handle_task_failure(
-                        task_id,
-                        Some(agent_id),
-                        SystemError::Agent(AgentError::SpawnFailed(format!(
-                            "behavior creation failed: {error}"
-                        ))),
-                    )
-                    .await;
-            }
-            Err(_) => {
-                return self
-                    .handle_task_failure(
-                        task_id,
-                        Some(agent_id),
-                        SystemError::Task(TaskError::Timeout(creation_timeout)),
-                    )
-                    .await;
-            }
-        };
-
-        let agent = Agent::with_id_and_behavior(agent_id, AgentRole::Worker, vec![], behavior);
-        let behavior = agent.behavior.ok_or_else(|| {
-            SystemError::Internal(format!("agent {agent_id} was constructed without behavior"))
-        })?;
+        let mut mailbox = Mailbox::new(agent_id);
         self.running_agents.write().await.insert(agent_id, task_id);
         self.agent_mailboxes
             .write()
             .await
-            .insert(agent_id, agent.mailbox.sender());
+            .insert(agent_id, mailbox.sender());
 
         self.publish_event(Event::TaskStarted(task_id), None, None)
             .await;
@@ -87,22 +54,45 @@ impl Runtime {
 
         let event_bus = self.event_bus.clone();
         let outcome_tx = self.outcome_tx.clone();
+        let behavior_factory = self.behavior_factory.clone();
         let remaining = self.remaining_task_time(&task);
-        let mut mailbox = agent.mailbox;
+        // WHY create inside the agent's task: creation awaits provider
+        // resolution and a code-map refresh. Awaited here, it held the
+        // runtime's only task, so every ready task stalled cancel, snapshot
+        // and submit in turn; failures still arrive as ordinary outcomes.
         self.agent_tasks.spawn(async move {
-            let execution = behavior.execute(&mut mailbox, &event_bus);
-            let outcome = match tokio::time::timeout(remaining, execution).await {
-                Ok(Ok(output)) => RuntimeOutcome::AgentCompleted(output),
+            let deadline = Instant::now() + remaining;
+            let timed_out = || RuntimeOutcome::AgentFailed {
+                task_id,
+                agent_id,
+                error: SystemError::Task(TaskError::Timeout(remaining)),
+            };
+            let outcome = match tokio::time::timeout_at(
+                deadline,
+                behavior_factory.create_behavior(&task, agent_id),
+            )
+            .await
+            {
+                Err(_) => timed_out(),
                 Ok(Err(error)) => RuntimeOutcome::AgentFailed {
                     task_id,
                     agent_id,
-                    error,
+                    error: SystemError::Agent(AgentError::SpawnFailed(format!(
+                        "behavior creation failed: {error}"
+                    ))),
                 },
-                Err(_) => RuntimeOutcome::AgentFailed {
-                    task_id,
-                    agent_id,
-                    error: SystemError::Task(TaskError::Timeout(remaining)),
-                },
+                Ok(Ok(behavior)) => {
+                    let execution = behavior.execute(&mut mailbox, &event_bus);
+                    match tokio::time::timeout_at(deadline, execution).await {
+                        Ok(Ok(output)) => RuntimeOutcome::AgentCompleted(output),
+                        Ok(Err(error)) => RuntimeOutcome::AgentFailed {
+                            task_id,
+                            agent_id,
+                            error,
+                        },
+                        Err(_) => timed_out(),
+                    }
+                }
             };
             if outcome_tx.send(outcome).await.is_err() {
                 warn!(task = %task_id, "runtime stopped before agent outcome delivery");
