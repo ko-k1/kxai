@@ -162,7 +162,7 @@ async fn require_session(State(state): State<HttpState>, request: Request, next:
 }
 
 const LOGIN_HELP: &str = "<!doctype html><title>koteli</title>\
-<p>This dashboard needs a login link. Run <code>koteli dashboard</code> and \
+<p>This dashboard needs a login link. Run <code>koteli-cli dashboard</code> and \
 open the link it prints.</p>";
 
 fn session(uri: &Uri, headers: &HeaderMap, token: &AuthToken) -> Session {
@@ -517,7 +517,7 @@ impl ApiError {
         Self::new(
             StatusCode::UNAUTHORIZED,
             ProtocolErrorCode::PermissionDenied,
-            "authentication required: open the dashboard through `koteli dashboard`, or send \
+            "authentication required: open the dashboard through `koteli-cli dashboard`, or send \
              `Authorization: Bearer <token>` with the token in ~/.koteli/auth/<port>.token"
                 .into(),
         )
@@ -865,7 +865,7 @@ mod tests {
 
         let bare = raw_request(address, "GET", "/", &[]).await;
         assert!(bare.starts_with("HTTP/1.1 401"), "{bare}");
-        assert!(bare.contains("koteli dashboard"), "{bare}");
+        assert!(bare.contains("koteli-cli dashboard"), "{bare}");
 
         let api = raw_request(address, "GET", "/api/status", &[]).await;
         assert!(api.starts_with("HTTP/1.1 401"), "{api}");

@@ -84,6 +84,12 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The CLI names itself `koteli-cli`** (`apps/cli/src/lib.rs`, `apps/kotelid/`): help,
+  the daemon's dashboard hint, and the reconnect hint said `koteli`, which is the TUI
+  binary, so following them opened the TUI. Docs and AGENTS.md now use `koteli-cli`.
+- **CI matches the AGENTS.md gate**: tests run with `--all-targets` plus a separate
+  `--doc` step, every cargo step is `--locked`, and checkout is v6 in both workflows.
+  `.claude/` is gitignored and skipped by the Markdown link check.
 - **Semantic World architecture docs** (`docs/semantic/`, ADR-0010): the
   proposed semantic/cognitive architecture — Semantic World, semantic blocks,
   entities, world and cognitive state, Context Compiler, interaction routing,

@@ -128,30 +128,30 @@ an incomplete history as complete — then resume from exactly
 `DaemonClient::resume_events(...)`. Ordinary disconnects use
 `EventStream::checkpoint()` / `reconnect()` on the same endpoint instead.
 
-## CLI (`koteli`)
+## CLI (`koteli-cli`)
 
 Scripted and interactive use:
 
 ```
 Task Management:
-  koteli task create <description> --targets <targets> [--kind] [--connect]
-  koteli task list | koteli task status <task-id>
-  koteli task cancel <task-id> | koteli task retry <task-id>
+  koteli-cli task create <description> --targets <targets> [--kind] [--connect]
+  koteli-cli task list | koteli-cli task status <task-id>
+  koteli-cli task cancel <task-id> | koteli-cli task retry <task-id>
 
 Agent Management:
-  koteli agent list | koteli agent kill <agent-id>
-  koteli agent inspect <agent-id>  # explicit unsupported error: no daemon RPC
+  koteli-cli agent list | koteli-cli agent kill <agent-id>
+  koteli-cli agent inspect <agent-id>  # explicit unsupported error: no daemon RPC
 
 Interactive:
-  koteli chat [--provider <name>] [--allow-destructive]
+  koteli-cli chat [--provider <name>] [--allow-destructive]
 
 Daemon Control:
-  koteli start [--workers] [--repo-path] [--llm-*]
+  koteli-cli start [--workers] [--repo-path] [--llm-*]
 
 System:
-  koteli status | koteli trace <task-id> | koteli log <task-id>
-  koteli dashboard                 # login link for the web dashboard
-  koteli config show | koteli config validate | koteli metrics
+  koteli-cli status | koteli-cli trace <task-id> | koteli-cli log <task-id>
+  koteli-cli dashboard                 # login link for the web dashboard
+  koteli-cli config show | koteli-cli config validate | koteli-cli metrics
 
 Output:
   koteli --output text <command>  # default
@@ -172,10 +172,10 @@ startup.
 
 If the daemon's event stream is lost while `--connect` waits, the CLI reopens
 it from the next undelivered event, up to three times. When the daemon cannot
-be reached again it exits `3`, naming the task and `koteli task status <id>`;
+be reached again it exits `3`, naming the task and `koteli-cli task status <id>`;
 a restarted daemon no longer knows the task, since it keeps tasks in memory.
 
-Chat runs a tool-capable REPL (`koteli chat [--provider <name>]
+Chat runs a tool-capable REPL (`koteli-cli chat [--provider <name>]
 [--allow-destructive]`); see
 [`conversational-agent.md`](conversational-agent.md). The TUI chat view
 renders assistant markdown (headings, lists, code, links, quotes, tables)
@@ -223,10 +223,10 @@ with `403` and `permission_denied`. No CORS headers are sent.
 Every route also needs the daemon's client token
 ([ADR-0009](../adr/0009-authenticated-daemon-clients.md)), as
 `Authorization: Bearer <token>` or the `koteli_session` cookie; without it the
-answer is `401` and `permission_denied`. `koteli dashboard` prints a login
+answer is `401` and `permission_denied`. `koteli-cli dashboard` prints a login
 link, `http://127.0.0.1:<http-port>/?token=…`, which sets that cookie
 (`HttpOnly`, `SameSite=Strict`) and redirects to the dashboard. A session
-ends when the daemon restarts; run `koteli dashboard` again.
+ends when the daemon restarts; run `koteli-cli dashboard` again.
 
 TCP clients send `authenticate { token }` as the first request on every
 connection; `koteli-client` does this itself, reading the token from

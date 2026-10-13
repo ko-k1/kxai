@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Check formatting
       run: cargo fmt --all -- --check
     - name: Check package dependency boundaries
@@ -24,8 +24,12 @@ jobs:
     - name: Check Markdown links
       run: python3 scripts/check_markdown_links.py
     - name: Check all targets
-      run: cargo check --workspace --all-targets --exclude koteli-gui
+      run: cargo check --workspace --all-targets --locked --exclude koteli-gui
     - name: Run strict Clippy
-      run: cargo clippy --workspace --all-targets --exclude koteli-gui -- -D warnings
+      run: cargo clippy --workspace --all-targets --locked --exclude koteli-gui -- -D warnings
+    # WHY two steps: `--all-targets` matches the AGENTS.md gate (benches
+    # included) but skips doctests, which only `--doc` runs.
     - name: Run tests
-      run: cargo test --workspace --exclude koteli-gui
+      run: cargo test --workspace --all-targets --locked --exclude koteli-gui
+    - name: Run doctests
+      run: cargo test --workspace --doc --locked --exclude koteli-gui

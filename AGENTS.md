@@ -1,6 +1,6 @@
 # AGENTS.md — koteli
 
-Single-process Rust runtime (`kotelid` daemon + `koteli` CLI + `koteli` + `koteli-gui`) with actor agents, event bus, offline `mock` provider default. Pure Rust 2024 (stable toolchain via `rust-toolchain.toml`), no required env vars (optional provider/web keys only), no external DB/queue. State lives under `.koteli/` (`koteli.toml`, `daemon.json`, `store/`, `session/`). Never commit `.koteli/`.
+Single-process Rust runtime (`kotelid` daemon + `koteli-cli` CLI + `koteli` TUI + `koteli-gui`) with actor agents, event bus, offline `mock` provider default. Pure Rust 2024 (stable toolchain via `rust-toolchain.toml`), no required env vars (optional provider/web keys only), no external DB/queue. State lives under `.koteli/` (`koteli.toml`, `daemon.json`, `store/`, `session/`). Never commit `.koteli/`.
 
 > This file is the canonical agent source of truth. It is loaded every session — keep it short and imperative. Link to `docs/`; do not duplicate it. If you add a tool-specific file (`CLAUDE.md`, `.cursor/rules/`, `GEMINI.md`), keep it thin and import this file (`@AGENTS.md`) instead of forking rules.
 > One architectural fact explains the rest: deterministic parts belong to the system, non-deterministic parts go to AI. The runtime owns scheduling, state, and event routing; AI owns reasoning and generation.
@@ -16,9 +16,9 @@ crates/infrastructure/ concrete adapters (model/repo/tools/process/validation/wo
 crates/agents/         worker + coordinator behavior only (no provider/env/fs wiring)
 crates/application/    cross-layer composition (profiles, backends, daemon services)
 crates/semantic/       pure syntactic code graph (tree-sitter); only application depends on it
-apps/cli/ (koteli)       terminal adapter, gateway + commands, text/JSON output, stable exits 0-5
-apps/kotelid/            TCP (:42137) + loopback HTTP daemon, thin controllers only
-apps/tui/              ratatui client: model/update/view/session/daemon/shell split
+apps/cli/ (koteli-cli) terminal adapter, gateway + commands, text/JSON output, stable exits 0-5
+apps/kotelid/          TCP (:42137) + loopback HTTP daemon, thin controllers only
+apps/tui/ (koteli)     ratatui client: model/update/view/session/daemon/shell split
 apps/gui/              GPUI client (Windows-focused), pure reducer/model + gateway
 scripts/               check_dependency_boundaries.py, generate_dependency_graph.py, check_markdown_links.py
 docs/                  source of truth for architecture; docs/generated/ is generated
@@ -39,6 +39,7 @@ cargo fmt --all -- --check
 cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --all-targets
+cargo test --workspace --doc        # --all-targets skips doctests
 python scripts/check_dependency_boundaries.py
 python scripts/generate_dependency_graph.py --check
 python scripts/check_markdown_links.py
@@ -53,7 +54,7 @@ cargo run -p koteli
 ```
 
 - `cargo build --workspace --exclude koteli-gui` works as-is with no setup. Reason: the build is self-contained by design; do not add setup steps.
-- Low-memory: `CARGO_BUILD_JOBS=1 RUSTFLAGS='-C debuginfo=0' cargo test --workspace`.
+- Low-memory: `$env:CARGO_BUILD_JOBS=1; $env:RUSTFLAGS='-C debuginfo=0'; cargo test --workspace` (bash: `CARGO_BUILD_JOBS=1 RUSTFLAGS='-C debuginfo=0' cargo test --workspace`).
 - NEVER run as routine: `cargo test -p koteli --test terminal_acceptance` (Windows-only ConPTY, ignored by default, one isolated real-daemon scenario per run). Only run it with `--ignored --nocapture --test-threads=1` when you touched terminal/daemon wiring.
 - Linux CI excludes the GUI: append `--exclude koteli-gui` to `check`/`clippy`/`test`. Locally, do not skip the GUI.
 

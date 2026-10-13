@@ -1,6 +1,6 @@
 Koteli AI orchestration CLI — chat is the default
 
-Usage: koteli [OPTIONS] [COMMAND]
+Usage: koteli-cli [OPTIONS] [COMMAND]
 
 Commands:
   task       Manage tasks (create, list, status, cancel, retry)

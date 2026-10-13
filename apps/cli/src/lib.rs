@@ -10,8 +10,8 @@ use output::format::OutputFormat;
 
 #[derive(Parser)]
 #[command(
-    name = "koteli",
-    bin_name = "koteli",
+    name = "koteli-cli",
+    bin_name = "koteli-cli",
     version,
     about = "Koteli AI orchestration CLI — chat is the default"
 )]

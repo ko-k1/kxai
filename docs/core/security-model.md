@@ -35,7 +35,7 @@ isolation boundary around the daemon or model provider.
 Daemon clients authenticate with a per-start token that only the daemon's
 user can read (`~/.koteli/auth/<tcp-port>.token`): TCP connections send it
 first, and the HTTP API takes it as a bearer token or a session cookie set by
-a `koteli dashboard` login link. Other local users and processes without that
+a `koteli-cli dashboard` login link. Other local users and processes without that
 file are refused. See
 [ADR-0009](../adr/0009-authenticated-daemon-clients.md).
 

@@ -10,6 +10,7 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 SKIPPED_DIRECTORIES = {
+    ".claude",
     ".git",
     ".opencode",
     ".rtk",

@@ -190,7 +190,7 @@ async fn wait_for_task(
 fn lost_daemon(task_id: TaskId, cause: &str) -> CliError {
     CliError::Unavailable(format!(
         "lost the daemon while waiting for task {task_id} ({cause}). If the daemon is still \
-         running, `koteli task status {task_id}` shows the outcome; a restarted daemon no \
+         running, `koteli-cli task status {task_id}` shows the outcome; a restarted daemon no \
          longer knows the task, since it keeps tasks in memory"
     ))
 }
@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(error.exit_status(), 3);
         let message = error.to_string();
         assert!(
-            message.contains(&format!("koteli task status {task_id}")),
+            message.contains(&format!("koteli-cli task status {task_id}")),
             "{message}"
         );
         assert!(message.contains("connection refused"), "{message}");

@@ -82,9 +82,9 @@ session index.
 **Client Token** — A daemon's per-start secret in
 `~/.koteli/auth/<tcp-port>.token`, readable only by the daemon's user. TCP
 clients send it first on every connection; the HTTP API takes it as a bearer
-token or a session cookie set by a `koteli dashboard` link. See ADR-0009.
+token or a session cookie set by a `koteli-cli dashboard` link. See ADR-0009.
 
-**CLI** — Command-line interface for interacting with the system (`koteli task create`, `koteli chat`, `koteli status`, etc.).
+**CLI** — Command-line interface for interacting with the system (`koteli-cli task create`, `koteli-cli chat`, `koteli-cli status`, etc.).
 
 **Code Graph** — The daemon's in-memory, syntactic index of a project's Rust
 files (`koteli-semantic`, served by `koteli-application::code_graph`): where
