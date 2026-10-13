@@ -845,6 +845,39 @@ mod tests {
     }
 
     #[test]
+    fn code_block_emoji_sequences_keep_right_border_aligned_on_screen() {
+        use ratatui::buffer::Buffer;
+        use ratatui::layout::Rect;
+
+        // Modifier (👍🏽), ZWJ (👨‍👩‍👧) and flag (🇯🇵) sequences each occupy one
+        // two-cell grapheme on screen, whatever their codepoint count.
+        let source =
+            "```text\nplain line\nemoji 🚀🎉👍🏽 family 👨‍👩‍👧 flag 🇯🇵 end\nmixed 漢字🙂abc\n```";
+        let lines = render(source, 80);
+        let block = code_block_lines(&lines);
+        assert_eq!(block.len(), 5, "border + 3 code lines + border");
+
+        let mut buffer = Buffer::empty(Rect::new(0, 0, 80, block.len() as u16));
+        for (y, line) in block.iter().enumerate() {
+            buffer.set_line(0, y as u16, line, 80);
+        }
+        let last_drawn = |y: u16| {
+            (0..80u16)
+                .rev()
+                .find(|&x| !buffer[(x, y)].symbol().trim().is_empty())
+                .unwrap()
+        };
+        let edges: Vec<u16> = (0..block.len() as u16).map(last_drawn).collect();
+        assert!(
+            edges.iter().all(|&edge| edge == edges[0]),
+            "every code-block row must end in the same screen column, got: {edges:?}"
+        );
+        for y in 1..block.len() as u16 - 1 {
+            assert_eq!(buffer[(edges[0], y)].symbol(), "▕", "row {y} right border");
+        }
+    }
+
+    #[test]
     fn code_block_fullwidth_emoji_borders_are_uniform_width() {
         let lines = render("```text\na🎉b\n```", 80);
         let cb = code_block_lines(&lines);

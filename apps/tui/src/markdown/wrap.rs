@@ -1,18 +1,35 @@
+use ratatui::buffer::CellWidth;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::theme::theme;
 
-/// Return the terminal display width of a character.
-/// Emoji and full-width CJK chars → 2, normal ASCII → 1, zero-width → 0.
-pub(super) fn char_width(ch: char) -> usize {
-    ch.width().unwrap_or(0)
+/// One grapheme cluster plus its style: the unit ratatui places on screen.
+type Cell = (String, Style);
+
+/// Return the terminal cells one grapheme cluster occupies.
+///
+/// WHY: ratatui lays text out one grapheme cluster at a time and sizes each
+/// with `CellWidth`. Summing per-`char` widths instead over-counts modifier,
+/// ZWJ and flag sequences (`👍🏽` = 4, `👨‍👩‍👧` = 6) and pulls padded borders
+/// out of line, so every measurement here uses ratatui's own rule.
+pub(super) fn grapheme_width(grapheme: &str) -> usize {
+    // INVARIANT: ratatui drops graphemes containing control characters
+    // (`Span::styled_graphemes`), so they occupy no cells.
+    if grapheme.contains(char::is_control) {
+        return 0;
+    }
+    usize::from(grapheme.cell_width())
 }
 
 /// Return the terminal display width of a string slice.
 pub(crate) fn str_display_width(s: &str) -> usize {
-    s.chars().map(char_width).sum()
+    s.graphemes(true).map(grapheme_width).sum()
+}
+
+fn is_whitespace(grapheme: &str) -> bool {
+    grapheme.chars().all(char::is_whitespace)
 }
 
 pub(super) fn wrap_code_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Vec<Span<'static>>> {
@@ -23,26 +40,28 @@ pub(super) fn wrap_code_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Ve
 
     for span in spans {
         let style = span.style;
-        for ch in span.content.chars() {
-            if ch == '\n' {
-                out.push(chars_to_spans(std::mem::take(&mut current)));
+        for grapheme in span.content.graphemes(true) {
+            if grapheme.contains('\n') {
+                out.push(cells_to_spans(std::mem::take(&mut current)));
                 current_width = 0;
                 continue;
             }
 
-            let ch_width = char_width(ch);
-            if ch_width > 0 && !current.is_empty() && current_width.saturating_add(ch_width) > width
+            let grapheme_width = grapheme_width(grapheme);
+            if grapheme_width > 0
+                && !current.is_empty()
+                && current_width.saturating_add(grapheme_width) > width
             {
-                out.push(chars_to_spans(std::mem::take(&mut current)));
+                out.push(cells_to_spans(std::mem::take(&mut current)));
                 current_width = 0;
             }
-            current.push((ch, style));
-            current_width = current_width.saturating_add(ch_width);
+            current.push((grapheme.to_string(), style));
+            current_width = current_width.saturating_add(grapheme_width);
         }
     }
 
     if !current.is_empty() || out.is_empty() {
-        out.push(chars_to_spans(current));
+        out.push(cells_to_spans(current));
     }
 
     out
@@ -58,8 +77,8 @@ pub(super) fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'s
         .flat_map(|span| {
             let style = span.style;
             span.content
-                .chars()
-                .map(move |ch| (ch, style))
+                .graphemes(true)
+                .map(|grapheme| (grapheme.to_string(), style))
                 .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
@@ -69,45 +88,48 @@ pub(super) fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'s
     }
 
     let mut lines = Vec::new();
-    let mut current = Vec::new();
+    let mut current: Vec<Cell> = Vec::new();
     let mut current_width = 0usize;
     let mut last_space: Option<usize> = None;
 
-    for (ch, style) in cells {
-        if ch == '\n' {
-            lines.push(chars_to_line(std::mem::take(&mut current)));
+    for (grapheme, style) in cells {
+        if grapheme.contains('\n') {
+            lines.push(cells_to_line(std::mem::take(&mut current)));
             current_width = 0;
             last_space = None;
             continue;
         }
 
-        current.push((ch, style));
-        current_width += char_width(ch);
-        if ch.is_whitespace() {
-            last_space = Some(current.len() - 1);
+        current_width += grapheme_width(&grapheme);
+        if is_whitespace(&grapheme) {
+            last_space = Some(current.len());
         }
+        current.push((grapheme, style));
 
         if current_width > width {
             let split_at = last_space.unwrap_or_else(|| current.len().saturating_sub(1));
             let rest = current.split_off(split_at + usize::from(last_space.is_some()));
-            let mut line_chars = std::mem::take(&mut current);
-            trim_trailing_ws(&mut line_chars);
-            lines.push(chars_to_line(line_chars));
+            let mut line_cells = std::mem::take(&mut current);
+            trim_trailing_ws(&mut line_cells);
+            lines.push(cells_to_line(line_cells));
             current = rest;
             trim_leading_ws(&mut current);
-            current_width = current.iter().map(|(ch, _)| char_width(*ch)).sum();
+            current_width = current
+                .iter()
+                .map(|(grapheme, _)| grapheme_width(grapheme))
+                .sum();
             last_space = current
                 .iter()
                 .enumerate()
                 .rev()
-                .find(|(_, (ch, _))| ch.is_whitespace())
+                .find(|(_, (grapheme, _))| is_whitespace(grapheme))
                 .map(|(idx, _)| idx);
         }
     }
 
     if !current.is_empty() {
         trim_trailing_ws(&mut current);
-        lines.push(chars_to_line(current));
+        lines.push(cells_to_line(current));
     }
 
     lines
@@ -121,14 +143,17 @@ pub(super) fn wrap_code_line(line: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     let mut current_width = 0usize;
-    for ch in line.chars() {
-        let ch_width = char_width(ch);
-        if ch_width > 0 && !current.is_empty() && current_width.saturating_add(ch_width) > width {
+    for grapheme in line.graphemes(true) {
+        let grapheme_width = grapheme_width(grapheme);
+        if grapheme_width > 0
+            && !current.is_empty()
+            && current_width.saturating_add(grapheme_width) > width
+        {
             out.push(std::mem::take(&mut current));
             current_width = 0;
         }
-        current.push(ch);
-        current_width = current_width.saturating_add(ch_width);
+        current.push_str(grapheme);
+        current_width = current_width.saturating_add(grapheme_width);
     }
     if !current.is_empty() {
         out.push(current);
@@ -136,35 +161,38 @@ pub(super) fn wrap_code_line(line: &str, width: usize) -> Vec<String> {
     out
 }
 
-fn chars_to_line(chars: Vec<(char, Style)>) -> Line<'static> {
-    Line::from(chars_to_spans(chars))
+fn cells_to_line(cells: Vec<Cell>) -> Line<'static> {
+    Line::from(cells_to_spans(cells))
 }
 
-fn chars_to_spans(chars: Vec<(char, Style)>) -> Vec<Span<'static>> {
+fn cells_to_spans(cells: Vec<Cell>) -> Vec<Span<'static>> {
     let mut spans: Vec<Span<'static>> = Vec::new();
-    for (ch, style) in chars {
+    for (grapheme, style) in cells {
         if let Some(last) = spans.last_mut()
             && last.style == style
         {
-            last.content.to_mut().push(ch);
+            last.content.to_mut().push_str(&grapheme);
             continue;
         }
-        spans.push(Span::styled(ch.to_string(), style));
+        spans.push(Span::styled(grapheme, style));
     }
     spans
 }
 
-fn trim_leading_ws(chars: &mut Vec<(char, Style)>) {
-    let first_non_ws = chars
+fn trim_leading_ws(cells: &mut Vec<Cell>) {
+    let first_non_ws = cells
         .iter()
-        .position(|(ch, _)| !ch.is_whitespace())
-        .unwrap_or(chars.len());
-    chars.drain(0..first_non_ws);
+        .position(|(grapheme, _)| !is_whitespace(grapheme))
+        .unwrap_or(cells.len());
+    cells.drain(0..first_non_ws);
 }
 
-fn trim_trailing_ws(chars: &mut Vec<(char, Style)>) {
-    while chars.last().is_some_and(|(ch, _)| ch.is_whitespace()) {
-        chars.pop();
+fn trim_trailing_ws(cells: &mut Vec<Cell>) {
+    while cells
+        .last()
+        .is_some_and(|(grapheme, _)| is_whitespace(grapheme))
+    {
+        cells.pop();
     }
 }
 
@@ -181,19 +209,14 @@ pub(super) fn quote_prefix(depth: usize) -> Vec<Span<'static>> {
 }
 
 pub(super) fn prefix_width(spans: &[Span<'static>]) -> usize {
-    spans
-        .iter()
-        .flat_map(|span| span.content.chars())
-        .map(char_width)
-        .sum()
+    spans_text_width(spans)
 }
 
+/// Display width of spans as ratatui draws them (newlines occupy no cells).
 pub(crate) fn spans_text_width(spans: &[Span<'static>]) -> usize {
     spans
         .iter()
-        .flat_map(|span| span.content.chars())
-        .filter(|ch| *ch != '\n')
-        .map(char_width)
+        .map(|span| str_display_width(&span.content))
         .sum()
 }
 
@@ -210,21 +233,21 @@ pub(crate) fn truncate_spans_to_width(
         if used >= max_width {
             break;
         }
-        let span_width = span.content.chars().map(char_width).sum::<usize>();
+        let span_width = str_display_width(&span.content);
         let remaining = max_width.saturating_sub(used);
         if span_width <= remaining {
             out.push(span);
             used += span_width;
         } else {
             let mut truncated = String::new();
-            let mut char_width_sum = 0usize;
-            for ch in span.content.chars() {
-                let w = char_width(ch);
-                if char_width_sum + w > remaining {
+            let mut truncated_width = 0usize;
+            for grapheme in span.content.graphemes(true) {
+                let w = grapheme_width(grapheme);
+                if truncated_width + w > remaining {
                     break;
                 }
-                truncated.push(ch);
-                char_width_sum += w;
+                truncated.push_str(grapheme);
+                truncated_width += w;
             }
             if !truncated.is_empty() {
                 out.push(Span::styled(truncated, span.style));
@@ -251,6 +274,42 @@ mod tests {
 
     fn spans_text(spans: &[Span<'static>]) -> String {
         spans.iter().map(|span| span.content.as_ref()).collect()
+    }
+
+    #[test]
+    fn grapheme_width_matches_cells_ratatui_draws() {
+        for (grapheme, cells) in [
+            ("a", 1),
+            ("界", 2),
+            ("🚀", 2),
+            ("👍🏽", 2),
+            ("👨‍👩‍👧", 2),
+            ("🇯🇵", 2),
+            ("\n", 0),
+            ("\r\n", 0),
+        ] {
+            assert_eq!(grapheme_width(grapheme), cells, "{grapheme:?}");
+        }
+        assert_eq!(str_display_width("a👍🏽b"), 4);
+    }
+
+    #[test]
+    fn code_wrapping_never_splits_a_grapheme_cluster() {
+        let family = "👨‍👩‍👧";
+        let input = family.repeat(3);
+
+        for lines in [
+            wrap_code_line(&input, 3),
+            wrap_code_spans(vec![Span::raw(input.clone())], 3)
+                .iter()
+                .map(|line| spans_text(line))
+                .collect(),
+        ] {
+            assert_eq!(lines, vec![family; 3]);
+        }
+        // A cluster wider than the remaining room is dropped whole, never halved.
+        let truncated = truncate_spans_to_width(vec![Span::raw(format!("ab{family}"))], 3);
+        assert_eq!(spans_text(&truncated), "ab");
     }
 
     #[test]
