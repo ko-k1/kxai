@@ -4,27 +4,24 @@ use async_trait::async_trait;
 use koteli_core::model::{ChatStreamDelta, ProviderState};
 use koteli_core::tool::ToolCall;
 use koteli_shared::context::LlmUsage;
-use koteli_shared::error::{LLMError, ProviderErrorKind};
+use koteli_shared::error::LLMError;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::time::{Duration, SystemTime};
 use tokio::sync::mpsc::Sender;
 use uuid::Uuid;
 
 use super::http::{
-    ClassifiedProviderError, STREAM_IDLE_TIMEOUT, classify_llm_error, classify_reqwest_error,
-    classify_stream_error, next_with_idle_timeout, parse_retry_after,
-    read_response_body_with_idle_timeout, request_id, run_with_retries, send_once,
+    ClassifiedProviderError, RESPONSE_HEADER_TIMEOUT, STREAM_IDLE_TIMEOUT, classify_llm_error,
+    provider_client, read_response_body_with_idle_timeout, request_id, run_with_retries, send_once,
 };
 use super::secret::SecretString;
-use super::usage::ExactUsage;
-use super::{
-    Conversation, MessageRole, Response, SamplingBackend, SseDecoder, StreamSizeBudget,
-    stream_parse_snippet,
+use super::stream::{
+    SseAccumulator, StreamApplyError, StreamAttempt, StreamStep, drive_sse_stream,
+    estimated_output_usage, provider_response_error,
 };
-
-const TIMEOUT_SECS: u64 = 120;
+use super::usage::ExactUsage;
+use super::{Conversation, MessageRole, Response, SamplingBackend, stream_parse_snippet};
 
 pub(crate) struct OpenAiCompatConfig {
     pub(crate) base_url: String,
@@ -62,10 +59,7 @@ pub(crate) struct OpenAiCompatibleBackend {
 impl OpenAiCompatibleBackend {
     pub(crate) fn new(config: OpenAiCompatConfig) -> Result<Self, anyhow::Error> {
         config.validate()?;
-        let client = Client::builder()
-            .connect_timeout(Duration::from_secs(10))
-            .build()
-            .map_err(|e| anyhow::anyhow!("failed to create HTTP client: {e}"))?;
+        let client = provider_client()?;
         Ok(Self {
             client,
             base_url: config.base_url,
@@ -86,6 +80,93 @@ impl OpenAiCompatibleBackend {
     /// Attach OpenCode gateway routing headers. Scoped to the `opencode*`
     /// provider family: other gateways must never see client-specific
     /// headers they did not ask for.
+    /// The chat-completions request for `conversation`.
+    ///
+    /// WHY one builder: the streaming and non-streaming paths each built the
+    /// body (one typed, one with `json!`) and drifted — only one limited
+    /// `tool_call_id` to tool messages, as the API requires.
+    fn chat_request(&self, conversation: &Conversation, stream: bool) -> ChatRequest {
+        let mut messages = Vec::new();
+        if let Some(system) = &conversation.system_prompt {
+            messages.push(Message {
+                role: "system".into(),
+                content: system.clone(),
+                reasoning_content: None,
+                reasoning_details: None,
+                tool_call_id: None,
+                tool_calls: Vec::new(),
+            });
+        }
+        for msg in &conversation.messages {
+            let role = match msg.role {
+                MessageRole::User => "user",
+                MessageRole::Assistant => "assistant",
+                MessageRole::Tool => "tool",
+            };
+            let is_assistant = msg.role == MessageRole::Assistant;
+            let tool_calls = if is_assistant {
+                msg.tool_calls
+                    .iter()
+                    .map(|tc| OpenAiToolCallRequest {
+                        id: tc.id.clone(),
+                        r#type: "function".into(),
+                        function: OpenAiFunctionCallRequest {
+                            name: tc.name.clone(),
+                            arguments: tc.args.to_string(),
+                        },
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            messages.push(Message {
+                role: role.to_string(),
+                content: msg.content.clone(),
+                reasoning_content: (is_assistant
+                    && !msg.tool_calls.is_empty()
+                    && !msg.reasoning.is_empty())
+                .then(|| msg.reasoning.clone()),
+                reasoning_details: is_assistant
+                    .then(|| {
+                        msg.provider_state
+                            .as_ref()
+                            .filter(|state| state.provider == self.provider_name)
+                            .and_then(|state| state.data.get("reasoning_details"))
+                            .cloned()
+                    })
+                    .flatten(),
+                tool_call_id: (msg.role == MessageRole::Tool)
+                    .then(|| msg.tool_call_id.clone())
+                    .flatten(),
+                tool_calls,
+            });
+        }
+
+        let tools = (!conversation.tools.is_empty()).then(|| {
+            conversation
+                .tools
+                .iter()
+                .map(|t| OpenAiToolDef {
+                    r#type: "function".into(),
+                    function: OpenAiFunctionDef {
+                        name: t.name.clone(),
+                        description: t.description.clone(),
+                        parameters: t.input_schema.clone(),
+                    },
+                })
+                .collect()
+        });
+
+        ChatRequest {
+            model: self.model.clone(),
+            messages,
+            max_tokens: (conversation.max_tokens > 0).then_some(conversation.max_tokens),
+            temperature: self.temperature,
+            tools,
+            stream,
+        }
+    }
+
     fn with_routing_headers(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         if !self.provider_name.starts_with("opencode") {
             return request;
@@ -111,6 +192,8 @@ struct ChatRequest {
     temperature: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tools: Option<Vec<OpenAiToolDef>>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    stream: bool,
 }
 
 #[derive(Serialize)]
@@ -260,23 +343,29 @@ struct OpenAiStreamAccumulator {
     reasoning_details: Vec<serde_json::Value>,
     usage: Option<Usage>,
     terminal: bool,
-    size: StreamSizeBudget,
 }
 
-#[derive(Debug)]
-enum StreamApplyError {
-    Protocol(String),
-    Provider(serde_json::Value),
-}
+impl SseAccumulator for OpenAiStreamAccumulator {
+    fn apply(
+        &mut self,
+        data: &str,
+        stream_tx: &Sender<ChatStreamDelta>,
+    ) -> Result<StreamStep, StreamApplyError> {
+        Ok(if self.apply_event(data, stream_tx)? {
+            StreamStep::Stop
+        } else {
+            StreamStep::Continue
+        })
+    }
 
-impl From<String> for StreamApplyError {
-    fn from(reason: String) -> Self {
-        Self::Protocol(reason)
+    fn is_terminal(&self) -> bool {
+        self.terminal
     }
 }
 
 impl OpenAiStreamAccumulator {
-    fn apply(
+    /// Apply one event; `true` once the `[DONE]` sentinel ends the stream.
+    fn apply_event(
         &mut self,
         data: &str,
         stream_tx: &Sender<ChatStreamDelta>,
@@ -285,7 +374,6 @@ impl OpenAiStreamAccumulator {
             self.terminal = true;
             return Ok(true);
         }
-        self.size.charge(data.len())?;
         let chunk: StreamResponse = serde_json::from_str(data).map_err(|error| {
             tracing::debug!(
                 provider_chunk = data.chars().take(2000).collect::<String>().as_str(),
@@ -452,114 +540,12 @@ fn validate_finish_reason(reason: Option<&str>) -> Result<(), String> {
     }
 }
 
-fn provider_response_error(
-    provider: &str,
-    model: &str,
-    request_id: Option<String>,
-    attempt_count: usize,
-    reason: impl Into<String>,
-) -> LLMError {
-    LLMError::provider_error(
-        provider,
-        ProviderErrorKind::InvalidResponse,
-        None,
-        None,
-        reason,
-    )
-    .with_provider_context(model, request_id, attempt_count)
-}
-
 #[async_trait]
 impl SamplingBackend for OpenAiCompatibleBackend {
     async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
 
-        let mut messages = Vec::new();
-        if let Some(system) = &conversation.system_prompt {
-            messages.push(Message {
-                role: "system".into(),
-                content: system.clone(),
-                reasoning_content: None,
-                reasoning_details: None,
-                tool_call_id: None,
-                tool_calls: Vec::new(),
-            });
-        }
-        for msg in &conversation.messages {
-            let role = match msg.role {
-                MessageRole::User => "user",
-                MessageRole::Assistant => "assistant",
-                MessageRole::Tool => "tool",
-            };
-            let tool_calls = if msg.role == MessageRole::Assistant && !msg.tool_calls.is_empty() {
-                msg.tool_calls
-                    .iter()
-                    .map(|tc| OpenAiToolCallRequest {
-                        id: tc.id.clone(),
-                        r#type: "function".into(),
-                        function: OpenAiFunctionCallRequest {
-                            name: tc.name.clone(),
-                            arguments: serde_json::to_string(&tc.args)
-                                .unwrap_or_else(|_| "{}".into()),
-                        },
-                    })
-                    .collect()
-            } else {
-                Vec::new()
-            };
-            messages.push(Message {
-                role: role.to_string(),
-                content: msg.content.clone(),
-                reasoning_content: (msg.role == MessageRole::Assistant
-                    && !msg.tool_calls.is_empty()
-                    && !msg.reasoning.is_empty())
-                .then(|| msg.reasoning.clone()),
-                reasoning_details: (msg.role == MessageRole::Assistant)
-                    .then(|| {
-                        msg.provider_state
-                            .as_ref()
-                            .filter(|state| state.provider == self.provider_name)
-                            .and_then(|state| state.data.get("reasoning_details"))
-                            .cloned()
-                    })
-                    .flatten(),
-                tool_call_id: msg.tool_call_id.clone(),
-                tool_calls,
-            });
-        }
-
-        let tools = if conversation.tools.is_empty() {
-            None
-        } else {
-            Some(
-                conversation
-                    .tools
-                    .iter()
-                    .map(|t| OpenAiToolDef {
-                        r#type: "function".into(),
-                        function: OpenAiFunctionDef {
-                            name: t.name.clone(),
-                            description: t.description.clone(),
-                            parameters: t.input_schema.clone(),
-                        },
-                    })
-                    .collect(),
-            )
-        };
-
-        let max_tokens = if conversation.max_tokens > 0 {
-            Some(conversation.max_tokens)
-        } else {
-            None
-        };
-
-        let body = ChatRequest {
-            model: self.model.clone(),
-            messages,
-            max_tokens,
-            temperature: self.temperature,
-            tools,
-        };
+        let body = self.chat_request(&conversation, false);
 
         run_with_retries(
             &self.provider_name,
@@ -578,7 +564,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                     let resp = send_once(
                         &self.provider_name,
                         &self.model,
-                        Duration::from_secs(TIMEOUT_SECS),
+                        RESPONSE_HEADER_TIMEOUT,
                         attempt,
                         request,
                     )
@@ -642,7 +628,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                         )));
                     }
                     let usage = chat_resp.usage.map_or_else(
-                        || LlmUsage::estimated(0, content.len().div_ceil(4) as u64),
+                        || estimated_output_usage(&content, &reasoning),
                         Usage::normalized,
                     );
                     Ok(Response {
@@ -667,99 +653,7 @@ impl SamplingBackend for OpenAiCompatibleBackend {
     ) -> Result<Response, LLMError> {
         let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
 
-        let mut messages = Vec::new();
-        if let Some(system) = &conversation.system_prompt {
-            messages.push(serde_json::json!({
-                "role": "system",
-                "content": system,
-            }));
-        }
-        for msg in &conversation.messages {
-            let role = match msg.role {
-                MessageRole::User => "user",
-                MessageRole::Assistant => "assistant",
-                MessageRole::Tool => "tool",
-            };
-            let mut entry = serde_json::json!({
-                "role": role,
-                "content": msg.content,
-            });
-            if msg.role == MessageRole::Assistant
-                && !msg.tool_calls.is_empty()
-                && !msg.reasoning.is_empty()
-            {
-                entry["reasoning_content"] = serde_json::json!(msg.reasoning);
-            }
-            if msg.role == MessageRole::Assistant
-                && let Some(reasoning_details) = msg
-                    .provider_state
-                    .as_ref()
-                    .filter(|state| state.provider == self.provider_name)
-                    .and_then(|state| state.data.get("reasoning_details"))
-            {
-                entry["reasoning_details"] = reasoning_details.clone();
-            }
-            if msg.role == MessageRole::Tool
-                && let Some(ref id) = msg.tool_call_id
-            {
-                entry["tool_call_id"] = serde_json::json!(id);
-            }
-            if msg.role == MessageRole::Assistant && !msg.tool_calls.is_empty() {
-                let tool_calls: Vec<serde_json::Value> = msg
-                    .tool_calls
-                    .iter()
-                    .map(|tc| {
-                        serde_json::json!({
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.name,
-                                "arguments": serde_json::to_string(&tc.args)
-                                    .unwrap_or_else(|_| "{}".into()),
-                            }
-                        })
-                    })
-                    .collect();
-                entry["tool_calls"] = serde_json::json!(tool_calls);
-            }
-            messages.push(entry);
-        }
-
-        let tools = if conversation.tools.is_empty() {
-            None
-        } else {
-            Some(
-                conversation
-                    .tools
-                    .iter()
-                    .map(|t| {
-                        serde_json::json!({
-                            "type": "function",
-                            "function": {
-                                "name": t.name,
-                                "description": t.description,
-                                "parameters": t.input_schema,
-                            }
-                        })
-                    })
-                    .collect::<Vec<_>>(),
-            )
-        };
-
-        let mut body = serde_json::json!({
-            "model": self.model,
-            "messages": messages,
-            "stream": true,
-        });
-        if let Some(temperature) = self.temperature {
-            body["temperature"] = serde_json::json!(temperature);
-        }
-        if conversation.max_tokens > 0 {
-            body["max_tokens"] = serde_json::json!(conversation.max_tokens);
-        }
-        if let Some(t) = tools {
-            body["tools"] = serde_json::json!(t);
-        }
+        let body = self.chat_request(&conversation, true);
 
         run_with_retries(
             &self.provider_name,
@@ -778,179 +672,40 @@ impl SamplingBackend for OpenAiCompatibleBackend {
                     let resp = send_once(
                         &self.provider_name,
                         &self.model,
-                        Duration::from_secs(TIMEOUT_SECS),
+                        RESPONSE_HEADER_TIMEOUT,
                         attempt,
                         request,
                     )
                     .await?;
-                    let response_request_id = request_id(resp.headers());
-                    let response_retry_after = parse_retry_after(resp.headers(), SystemTime::now());
+                    let stream = StreamAttempt::new(
+                        &self.provider_name,
+                        "provider",
+                        &self.model,
+                        attempt,
+                        &resp,
+                    );
                     let mut accumulator = OpenAiStreamAccumulator::default();
-                    let mut decoder = SseDecoder::default();
-                    let mut stream = resp.bytes_stream();
-                    let mut stopped = false;
-
-                    loop {
-                        let next = next_with_idle_timeout(&mut stream, STREAM_IDLE_TIMEOUT)
-                            .await
-                            .map_err(|_| {
-                                ClassifiedProviderError::retryable(
-                                    LLMError::provider_error(
-                                        &self.provider_name,
-                                        ProviderErrorKind::Timeout,
-                                        None,
-                                        None,
-                                        format!(
-                                            "provider stream was idle for {STREAM_IDLE_TIMEOUT:?}"
-                                        ),
-                                    )
-                                    .with_provider_context(
-                                        &self.model,
-                                        response_request_id.clone(),
-                                        attempt,
-                                    ),
-                                )
-                            })?;
-                        let Some(chunk_result) = next else { break };
-                        let chunk = chunk_result.map_err(|error| {
-                            let mut classified = classify_reqwest_error(
-                                &self.provider_name,
-                                &self.model,
-                                STREAM_IDLE_TIMEOUT,
-                                &error,
-                            );
-                            classified.error = classified.error.with_provider_context(
-                                &self.model,
-                                response_request_id.clone(),
-                                attempt,
-                            );
-                            classified
-                        })?;
-                        let events = decoder.push(&chunk).map_err(|error| {
-                            ClassifiedProviderError::terminal(provider_response_error(
-                                &self.provider_name,
-                                &self.model,
-                                response_request_id.clone(),
-                                attempt,
-                                error.to_string(),
-                            ))
-                        })?;
-                        for data in events {
-                            stopped =
-                                accumulator.apply(&data, &attempt_tx).map_err(
-                                    |error| match error {
-                                        StreamApplyError::Provider(value) => classify_stream_error(
-                                            &self.provider_name,
-                                            &self.model,
-                                            response_request_id.clone(),
-                                            attempt,
-                                            response_retry_after,
-                                            &value,
-                                        ),
-                                        StreamApplyError::Protocol(reason) => {
-                                            ClassifiedProviderError::terminal(
-                                                provider_response_error(
-                                                    &self.provider_name,
-                                                    &self.model,
-                                                    response_request_id.clone(),
-                                                    attempt,
-                                                    reason,
-                                                ),
-                                            )
-                                        }
-                                    },
-                                )?;
-                            if stopped {
-                                break;
-                            }
-                        }
-                        if stopped {
-                            break;
-                        }
-                    }
-                    if !stopped {
-                        for data in decoder.finish().map_err(|error| {
-                            ClassifiedProviderError::terminal(provider_response_error(
-                                &self.provider_name,
-                                &self.model,
-                                response_request_id.clone(),
-                                attempt,
-                                error.to_string(),
-                            ))
-                        })? {
-                            accumulator
-                                .apply(&data, &attempt_tx)
-                                .map_err(|error| match error {
-                                    StreamApplyError::Provider(value) => classify_stream_error(
-                                        &self.provider_name,
-                                        &self.model,
-                                        response_request_id.clone(),
-                                        attempt,
-                                        response_retry_after,
-                                        &value,
-                                    ),
-                                    StreamApplyError::Protocol(reason) => {
-                                        ClassifiedProviderError::terminal(provider_response_error(
-                                            &self.provider_name,
-                                            &self.model,
-                                            response_request_id.clone(),
-                                            attempt,
-                                            reason,
-                                        ))
-                                    }
-                                })?;
-                        }
-                    }
-                    if !accumulator.terminal {
-                        return Err(ClassifiedProviderError::retryable(
-                            LLMError::provider_error(
-                                &self.provider_name,
-                                ProviderErrorKind::Network,
-                                None,
-                                None,
-                                "provider stream ended before a terminal event",
-                            )
-                            .with_provider_context(
-                                &self.model,
-                                response_request_id,
-                                attempt,
-                            ),
-                        ));
-                    }
+                    drive_sse_stream(
+                        resp,
+                        &stream,
+                        &mut accumulator,
+                        &attempt_tx,
+                        "provider stream ended before a terminal event",
+                    )
+                    .await?;
                     let tool_calls = accumulator
                         .tool_calls
                         .into_values()
                         .map(|call| parse_tool_call(call.id, call.name, &call.arguments))
                         .collect::<Result<Vec<_>, _>>()
-                        .map_err(|reason| {
-                            ClassifiedProviderError::terminal(provider_response_error(
-                                &self.provider_name,
-                                &self.model,
-                                None,
-                                attempt,
-                                reason,
-                            ))
-                        })?;
-                    if accumulator.content.is_empty()
-                        && accumulator.reasoning.is_empty()
-                        && tool_calls.is_empty()
-                    {
-                        return Err(ClassifiedProviderError::terminal(provider_response_error(
-                            &self.provider_name,
-                            &self.model,
-                            response_request_id,
-                            attempt,
-                            "provider returned a terminal stream with no output",
-                        )));
-                    }
+                        .map_err(|reason| stream.invalid_response(reason))?;
+                    stream.require_output(
+                        &accumulator.content,
+                        &accumulator.reasoning,
+                        !tool_calls.is_empty(),
+                    )?;
                     let usage = accumulator.usage.map_or_else(
-                        || {
-                            LlmUsage::estimated(
-                                0,
-                                (accumulator.content.len() + accumulator.reasoning.len())
-                                    .div_ceil(4) as u64,
-                            )
-                        },
+                        || estimated_output_usage(&accumulator.content, &accumulator.reasoning),
                         Usage::normalized,
                     );
                     let provider_state =
@@ -1112,7 +867,7 @@ mod usage_tests {
         let mut accumulator = OpenAiStreamAccumulator::default();
         assert!(
             accumulator
-                .apply(
+                .apply_event(
                     r#"{"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}"#,
                     &tx,
                 )
@@ -1137,10 +892,10 @@ mod usage_tests {
 
         let (tx, _rx) = tokio::sync::mpsc::channel(koteli_core::chat::CHAT_STREAM_CHANNEL_CAPACITY);
         let mut accumulator = OpenAiStreamAccumulator::default();
-        assert!(accumulator.apply("not json", &tx).is_err());
+        assert!(accumulator.apply_event("not json", &tx).is_err());
         assert!(
             accumulator
-                .apply(r#"{"error":{"message":"failed in band"}}"#, &tx)
+                .apply_event(r#"{"error":{"message":"failed in band"}}"#, &tx)
                 .is_err()
         );
         assert!(parse_tool_call(String::new(), "tool".into(), "{}").is_err());
@@ -1195,7 +950,7 @@ mod usage_tests {
         let mut accumulator = OpenAiStreamAccumulator::default();
         let zen_like = r#"{"id":"chatcmpl-zen-1-abcdef1234567890","object":"chat.completion.chunk","created":1750000000,"model":"big-pickle","system_fingerprint":"fp_zen_big_pickle_1234567890","choices":[{"index":0,"delta":{"role":"assistant","content":"answer-part","reasoning_content":"reason-part","tool_calls":null},"finish_reason":null}]}"#;
         assert!(zen_like.len() > 265, "repro chunk should cover col 265");
-        assert!(!accumulator.apply(zen_like, &tx).unwrap());
+        assert!(!accumulator.apply_event(zen_like, &tx).unwrap());
         assert_eq!(accumulator.content, "answer-part");
         assert_eq!(accumulator.reasoning, "reason-part");
         assert!(accumulator.tool_calls.is_empty());
@@ -1215,7 +970,7 @@ mod usage_tests {
 
         // Malformed JSON still errors, but now carries a chunk snippet.
         let mut accumulator = OpenAiStreamAccumulator::default();
-        let err = accumulator.apply("not json", &tx).unwrap_err();
+        let err = accumulator.apply_event("not json", &tx).unwrap_err();
         match err {
             StreamApplyError::Protocol(reason) => {
                 assert!(reason.contains("malformed JSON in provider stream"));
@@ -1454,6 +1209,35 @@ mod usage_tests {
         head.lines()
             .filter_map(|line| line.split_once(':'))
             .find_map(|(key, value)| key.trim().eq_ignore_ascii_case(name).then(|| value.trim()))
+    }
+
+    #[test]
+    fn requests_carry_tool_call_ids_only_on_tool_messages() {
+        let backend = zen_backend(&"127.0.0.1:1".parse().unwrap(), "openai");
+        let mut user = crate::model::Message::user("hi");
+        user.tool_call_id = Some("stray".into());
+        let conversation = Conversation::new(
+            None,
+            vec![user, crate::model::Message::tool("call_1", "result")],
+            0,
+        );
+
+        let body = serde_json::to_value(backend.chat_request(&conversation, false)).unwrap();
+
+        assert!(body["messages"][0].get("tool_call_id").is_none(), "{body}");
+        assert_eq!(body["messages"][1]["tool_call_id"], "call_1");
+        assert!(body.get("stream").is_none(), "{body}");
+    }
+
+    #[test]
+    fn streaming_requests_ask_for_a_stream() {
+        let backend = zen_backend(&"127.0.0.1:1".parse().unwrap(), "openai");
+        let conversation = Conversation::new(None, vec![crate::model::Message::user("hi")], 0);
+
+        let body = serde_json::to_value(backend.chat_request(&conversation, true)).unwrap();
+
+        assert_eq!(body["stream"], true);
+        assert!(body.get("max_tokens").is_none(), "{body}");
     }
 
     fn zen_backend(address: &std::net::SocketAddr, provider: &str) -> OpenAiCompatibleBackend {

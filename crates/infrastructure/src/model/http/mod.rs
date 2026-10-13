@@ -18,6 +18,10 @@ pub use error::{
 };
 
 pub const MAX_ATTEMPTS: usize = 6;
+/// How long a provider may take to send response headers.
+pub const RESPONSE_HEADER_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long connecting to a provider may take.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 const RETRY_SLEEP_BUDGET: Duration = Duration::from_secs(120);
@@ -334,6 +338,17 @@ fn retry_message(kind: ProviderErrorKind) -> &'static str {
         ProviderErrorKind::InvalidRequest => "invalid request",
         ProviderErrorKind::InvalidResponse => "invalid response",
     }
+}
+
+/// The HTTP client every model adapter uses.
+///
+/// WHY one constructor: the adapters built identical clients; a shared one
+/// keeps their connect timeout from drifting apart.
+pub fn provider_client() -> anyhow::Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .build()
+        .map_err(|error| anyhow::anyhow!("failed to create HTTP client: {error}"))
 }
 
 #[cfg(test)]

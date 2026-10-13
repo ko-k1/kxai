@@ -1,0 +1,335 @@
+//! Provider-neutral server-sent-event stream driving.
+//!
+//! WHY: every streaming adapter read chunks under the same idle timeout,
+//! decoded SSE events, applied them to a provider accumulator, flushed the
+//! decoder, and mapped each failure to the same retryable/terminal error. The
+//! three copies drifted (Gemini charged the response-size budget on re-encoded
+//! parts rather than received bytes, and tool-call errors dropped the request
+//! id), so the loop lives here and an adapter supplies only its
+//! [`SseAccumulator`].
+
+use std::time::{Duration, SystemTime};
+
+use koteli_core::model::ChatStreamDelta;
+use koteli_shared::context::{LlmUsage, estimate_tokens};
+use koteli_shared::error::{LLMError, ProviderErrorKind};
+use tokio::sync::mpsc::Sender;
+
+use super::http::{
+    ClassifiedProviderError, STREAM_IDLE_TIMEOUT, classify_reqwest_error, classify_stream_error,
+    next_with_idle_timeout, parse_retry_after, request_id,
+};
+use super::{SseDecoder, StreamSizeBudget};
+
+/// Why one decoded event could not be applied.
+#[derive(Debug)]
+pub(crate) enum StreamApplyError {
+    /// The payload broke the provider's stream contract; terminal.
+    Protocol(String),
+    /// The provider sent an error object; classified like an HTTP error.
+    Provider(serde_json::Value),
+}
+
+impl From<String> for StreamApplyError {
+    fn from(reason: String) -> Self {
+        Self::Protocol(reason)
+    }
+}
+
+/// Whether the driver keeps reading after an event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StreamStep {
+    Continue,
+    /// The provider signalled the end of the stream; stop reading.
+    Stop,
+}
+
+/// A provider's incremental response state.
+pub(crate) trait SseAccumulator {
+    /// Apply one decoded SSE `data` payload, forwarding deltas to `stream_tx`.
+    fn apply(
+        &mut self,
+        data: &str,
+        stream_tx: &Sender<ChatStreamDelta>,
+    ) -> Result<StreamStep, StreamApplyError>;
+
+    /// Whether the provider sent the event that marks a complete response.
+    fn is_terminal(&self) -> bool;
+}
+
+/// Identity of one streaming attempt, carried into every error it produces.
+pub(crate) struct StreamAttempt<'a> {
+    /// Provider id used in error records (`"anthropic"`, `"gemini"`, ...).
+    pub provider: &'a str,
+    /// Human label used in messages (`"Anthropic"`, `"provider"`, ...).
+    pub label: &'a str,
+    pub model: &'a str,
+    pub attempt: usize,
+    pub request_id: Option<String>,
+    pub retry_after: Option<Duration>,
+}
+
+impl<'a> StreamAttempt<'a> {
+    /// Capture the request id and retry hint from the response headers.
+    pub(crate) fn new(
+        provider: &'a str,
+        label: &'a str,
+        model: &'a str,
+        attempt: usize,
+        response: &reqwest::Response,
+    ) -> Self {
+        Self {
+            provider,
+            label,
+            model,
+            attempt,
+            request_id: request_id(response.headers()),
+            retry_after: parse_retry_after(response.headers(), SystemTime::now()),
+        }
+    }
+
+    /// A terminal "invalid response" error for this attempt.
+    pub(crate) fn invalid_response(&self, reason: impl Into<String>) -> ClassifiedProviderError {
+        ClassifiedProviderError::terminal(provider_response_error(
+            self.provider,
+            self.model,
+            self.request_id.clone(),
+            self.attempt,
+            reason,
+        ))
+    }
+
+    fn retryable(&self, kind: ProviderErrorKind, reason: String) -> ClassifiedProviderError {
+        ClassifiedProviderError::retryable(
+            LLMError::provider_error(self.provider, kind, None, None, reason)
+                .with_provider_context(self.model, self.request_id.clone(), self.attempt),
+        )
+    }
+
+    fn apply_error(&self, error: StreamApplyError) -> ClassifiedProviderError {
+        match error {
+            StreamApplyError::Provider(value) => classify_stream_error(
+                self.provider,
+                self.model,
+                self.request_id.clone(),
+                self.attempt,
+                self.retry_after,
+                &value,
+            ),
+            StreamApplyError::Protocol(reason) => self.invalid_response(reason),
+        }
+    }
+
+    /// Refuse a terminal stream that produced no content, reasoning, or tool
+    /// call: an empty turn would otherwise read as a finished answer.
+    pub(crate) fn require_output(
+        &self,
+        content: &str,
+        reasoning: &str,
+        has_tool_calls: bool,
+    ) -> Result<(), ClassifiedProviderError> {
+        if content.is_empty() && reasoning.is_empty() && !has_tool_calls {
+            return Err(self.invalid_response(format!(
+                "{} returned a terminal stream with no output",
+                self.label
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Read `response` to completion, applying every event to `accumulator`.
+///
+/// Ends successfully only when the accumulator reports a terminal event; a
+/// stream that closes early is a retryable network error described by
+/// `incomplete`.
+pub(crate) async fn drive_sse_stream<A: SseAccumulator>(
+    response: reqwest::Response,
+    attempt: &StreamAttempt<'_>,
+    accumulator: &mut A,
+    stream_tx: &Sender<ChatStreamDelta>,
+    incomplete: &str,
+) -> Result<(), ClassifiedProviderError> {
+    let mut decoder = SseDecoder::default();
+    let mut size = StreamSizeBudget::default();
+    let mut stream = response.bytes_stream();
+    let mut apply = |data: &str| -> Result<StreamStep, ClassifiedProviderError> {
+        // INVARIANT: every provider's accumulated response is bounded by the
+        // same byte budget, charged before the event is parsed.
+        size.charge(data.len())
+            .map_err(|reason| attempt.invalid_response(reason))?;
+        accumulator
+            .apply(data, stream_tx)
+            .map_err(|error| attempt.apply_error(error))
+    };
+
+    let mut stopped = false;
+    'stream: loop {
+        let next = next_with_idle_timeout(&mut stream, STREAM_IDLE_TIMEOUT)
+            .await
+            .map_err(|_| {
+                attempt.retryable(
+                    ProviderErrorKind::Timeout,
+                    format!(
+                        "{} stream was idle for {STREAM_IDLE_TIMEOUT:?}",
+                        attempt.label
+                    ),
+                )
+            })?;
+        let Some(chunk) = next else { break };
+        let chunk = chunk.map_err(|error| {
+            let mut classified = classify_reqwest_error(
+                attempt.provider,
+                attempt.model,
+                STREAM_IDLE_TIMEOUT,
+                &error,
+            );
+            classified.error = classified.error.with_provider_context(
+                attempt.model,
+                attempt.request_id.clone(),
+                attempt.attempt,
+            );
+            classified
+        })?;
+        let events = decoder
+            .push(&chunk)
+            .map_err(|error| attempt.invalid_response(error.to_string()))?;
+        for data in events {
+            if apply(&data)? == StreamStep::Stop {
+                stopped = true;
+                break 'stream;
+            }
+        }
+    }
+    if !stopped {
+        let events = decoder
+            .finish()
+            .map_err(|error| attempt.invalid_response(error.to_string()))?;
+        for data in events {
+            apply(&data)?;
+        }
+    }
+    if !accumulator.is_terminal() {
+        return Err(attempt.retryable(ProviderErrorKind::Network, incomplete.to_string()));
+    }
+    Ok(())
+}
+
+/// A provider response that does not match its documented shape.
+pub(crate) fn provider_response_error(
+    provider: &str,
+    model: &str,
+    request_id: Option<String>,
+    attempt_count: usize,
+    reason: impl Into<String>,
+) -> LLMError {
+    LLMError::provider_error(
+        provider,
+        ProviderErrorKind::InvalidResponse,
+        None,
+        None,
+        reason,
+    )
+    .with_provider_context(model, request_id, attempt_count)
+}
+
+/// Usage estimated from generated text when the provider reported none.
+pub(crate) fn estimated_output_usage(content: &str, reasoning: &str) -> LlmUsage {
+    LlmUsage::estimated(0, estimate_tokens(content.len() + reasoning.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+    use tokio::sync::mpsc::channel;
+
+    use super::*;
+
+    /// Records each payload; `"END"` is terminal and `"BAD"` a protocol error.
+    #[derive(Default)]
+    struct Recording {
+        seen: Vec<String>,
+        terminal: bool,
+    }
+
+    impl SseAccumulator for Recording {
+        fn apply(
+            &mut self,
+            data: &str,
+            _stream_tx: &Sender<ChatStreamDelta>,
+        ) -> Result<StreamStep, StreamApplyError> {
+            if data == "BAD" {
+                return Err("bad payload".to_string().into());
+            }
+            self.seen.push(data.to_string());
+            if data == "END" {
+                self.terminal = true;
+                return Ok(StreamStep::Stop);
+            }
+            Ok(StreamStep::Continue)
+        }
+
+        fn is_terminal(&self) -> bool {
+            self.terminal
+        }
+    }
+
+    /// Serve one SSE response with `events` as `data:` lines over loopback.
+    async fn sse_response(events: &[&str]) -> reqwest::Response {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let body: String = events
+            .iter()
+            .map(|event| format!("data: {event}\n\n"))
+            .collect();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 4096];
+            let _ = socket.read(&mut request).await;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(body.as_bytes()).await.unwrap();
+        });
+        reqwest::get(format!("http://{address}/")).await.unwrap()
+    }
+
+    async fn drive(events: &[&str]) -> (Recording, Result<(), ClassifiedProviderError>) {
+        let response = sse_response(events).await;
+        let attempt = StreamAttempt::new("test", "Test", "model", 1, &response);
+        let (tx, _rx) = channel(16);
+        let mut recording = Recording::default();
+        let result = drive_sse_stream(response, &attempt, &mut recording, &tx, "ended early").await;
+        (recording, result)
+    }
+
+    #[tokio::test]
+    async fn applies_events_until_the_terminal_one() {
+        let (recording, result) = drive(&["a", "b", "END", "after"]).await;
+
+        assert!(result.is_ok());
+        assert_eq!(recording.seen, ["a", "b", "END"]);
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_closes_early_is_retryable() {
+        let (recording, result) = drive(&["a"]).await;
+
+        let error = result.unwrap_err();
+        assert!(error.retryable, "{error:?}");
+        assert!(error.error.to_string().contains("ended early"), "{error:?}");
+        assert_eq!(recording.seen, ["a"]);
+    }
+
+    #[tokio::test]
+    async fn a_protocol_error_is_terminal() {
+        let (_, result) = drive(&["a", "BAD", "END"]).await;
+
+        let error = result.unwrap_err();
+        assert!(!error.retryable, "{error:?}");
+        assert!(error.error.to_string().contains("bad payload"), "{error:?}");
+    }
+}
