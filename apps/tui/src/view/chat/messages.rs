@@ -60,6 +60,9 @@ pub(super) fn render_user_message(text: &str, avail: usize) -> Vec<Line<'static>
         lines.push(Line::from(Span::styled(" ".repeat(avail), pane_style)).style(pane_style));
     }
 
+    // WHY: prompts are pasted text; ratatui drops raw control bytes, which
+    // would glue tab-separated words and leave `[31m` remnants on screen.
+    let text = markdown::strip_terminal_controls(text);
     for typed_line in text.split('\n') {
         lines.extend(
             wrap_line_raw(
@@ -105,6 +108,7 @@ pub(super) fn render_sticky_user_line(text: &str, width: usize) -> Line<'static>
     let styles = user_styles();
     let content_width = width.saturating_sub(USER_PREFIX.chars().count()).max(1);
     // A prompt that opens with blank lines would otherwise pin an empty row.
+    let text = markdown::strip_terminal_controls(text);
     let summary = text
         .lines()
         .find(|line| !line.trim().is_empty())
@@ -252,7 +256,10 @@ pub(super) fn render_labeled_plain_entry(
     let content_style = Style::default().fg(theme().text);
 
     wrap_line(
-        &Line::from(Span::styled(text.to_string(), content_style)),
+        &Line::from(Span::styled(
+            markdown::strip_terminal_controls(text),
+            content_style,
+        )),
         content_width,
     )
     .into_iter()
@@ -287,7 +294,7 @@ fn render_notification_content(
     for notification in notifications.iter().rev() {
         lines.extend(wrap_line(
             &Line::from(Span::styled(
-                notification.text.clone(),
+                markdown::strip_terminal_controls(&notification.text),
                 Style::default().fg(theme().text),
             )),
             width,
@@ -347,6 +354,8 @@ pub(super) fn render_notification_pane(
 }
 
 pub(super) fn render_response_footer(text: &str, avail: usize) -> Vec<Line<'static>> {
+    // WHY: the status carries provider error text, which can embed escapes.
+    let text = markdown::strip_terminal_controls(text);
     let parts: Vec<&str> = text.split('|').collect();
     let agent_name = parts.first().copied().unwrap_or("");
     let rest: &[&str] = parts.get(1..).unwrap_or(&[]);
@@ -536,6 +545,35 @@ mod tests {
         let ok_lines = render_labeled_plain_entry("ok", theme().success, "ready", 20);
         assert!(line_text(&ok_lines[0]).starts_with("ok "));
         assert!(!line_text(&ok_lines[0]).contains("["));
+    }
+
+    #[test]
+    fn plain_entries_render_terminal_output_cleanly() {
+        let dirty = "col\tval \x1b[31mred\x1b[0m\n5%\r100%";
+        let user = lines_text(&render_user_message(dirty, 60)).join("\n");
+        let err =
+            lines_text(&render_labeled_plain_entry("err", theme().error, dirty, 60)).join("\n");
+        let footer = lines_text(&render_response_footer(
+            &format!("Ask|m|1s|error: {dirty}"),
+            60,
+        ))
+        .join("\n");
+        for text in [&user, &err, &footer] {
+            assert!(text.contains("col    val red"), "unclean: {text:?}");
+            assert!(text.contains("100%"), "unclean: {text:?}");
+            assert!(!text.contains("[31m") && !text.contains("5%"));
+            // `\n` only joins the rendered rows here.
+            assert!(!text.chars().any(|ch| ch.is_control() && ch != '\n'));
+        }
+
+        // Clean text is rendered exactly as typed.
+        let plain = lines_text(&render_labeled_plain_entry(
+            "ok",
+            theme().success,
+            "a [b] c",
+            60,
+        ));
+        assert_eq!(plain, vec!["ok a [b] c".to_string()]);
     }
 
     #[test]

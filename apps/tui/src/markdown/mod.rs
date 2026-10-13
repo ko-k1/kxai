@@ -17,7 +17,7 @@ use ratatui::text::{Line, Span};
 use crate::theme::theme;
 
 use self::code::{code_pane_line, highlight_code_lines};
-use self::sanitize::{strip_emojis, strip_html_tags};
+use self::sanitize::{strip_escape_sequences, strip_html_tags};
 use self::table::{fit_table_width, table_border};
 use self::wrap::{prefix_width, quote_prefix, trim_blank_edges, wrap_code_line, wrap_spans};
 
@@ -126,7 +126,8 @@ pub fn render_markdown(text: &str, options: MarkdownRenderOptions) -> Vec<Line<'
     parser_options.insert(Options::ENABLE_TASKLISTS);
     parser_options.insert(Options::ENABLE_GFM);
 
-    let parser = Parser::new_ext(text, parser_options);
+    let text = strip_escape_sequences(text);
+    let parser = Parser::new_ext(&text, parser_options);
     let mut renderer = Renderer {
         options,
         ..Renderer::default()
@@ -286,10 +287,7 @@ impl Renderer {
             return;
         }
 
-        let span = Span::styled(
-            strip_emojis(&strip_terminal_controls(text)),
-            self.state.style(),
-        );
+        let span = Span::styled(strip_terminal_controls(text), self.state.style());
         if self.in_table_cell {
             self.table_cell.push(span);
         } else {
@@ -719,6 +717,48 @@ mod tests {
         ] {
             assert_no_terminal_controls(&render(case, 24));
         }
+    }
+
+    #[test]
+    fn escapes_split_by_markdown_brackets_leave_no_visible_remnant() {
+        let text = plain(&render(
+            "Red: \x1b[31mRED\x1b[0m end. OSC: \x1b]0;pwned\x07done.",
+            80,
+        ))
+        .join("\n");
+        assert_eq!(text, "Red: RED end. OSC: done.");
+
+        // Bracketed text that is not an escape sequence stays as written.
+        let text = plain(&render("keep [31m] and ]0; as typed", 80)).join("\n");
+        assert_eq!(text, "keep [31m] and ]0; as typed");
+    }
+
+    #[test]
+    fn terminal_text_drops_bidi_overrides_and_resolves_carriage_returns() {
+        assert_eq!(
+            strip_terminal_controls("a\u{202e}b\u{2066}c\u{2069}"),
+            "abc"
+        );
+        assert_eq!(
+            strip_terminal_controls("10%\r50%\r100%\r\nnext\tcol"),
+            "100%\nnext    col"
+        );
+        // Ordinary text, including RTL letters themselves, is untouched.
+        assert_eq!(strip_terminal_controls("שלום abc"), "שלום abc");
+    }
+
+    #[test]
+    fn keeps_symbols_and_emoji_in_prose_and_table_cells() {
+        let text = plain(&render(
+            "Symbols © ™ ✓ ★ ☐ → ▶ and 🎌 emoji.\n\n| State |\n| - |\n| ✅ |",
+            40,
+        ))
+        .join("\n");
+        assert!(text.contains("Symbols © ™ ✓ ★ ☐ → ▶ and 🎌 emoji."));
+        assert!(
+            text.contains("│ ✅"),
+            "emoji-only cell rendered empty: {text}"
+        );
     }
 
     // ── code blocks ─────────────────────────────────────────────
