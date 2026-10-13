@@ -223,7 +223,7 @@ Each phase produces a working, testable system.
 | Phase | What | Key Deliverable | Depends On |
 |---|---|---|---|
 | **M1** | Shared conversation types | `Message`, `MessageRole`, `Conversation` in shared crate | — |
-| **M2** | kotelid as MCP server | MCP HTTP SSE server on :42138 alongside existing TCP/HTTP | M1 |
+| **M2** | kotelid as MCP server | MCP HTTP SSE endpoint alongside existing TCP/HTTP (port TBD; :42138 is the dashboard) | M1 |
 | **M3** | MCP agent tool loop | MCP client in agents crate; agents call parent tools via MCP | M2 |
 | **M4** | Node model + rank | Node, NodeId, Capability, signed grants, spawn-time rank invariant | M1 |
 | **M5** | Log Store | log/append, log/query, log/replay; async batch + force modes | M2 |

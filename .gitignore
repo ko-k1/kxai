@@ -5,6 +5,8 @@
 *~
 .DS_Store
 .opencode
+# Agent worktrees and local tool state
+.claude/
 .tokensave
 
 # Python bytecode from scripts/

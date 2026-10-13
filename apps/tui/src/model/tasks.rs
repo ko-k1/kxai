@@ -5,6 +5,12 @@ use super::graph::GraphData;
 use super::thinking::{ThinkingAnimation, ThinkingPattern};
 
 const MAX_TASK_EVENTS: usize = 500;
+/// Characters of streamed reasoning kept while an agent thinks; the
+/// display never shows more, so tokens past it are dropped.
+///
+/// WHY bounded: every token re-renders the buffer, so an unbounded buffer
+/// grew memory and render cost with the length of the reasoning stream.
+const THINKING_BUFFER_CAPACITY: usize = 800;
 
 pub struct TaskListModel {
     pub tasks: Vec<TaskSummary>,
@@ -92,7 +98,8 @@ impl TaskListModel {
 
     pub fn add_think_token(&mut self, token: &str) {
         if let Some(buf) = &mut self.thinking_buffer {
-            buf.push_str(token);
+            let remaining = THINKING_BUFFER_CAPACITY.saturating_sub(buf.chars().count());
+            buf.extend(token.chars().take(remaining));
             let truncated = truncate(buf, 600);
             self.thinking_display = Some(truncated.clone());
             let spinner = self.thinking_animation.as_ref().map_or("", |a| a.current());
@@ -189,5 +196,26 @@ mod tests {
 
         assert!(output.starts_with(&"界".repeat(800)));
         assert!(output.contains("1 more chars"));
+    }
+
+    #[test]
+    fn thinking_buffer_stops_growing_at_its_capacity() {
+        let mut tasks = TaskListModel::new();
+        tasks.start_thinking();
+        for _ in 0..10_000 {
+            tasks.add_think_token("界界界");
+        }
+
+        let buffered = tasks.thinking_buffer.as_ref().unwrap().chars().count();
+        assert_eq!(buffered, THINKING_BUFFER_CAPACITY);
+    }
+
+    #[test]
+    fn short_reasoning_is_kept_whole() {
+        let mut tasks = TaskListModel::new();
+        tasks.start_thinking();
+        tasks.add_think_token("plan the change");
+
+        assert_eq!(tasks.thinking_buffer.as_deref(), Some("plan the change"));
     }
 }

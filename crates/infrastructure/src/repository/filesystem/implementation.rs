@@ -4,38 +4,19 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use koteli_core::repository::Repository;
+use koteli_core::repository::{Repository, content_hash};
 use koteli_core::validation::WorkspaceView;
 use koteli_shared::error::RepoError;
+
+use crate::repository::poisoned;
 use koteli_shared::event::{ChangeProposal, ChangeType, FileChange, FileEntry, RepoSnapshot};
 use koteli_shared::id::{CommitId, ProposalId, SnapshotId};
 
+use crate::repository::io_error;
 use crate::repository::store::{BlobId, TreeDiffKind};
+use crate::repository::transaction::{remove_path_if_present, restore_backups};
 
 use super::FilesystemRepository;
-
-async fn remove_path_if_present(path: &Path) -> std::io::Result<()> {
-    match tokio::fs::symlink_metadata(path).await {
-        Ok(metadata) if metadata.is_dir() => tokio::fs::remove_dir_all(path).await,
-        Ok(_) => tokio::fs::remove_file(path).await,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-async fn restore_transaction_backups(backups: &[(PathBuf, PathBuf)]) -> Result<(), std::io::Error> {
-    for (original, backup) in backups.iter().rev() {
-        if tokio::fs::symlink_metadata(backup).await.is_err() {
-            continue;
-        }
-        remove_path_if_present(original).await?;
-        if let Some(parent) = original.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-        tokio::fs::rename(backup, original).await?;
-    }
-    Ok(())
-}
 
 async fn remove_empty_directories(paths: &[PathBuf]) {
     for path in paths.iter().rev() {
@@ -65,7 +46,7 @@ impl Repository for FilesystemRepository {
             if error.kind() == std::io::ErrorKind::NotFound {
                 RepoError::FileNotFound(path.to_path_buf())
             } else {
-                Self::io_error("reading repository file", path, error)
+                io_error("reading repository file", path, error)
             }
         })
     }
@@ -75,19 +56,17 @@ impl Repository for FilesystemRepository {
         let resolved = self.resolve(path)?;
         self.content_store.store_blob(content).await?;
         if let Some(parent) = resolved.parent() {
-            tokio::fs::create_dir_all(parent).await.map_err(|error| {
-                Self::io_error("creating repository file parent", parent, error)
-            })?;
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|error| io_error("creating repository file parent", parent, error))?;
         }
         let tmp_path = resolved.with_extension(format!("koteli-tmp-{}", SnapshotId::new()));
         tokio::fs::write(&tmp_path, content)
             .await
-            .map_err(|error| {
-                Self::io_error("writing temporary repository file", &tmp_path, error)
-            })?;
+            .map_err(|error| io_error("writing temporary repository file", &tmp_path, error))?;
         if let Err(error) = tokio::fs::rename(&tmp_path, &resolved).await {
             let _ = tokio::fs::remove_file(&tmp_path).await;
-            return Err(Self::io_error(
+            return Err(io_error(
                 "atomically replacing repository file",
                 &resolved,
                 error,
@@ -137,19 +116,15 @@ impl Repository for FilesystemRepository {
 
         self.snapshots
             .lock()
-            .map_err(|error| RepoError::LockPoisoned(format!("snapshot lock poisoned: {error}")))?
+            .map_err(poisoned("snapshot"))?
             .insert(snapshot.id, snapshot.clone());
         self.snapshot_tree_map
             .lock()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("snapshot tree lock poisoned: {error}"))
-            })?
+            .map_err(poisoned("snapshot tree"))?
             .insert(snapshot.id, tree_id);
         self.snapshot_scopes
             .lock()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("snapshot scope lock poisoned: {error}"))
-            })?
+            .map_err(poisoned("snapshot scope"))?
             .insert(snapshot.id, normalized_scope);
 
         Ok(snapshot)
@@ -162,10 +137,7 @@ impl Repository for FilesystemRepository {
             self.resolve(Path::new(&change.path))?;
         }
         proposal.changes = workspace.changes().to_vec();
-        let mut proposals = self
-            .proposals
-            .lock()
-            .map_err(|error| RepoError::LockPoisoned(format!("proposal lock poisoned: {error}")))?;
+        let mut proposals = self.proposals.lock().map_err(poisoned("proposal"))?;
         proposals.insert(proposal.id, proposal);
         Ok(())
     }
@@ -173,9 +145,7 @@ impl Repository for FilesystemRepository {
     async fn commit(&self, proposal_id: ProposalId) -> Result<CommitId, RepoError> {
         let _guard = self.mutation_lock.write().await;
         let proposal = {
-            let proposals = self.proposals.lock().map_err(|error| {
-                RepoError::LockPoisoned(format!("proposal lock poisoned: {error}"))
-            })?;
+            let proposals = self.proposals.lock().map_err(poisoned("proposal"))?;
             proposals
                 .get(&proposal_id)
                 .cloned()
@@ -216,13 +186,9 @@ impl Repository for FilesystemRepository {
                     }
                     if let Some(expected_hash) = &change.old_hash {
                         let current = tokio::fs::read(resolved).await.map_err(|error| {
-                            Self::io_error(
-                                "reading repository file for conflict check",
-                                path,
-                                error,
-                            )
+                            io_error("reading repository file for conflict check", path, error)
                         })?;
-                        let actual_hash = Self::hash_content(&current);
+                        let actual_hash = content_hash(&current);
                         if actual_hash != *expected_hash {
                             return Err(RepoError::MergeConflict {
                                 path: path.clone(),
@@ -252,7 +218,7 @@ impl Repository for FilesystemRepository {
         tokio::fs::create_dir_all(&transaction_dir)
             .await
             .map_err(|error| {
-                Self::io_error(
+                io_error(
                     "creating commit transaction directory",
                     &transaction_dir,
                     error,
@@ -265,7 +231,7 @@ impl Repository for FilesystemRepository {
                 let stage_path = transaction_dir.join(format!("stage-{index}"));
                 if let Err(error) = tokio::fs::write(&stage_path, &change.new_content).await {
                     let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
-                    return Err(Self::io_error("staging commit file", path, error));
+                    return Err(io_error("staging commit file", path, error));
                 }
                 staged.push((stage_path, resolved.clone()));
             }
@@ -276,7 +242,7 @@ impl Repository for FilesystemRepository {
             if matches!(change.change_type, ChangeType::Modify | ChangeType::Delete) {
                 let backup_path = transaction_dir.join(format!("backup-{index}"));
                 if let Err(error) = tokio::fs::rename(resolved, &backup_path).await {
-                    let recovery = restore_transaction_backups(&backups).await;
+                    let recovery = restore_backups(&backups).await;
                     if recovery.is_ok() {
                         let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
                     }
@@ -316,7 +282,7 @@ impl Repository for FilesystemRepository {
                         for installed_path in installed.iter().rev() {
                             let _ = remove_path_if_present(installed_path).await;
                         }
-                        let recovery = restore_transaction_backups(&backups).await;
+                        let recovery = restore_backups(&backups).await;
                         remove_empty_directories(&created_dirs).await;
                         if recovery.is_ok() {
                             let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
@@ -341,7 +307,7 @@ impl Repository for FilesystemRepository {
                 for installed_path in installed.iter().rev() {
                     let _ = remove_path_if_present(installed_path).await;
                 }
-                let recovery = restore_transaction_backups(&backups).await;
+                let recovery = restore_backups(&backups).await;
                 remove_empty_directories(&created_dirs).await;
                 if recovery.is_ok() {
                     let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
@@ -374,7 +340,7 @@ impl Repository for FilesystemRepository {
                 for installed_path in installed.iter().rev() {
                     let _ = remove_path_if_present(installed_path).await;
                 }
-                let recovery = restore_transaction_backups(&backups).await;
+                let recovery = restore_backups(&backups).await;
                 remove_empty_directories(&created_dirs).await;
                 if recovery.is_ok() {
                     let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
@@ -401,7 +367,7 @@ impl Repository for FilesystemRepository {
 
         self.proposals
             .lock()
-            .map_err(|error| RepoError::LockPoisoned(format!("proposal lock poisoned: {error}")))?
+            .map_err(poisoned("proposal"))?
             .remove(&proposal_id);
 
         Ok(commit_id)
@@ -412,7 +378,7 @@ impl Repository for FilesystemRepository {
         let stored_snapshot = self
             .snapshots
             .lock()
-            .map_err(|error| RepoError::LockPoisoned(format!("snapshot lock poisoned: {error}")))?
+            .map_err(poisoned("snapshot"))?
             .get(&snapshot.id)
             .cloned()
             .ok_or_else(|| RepoError::RollbackFailed {
@@ -422,9 +388,7 @@ impl Repository for FilesystemRepository {
         let scope = self
             .snapshot_scopes
             .lock()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("snapshot scope lock poisoned: {error}"))
-            })?
+            .map_err(poisoned("snapshot scope"))?
             .get(&snapshot.id)
             .cloned()
             .ok_or_else(|| RepoError::RollbackFailed {
@@ -446,9 +410,9 @@ impl Repository for FilesystemRepository {
             let resolved = self.resolve(&path)?;
             if resolved.is_file() {
                 let current = tokio::fs::read(&resolved).await.map_err(|error| {
-                    Self::io_error("reading repository file during rollback", &path, error)
+                    io_error("reading repository file during rollback", &path, error)
                 })?;
-                if Self::hash_content(&current) == entry.hash {
+                if content_hash(&current) == entry.hash {
                     continue;
                 }
             } else if resolved.is_dir() {
@@ -466,7 +430,7 @@ impl Repository for FilesystemRepository {
                         path.display()
                     ),
                 })?;
-            let actual_hash = Self::hash_content(&content);
+            let actual_hash = content_hash(&content);
             if actual_hash != entry.hash {
                 return Err(RepoError::RollbackFailed {
                     snapshot: snapshot.id,
@@ -510,7 +474,7 @@ impl Repository for FilesystemRepository {
         tokio::fs::create_dir_all(&transaction_dir)
             .await
             .map_err(|error| {
-                Self::io_error(
+                io_error(
                     "creating rollback transaction directory",
                     &transaction_dir,
                     error,
@@ -523,7 +487,7 @@ impl Repository for FilesystemRepository {
             let stage_path = transaction_dir.join(format!("stage-{index}"));
             if let Err(error) = tokio::fs::write(&stage_path, content).await {
                 let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
-                return Err(Self::io_error("staging rollback file", path, error));
+                return Err(io_error("staging rollback file", path, error));
             }
             staged.push((stage_path, resolved.clone()));
         }
@@ -544,7 +508,7 @@ impl Repository for FilesystemRepository {
         for (index, original) in affected.into_iter().enumerate() {
             let backup = transaction_dir.join(format!("backup-{index}"));
             if let Err(error) = tokio::fs::rename(&original, &backup).await {
-                let recovery = restore_transaction_backups(&backups).await;
+                let recovery = restore_backups(&backups).await;
                 if recovery.is_ok() {
                     let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
                 }
@@ -587,7 +551,7 @@ impl Repository for FilesystemRepository {
                         for installed_path in installed.iter().rev() {
                             let _ = remove_path_if_present(installed_path).await;
                         }
-                        let recovery = restore_transaction_backups(&backups).await;
+                        let recovery = restore_backups(&backups).await;
                         remove_empty_directories(&created_dirs).await;
                         if recovery.is_ok() {
                             let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
@@ -614,7 +578,7 @@ impl Repository for FilesystemRepository {
                 for installed_path in installed.iter().rev() {
                     let _ = remove_path_if_present(installed_path).await;
                 }
-                let recovery = restore_transaction_backups(&backups).await;
+                let recovery = restore_backups(&backups).await;
                 remove_empty_directories(&created_dirs).await;
                 if recovery.is_ok() {
                     let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
@@ -674,18 +638,14 @@ impl Repository for FilesystemRepository {
         let from_tree = self
             .snapshot_tree_map
             .lock()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("snapshot tree lock poisoned: {error}"))
-            })?
+            .map_err(poisoned("snapshot tree"))?
             .get(from)
             .cloned()
             .ok_or_else(|| RepoError::FileNotFound(PathBuf::from("from snapshot not found")))?;
         let to_tree = self
             .snapshot_tree_map
             .lock()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("snapshot tree lock poisoned: {error}"))
-            })?
+            .map_err(poisoned("snapshot tree"))?
             .get(to)
             .cloned()
             .ok_or_else(|| RepoError::FileNotFound(PathBuf::from("to snapshot not found")))?;
@@ -700,8 +660,10 @@ impl Repository for FilesystemRepository {
                     old_hash: None,
                     new_content: self
                         .content_store
-                        .load_blob(&diff_entry.new_blob.ok_or_else(|| {
-                            RepoError::LockPoisoned("added tree diff is missing new blob".into())
+                        .load_blob(&diff_entry.new_blob.ok_or_else(|| RepoError::Io {
+                            operation: "diffing snapshots".into(),
+                            path: diff_entry.path.clone(),
+                            reason: "added tree diff is missing new blob".into(),
                         })?)
                         .await?,
                     change_type: ChangeType::Create,
@@ -711,8 +673,10 @@ impl Repository for FilesystemRepository {
                     old_hash: diff_entry.old_blob.map(|b| b.0),
                     new_content: self
                         .content_store
-                        .load_blob(&diff_entry.new_blob.ok_or_else(|| {
-                            RepoError::LockPoisoned("modified tree diff is missing new blob".into())
+                        .load_blob(&diff_entry.new_blob.ok_or_else(|| RepoError::Io {
+                            operation: "diffing snapshots".into(),
+                            path: diff_entry.path.clone(),
+                            reason: "modified tree diff is missing new blob".into(),
                         })?)
                         .await?,
                     change_type: ChangeType::Modify,

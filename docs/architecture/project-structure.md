@@ -29,13 +29,16 @@ koteli/
 │   ├── application/     provider/agent/tool composition
 │   └── semantic/        pure syntactic code graph (tree-sitter)
 ├── apps/
-│   ├── cli/             `koteli` terminal commands and self-contained assembly
-│   ├── kotelid/           daemon TCP and loopback HTTP servers
-│   ├── tui/             ratatui task/chat/session client
+│   ├── cli/             `koteli-cli` terminal commands and self-contained assembly
+│   ├── kotelid/         daemon TCP and loopback HTTP servers
+│   ├── tui/             `koteli` ratatui task/chat/session client
 │   └── gui/             GPUI task client
 └── scripts/
-    ├── check_dependency_boundaries.py
-    └── generate_dependency_graph.py
+    ├── check_dependency_boundaries.py   CI: layer and symbol boundaries
+    ├── generate_dependency_graph.py     CI: docs/generated/crate-dependencies.md
+    ├── check_markdown_links.py          CI: repository-local links
+    ├── measure_daemon_memory.ps1        manual: daemon memory baseline (Windows)
+    └── seed_tui_markdown_session.py     manual: seed a TUI session for markdown rendering checks
 ```
 
 ## Enforced dependency direction

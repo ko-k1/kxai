@@ -86,7 +86,7 @@ pub async fn launch() -> Result<()> {
     println!("kotelid is running in the background (pid {pid})");
     println!("  TCP   {}", endpoint.authority());
     if let Some(http_port) = endpoint.http_port {
-        println!("  HTTP  127.0.0.1:{http_port}  (open it with `koteli dashboard`)");
+        println!("  HTTP  127.0.0.1:{http_port}  (open it with `koteli-cli dashboard`)");
     }
     println!("  log   {}", log_path.display());
     println!("  stop  {}", stop_hint(pid));

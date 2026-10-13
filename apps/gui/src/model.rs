@@ -443,6 +443,11 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             let port = model.manual_port.trim();
             if !port.is_empty() {
                 return match port.parse::<u16>() {
+                    Ok(0) => {
+                        model.connection_error =
+                            Some("Invalid daemon port: port 0 is not connectable".into());
+                        Vec::new()
+                    }
                     Ok(port) => reduce(
                         model,
                         Action::RequestConnect(ConnectionTarget::Endpoint(
@@ -526,6 +531,23 @@ mod tests {
     fn invalid_manual_port_is_visible_without_starting_a_connection() {
         let mut model = GuiModel {
             manual_port: "not-a-port".into(),
+            ..GuiModel::default()
+        };
+
+        assert!(reduce(&mut model, Action::RequestManualConnect).is_empty());
+        assert!(
+            model
+                .connection_error
+                .as_deref()
+                .unwrap()
+                .starts_with("Invalid daemon port:")
+        );
+    }
+
+    #[test]
+    fn port_zero_is_rejected_like_the_tui() {
+        let mut model = GuiModel {
+            manual_port: "0".into(),
             ..GuiModel::default()
         };
 

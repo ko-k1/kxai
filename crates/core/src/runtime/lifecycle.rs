@@ -174,6 +174,11 @@ impl Runtime {
         {
             self.agent_tasks.shutdown().await;
         }
+        // WHY: workflow tasks may be mid-commit (they are in
+        // `committing_tasks`, which cancellation refuses to touch). Let the
+        // driver finish in-flight commits before aborting; aborting a task
+        // that is still validating is safe because validation writes nothing.
+        self.workflow_driver.quiesce().await;
         self.workflow_tasks.shutdown().await;
 
         let cancellable: Vec<_> = self

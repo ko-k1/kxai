@@ -8,37 +8,18 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use koteli_core::repository::{is_reserved_repository_path, validate_workspace_path};
 use koteli_shared::error::RepoError;
+
+use crate::repository::poisoned;
 use koteli_shared::id::{CommitId, SnapshotId};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
 use crate::project_path::{ProjectPathError, ProjectPathResolver};
 
+use crate::repository::transaction::{remove_path_if_present, restore_backups};
+
 use super::content::ContentStore;
 use super::tree::{TreeId, TreeStore};
-
-async fn remove_apply_path_if_present(path: &Path) -> std::io::Result<()> {
-    match tokio::fs::symlink_metadata(path).await {
-        Ok(metadata) if metadata.is_dir() => tokio::fs::remove_dir_all(path).await,
-        Ok(_) => tokio::fs::remove_file(path).await,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-async fn restore_apply_backups(backups: &[(PathBuf, PathBuf)]) -> std::io::Result<()> {
-    for (original, backup) in backups.iter().rev() {
-        if tokio::fs::symlink_metadata(backup).await.is_err() {
-            continue;
-        }
-        remove_apply_path_if_present(original).await?;
-        if let Some(parent) = original.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-        tokio::fs::rename(backup, original).await?;
-    }
-    Ok(())
-}
 
 #[derive(Clone)]
 struct SnapshotRecord {
@@ -134,22 +115,8 @@ impl FsSnapshotStore {
         validate_workspace_path(path)
     }
 
-    fn path_error(error: ProjectPathError) -> RepoError {
-        let path = match &error {
-            ProjectPathError::InvalidRoot { path, .. }
-            | ProjectPathError::InvalidPath { path, .. }
-            | ProjectPathError::Unavailable { path, .. }
-            | ProjectPathError::EscapesRoot { path }
-            | ProjectPathError::Oversized { path, .. } => path.clone(),
-        };
-        RepoError::InvalidPath {
-            path,
-            reason: error.to_string(),
-        }
-    }
-
     fn walk_files(base: &Path, scope: &[PathBuf]) -> Result<Vec<(PathBuf, PathBuf)>, RepoError> {
-        let resolver = ProjectPathResolver::new(base).map_err(Self::path_error)?;
+        let resolver = ProjectPathResolver::new(base).map_err(RepoError::from)?;
         let mut files = Vec::new();
         if scope.is_empty() {
             Self::walk_dir(&resolver, resolver.root(), &mut files)?;
@@ -162,7 +129,7 @@ impl FsSnapshotStore {
                 let rel = Self::normalize_relative(rel)?;
                 let abs = resolver
                     .resolve_without_links(&rel)
-                    .map_err(Self::path_error)?;
+                    .map_err(RepoError::from)?;
                 match std::fs::symlink_metadata(&abs) {
                     Ok(metadata) if metadata.is_dir() => {
                         Self::walk_dir(&resolver, &abs, &mut files)?;
@@ -215,7 +182,7 @@ impl FsSnapshotStore {
                 Err(
                     ProjectPathError::InvalidPath { .. } | ProjectPathError::EscapesRoot { .. },
                 ) => continue,
-                Err(error) => return Err(Self::path_error(error)),
+                Err(error) => return Err(error.into()),
             };
             let file_type = entry.file_type().map_err(|error| RepoError::Io {
                 operation: "inspecting snapshot directory entry".into(),
@@ -256,9 +223,7 @@ impl SnapshotStore for FsSnapshotStore {
 
         self.snapshots
             .lock()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("snapshot store lock poisoned: {error}"))
-            })?
+            .map_err(poisoned("snapshot store"))?
             .insert(
                 snapshot_id,
                 SnapshotRecord {
@@ -273,7 +238,7 @@ impl SnapshotStore for FsSnapshotStore {
     async fn apply(&self, tree_id: &TreeId, base_path: &Path) -> Result<(), RepoError> {
         let _guard = self.operation_lock.write().await;
         let entries = self.tree_store.load_tree(tree_id).await?;
-        let paths = ProjectPathResolver::new(base_path).map_err(Self::path_error)?;
+        let paths = ProjectPathResolver::new(base_path).map_err(RepoError::from)?;
         let base_path = paths.root().to_path_buf();
 
         let mut pending: Vec<(PathBuf, Vec<u8>)> = Vec::new();
@@ -282,7 +247,7 @@ impl SnapshotStore for FsSnapshotStore {
             let content = self.content_store.load_blob(blob_id).await?;
             let abs_path = paths
                 .resolve_without_links(&rel_path)
-                .map_err(Self::path_error)?;
+                .map_err(RepoError::from)?;
             pending.push((abs_path, content));
         }
 
@@ -316,7 +281,7 @@ impl SnapshotStore for FsSnapshotStore {
             if tokio::fs::symlink_metadata(target).await.is_ok() {
                 let backup = transaction_dir.join(format!("backup-{index}"));
                 if let Err(error) = tokio::fs::rename(target, &backup).await {
-                    let recovery = restore_apply_backups(&backups).await;
+                    let recovery = restore_backups(&backups).await;
                     if recovery.is_ok() {
                         let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
                     }
@@ -355,9 +320,9 @@ impl SnapshotStore for FsSnapshotStore {
                 for directory in missing.into_iter().rev() {
                     if let Err(error) = tokio::fs::create_dir(&directory).await {
                         for path in installed.iter().rev() {
-                            let _ = remove_apply_path_if_present(path).await;
+                            let _ = remove_path_if_present(path).await;
                         }
-                        let recovery = restore_apply_backups(&backups).await;
+                        let recovery = restore_backups(&backups).await;
                         for path in created_dirs.iter().rev() {
                             let _ = tokio::fs::remove_dir(path).await;
                         }
@@ -381,9 +346,9 @@ impl SnapshotStore for FsSnapshotStore {
             }
             if let Err(error) = tokio::fs::rename(&stage, &target).await {
                 for path in installed.iter().rev() {
-                    let _ = remove_apply_path_if_present(path).await;
+                    let _ = remove_path_if_present(path).await;
                 }
-                let recovery = restore_apply_backups(&backups).await;
+                let recovery = restore_backups(&backups).await;
                 for path in created_dirs.iter().rev() {
                     let _ = tokio::fs::remove_dir(path).await;
                 }
@@ -419,9 +384,7 @@ impl SnapshotStore for FsSnapshotStore {
         let _guard = self.commit_lock.lock().await;
         self.tree_store.load_tree(&tree_id).await?;
         let parent = {
-            let commits = self.commits.lock().map_err(|error| {
-                RepoError::LockPoisoned(format!("commit log lock poisoned: {error}"))
-            })?;
+            let commits = self.commits.lock().map_err(poisoned("commit log"))?;
             commits.last().map(|c| c.commit_id)
         };
 
@@ -434,8 +397,11 @@ impl SnapshotStore for FsSnapshotStore {
         };
         let commit_id = entry.commit_id;
 
-        let mut line =
-            serde_json::to_vec(&entry).map_err(|e| RepoError::LockPoisoned(e.to_string()))?;
+        let mut line = serde_json::to_vec(&entry).map_err(|error| RepoError::Io {
+            operation: "encoding commit log entry".into(),
+            path: self.commits_path.clone(),
+            reason: error.to_string(),
+        })?;
         line.push(b'\n');
         if let Some(parent) = self.commits_path.parent() {
             tokio::fs::create_dir_all(parent)
@@ -469,7 +435,7 @@ impl SnapshotStore for FsSnapshotStore {
 
         self.commits
             .lock()
-            .map_err(|error| RepoError::LockPoisoned(format!("commit log lock poisoned: {error}")))?
+            .map_err(poisoned("commit log"))?
             .push(entry);
         Ok(commit_id)
     }
@@ -478,9 +444,7 @@ impl SnapshotStore for FsSnapshotStore {
         let record = self
             .snapshots
             .lock()
-            .map_err(|error| {
-                RepoError::LockPoisoned(format!("snapshot store lock poisoned: {error}"))
-            })?
+            .map_err(poisoned("snapshot store"))?
             .get(snapshot_id)
             .cloned()
             .ok_or_else(|| RepoError::RollbackFailed {
@@ -492,9 +456,7 @@ impl SnapshotStore for FsSnapshotStore {
     }
 
     async fn log(&self) -> Result<Vec<CommitEntry>, RepoError> {
-        let commits = self.commits.lock().map_err(|error| {
-            RepoError::LockPoisoned(format!("commit log lock poisoned: {error}"))
-        })?;
+        let commits = self.commits.lock().map_err(poisoned("commit log"))?;
         Ok(commits.clone())
     }
 }

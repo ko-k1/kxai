@@ -1,6 +1,6 @@
 ---
 title: Project Status
-last_updated: 2026-09-23
+last_updated: 2026-10-13
 build_command: cargo check --workspace --all-targets
 test_command: cargo test --workspace
 ---
@@ -41,7 +41,7 @@ test_command: cargo test --workspace
 
 | App | Status | Usage | Notes |
 |-----|--------|-------|-------|
-| **kotelid** (daemon) | ✅ working | `kotelid --port 42137 --http-port 8080` | TCP IPC + HTTP dashboard; runs every chat turn (CLI and TUI) with its tools; warms the project's code index at start. Clients authenticate with a per-start token (`koteli dashboard` for the browser) |
+| **kotelid** (daemon) | ✅ working | `kotelid` (TCP 42137, HTTP 42138) | TCP IPC + HTTP dashboard; runs every chat turn (CLI and TUI) with its tools; warms the project's code index at start. Clients authenticate with a per-start token (`koteli-cli dashboard` for the browser) |
 | **koteli** (CLI) | ✅ working | `koteli task create "fix" --targets src/main.rs` | Gateway-backed self-contained/connected tasks, chat, task/agent/status/config/trace/log/metrics, text/JSON output |
 | **koteli** (TUI) | ✅ working | `koteli` | Opens on chat; turns run in the daemon and re-attach after a dropped stream. Reducer/effect input, bounded services, versioned recoverable sessions, signed-off ConPTY scenarios |
 | **koteli-gui** | ✅ isolated/tested task client | `koteli-gui` | Pure reducer/model tests, active-endpoint gateway, bounded event memory, and visible failures; platform UI remains Windows-focused |
@@ -61,7 +61,7 @@ test_command: cargo test --workspace
         │ (CLI)    │ │ (TUI)    │ │ (GUI, gpui)  │
         └──────────┘ └──────────┘ └──────────────┘
 
-        HTTP clients → kotelid :8080 → SPA dashboard + REST API + SSE
+        HTTP clients → kotelid :42138 → SPA dashboard + REST API + SSE
 ```
 
 ## Key Files
@@ -88,8 +88,8 @@ test_command: cargo test --workspace
 | `apps/kotelid/src/server.rs` | Listener, endpoint-file, and shutdown supervision |
 | `apps/kotelid/web/index.html` | SPA dashboard |
 | `apps/cli/src/lib.rs` | Parser/dispatch library and global output contract |
-| `apps/cli/src/gateway.rs` | Local application and typed daemon adapters |
-| `apps/cli/src/commands/task.rs` | Shared task mapping, wait/filter, and rendering use case |
+| `apps/cli/src/gateway/` | Local application and typed daemon adapters |
+| `apps/cli/src/commands/task/` | Shared task mapping, wait/filter, and rendering use case |
 | `apps/tui/src/app/state.rs` | TUI connection/task/chat/session/overlay/shell/render state ownership |
 | `apps/tui/src/update/reducer.rs` | Pure TUI actions and effects |
 | `apps/tui/src/daemon/service.rs` | Bounded owned daemon command/event service |

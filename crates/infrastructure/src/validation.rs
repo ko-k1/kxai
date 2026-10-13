@@ -16,6 +16,7 @@ use tempfile::TempDir;
 use tokio::process::Command;
 
 use crate::process::{MAX_PROCESS_STREAM_BYTES, run_bounded_output};
+use crate::project_path::is_reparse_point;
 
 const MAX_MATERIALIZED_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -530,19 +531,6 @@ fn write_materialized_file(destination: &Path, content: &[u8]) -> Result<(), Sys
             destination.display()
         ))
     })
-}
-
-#[cfg(windows)]
-fn is_reparse_point(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_point(_metadata: &fs::Metadata) -> bool {
-    false
 }
 
 #[cfg(test)]

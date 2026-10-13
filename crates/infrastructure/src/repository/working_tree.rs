@@ -18,10 +18,14 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::RwLock;
 
 use async_trait::async_trait;
+
+use crate::repository::io_error;
 use koteli_core::repository::{
     Repository, content_hash, is_reserved_repository_path, validate_workspace_path,
 };
 use koteli_shared::error::RepoError;
+
+use crate::repository::poisoned;
 use koteli_shared::event::{ChangeProposal, ChangeType, FileChange, FileEntry, RepoSnapshot};
 use koteli_shared::id::{CommitId, ProposalId, SnapshotId};
 
@@ -60,14 +64,6 @@ impl WorkingTreeRepository {
         &self.root
     }
 
-    fn io_error(operation: &str, path: &Path, error: std::io::Error) -> RepoError {
-        RepoError::Io {
-            operation: operation.into(),
-            path: path.to_path_buf(),
-            reason: error.to_string(),
-        }
-    }
-
     fn is_pruned(relative: &Path) -> bool {
         relative.components().any(|component| match component {
             Component::Normal(part) => part
@@ -96,10 +92,10 @@ impl WorkingTreeRepository {
         let mut stack = vec![self.root.clone()];
         while let Some(directory) = stack.pop() {
             let entries = std::fs::read_dir(&directory)
-                .map_err(|error| Self::io_error("reading working tree", &directory, error))?;
+                .map_err(|error| io_error("reading working tree", &directory, error))?;
             for entry in entries {
-                let entry = entry
-                    .map_err(|error| Self::io_error("reading working tree", &directory, error))?;
+                let entry =
+                    entry.map_err(|error| io_error("reading working tree", &directory, error))?;
                 let path = entry.path();
                 let Ok(relative) = path.strip_prefix(&self.root) else {
                     continue;
@@ -109,7 +105,7 @@ impl WorkingTreeRepository {
                 }
                 let file_type = entry
                     .file_type()
-                    .map_err(|error| Self::io_error("inspecting working tree", &path, error))?;
+                    .map_err(|error| io_error("inspecting working tree", &path, error))?;
                 if file_type.is_symlink() {
                     continue;
                 }
@@ -144,7 +140,7 @@ impl Repository for WorkingTreeRepository {
             if error.kind() == std::io::ErrorKind::NotFound {
                 RepoError::FileNotFound(path)
             } else {
-                Self::io_error("read_file", &full, error)
+                io_error("read_file", &full, error)
             }
         })
     }
@@ -154,9 +150,9 @@ impl Repository for WorkingTreeRepository {
         let full = self.root.join(&path);
         if let Some(parent) = full.parent() {
             std::fs::create_dir_all(parent)
-                .map_err(|error| Self::io_error("write_file", &full, error))?;
+                .map_err(|error| io_error("write_file", &full, error))?;
         }
-        std::fs::write(&full, content).map_err(|error| Self::io_error("write_file", &full, error))
+        std::fs::write(&full, content).map_err(|error| io_error("write_file", &full, error))
     }
 
     async fn snapshot(&self, scope: &[PathBuf]) -> Result<RepoSnapshot, RepoError> {
@@ -187,7 +183,7 @@ impl Repository for WorkingTreeRepository {
         };
         self.snapshots
             .write()
-            .unwrap()
+            .map_err(poisoned("snapshot"))?
             .insert(snapshot.id, snapshot.clone());
         Ok(snapshot)
     }
@@ -195,7 +191,7 @@ impl Repository for WorkingTreeRepository {
     async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError> {
         self.proposals
             .write()
-            .unwrap()
+            .map_err(poisoned("proposal"))?
             .insert(proposal.id, proposal);
         Ok(())
     }
@@ -204,7 +200,7 @@ impl Repository for WorkingTreeRepository {
         let proposal = self
             .proposals
             .write()
-            .unwrap()
+            .map_err(poisoned("proposal"))?
             .remove(&proposal_id)
             .ok_or_else(|| RepoError::Io {
                 operation: "commit".into(),
@@ -214,7 +210,7 @@ impl Repository for WorkingTreeRepository {
         if !self
             .snapshots
             .read()
-            .unwrap()
+            .map_err(poisoned("snapshot"))?
             .contains_key(&proposal.based_on_snapshot)
         {
             return Err(RepoError::Io {
@@ -224,7 +220,11 @@ impl Repository for WorkingTreeRepository {
             });
         }
 
+        // WHY two passes: every precondition is checked before the first
+        // write, so a conflict on a later change cannot leave earlier changes
+        // applied to the working tree.
         let mut seen = HashSet::new();
+        let mut planned = Vec::with_capacity(proposal.changes.len());
         for change in &proposal.changes {
             let path = PathBuf::from(&change.path);
             if !seen.insert(path.clone()) {
@@ -237,18 +237,14 @@ impl Repository for WorkingTreeRepository {
             let full = self.root.join(&path);
             match change.change_type {
                 ChangeType::Create => {
-                    if full.exists() {
+                    // `symlink_metadata`: a dangling symlink still occupies the
+                    // path, and writing through it would follow the link.
+                    if std::fs::symlink_metadata(&full).is_ok() {
                         return Err(RepoError::MergeConflict {
                             path,
                             details: "create target already exists".into(),
                         });
                     }
-                    if let Some(parent) = full.parent() {
-                        std::fs::create_dir_all(parent)
-                            .map_err(|error| Self::io_error("commit", &full, error))?;
-                    }
-                    std::fs::write(&full, &change.new_content)
-                        .map_err(|error| Self::io_error("commit", &full, error))?;
                 }
                 ChangeType::Modify | ChangeType::Delete => {
                     if !full.is_file() {
@@ -260,8 +256,8 @@ impl Repository for WorkingTreeRepository {
                             },
                         });
                     }
-                    let current = std::fs::read(&full)
-                        .map_err(|error| Self::io_error("commit", &full, error))?;
+                    let current =
+                        std::fs::read(&full).map_err(|error| io_error("commit", &full, error))?;
                     let actual_hash = content_hash(&current);
                     // WHY: the optimistic-hash preflight is the only protection
                     // against overwriting an edit made after the snapshot, since
@@ -276,13 +272,6 @@ impl Repository for WorkingTreeRepository {
                             ),
                         });
                     }
-                    if matches!(change.change_type, ChangeType::Delete) {
-                        std::fs::remove_file(&full)
-                            .map_err(|error| Self::io_error("commit", &full, error))?;
-                    } else {
-                        std::fs::write(&full, &change.new_content)
-                            .map_err(|error| Self::io_error("commit", &full, error))?;
-                    }
                 }
                 ChangeType::Rename => {
                     return Err(RepoError::Io {
@@ -292,10 +281,28 @@ impl Repository for WorkingTreeRepository {
                     });
                 }
             }
+            planned.push((change, full));
+        }
+
+        for (change, full) in planned {
+            match change.change_type {
+                ChangeType::Delete => {
+                    std::fs::remove_file(&full)
+                        .map_err(|error| io_error("commit", &full, error))?;
+                }
+                _ => {
+                    if let Some(parent) = full.parent() {
+                        std::fs::create_dir_all(parent)
+                            .map_err(|error| io_error("commit", &full, error))?;
+                    }
+                    std::fs::write(&full, &change.new_content)
+                        .map_err(|error| io_error("commit", &full, error))?;
+                }
+            }
         }
         self.snapshots
             .write()
-            .unwrap()
+            .map_err(poisoned("snapshot"))?
             .remove(&proposal.based_on_snapshot);
         Ok(CommitId::new())
     }
@@ -307,7 +314,10 @@ impl Repository for WorkingTreeRepository {
         // whose content store keeps them. The interactive chat path does not:
         // `WorkspaceTurnTransaction::rollback` discards its in-memory overlay
         // without ever reaching the base repository.
-        self.snapshots.write().unwrap().remove(&snapshot.id);
+        self.snapshots
+            .write()
+            .map_err(poisoned("snapshot"))?
+            .remove(&snapshot.id);
         Err(RepoError::Io {
             operation: "rollback".into(),
             path: self.root.clone(),
@@ -513,6 +523,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_later_conflict_leaves_earlier_changes_unapplied() {
+        let (dir, repository) = repo();
+        std::fs::write(dir.path().join("taken.txt"), b"already here").unwrap();
+        let snapshot = repository.snapshot(&[]).await.expect("snapshot");
+
+        let commit = proposal(
+            &snapshot,
+            vec![
+                FileChange {
+                    path: "fresh.txt".into(),
+                    old_hash: None,
+                    new_content: b"new".to_vec(),
+                    change_type: ChangeType::Create,
+                },
+                FileChange {
+                    path: "taken.txt".into(),
+                    old_hash: None,
+                    new_content: b"clobber".to_vec(),
+                    change_type: ChangeType::Create,
+                },
+            ],
+        );
+        let proposal_id = commit.id;
+        repository.propose_change(commit).await.expect("propose");
+
+        let error = repository.commit(proposal_id).await.expect_err("conflict");
+
+        assert!(
+            matches!(error, RepoError::MergeConflict { .. }),
+            "{error:?}"
+        );
+        assert!(
+            !dir.path().join("fresh.txt").exists(),
+            "no change may land when any change conflicts"
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("taken.txt")).unwrap(),
+            b"already here"
+        );
+    }
+
+    #[tokio::test]
     async fn commit_rejects_duplicate_paths_and_unknown_proposals() {
         let (_dir, repository) = repo();
         let snapshot = repository.snapshot(&[]).await.expect("snapshot");
@@ -614,5 +666,38 @@ mod tests {
             reason.contains("search_files"),
             "unhelpful reason: {reason}"
         );
+    }
+
+    fn poison(lock: &std::sync::RwLock<impl Sized + Send + Sync>) {
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let _guard = lock.write().unwrap();
+                    panic!("poison the lock for the test");
+                })
+                .join()
+                .unwrap_err();
+        });
+    }
+
+    #[tokio::test]
+    async fn a_poisoned_lock_is_a_typed_error_not_a_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let repository = WorkingTreeRepository::new(dir.path().to_path_buf());
+        poison(&repository.proposals);
+
+        let error = repository.commit(ProposalId::new()).await.unwrap_err();
+
+        assert!(matches!(error, RepoError::LockPoisoned(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn healthy_locks_still_report_a_missing_proposal() {
+        let dir = tempfile::tempdir().unwrap();
+        let repository = WorkingTreeRepository::new(dir.path().to_path_buf());
+
+        let error = repository.commit(ProposalId::new()).await.unwrap_err();
+
+        assert!(!matches!(error, RepoError::LockPoisoned(_)), "{error:?}");
     }
 }

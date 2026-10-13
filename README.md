@@ -12,12 +12,13 @@ Core principle: **deterministic parts belong to the system, non-deterministic pa
 # Build everything except the Windows-focused GUI
 cargo build --workspace --exclude koteli-gui
 
-# Run the daemon (loopback HTTP on :42138 here instead of the default)
-cargo run -p kotelid -- --http-port 8080
+# Run the daemon (TCP :42137, loopback HTTP dashboard :42138 by default;
+# override with --port / --http-port)
+cargo run -p kotelid
 
 # Start a chat session — the default entry point (mock provider, fully offline)
 cargo run -p koteli-cli
-# → pass --provider or configure .koteli/koteli.toml for a real LLM.
+# → `chat --provider <name>` or .koteli/koteli.toml selects a real LLM.
 
 # Or explicitly: cargo run -p koteli-cli -- chat
 

@@ -60,6 +60,16 @@ pub(super) fn parse_params<T: DeserializeOwned>(
     })
 }
 
+/// Parse the request's params, or produce the invalid-request reply to send.
+///
+/// The reply is boxed: a `ResponseEnvelope` is large enough that an unboxed
+/// `Err` would bloat every `Ok` path.
+pub(super) fn parse_params_or_reply<T: DeserializeOwned>(
+    request: &RequestEnvelope,
+) -> Result<T, Box<ResponseEnvelope>> {
+    parse_params(request).map_err(|error| Box::new(params_error_response(request, error)))
+}
+
 pub(super) fn params_error_response(
     request: &RequestEnvelope,
     error: ParamsError,
@@ -84,12 +94,7 @@ pub(super) fn service_error_response(
     request_id: u64,
     error: DaemonApplicationError,
 ) -> ResponseEnvelope {
-    let code = match error {
-        DaemonApplicationError::InvalidInput(_) => ProtocolErrorCode::InvalidRequest,
-        DaemonApplicationError::NotFound(_) => ProtocolErrorCode::NotFound,
-        DaemonApplicationError::Internal(_) => ProtocolErrorCode::Internal,
-    };
-    ResponseEnvelope::coded_err(request_id, code, error.to_string())
+    ResponseEnvelope::coded_err(request_id, error.protocol_code(), error.to_string())
 }
 
 pub(super) fn method_not_found_response(request: &RequestEnvelope) -> ResponseEnvelope {

@@ -253,26 +253,38 @@ pub(super) fn resolve_allow_destructive(
 }
 
 pub(crate) fn persist_allow_destructive(koteli_path: &Path) {
-    if let Err(e) = std::fs::create_dir_all(koteli_path) {
-        tracing::error!("failed to create koteli dir: {e}");
-        return;
+    if let Err(error) = set_allow_destructive(koteli_path) {
+        tracing::error!("{error}");
     }
+}
+
+/// Set `allow_destructive = true` in the project's `koteli.toml`, keeping
+/// every other key.
+///
+/// WHY: the file also holds the provider, model, and sandbox settings. A file
+/// that exists but cannot be read or parsed is left untouched — rewriting it
+/// from an empty table would silently erase those settings.
+fn set_allow_destructive(koteli_path: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(koteli_path)
+        .map_err(|error| format!("failed to create koteli dir: {error}"))?;
     let toml_path = koteli_path.join(config_dir::CONFIG_FILE);
-    // Edit the table in place: `koteli.toml` also holds the provider, model,
-    // and sandbox settings, and answering one prompt must not erase them.
-    let mut cfg = std::fs::read_to_string(&toml_path)
-        .ok()
-        .and_then(|contents| toml::from_str::<toml::value::Table>(&contents).ok())
-        .unwrap_or_default();
-    cfg.insert("allow_destructive".into(), toml::Value::Boolean(true));
-    match toml::to_string_pretty(&toml::Value::Table(cfg)) {
-        Ok(contents) => {
-            if let Err(e) = std::fs::write(&toml_path, contents) {
-                tracing::error!("failed to write {}: {e}", toml_path.display());
-            }
+    let mut cfg = match std::fs::read_to_string(&toml_path) {
+        Ok(contents) => toml::from_str::<toml::value::Table>(&contents).map_err(|error| {
+            format!(
+                "not saving allow_destructive: {} does not parse ({error})",
+                toml_path.display()
+            )
+        })?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => toml::value::Table::new(),
+        Err(error) => {
+            return Err(format!("failed to read {}: {error}", toml_path.display()));
         }
-        Err(e) => tracing::error!("failed to serialize {}: {e}", toml_path.display()),
-    }
+    };
+    cfg.insert("allow_destructive".into(), toml::Value::Boolean(true));
+    let contents = toml::to_string_pretty(&toml::Value::Table(cfg))
+        .map_err(|error| format!("failed to serialize {}: {error}", toml_path.display()))?;
+    std::fs::write(&toml_path, contents)
+        .map_err(|error| format!("failed to write {}: {error}", toml_path.display()))
 }
 
 #[cfg(test)]
@@ -350,5 +362,36 @@ mod tests {
         assert!(!names(&ask).contains(&"write_file"));
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn allow_destructive_is_added_without_erasing_other_settings() {
+        let dir = test_dir("allow-keep");
+        let toml_path = dir.join(config_dir::CONFIG_FILE);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&toml_path, "llm_provider = \"openai\"\n").unwrap();
+
+        set_allow_destructive(&dir).unwrap();
+
+        let saved: toml::value::Table =
+            toml::from_str(&std::fs::read_to_string(&toml_path).unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(saved["llm_provider"].as_str(), Some("openai"));
+        assert_eq!(saved["allow_destructive"].as_bool(), Some(true));
+    }
+
+    #[test]
+    fn unparsable_config_is_left_untouched() {
+        let dir = test_dir("allow-broken");
+        let toml_path = dir.join(config_dir::CONFIG_FILE);
+        std::fs::create_dir_all(&dir).unwrap();
+        let broken = "llm_provider = \"openai\"\nthis is not toml\n";
+        std::fs::write(&toml_path, broken).unwrap();
+
+        let result = set_allow_destructive(&dir);
+        let after = std::fs::read_to_string(&toml_path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(result.is_err());
+        assert_eq!(after, broken);
     }
 }

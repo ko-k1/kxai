@@ -8,7 +8,9 @@ reading_order: 10
 
 # Plan: Complete bash tool + add webfetch
 
-Status: **Future proposal, not a Current capability** as of 2026-07-26.
+Status: **Partial: historical plan** as of 2026-10-13. The web tools shipped
+(`web_fetch`/`web_search`, see [web tools](../core/web-tools.md)); background
+`bash` execution has not. Originally a Future proposal dated 2026-07-26.
 
 ## Context
 

@@ -1,4 +1,5 @@
 use koteli_protocol::{ChatAgentEvent, ChatConfirmationAction};
+use koteli_shared::context::truncate_chars;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt};
 
 use crate::error::{CliError, CliResult};
@@ -28,17 +29,6 @@ pub(super) struct ConfirmationAnswer {
 
 /// Longest tool-argument preview shown inline, in characters.
 const TOOL_ARGS_PREVIEW_CHARS: usize = 200;
-
-/// Cut `text` to at most `max_chars` characters, marking the cut.
-///
-/// WHY: tool arguments routinely carry non-ASCII file content, and slicing by
-/// byte offset panics mid-character — which would kill the REPL mid-turn.
-fn preview(text: &str, max_chars: usize) -> String {
-    match text.char_indices().nth(max_chars) {
-        Some((cut, _)) => format!("{}...", &text[..cut]),
-        None => text.to_owned(),
-    }
-}
 
 pub(super) fn format_retry_delay(delay_ms: u64) -> String {
     if delay_ms.is_multiple_of(1000) {
@@ -91,7 +81,7 @@ pub(super) async fn render_chat_event(
         ChatAgentEvent::ToolCallMade { name, args, .. } => {
             println!("\n\x1b[33m[tool: {name}]\x1b[0m");
             if let Ok(args_str) = serde_json::to_string_pretty(&args) {
-                println!("{}", preview(&args_str, TOOL_ARGS_PREVIEW_CHARS));
+                println!("{}", truncate_chars(&args_str, TOOL_ARGS_PREVIEW_CHARS));
             }
         }
         ChatAgentEvent::ToolSuccess { output, .. } => {
@@ -104,7 +94,7 @@ pub(super) async fn render_chat_event(
             println!("  \x1b[2m… {text}\x1b[0m");
         }
         ChatAgentEvent::ConfirmRequest { id, details, .. } => {
-            print!("\x1b[33m{details} [Y/n] \x1b[0m");
+            print!("\x1b[33m{details} {CONFIRMATION_HINT} \x1b[0m");
             tokio::io::stdout().flush().await?;
             let mut answer = String::new();
             input.read_line(&mut answer).await?;
@@ -130,6 +120,10 @@ pub(super) async fn render_chat_event(
     }
     Ok(None)
 }
+
+/// Answer hint shown after a confirmation request. The capital letter marks
+/// the default a blank answer takes, which [`confirmation_action`] makes deny.
+const CONFIRMATION_HINT: &str = "[y/N]";
 
 /// Anything but an explicit yes denies the call.
 ///
@@ -158,15 +152,15 @@ mod tests {
         // Three bytes per character: a byte-offset cut at 200 lands mid-char.
         let japanese = "あ".repeat(TOOL_ARGS_PREVIEW_CHARS + 50);
 
-        let shown = preview(&japanese, TOOL_ARGS_PREVIEW_CHARS);
+        let shown = truncate_chars(&japanese, TOOL_ARGS_PREVIEW_CHARS);
 
         assert_eq!(
             shown,
             format!("{}...", "あ".repeat(TOOL_ARGS_PREVIEW_CHARS))
         );
-        assert_eq!(preview("short", TOOL_ARGS_PREVIEW_CHARS), "short");
+        assert_eq!(truncate_chars("short", TOOL_ARGS_PREVIEW_CHARS), "short");
         let exact = "x".repeat(TOOL_ARGS_PREVIEW_CHARS);
-        assert_eq!(preview(&exact, TOOL_ARGS_PREVIEW_CHARS), exact);
+        assert_eq!(truncate_chars(&exact, TOOL_ARGS_PREVIEW_CHARS), exact);
     }
 
     #[tokio::test]
@@ -234,5 +228,18 @@ mod tests {
                 "{denied:?} must deny"
             );
         }
+    }
+
+    #[test]
+    fn hint_advertises_the_default_a_blank_answer_takes() {
+        assert_eq!(confirmation_action(""), ChatConfirmationAction::Deny);
+        assert!(
+            CONFIRMATION_HINT.contains('N'),
+            "deny must be the marked default"
+        );
+        assert!(
+            !CONFIRMATION_HINT.contains('Y'),
+            "allow must not look like the default"
+        );
     }
 }

@@ -265,6 +265,7 @@ pub async fn bootstrap_daemon_runtime(
                 .unwrap_or_default(),
             sandbox: config.agent_sandbox.clone(),
             task_repository_root: config.repo_path.clone(),
+            auto_compact_threshold: config.auto_compact_threshold,
         },
         coding_tasks,
         code_graph,

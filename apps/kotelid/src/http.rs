@@ -162,7 +162,7 @@ async fn require_session(State(state): State<HttpState>, request: Request, next:
 }
 
 const LOGIN_HELP: &str = "<!doctype html><title>koteli</title>\
-<p>This dashboard needs a login link. Run <code>koteli dashboard</code> and \
+<p>This dashboard needs a login link. Run <code>koteli-cli dashboard</code> and \
 open the link it prints.</p>";
 
 fn session(uri: &Uri, headers: &HeaderMap, token: &AuthToken) -> Session {
@@ -486,27 +486,17 @@ fn requested_cursor(
 }
 
 fn parse_task_id(id: &str) -> Result<TaskId, ApiError> {
-    id.parse::<TaskId>()
-        .map_err(|error| ApiError::invalid(format!("invalid task id: {error}")))
+    koteli_application::daemon::parse_task_id(id).map_err(ApiError::application)
 }
 
 impl ApiError {
     fn application(error: DaemonApplicationError) -> Self {
-        match error {
-            DaemonApplicationError::InvalidInput(message) => Self::new(
-                StatusCode::BAD_REQUEST,
-                ProtocolErrorCode::InvalidRequest,
-                message,
-            ),
-            DaemonApplicationError::NotFound(message) => {
-                Self::new(StatusCode::NOT_FOUND, ProtocolErrorCode::NotFound, message)
-            }
-            DaemonApplicationError::Internal(message) => Self::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ProtocolErrorCode::Internal,
-                message,
-            ),
-        }
+        let status = match error {
+            DaemonApplicationError::InvalidInput(_) => StatusCode::BAD_REQUEST,
+            DaemonApplicationError::NotFound(_) => StatusCode::NOT_FOUND,
+            DaemonApplicationError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        Self::new(status, error.protocol_code(), error.message().to_owned())
     }
 
     fn json(error: JsonRejection) -> Self {
@@ -517,7 +507,7 @@ impl ApiError {
         Self::new(
             StatusCode::UNAUTHORIZED,
             ProtocolErrorCode::PermissionDenied,
-            "authentication required: open the dashboard through `koteli dashboard`, or send \
+            "authentication required: open the dashboard through `koteli-cli dashboard`, or send \
              `Authorization: Bearer <token>` with the token in ~/.koteli/auth/<port>.token"
                 .into(),
         )
@@ -865,7 +855,7 @@ mod tests {
 
         let bare = raw_request(address, "GET", "/", &[]).await;
         assert!(bare.starts_with("HTTP/1.1 401"), "{bare}");
-        assert!(bare.contains("koteli dashboard"), "{bare}");
+        assert!(bare.contains("koteli-cli dashboard"), "{bare}");
 
         let api = raw_request(address, "GET", "/api/status", &[]).await;
         assert!(api.starts_with("HTTP/1.1 401"), "{api}");

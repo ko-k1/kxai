@@ -1,11 +1,16 @@
 ---
 title: Project Tasks
-last_updated: 2026-10-01
+last_updated: 2026-10-13
 ---
 
 # Project Tasks
 
 ## Active
+
+### T-048: Repository-wide quality pass (bugs, duplication, process, docs)
+- **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/daemon/clients/ci/docs
+- **Desc**: Five phases. (1) Bugs: shutdown quiesces in-flight commits; `auto_compact_threshold` drives the context warning; `TaskStateCategory` fixes GUI/TUI state colours and running count; errored completions render as failures; CLI `[y/N]`; TUI never overwrites an unparsable `koteli.toml`; `WorkingTreeRepository` lock poisoning is typed. (2) CLI named `koteli-cli` in help/hints/docs; CI runs `--all-targets` + `--doc` with `--locked`. (3) One SSE stream driver and request builder for model adapters; shared repository, tool-output, web, and api-key helpers; working-tree commit checks before writing. (4) Shared daemon error codes/task-id parsing/health mapping, event-line tone, truncation; TUI thinking buffer bounded; TUI/GUI input validation aligned. (5) Stale docs fixed (permissions, `run_command`, ports, statuses, paths, RPC table, limits), release how-to added.
+- **Acceptance passed**: success + failure tests per behaviour change; strict Clippy and `test --workspace --all-targets` green on Linux (GUI included locally); boundary/graph/link scripts green. Windows-only `terminal_acceptance` not run.
 
 ### T-047: Phase-3 tools — `data_analyze` text charts, writing recipes (Roadmap 3.1/3.2)
 - **Status**: ✅ done | **Priority**: medium | **Area**: agents/application/docs
@@ -434,7 +439,7 @@ last_updated: 2026-10-01
 ### T-022: CLI chat command
 - **Status**: ✅ done | **Priority**: high | **Area**: cli
 - **Depends on**: T-021
-- **Desc**: `apps/cli/src/commands/chat.rs` — stdin readline, ChatEvent stream renderer,
+- **Desc**: `apps/cli/src/commands/chat/` (then `chat.rs`) — stdin readline, ChatEvent stream renderer,
   inline tool call display, confirm prompt. Registered in mod.rs and main.rs with full arg parsing.
 - **Acceptance**: `cargo run -p koteli-cli -- chat --provider mock` starts interactive session.
 
@@ -455,7 +460,7 @@ last_updated: 2026-10-01
 ### T-025: TUI chat mode
 - **Status**: ✅ done | **Priority**: medium | **Area**: tui
 - **Depends on**: T-022
-- **Desc**: New `Mode::Chat` in `apps/tui/src/app.rs`. Conversation pane, input pane,
+- **Desc**: New `Mode::Chat` in `apps/tui/src/app/` (then `app.rs`). Conversation pane, input pane,
   collapsible tool log sidebar. Event routing for ChatEvent stream.
 - **Acceptance**: Full TUI chat experience with expandable tool calls.
 

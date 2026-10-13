@@ -23,4 +23,5 @@ pub use config::{
 pub use error::DaemonApplicationError;
 pub use events::{CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter};
 pub use provider_health::ProviderHealth;
-pub use tasks::{TaskService, build_task};
+pub(crate) use provider_health::{now_rfc3339, record_outcome};
+pub use tasks::{TaskService, build_task, parse_task_id};

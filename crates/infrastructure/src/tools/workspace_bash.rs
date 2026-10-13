@@ -12,6 +12,7 @@ use crate::process::{OciSandboxRunner, ProcessRunner, ShellPolicy};
 use crate::project_path::ProjectPathResolver;
 
 use super::AgentIgnorePolicy;
+use super::render_process_output;
 
 /// OCI-backed shell tool whose filesystem changes are reconciled into the
 /// same per-turn overlay used by repository file tools.
@@ -201,20 +202,7 @@ impl Tool for WorkspaceBash {
             return ToolResult::Error(format!("failed to stage sandbox changes: {error}"));
         }
 
-        let mut parts = vec![format!("exit code: {}", output.exit_code)];
-        if !output.stdout.is_empty() {
-            parts.push(format!(
-                "stdout:\n{}",
-                truncate(&String::from_utf8_lossy(&output.stdout), 4000)
-            ));
-        }
-        if !output.stderr.is_empty() {
-            parts.push(format!(
-                "stderr:\n{}",
-                truncate(&String::from_utf8_lossy(&output.stderr), 4000)
-            ));
-        }
-        ToolResult::Text(parts.join("\n\n"))
+        ToolResult::Text(render_process_output(&output))
     }
 }
 
@@ -309,16 +297,6 @@ fn walk_files(root: &Path) -> Result<Vec<PathBuf>, String> {
     visit(root, root, &mut paths)?;
     paths.sort();
     Ok(paths)
-}
-
-fn truncate(value: &str, maximum: usize) -> String {
-    let mut characters = value.chars();
-    let prefix: String = characters.by_ref().take(maximum).collect();
-    if characters.next().is_some() {
-        format!("{prefix}...\n[output truncated at {maximum} characters]")
-    } else {
-        prefix
-    }
 }
 
 #[cfg(test)]

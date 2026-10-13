@@ -120,7 +120,13 @@ The workflow creates a `ChangeProposal` only after scope and validation pass.
 Filesystem commit stages all new bytes and backs up every affected original
 before installation. Ordinary mid-commit failures restore all changed files.
 
-An interruption may leave `.koteli/store/transactions/<id>`. Repository startup
+A daemon shutdown does not interrupt a commit: the commit runs detached from
+the workflow task, and the runtime calls `WorkflowDriver::quiesce`, which
+refuses new commits and waits (bounded at 30 s) for in-flight ones, before it
+aborts workflow tasks. Tasks still validating are aborted; validation writes
+nothing.
+
+A crash or kill may still leave `.koteli/store/transactions/<id>`. Repository startup
 then returns `RepoError::InterruptedTransaction` and preserves the residue
 instead of claiming a healthy tree. Automatic crash replay is not implemented.
 

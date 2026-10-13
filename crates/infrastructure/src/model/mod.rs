@@ -8,6 +8,7 @@ mod offline;
 mod openai_compat;
 pub mod provider;
 mod secret;
+mod stream;
 mod usage;
 
 pub use self::chat::SamplingChatBackend;

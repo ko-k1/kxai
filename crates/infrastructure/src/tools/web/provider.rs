@@ -142,13 +142,8 @@ fn collect_hits(
 fn clean_snippet(raw: Option<&str>) -> String {
     // Snippets are fragments with no base to resolve against, so any relative
     // link in them is dropped to its text.
-    let text = html::to_text(raw.unwrap_or_default(), None).replace('\n', " ");
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if text.chars().count() <= MAX_SNIPPET_CHARS {
-        return text;
-    }
-    let head: String = text.chars().take(MAX_SNIPPET_CHARS).collect();
-    format!("{head}…")
+    let text = html::collapse_whitespace(&html::to_text(raw.unwrap_or_default(), None));
+    html::elide(&text, MAX_SNIPPET_CHARS)
 }
 
 async fn brave(query: &str, max_results: usize) -> Result<Vec<SearchHit>, String> {
@@ -371,7 +366,9 @@ mod tests {
     #[test]
     fn snippets_are_stripped_of_markup_and_bounded() {
         assert_eq!(clean_snippet(Some("<b>bold</b>\n text")), "bold text");
-        assert!(clean_snippet(Some(&"x".repeat(1000))).chars().count() <= MAX_SNIPPET_CHARS + 1);
+        let long = clean_snippet(Some(&"x".repeat(1000)));
+        assert_eq!(long.chars().count(), MAX_SNIPPET_CHARS);
+        assert!(long.ends_with('…'));
     }
 
     #[test]

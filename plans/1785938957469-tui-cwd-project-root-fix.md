@@ -27,7 +27,7 @@ All daemon `.koteli` files (`daemon.json`, `koteli.toml`, `agents.toml`, `store/
 `session/`) are written relative to this directory. The endpoint record
 (`daemon.json`) stores `project_root` via `DaemonEndpoint.project_root` (set at
 `server.rs:47`), and the daemon status response includes `project_root` via
-`DaemonStatusResult.project_root` (see `crates/shared/src/protocol/status.rs:28`).
+`DaemonStatusResult.project_root` (see `crates/protocol/src/status.rs`; the plan cited the pre-split path `crates/shared/src/protocol/status.rs:28`).
 
 ### How the TUI *should* use the daemon's project root
 

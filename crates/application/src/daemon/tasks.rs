@@ -1,9 +1,10 @@
 //! Typed task use cases shared by daemon transports.
 
-use std::path::{Component, Path};
+use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use koteli_core::repository::validate_workspace_path;
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
 use koteli_protocol::{SubmitTaskParams, TaskSummary};
 use koteli_shared::id::TaskId;
@@ -207,6 +208,12 @@ pub fn build_task(params: SubmitTaskParams) -> Result<Task, DaemonApplicationErr
     })
 }
 
+/// Parse a task id received from any transport.
+pub fn parse_task_id(raw: &str) -> Result<TaskId, DaemonApplicationError> {
+    raw.parse::<TaskId>()
+        .map_err(|error| DaemonApplicationError::InvalidInput(format!("invalid task id: {error}")))
+}
+
 fn validate_target(index: usize, target: String) -> Result<String, DaemonApplicationError> {
     let target = target.trim();
     if target.is_empty() {
@@ -219,15 +226,11 @@ fn validate_target(index: usize, target: String) -> Result<String, DaemonApplica
             "target at index {index} exceeds 4096 bytes"
         )));
     }
-    let path = Path::new(target);
-    if path.is_absolute()
-        || path
-            .components()
-            .any(|component| matches!(component, Component::ParentDir | Component::Prefix(_)))
-        || path.starts_with(Path::new(".koteli/store"))
-    {
+    // WHY core's rule: a hand-written check here matched `.koteli/store`
+    // case-sensitively and accepted targets the commit later refused.
+    if let Err(error) = validate_workspace_path(Path::new(target)) {
         return Err(DaemonApplicationError::InvalidInput(format!(
-            "target at index {index} must stay within the repository"
+            "target at index {index} must stay within the repository: {error}"
         )));
     }
     Ok(target.to_owned())
@@ -346,9 +349,26 @@ mod tests {
 
     #[test]
     fn typed_submission_rejects_empty_and_escaping_targets() {
-        for target in ["", "../outside.rs", ".koteli/store/blob"] {
+        for target in [
+            "",
+            "../outside.rs",
+            "/etc/passwd",
+            ".koteli/store/blob",
+            ".KOTELI/Store/blob",
+            "./.koteli/store/blob",
+        ] {
             let error = build_task(SubmitTaskParams::new("work", [target], "fix")).unwrap_err();
             assert!(matches!(error, DaemonApplicationError::InvalidInput(_)));
+        }
+    }
+
+    #[test]
+    fn typed_submission_accepts_ordinary_repository_targets() {
+        for target in ["src/lib.rs", "./src/lib.rs", ".koteli/koteli.toml", "docs/"] {
+            assert!(
+                build_task(SubmitTaskParams::new("work", [target], "fix")).is_ok(),
+                "{target} must be accepted"
+            );
         }
     }
 

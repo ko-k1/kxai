@@ -8,8 +8,9 @@ use koteli_core::repository::{is_reserved_repository_path, validate_workspace_pa
 use koteli_shared::error::RepoError;
 use koteli_shared::id::{ProposalId, SnapshotId};
 
-use crate::project_path::{ProjectPathError, ProjectPathResolver};
+use crate::project_path::ProjectPathResolver;
 use crate::repository::RepositoryStoreConfig;
+use crate::repository::io_error;
 use crate::repository::store::{
     ContentStore, FsContentStore, FsSnapshotStore, FsTreeStore, SnapshotStore, TreeId, TreeStore,
 };
@@ -52,8 +53,8 @@ impl FilesystemRepository {
         content_store: Arc<dyn ContentStore>,
     ) -> Result<Self, RepoError> {
         std::fs::create_dir_all(&base_path)
-            .map_err(|error| Self::io_error("creating repository root", &base_path, error))?;
-        let paths = ProjectPathResolver::new(&base_path).map_err(Self::path_error)?;
+            .map_err(|error| io_error("creating repository root", &base_path, error))?;
+        let paths = ProjectPathResolver::new(&base_path).map_err(RepoError::from)?;
         let base_path = paths.root().to_path_buf();
         Self::ensure_no_interrupted_transactions(&base_path)?;
 
@@ -71,35 +72,13 @@ impl FilesystemRepository {
         })
     }
 
-    fn io_error(operation: &str, path: &Path, error: std::io::Error) -> RepoError {
-        RepoError::Io {
-            operation: operation.into(),
-            path: path.to_path_buf(),
-            reason: error.to_string(),
-        }
-    }
-
-    fn path_error(error: ProjectPathError) -> RepoError {
-        let path = match &error {
-            ProjectPathError::InvalidRoot { path, .. }
-            | ProjectPathError::InvalidPath { path, .. }
-            | ProjectPathError::Unavailable { path, .. }
-            | ProjectPathError::EscapesRoot { path }
-            | ProjectPathError::Oversized { path, .. } => path.clone(),
-        };
-        RepoError::InvalidPath {
-            path,
-            reason: error.to_string(),
-        }
-    }
-
     fn ensure_no_interrupted_transactions(base_path: &Path) -> Result<(), RepoError> {
         let transaction_root = base_path.join(".koteli/store/transactions");
         let mut entries = match std::fs::read_dir(&transaction_root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => {
-                return Err(Self::io_error(
+                return Err(io_error(
                     "inspecting repository transactions",
                     &transaction_root,
                     error,
@@ -109,7 +88,7 @@ impl FilesystemRepository {
         match entries.next() {
             None => Ok(()),
             Some(Ok(entry)) => Err(RepoError::InterruptedTransaction { path: entry.path() }),
-            Some(Err(error)) => Err(Self::io_error(
+            Some(Err(error)) => Err(io_error(
                 "reading repository transaction entry",
                 &transaction_root,
                 error,
@@ -124,11 +103,7 @@ impl FilesystemRepository {
     pub fn resolve(&self, path: &Path) -> Result<PathBuf, RepoError> {
         self.paths
             .resolve_without_links(path)
-            .map_err(Self::path_error)
-    }
-
-    fn hash_content(content: &[u8]) -> String {
-        blake3::hash(content).to_hex().to_string()
+            .map_err(RepoError::from)
     }
 
     fn walk_files(&self, dir: &Path) -> Result<Vec<PathBuf>, RepoError> {
@@ -136,11 +111,10 @@ impl FilesystemRepository {
         let mut stack = vec![dir.to_path_buf()];
         while let Some(dir) = stack.pop() {
             let entries = std::fs::read_dir(&dir)
-                .map_err(|error| Self::io_error("reading repository directory", &dir, error))?;
+                .map_err(|error| io_error("reading repository directory", &dir, error))?;
             for entry in entries {
-                let entry = entry.map_err(|error| {
-                    Self::io_error("reading repository directory entry", &dir, error)
-                })?;
+                let entry = entry
+                    .map_err(|error| io_error("reading repository directory entry", &dir, error))?;
                 let path = entry.path();
                 let relative =
                     path.strip_prefix(&self.base_path)
@@ -152,7 +126,7 @@ impl FilesystemRepository {
                     continue;
                 }
                 let file_type = entry.file_type().map_err(|error| {
-                    Self::io_error("inspecting repository directory entry", &path, error)
+                    io_error("inspecting repository directory entry", &path, error)
                 })?;
                 if file_type.is_symlink() {
                     continue;
@@ -192,16 +166,16 @@ impl FilesystemRepository {
         let blobs_path = data_dir.join("blobs");
         let cs: Arc<dyn ContentStore> = Arc::new(
             FsContentStore::new(blobs_path.clone(), max_blob_size)
-                .map_err(|error| Self::io_error("creating content store", &blobs_path, error))?,
+                .map_err(|error| io_error("creating content store", &blobs_path, error))?,
         );
         let trees_path = data_dir.join("trees");
         let ts: Arc<dyn TreeStore> = Arc::new(
             FsTreeStore::new(trees_path.clone())
-                .map_err(|error| Self::io_error("creating tree store", &trees_path, error))?,
+                .map_err(|error| io_error("creating tree store", &trees_path, error))?,
         );
         let ss: Arc<dyn SnapshotStore> = Arc::new(
             FsSnapshotStore::new(data_dir.clone(), cs.clone(), ts.clone())
-                .map_err(|error| Self::io_error("creating snapshot store", &data_dir, error))?,
+                .map_err(|error| io_error("creating snapshot store", &data_dir, error))?,
         );
 
         Self::try_new(base_path, ss, ts, cs)

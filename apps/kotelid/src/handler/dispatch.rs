@@ -1,6 +1,6 @@
 //! Typed request dispatch for non-streaming RPC methods.
 
-use koteli_application::daemon::{DaemonApplication, DaemonApplicationError};
+use koteli_application::daemon::{DaemonApplication, DaemonApplicationError, parse_task_id};
 use koteli_protocol::{
     AgentIdParams, AgentKilledResult, AuthenticateResult, RequestEnvelope, ResponseEnvelope,
     RpcMethod, SubmitTaskParams, TaskCancelledResult, TaskCreatedResult, TaskIdParams,
@@ -10,8 +10,8 @@ use koteli_shared::id::{AgentId, TaskId};
 
 use super::chat;
 use super::response::{
-    method_not_found_response, params_error_response, parse_params, serialized_response,
-    service_error_response,
+    method_not_found_response, params_error_response, parse_params, parse_params_or_reply,
+    serialized_response, service_error_response,
 };
 use super::workspace::{workspace_call, workspace_commit, workspace_open, workspace_rollback};
 
@@ -93,12 +93,7 @@ async fn list_tasks(request: &RequestEnvelope, state: &DaemonApplication) -> Res
 async fn get_task(request: &RequestEnvelope, state: &DaemonApplication) -> ResponseEnvelope {
     let task_id = match task_id(request) {
         Ok(task_id) => task_id,
-        Err(message) => {
-            return service_error_response(
-                request.id,
-                DaemonApplicationError::InvalidInput(message),
-            );
-        }
+        Err(reply) => return *reply,
     };
     match state.tasks().get_task(task_id).await {
         Ok(task) => serialized_response(request.id, task),
@@ -109,12 +104,7 @@ async fn get_task(request: &RequestEnvelope, state: &DaemonApplication) -> Respo
 async fn cancel_task(request: &RequestEnvelope, state: &DaemonApplication) -> ResponseEnvelope {
     let task_id = match task_id(request) {
         Ok(task_id) => task_id,
-        Err(message) => {
-            return service_error_response(
-                request.id,
-                DaemonApplicationError::InvalidInput(message),
-            );
-        }
+        Err(reply) => return *reply,
     };
     match state.tasks().cancel_task(task_id).await {
         Ok(()) => serialized_response(
@@ -130,12 +120,7 @@ async fn cancel_task(request: &RequestEnvelope, state: &DaemonApplication) -> Re
 async fn retry_task(request: &RequestEnvelope, state: &DaemonApplication) -> ResponseEnvelope {
     let task_id = match task_id(request) {
         Ok(task_id) => task_id,
-        Err(message) => {
-            return service_error_response(
-                request.id,
-                DaemonApplicationError::InvalidInput(message),
-            );
-        }
+        Err(reply) => return *reply,
     };
     match state.tasks().retry_task(task_id).await {
         Ok(new_task_id) => serialized_response(
@@ -178,10 +163,9 @@ async fn kill_agent(request: &RequestEnvelope, state: &DaemonApplication) -> Res
     }
 }
 
-fn task_id(request: &RequestEnvelope) -> Result<TaskId, String> {
-    let params: TaskIdParams = parse_params(request).map_err(|error| error.message().to_owned())?;
-    params
-        .task_id
-        .parse::<TaskId>()
-        .map_err(|error| format!("invalid task_id: {error}"))
+/// The request's `task_id`, or the invalid-request reply to send.
+fn task_id(request: &RequestEnvelope) -> Result<TaskId, Box<ResponseEnvelope>> {
+    let params: TaskIdParams = parse_params_or_reply(request)?;
+    parse_task_id(&params.task_id)
+        .map_err(|error| Box::new(service_error_response(request.id, error)))
 }

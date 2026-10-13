@@ -1,6 +1,7 @@
 use gpui::*;
 use koteli_gui::model::{FormField, ManualField, Nav, TextEdit};
-use koteli_protocol::TaskSummary;
+use koteli_protocol::{TaskStateCategory, TaskSummary};
+use koteli_shared::event::{EventLineTone, event_line_tone};
 use koteli_shared::id::TaskId;
 
 use crate::app::App;
@@ -206,13 +207,13 @@ fn render_task_row(task: &TaskSummary, app_view: &WeakEntity<App>) -> impl IntoE
 }
 
 pub fn render_state_badge(state: &str) -> impl IntoElement {
-    let color = match state {
-        "running" | "in_progress" => theme::ACCENT_BLUE,
-        "completed" | "success" => theme::ACCENT_GREEN,
-        "failed" => theme::ACCENT_RED,
-        "queued" | "pending" => theme::ACCENT_ORANGE,
-        "cancelled" => theme::TEXT_MUTED,
-        _ => theme::TEXT_SECONDARY,
+    let color = match TaskStateCategory::from_state(state) {
+        TaskStateCategory::Active => theme::ACCENT_BLUE,
+        TaskStateCategory::Succeeded => theme::ACCENT_GREEN,
+        TaskStateCategory::Failed => theme::ACCENT_RED,
+        TaskStateCategory::Waiting => theme::ACCENT_ORANGE,
+        TaskStateCategory::Cancelled => theme::TEXT_MUTED,
+        TaskStateCategory::Unknown => theme::TEXT_SECONDARY,
     };
 
     div().w(px(80.)).child(
@@ -227,22 +228,12 @@ pub fn render_state_badge(state: &str) -> impl IntoElement {
 }
 
 fn event_color(event: &str) -> gpui::Rgba {
-    if event.starts_with('✅') || event.starts_with('✔') {
-        theme::ACCENT_GREEN
-    } else if event.starts_with('❌') || event.starts_with('✘') {
-        theme::ACCENT_RED
-    } else if event.starts_with('🧠') {
-        theme::ACCENT_ORANGE
-    } else if event.starts_with('▶')
-        || event.starts_with('📋')
-        || event.starts_with('🤖')
-        || event.starts_with('🔨')
-    {
-        theme::ACCENT_BLUE
-    } else if event.starts_with('⚠') || event.starts_with('📝') || event.starts_with('⏳') {
-        theme::ACCENT_ORANGE
-    } else {
-        theme::TEXT_SECONDARY
+    match event_line_tone(event) {
+        EventLineTone::Success => theme::ACCENT_GREEN,
+        EventLineTone::Failure => theme::ACCENT_RED,
+        EventLineTone::Thinking | EventLineTone::Attention => theme::ACCENT_ORANGE,
+        EventLineTone::Progress => theme::ACCENT_BLUE,
+        EventLineTone::Neutral => theme::TEXT_SECONDARY,
     }
 }
 

@@ -39,24 +39,25 @@ Create the baseline beside the current checkout so the preserved adapter can
 refer to the release benchmark sources:
 
 ```powershell
-git worktree add C:\src\koteli-phase0-baseline fb0b4738b914d0acf8aa97910e83a906630371c7
-Set-Location C:\src\koteli-phase0-baseline
-git apply C:\src\koteli\docs\generated\phase-0-baseline-harness.patch
+# Run from the repository root; <repo> below is that checkout's path.
+git worktree add ..\koteli-phase0-baseline fb0b4738b914d0acf8aa97910e83a906630371c7
+Set-Location ..\koteli-phase0-baseline
+git apply <repo>\docs\generated\phase-0-baseline-harness.patch
 cargo generate-lockfile
 ```
 
 Use one Criterion target directory for the paired samples:
 
 ```powershell
-$env:CARGO_TARGET_DIR = 'C:\src\koteli\target\phase0-comparison'
+$env:CARGO_TARGET_DIR = '<repo>\target\phase0-comparison'
 
-Set-Location C:\src\koteli-phase0-baseline
+Set-Location <repo>\..\koteli-phase0-baseline
 cargo bench -p koteli-core --bench phase0 -- --noplot --save-baseline before
 cargo bench -p koteli-protocol --bench phase0 -- --noplot --save-baseline before
 cargo bench -p koteli-infrastructure --bench phase0 -- --noplot --save-baseline before
 cargo bench -p koteli --bench phase0 --features phase0-bench,phase0-baseline -- --noplot --save-baseline before
 
-Set-Location C:\src\koteli
+Set-Location <repo>
 cargo bench -p koteli-core --bench phase0 -- --noplot --baseline before
 cargo bench -p koteli-protocol --bench phase0 -- --noplot --baseline before
 cargo bench -p koteli-infrastructure --bench phase0 -- --noplot --baseline before
@@ -130,9 +131,9 @@ verifies the process path before stopping the spawned PID.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure_daemon_memory.ps1 `
-  -Executable C:\src\koteli-b0\release\kotelid.exe -TcpPort <unused-port> -HttpPort <unused-port>
+  -Executable <build-dir-b0>\release\kotelid.exe -TcpPort <unused-port> -HttpPort <unused-port>
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\measure_daemon_memory.ps1 `
-  -Executable C:\src\koteli-b1\release\kotelid.exe -TcpPort <unused-port> -HttpPort <unused-port>
+  -Executable <build-dir-b1>\release\kotelid.exe -TcpPort <unused-port> -HttpPort <unused-port>
 ```
 
 | Median metric | Baseline | 0.1.0 | Change |

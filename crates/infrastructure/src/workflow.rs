@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use koteli_core::repository::{Repository, enforce_task_scope};
@@ -8,6 +9,7 @@ use koteli_shared::error::SystemError;
 use koteli_shared::event::{ChangeProposal, FileChange};
 use koteli_shared::id::{AgentId, ProposalId, SnapshotId};
 use koteli_shared::task::Task;
+use tokio::sync::RwLock;
 
 use crate::repository::CapabilityEnforcer;
 
@@ -16,6 +18,9 @@ pub struct TransactionalWorkflowDriver {
     repo: Arc<dyn Repository>,
     validation: Arc<dyn ValidationPipeline>,
     capabilities: Vec<koteli_shared::capability::Capability>,
+    /// `true` once [`WorkflowDriver::quiesce`] closed the gate. Each commit
+    /// holds a read guard for its whole duration; quiesce takes the write lock.
+    commit_gate: Arc<RwLock<bool>>,
 }
 
 impl TransactionalWorkflowDriver {
@@ -24,6 +29,7 @@ impl TransactionalWorkflowDriver {
             repo,
             validation,
             capabilities: vec![],
+            commit_gate: Arc::new(RwLock::new(false)),
         }
     }
 
@@ -36,6 +42,7 @@ impl TransactionalWorkflowDriver {
             repo,
             validation,
             capabilities,
+            commit_gate: Arc::new(RwLock::new(false)),
         }
     }
 
@@ -91,19 +98,48 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             changes: changes.clone(),
             reasoning,
         };
+        let gate = self.commit_gate.clone().read_owned().await;
+        if *gate {
+            return Err(SystemError::Internal(
+                "workflow driver is shutting down; commit not started".into(),
+            ));
+        }
         let repo = self.repo_for_agent(agent_id);
-        repo.propose_change(proposal)
+        // WHY: a repository commit moves originals to backups before installing
+        // the new bytes. Aborting the caller between those steps would leave
+        // files missing and an interrupted transaction that blocks the next
+        // start, so the commit runs detached and holds the gate guard until it
+        // finishes; `quiesce` waits for that guard.
+        let commit = tokio::spawn(async move {
+            let _gate = gate;
+            repo.propose_change(proposal)
+                .await
+                .map_err(SystemError::Repository)?;
+            repo.commit(proposal_id)
+                .await
+                .map_err(SystemError::Repository)
+        });
+        let commit_id = commit
             .await
-            .map_err(SystemError::Repository)?;
-
-        let commit_id = repo
-            .commit(proposal_id)
-            .await
-            .map_err(SystemError::Repository)?;
+            .map_err(|error| SystemError::Internal(format!("commit task failed: {error}")))??;
 
         Ok(WorkflowResult::Committed(commit_id))
     }
+
+    async fn quiesce(&self) {
+        // INVARIANT: bounded so a wedged filesystem cannot hang daemon
+        // shutdown forever; a commit still running after this is reported.
+        match tokio::time::timeout(COMMIT_DRAIN_TIMEOUT, self.commit_gate.write()).await {
+            Ok(mut closed) => *closed = true,
+            Err(_) => tracing::warn!(
+                "in-flight commit did not finish within {COMMIT_DRAIN_TIMEOUT:?} of shutdown"
+            ),
+        }
+    }
 }
+
+/// Upper bound on how long shutdown waits for in-flight commits to land.
+const COMMIT_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[cfg(test)]
 mod tests {
@@ -118,8 +154,10 @@ mod tests {
     use koteli_core::validation::ValidationPipeline;
     use koteli_core::validation::{ValidationReport, ValidationResult, WorkspaceView};
     use koteli_shared::error::SystemError;
-    use koteli_shared::event::{ChangeType, FileChange};
-    use koteli_shared::id::{AgentId, SnapshotId, TaskId};
+
+    use koteli_shared::error::RepoError;
+    use koteli_shared::event::{ChangeProposal, ChangeType, FileChange, RepoSnapshot};
+    use koteli_shared::id::{AgentId, CommitId, ProposalId, SnapshotId, TaskId};
     use koteli_shared::task::{
         ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
     };
@@ -145,6 +183,70 @@ mod tests {
                 validated_hashes: BTreeMap::new(),
             })
         }
+    }
+
+    /// Delegates to an in-memory repository but parks `commit` until the test
+    /// releases it, so a test can act while a commit is in flight.
+    struct GatedCommitRepository {
+        inner: InMemoryRepository,
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+    }
+
+    impl GatedCommitRepository {
+        fn new() -> Self {
+            Self {
+                inner: InMemoryRepository::new(),
+                entered: tokio::sync::Notify::new(),
+                release: tokio::sync::Notify::new(),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl Repository for GatedCommitRepository {
+        async fn read_file(&self, path: &Path) -> Result<Vec<u8>, RepoError> {
+            self.inner.read_file(path).await
+        }
+        async fn write_file(&self, path: &Path, content: &[u8]) -> Result<(), RepoError> {
+            self.inner.write_file(path, content).await
+        }
+        async fn snapshot(&self, scope: &[PathBuf]) -> Result<RepoSnapshot, RepoError> {
+            self.inner.snapshot(scope).await
+        }
+        async fn propose_change(&self, proposal: ChangeProposal) -> Result<(), RepoError> {
+            self.inner.propose_change(proposal).await
+        }
+        async fn commit(&self, proposal_id: ProposalId) -> Result<CommitId, RepoError> {
+            self.entered.notify_one();
+            self.release.notified().await;
+            self.inner.commit(proposal_id).await
+        }
+        async fn rollback(&self, snapshot: RepoSnapshot) -> Result<(), RepoError> {
+            self.inner.rollback(snapshot).await
+        }
+        async fn exists(&self, path: &Path) -> Result<bool, RepoError> {
+            self.inner.exists(path).await
+        }
+        async fn glob(&self, pattern: &str) -> Result<Vec<PathBuf>, RepoError> {
+            self.inner.glob(pattern).await
+        }
+        async fn diff(
+            &self,
+            from: &SnapshotId,
+            to: &SnapshotId,
+        ) -> Result<Vec<FileChange>, RepoError> {
+            self.inner.diff(from, to).await
+        }
+    }
+
+    fn modify_lib(before: &[u8], after: &[u8]) -> Vec<FileChange> {
+        vec![FileChange {
+            path: "src/lib.rs".into(),
+            old_hash: Some(content_hash(before)),
+            new_content: after.to_vec(),
+            change_type: ChangeType::Modify,
+        }]
     }
 
     fn task() -> Task {
@@ -323,6 +425,79 @@ mod tests {
         assert_eq!(
             repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
             b"pub fn value() -> u8 { 1 }\n"
+        );
+    }
+    #[tokio::test]
+    async fn aborted_caller_does_not_interrupt_commit_and_quiesce_waits_for_it() {
+        let repo = Arc::new(GatedCommitRepository::new());
+        repo.write_file(Path::new("src/lib.rs"), b"before")
+            .await
+            .unwrap();
+        let driver = Arc::new(TransactionalWorkflowDriver::new(
+            repo.clone(),
+            Arc::new(BaselineValidationPipeline),
+        ));
+
+        let caller = tokio::spawn({
+            let driver = driver.clone();
+            async move {
+                driver
+                    .complete_task(
+                        &task(),
+                        AgentId::new(),
+                        SnapshotId::new(),
+                        modify_lib(b"before", b"after"),
+                        "reason".into(),
+                    )
+                    .await
+            }
+        });
+        repo.entered.notified().await;
+        caller.abort();
+        assert!(caller.await.unwrap_err().is_cancelled());
+
+        let quiesce = tokio::spawn({
+            let driver = driver.clone();
+            async move { driver.quiesce().await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !quiesce.is_finished(),
+            "quiesce must wait for the in-flight commit"
+        );
+
+        repo.release.notify_one();
+        quiesce.await.unwrap();
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"after"
+        );
+    }
+
+    #[tokio::test]
+    async fn quiesced_driver_refuses_new_commits() {
+        let repo = Arc::new(InMemoryRepository::new());
+        repo.write_file(Path::new("src/lib.rs"), b"before")
+            .await
+            .unwrap();
+        let driver =
+            TransactionalWorkflowDriver::new(repo.clone(), Arc::new(BaselineValidationPipeline));
+        driver.quiesce().await;
+
+        let result = driver
+            .complete_task(
+                &task(),
+                AgentId::new(),
+                SnapshotId::new(),
+                modify_lib(b"before", b"after"),
+                "reason".into(),
+            )
+            .await;
+
+        assert!(matches!(result, Err(SystemError::Internal(_))));
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"before"
         );
     }
 }

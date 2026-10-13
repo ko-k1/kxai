@@ -1,3 +1,4 @@
+use koteli_shared::event::{EventLineTone, event_line_tone};
 use ratatui::{
     Frame,
     layout::{Constraint, Direction, Layout, Rect},
@@ -97,30 +98,12 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
     }
 
     event_lines.extend(app.task.list.events.iter().rev().take(100).map(|e| {
-        let color = if e.starts_with('✅') || e.starts_with('✔') {
-            theme().success
-        } else if e.starts_with('❌') || e.starts_with('✘') {
-            theme().error
-        } else if e.starts_with('⠋')
-            || e.starts_with('⠙')
-            || e.starts_with('⠹')
-            || e.starts_with('⠸')
-            || e.starts_with('⠼')
-            || e.starts_with('⠴')
-            || e.starts_with('⠦')
-            || e.starts_with('⠧')
-            || e.starts_with('⠇')
-            || e.starts_with('⠏')
-        {
-            theme().warn
-        } else if e.starts_with('▶') || e.starts_with('📋') || e.starts_with('🤖') {
-            theme().accent
-        } else if e.starts_with('⚠') || e.starts_with('📝') {
-            theme().warn
-        } else if e.starts_with('🔨') {
-            theme().accent
-        } else {
-            theme().text
+        let color = match event_line_tone(e) {
+            EventLineTone::Success => theme().success,
+            EventLineTone::Failure => theme().error,
+            EventLineTone::Thinking | EventLineTone::Attention => theme().warn,
+            EventLineTone::Progress => theme().accent,
+            EventLineTone::Neutral => theme().text,
         };
         Line::from(Span::styled(e.clone(), Style::default().fg(color)))
     }));

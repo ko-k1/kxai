@@ -10,7 +10,7 @@ use tokio::sync::mpsc;
 use tracing::warn;
 
 use super::SharedWriter;
-use super::response::{parse_params, send_message, serialized_response};
+use super::response::{parse_params, parse_params_or_reply, send_message, serialized_response};
 
 const STREAM_BUFFER_CAPACITY: usize = 64;
 
@@ -74,15 +74,9 @@ pub(super) async fn start_agent_turn(
     request: &RequestEnvelope,
     service: &ChatService,
 ) -> ResponseEnvelope {
-    let params: ChatAgentStartParams = match parse_params(request) {
+    let params: ChatAgentStartParams = match parse_params_or_reply(request) {
         Ok(params) => params,
-        Err(error) => {
-            return ResponseEnvelope::coded_err(
-                request.id,
-                ProtocolErrorCode::InvalidRequest,
-                error.message(),
-            );
-        }
+        Err(reply) => return *reply,
     };
     match service.start_agent_turn(params).await {
         Ok(result) => serialized_response(request.id, result),
@@ -94,15 +88,9 @@ pub(super) async fn confirm_agent_tool(
     request: &RequestEnvelope,
     service: &ChatService,
 ) -> ResponseEnvelope {
-    let params: ChatAgentConfirmParams = match parse_params(request) {
+    let params: ChatAgentConfirmParams = match parse_params_or_reply(request) {
         Ok(params) => params,
-        Err(error) => {
-            return ResponseEnvelope::coded_err(
-                request.id,
-                ProtocolErrorCode::InvalidRequest,
-                error.message(),
-            );
-        }
+        Err(reply) => return *reply,
     };
     serialized_response(request.id, service.confirm_agent_tool(params).await)
 }
@@ -111,15 +99,9 @@ pub(super) async fn get_session(
     request: &RequestEnvelope,
     service: &ChatService,
 ) -> ResponseEnvelope {
-    let params: ChatSessionIdParams = match parse_params(request) {
+    let params: ChatSessionIdParams = match parse_params_or_reply(request) {
         Ok(params) => params,
-        Err(error) => {
-            return ResponseEnvelope::coded_err(
-                request.id,
-                ProtocolErrorCode::InvalidRequest,
-                error.message(),
-            );
-        }
+        Err(reply) => return *reply,
     };
     match service.get_session(&params.session_id).await {
         Ok(result) => serialized_response(request.id, result),
@@ -131,15 +113,9 @@ pub(super) async fn cancel_session(
     request: &RequestEnvelope,
     service: &ChatService,
 ) -> ResponseEnvelope {
-    let params: ChatSessionCancelParams = match parse_params(request) {
+    let params: ChatSessionCancelParams = match parse_params_or_reply(request) {
         Ok(params) => params,
-        Err(error) => {
-            return ResponseEnvelope::coded_err(
-                request.id,
-                ProtocolErrorCode::InvalidRequest,
-                error.message(),
-            );
-        }
+        Err(reply) => return *reply,
     };
     match service.cancel_session(&params.conversation_id).await {
         Ok(result) => serialized_response(request.id, result),
@@ -151,15 +127,9 @@ pub(super) async fn resolve_session(
     request: &RequestEnvelope,
     service: &ChatService,
 ) -> ResponseEnvelope {
-    let params: ChatSessionResolveParams = match parse_params(request) {
+    let params: ChatSessionResolveParams = match parse_params_or_reply(request) {
         Ok(params) => params,
-        Err(error) => {
-            return ResponseEnvelope::coded_err(
-                request.id,
-                ProtocolErrorCode::InvalidRequest,
-                error.message(),
-            );
-        }
+        Err(reply) => return *reply,
     };
     match service.resolve_session(&params.conversation_id).await {
         Ok(result) => serialized_response(request.id, result),
@@ -172,15 +142,9 @@ pub(super) async fn attach_session(
     service: &ChatService,
     writer: &SharedWriter,
 ) -> ResponseEnvelope {
-    let params: ChatSessionAttachParams = match parse_params(request) {
+    let params: ChatSessionAttachParams = match parse_params_or_reply(request) {
         Ok(params) => params,
-        Err(error) => {
-            return ResponseEnvelope::coded_err(
-                request.id,
-                ProtocolErrorCode::InvalidRequest,
-                error.message(),
-            );
-        }
+        Err(reply) => return *reply,
     };
     let (output, mut deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
     let completion = service.attach_session(&params.session_id, params.cursor.unwrap_or(0), output);

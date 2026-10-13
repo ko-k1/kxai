@@ -1,4 +1,4 @@
-//! `koteli dashboard`: a login link for the daemon's web dashboard.
+//! `koteli-cli dashboard`: a login link for the daemon's web dashboard.
 
 use koteli_protocol::{ClientToken, DaemonEndpoint};
 use serde::Serialize;

@@ -433,13 +433,13 @@ pub fn blend(start: Color, end: Color, amount: f64) -> Color {
 
 pub fn state_color(state: &str) -> Color {
     let theme = theme();
-    match state {
-        "running" | "in_progress" => theme.accent,
-        "completed" | "success" => theme.success,
-        "failed" => theme.error,
-        "queued" | "pending" => theme.warn,
-        "cancelled" => theme.muted,
-        _ => theme.text,
+    match koteli_protocol::TaskStateCategory::from_state(state) {
+        koteli_protocol::TaskStateCategory::Active => theme.accent,
+        koteli_protocol::TaskStateCategory::Succeeded => theme.success,
+        koteli_protocol::TaskStateCategory::Failed => theme.error,
+        koteli_protocol::TaskStateCategory::Waiting => theme.warn,
+        koteli_protocol::TaskStateCategory::Cancelled => theme.muted,
+        koteli_protocol::TaskStateCategory::Unknown => theme.text,
     }
 }
 

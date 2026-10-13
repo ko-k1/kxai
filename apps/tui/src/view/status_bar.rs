@@ -211,13 +211,7 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
     ];
     if app.connection.connected {
         let task_count = app.task.list.tasks.len();
-        let running = app
-            .task
-            .list
-            .tasks
-            .iter()
-            .filter(|t| t.state == "running" || t.state == "in_progress")
-            .count();
+        let running = running_task_count(&app.task.list.tasks);
         status_spans.extend([
             Span::raw(" | "),
             Span::styled(
@@ -397,8 +391,43 @@ pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
     f.render_widget(Paragraph::new(Text::from(content)).block(block), popup);
 }
 
+/// Tasks an agent is working on right now.
+fn running_task_count(tasks: &[koteli_protocol::TaskSummary]) -> usize {
+    tasks
+        .iter()
+        .filter(|task| task.state_category() == koteli_protocol::TaskStateCategory::Active)
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
+    fn summary(state: &str) -> koteli_protocol::TaskSummary {
+        koteli_protocol::TaskSummary {
+            id: "task".into(),
+            description: "task".into(),
+            kind: "implement".into(),
+            state: state.into(),
+            created_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn running_count_counts_the_daemons_running_state() {
+        let tasks = [summary("Running"), summary("Running"), summary("Queued")];
+        assert_eq!(running_task_count(&tasks), 2);
+    }
+
+    #[test]
+    fn running_count_ignores_finished_and_waiting_tasks() {
+        let tasks = [
+            summary("Passed"),
+            summary("Merged"),
+            summary("Failed"),
+            summary("Pending"),
+        ];
+        assert_eq!(running_task_count(&tasks), 0);
+    }
+
     use super::*;
     use crate::app::{RenderPreferences, SynchronizedOutputMode};
     use ratatui::{Terminal, backend::TestBackend};

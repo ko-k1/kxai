@@ -9,6 +9,7 @@
 
 mod report;
 
+use koteli_shared::context::truncate_chars;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -473,17 +474,6 @@ fn progress_line(record: &EventRecord, relevant: &HashSet<TaskId>) -> Option<Str
             let line = truncate_chars(&record.event.format_readable(), PROGRESS_LINE_CHARS);
             (!line.is_empty()).then_some(line)
         }
-    }
-}
-
-/// Cut `text` to at most `max` characters, marking the cut.
-///
-/// WHY: progress lines carry non-ASCII reasoning text, and slicing by byte
-/// offset panics mid-character — which would kill the delegation mid-wait.
-fn truncate_chars(text: &str, max: usize) -> String {
-    match text.char_indices().nth(max) {
-        Some((cut, _)) => format!("{}...", &text[..cut]),
-        None => text.to_owned(),
     }
 }
 
