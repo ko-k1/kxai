@@ -9,11 +9,14 @@ use syntect::highlighting::{
 };
 use syntect::parsing::{SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
+use unicode_segmentation::UnicodeSegmentation;
 
 use crate::theme::theme;
 
 use super::sanitize::strip_terminal_controls;
-use super::wrap::{char_width, spans_text_width, truncate_spans_to_width, wrap_code_spans};
+use super::wrap::{
+    grapheme_width, spans_text_width, str_display_width, truncate_spans_to_width, wrap_code_spans,
+};
 
 // Syntect assigns category markers; syntax_style maps them to the active RGB or ANSI palette.
 const SYNTAX_TEXT: u8 = 1;
@@ -169,13 +172,9 @@ fn highlight_code_line_with(
 }
 
 pub(crate) fn code_block_width(code: &str, label: &str, max_width: usize) -> usize {
-    let longest_code_line = code
-        .lines()
-        .map(|line| line.chars().map(char_width).sum::<usize>())
-        .max()
-        .unwrap_or(0);
+    let longest_code_line = code.lines().map(str_display_width).max().unwrap_or(0);
     let content_width = longest_code_line + 4;
-    let label_width = format!("▁ {label} ").chars().map(char_width).sum::<usize>() + 2;
+    let label_width = str_display_width(&format!("▁ {label} ")) + 2;
 
     content_width.max(label_width).max(8).min(max_width.max(4))
 }
@@ -184,7 +183,7 @@ pub(crate) fn code_block_label(label: &str, width: usize) -> String {
     // The label begins with the custom top-border glyph and the language tag.
     // We measure by display width for correctness, then truncate.
     let label_text = format!("▁ {label} ");
-    let label_display_width: usize = label_text.chars().map(char_width).sum();
+    let label_display_width = str_display_width(&label_text);
     let max_display_width = width.saturating_sub(2);
 
     if label_display_width <= max_display_width {
@@ -194,12 +193,12 @@ pub(crate) fn code_block_label(label: &str, width: usize) -> String {
     // Truncate to fit within max_display_width display columns.
     let mut used = 0usize;
     let mut result = String::new();
-    for ch in label_text.chars() {
-        let w = char_width(ch);
+    for grapheme in label_text.graphemes(true) {
+        let w = grapheme_width(grapheme);
         if used + w > max_display_width {
             break;
         }
-        result.push(ch);
+        result.push_str(grapheme);
         used += w;
     }
     result
