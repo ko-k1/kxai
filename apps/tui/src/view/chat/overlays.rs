@@ -11,7 +11,7 @@ use crate::app::{ChatPaneRenderState, SessionCatalogView, SessionListItem};
 use crate::model::chat::{ChatModel, SLASH_COMMANDS, displayed_slash_commands};
 use crate::theme::*;
 
-use super::wrap_line_raw;
+use super::{truncate_to_width, wrap_line_raw};
 
 const SLASH_COMMAND_VISIBLE_ROWS: usize = 11;
 const MENTION_VISIBLE_ROWS: usize = 11;
@@ -686,7 +686,7 @@ fn render_session_delete_confirmation(
             Span::styled(short_id, Style::default().fg(theme().muted)),
             Span::raw("  "),
             Span::styled(
-                truncate_chars(&title, max_title_width.max(12)),
+                truncate_to_width(&title, max_title_width.max(12)),
                 Style::default().fg(theme().text),
             ),
         ]),
@@ -709,7 +709,7 @@ fn render_session_delete_confirmation(
 fn session_search_line(query: &str, max_width: usize) -> Line<'static> {
     let prefix = "  Search: ";
     let value_width = max_width.saturating_sub(prefix.chars().count());
-    let value = truncate_chars(query, value_width.max(1));
+    let value = truncate_to_width(query, value_width.max(1));
     Line::from(vec![
         Span::styled(prefix, Style::default().fg(theme().muted)),
         Span::styled(value, Style::default().fg(theme().text)),
@@ -719,7 +719,7 @@ fn session_search_line(query: &str, max_width: usize) -> Line<'static> {
 fn session_rename_line(title: &str, max_width: usize) -> Line<'static> {
     let prefix = "  Rename: ";
     let value_width = max_width.saturating_sub(prefix.chars().count());
-    let value = truncate_chars(title, value_width.max(1));
+    let value = truncate_to_width(title, value_width.max(1));
     Line::from(vec![
         Span::styled(prefix, Style::default().fg(theme().muted)),
         Span::styled(value, Style::default().fg(theme().text)),
@@ -733,7 +733,7 @@ fn session_line(
     max_width: usize,
 ) -> Line<'static> {
     let marker = if is_current { "*" } else { " " };
-    let title = truncate_chars(&session_title(info), max_width.saturating_sub(36).max(12));
+    let title = truncate_to_width(&session_title(info), max_width.saturating_sub(36).max(12));
     let updated = format_ts(info.updated_at);
     let style = if selected {
         Style::default().bg(theme().selected)
@@ -815,15 +815,6 @@ fn session_picker_sessions<'a>(
 
 fn format_ts(ts: DateTime<Utc>) -> String {
     ChatModel::session_picker_timestamp(ts)
-}
-
-fn truncate_chars(value: &str, max_chars: usize) -> String {
-    let mut out = value.chars().take(max_chars).collect::<String>();
-    if value.chars().count() > max_chars && max_chars > 1 {
-        out.pop();
-        out.push('…');
-    }
-    out
 }
 
 pub(super) fn render_slash_pane(

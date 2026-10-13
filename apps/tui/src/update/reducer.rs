@@ -60,16 +60,15 @@ pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
             };
             Vec::new()
         }
-        Action::ConnectManualPort => app
-            .connection
-            .manual_port
-            .trim()
-            .parse()
-            .ok()
-            .filter(|port| *port > 0)
-            .map(Effect::ConnectPort)
-            .into_iter()
-            .collect(),
+        Action::ConnectManualPort => match app.connection.manual_port.trim().parse::<u16>() {
+            Ok(port) if port > 0 => vec![Effect::ConnectPort(port)],
+            // WHY: say why nothing happened; a silent no-op read as a hang.
+            _ => {
+                app.connection.status_message =
+                    "Invalid daemon port: enter a number from 1 to 65535".into();
+                Vec::new()
+            }
+        },
         Action::ConnectManualPath => {
             let path = app.connection.manual_path.trim();
             if path.is_empty() {
@@ -176,11 +175,12 @@ pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
             .into_iter()
             .collect(),
         Action::SubmitCurrent => {
-            let effect = if app.task.submit.description.is_empty() {
+            // Trimmed like the CLI and GUI, so whitespace is not a description.
+            let description = app.task.submit.description.trim().to_owned();
+            let effect = if description.is_empty() {
                 app.connection.status_message = "Cannot submit: description is empty".into();
                 None
             } else {
-                let description = app.task.submit.description.clone();
                 let targets = app.task.submit.targets.clone();
                 app.connection.status_message = format!("Submitting task: {description}");
                 Some(Effect::SubmitTask {
@@ -311,5 +311,40 @@ mod tests {
             app.connection.status_message,
             "Cannot submit: description is empty"
         );
+    }
+
+    #[test]
+    fn submit_trims_the_description_and_rejects_whitespace() {
+        let mut app = App::new_disconnected();
+        app.task.submit.description = "  Refactor reducer \n".into();
+        app.mode = Mode::Submit;
+        let effects = reduce(&mut app, Action::SubmitCurrent);
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::SubmitTask { description, .. }] if description == "Refactor reducer"
+        ));
+
+        app.task.submit.description = "   ".into();
+        app.mode = Mode::Submit;
+        assert!(reduce(&mut app, Action::SubmitCurrent).is_empty());
+    }
+
+    #[test]
+    fn invalid_manual_ports_explain_themselves() {
+        for port in ["0", "not-a-port", "70000"] {
+            let mut app = App::new_disconnected();
+            app.connection.manual_port = port.into();
+
+            assert!(
+                reduce(&mut app, Action::ConnectManualPort).is_empty(),
+                "{port}"
+            );
+            assert!(
+                app.connection
+                    .status_message
+                    .starts_with("Invalid daemon port"),
+                "{port}"
+            );
+        }
     }
 }

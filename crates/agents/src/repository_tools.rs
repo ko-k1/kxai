@@ -680,7 +680,7 @@ fn summarize_json(content: &str, max_rows: usize) -> Result<String, String> {
                 output.push_str(&format!(
                     "item {}: {}\n",
                     index + 1,
-                    truncate_chars_preview(&preview, 300)
+                    truncate_chars(&preview, 300)
                 ));
             }
             if items.len() > max_rows {
@@ -753,7 +753,7 @@ fn numeric_columns(rows: &[Vec<String>], column_count: usize) -> Vec<usize> {
 }
 
 fn truncate_label(label: &str) -> String {
-    truncate_chars_preview(label, MAX_CHART_LABEL_CHARS)
+    truncate_chars(label, MAX_CHART_LABEL_CHARS)
 }
 
 /// Bar-chart a CSV file's first numeric column as `vega` or `svg` text.
@@ -913,7 +913,7 @@ fn render_chart(output_format: &str, title: &str, points: &[(String, f64)]) -> S
     // WHY truncate first: bucket-halving alone cannot bound a pathological
     // 8 KiB column name; an 80-char title plus 8 minimal buckets stays well
     // under `MAX_DATA_ANALYZE_OUTPUT_BYTES`.
-    let title = truncate_chars_preview(title, MAX_CHART_TITLE_CHARS);
+    let title = truncate_chars(title, MAX_CHART_TITLE_CHARS);
     let mut buckets = points.len().clamp(1, MAX_CHART_BUCKETS);
     loop {
         let shown = &points[..buckets.min(points.len())];
@@ -1003,13 +1003,6 @@ fn render_svg_bar(title: &str, points: &[(String, f64)]) -> String {
     svg
 }
 
-fn truncate_chars_preview(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_owned();
-    }
-    text.chars().take(max_chars).collect::<String>() + "..."
-}
-
 fn truncate_bytes(text: String, max_bytes: usize) -> String {
     if text.len() <= max_bytes {
         return text;
@@ -1033,23 +1026,10 @@ fn path_arg(args: &Value) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// Bound a whole file read to what fits in one tool result.
 fn truncate_text(text: String) -> String {
     const MAX_BYTES: usize = 80_000;
-    if text.len() <= MAX_BYTES {
-        return text;
-    }
-
-    let split_at = text
-        .char_indices()
-        .map(|(index, _)| index)
-        .take_while(|index| *index <= MAX_BYTES)
-        .last()
-        .unwrap_or(0);
-    format!(
-        "{}...\n[truncated {} bytes]",
-        &text[..split_at],
-        text.len() - split_at
-    )
+    truncate_bytes(text, MAX_BYTES)
 }
 
 #[cfg(test)]

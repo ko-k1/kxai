@@ -84,6 +84,10 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **One mapping per concept across transports and clients**: daemon error codes
+  (`DaemonApplicationError::protocol_code`), task-id parsing, provider-health
+  outcomes (`record_outcome`), event-line colouring (`event_line_tone`), and
+  character truncation (`truncate_chars`) each had hand-synced copies.
 - **Model adapters share one SSE stream driver** (`crates/infrastructure/src/model/stream.rs`):
   Anthropic, OpenAI-compatible, and Gemini streaming each copied the idle timeout,
   decoding, error mapping, and early-close retry. Errors now always carry the request
@@ -157,6 +161,16 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **The TUI bounds streamed reasoning** (`apps/tui/src/model/tasks.rs`): the thinking
+  buffer grew with every token and was re-rendered whole each time; it now stops at
+  800 characters like the GUI's.
+- **TUI and GUI input validation agree**: the TUI trims task descriptions (whitespace
+  is no longer a description) and explains a rejected manual port; the GUI rejects
+  port 0.
+- **Session-picker titles fit their columns** (`apps/tui/src/view/chat/overlays.rs`):
+  truncation counted characters, so wide (CJK, emoji) titles overflowed.
+- **Task targets use core's path rule** (`crates/application/src/daemon/tasks.rs`):
+  `.KOTELI/store/...` was accepted at submission and refused only at commit.
 - **Daemon shutdown no longer aborts a commit halfway** (`crates/core/src/runtime/lifecycle.rs`,
   `crates/infrastructure/src/workflow.rs`): commits run detached behind a gate and
   `WorkflowDriver::quiesce` waits for them before workflow tasks are aborted, so a

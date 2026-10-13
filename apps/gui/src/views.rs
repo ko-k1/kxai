@@ -1,6 +1,7 @@
 use gpui::*;
 use koteli_gui::model::{FormField, ManualField, Nav, TextEdit};
 use koteli_protocol::{TaskStateCategory, TaskSummary};
+use koteli_shared::event::{EventLineTone, event_line_tone};
 use koteli_shared::id::TaskId;
 
 use crate::app::App;
@@ -227,22 +228,12 @@ pub fn render_state_badge(state: &str) -> impl IntoElement {
 }
 
 fn event_color(event: &str) -> gpui::Rgba {
-    if event.starts_with('✅') || event.starts_with('✔') {
-        theme::ACCENT_GREEN
-    } else if event.starts_with('❌') || event.starts_with('✘') {
-        theme::ACCENT_RED
-    } else if event.starts_with('🧠') {
-        theme::ACCENT_ORANGE
-    } else if event.starts_with('▶')
-        || event.starts_with('📋')
-        || event.starts_with('🤖')
-        || event.starts_with('🔨')
-    {
-        theme::ACCENT_BLUE
-    } else if event.starts_with('⚠') || event.starts_with('📝') || event.starts_with('⏳') {
-        theme::ACCENT_ORANGE
-    } else {
-        theme::TEXT_SECONDARY
+    match event_line_tone(event) {
+        EventLineTone::Success => theme::ACCENT_GREEN,
+        EventLineTone::Failure => theme::ACCENT_RED,
+        EventLineTone::Thinking | EventLineTone::Attention => theme::ACCENT_ORANGE,
+        EventLineTone::Progress => theme::ACCENT_BLUE,
+        EventLineTone::Neutral => theme::TEXT_SECONDARY,
     }
 }
 
