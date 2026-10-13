@@ -486,27 +486,17 @@ fn requested_cursor(
 }
 
 fn parse_task_id(id: &str) -> Result<TaskId, ApiError> {
-    id.parse::<TaskId>()
-        .map_err(|error| ApiError::invalid(format!("invalid task id: {error}")))
+    koteli_application::daemon::parse_task_id(id).map_err(ApiError::application)
 }
 
 impl ApiError {
     fn application(error: DaemonApplicationError) -> Self {
-        match error {
-            DaemonApplicationError::InvalidInput(message) => Self::new(
-                StatusCode::BAD_REQUEST,
-                ProtocolErrorCode::InvalidRequest,
-                message,
-            ),
-            DaemonApplicationError::NotFound(message) => {
-                Self::new(StatusCode::NOT_FOUND, ProtocolErrorCode::NotFound, message)
-            }
-            DaemonApplicationError::Internal(message) => Self::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                ProtocolErrorCode::Internal,
-                message,
-            ),
-        }
+        let status = match error {
+            DaemonApplicationError::InvalidInput(_) => StatusCode::BAD_REQUEST,
+            DaemonApplicationError::NotFound(_) => StatusCode::NOT_FOUND,
+            DaemonApplicationError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        Self::new(status, error.protocol_code(), error.message().to_owned())
     }
 
     fn json(error: JsonRejection) -> Self {

@@ -40,52 +40,53 @@ impl ProviderHealth {
     }
 
     async fn record(&self, result: &Result<Response, LLMError>) {
-        match result {
-            Ok(_) => self.mark_success().await,
-            Err(error) => self.mark_error(error).await,
+        record_outcome(&mut *self.status.write().await, result);
+    }
+}
+
+/// Fold one model call's outcome into a provider's readiness status.
+///
+/// WHY one mapping: the default provider and every agent profile track
+/// health the same way; the two copies of this match were kept in step by
+/// hand. Context-size and invalid-request errors describe the request, not
+/// the provider, so they leave the status untouched.
+pub(crate) fn record_outcome(status: &mut ProviderStatus, result: &Result<Response, LLMError>) {
+    match result {
+        Ok(_) => {
+            status.state = ProviderReadinessState::Ready;
+            status.last_error_kind = None;
+            status.last_error_message = None;
+            status.retry_after = None;
         }
-    }
-
-    async fn mark_success(&self) {
-        let now = now_rfc3339();
-        let mut status = self.status.write().await;
-        status.state = ProviderReadinessState::Ready;
-        status.last_error_kind = None;
-        status.last_error_message = None;
-        status.retry_after = None;
-        status.last_checked_at = Some(now.clone());
-        status.updated_at = now;
-    }
-
-    async fn mark_error(&self, error: &LLMError) {
-        if matches!(
-            error,
-            LLMError::TokenLimit { .. } | LLMError::ContextOverflow { .. }
-        ) || error.provider_kind() == ProviderErrorKind::InvalidRequest
+        Err(error)
+            if matches!(
+                error,
+                LLMError::TokenLimit { .. } | LLMError::ContextOverflow { .. }
+            ) || error.provider_kind() == ProviderErrorKind::InvalidRequest =>
         {
             return;
         }
-        let now = now_rfc3339();
-        let kind = error.provider_kind();
-        let state = match kind {
-            ProviderErrorKind::RateLimit => ProviderReadinessState::RateLimited,
-            ProviderErrorKind::Network
-            | ProviderErrorKind::Timeout
-            | ProviderErrorKind::Server
-            | ProviderErrorKind::InvalidResponse => ProviderReadinessState::Degraded,
-            ProviderErrorKind::Auth
-            | ProviderErrorKind::Quota
-            | ProviderErrorKind::InvalidRequest
-            | ProviderErrorKind::NotReady => ProviderReadinessState::NotReady,
-        };
-        let mut status = self.status.write().await;
-        status.state = state;
-        status.last_error_kind = Some(kind);
-        status.last_error_message = Some(error.to_string());
-        status.retry_after = error.retry_after();
-        status.last_checked_at = Some(now.clone());
-        status.updated_at = now;
+        Err(error) => {
+            let kind = error.provider_kind();
+            status.state = match kind {
+                ProviderErrorKind::RateLimit => ProviderReadinessState::RateLimited,
+                ProviderErrorKind::Network
+                | ProviderErrorKind::Timeout
+                | ProviderErrorKind::Server
+                | ProviderErrorKind::InvalidResponse => ProviderReadinessState::Degraded,
+                ProviderErrorKind::Auth
+                | ProviderErrorKind::Quota
+                | ProviderErrorKind::InvalidRequest
+                | ProviderErrorKind::NotReady => ProviderReadinessState::NotReady,
+            };
+            status.last_error_kind = Some(kind);
+            status.last_error_message = Some(error.to_string());
+            status.retry_after = error.retry_after();
+        }
     }
+    let now = now_rfc3339();
+    status.last_checked_at = Some(now.clone());
+    status.updated_at = now;
 }
 
 pub(crate) struct HealthTrackingBackend {
@@ -164,7 +165,8 @@ pub(crate) fn initial_status(
     }
 }
 
-fn now_rfc3339() -> String {
+/// Current time in the status timestamp format.
+pub(crate) fn now_rfc3339() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
@@ -183,25 +185,43 @@ mod tests {
         ));
 
         health
-            .mark_error(&LLMError::ContextOverflow {
+            .record(&Err(LLMError::ContextOverflow {
                 tokens: 101,
                 limit: 100,
-            })
+            }))
             .await;
         assert_eq!(health.snapshot().await.state, ProviderReadinessState::Ready);
 
         health
-            .mark_error(&LLMError::provider_error(
+            .record(&Err(LLMError::provider_error(
                 "test",
                 ProviderErrorKind::Server,
                 Some(500),
                 None,
                 "upstream failed",
-            ))
+            )))
             .await;
         assert_eq!(
             health.snapshot().await.state,
             ProviderReadinessState::Degraded
         );
+    }
+
+    #[test]
+    fn rate_limits_and_auth_failures_map_to_distinct_states() {
+        let mut status = initial_status(
+            "test".into(),
+            None,
+            ProviderReadinessState::Ready,
+            None,
+            None,
+        );
+        let failure = |kind| Err(LLMError::provider_error("test", kind, None, None, "x"));
+
+        record_outcome(&mut status, &failure(ProviderErrorKind::RateLimit));
+        assert_eq!(status.state, ProviderReadinessState::RateLimited);
+        record_outcome(&mut status, &failure(ProviderErrorKind::Auth));
+        assert_eq!(status.state, ProviderReadinessState::NotReady);
+        assert!(status.last_checked_at.is_some());
     }
 }

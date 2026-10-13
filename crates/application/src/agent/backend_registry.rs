@@ -7,6 +7,8 @@ use async_trait::async_trait;
 use koteli_core::agent::AgentProfile;
 use koteli_core::model::{ChatStreamDelta, Conversation, Response, SamplingBackend};
 use koteli_infrastructure::model::provider;
+
+use crate::daemon::{now_rfc3339, record_outcome};
 use koteli_protocol::{ProviderReadinessState, ProviderStatus};
 use koteli_shared::error::{LLMError, ProviderErrorKind};
 use tokio::sync::{Mutex, RwLock, mpsc::Sender};
@@ -155,43 +157,9 @@ struct HealthTrackingBackend {
 
 impl HealthTrackingBackend {
     async fn record(&self, result: &Result<Response, LLMError>) {
-        let mut statuses = self.statuses.write().await;
-        let Some(status) = statuses.get_mut(&self.profile_name) else {
-            return;
-        };
-        match result {
-            Ok(_) => {
-                status.state = ProviderReadinessState::Ready;
-                status.last_error_kind = None;
-                status.last_error_message = None;
-                status.retry_after = None;
-            }
-            Err(error)
-                if matches!(
-                    error,
-                    LLMError::TokenLimit { .. } | LLMError::ContextOverflow { .. }
-                ) || error.provider_kind() == ProviderErrorKind::InvalidRequest =>
-            {
-                return;
-            }
-            Err(error) => {
-                let kind = error.provider_kind();
-                status.state = match kind {
-                    ProviderErrorKind::RateLimit => ProviderReadinessState::RateLimited,
-                    ProviderErrorKind::Network
-                    | ProviderErrorKind::Timeout
-                    | ProviderErrorKind::Server
-                    | ProviderErrorKind::InvalidResponse => ProviderReadinessState::Degraded,
-                    _ => ProviderReadinessState::NotReady,
-                };
-                status.last_error_kind = Some(kind);
-                status.last_error_message = Some(error.to_string());
-                status.retry_after = error.retry_after();
-            }
+        if let Some(status) = self.statuses.write().await.get_mut(&self.profile_name) {
+            record_outcome(status, result);
         }
-        let now = now_rfc3339();
-        status.last_checked_at = Some(now.clone());
-        status.updated_at = now;
     }
 }
 
@@ -225,10 +193,6 @@ fn configured_profile_status(profile: &AgentProfile) -> ProviderStatus {
         last_checked_at: None,
         updated_at: now_rfc3339(),
     }
-}
-
-fn now_rfc3339() -> String {
-    chrono::Utc::now().to_rfc3339()
 }
 
 #[cfg(test)]
