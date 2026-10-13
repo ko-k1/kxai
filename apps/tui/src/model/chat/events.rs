@@ -1989,6 +1989,169 @@ mod tests {
         );
     }
 
+    #[test]
+    fn legacy_interrupted_footer_moves_below_recovered_prompt_with_its_work_log() {
+        use crate::session::{StagedRetry, StoredMessage, StoredTurnFooter, StoredTurnLogEntry};
+
+        // An interrupted turn that did work persists its rows as the footer's
+        // log, rendered just above it. The log must travel with its footer:
+        // left behind, it splits the marker from the trailing scan and the
+        // recovered prompt renders below the `interrupted` marker.
+        let stored = |message: ChatMessage| StoredMessage {
+            timestamp: chrono::Utc::now(),
+            message,
+            agent: "Build".into(),
+            model: "big-pickle".into(),
+            token_usage: 0,
+        };
+        let footer = |after_message_count, status: Option<&str>, log| StoredTurnFooter {
+            after_message_count,
+            agent: "Build".into(),
+            model: "big-pickle".into(),
+            elapsed: "1s".into(),
+            status: status.map(Into::into),
+            log,
+            tool_durations_ms: Default::default(),
+        };
+        let log = || {
+            vec![
+                StoredTurnLogEntry::Thought {
+                    text: "planning".into(),
+                },
+                StoredTurnLogEntry::ToolCall {
+                    text: "read_file {}".into(),
+                    succeeded: false,
+                    output: String::new(),
+                    duration_ms: Some(5),
+                },
+            ]
+        };
+        let rows = |chat: &ChatModel| -> Vec<String> {
+            chat.entries
+                .iter()
+                .filter(|entry| entry.kind != ChatEntryKind::Separator)
+                .map(|entry| entry.text.clone())
+                .collect()
+        };
+        let retry = || StagedRetry {
+            messages: vec![ChatMessage::user("second")],
+            retry_allowed: false,
+        };
+
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.restore_session(
+            vec![
+                stored(ChatMessage::user("first")),
+                stored(ChatMessage::assistant("answer")),
+            ],
+            0,
+            None,
+            None,
+            vec![
+                footer(2, None, Vec::new()),
+                footer(2, Some("interrupted"), log()),
+            ],
+            0,
+        );
+        chat.restore_retryable_turn(retry());
+        assert_eq!(
+            rows(&chat),
+            vec![
+                "first",
+                "answer",
+                "Build|big-pickle|1s",
+                "second",
+                "planning",
+                "read_file {}",
+                "Build|big-pickle|1s|interrupted",
+            ]
+        );
+        // The moved anchor follows the prompt, so a rebuild keeps the order.
+        assert_eq!(
+            chat.turn_footers
+                .iter()
+                .map(|footer| footer.after_message_count)
+                .collect::<Vec<_>>(),
+            vec![2, 3]
+        );
+
+        // Outputless session: the logged marker is all there is, and it
+        // still belongs below the recovered prompt.
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.restore_session(
+            Vec::new(),
+            0,
+            None,
+            None,
+            vec![footer(0, Some("interrupted"), log())],
+            0,
+        );
+        chat.restore_retryable_turn(retry());
+        assert_eq!(
+            rows(&chat),
+            vec![
+                "second",
+                "planning",
+                "read_file {}",
+                "Build|big-pickle|1s|interrupted",
+            ]
+        );
+    }
+
+    #[test]
+    fn logged_failure_marker_without_completed_turn_stays_above_recovered_prompt() {
+        use crate::session::{StagedRetry, StoredMessage, StoredTurnFooter, StoredTurnLogEntry};
+
+        // No success marker shares the anchor, so the logged failure may close
+        // the merged prompt already in history: it must not move.
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.restore_session(
+            vec![StoredMessage {
+                timestamp: chrono::Utc::now(),
+                message: ChatMessage::user("first"),
+                agent: "Build".into(),
+                model: "big-pickle".into(),
+                token_usage: 0,
+            }],
+            0,
+            None,
+            None,
+            vec![StoredTurnFooter {
+                after_message_count: 1,
+                agent: "Build".into(),
+                model: "big-pickle".into(),
+                elapsed: "1s".into(),
+                status: Some("interrupted".into()),
+                log: vec![StoredTurnLogEntry::Thought {
+                    text: "planning".into(),
+                }],
+                tool_durations_ms: Default::default(),
+            }],
+            0,
+        );
+        chat.restore_retryable_turn(StagedRetry {
+            messages: vec![ChatMessage::user("second")],
+            retry_allowed: true,
+        });
+
+        let rows: Vec<String> = chat
+            .entries
+            .iter()
+            .filter(|entry| entry.kind != ChatEntryKind::Separator)
+            .map(|entry| entry.text.clone())
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                "first",
+                "planning",
+                "Build|big-pickle|1s|interrupted",
+                "second",
+            ]
+        );
+        assert_eq!(chat.turn_footers[0].after_message_count, 1);
+    }
+
     #[tokio::test]
     async fn detached_observation_terminal_is_adopted_quietly_not_recorded_twice() {
         let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
