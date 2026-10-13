@@ -29,7 +29,7 @@ impl Runtime {
 
         let agents = self.remove_agents_for_task(task_id).await;
         Self::signal_shutdown_to(&agents);
-        self.cancel_coordinator_children(&agents).await;
+        let children = self.coordinator_children(&agents).await;
         self.retry_counts.write().await.remove(&task_id);
         self.task_started_at.remove(&task_id);
         self.scheduler.write().await.cancel_task(task_id);
@@ -42,14 +42,25 @@ impl Runtime {
         .await;
         self.cancel_dependents(task_id, "dependency was cancelled")
             .await;
+        // WHY inline, not queued: this runs on the runtime's own task, the
+        // only consumer of its bounded command queue. Sending each child's
+        // cancellation into that queue blocked forever once it was full.
+        for child_task_id in children {
+            if let Err(error) = Box::pin(self.handle_cancel_task(child_task_id)).await {
+                warn!(task = %child_task_id, "child cancellation failed: {error}");
+            }
+        }
         self.dispatch_pending().await;
         Ok(())
     }
 
-    async fn cancel_coordinator_children(&self, agents: &[(AgentId, mpsc::Sender<Message>)]) {
+    /// Unfinished tasks submitted by the cancelled coordinator `agents`.
+    async fn coordinator_children(
+        &self,
+        agents: &[(AgentId, mpsc::Sender<Message>)],
+    ) -> Vec<TaskId> {
         let agent_ids: HashSet<_> = agents.iter().map(|(agent_id, _)| *agent_id).collect();
-        let child_task_ids: Vec<_> = self
-            .tasks
+        self.tasks
             .read()
             .await
             .values()
@@ -58,19 +69,7 @@ impl Runtime {
                     && !task.state.is_terminal()
             })
             .map(|task| task.id)
-            .collect();
-        for child_task_id in child_task_ids {
-            if let Err(error) = self
-                .cmd_tx
-                .send(RuntimeCommand::CancelTask {
-                    task_id: child_task_id,
-                    reply: None,
-                })
-                .await
-            {
-                warn!(task = %child_task_id, "failed to queue child cancellation: {error}");
-            }
-        }
+            .collect()
     }
 
     pub(super) async fn cancel_dependents(&mut self, failed_task: TaskId, reason: &str) {

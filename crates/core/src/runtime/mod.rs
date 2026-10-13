@@ -14,8 +14,9 @@ use tokio::task::JoinSet;
 use tokio::time::Instant;
 use tracing::{error, info, warn};
 
-use crate::agent::{Agent, AgentOutput, AgentRole, BehaviorFactory};
+use crate::agent::{AgentOutput, BehaviorFactory};
 use crate::event::EventBus;
+use crate::message::Mailbox;
 use crate::scheduler::{Scheduler, SchedulerError};
 use crate::task::TaskStateMachine;
 use crate::workflow::{WorkflowDriver, WorkflowResult};
@@ -1076,6 +1077,147 @@ mod tests {
             TaskState::Cancelled
         );
         stop_runtime(&api, handle).await;
+    }
+
+    /// Takes `delay` to create, then completes at once; `None` fails creation.
+    struct SlowCreationFactory(Option<Duration>);
+
+    #[async_trait]
+    impl BehaviorFactory for SlowCreationFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            let Some(delay) = self.0 else {
+                return Err("no provider configured".into());
+            };
+            tokio::time::sleep(delay).await;
+            Ok(Box::new(ImmediateBehavior {
+                task_id: task.id,
+                agent_id,
+                reasoning: "done".into(),
+            }))
+        }
+    }
+
+    fn creation_runtime(delay: Option<Duration>) -> (Arc<EventBus>, Runtime) {
+        let event_bus = Arc::new(EventBus::new());
+        let runtime = Runtime::new(
+            event_bus.clone(),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(SlowCreationFactory(delay)),
+        );
+        (event_bus, runtime)
+    }
+
+    #[tokio::test]
+    async fn runtime_answers_while_an_agent_behavior_is_being_created() {
+        let (_bus, mut runtime) = creation_runtime(Some(Duration::from_millis(500)));
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        let task_id = task.id;
+
+        let quick = Duration::from_millis(200);
+        tokio::time::timeout(quick, api.submit_task(task))
+            .await
+            .expect("submission waited for behavior creation")
+            .unwrap();
+        let snapshot = tokio::time::timeout(quick, api.snapshot())
+            .await
+            .expect("snapshot waited for behavior creation")
+            .unwrap();
+        assert_eq!(snapshot.task(task_id).unwrap().state, TaskState::Running);
+
+        wait_for_state(&api, task_id, TaskState::Merged).await;
+        stop_runtime(&api, handle).await;
+    }
+
+    #[tokio::test]
+    async fn failed_behavior_creation_fails_the_task_and_frees_the_agent() {
+        let (event_bus, mut runtime) = creation_runtime(None);
+        let api = runtime.handle();
+        let mut events = event_bus.subscribe(crate::event::EventFilter::All);
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let task = task();
+        let task_id = task.id;
+
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Failed).await;
+
+        let failure = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Ok(Event::TaskFailed(id, error)) = events.recv().await
+                    && id == task_id
+                {
+                    break error;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            failure.to_string().contains("behavior creation failed"),
+            "{failure}"
+        );
+        let snapshot = api.snapshot().await.unwrap();
+        assert!(snapshot.running_agents().is_empty());
+        assert_eq!(snapshot.agent_mailbox_count(), 0);
+        stop_runtime(&api, handle).await;
+    }
+
+    #[tokio::test]
+    async fn coordinator_cancellation_never_waits_on_its_own_full_command_queue() {
+        let (_bus, mut runtime) = slow_runtime(Duration::from_secs(60));
+        let coordinator = AgentId::new();
+        let mut parent = task();
+        parent.state = TaskState::Running;
+        let mut running_child = task();
+        running_child.owner = Some(coordinator);
+        let mut merged_child = task();
+        merged_child.owner = Some(coordinator);
+        merged_child.state = TaskState::Merged;
+        let (parent_id, running_id, merged_id) = (parent.id, running_child.id, merged_child.id);
+        {
+            let mut tasks = runtime.tasks.write().await;
+            for task in [parent, running_child, merged_child] {
+                tasks.insert(task.id, task);
+            }
+        }
+        runtime
+            .running_agents
+            .write()
+            .await
+            .insert(coordinator, parent_id);
+        let (mailbox, _mailbox_rx) = mpsc::channel(1);
+        runtime
+            .agent_mailboxes
+            .write()
+            .await
+            .insert(coordinator, mailbox);
+        // No actor drains the queue here, exactly as while it runs this cancel.
+        while runtime
+            .cmd_tx
+            .try_send(RuntimeCommand::Snapshot {
+                reply: oneshot::channel().0,
+            })
+            .is_ok()
+        {}
+
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            runtime.handle_cancel_task(parent_id),
+        )
+        .await
+        .expect("cancellation blocked on the runtime's own command queue")
+        .unwrap();
+
+        let tasks = runtime.tasks.read().await;
+        assert_eq!(tasks[&parent_id].state, TaskState::Cancelled);
+        assert_eq!(tasks[&running_id].state, TaskState::Cancelled);
+        assert_eq!(tasks[&merged_id].state, TaskState::Merged);
     }
 
     #[tokio::test]

@@ -265,7 +265,7 @@ impl SnapshotStore for FsSnapshotStore {
         let mut staged = Vec::with_capacity(pending.len());
         for (index, (abs_path, content)) in pending.iter().enumerate() {
             let stage_path = transaction_dir.join(format!("stage-{index}"));
-            if let Err(error) = tokio::fs::write(&stage_path, content).await {
+            if let Err(error) = crate::repository::write_durable(&stage_path, content).await {
                 let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
                 return Err(RepoError::Io {
                     operation: "staging snapshot file".into(),
@@ -429,6 +429,13 @@ impl SnapshotStore for FsSnapshotStore {
         })?;
         file.flush().await.map_err(|error| RepoError::Io {
             operation: "flushing commit log".into(),
+            path: self.commits_path.clone(),
+            reason: error.to_string(),
+        })?;
+        // WHY: the commit is reported as made once this returns; without a
+        // sync a crash can lose the entry, or leave it half-written.
+        file.sync_data().await.map_err(|error| RepoError::Io {
+            operation: "syncing commit log".into(),
             path: self.commits_path.clone(),
             reason: error.to_string(),
         })?;
