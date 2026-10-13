@@ -10,7 +10,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span, Text},
-    widgets::{Block, BorderType, Borders, Paragraph},
+    widgets::{Block, Padding, Paragraph},
 };
 
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -756,6 +756,8 @@ fn draw_chat_pane(
     };
     let input_area = chunks[chunks.len().saturating_sub(1)];
 
+    // WHY: Two gutter columns plus the scrollbar column; wrap width must match
+    // `content_area` or lines clip.
     let avail = (chat_area.width.saturating_sub(3) as usize).max(1);
     let mut total_lines = 0;
     let mut detail_toggle_lines = Vec::new();
@@ -936,10 +938,10 @@ fn draw_chat_pane(
     } else {
         " Chat "
     };
+    // WHY: A blank one-cell gutter replaces the frame so the transcript keeps
+    // its spacing (and geometry) without drawing border lines.
     let msg_block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Plain)
-        .border_style(Style::default().fg(theme().border))
+        .padding(Padding::new(1, 1, 0, 1))
         .title(title)
         .title_style(
             Style::default()
@@ -1425,6 +1427,69 @@ mod tests {
             " ",
             "the status row must not be part of the scrollbar track"
         );
+    }
+
+    #[test]
+    fn chat_transcript_draws_blank_gutter_instead_of_border() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
+        let mut chat = chat();
+        chat.notifications.clear();
+        chat.entries = vec![ChatEntry {
+            kind: ChatEntryKind::AssistantToken,
+            text: "reply".to_string(),
+            action: None,
+        }];
+        let mut prepare_shell = |_, _, _| None;
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(40, 12)).unwrap();
+
+        terminal
+            .draw(|frame| {
+                draw_chat_pane(
+                    frame,
+                    &mut chat,
+                    &mut pane_render,
+                    &mut prepare_shell,
+                    ChatPaneRenderInput {
+                        area: Rect::new(0, 0, 40, 12),
+                        thinking_wave_phase: 0.0,
+                        sessions: &catalog,
+                        active_shell_session: None,
+                        shell_visible: false,
+                        is_focused: true,
+                    },
+                );
+            })
+            .unwrap();
+
+        let buffer = terminal.backend().buffer();
+        // Transcript pane is rows 0..9; the 3-row input box sits below it.
+        let text = terminal_text(&terminal, 40, 9);
+        assert!(text.contains("Chat"), "title row stays: {text:?}");
+        assert!(text.contains("reply"), "content still renders: {text:?}");
+        for y in 0..9u16 {
+            for x in [0, 39] {
+                assert_eq!(buffer[(x, y)].symbol(), " ", "side gutter at ({x},{y})");
+            }
+        }
+        for x in 0..40 {
+            assert_eq!(buffer[(x, 8)].symbol(), " ", "bottom gutter at ({x},8)");
+        }
+        // The transcript draws its own `│` message markers in the content area, so
+        // only the title row is scanned for a top frame edge.
+        for x in 0..40 {
+            let symbol = buffer[(x, 0)].symbol();
+            assert!(
+                !matches!(symbol, "┌" | "┐" | "─"),
+                "no top frame glyph at ({x},0): {symbol:?}"
+            );
+        }
     }
 
     #[test]
