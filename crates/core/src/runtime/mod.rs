@@ -948,6 +948,136 @@ mod tests {
         stop_runtime(&runtime_api, runtime_handle).await;
     }
 
+    /// Completes normally after `delay`, ignoring a shutdown request.
+    struct SlowCompletingBehavior {
+        task_id: TaskId,
+        agent_id: AgentId,
+        delay: Duration,
+    }
+
+    #[async_trait]
+    impl AgentBehavior for SlowCompletingBehavior {
+        async fn execute(
+            &self,
+            _mailbox: &mut Mailbox,
+            _bus: &EventBus,
+        ) -> Result<AgentOutput, SystemError> {
+            tokio::time::sleep(self.delay).await;
+            Ok(AgentOutput {
+                task_id: self.task_id,
+                agent_id: self.agent_id,
+                changes: Vec::new(),
+                reasoning: "done".into(),
+                token_usage: 1,
+                latency_ms: 1,
+                model: "test".into(),
+                snapshot_id: SnapshotId::new(),
+            })
+        }
+    }
+
+    struct SlowFactory(Duration);
+
+    #[async_trait]
+    impl BehaviorFactory for SlowFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            Ok(Box::new(SlowCompletingBehavior {
+                task_id: task.id,
+                agent_id,
+                delay: self.0,
+            }))
+        }
+    }
+
+    fn slow_runtime(delay: Duration) -> (Arc<EventBus>, Runtime) {
+        let event_bus = Arc::new(EventBus::new());
+        let runtime = Runtime::new(
+            event_bus.clone(),
+            Arc::new(RwLock::new(Scheduler::new(1))),
+            Arc::new(ScriptedWorkflow::committed()),
+            Arc::new(SlowFactory(delay)),
+        );
+        (event_bus, runtime)
+    }
+
+    #[tokio::test]
+    async fn queue_wait_is_not_charged_to_the_execution_budget() {
+        let (_bus, mut runtime) = slow_runtime(Duration::from_millis(700));
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let mut first = task();
+        first.budget.max_duration_secs = 1;
+        let mut second = task();
+        second.budget.max_duration_secs = 1;
+        let (first_id, second_id) = (first.id, second.id);
+
+        // One worker: the second task waits ~0.7s, then needs ~0.7s of its 1s.
+        api.submit_task(first).await.unwrap();
+        api.submit_task(second).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1800)).await;
+
+        let snapshot = api.snapshot().await.unwrap();
+        assert_eq!(snapshot.task(first_id).unwrap().state, TaskState::Merged);
+        assert_eq!(snapshot.task(second_id).unwrap().state, TaskState::Merged);
+        stop_runtime(&api, handle).await;
+    }
+
+    #[tokio::test]
+    async fn execution_beyond_the_budget_still_times_out() {
+        let (_bus, mut runtime) = slow_runtime(Duration::from_millis(1500));
+        let api = runtime.handle();
+        let handle = tokio::spawn(async move { runtime.run().await });
+        let mut slow = task();
+        slow.budget.max_duration_secs = 1;
+        let slow_id = slow.id;
+
+        api.submit_task(slow).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+
+        let snapshot = api.snapshot().await.unwrap();
+        assert_eq!(snapshot.task(slow_id).unwrap().state, TaskState::Failed);
+        stop_runtime(&api, handle).await;
+    }
+
+    #[tokio::test]
+    async fn agent_finishing_after_cancellation_fails_the_task_once() {
+        let (event_bus, mut runtime) = slow_runtime(Duration::from_millis(200));
+        let api = runtime.handle();
+        let mut events = event_bus.subscribe(crate::event::EventFilter::All);
+        let task = task();
+        let task_id = task.id;
+        let handle = tokio::spawn(async move { runtime.run().await });
+
+        api.submit_task(task).await.unwrap();
+        wait_for_state(&api, task_id, TaskState::Running).await;
+        api.cancel_task(task_id).await.unwrap();
+
+        let mut failures = Vec::new();
+        while let Ok(Ok(event)) =
+            tokio::time::timeout(Duration::from_millis(500), events.recv()).await
+        {
+            if let Event::TaskFailed(id, error) = event
+                && id == task_id
+            {
+                failures.push(error);
+            }
+        }
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(matches!(
+            failures[0],
+            SystemError::Task(TaskError::Cancelled { .. })
+        ));
+        assert_eq!(
+            api.snapshot().await.unwrap().task(task_id).unwrap().state,
+            TaskState::Cancelled
+        );
+        stop_runtime(&api, handle).await;
+    }
+
     #[tokio::test]
     async fn failed_dependency_cancels_registered_dependent() {
         let fatal_failure = Ok(WorkflowResult::ValidationFailed {
