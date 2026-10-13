@@ -86,7 +86,7 @@ impl ContentStore for FsContentStore {
                     reason: error.to_string(),
                 })?;
             let temporary = self.blobs_path.join(format!(".{}.tmp", SnapshotId::new()));
-            tokio::fs::write(&temporary, data)
+            crate::repository::write_durable(&temporary, data)
                 .await
                 .map_err(|error| RepoError::Io {
                     operation: "writing temporary content blob".into(),

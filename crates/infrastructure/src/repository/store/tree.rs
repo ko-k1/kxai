@@ -139,7 +139,7 @@ impl TreeStore for FsTreeStore {
                     reason: error.to_string(),
                 })?;
             let temporary = self.trees_path.join(format!(".{}.tmp", SnapshotId::new()));
-            tokio::fs::write(&temporary, &json)
+            crate::repository::write_durable(&temporary, &json)
                 .await
                 .map_err(|error| RepoError::Io {
                     operation: "writing temporary repository tree".into(),

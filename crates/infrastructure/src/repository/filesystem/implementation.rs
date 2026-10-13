@@ -61,7 +61,7 @@ impl Repository for FilesystemRepository {
                 .map_err(|error| io_error("creating repository file parent", parent, error))?;
         }
         let tmp_path = resolved.with_extension(format!("koteli-tmp-{}", SnapshotId::new()));
-        tokio::fs::write(&tmp_path, content)
+        crate::repository::write_durable(&tmp_path, content)
             .await
             .map_err(|error| io_error("writing temporary repository file", &tmp_path, error))?;
         if let Err(error) = tokio::fs::rename(&tmp_path, &resolved).await {
@@ -229,7 +229,9 @@ impl Repository for FilesystemRepository {
         for (index, (change, path, resolved)) in resolved_changes.iter().enumerate() {
             if matches!(change.change_type, ChangeType::Create | ChangeType::Modify) {
                 let stage_path = transaction_dir.join(format!("stage-{index}"));
-                if let Err(error) = tokio::fs::write(&stage_path, &change.new_content).await {
+                if let Err(error) =
+                    crate::repository::write_durable(&stage_path, &change.new_content).await
+                {
                     let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
                     return Err(io_error("staging commit file", path, error));
                 }
@@ -485,7 +487,7 @@ impl Repository for FilesystemRepository {
         let mut staged = Vec::with_capacity(restores.len());
         for (index, (path, resolved, content)) in restores.iter().enumerate() {
             let stage_path = transaction_dir.join(format!("stage-{index}"));
-            if let Err(error) = tokio::fs::write(&stage_path, content).await {
+            if let Err(error) = crate::repository::write_durable(&stage_path, content).await {
                 let _ = tokio::fs::remove_dir_all(&transaction_dir).await;
                 return Err(io_error("staging rollback file", path, error));
             }
