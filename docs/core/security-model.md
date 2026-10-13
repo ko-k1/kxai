@@ -43,27 +43,29 @@ file are refused. See
 
 ### Tool catalog permissions
 
-`ToolPermissions` has four independent booleans:
+`ToolPermissions` (`crates/shared/src/task.rs`) has four independent booleans:
 
 ```rust
 pub struct ToolPermissions {
     pub write: bool,
     pub read: bool,
-    pub execute: bool,
-    pub shell: bool,
+    pub bash: bool, // serde aliases: "execute", "shell"
+    pub web: bool,  // serde alias: "network"
 }
 ```
 
-TUI tool composition omits tools that are not authorized:
+Turn and worker tool composition omits tools that are not authorized:
 
-- no `read`: no search, grep, data_analyze, or file-read tool;
-- no `write`: no file-write or child coding-task tool;
-- no `execute`: no process tool;
-- no `shell`: no shell command tool.
+- no `read`: no search, grep, data_analyze, code-graph, or file-read tool;
+- no `write`: no file-write or edit tool;
+- no `bash`: no `bash` shell tool;
+- `write` and `bash` together are required for `run_coding_task`;
+- no `web`: no `web_search` or `web_fetch`.
 
 Confirmation is not authorization. A user can confirm only a destructive tool
-that the catalog already contains. Older serialized permission objects that do
-not contain `execute` or `shell` deserialize them as `false`.
+that the catalog already contains. Older serialized permission objects that use
+`execute` or `shell` map to `bash`; a missing `bash` deserializes as `false`
+and a missing `web` as `true`.
 
 ### Repository capabilities
 
@@ -118,7 +120,7 @@ closed.
 
 The policy is enforced by the repository decorator for explicit
 read/write/exists, discovery, snapshots, proposals, diffs, commits, and shell
-materialization. `.git/`, `.koteli/`, `.koteli/`, and the policy files are always
+materialization. `.git/`, `.koteli/`, and the policy files are always
 hidden. Explicit denial uses one generic unavailable-path error and does not
 confirm whether the requested path exists.
 
@@ -137,8 +139,10 @@ These limits are adapter-specific. They are not fields on `Capability`.
 
 ## Process execution
 
-`run_command` takes `{ program, args, workdir, timeout_secs }`; there is no
-shell command string. `CommandPolicy::development_tools` currently:
+The `RunCommand` adapter (`run_command`, taking `{ program, args, workdir,
+timeout_secs }` with no shell string) is implemented but no turn or worker
+catalog offers it today; agents run processes through `bash` below. Its
+`CommandPolicy::development_tools` policy:
 
 - allows only `cargo`, `git`, and `rustc`;
 - caps requested execution time at 120 seconds;

@@ -1,0 +1,60 @@
+---
+title: Release
+tags: [release, versioning, ci, binaries, changelog]
+related: [../../CHANGELOG.md, self-contained.md, ../quality/testing-strategy.md]
+priority: recommended
+reading_order: 8
+---
+
+# Release
+
+Status: **Partial: binaries build on demand; no published releases yet** as of 2026-10-13.
+
+## Goal
+
+Describe how a version of koteli is cut today, what the automation does, and
+what is not automated, so nobody has to reverse-engineer the workflows.
+
+## Versioning
+
+- Every crate inherits one version from `[workspace.package]` in the root
+  `Cargo.toml` (currently `0.1.0`). Bump it there, never per crate.
+- `CHANGELOG.md` collects changes under `## [Unreleased]` with `Added`,
+  `Changed`, `Fixed`, and `Security` sections. Add an entry in the same
+  change that alters behaviour; at release time rename `[Unreleased]` to the
+  version and date.
+- No git tags exist yet; the first tagged release will be the first `v*` tag.
+
+## Building release binaries
+
+`.github/workflows/macos-binaries.yml` runs on a pushed `v*` tag or manually
+(`workflow_dispatch`). For `aarch64-apple-darwin` and `x86_64-apple-darwin` it:
+
+1. builds `cargo build --release --locked --workspace --exclude koteli-gui`;
+2. checks that `koteli-cli`, `kotelid`, and `koteli` (the TUI) exist;
+3. packs them into `koteli-<target>.tar.gz` and uploads it as a workflow
+   artifact.
+
+## Steps to cut a release
+
+1. Confirm the `AGENTS.md` full gate is green, including the Windows-only
+   checks CI does not run (GUI build, `terminal_acceptance` when terminal or
+   daemon wiring changed).
+2. Bump `[workspace.package].version`, rename the changelog section, commit.
+3. Tag `v<version>` on that commit and push the tag.
+4. Download the two tarballs from the workflow run.
+
+## Limits
+
+- The release workflow runs no tests; step 1 is the only gate.
+- It uploads workflow artifacts, which expire; it does not create a GitHub
+  Release (the workflow has `contents: read` only).
+- No Linux or Windows binaries and no GUI binary are built.
+- The Rust toolchain is `stable` without a pinned version, so a rebuild of an
+  old tag may use a newer compiler.
+
+## Related documents
+
+- [Changelog](../../CHANGELOG.md)
+- [Self-contained operation](self-contained.md)
+- [Testing strategy](../quality/testing-strategy.md)

@@ -235,6 +235,7 @@ shared
 └── protocol
     └── client
 
+semantic (no workspace deps) ───────────────────────► application only
 shared/core/protocol/client/infrastructure/agents ──► application
 application/client/concrete adapters ───────────────► executable composition
 ```

@@ -24,7 +24,7 @@ scripts/               check_dependency_boundaries.py, generate_dependency_graph
 docs/                  source of truth for architecture; docs/generated/ is generated
 ```
 
-Enforced direction: `shared <- core/protocol <- client/infrastructure/agents <- application <- apps`. Reason: agents stay testable without I/O; executables stay the only composition roots. Details: `docs/architecture/project-structure.md`. CI + finalize enforce via `cargo metadata` and symbol-level checks.
+Enforced direction: `shared <- core/protocol <- client/infrastructure/agents <- application <- apps`; `semantic` has no workspace deps and only `application` uses it. Reason: agents stay testable without I/O; executables stay the only composition roots. Details: `docs/architecture/project-structure.md`. CI + finalize enforce via `cargo metadata` and symbol-level checks.
 
 ## Commands (copy-paste; PowerShell)
 
@@ -70,8 +70,8 @@ cargo run -p koteli
 ## Boundaries (highest value per token)
 
 - Allowed: `crates/<touched-crate>/`, its tests, `docs/` pages for behavior you changed.
-- Ask first: `migrations/` or persisted schemas (add a new migration/guide, never rewrite an applied one); new production dependencies; file deletion/rename.
-- NEVER: commit `.koteli/` or secrets; edit `docs/generated/` by hand (regenerate via `python scripts/generate_dependency_graph.py`); edit `*.gen.*` or applied migrations; declare `Mock*` types in production code (fakes live under `#[cfg(test)]` / `test_support` only).
+- Ask first: `docs/migrations/` guides or persisted schemas (add a new migration/guide, never rewrite an applied one); new production dependencies; file deletion/rename.
+- NEVER: commit `.koteli/` or secrets; edit `docs/generated/` by hand (regenerate via `python scripts/generate_dependency_graph.py`); rewrite an applied migration guide; declare `Mock*` types in production code (fakes live under `#[cfg(test)]` / `test_support` only).
 - NEVER put secrets, credentials, or personal data in code, comments, docs, logs, or this file. Reason: this file ships in context and in git.
 
 ## Code review rules
@@ -101,7 +101,7 @@ Flag only what CI cannot: boundary violations below, missing success/failure tes
 
 ## Known traps
 
-- Daemon ports: TCP `:42137` is the wire default; HTTP examples use `:42138`/`8080` overrides — check the flag before assuming. Tests must not hardcode either.
+- Daemon ports: TCP `:42137` and loopback HTTP `:42138` are the defaults; `8080` in examples is an `--http-port` override — check the flag before assuming. Tests must not hardcode any of them.
 - `terminal_acceptance` looks like a normal test target but spawns ConPTY + a real daemon; running it in a full-suite loop wastes minutes. Prefer reducer/buffer tests.
 - After any `Cargo.toml` change, `docs/generated/crate-dependencies.md` goes stale; regenerate and re-run `--check` (see Definition of Done).
 - Markdown: keep repo-local links valid and mark aspirational work `Future`, never shipped. Follow `docs/document-manifest.md` when creating/modifying docs.

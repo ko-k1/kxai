@@ -46,7 +46,7 @@ project. A present
 destructive tool still emits `ConfirmRequest` until the session authorizes it —
 confirmation never adds an omitted tool or overrides a profile permission.
 A turn names its profile, and the daemon uses that profile's grant verbatim;
-without a named profile it gets read/write/web and never `run_command`, because
+without a named profile it gets read/write/web and never `bash`, because
 shell is the one capability a per-call confirmation cannot bound. The shell
 itself follows the daemon's configured `[agent_shell].mode`.
 
@@ -123,10 +123,10 @@ absolute-output parsers must migrate.
 
 ## Process boundary
 
-`run_command` takes program plus argument array — no shell, no pipelines.
-`CommandPolicy` currently permits only `cargo`, `git`, and `rustc`, caps the
-timeout, rejects absolute/parent-relative path-bearing arguments and response
-files, and resolves the workdir through `ProjectPathResolver`. This is
+Agents run processes only through `bash`, governed by `[agent_shell].mode`
+(see the [security model](../core/security-model.md#process-execution)). The
+structured `run_command` adapter (program plus argument array, `cargo`/`git`/
+`rustc` only) exists but no catalog offers it. Host-mode `bash` is
 application authorization, not an OS sandbox: authorized compilers, build
 scripts, Git hooks, or PATH executables run with koteli's OS permissions and
 may use network or host resources — use an external container/VM boundary for

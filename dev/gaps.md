@@ -1,7 +1,7 @@
 ---
 title: Implementation Gaps
 subtitle: What the docs describe vs. what actually exists
-last_updated: 2026-09-23
+last_updated: 2026-10-13
 ---
 
 # Implementation Gaps
@@ -104,7 +104,7 @@ and is no longer tracked.
 | Commit proposal + merge | 🟡 Partial | `WorkflowDriver` completes tasks. `CommitProposal`/`CommitAccepted` events fire. No real merge conflict resolution. |
 | Rollback | 🟢 Done | `RollbackInitiated` event exists. Rollback path works via snapshot restore. |
 | Sandbox isolation (git worktree) | ⚪ Design | Not implemented. |
-| Container sandbox | ⚪ Design | Not implemented. |
+| Container sandbox | 🟡 Partial | The `bash` tool can run in an OCI container (`[agent_shell].mode = "oci"`, see `docs/core/security-model.md`); repositories and validation do not. |
 
 ## Scheduler (aspirational: docs/core/scheduler.md)
 
@@ -170,7 +170,7 @@ and is no longer tracked.
 | Tool permissions (read/write) | 🟢 Done | `ToolPermissions` on `Task`, enforced by application-owned capability wrapping, permission-specific worker context/tools, and repository checks. |
 | Sandbox isolation (temp dir) | 🟡 Partial | Workers use an in-memory write overlay with file/capability scope enforcement; this is not OS-, temp-directory-, worktree-, or container-level isolation. |
 | Sandbox (git worktree) | ⚪ Design | Not implemented. |
-| Sandbox (container) | ⚪ Design | Not implemented. |
+| Sandbox (container) | 🟡 Partial | OCI isolation covers `bash` only (`[agent_shell].mode = "oci"`). |
 | Sandbox (Firecracker microVM) | ⚪ Design | Not implemented. |
 | Capability-based agent permissions | 🟢 Done | `CapabilityEnforcer` wraps worker overlays, denies empty grants by default, and checks proposal actions according to task file scopes. |
 | Signed capability grants | ⚪ Design | Not implemented. |

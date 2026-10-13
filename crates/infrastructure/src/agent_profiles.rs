@@ -318,7 +318,7 @@ fn generate_template_in(
 auto_compact = true
 auto_compact_threshold = 80
 
-# Skip confirmation for edit_file, write_file, and run_command.
+# Skip confirmation for edit_file, write_file, and bash.
 # allow_destructive = false
 
 # TCP port (default 42137)

@@ -96,6 +96,8 @@ decode as loopback schema 0.
 | `chat_session.get` | session ID | retained terminal state |
 | `chat_session.resolve` | conversation UUID | newest provider stream |
 | `chat_session.cancel` | session ID | `cancelled` |
+| `chat_agent.start` | conversation, root, history, profile | opaque session ID; the daemon runs the agent turn |
+| `chat_agent.confirm` | session ID, confirmation ID, action | `delivered` |
 | `workspace.open` / `.call` / `.commit` / `.rollback` | workspace ops | receipts |
 | `daemon_status` | — | scheduler + event bus stats |
 | `subscribe` | `filter`, optional next `cursor` | `subscription_id`, `start_cursor` |

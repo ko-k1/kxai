@@ -9,7 +9,7 @@ reading_order: 0
 
 # Glossary
 
-Status: **Mixed Current and Future terminology** as of 2026-09-22. Entries
+Status: **Partial: mixed Current and Future terminology** as of 2026-09-22. Entries
 marked Design, Planned, Future, or Not implemented are not capability claims.
 
 ## A
@@ -126,7 +126,7 @@ exists in code; `TaskBudget` covers tokens, duration, and retries only.
 
 **Context Pollution** — Degradation of AI response quality caused by irrelevant or outdated information in the context.
 
-**ConfirmRequest** — A ChatEvent variant emitted when the conversational agent wants to perform a destructive operation (`write_file`, `run_command`) and `allow_destructive` is false. The UI pauses and prompts the user to accept or deny.
+**ConfirmRequest** — A ChatEvent variant emitted when the conversational agent wants to perform a destructive operation (`write_file`, `edit_file`, `bash`) and `allow_destructive` is false. The UI pauses and prompts the user to accept or deny.
 
 **ConversationalAgent** — An interactive AI agent that runs a REPL loop with tool-use capability. Users drive koteli through natural language: ask questions, search code, read/write files, run commands, or spawn coding child agents. Emits a `ChatEvent` stream that UI layers render. Uses `SamplingBackend` for LLM inference and a `Tool` registry for tool execution.
 
@@ -343,7 +343,7 @@ Future, not dormant production code.
 
 **Token Budget** — A limit on the number of LLM tokens a task can consume. Prevents token runaway.
 
-**Tool** — An executable capability registered with the ConversationalAgent. Defined by a `ToolDef` (name, description, JSON Schema for args) and an async `call` method. Current catalogs may include `search_files`, `grep_code`, `read_file`, `find_symbol`, `find_references`, `call_graph`, `write_file`, structured `run_command`, `run_shell`, `web_search`, `web_fetch`, and `run_coding_task`; profile permissions determine which are present.
+**Tool** — An executable capability registered with the ConversationalAgent. Defined by a `ToolDef` (name, description, JSON Schema for args) and an async `call` method. Current catalogs may include `search_files`, `grep_code`, `read_file`, `find_symbol`, `find_references`, `call_graph`, `write_file`, `edit_file`, `bash`, `web_search`, `web_fetch`, and `run_coding_task`; profile permissions determine which are present.
 
 **ToolCall** — A structured request from the LLM to invoke a tool. Contains `id` (correlation), `name`, and `args` matching the tool's JSON Schema. The `ConversationalAgent` routes `ToolCall`s to the matching `Tool` and returns the `ToolResult` back to the LLM.
 

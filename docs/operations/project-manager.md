@@ -9,8 +9,8 @@ reading_order: 3
 
 # Project Manager
 
-Status: **Human/agent workflow guidance, not a Current automated project-manager
-component** as of 2026-07-26. The task kinds and protocols below are suggested
+Status: **Future: human/agent workflow guidance, not a Current automated
+project-manager component** as of 2026-07-26. The task kinds and protocols below are suggested
 strings and future conventions, not Rust enums or enforced runtime behavior.
 
 ## Role

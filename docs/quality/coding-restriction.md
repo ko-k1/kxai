@@ -75,9 +75,12 @@ Coordinator:
 
 ## General Coding Restrictions
 
-Enforced file limits (Current): max 500 lines per single file write, max 10
-files per task, max 2000 lines file-read context. Budgets (Current):
-4000 tokens, 120s wall-clock, 3 retries — agents cannot raise their own.
+File limits (Future): max 500 lines per single file write, max 10 files per
+task, and max 2000 lines of file-read context are targets; no code enforces
+them yet (byte-size limits do apply, see the
+[security model](../core/security-model.md#size-and-traversal-bounds)).
+Budgets (Current): 4000 tokens, 120s wall-clock, 3 retries
+(`TaskBudget::default`) — agents cannot raise their own.
 
 Quality constraints: no secrets in code (abstraction strips known patterns);
 no `unsafe` without human review; no public trait/fn/type break without

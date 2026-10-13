@@ -61,10 +61,13 @@ pub(super) fn parse_params<T: DeserializeOwned>(
 }
 
 /// Parse the request's params, or produce the invalid-request reply to send.
+///
+/// The reply is boxed: a `ResponseEnvelope` is large enough that an unboxed
+/// `Err` would bloat every `Ok` path.
 pub(super) fn parse_params_or_reply<T: DeserializeOwned>(
     request: &RequestEnvelope,
-) -> Result<T, ResponseEnvelope> {
-    parse_params(request).map_err(|error| params_error_response(request, error))
+) -> Result<T, Box<ResponseEnvelope>> {
+    parse_params(request).map_err(|error| Box::new(params_error_response(request, error)))
 }
 
 pub(super) fn params_error_response(

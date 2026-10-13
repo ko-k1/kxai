@@ -28,7 +28,7 @@ any document, follow this manifest.
 | `semantic/` | The Future Semantic World design (ADR-0010); every page labelled Future or Partial |
 | `adr/` | Architecture Decision Records (immutable once accepted) |
 | `migrations/` | Breaking-change migration contracts (consolidated guides only; remove once superseded) |
-| `generated/` | Generated output only — never edit by hand |
+| `generated/` | Script output (`crate-dependencies.md`) and frozen evidence artifacts — never edit by hand; generated files are exempt from the skeleton below |
 | `plans/` | Point-in-time plans (historical once complete — update links, never rewrite history) |
 
 ## One-file rule

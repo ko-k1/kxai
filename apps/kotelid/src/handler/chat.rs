@@ -76,7 +76,7 @@ pub(super) async fn start_agent_turn(
 ) -> ResponseEnvelope {
     let params: ChatAgentStartParams = match parse_params_or_reply(request) {
         Ok(params) => params,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     match service.start_agent_turn(params).await {
         Ok(result) => serialized_response(request.id, result),
@@ -90,7 +90,7 @@ pub(super) async fn confirm_agent_tool(
 ) -> ResponseEnvelope {
     let params: ChatAgentConfirmParams = match parse_params_or_reply(request) {
         Ok(params) => params,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     serialized_response(request.id, service.confirm_agent_tool(params).await)
 }
@@ -101,7 +101,7 @@ pub(super) async fn get_session(
 ) -> ResponseEnvelope {
     let params: ChatSessionIdParams = match parse_params_or_reply(request) {
         Ok(params) => params,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     match service.get_session(&params.session_id).await {
         Ok(result) => serialized_response(request.id, result),
@@ -115,7 +115,7 @@ pub(super) async fn cancel_session(
 ) -> ResponseEnvelope {
     let params: ChatSessionCancelParams = match parse_params_or_reply(request) {
         Ok(params) => params,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     match service.cancel_session(&params.conversation_id).await {
         Ok(result) => serialized_response(request.id, result),
@@ -129,7 +129,7 @@ pub(super) async fn resolve_session(
 ) -> ResponseEnvelope {
     let params: ChatSessionResolveParams = match parse_params_or_reply(request) {
         Ok(params) => params,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     match service.resolve_session(&params.conversation_id).await {
         Ok(result) => serialized_response(request.id, result),
@@ -144,7 +144,7 @@ pub(super) async fn attach_session(
 ) -> ResponseEnvelope {
     let params: ChatSessionAttachParams = match parse_params_or_reply(request) {
         Ok(params) => params,
-        Err(reply) => return reply,
+        Err(reply) => return *reply,
     };
     let (output, mut deltas) = mpsc::channel(STREAM_BUFFER_CAPACITY);
     let completion = service.attach_session(&params.session_id, params.cursor.unwrap_or(0), output);

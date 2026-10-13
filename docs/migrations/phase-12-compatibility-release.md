@@ -8,8 +8,8 @@ reading_order: 9
 
 # Phase 12 compatibility release migration
 
-Status: **Signed-off refactor migration contract for the 0.1.0 compatibility
-release candidate** as of 2026-07-26.
+Status: **Current signed-off refactor migration contract for the 0.1.0
+compatibility release candidate** as of 2026-07-26.
 
 This guide consolidates the breaking refactor migrations from 0.0.x. It does
 not introduce a second compatibility path: the detailed phase guides remain

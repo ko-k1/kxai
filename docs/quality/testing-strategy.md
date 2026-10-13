@@ -132,11 +132,11 @@ cargo build -p kotelid
 cargo test -p koteli --test terminal_acceptance -- --ignored --nocapture --test-threads=1
 ```
 
-Per-commit CI: build, test (GUI excluded on Linux CI only), dependency/source
-boundary check. The full gate (fmt, all-target check, strict Clippy, all
-workspace tests, separate `koteli-gui` check, dependency/graph/link
-enforcement, Criterion pairs, sizes, memory, coverage) is defined in
-`AGENTS.md`; evidence lives in [performance evidence](phase-12-performance-baseline.md).
+Per-commit CI (`.github/workflows/rust.yml`, Linux, GUI excluded) runs the
+`AGENTS.md` full gate: fmt, boundary/graph/link scripts, all-target check,
+strict Clippy, all-target tests, and doctests. Criterion pairs, sizes, memory,
+and coverage are manual; their evidence lives in
+[performance evidence](phase-12-performance-baseline.md).
 No automated percentage thresholds or scheduled real-provider evaluation exist.
 
 ## Related documents
