@@ -44,7 +44,7 @@ test_command: cargo test --workspace
 | **kotelid** (daemon) | ✅ working | `kotelid` (TCP 42137, HTTP 42138) | TCP IPC + HTTP dashboard; runs every chat turn (CLI and TUI) with its tools; warms the project's code index at start. Clients authenticate with a per-start token (`koteli-cli dashboard` for the browser) |
 | **koteli** (CLI) | ✅ working | `koteli task create "fix" --targets src/main.rs` | Gateway-backed self-contained/connected tasks, chat, task/agent/status/config/trace/log/metrics, text/JSON output |
 | **koteli** (TUI) | ✅ working | `koteli` | Opens on chat; turns run in the daemon and re-attach after a dropped stream. Reducer/effect input, bounded services, versioned recoverable sessions, signed-off ConPTY scenarios |
-| **koteli-gui** | ✅ isolated/tested task client | `koteli-gui` | Pure reducer/model tests, active-endpoint gateway, bounded event memory, and visible failures; platform UI remains Windows-focused |
+| **koteli-gui** | ✅ isolated/tested task client | `koteli-gui` | Pure reducer/model tests, active-endpoint gateway, bounded event memory, and visible failures; runs on Windows and Linux (Wayland/X11) |
 
 ## Architecture Overview
 

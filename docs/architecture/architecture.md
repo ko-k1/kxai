@@ -283,7 +283,7 @@ application/core interfaces.
 |---|---|
 | `koteli` CLI | Tested gateway-backed task/agent/status/config/trace ops, text/JSON contracts, shared self-contained/connected execution, self-contained chat |
 | `koteli` | Reducer/effect dashboard, grouped state, bounded daemon/shell services, event/node views, profile chat, versioned recoverable sessions/compaction, confirmations, embedded shell |
-| `koteli-gui` | Windows-focused GPUI task client: pure tested reducer, active-endpoint gateway, bounded event memory, no conversational-agent integration (not yet a portable client) |
+| `koteli-gui` | GPUI task client for Windows and Linux (Wayland/X11): pure tested reducer, active-endpoint gateway, bounded event memory, no conversational-agent integration |
 
 ## Durability and isolation limits
 

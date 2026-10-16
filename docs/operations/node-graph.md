@@ -100,7 +100,7 @@ canvas/SVG and a details panel; those are not current contracts.
 
 ### GUI
 
-Status: **Future**. The current Windows-focused GPUI client shows task state and
+Status: **Future**. The current GPUI client shows task state and
 events but has no graph model or renderer.
 
 ## Related documents

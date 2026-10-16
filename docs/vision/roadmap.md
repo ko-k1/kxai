@@ -73,8 +73,8 @@ labels describe product scope, not release promises:
   `call_graph`; [ADR-0007](../adr/0007-syntactic-code-graph.md)), which also
   gives each task worker a code map of its files' callers and callees
   ([ADR-0008](../adr/0008-graph-projected-worker-context.md))
-- CLI (`koteli-cli`), TUI (`koteli`), daemon (`kotelid`), and Windows-focused GUI
-  task client (`koteli-gui`)
+- CLI (`koteli-cli`), TUI (`koteli`), daemon (`kotelid`), and GUI task client
+  for Windows and Linux (`koteli-gui`)
 - HTTP REST API + SSE event stream + SPA dashboard
 - TCP IPC protocol with typed method IDs and a neutral bounded
   length-prefixed JSON codec in `koteli-protocol`

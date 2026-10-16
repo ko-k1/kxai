@@ -15,7 +15,7 @@
 | `apps/kotelid/` | `kotelid` | TCP and loopback HTTP daemon |
 | `apps/cli/` | `koteli-cli` | terminal adapter: gateway, commands, text/JSON output |
 | `apps/tui/` | `koteli` | ratatui client: model, update, view, session, daemon, shell |
-| `apps/gui/` | `koteli-gui` | GPUI client (Windows-focused) |
+| `apps/gui/` | `koteli-gui` | GPUI client (Windows; Linux via Wayland/X11) |
 
 Layering between them: [architecture rules](../rules/architecture.md); details: [project structure](../../docs/architecture/project-structure.md).
 

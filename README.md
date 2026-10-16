@@ -9,7 +9,7 @@ Core principle: **deterministic parts belong to the system, non-deterministic pa
 ## Quick Start
 
 ```bash
-# Build everything except the Windows-focused GUI
+# Build everything except the GUI (on Linux it needs windowing libraries: docs/operations/self-contained.md#gui-on-linux)
 cargo build --workspace --exclude koteli-gui
 
 # Run the daemon (TCP :42137, loopback HTTP dashboard :42138 by default;
@@ -103,7 +103,7 @@ optional hardened mode.
 | External LLM APIs | Optional in mock mode; real providers are pluggable |
 | Runtime `cargo` dependency | Required for enabled hard Cargo validation checks on a filesystem repository |
 | Config file | Optional for offline defaults; `.koteli/koteli.toml` and `.koteli/agents.toml` for provider/profile settings |
-| Platform support | Core/CLI/TUI are cross-platform; the GUI path is Windows-focused |
+| Platform support | Core/CLI/TUI are cross-platform; the GUI runs on Windows and on Linux (Wayland or X11); on Linux, `nix develop` (or direnv) provides its system libraries |
 
 All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, no network — `cargo test` is fully isolated.
 

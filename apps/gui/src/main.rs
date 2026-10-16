@@ -47,10 +47,9 @@ fn main() {
     setup_console(args.verbose);
 
     tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| EnvFilter::new("info,koteli_gui=debug")),
-        )
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+            EnvFilter::new("info,koteli_gui=debug,blade_graphics=warn,naga=warn")
+        }))
         .init();
 
     let verbose = args.verbose;
