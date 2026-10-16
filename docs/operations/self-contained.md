@@ -10,13 +10,13 @@ reading_order: 2
 # Self-contained operation
 
 Status: **Current scoped behavior with platform evidence stated explicitly** as
-of 2026-07-26.
+of 2026-10-17.
 
 Core, CLI, daemon, and TUI paths can build, test, and run in offline/mock mode
 without a database, message broker, daemon service, API credential, or remote
 LLM. Authorized tools and configured validation may still launch host
 processes. GPUI has target-specific windowing dependencies and is checked
-separately.
+separately ([GUI on Linux](#gui-on-linux)).
 
 ## Build scope
 
@@ -30,6 +30,18 @@ No project-owned C/C++ library, database client, OpenSSL binding, or external
 service is required by that command. Transitive compiler and platform
 requirements remain target-dependent. The Windows refactor gate additionally
 checks the complete workspace, including `koteli-gui`.
+
+### GUI on Linux
+
+On Linux and FreeBSD `koteli-gui` enables GPUI's `wayland` and `x11`
+backends; without them GPUI falls back to a headless client and opens no
+window. The backend follows the session: Wayland when `WAYLAND_DISPLAY` is
+set, otherwise X11 via `DISPLAY`. Building links `libxcb` and
+`libxkbcommon`; running loads `libwayland-client` and the Vulkan loader, and
+needs a Vulkan driver. The repository's `flake.nix` dev shell (`nix develop`,
+or direnv through `.envrc`) provides these libraries and sets
+`LD_LIBRARY_PATH`. On other distributions, install the matching development
+packages.
 
 ## Runtime dependencies
 
@@ -84,12 +96,12 @@ Shutdown removes a record only when its instance identity still matches.
 | Platform | Evidence |
 |---|---|
 | Windows | Local complete-workspace check/test gate including GUI; explicit ConPTY TUI acceptance |
-| Linux | GitHub workflow builds/tests the workspace excluding GUI |
+| Linux | GitHub workflow builds/tests the workspace excluding GUI; local GUI check, test, and launch on Wayland and X11 (NixOS, 2026-10-17) |
 | macOS | Release workflow builds core/CLI/daemon/TUI for Intel and Apple Silicon |
 
 Windows and Unix implementations have narrow link/reparse and replacement
-branches. A Windows local pass is not evidence that an unrun macOS/Linux GUI
-target works; the GUI remains documented as Windows-focused.
+branches. Linux CI does not build the GUI, and no macOS GUI target has been
+run, so macOS GUI support is unverified.
 
 ## Test isolation
 

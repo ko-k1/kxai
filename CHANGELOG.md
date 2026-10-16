@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **`koteli-gui` on Linux** (`apps/gui/Cargo.toml`, `apps/gui/src/main.rs`, `flake.nix`,
+  `.envrc`): on Linux and FreeBSD the GPUI client enables the `wayland` and `x11`
+  backends, so it opens a window instead of falling back to GPUI's headless client.
+  The backend follows the session (`WAYLAND_DISPLAY`, then `DISPLAY`). A new Nix flake
+  dev shell (`nix develop`, or direnv via `.envrc`) provides the Rust toolchain and the
+  GUI's system libraries (`libxcb`, `libxkbcommon`, Wayland, Vulkan loader). The default
+  GUI log filter quiets `blade_graphics` and `naga` to `warn`. Linux CI still excludes
+  the GUI; see [GUI on Linux](docs/operations/self-contained.md#gui-on-linux).
 - **Self-improving agent instructions** (`AGENTS.md`, `.agents/skills/improve-agents/`,
   `.agents/journal.md`, `.agents/pending.md`, `scripts/check_agent_files.py`,
   `scripts/tests/`): a learning cycle modeled on Hermes Agent and ACE in which agents

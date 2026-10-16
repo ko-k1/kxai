@@ -16,3 +16,6 @@
 
 # Python bytecode from scripts/
 __pycache__/
+
+# direnv cache for the flake dev shell
+.direnv/
