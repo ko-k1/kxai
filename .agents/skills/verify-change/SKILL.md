@@ -1,0 +1,38 @@
+---
+name: verify-change
+description: Verifies a koteli change before it is called done — focused checks, the full gate via scripts/gate.py, and the Definition of Done. Use after implementing any code or docs change, and before committing, opening a pull request, or reporting completion.
+---
+
+# Verify a change
+
+Every step below runs, or is reported as NOT RUN with its reason. "Small change", "docs only", and "passed earlier" are not reasons to skip a step silently.
+
+1. Focused checks for what you touched (package names: [workspace](../../reference/workspace.md)):
+   ```powershell
+   cargo check -p <package> --all-targets
+   cargo test -p <package>
+   ```
+2. Full gate, once the focused checks pass:
+   ```powershell
+   python .agents/skills/verify-change/scripts/gate.py          # stops at the first failing step
+   python .agents/skills/verify-change/scripts/gate.py --list   # prints the steps without running them
+   ```
+   For a Markdown-only change, the checks marked for it in the [AGENTS.md commands](../../../AGENTS.md#commands) are the whole gate. Steps and flags: [commands](../../reference/commands.md).
+3. Terminal handling or daemon wiring changed → also run [run-terminal-acceptance](../run-terminal-acceptance/SKILL.md).
+4. Any failure blocks the change: fix it with [debug-issue](../debug-issue/SKILL.md), then rerun the whole gate, not just the failed step or one package.
+5. Walk the Definition of Done and report each item with its evidence.
+
+## Gotchas
+
+- Windows locks a running binary: stop `kotelid` and `koteli` before the gate, or its build steps fail ([runtime traps](../../reference/runtime.md#traps)).
+- `--exclude-gui` exists only to reproduce Linux CI; the local Windows gate includes the GUI.
+
+## Definition of Done
+
+- [ ] Focused `check` + `test -p <package>` green for what you touched.
+- [ ] Each behavior change has direct success and failure assertions ([tests](../../rules/rust.md#tests)).
+- [ ] `cargo fmt` and strict Clippy clean — fix the lint, no new `#[allow]`.
+- [ ] Full gate green on Windows; any step not run is reported as NOT RUN with its reason.
+- [ ] Behavior change has its `CHANGELOG.md` entry ([git rules](../../rules/git.md)).
+- [ ] Reviewed `git diff`/`git status` against the [hard rules](../../../AGENTS.md#hard-rules), the rules for the touched paths, the [security model](../../../docs/core/security-model.md), the [coding-restriction policy](../../../docs/quality/coding-restriction.md), and the [document manifest](../../../docs/document-manifest.md). Reason: diff review is the only cheap catch for boundary drift CI misses.
+- [ ] The task is journaled with [improve-agents](../improve-agents/SKILL.md); if it had a user correction, a costly mistake, a new multi-step workflow, or an instruction that misled you, the whole skill ran and your final message lists each proposal by ID.

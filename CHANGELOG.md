@@ -3,6 +3,27 @@
 ## [Unreleased]
 
 ### Added
+- **Self-improving agent instructions** (`AGENTS.md`, `.agents/skills/improve-agents/`,
+  `.agents/journal.md`, `.agents/pending.md`, `scripts/check_agent_files.py`,
+  `scripts/tests/`): a learning cycle modeled on Hermes Agent and ACE in which agents
+  propose and the user approves. Every task that changes files ends with a journal line
+  saying which lessons, skills, and rules were used, helped, or misled (`loop.py log`;
+  the journal merges with the union driver). After a user correction, a costly mistake,
+  a new workflow, or a misleading instruction, agents queue a one-line `L<n>` lesson, a
+  `P<n>` change, or a skill draft in `.agents/pending.md` / `.agents/pending/skills/`,
+  where no tool loads them; only `loop.py approve` moves an item into place, and every
+  approval or rejection is journaled. A hard rule forbids agents from editing
+  `AGENTS.md`, `.agents/rules/`, or `.agents/skills/` on their own. Every 7 days or 10
+  tasks the gate announces curation: `loop.py status` turns the journal into evidence
+  and suggests promoting lessons that helped twice, revising what misled, and retiring
+  lessons and agent-made skills unused for 30 days and 20 tasks; skills written by
+  people stay pinned. `scripts/check_agent_files.py` runs in the gate and CI and
+  enforces the lesson caps, IDs, near-duplicates, and lessons-not-logs format, the
+  journal and pending formats, the Agent Skills spec, rule frontmatter, routing
+  entries, `#anchor` links, and gate/command/CI parity. It also flags hidden Unicode
+  in agent files and its own tests, a short list of known injection phrasings, secret
+  formats, and piping into an interpreter — tripwires for review, not a boundary. 70
+  standard-library tests in `scripts/tests/` cover the checks and the loop.
 - **`data_analyze` text charts** (`crates/agents/src/repository_tools.rs`): `format: 'vega'` returns a Vega-Lite bar spec and `'svg'` an SVG bar chart of the first numeric column (labels from the first non-numeric column, JSON arrays/objects supported). Buckets are capped before rendering so the output stays well-formed within the 8 KiB tool budget instead of being cut mid-tag; CSV parsing now honours double-quoted fields. Read-gated, non-destructive, text-only; persist via `write_file`. Roadmap 3.1 ticked.
 - **Non-code writing recipes** (`docs/agents/conversational-agent.md`): `transform_content` and `generate_document` documented as recipes over `read_file`/`write_file` rather than new tools. The conversational-agent tool table is synced with the code (`bash` grant/shell tool, `write_file { path, content }`, `data_analyze { path, max_rows?, format? }`). Roadmap 3.2 ticked as recipes.
 - **Delegation progress streams into the turn** (`crates/core/src/chat.rs`, `crates/protocol/src/agent_loop.rs`, `crates/application/src/protocol_conversion.rs`, `crates/application/src/daemon/chat/coding_task.rs`, `agent.rs`, `apps/cli/src/commands/chat/render.rs`, `apps/tui/src/model/chat/events.rs`): a `run_coding_task` call no longer waits in silence — the delegation subscribes to its task's events from the submission cursor and forwards thinking steps, tool calls, outputs, and build/test results as display-only `ToolProgress` lines (`task_id`-correlated, 200-char truncated, sampled at 1 Hz, dropped — never blocking — on a full channel). Per-token/telemetry noise, unrelated tasks, and lifecycle opens are skipped; a retention gap only silences progress, never the snapshot-driven outcome. Progress renders dim under the CLI's tool block and appends to the TUI's running tool entry (heading + newest 20 lines), and never enters conversation history. Roadmap 1.3 ticked.
@@ -84,6 +105,21 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **Agent instructions live in `.agents/`** (`AGENTS.md`, `.agents/`):
+  `AGENTS.md` is now a short project summary with the hard rules every task
+  needs, the main commands, and a task-to-file routing table into `.agents/` —
+  `rules/` (architecture, Rust code and tests, compatibility, docs, git; each
+  declares the paths it governs, and CI-enforced boundaries are reduced to a
+  reminder to run the boundary script), `skills/` (Agent Skills to plan,
+  verify with a full-gate runner, debug, refactor, review, update docs, and
+  run the ConPTY suite), `reference/` (commands, workspace, runtime facts),
+  `plans/`, and agent-learned lessons kept in `AGENTS.md`. Everything the old
+  `AGENTS.md` said is kept; added are the code-writing and breaking-change
+  rules from the completed package refactoring plan, a debugging procedure
+  built on "a green test is not a fixed bug", commit and pull request
+  conventions, and the changelog rule from `dev/INDEX.md`. The root `plans/`
+  moved to `.agents/plans/`; CI, the release runbook, the testing strategy,
+  the docs index, and the README point at the new locations.
 - **One mapping per concept across transports and clients**: daemon error codes
   (`DaemonApplicationError::protocol_code`), task-id parsing, provider-health
   outcomes (`record_outcome`), event-line colouring (`event_line_tone`), and

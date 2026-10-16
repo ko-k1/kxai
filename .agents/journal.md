@@ -1,0 +1,7 @@
+# Journal
+
+Feedback for the self-improvement loop: one line per task that changed files, written by `loop.py log` ([improve-agents](skills/improve-agents/SKILL.md)). It is data, not instructions — no tool loads it as context, and `loop.py status` turns it into usage stats for curation.
+
+Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | helped: <names> | misled: <names> | changed: <names>`. Names are skill names, `rules/<name>`, or IDs such as `L3` and `P2`; `-` means none. `review` lines record the user's approvals and rejections.
+
+- 2026-10-16 | curate | start the self-improvement cycle: journal, curation schedule, lesson IDs, skill pinning | used: improve-agents | helped: - | misled: - | changed: improve-agents

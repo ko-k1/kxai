@@ -23,12 +23,17 @@ jobs:
       run: python3 scripts/generate_dependency_graph.py --check
     - name: Check Markdown links
       run: python3 scripts/check_markdown_links.py
+    - name: Check agent instruction files
+      run: python3 scripts/check_agent_files.py
+    - name: Test the agent-file checks and the self-improvement loop
+      run: python3 -B -m unittest discover -s scripts/tests
     - name: Check all targets
       run: cargo check --workspace --all-targets --locked --exclude koteli-gui
     - name: Run strict Clippy
       run: cargo clippy --workspace --all-targets --locked --exclude koteli-gui -- -D warnings
-    # WHY two steps: `--all-targets` matches the AGENTS.md gate (benches
-    # included) but skips doctests, which only `--doc` runs.
+    # WHY two steps: `--all-targets` matches the full gate in
+    # .agents/reference/commands.md (benches included) but skips doctests,
+    # which only `--doc` runs.
     - name: Run tests
       run: cargo test --workspace --all-targets --locked --exclude koteli-gui
     - name: Run doctests

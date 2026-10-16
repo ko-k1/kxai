@@ -14,7 +14,7 @@ documentation
 
 - Phase 0 contract fixtures, characterization tests, benchmark harnesses, and
   baseline/current release evidence are complete. See
-  `../docs/quality/phase-12-performance-baseline.md`.
+  `../../docs/quality/phase-12-performance-baseline.md`.
 - Phase 1 runtime/scheduler implementation is green on the current Windows
   toolchain and its scheduler/event benchmark comparison is recorded in the
   Phase 0/12 evidence.
@@ -108,7 +108,7 @@ documentation
   all-target check, strict Clippy, 10 focused GUI tests, 6 semantic tests,
   640 workspace tests across 32 suites with 3 ignored terminal scenarios,
   `koteli-gui` all-target check, and diff hygiene pass. See
-  `../docs/migrations/phase-12-compatibility-release.md`.
+  `../../docs/migrations/phase-12-compatibility-release.md`.
 - Phase 12 documentation, compatibility, generated dependency/link gates,
   release builds, repeatable benchmarks, and Windows terminal verification
   are complete. The final gate passed formatting, dependency/source rules,
@@ -745,7 +745,7 @@ Status: complete on the current Windows toolchain as of 2026-07-26. Fixtures,
 characterization tests, Criterion harnesses, baseline/current measurements,
 coverage, binary sizes, daemon memory, and reproduction commands are recorded
 in
-[`phase-12-performance-baseline.md`](../docs/quality/phase-12-performance-baseline.md).
+[`phase-12-performance-baseline.md`](../../docs/quality/phase-12-performance-baseline.md).
 
 Work:
 
@@ -847,7 +847,7 @@ Goal: validate and commit the same bytes while ensuring every interactive and
 worker I/O path has the same project boundary.
 
 Status: complete on the current Windows toolchain as of 2026-07-25. See
-the [consolidated 0.1.0 migration guide](../docs/migrations/phase-12-compatibility-release.md).
+the [consolidated 0.1.0 migration guide](../../docs/migrations/phase-12-compatibility-release.md).
 
 Slices:
 
@@ -894,7 +894,7 @@ Breaking migration:
 Goal: establish dependency direction before deeper package-local cleanup.
 
 Status: complete on the current Windows toolchain as of 2026-07-25. See
-the [consolidated 0.1.0 migration guide](../docs/migrations/phase-12-compatibility-release.md).
+the [consolidated 0.1.0 migration guide](../../docs/migrations/phase-12-compatibility-release.md).
 
 Work:
 
@@ -1092,7 +1092,7 @@ Acceptance:
 Goal: tested terminal adapters with no duplicated runtime assembly.
 
 Status: **complete (2026-07-26)**. See
-the [consolidated 0.1.0 migration guide](../docs/migrations/phase-12-compatibility-release.md).
+the [consolidated 0.1.0 migration guide](../../docs/migrations/phase-12-compatibility-release.md).
 
 Work:
 
@@ -1120,7 +1120,7 @@ Goal: preserve the mature TUI behavior while making state/effects testable and
 bounded.
 
 Status: complete on the current Windows toolchain as of 2026-07-26. See
-the [consolidated 0.1.0 migration guide](../docs/migrations/phase-12-compatibility-release.md).
+the [consolidated 0.1.0 migration guide](../../docs/migrations/phase-12-compatibility-release.md).
 
 Slices:
 
@@ -1180,7 +1180,7 @@ Run `cargo build -p kotelid` followed by
 Goal: close the two zero-test package gaps without expanding product scope.
 
 Status: complete on the current Windows toolchain as of 2026-07-26. See
-the [consolidated 0.1.0 migration guide](../docs/migrations/phase-12-compatibility-release.md).
+the [consolidated 0.1.0 migration guide](../../docs/migrations/phase-12-compatibility-release.md).
 
 GUI work:
 
@@ -1212,7 +1212,7 @@ Completed on Windows on 2026-07-26. The acceptance items are covered by the
 explicit-endpoint gateway test, bounded reducer/event tests, disconnect/error
 state tests, semantic unsupported-contract tests, and dependency-source
 enforcement. See
-the [consolidated 0.1.0 migration guide](../docs/migrations/phase-12-compatibility-release.md).
+the [consolidated 0.1.0 migration guide](../../docs/migrations/phase-12-compatibility-release.md).
 
 ### Phase 12 — Documentation, compatibility release, and final verification
 
@@ -1220,9 +1220,9 @@ Goal: make the repository, generated diagrams, docs, migration guide, and
 release evidence agree.
 
 Status: complete on the current Windows toolchain as of 2026-07-26. See
-[`phase-12-compatibility-release.md`](../docs/migrations/phase-12-compatibility-release.md)
+[`phase-12-compatibility-release.md`](../../docs/migrations/phase-12-compatibility-release.md)
 and the
-[`Phase 0/12 performance evidence`](../docs/quality/phase-12-performance-baseline.md).
+[`Phase 0/12 performance evidence`](../../docs/quality/phase-12-performance-baseline.md).
 
 Work:
 
@@ -1256,7 +1256,7 @@ All global gates, 640 workspace tests across 32 suites, four benchmark groups,
 the release workspace build, and three serial hermetic ConPTY scenarios pass.
 The missing pre-refactor measurement artifact is documented rather than
 inventing a regression comparison. See
-[`phase-12-compatibility-release.md`](../docs/migrations/phase-12-compatibility-release.md).
+[`phase-12-compatibility-release.md`](../../docs/migrations/phase-12-compatibility-release.md).
 
 ## Global verification gates
 

@@ -914,7 +914,7 @@ concepts:
   - Per-kind section checklists
   - Minimal-context rules for LLM consumption
 depends_on: []
-referenced_by: [AGENTS.md, README.md]
+referenced_by: [.agents/rules/docs.md, .agents/skills/update-docs/SKILL.md, .agents/skills/verify-change/SKILL.md, README.md]
 contains_decisions: false
 ```
 

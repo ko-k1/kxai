@@ -1,0 +1,32 @@
+# Workspace
+
+## Packages
+
+| Directory | Package (`-p`) | Owns |
+|---|---|---|
+| `crates/shared/` | `koteli-shared` | cross-process value types, IDs, errors, events |
+| `crates/core/` | `koteli-core` | deterministic domain and ports |
+| `crates/protocol/` | `koteli-protocol` | RPC method IDs, frame codec, wire DTOs |
+| `crates/client/` | `koteli-client` | typed `DaemonClient` and endpoint discovery |
+| `crates/infrastructure/` | `koteli-infrastructure` | concrete adapters: model, repository, tools, process, validation, workflow |
+| `crates/agents/` | `koteli-agents` | worker and coordinator behavior |
+| `crates/application/` | `koteli-application` | cross-layer composition: profiles, backends, daemon services |
+| `crates/semantic/` | `koteli-semantic` | pure syntactic code graph (tree-sitter) |
+| `apps/kotelid/` | `kotelid` | TCP and loopback HTTP daemon |
+| `apps/cli/` | `koteli-cli` | terminal adapter: gateway, commands, text/JSON output |
+| `apps/tui/` | `koteli` | ratatui client: model, update, view, session, daemon, shell |
+| `apps/gui/` | `koteli-gui` | GPUI client (Windows-focused) |
+
+Layering between them: [architecture rules](../rules/architecture.md); details: [project structure](../../docs/architecture/project-structure.md).
+
+## Top-level paths
+
+| Path | Holds |
+|---|---|
+| `docs/` | architecture source of truth — start at [`docs/INDEX.md`](../../docs/INDEX.md); `docs/generated/` is script output |
+| `dev/` | trackers: `tasks.md`, `status.md`, `progress.md`, and [`gaps.md`](../../dev/gaps.md) (what docs claim vs. what exists) |
+| `scripts/` | CI checks (dependency boundaries, generated graph, Markdown links) and manual helpers |
+| `.agents/` | agent rules, skills, references, and plans ([map](../README.md)) |
+| `.github/workflows/` | `rust.yml` (Linux CI gate) and `macos-binaries.yml` (release binaries) |
+| `rust-toolchain.toml` | the stable toolchain |
+| `.koteli/` | local project state, never committed — layout in [local state](../../docs/operations/self-contained.md#local-state) |

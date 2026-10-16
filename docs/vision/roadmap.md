@@ -13,7 +13,7 @@ Status: **Current product roadmap with explicit implementation labels** as of
 2026-09-24.
 
 The numbered product phases on this page predate the separate
-[package-by-package refactoring plan](../../plans/package-by-package-refactoring-plan.md);
+[package-by-package refactoring plan](../../.agents/plans/package-by-package-refactoring-plan.md);
 their phase numbers are not interchangeable.
 
 ## Overview

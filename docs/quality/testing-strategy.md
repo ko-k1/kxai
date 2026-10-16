@@ -133,10 +133,11 @@ cargo test -p koteli --test terminal_acceptance -- --ignored --nocapture --test-
 ```
 
 Per-commit CI (`.github/workflows/rust.yml`, Linux, GUI excluded) runs the
-`AGENTS.md` full gate: fmt, boundary/graph/link scripts, all-target check,
-strict Clippy, all-target tests, and doctests. Criterion pairs, sizes, memory,
-and coverage are manual; their evidence lives in
-[performance evidence](phase-12-performance-baseline.md).
+[full gate](../../.agents/reference/commands.md): fmt, the boundary, graph,
+link, and agent-file scripts, the tests in `scripts/tests/`, all-target check,
+strict Clippy, all-target tests, and doctests.
+Criterion pairs, sizes, memory, and coverage are manual; their evidence lives
+in [performance evidence](phase-12-performance-baseline.md).
 No automated percentage thresholds or scheduled real-provider evaluation exist.
 
 ## Related documents
