@@ -11,3 +11,5 @@ Cargo.lock text eol=lf
 .gitignore text eol=lf
 rust-toolchain.toml text eol=lf
 *.txt text eol=lf
+# Agents append to the journal from parallel branches; union keeps every line.
+.agents/journal.md merge=union

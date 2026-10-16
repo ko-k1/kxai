@@ -1,0 +1,10 @@
+---
+description: Commits, branches, pull requests, and changelog entries.
+---
+
+# Git rules
+
+- Commit subject: `type(scope): outcome`. Type is `feat`, `fix`, `refactor`, `docs`, `test`, `chore`, `perf`, or `ci`; scope is the package or area (`core`, `tui`, `kotelid`, `cli`, `infrastructure`, …), left out for cross-cutting changes; the outcome is in present tense, lower case, no trailing period. Example: `fix(kotelid): a failed TCP accept no longer stops the daemon`.
+- One concern per commit. Reason: a mixed commit hides which change broke what.
+- Work on a topic branch named for the change (`fix-…`, `feat/…`) and land it on `master` through a pull request whose description says what changed and shows the verification result.
+- A behavior change ships with a `CHANGELOG.md` entry under `[Unreleased]` in the same change; sections and versioning follow the [release runbook](../../docs/operations/release.md).

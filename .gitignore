@@ -5,6 +5,11 @@
 *~
 .DS_Store
 .opencode
+.kilo
+.ruff_cache
+.rtk
+.serena
+.commandcode
 # Agent worktrees and local tool state
 .claude/
 .tokensave

@@ -307,4 +307,4 @@ application/core interfaces.
 - [Workflow](../core/workflow.md)
 - [Conversational agent](../agents/conversational-agent.md)
 - [0.1.0 compatibility migration](../migrations/phase-12-compatibility-release.md)
-- [Package refactoring plan](../../plans/package-by-package-refactoring-plan.md)
+- [Package refactoring plan](../../.agents/plans/package-by-package-refactoring-plan.md)

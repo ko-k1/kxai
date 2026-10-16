@@ -1,7 +1,7 @@
 ---
 title: Dev Index
 description: AI-friendly manifest of all tracking files in dev/. Machine-parseable metadata.
-last_updated: 2026-05-15
+last_updated: 2026-10-16
 ---
 
 # Dev Index
@@ -24,4 +24,4 @@ last_updated: 2026-05-15
 
 ## Rules
 
-- **CHANGELOG.md must be updated after every project modification** — add entries under the current version or bump version if significant. Group by Added/Changed/Fixed/Removed.
+Agent rules live in [`.agents/`](../.agents/README.md); the changelog rule is in [`rules/git.md`](../.agents/rules/git.md).

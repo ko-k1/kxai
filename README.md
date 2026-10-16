@@ -109,7 +109,7 @@ All tests use `tempfile::TempDir` or in-memory stores. No daemon, no database, n
 
 ## For AI Agents
 
-- [AGENTS.md](AGENTS.md) — build/test commands, boundaries, and the finalize gate. Follow it.
+- [AGENTS.md](AGENTS.md) — project summary, hard rules, main commands, and the routing into [`.agents/`](.agents/README.md): rules, skills (plan, verify with the full gate, debug, refactor, review, docs), and reference facts. Follow it.
 - [Document Manifest](docs/document-manifest.md) — required format when creating or modifying docs.
 - [Documentation Index](docs/INDEX.md) — machine-parseable manifest of every doc.
 - [Glossary](docs/glossary.md) — terminology; entries marked Design/Future are not capability claims.

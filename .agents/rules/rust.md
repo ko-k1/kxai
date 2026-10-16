@@ -1,0 +1,44 @@
+---
+description: Correctness, comment, and test rules for Rust code that fmt, Clippy, and CI do not enforce.
+paths:
+  - "**/*.rs"
+  - "**/tests/**"
+---
+
+# Rust rules
+
+Only what a competent contributor gets wrong — `cargo fmt` and Clippy own style.
+
+## Errors
+
+- No panics in LLM adapter / repository / scheduler paths — return typed errors. Reason: those paths run inside the daemon event loop; a panic kills orchestration instead of one task.
+- Never discard a result with `let _ =` on a state transition, durable write, protocol send, or shutdown join, and never let `unwrap_or_default` turn a serialization, config, status, or persistence failure into plausible empty data.
+- Reusable crates return typed errors with stable categories; `anyhow` stays at executable boundaries. Retriable vs terminal is explicit data, never parsed from error strings.
+
+## Concurrency
+
+- The runtime is the single writer of runtime state; broadcast lag never drives core state.
+- Every spawned task has an owner, a cancellation path, and an observed join.
+- Channels are bounded unless a documented bound exists outside the channel; never hold a lock across network, subprocess, or unrelated awaited work.
+
+## I/O and security
+
+- Project-relative paths and process workdirs go through the shared project path policy (validated in `koteli-core`, resolved by `ProjectPathResolver`), never ad-hoc joins. Reason: it is the path security boundary ([security model](../../docs/core/security-model.md)).
+- Durable files are replaced via temp file → flush → sync → rename, with recovery.
+- Secrets are redacted at log and DTO boundaries and never stored in public DTOs.
+
+## Comments
+
+- Comments explain why, not what: `// WHY:` / `// SAFETY:` / `// INVARIANT:` on state transitions, scheduler/event/protocol decisions, capability checks, migration/compat handling, bounds and saturation paths. `///` on all public items.
+
+## Tests
+
+Suite catalog and CI layers: [testing strategy](../../docs/quality/testing-strategy.md).
+
+- Tests run offline and isolated: the `mock` provider (`OfflineBackend`) and `tempfile::TempDir` or in-memory stores — no real LLM keys, hardcoded ports or paths, daemon, database, or network.
+- Every behavior change gets a direct success and a direct failure assertion. State transitions, project paths, protocol compat, and persisted-schema migrations get exhaustive/table-driven coverage. No vanity coverage percentage.
+- No deterministic assertions on LLM output quality, generation patterns, or external latency.
+- Order of work: regression test with a test-only fake or local fixture → deterministic implementation that passes with no remote provider → only then a real provider. Fakes are named for their behavior.
+- TUI: reducer tests dispatch `Action -> state + Effect` without a terminal or daemon; view tests render into ratatui test buffers. Bounded chat tests produce and receive concurrently (never fill a full turn before receiving).
+- CLI: assert the exit category and parseable stdout through the fake gateway or real-binary smoke tests — never a running daemon.
+- NEVER run `terminal_acceptance` as a routine test. Reason: it is a Windows-only real-daemon ConPTY suite that costs minutes per run; when it is needed, use [run-terminal-acceptance](../skills/run-terminal-acceptance/SKILL.md).

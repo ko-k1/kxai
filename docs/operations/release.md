@@ -37,9 +37,9 @@ what is not automated, so nobody has to reverse-engineer the workflows.
 
 ## Steps to cut a release
 
-1. Confirm the `AGENTS.md` full gate is green, including the Windows-only
-   checks CI does not run (GUI build, `terminal_acceptance` when terminal or
-   daemon wiring changed).
+1. Confirm the [full gate](../../.agents/skills/verify-change/SKILL.md) is green,
+   including the Windows-only checks CI does not run (GUI build,
+   `terminal_acceptance` when terminal or daemon wiring changed).
 2. Bump `[workspace.package].version`, rename the changelog section, commit.
 3. Tag `v<version>` on that commit and push the tag.
 4. Download the two tarballs from the workflow run.

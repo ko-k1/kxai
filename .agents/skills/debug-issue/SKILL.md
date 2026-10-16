@@ -1,0 +1,22 @@
+---
+name: debug-issue
+description: Debugs and fixes a koteli bug, failing test, or failing gate step. Use when something is broken, a user reports wrong behavior, or a check fails. Enforces reproduce, regression test, root-cause fix, and a re-check on the real binaries, because passing tests do not prove a fix.
+---
+
+# Debug an issue
+
+A green suite proves only what its assertions check — not that the reported bug, the real entity (binary, daemon, session, persisted file), or the user's scenario works. Done means the original symptom is gone where it was observed. A step you could not do is reported as NOT DONE, never replaced by a guess.
+
+1. Reproduce: get the actual failure and keep the verbatim error or output.
+   - Failing gate step → rerun that exact command. It blocks the change and any release until fixed.
+   - Reported behavior → reproduce it on the real binaries; how to observe them: [runtime](../../reference/runtime.md).
+   - Cannot reproduce → stop and ask for the exact steps, environment, and output. Do not fix blind.
+2. Locate: check history first — `git log --oneline -i --grep="<area>"` shows whether this broke and was fixed before. Then read the code path and its doc, and test one hypothesis at a time against evidence (logs, `trace`, a minimal input) before editing.
+3. Pin: write a regression test that fails for the reported reason, not one that is red for some other reason.
+4. Fix the root cause in the implementation. Never turn a check green by weakening assertions, widening timeouts, adding retries or `#[ignore]`, or editing expected output; if the test itself is wrong, say so and why.
+5. Prove: rerun the regression test, then the original reproduction, then the gate ([verify-change](../verify-change/SKILL.md)). Report anything you could not re-check as unverified.
+
+## Gotchas
+
+- A failure that comes and goes is a real bug — ordering, a race, or a bound. Never retry it into green.
+- A daemon from an older build, a daemon started for another checkout, and locked `.exe` files all look like code bugs: [runtime](../../reference/runtime.md).

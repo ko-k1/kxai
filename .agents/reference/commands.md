@@ -1,0 +1,48 @@
+# Commands
+
+PowerShell on Windows; bash differs only where noted.
+
+## Fast checks
+
+```powershell
+cargo check -p <package> --all-targets
+cargo test -p <package>          # e.g. cargo test -p koteli-core, cargo test -p koteli
+cargo build -p kotelid
+```
+
+Package names per directory: [workspace](workspace.md).
+
+## Full gate
+
+[`gate.py`](../skills/verify-change/scripts/gate.py) runs exactly these steps, in order, and stops at the first failure:
+
+```powershell
+cargo fmt --all -- --check
+cargo check --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --all-targets
+cargo test --workspace --doc        # --all-targets skips doctests
+python scripts/check_dependency_boundaries.py
+python scripts/generate_dependency_graph.py --check
+python scripts/check_markdown_links.py
+python scripts/check_agent_files.py
+python -B -m unittest discover -s scripts/tests
+```
+
+- `--workspace` = all packages; `--all-targets` = lib + bins + tests + benches + examples. `fmt --check` is read-only; fix with `cargo fmt --all`.
+- CI ([`rust.yml`](../../.github/workflows/rust.yml)) runs the same steps on Linux with `--locked` and `--exclude koteli-gui`.
+- Low memory: `$env:CARGO_BUILD_JOBS=1; $env:RUSTFLAGS='-C debuginfo=0'; cargo test --workspace` (bash: `CARGO_BUILD_JOBS=1 RUSTFLAGS='-C debuginfo=0' cargo test --workspace`).
+- `terminal_acceptance` is not part of the gate: [run-terminal-acceptance](../skills/run-terminal-acceptance/SKILL.md).
+
+## Run the daemon and clients
+
+```powershell
+cargo run -p kotelid -- --http-port 8080    # override; defaults are TCP 42137, HTTP 42138
+cargo run -p koteli-cli                      # chat, the default command
+cargo run -p koteli-cli -- chat
+cargo run -p koteli-cli -- task create "test task" --targets src/main.rs
+cargo run -p koteli-cli -- dashboard         # login link for the daemon's web dashboard
+cargo run -p koteli                          # TUI
+```
+
+Observing a running system: [runtime](runtime.md).
