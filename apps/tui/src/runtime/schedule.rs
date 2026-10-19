@@ -16,6 +16,11 @@ pub(crate) const MAINTENANCE_INTERVAL: Duration = Duration::from_millis(100);
 const MIN_TERMINAL_POLL_WAIT: Duration = Duration::from_millis(1);
 const EVENT_BATCH_BUDGET: Duration = Duration::from_millis(2);
 const MAX_EVENT_BATCH: usize = 256;
+/// Draw-time samples kept per diagnostic interval for the p99.
+///
+/// WHY: bounded so a stalled log interval cannot grow the buffer; 4096 covers
+/// a 5-second interval at 240 fps with room to spare.
+const MAX_DRAW_SAMPLES: usize = 4096;
 
 pub(crate) struct FrameSchedule {
     fps: u16,
@@ -194,6 +199,7 @@ pub(crate) struct RenderMetrics {
     late_frames: u64,
     total_draw_time: Duration,
     max_draw_time: Duration,
+    draw_samples: Vec<Duration>,
     largest_input_batch: usize,
 }
 
@@ -207,6 +213,7 @@ impl RenderMetrics {
             late_frames: 0,
             total_draw_time: Duration::ZERO,
             max_draw_time: Duration::ZERO,
+            draw_samples: Vec::new(),
             largest_input_batch: 0,
         }
     }
@@ -225,6 +232,9 @@ impl RenderMetrics {
         self.late_frames = self.late_frames.saturating_add(missed);
         self.total_draw_time = self.total_draw_time.saturating_add(draw_time);
         self.max_draw_time = self.max_draw_time.max(draw_time);
+        if self.draw_samples.len() < MAX_DRAW_SAMPLES {
+            self.draw_samples.push(draw_time);
+        }
     }
 
     pub(crate) fn log_if_due(&mut self, now: Instant) {
@@ -242,10 +252,45 @@ impl RenderMetrics {
             coalesced_events = self.coalesced_events,
             late_frames = self.late_frames,
             average_draw_us,
+            p99_draw_us = percentile(&mut self.draw_samples, 99).as_micros(),
             max_draw_us = self.max_draw_time.as_micros(),
             largest_input_batch = self.largest_input_batch,
             "TUI render metrics"
         );
         *self = Self::new(now);
+    }
+}
+
+/// The `pct`th percentile (nearest rank) of `samples`, reordering them.
+fn percentile(samples: &mut [Duration], pct: usize) -> Duration {
+    if samples.is_empty() {
+        return Duration::ZERO;
+    }
+    let rank = (samples.len() * pct.min(100)).div_ceil(100).max(1) - 1;
+    *samples.select_nth_unstable(rank).1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percentile_uses_nearest_rank() {
+        let ms = Duration::from_millis;
+        let mut samples = (1..=100).rev().map(ms).collect::<Vec<_>>();
+        assert_eq!(percentile(&mut samples, 99), ms(99));
+        assert_eq!(percentile(&mut samples, 50), ms(50));
+        assert_eq!(percentile(&mut [ms(7)], 99), ms(7));
+        assert_eq!(percentile(&mut [], 99), Duration::ZERO);
+    }
+
+    #[test]
+    fn draw_samples_stay_bounded() {
+        let mut metrics = RenderMetrics::new(Instant::now());
+        for _ in 0..MAX_DRAW_SAMPLES + 10 {
+            metrics.frame(Duration::from_millis(1), 0);
+        }
+        assert_eq!(metrics.draw_samples.len(), MAX_DRAW_SAMPLES);
+        assert_eq!(metrics.rendered_frames, MAX_DRAW_SAMPLES as u64 + 10);
     }
 }

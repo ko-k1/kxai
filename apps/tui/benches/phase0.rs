@@ -36,6 +36,41 @@ fn session_with_messages(
     (directory, store, session_id)
 }
 
+/// A representative assistant answer: prose, a list, a Rust block, and a table
+/// per section.
+fn assistant_answer(sections: usize) -> String {
+    (0..sections)
+        .map(|index| {
+            format!(
+                "## Section {index}\n\nThe **adapter** keeps `Vec<String>` buffers and links to [docs](https://example.com). {}\n\n- first point\n- second point with more words\n\n```rust\nfn handle(input: &[u8]) -> Result<usize, Error> {{\n    let parsed = parse(input)?;\n    Ok(parsed.len())\n}}\n```\n\n| Package | Status |\n| --- | --- |\n| core | green |\n\n",
+                "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(3)
+            )
+        })
+        .collect()
+}
+
+/// Every prefix the view re-renders while `text` streams in `step`-byte frames.
+fn frame_prefixes(text: &str, step: usize) -> Vec<&str> {
+    let mut prefixes = Vec::new();
+    let mut end = step;
+    while end < text.len() {
+        while !text.is_char_boundary(end) {
+            end += 1;
+        }
+        prefixes.push(&text[..end]);
+        end += step;
+    }
+    prefixes.push(text);
+    prefixes
+}
+
+fn options(mode: MarkdownRenderMode) -> MarkdownRenderOptions {
+    MarkdownRenderOptions {
+        max_width: Some(100),
+        mode,
+    }
+}
+
 fn markdown_and_compaction_helpers(c: &mut Criterion) {
     let markdown = format!(
         "# Refactoring report\n\n{}\n\n```rust\npub fn boundary() -> bool {{ true }}\n```\n\n| Package | Status |\n| --- | --- |\n| core | green |\n| tui | green |\n",
@@ -50,6 +85,46 @@ fn markdown_and_compaction_helpers(c: &mut Criterion) {
                     mode: MarkdownRenderMode::Final,
                 },
             ));
+        });
+    });
+
+    // WHY: the Final render runs syntect inside the draw; a long answer with
+    // code blocks is the first-render and stream-end stall.
+    let large = assistant_answer(40);
+    c.bench_function("tui/markdown_final_large", |bencher| {
+        bencher.iter(|| {
+            criterion::black_box(render_markdown(
+                criterion::black_box(&large),
+                options(MarkdownRenderMode::Final),
+            ));
+        });
+    });
+
+    // Streaming re-renders the whole message once per frame; this is the total
+    // cost of one answer arriving in 64-byte frames.
+    let streamed = assistant_answer(10);
+    let prefixes = frame_prefixes(&streamed, 64);
+    c.bench_function("tui/markdown_stream_prefixes", |bencher| {
+        bencher.iter(|| {
+            for prefix in &prefixes {
+                criterion::black_box(render_markdown(
+                    criterion::black_box(prefix),
+                    options(MarkdownRenderMode::Streaming),
+                ));
+            }
+        });
+    });
+
+    // A restored session renders every visible answer before its first frame.
+    let transcript = (0..32).map(|_| assistant_answer(2)).collect::<Vec<_>>();
+    c.bench_function("tui/markdown_restore_32_answers", |bencher| {
+        bencher.iter(|| {
+            for answer in &transcript {
+                criterion::black_box(render_markdown(
+                    criterion::black_box(answer),
+                    options(MarkdownRenderMode::Final),
+                ));
+            }
         });
     });
 
