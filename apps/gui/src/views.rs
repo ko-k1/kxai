@@ -1,233 +1,1617 @@
+//! Rendering for the app shell: sidebar, thread transcript, composer, tasks.
+
+use std::time::Duration;
+
+use gpui::prelude::FluentBuilder;
 use gpui::*;
-use koteli_gui::model::{FormField, ManualField, Nav, TextEdit};
-use koteli_protocol::{TaskStateCategory, TaskSummary};
+use koteli_gui::model::{
+    ConfirmState, Nav, NoticeTone, TextBlock, Thread, ThreadStatus, ToolState, TranscriptItem,
+    TurnPhase, split_text_blocks,
+};
+use koteli_protocol::{ChatConfirmationAction, TaskStateCategory, TaskSummary};
 use koteli_shared::event::{EventLineTone, event_line_tone};
 use koteli_shared::id::TaskId;
 
 use crate::app::App;
 use crate::theme;
 
-fn is_printable(key: &str) -> bool {
-    key.len() == 1 && !key.is_empty()
+const CONTENT_MAX_WIDTH: Pixels = px(820.);
+/// Lines of tool output shown when a call is expanded.
+const TOOL_PREVIEW_LINES: usize = 60;
+
+impl Render for App {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let connected = self.model.is_connected();
+        let content: AnyElement = if !connected && self.model.is_connecting() {
+            render_connecting().into_any_element()
+        } else if !connected && self.model.showing_manual_dialog {
+            self.render_manual_dialog(cx).into_any_element()
+        } else if !connected && self.model.threads.is_empty() {
+            self.render_disconnected(cx).into_any_element()
+        } else {
+            match self.model.nav.clone() {
+                Nav::Chat(_) => self.render_chat(window, cx).into_any_element(),
+                Nav::TaskList => self.render_task_list(cx).into_any_element(),
+                Nav::TaskDetail(task_id) => self.render_task_detail(task_id, cx).into_any_element(),
+                Nav::SubmitTask => self.render_submit_form(window, cx).into_any_element(),
+            }
+        };
+
+        let banner = self
+            .model
+            .connection_error
+            .clone()
+            .or_else(|| self.model.operation_error.clone());
+
+        div()
+            .id("koteli-root")
+            .key_context("Koteli")
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::on_new_thread))
+            .on_action(cx.listener(Self::on_show_tasks))
+            .on_action(cx.listener(Self::on_focus_composer))
+            .flex()
+            .flex_row()
+            .size_full()
+            .bg(theme::BG_BASE)
+            .text_color(theme::TEXT_PRIMARY)
+            .text_size(px(14.))
+            .child(self.render_sidebar(cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .h_full()
+                    .when_some(banner, |main, message| {
+                        main.child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.))
+                                .px(px(16.))
+                                .py(px(8.))
+                                .bg(theme::TINT_RED)
+                                .border_b_1()
+                                .border_color(theme::ACCENT_RED)
+                                .text_size(px(13.))
+                                .child(div().text_color(theme::ACCENT_RED).child("Error"))
+                                .child(div().flex_1().min_w(px(0.)).child(message)),
+                        )
+                    })
+                    .child(content),
+            )
+    }
 }
 
-fn text_edit_from_key(event: &KeyDownEvent) -> Option<TextEdit> {
-    if event.keystroke.key == "backspace" {
-        return Some(TextEdit::Backspace);
-    }
-    if event.keystroke.modifiers.control
-        || event.keystroke.modifiers.platform
-        || event.keystroke.modifiers.alt
-    {
-        return None;
-    }
-    if let Some(key_char) = &event.keystroke.key_char
-        && key_char.chars().count() == 1
-    {
-        return key_char.chars().next().map(TextEdit::Insert);
-    }
-    is_printable(&event.keystroke.key)
-        .then(|| event.keystroke.key.chars().next().map(TextEdit::Insert))
-        .flatten()
-}
+impl App {
+    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let connected = self.model.is_connected();
+        let current = match &self.model.nav {
+            Nav::Chat(id) => id.clone(),
+            _ => None,
+        };
+        let on_tasks = matches!(
+            self.model.nav,
+            Nav::TaskList | Nav::TaskDetail(_) | Nav::SubmitTask
+        );
+        let project = self
+            .model
+            .project_root()
+            .map(project_name)
+            .unwrap_or_else(|| "No project".into());
+        let endpoint = self
+            .model
+            .active_endpoint
+            .as_ref()
+            .map(|endpoint| format!("{}:{}", endpoint.host, endpoint.port));
 
-pub fn render_task_list(tasks: &[TaskSummary], app_view: &WeakEntity<App>) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(render_header("Tasks", app_view))
-        .child(
+        let threads = self.model.threads.iter().map(|thread| {
+            let active = current.as_deref() == Some(thread.id.as_str());
+            let id = thread.id.clone();
             div()
+                .id(SharedString::from(format!("thread-{}", thread.id)))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
+                .px(px(10.))
+                .py(px(7.))
+                .rounded(px(6.))
+                .cursor_pointer()
+                .when(active, |row| row.bg(theme::BG_ACTIVE))
+                .hover(|style| style.bg(theme::BG_HOVER))
+                .child(status_dot(thread.status()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_size(px(13.))
+                        .text_color(if active {
+                            theme::TEXT_PRIMARY
+                        } else {
+                            theme::TEXT_SECONDARY
+                        })
+                        .child(thread.title.clone()),
+                )
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    this.navigate_to(Nav::Chat(Some(id.clone())), window, cx);
+                }))
+        });
+
+        div()
+            .flex()
+            .flex_col()
+            .w(px(260.))
+            .flex_shrink_0()
+            .h_full()
+            .bg(theme::BG_SIDEBAR)
+            .border_r_1()
+            .border_color(theme::BORDER_SUBTLE)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .px(px(16.))
+                    .pt(px(16.))
+                    .pb(px(12.))
+                    .child(
+                        div()
+                            .text_size(px(17.))
+                            .font_weight(FontWeight::BOLD)
+                            .child("koteli"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme::TEXT_SECONDARY)
+                            .truncate()
+                            .child(project),
+                    ),
+            )
+            .child(
+                div().px(px(10.)).pb(px(8.)).child(
+                    div()
+                        .id("new-thread")
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .px(px(12.))
+                        .py(px(8.))
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(theme::BORDER)
+                        .cursor_pointer()
+                        .when(current.is_none() && !on_tasks, |button| {
+                            button.bg(theme::BG_ACTIVE)
+                        })
+                        .hover(|style| style.bg(theme::BG_HOVER))
+                        .child(div().text_size(px(13.)).child("+  New thread"))
+                        .child(shortcut_hint("Ctrl N"))
+                        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                            this.navigate_to(Nav::Chat(None), window, cx);
+                        })),
+                ),
+            )
+            .child(section_label("Threads"))
+            .child(
+                div()
+                    .id("thread-list")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .gap(px(1.))
+                    .px(px(8.))
+                    .overflow_y_scroll()
+                    .when(self.model.threads.is_empty(), |list| {
+                        list.child(
+                            div()
+                                .px(px(10.))
+                                .py(px(6.))
+                                .text_size(px(12.))
+                                .text_color(theme::TEXT_MUTED)
+                                .child("No threads yet"),
+                        )
+                    })
+                    .children(threads),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .px(px(8.))
+                    .py(px(8.))
+                    .border_t_1()
+                    .border_color(theme::BORDER_SUBTLE)
+                    .child(
+                        div()
+                            .id("nav-tasks")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .px(px(10.))
+                            .py(px(7.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .when(on_tasks, |row| row.bg(theme::BG_ACTIVE))
+                            .hover(|style| style.bg(theme::BG_HOVER))
+                            .child(div().text_size(px(13.)).child("Background tasks"))
+                            .child(count_badge(self.model.tasks.len()))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.navigate_to(Nav::TaskList, window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .id("connection-status")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.))
+                            .px(px(10.))
+                            .py(px(7.))
+                            .rounded(px(6.))
+                            .when(!connected, |row| {
+                                row.cursor_pointer()
+                                    .hover(|style| style.bg(theme::BG_HOVER))
+                                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.connect(cx);
+                                    }))
+                            })
+                            .child(div().size(px(8.)).rounded_full().bg(if connected {
+                                theme::ACCENT_GREEN
+                            } else if self.model.is_connecting() {
+                                theme::ACCENT_ORANGE
+                            } else {
+                                theme::ACCENT_RED
+                            }))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .text_color(theme::TEXT_SECONDARY)
+                                    .child(match (connected, endpoint) {
+                                        (true, Some(endpoint)) => format!("Connected · {endpoint}"),
+                                        (true, None) => "Connected".into(),
+                                        _ if self.model.is_connecting() => "Connecting…".into(),
+                                        _ => "Disconnected · click to retry".into(),
+                                    }),
+                            ),
+                    ),
+            )
+    }
+
+    fn render_chat(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let thread = self.model.current_thread();
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .h(px(48.))
+            .flex_shrink_0()
+            .px(px(20.))
+            .border_b_1()
+            .border_color(theme::BORDER_SUBTLE)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.))
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(thread.map_or_else(|| "New thread".to_string(), |t| t.title.clone())),
+            )
+            .when_some(thread, |header, thread| {
+                header.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(12.))
+                        .text_size(px(12.))
+                        .text_color(theme::TEXT_SECONDARY)
+                        .when_some(thread.context_percent, |row, percent| {
+                            row.child(
+                                div()
+                                    .text_color(theme::ACCENT_ORANGE)
+                                    .child(format!("Context {percent}% full")),
+                            )
+                        })
+                        .when(thread.tokens > 0, |row| {
+                            row.child(format!("{} tokens", compact_count(thread.tokens)))
+                        })
+                        .child(status_chip(thread.status())),
+                )
+            });
+
+        let body: AnyElement = match thread {
+            Some(thread) => self.render_transcript(thread, cx).into_any_element(),
+            None => self.render_empty_thread().into_any_element(),
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header)
+            .child(body)
+            .child(self.render_composer(thread, window, cx))
+    }
+
+    fn render_empty_thread(&self) -> impl IntoElement {
+        let hints = [
+            ("Enter", "send"),
+            ("Shift Enter", "new line"),
+            ("Esc", "stop a running turn"),
+            ("Ctrl N", "new thread"),
+            ("Ctrl T", "background tasks"),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .gap(px(16.))
+            .px(px(24.))
+            .child(
+                div()
+                    .text_size(px(24.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("What should koteli do?"),
+            )
+            .child(
+                div()
+                    .max_w(px(480.))
+                    .text_center()
+                    .text_color(theme::TEXT_SECONDARY)
+                    .child(
+                        "The agent runs in the daemon against this project. It reads and edits \
+                         files and asks before anything destructive.",
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .pt(px(8.))
+                    .children(hints.into_iter().map(|(keys, label)| {
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .w(px(96.))
+                                    .flex()
+                                    .justify_end()
+                                    .child(shortcut_hint(keys)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(theme::TEXT_SECONDARY)
+                                    .child(label),
+                            )
+                    })),
+            )
+    }
+
+    fn render_transcript(&self, thread: &Thread, cx: &mut Context<Self>) -> impl IntoElement {
+        let last = thread.items.len().saturating_sub(1);
+        let items = thread
+            .items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                self.render_item(index, item, index == last && thread.can_retry(), cx)
+            })
+            .collect::<Vec<_>>();
+        let working = match &thread.turn {
+            TurnPhase::Idle => None,
+            TurnPhase::Starting => Some("Starting…"),
+            TurnPhase::Running { .. } => Some("Working…"),
+            TurnPhase::Stopping { .. } => Some("Stopping…"),
+        };
+
+        div()
+            .id("transcript")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .track_scroll(&self.transcript_scroll)
+            .child(
+                div().flex().flex_row().justify_center().px(px(24.)).child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .max_w(CONTENT_MAX_WIDTH)
+                        .gap(px(14.))
+                        .py(px(20.))
+                        .children(items)
+                        .when_some(working, |column, label| {
+                            column.child(
+                                div()
+                                    .text_size(px(13.))
+                                    .text_color(theme::TEXT_SECONDARY)
+                                    .child(label)
+                                    .with_animation(
+                                        "working",
+                                        Animation::new(Duration::from_millis(1400))
+                                            .repeat()
+                                            .with_easing(pulsating_between(0.35, 1.0)),
+                                        |label, delta| label.opacity(delta),
+                                    ),
+                            )
+                        }),
+                ),
+            )
+    }
+
+    fn render_item(
+        &self,
+        index: usize,
+        item: &TranscriptItem,
+        offer_retry: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match item {
+            TranscriptItem::User { text } => div()
+                .flex()
+                .flex_row()
+                .justify_end()
+                .child(
+                    div()
+                        .max_w(relative(0.85))
+                        .px(px(14.))
+                        .py(px(10.))
+                        .rounded(px(12.))
+                        .bg(theme::BG_USER)
+                        .line_height(px(22.))
+                        .child(text.clone()),
+                )
+                .into_any_element(),
+            TranscriptItem::Assistant { text } => {
+                let copy = text.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .children(
+                        split_text_blocks(text).into_iter().enumerate().map(
+                            |(block_index, block)| render_block(index, block_index, block, cx),
+                        ),
+                    )
+                    .child(div().flex().flex_row().child(
+                        text_button(SharedString::from(format!("copy-{index}")), "Copy").on_click(
+                            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.copy_text(copy.clone(), cx);
+                            }),
+                        ),
+                    ))
+                    .into_any_element()
+            }
+            TranscriptItem::Reasoning {
+                text,
+                duration_ms,
+                expanded,
+            } => {
+                let label = match duration_ms {
+                    None => "Thinking…".to_string(),
+                    Some(0) => "Thought".to_string(),
+                    Some(ms) => format!("Thought for {:.1}s", *ms as f64 / 1000.0),
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("reasoning-{index}")))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.))
+                            .cursor_pointer()
+                            .text_size(px(13.))
+                            .text_color(theme::TEXT_SECONDARY)
+                            .hover(|style| style.text_color(theme::TEXT_PRIMARY))
+                            .child(if *expanded { "▾" } else { "▸" })
+                            .child(label)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.toggle_item(index, cx);
+                            })),
+                    )
+                    .when(*expanded, |block| {
+                        block.child(
+                            div()
+                                .pl(px(12.))
+                                .border_l_2()
+                                .border_color(theme::BORDER)
+                                .text_size(px(13.))
+                                .line_height(px(20.))
+                                .text_color(theme::TEXT_SECONDARY)
+                                .child(text.clone()),
+                        )
+                    })
+                    .into_any_element()
+            }
+            TranscriptItem::Tool { .. } => render_tool(index, item, cx),
+            TranscriptItem::Confirm {
+                id,
+                name,
+                details,
+                state,
+            } => render_confirm(id, name, details, state, cx),
+            TranscriptItem::Notice { tone, text } => {
+                let (color, tint) = match tone {
+                    NoticeTone::Info => (theme::TEXT_SECONDARY, theme::BG_SURFACE),
+                    NoticeTone::Warning => (theme::ACCENT_ORANGE, theme::TINT_ORANGE),
+                    NoticeTone::Error => (theme::ACCENT_RED, theme::TINT_RED),
+                };
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .rounded(px(8.))
+                    .bg(tint)
+                    .text_size(px(13.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .text_color(color)
+                            .child(text.clone()),
+                    )
+                    .when(offer_retry, |row| {
+                        row.child(
+                            button("retry-turn", "Retry", ButtonKind::Secondary).on_click(
+                                cx.listener(|this, _: &ClickEvent, _, cx| this.retry_turn(cx)),
+                            ),
+                        )
+                    })
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn render_composer(
+        &self,
+        thread: Option<&Thread>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let focused = self.composer.focus_handle(cx).is_focused(window);
+        let busy = thread.is_some_and(Thread::is_busy);
+        let can_send = self.model.is_connected() && !self.composer.read(cx).is_empty();
+        let action = if busy {
+            button("composer-stop", "Stop", ButtonKind::Danger)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.stop_turn(cx)))
+        } else {
+            button(
+                "composer-send",
+                "Send",
+                if can_send {
+                    ButtonKind::Primary
+                } else {
+                    ButtonKind::Disabled
+                },
+            )
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| this.send_prompt(window, cx)))
+        };
+        let hint = if !self.model.is_connected() {
+            "Daemon disconnected; reconnect to send"
+        } else if busy {
+            "Esc stops the turn"
+        } else {
+            "Enter to send · Shift Enter for a new line"
+        };
+
+        div()
+            .flex()
+            .flex_row()
+            .justify_center()
+            .flex_shrink_0()
+            .px(px(24.))
+            .pb(px(18.))
+            .pt(px(6.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.))
+                    .w_full()
+                    .max_w(CONTENT_MAX_WIDTH)
+                    .px(px(14.))
+                    .py(px(12.))
+                    .rounded(px(12.))
+                    .bg(theme::BG_SURFACE)
+                    .border_1()
+                    .border_color(if focused {
+                        theme::FOCUS_RING
+                    } else {
+                        theme::BORDER
+                    })
+                    .child(
+                        div()
+                            .id("composer-input")
+                            .max_h(px(220.))
+                            .overflow_y_scroll()
+                            .child(self.composer.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(theme::TEXT_MUTED)
+                                    .child(hint),
+                            )
+                            .child(action),
+                    ),
+            )
+    }
+
+    fn render_task_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows = self
+            .model
+            .tasks
+            .iter()
+            .map(|task| render_task_row(task, cx))
+            .collect::<Vec<_>>();
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(page_header(
+                "Background tasks",
+                Some(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.))
+                        .child(button("refresh-tasks", "Refresh", ButtonKind::Secondary).on_click(
+                            cx.listener(|this, _: &ClickEvent, _, cx| this.refresh_tasks(cx)),
+                        ))
+                        .child(button("new-task", "New task", ButtonKind::Primary).on_click(
+                            cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.navigate_to(Nav::SubmitTask, window, cx);
+                            }),
+                        ))
+                        .into_any_element(),
+                ),
+            ))
+            .child(
+                div()
+                    .id("task-list")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .when(self.model.tasks.is_empty(), |list| {
+                        list.child(
+                            div()
+                                .p(px(24.))
+                                .text_color(theme::TEXT_SECONDARY)
+                                .child("No tasks yet. Threads can delegate work here, or start one with New task."),
+                        )
+                    })
+                    .children(rows),
+            )
+    }
+
+    fn render_task_detail(&self, task_id: TaskId, cx: &mut Context<Self>) -> impl IntoElement {
+        let task = self.model.current_task().cloned();
+        let events = self.model.recent_events(50);
+        let thinking = self.model.is_thinking();
+
+        let back = button("task-back", "← Tasks", ButtonKind::Secondary).on_click(cx.listener(
+            |this, _: &ClickEvent, window, cx| this.navigate_to(Nav::TaskList, window, cx),
+        ));
+        let Some(task) = task else {
+            return div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(div().p(px(16.)).child(back))
+                .child(
+                    div()
+                        .flex_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(theme::TEXT_SECONDARY)
+                        .child("Task not found"),
+                );
+        };
+
+        let log: AnyElement = if self.model.show_terminal {
+            div()
+                .id("event-log")
                 .flex()
                 .flex_col()
                 .flex_1()
-                .child(render_table_header())
-                .children(tasks.iter().map(|task| render_task_row(task, app_view)))
-                .id("task-list-scroll")
-                .overflow_y_scroll(),
-        )
+                .min_h(px(0.))
+                .gap(px(4.))
+                .px(px(20.))
+                .py(px(12.))
+                .overflow_y_scroll()
+                .font_family(theme::MONO_FONT)
+                .text_size(px(12.))
+                .when(thinking, |log| {
+                    log.child(
+                        div()
+                            .text_color(theme::ACCENT_ORANGE)
+                            .child("Agent thinking…"),
+                    )
+                })
+                .children(
+                    events
+                        .into_iter()
+                        .map(|line| div().text_color(event_color(&line)).child(line)),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_color(theme::TEXT_SECONDARY)
+                .text_size(px(13.))
+                .child("Run koteli-gui with --verbose (-v) to show the event log")
+                .into_any_element()
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(20.))
+                    .py(px(12.))
+                    .border_b_1()
+                    .border_color(theme::BORDER_SUBTLE)
+                    .child(back)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(task.description.clone()),
+                    )
+                    .child(state_badge(&task.state))
+                    .child(
+                        button("task-retry", "Retry", ButtonKind::Secondary).on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| this.retry_task(task_id, cx),
+                        )),
+                    )
+                    .child(
+                        button("task-cancel", "Cancel", ButtonKind::Danger).on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| this.cancel_task(task_id, cx),
+                        )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(24.))
+                    .px(px(20.))
+                    .py(px(8.))
+                    .bg(theme::BG_SIDEBAR)
+                    .text_size(px(12.))
+                    .text_color(theme::TEXT_SECONDARY)
+                    .child(format!("Kind: {}", task.kind))
+                    .child(format!("Created: {}", task.created_at))
+                    .child(div().font_family(theme::MONO_FONT).child(task.id.clone())),
+            )
+            .child(log)
+    }
+
+    fn render_submit_form(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let submitting = self.model.submitting;
+        let can_submit = !submitting && !self.task_description.read(cx).is_empty();
+        let notice = self.model.submit_notice.clone();
+        div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(page_header("New background task", None))
+            .child(
+                div()
+                    .id("submit-form")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .overflow_y_scroll()
+                    .gap(px(18.))
+                    .px(px(24.))
+                    .py(px(20.))
+                    .max_w(px(680.))
+                    .child(labeled_field(
+                        "Description",
+                        "What the task should accomplish. Enter submits; Shift Enter adds a line.",
+                        &self.task_description,
+                        window,
+                        cx,
+                    ))
+                    .child(labeled_field(
+                        "Target files",
+                        "Optional. One project-relative path per line. Tab switches fields.",
+                        &self.task_targets,
+                        window,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap(px(10.))
+                            .child(
+                                button("submit-cancel", "Cancel", ButtonKind::Secondary).on_click(
+                                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.navigate_to(Nav::TaskList, window, cx);
+                                    }),
+                                ),
+                            )
+                            .child(
+                                button(
+                                    "submit-task",
+                                    if submitting {
+                                        "Submitting…"
+                                    } else {
+                                        "Submit task"
+                                    },
+                                    if can_submit {
+                                        ButtonKind::Primary
+                                    } else {
+                                        ButtonKind::Disabled
+                                    },
+                                )
+                                .on_click(cx.listener(
+                                    |this, _: &ClickEvent, _, cx| {
+                                        this.submit_task(cx);
+                                    },
+                                )),
+                            ),
+                    )
+                    .when_some(notice, |form, notice| {
+                        let (color, tint) = if notice.is_error {
+                            (theme::ACCENT_RED, theme::TINT_RED)
+                        } else {
+                            (theme::ACCENT_GREEN, theme::TINT_BLUE)
+                        };
+                        form.child(
+                            div()
+                                .px(px(12.))
+                                .py(px(8.))
+                                .rounded(px(8.))
+                                .bg(tint)
+                                .text_color(color)
+                                .text_size(px(13.))
+                                .child(notice.message),
+                        )
+                    }),
+            )
+    }
+
+    fn render_disconnected(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let card = card()
+            .child(
+                div()
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("The koteli daemon is not running"),
+            )
+            .child(
+                div()
+                    .text_color(theme::TEXT_SECONDARY)
+                    .child("Start it in your project, then retry:"),
+            )
+            .child(code_line("kotelid"))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(10.))
+                    .pt(px(4.))
+                    .child(
+                        button("retry-connect", "Retry", ButtonKind::Primary)
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.connect(cx))),
+                    )
+                    .child(
+                        button("manual-connect", "Connect manually", ButtonKind::Secondary)
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_manual_dialog(window, cx);
+                            })),
+                    ),
+            );
+        centered(card)
+    }
+
+    fn render_manual_dialog(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let card = card()
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Connect manually"),
+            )
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(theme::TEXT_SECONDARY)
+                    .child("Enter a daemon port, or the path to its endpoint file. Tab switches fields; Esc goes back."),
+            )
+            .child(input_box("Port", &self.manual_port))
+            .child(input_box("Endpoint file", &self.manual_path))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap(px(10.))
+                    .child(button("manual-back", "Back", ButtonKind::Secondary).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.close_manual_dialog(cx)),
+                    ))
+                    .child(button("manual-go", "Connect", ButtonKind::Primary).on_click(
+                        cx.listener(|this, _: &ClickEvent, _, cx| this.connect_manual(cx)),
+                    )),
+            );
+        centered(card)
+    }
 }
 
-fn render_header(title: &'static str, app_view: &WeakEntity<App>) -> impl IntoElement {
-    let app = app_view.clone();
+fn render_tool(index: usize, item: &TranscriptItem, cx: &mut Context<App>) -> AnyElement {
+    let TranscriptItem::Tool {
+        name,
+        summary,
+        state,
+        output,
+        progress,
+        expanded,
+        ..
+    } = item
+    else {
+        return div().into_any_element();
+    };
+    let (state, expanded) = (*state, *expanded);
+    let (glyph, color) = match state {
+        ToolState::Running => ("●", theme::ACCENT_BLUE),
+        ToolState::Succeeded => ("✓", theme::ACCENT_GREEN),
+        ToolState::Failed => ("✕", theme::ACCENT_RED),
+    };
+    let preview: String = output
+        .lines()
+        .take(TOOL_PREVIEW_LINES)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let hidden = output.lines().count().saturating_sub(TOOL_PREVIEW_LINES);
+    let has_body = !output.is_empty();
+
     div()
         .flex()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .px(px(16.))
-        .py(px(12.))
+        .flex_col()
+        .rounded(px(8.))
+        .border_1()
+        .border_color(if state == ToolState::Failed {
+            theme::ACCENT_RED
+        } else {
+            theme::BORDER_SUBTLE
+        })
+        .bg(theme::BG_SIDEBAR)
+        .overflow_hidden()
         .child(
             div()
-                .text_size(px(18.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme::TEXT_PRIMARY)
-                .child(title),
-        )
-        .child(
-            div()
+                .id(SharedString::from(format!("tool-{index}")))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.))
                 .px(px(12.))
-                .py(px(6.))
-                .bg(theme::ACCENT_BLUE)
-                .rounded(px(6.))
-                .cursor_pointer()
-                .hover(|style| StyleRefinement {
-                    background: Some(theme::BG_HOVER.into()),
-                    ..style
+                .py(px(8.))
+                .when(has_body, |row| {
+                    row.cursor_pointer()
+                        .hover(|style| style.bg(theme::BG_HOVER))
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.toggle_item(index, cx);
+                        }))
                 })
+                .child(div().w(px(14.)).text_color(color).child(glyph))
                 .child(
                     div()
-                        .text_color(theme::TEXT_PRIMARY)
+                        .font_family(theme::MONO_FONT)
                         .text_size(px(13.))
-                        .child("+ New Task"),
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name.to_string()),
                 )
-                .id("new-task-btn")
-                .on_click(
-                    move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
-                        app.update(cx, |app, cx| {
-                            app.navigate_to(Nav::SubmitTask, cx);
-                        })
-                        .ok();
-                    },
-                ),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .font_family(theme::MONO_FONT)
+                        .text_size(px(12.))
+                        .text_color(theme::TEXT_SECONDARY)
+                        .child(summary.to_string()),
+                )
+                .when(has_body, |row| {
+                    row.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme::TEXT_MUTED)
+                            .child(if expanded { "Hide" } else { "Show" }),
+                    )
+                }),
         )
+        .when(
+            state == ToolState::Running && !progress.is_empty(),
+            |card| {
+                card.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .px(px(34.))
+                        .pb(px(8.))
+                        .text_size(px(12.))
+                        .text_color(theme::TEXT_SECONDARY)
+                        .children(
+                            progress
+                                .iter()
+                                .rev()
+                                .take(3)
+                                .rev()
+                                .map(|line| div().truncate().child(line.clone())),
+                        ),
+                )
+            },
+        )
+        .when(expanded && has_body, |card| {
+            card.child(
+                div()
+                    .px(px(12.))
+                    .py(px(10.))
+                    .bg(theme::BG_CODE)
+                    .border_t_1()
+                    .border_color(theme::BORDER_SUBTLE)
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .text_color(if state == ToolState::Failed {
+                        theme::ACCENT_RED
+                    } else {
+                        theme::TEXT_SECONDARY
+                    })
+                    .child(preview)
+                    .when(hidden > 0, |body| {
+                        body.child(
+                            div()
+                                .pt(px(6.))
+                                .text_color(theme::TEXT_MUTED)
+                                .child(format!("… {hidden} more lines")),
+                        )
+                    }),
+            )
+        })
+        .into_any_element()
 }
 
-fn render_table_header() -> impl IntoElement {
+fn render_confirm(
+    id: &str,
+    name: &str,
+    details: &str,
+    state: &ConfirmState,
+    cx: &mut Context<App>,
+) -> AnyElement {
+    let footer: AnyElement = match state {
+        ConfirmState::Pending => div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap(px(8.))
+            .child(confirm_button(
+                id,
+                "Allow once",
+                ButtonKind::Primary,
+                ChatConfirmationAction::AllowOnce,
+                cx,
+            ))
+            .child(confirm_button(
+                id,
+                "Allow for session",
+                ButtonKind::Secondary,
+                ChatConfirmationAction::AllowSession,
+                cx,
+            ))
+            .child(confirm_button(
+                id,
+                "Deny",
+                ButtonKind::Danger,
+                ChatConfirmationAction::Deny,
+                cx,
+            ))
+            .into_any_element(),
+        ConfirmState::Sending(label) => status_text(format!("{label}…"), theme::TEXT_SECONDARY),
+        ConfirmState::Answered(label) => status_text(label.clone(), theme::ACCENT_GREEN),
+        ConfirmState::Expired => {
+            status_text("No longer waiting for an answer".into(), theme::TEXT_MUTED)
+        }
+    };
+    let pending = matches!(state, ConfirmState::Pending);
+
     div()
         .flex()
-        .flex_row()
-        .px(px(16.))
-        .py(px(8.))
-        .bg(theme::BG_SURFACE)
-        .border_b_1()
-        .border_color(theme::BORDER)
-        .gap(px(16.))
+        .flex_col()
+        .gap(px(10.))
+        .px(px(14.))
+        .py(px(12.))
+        .rounded(px(8.))
+        .border_1()
+        .border_color(if pending {
+            theme::ACCENT_ORANGE
+        } else {
+            theme::BORDER_SUBTLE
+        })
+        .bg(if pending {
+            theme::TINT_ORANGE
+        } else {
+            theme::BG_SIDEBAR
+        })
         .child(
             div()
-                .w(px(120.))
-                .text_color(theme::TEXT_SECONDARY)
-                .text_size(px(12.))
-                .child("ID"),
+                .flex()
+                .flex_row()
+                .gap(px(6.))
+                .text_size(px(13.))
+                .child(
+                    div()
+                        .text_color(theme::ACCENT_ORANGE)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Approval needed"),
+                )
+                .child(div().font_family(theme::MONO_FONT).child(name.to_string())),
         )
+        .when(!details.is_empty(), |card| {
+            card.child(
+                div()
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(6.))
+                    .bg(theme::BG_CODE)
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .child(details.to_string()),
+            )
+        })
+        .child(footer)
+        .into_any_element()
+}
+
+fn confirm_button(
+    id: &str,
+    label: &'static str,
+    kind: ButtonKind,
+    action: ChatConfirmationAction,
+    cx: &mut Context<App>,
+) -> Stateful<Div> {
+    let confirmation_id = id.to_string();
+    button(
+        SharedString::from(format!("confirm-{id}-{label}")),
+        label,
+        kind,
+    )
+    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+        this.answer_confirmation(confirmation_id.clone(), action.clone(), cx);
+    }))
+}
+
+fn render_block(
+    item_index: usize,
+    block_index: usize,
+    block: TextBlock,
+    cx: &mut Context<App>,
+) -> AnyElement {
+    match block {
+        TextBlock::Prose(text) => div().line_height(px(23.)).child(text).into_any_element(),
+        TextBlock::Code { lang, code } => {
+            let copy = code.clone();
+            div()
+                .flex()
+                .flex_col()
+                .rounded(px(8.))
+                .border_1()
+                .border_color(theme::BORDER_SUBTLE)
+                .bg(theme::BG_CODE)
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .justify_between()
+                        .items_center()
+                        .px(px(12.))
+                        .py(px(4.))
+                        .border_b_1()
+                        .border_color(theme::BORDER_SUBTLE)
+                        .text_size(px(12.))
+                        .text_color(theme::TEXT_MUTED)
+                        .child(if lang.is_empty() {
+                            "code".to_string()
+                        } else {
+                            lang
+                        })
+                        .child(
+                            text_button(
+                                SharedString::from(format!("code-{item_index}-{block_index}")),
+                                "Copy",
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
+                                    this.copy_text(copy.clone(), cx);
+                                },
+                            )),
+                        ),
+                )
+                .child(
+                    div()
+                        .px(px(12.))
+                        .py(px(10.))
+                        .font_family(theme::MONO_FONT)
+                        .text_size(px(13.))
+                        .line_height(px(20.))
+                        .child(code),
+                )
+                .into_any_element()
+        }
+    }
+}
+
+fn render_task_row(task: &TaskSummary, cx: &mut Context<App>) -> Stateful<Div> {
+    let task_id = task.id.clone();
+    div()
+        .id(SharedString::from(format!("task-{}", task.id)))
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(16.))
+        .px(px(20.))
+        .py(px(10.))
+        .border_b_1()
+        .border_color(theme::BORDER_SUBTLE)
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::BG_HOVER))
+        .child(state_badge(&task.state))
         .child(
             div()
                 .flex_1()
-                .text_color(theme::TEXT_SECONDARY)
-                .text_size(px(12.))
-                .child("Description"),
+                .min_w(px(0.))
+                .truncate()
+                .child(task.description.clone()),
         )
         .child(
             div()
-                .w(px(80.))
-                .text_color(theme::TEXT_SECONDARY)
+                .w(px(90.))
                 .text_size(px(12.))
-                .child("Kind"),
+                .text_color(theme::TEXT_SECONDARY)
+                .child(task.kind.clone()),
         )
         .child(
             div()
-                .w(px(80.))
-                .text_color(theme::TEXT_SECONDARY)
+                .w(px(160.))
                 .text_size(px(12.))
-                .child("State"),
+                .text_color(theme::TEXT_MUTED)
+                .truncate()
+                .child(task.created_at.clone()),
         )
-        .child(
-            div()
-                .w(px(140.))
-                .text_color(theme::TEXT_SECONDARY)
-                .text_size(px(12.))
-                .child("Created"),
-        )
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            if let Ok(id) = task_id.parse::<TaskId>() {
+                this.navigate_to(Nav::TaskDetail(id), window, cx);
+            }
+        }))
 }
 
-fn render_task_row(task: &TaskSummary, app_view: &WeakEntity<App>) -> impl IntoElement {
-    let app = app_view.clone();
-    let task_id_str = task.id.clone();
-    let desc = task.description.clone();
-    let kind = task.kind.clone();
-    let state = task.state.clone();
-    let created = task.created_at.clone();
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ButtonKind {
+    Primary,
+    Secondary,
+    Danger,
+    Disabled,
+}
 
+fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    kind: ButtonKind,
+) -> Stateful<Div> {
+    let base = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .px(px(14.))
+        .py(px(6.))
+        .min_w(px(64.))
+        .rounded(px(7.))
+        .text_size(px(13.))
+        .font_weight(FontWeight::MEDIUM)
+        .child(label.into());
+    match kind {
+        ButtonKind::Primary => base
+            .bg(theme::ACCENT_BLUE)
+            .text_color(theme::TEXT_ON_ACCENT)
+            .cursor_pointer()
+            .hover(|style| style.opacity(0.85)),
+        ButtonKind::Secondary => base
+            .border_1()
+            .border_color(theme::BORDER)
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::BG_HOVER)),
+        ButtonKind::Danger => base
+            .border_1()
+            .border_color(theme::ACCENT_RED)
+            .text_color(theme::ACCENT_RED)
+            .cursor_pointer()
+            .hover(|style| style.bg(theme::TINT_RED)),
+        ButtonKind::Disabled => base.bg(theme::BG_ACTIVE).text_color(theme::TEXT_MUTED),
+    }
+}
+
+fn text_button(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(4.))
+        .rounded(px(4.))
+        .text_size(px(12.))
+        .text_color(theme::TEXT_MUTED)
+        .cursor_pointer()
+        .hover(|style| style.text_color(theme::TEXT_PRIMARY))
+        .child(label)
+}
+
+fn status_text(text: String, color: Rgba) -> AnyElement {
+    div()
+        .text_size(px(13.))
+        .text_color(color)
+        .child(text)
+        .into_any_element()
+}
+
+fn status_dot(status: ThreadStatus) -> impl IntoElement {
+    let color = match status {
+        ThreadStatus::Idle => theme::TEXT_MUTED,
+        ThreadStatus::Running => theme::ACCENT_BLUE,
+        ThreadStatus::NeedsApproval => theme::ACCENT_ORANGE,
+        ThreadStatus::Failed => theme::ACCENT_RED,
+    };
+    div().flex_shrink_0().size(px(7.)).rounded_full().bg(color)
+}
+
+fn status_chip(status: ThreadStatus) -> impl IntoElement {
+    let (label, color) = match status {
+        ThreadStatus::Idle => ("Idle", theme::TEXT_MUTED),
+        ThreadStatus::Running => ("Running", theme::ACCENT_BLUE),
+        ThreadStatus::NeedsApproval => ("Needs approval", theme::ACCENT_ORANGE),
+        ThreadStatus::Failed => ("Failed", theme::ACCENT_RED),
+    };
     div()
         .flex()
         .flex_row()
         .items_center()
-        .px(px(16.))
-        .py(px(10.))
-        .bg(theme::BG_BASE)
-        .hover(|style| StyleRefinement {
-            background: Some(theme::BG_HOVER.into()),
-            ..style
-        })
-        .cursor_pointer()
-        .border_b_1()
-        .border_color(theme::BORDER)
-        .gap(px(16.))
-        .child(
-            div()
-                .w(px(120.))
-                .text_color(theme::TEXT_MUTED)
-                .text_size(px(12.))
-                .child(task_id_str.clone()),
-        )
-        .child(
-            div()
-                .flex_1()
-                .text_color(theme::TEXT_PRIMARY)
-                .text_size(px(13.))
-                .child(desc),
-        )
-        .child(
-            div()
-                .w(px(80.))
-                .text_color(theme::TEXT_SECONDARY)
-                .text_size(px(12.))
-                .child(kind),
-        )
-        .child(render_state_badge(&state))
-        .child(
-            div()
-                .w(px(140.))
-                .text_color(theme::TEXT_MUTED)
-                .text_size(px(12.))
-                .child(created),
-        )
-        .id(SharedString::from(task_id_str.clone()))
-        .on_click(
-            move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
-                if let Ok(tid) = task_id_str.parse::<TaskId>() {
-                    app.update(cx, |app, cx| {
-                        app.select_task(tid, cx);
-                    })
-                    .ok();
-                }
-            },
-        )
+        .gap(px(6.))
+        .child(status_dot(status))
+        .child(div().text_color(color).child(label))
 }
 
-pub fn render_state_badge(state: &str) -> impl IntoElement {
+fn state_badge(state: &str) -> impl IntoElement {
     let color = match TaskStateCategory::from_state(state) {
         TaskStateCategory::Active => theme::ACCENT_BLUE,
         TaskStateCategory::Succeeded => theme::ACCENT_GREEN,
         TaskStateCategory::Failed => theme::ACCENT_RED,
         TaskStateCategory::Waiting => theme::ACCENT_ORANGE,
-        TaskStateCategory::Cancelled => theme::TEXT_MUTED,
-        TaskStateCategory::Unknown => theme::TEXT_SECONDARY,
+        TaskStateCategory::Cancelled | TaskStateCategory::Unknown => theme::TEXT_SECONDARY,
     };
-
-    div().w(px(80.)).child(
-        div().px(px(6.)).py(px(2.)).bg(color).rounded(px(4.)).child(
-            div()
-                .text_size(px(11.))
-                .text_color(theme::TEXT_PRIMARY)
-                .font_weight(FontWeight::MEDIUM)
-                .child(state.to_string()),
-        ),
+    div().flex_shrink_0().w(px(96.)).child(
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(12.))
+            .text_color(color)
+            .child(div().size(px(7.)).rounded_full().bg(color))
+            .child(state.to_string()),
     )
 }
 
-fn event_color(event: &str) -> gpui::Rgba {
+fn count_badge(count: usize) -> impl IntoElement {
+    div()
+        .px(px(7.))
+        .rounded_full()
+        .bg(theme::BG_ACTIVE)
+        .text_size(px(11.))
+        .text_color(theme::TEXT_SECONDARY)
+        .child(count.to_string())
+}
+
+fn shortcut_hint(keys: &'static str) -> impl IntoElement {
+    div()
+        .px(px(6.))
+        .py(px(1.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(theme::BORDER)
+        .text_size(px(11.))
+        .text_color(theme::TEXT_MUTED)
+        .child(keys)
+}
+
+fn section_label(label: &'static str) -> impl IntoElement {
+    div()
+        .px(px(18.))
+        .pt(px(6.))
+        .pb(px(4.))
+        .text_size(px(11.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme::TEXT_MUTED)
+        .child(label.to_uppercase())
+}
+
+fn page_header(title: &'static str, actions: Option<AnyElement>) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .h(px(48.))
+        .flex_shrink_0()
+        .px(px(20.))
+        .border_b_1()
+        .border_color(theme::BORDER_SUBTLE)
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+        .children(actions)
+}
+
+fn labeled_field(
+    label: &'static str,
+    help: &'static str,
+    input: &Entity<crate::input::TextInput>,
+    window: &Window,
+    cx: &gpui::App,
+) -> impl IntoElement {
+    let focused = input.focus_handle(cx).is_focused(window);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(label),
+        )
+        .child(
+            div()
+                .px(px(12.))
+                .py(px(9.))
+                .min_h(px(64.))
+                .rounded(px(8.))
+                .bg(theme::BG_SURFACE)
+                .border_1()
+                .border_color(if focused {
+                    theme::FOCUS_RING
+                } else {
+                    theme::BORDER
+                })
+                .child(input.clone()),
+        )
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(theme::TEXT_MUTED)
+                .child(help),
+        )
+}
+
+fn input_box(label: &'static str, input: &Entity<crate::input::TextInput>) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .child(
+            div()
+                .text_size(px(12.))
+                .text_color(theme::TEXT_SECONDARY)
+                .child(label),
+        )
+        .child(
+            div()
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(8.))
+                .bg(theme::BG_BASE)
+                .border_1()
+                .border_color(theme::BORDER)
+                .child(input.clone()),
+        )
+}
+
+fn centered(content: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .px(px(24.))
+        .child(content)
+}
+
+fn card() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .w(px(440.))
+        .max_w_full()
+        .px(px(28.))
+        .py(px(24.))
+        .rounded(px(12.))
+        .bg(theme::BG_SURFACE)
+        .border_1()
+        .border_color(theme::BORDER)
+}
+
+fn code_line(text: &'static str) -> impl IntoElement {
+    div()
+        .px(px(10.))
+        .py(px(6.))
+        .rounded(px(6.))
+        .bg(theme::BG_CODE)
+        .font_family(theme::MONO_FONT)
+        .text_size(px(13.))
+        .child(text)
+}
+
+fn render_connecting() -> impl IntoElement {
+    div()
+        .flex()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .text_color(theme::TEXT_SECONDARY)
+        .child("Connecting to the daemon…")
+}
+
+fn event_color(event: &str) -> Rgba {
     match event_line_tone(event) {
         EventLineTone::Success => theme::ACCENT_GREEN,
         EventLineTone::Failure => theme::ACCENT_RED,
@@ -237,819 +1621,19 @@ fn event_color(event: &str) -> gpui::Rgba {
     }
 }
 
-fn event_bg(_event: &str) -> gpui::Rgba {
-    theme::BG_SURFACE
+fn project_name(root: &str) -> String {
+    root.trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|name| !name.is_empty())
+        .unwrap_or(root)
+        .to_string()
 }
 
-pub fn render_task_detail(
-    task: Option<TaskSummary>,
-    events: &[String],
-    task_id: TaskId,
-    thinking: bool,
-    show_terminal: bool,
-    app_view: &WeakEntity<App>,
-) -> impl IntoElement {
-    let app_back = app_view.clone();
-    let app_cancel = app_view.clone();
-    let app_retry = app_view.clone();
-
-    let header = div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .px(px(16.))
-        .py(px(12.))
-        .gap(px(12.))
-        .child(
-            div()
-                .px(px(10.))
-                .py(px(5.))
-                .bg(theme::BG_SURFACE)
-                .rounded(px(6.))
-                .cursor_pointer()
-                .hover(|style| StyleRefinement {
-                    background: Some(theme::BG_HOVER.into()),
-                    ..style
-                })
-                .child(
-                    div()
-                        .text_color(theme::TEXT_PRIMARY)
-                        .text_size(px(13.))
-                        .child("← Back"),
-                )
-                .id("back-btn")
-                .on_click(
-                    move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
-                        app_back
-                            .update(cx, |app, cx| {
-                                app.navigate_to(Nav::TaskList, cx);
-                            })
-                            .ok();
-                    },
-                ),
-        );
-
-    let body = match task {
-        Some(task) => {
-            let desc = task.description.clone();
-            let kind = task.kind.clone();
-            let id_str = task.id.clone();
-            let created = task.created_at.clone();
-            let state_badge = render_state_badge(&task.state);
-
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .text_size(px(18.))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme::TEXT_PRIMARY)
-                                .child(desc),
-                        )
-                        .child(state_badge)
-                        .flex_1()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .gap(px(8.))
-                                .child(
-                                    div()
-                                        .px(px(10.))
-                                        .py(px(5.))
-                                        .bg(theme::ACCENT_RED)
-                                        .rounded(px(6.))
-                                        .cursor_pointer()
-                                        .hover(|style| StyleRefinement {
-                                            background: Some(theme::BG_HOVER.into()),
-                                            ..style
-                                        })
-                                        .child(
-                                            div()
-                                                .text_color(theme::TEXT_PRIMARY)
-                                                .text_size(px(13.))
-                                                .child("Cancel"),
-                                        )
-                                        .id("cancel-btn")
-                                        .on_click(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  cx: &mut gpui::App| {
-                                                app_cancel.update(cx, |app, cx| {
-                                                    app.cancel_task(task_id, cx);
-                                                })
-                                                .ok();
-                                            },
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .px(px(10.))
-                                        .py(px(5.))
-                                        .bg(theme::ACCENT_ORANGE)
-                                        .rounded(px(6.))
-                                        .cursor_pointer()
-                                        .hover(|style| StyleRefinement {
-                                            background: Some(theme::BG_HOVER.into()),
-                                            ..style
-                                        })
-                                        .child(
-                                            div()
-                                                .text_color(theme::TEXT_PRIMARY)
-                                                .text_size(px(13.))
-                                                .child("Retry"),
-                                        )
-                                        .id("retry-btn")
-                                        .on_click(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  cx: &mut gpui::App| {
-                                                app_retry.update(cx, |app, cx| {
-                                                    app.retry_task(task_id, cx);
-                                                })
-                                                .ok();
-                                            },
-                                        ),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .px(px(16.))
-                        .py(px(8.))
-                        .bg(theme::BG_SURFACE)
-                        .gap(px(32.))
-                        .child(
-                            div()
-                                .text_color(theme::TEXT_SECONDARY)
-                                .text_size(px(12.))
-                                .child(format!("Kind: {kind}")),
-                        )
-                        .child(
-                            div()
-                                .text_color(theme::TEXT_SECONDARY)
-                                .text_size(px(12.))
-                                .child(format!("ID: {id_str}")),
-                        )
-                        .child(
-                            div()
-                                .text_color(theme::TEXT_SECONDARY)
-                                .text_size(px(12.))
-                                .child(format!("Created: {created}")),
-                        ),
-                )
-                .child(if show_terminal {
-                    div()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .px(px(16.))
-                        .py(px(8.))
-                        .gap(px(4.))
-                        .children({
-                            let mut event_children: Vec<gpui::AnyElement> = Vec::new();
-                            if thinking {
-                                event_children.push(
-                                    div()
-                                        .px(px(8.))
-                                        .py(px(4.))
-                                        .bg(theme::ACCENT_ORANGE)
-                                        .rounded(px(4.))
-                                        .child(
-                                            div()
-                                                .text_size(px(12.))
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(theme::TEXT_PRIMARY)
-                                                .child("🧠 Agent thinking..."),
-                                        )
-                                        .into_any_element(),
-                                );
-                            }
-                            for event in events.iter() {
-                                let color = event_color(event);
-                                let bg = event_bg(event);
-                                event_children.push(
-                                    div()
-                                        .px(px(8.))
-                                        .py(px(4.))
-                                        .bg(bg)
-                                        .rounded(px(4.))
-                                        .child(
-                                            div()
-                                                .text_size(px(12.))
-                                                .text_color(color)
-                                                .child(event.clone()),
-                                        )
-                                        .into_any_element(),
-                                );
-                            }
-                            event_children
-                        })
-                        .id("event-list-scroll")
-                        .overflow_y_scroll()
-                        .into_any_element()
-                } else {
-                    div()
-                        .flex_1()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .text_color(theme::TEXT_SECONDARY)
-                                .text_size(px(13.))
-                                .child("Run with --verbose (-v) to show event log"),
-                        )
-                        .into_any_element()
-                })
-        }
-        None => div().flex_1().flex().items_center().justify_center().child(
-            div()
-                .text_color(theme::TEXT_SECONDARY)
-                .child("Task not found"),
-        ),
-    };
-
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(header)
-        .child(body)
-}
-
-pub fn render_submit_form(
-    description: &str,
-    targets: &str,
-    focus_field: FormField,
-    submitting: bool,
-    submit_message: Option<(bool, SharedString)>,
-    app_view: &WeakEntity<App>,
-) -> impl IntoElement {
-    let app_back = app_view.clone();
-    let app_cancel = app_view.clone();
-    let app_submit = app_view.clone();
-
-    let desc = SharedString::from(description.to_string());
-    let targets = SharedString::from(targets.to_string());
-
-    let desc_focused = focus_field == FormField::Description;
-    let targets_focused = focus_field == FormField::Targets;
-
-    let desc_border_color = if desc_focused {
-        theme::ACCENT_BLUE
-    } else {
-        theme::BORDER
-    };
-    let targets_border_color = if targets_focused {
-        theme::ACCENT_BLUE
-    } else {
-        theme::BORDER
-    };
-
-    let desc_content = if desc.is_empty() && !desc_focused {
-        SharedString::from("Describe what you want to accomplish...")
-    } else {
-        desc.clone()
-    };
-
-    let targets_content = if targets.is_empty() && !targets_focused {
-        SharedString::from("file1.rs\nfile2.rs\n...")
-    } else {
-        targets.clone()
-    };
-
-    let desc_text_color = if desc.is_empty() && !desc_focused {
-        theme::TEXT_MUTED
-    } else {
-        theme::TEXT_PRIMARY
-    };
-
-    let targets_text_color = if targets.is_empty() && !targets_focused {
-        theme::TEXT_MUTED
-    } else {
-        theme::TEXT_PRIMARY
-    };
-
-    let submit_disabled = submitting || desc.is_empty();
-    let submit_bg = if submit_disabled {
-        theme::BG_SURFACE
-    } else {
-        theme::ACCENT_BLUE
-    };
-    let submit_text_color = if submit_disabled {
-        theme::TEXT_MUTED
-    } else {
-        theme::TEXT_PRIMARY
-    };
-
-    let app_key = app_view.clone();
-
-    div()
-        .flex()
-        .flex_col()
-        .size_full()
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .px(px(16.))
-                .py(px(12.))
-                .gap(px(12.))
-                .child(
-                    div()
-                        .px(px(10.))
-                        .py(px(5.))
-                        .bg(theme::BG_SURFACE)
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .hover(|style| StyleRefinement {
-                            background: Some(theme::BG_HOVER.into()),
-                            ..style
-                        })
-                        .child(
-                            div()
-                                .text_color(theme::TEXT_PRIMARY)
-                                .text_size(px(13.))
-                                .child("← Back"),
-                        )
-                        .id("submit-back-btn")
-                        .on_click(
-                            move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
-                                app_back.update(cx, |app, cx| {
-                                    app.reset_form(cx);
-                                    app.navigate_to(Nav::TaskList, cx);
-                                })
-                                .ok();
-                            },
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(18.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme::TEXT_PRIMARY)
-                        .child("New Task"),
-                ),
-        )
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .px(px(32.))
-                .py(px(24.))
-                .gap(px(16.))
-                .max_w(px(600.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .text_color(if desc_focused { theme::ACCENT_BLUE } else { theme::TEXT_SECONDARY })
-                                .text_size(px(12.))
-                                .child("Description"),
-                        )
-                        .child(
-                            div()
-                                .px(px(12.))
-                                .py(px(8.))
-                                .bg(theme::BG_SURFACE)
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(desc_border_color)
-                                .child(
-                                    div()
-                                        .text_color(desc_text_color)
-                                        .text_size(px(14.))
-                                        .child(desc_content),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .text_color(if targets_focused { theme::ACCENT_BLUE } else { theme::TEXT_SECONDARY })
-                                .text_size(px(12.))
-                                .child("Targets (one per line)"),
-                        )
-                        .child(
-                            div()
-                                .px(px(12.))
-                                .py(px(8.))
-                                .bg(theme::BG_SURFACE)
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(targets_border_color)
-                                .child(
-                                    div()
-                                        .text_color(targets_text_color)
-                                        .text_size(px(14.))
-                                        .child(targets_content),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .gap(px(12.))
-                                .child(
-                                    div()
-                                        .px(px(16.))
-                                        .py(px(8.))
-                                        .bg(theme::BG_SURFACE)
-                                        .rounded(px(6.))
-                                        .cursor_pointer()
-                                        .hover(|style| StyleRefinement {
-                                            background: Some(theme::BG_HOVER.into()),
-                                            ..style
-                                        })
-                                        .child(
-                                            div()
-                                                .text_color(theme::TEXT_PRIMARY)
-                                                .text_size(px(14.))
-                                                .child("Cancel"),
-                                        )
-                                        .id("submit-cancel-btn")
-                                        .on_click(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  cx: &mut gpui::App| {
-                                                app_cancel.update(cx, |app, cx| {
-                                                    app.reset_form(cx);
-                                                    app.navigate_to(Nav::TaskList, cx);
-                                                })
-                                                .ok();
-                                            },
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .px(px(16.))
-                                        .py(px(8.))
-                                        .bg(submit_bg)
-                                        .rounded(px(6.))
-                                        .cursor_pointer()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .hover(|style| StyleRefinement {
-                                            background: Some(theme::BG_HOVER.into()),
-                                            ..style
-                                        })
-                                        .child(
-                                            div()
-                                                .text_color(submit_text_color)
-                                                .text_size(px(14.))
-                                                .child(if submitting {
-                                                    SharedString::from("Submitting...")
-                                                } else {
-                                                    SharedString::from("Submit Task")
-                                                }),
-                                        )
-                                        .id("submit-task-btn")
-                                        .on_click(
-                                            move |_event: &ClickEvent,
-                                                  _window: &mut Window,
-                                                  cx: &mut gpui::App| {
-                                                app_submit.update(cx, |app, cx| {
-                                                    app.do_submit(cx);
-                                                })
-                                                .ok();
-                                            },
-                                        ),
-                                ),
-                        )
-                        .children(submit_message.map(|(is_err, msg)| {
-                            let color = if is_err { theme::ACCENT_RED } else { theme::ACCENT_GREEN };
-                            div()
-                                .px(px(12.))
-                                .py(px(6.))
-                                .bg(color)
-                                .rounded(px(4.))
-                                .child(
-                                    div()
-                                        .text_color(theme::TEXT_PRIMARY)
-                                        .text_size(px(12.))
-                                        .child(msg.clone()),
-                                )
-                        })),
-                ),
-        )
-        .id("submit-form-root")
-        .capture_key_down(move |event: &KeyDownEvent, _window: &mut Window, cx: &mut gpui::App| {
-            app_key.update(cx, |app, cx| {
-                match event.keystroke.key.as_str() {
-                    "tab" => {
-                        app.cycle_focus(cx);
-                    }
-                    "enter" => {
-                        app.do_submit(cx);
-                    }
-                    "escape" => {
-                        app.reset_form(cx);
-                        app.navigate_to(Nav::TaskList, cx);
-                    }
-                    _ => {
-                        if let Some(edit) = text_edit_from_key(event) {
-                            app.edit_form(edit, cx);
-                        }
-                    }
-                }
-            }).ok();
-        })
-}
-
-pub fn render_disconnected(app_view: &WeakEntity<App>) -> impl IntoElement {
-    let app_retry = app_view.clone();
-    let app_manual = app_view.clone();
-
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .size_full()
-        .gap(px(12.))
-        .child(
-            div()
-                .text_size(px(24.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(theme::ACCENT_ORANGE)
-                .child("koteli Daemon Not Running"),
-        )
-        .child(
-            div()
-                .text_size(px(14.))
-                .text_color(theme::TEXT_SECONDARY)
-                .child("Start the daemon with: kotelid"),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .gap(px(12.))
-                .child(
-                    div()
-                        .px(px(16.))
-                        .py(px(8.))
-                        .bg(theme::ACCENT_BLUE)
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .hover(|style| StyleRefinement {
-                            background: Some(theme::BG_HOVER.into()),
-                            ..style
-                        })
-                        .child(
-                            div()
-                                .text_color(theme::TEXT_PRIMARY)
-                                .text_size(px(14.))
-                                .child("Retry (default)"),
-                        )
-                        .id("retry-btn")
-                        .on_click(
-                            move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
-                                app_retry
-                                    .update(cx, |app, cx| {
-                                        app.retry_connect(cx);
-                                    })
-                                    .ok();
-                            },
-                        ),
-                )
-                .child(
-                    div()
-                        .px(px(16.))
-                        .py(px(8.))
-                        .bg(theme::BG_SURFACE)
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .hover(|style| StyleRefinement {
-                            background: Some(theme::BG_HOVER.into()),
-                            ..style
-                        })
-                        .child(
-                            div()
-                                .text_color(theme::TEXT_PRIMARY)
-                                .text_size(px(14.))
-                                .child("Manual Connect"),
-                        )
-                        .id("manual-btn")
-                        .on_click(
-                            move |_event: &ClickEvent, _window: &mut Window, cx: &mut gpui::App| {
-                                app_manual
-                                    .update(cx, |app, cx| {
-                                        app.open_manual_dialog(cx);
-                                    })
-                                    .ok();
-                            },
-                        ),
-                ),
-        )
-}
-
-pub fn render_manual_dialog(
-    manual_port: &str,
-    manual_path: &str,
-    manual_focus: ManualField,
-    app_view: &WeakEntity<App>,
-) -> impl IntoElement {
-    let app_connect = app_view.clone();
-    let app_back = app_view.clone();
-    let app_key = app_view.clone();
-
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .size_full()
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(16.))
-                .px(px(32.))
-                .py(px(24.))
-                .bg(theme::BG_SURFACE)
-                .rounded(px(8.))
-                .border_1()
-                .border_color(theme::BORDER)
-                .child(
-                    div()
-                        .text_size(px(18.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme::TEXT_PRIMARY)
-                        .child("Manual Connect"),
-                )
-                .child(
-                    div()
-                        .text_color(theme::TEXT_SECONDARY)
-                        .text_size(px(12.))
-                        .child("Enter a port number or path to daemon.json:"),
-                )
-                .child(
-                    div()
-                        .px(px(12.))
-                        .py(px(8.))
-                        .bg(theme::BG_BASE)
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(if manual_focus == ManualField::Port {
-                            theme::ACCENT_BLUE
-                        } else {
-                            theme::BORDER
-                        })
-                        .child(
-                            div()
-                                .text_color(theme::TEXT_PRIMARY)
-                                .text_size(px(14.))
-                                .child(format!("Port: {manual_port}")),
-                        ),
-                )
-                .child(
-                    div()
-                        .px(px(12.))
-                        .py(px(8.))
-                        .bg(theme::BG_BASE)
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(if manual_focus == ManualField::FilePath {
-                            theme::ACCENT_BLUE
-                        } else {
-                            theme::BORDER
-                        })
-                        .child(
-                            div()
-                                .text_color(theme::TEXT_PRIMARY)
-                                .text_size(px(14.))
-                                .child(format!("Path: {manual_path}")),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .px(px(16.))
-                                .py(px(8.))
-                                .bg(theme::BG_SURFACE)
-                                .rounded(px(6.))
-                                .cursor_pointer()
-                                .hover(|style| StyleRefinement {
-                                    background: Some(theme::BG_HOVER.into()),
-                                    ..style
-                                })
-                                .child(
-                                    div()
-                                        .text_color(theme::TEXT_PRIMARY)
-                                        .text_size(px(14.))
-                                        .child("Back"),
-                                )
-                                .id("manual-back-btn")
-                                .on_click(
-                                    move |_event: &ClickEvent,
-                                          _window: &mut Window,
-                                          cx: &mut gpui::App| {
-                                        app_back
-                                            .update(cx, |app, cx| {
-                                                app.close_manual_dialog(cx);
-                                            })
-                                            .ok();
-                                    },
-                                ),
-                        )
-                        .child(
-                            div()
-                                .px(px(16.))
-                                .py(px(8.))
-                                .bg(theme::ACCENT_BLUE)
-                                .rounded(px(6.))
-                                .cursor_pointer()
-                                .hover(|style| StyleRefinement {
-                                    background: Some(theme::BG_HOVER.into()),
-                                    ..style
-                                })
-                                .child(
-                                    div()
-                                        .text_color(theme::TEXT_PRIMARY)
-                                        .text_size(px(14.))
-                                        .child("Connect"),
-                                )
-                                .id("manual-connect-btn")
-                                .on_click(
-                                    move |_event: &ClickEvent,
-                                          _window: &mut Window,
-                                          cx: &mut gpui::App| {
-                                        app_connect
-                                            .update(cx, |app, cx| {
-                                                app.connect_manual(cx);
-                                            })
-                                            .ok();
-                                    },
-                                ),
-                        ),
-                )
-                .id("manual-dialog-root")
-                .capture_key_down(
-                    move |event: &KeyDownEvent, _window: &mut Window, cx: &mut gpui::App| {
-                        app_key
-                            .update(cx, |app, cx| match event.keystroke.key.as_str() {
-                                "escape" => {
-                                    app.close_manual_dialog(cx);
-                                }
-                                "tab" => {
-                                    app.cycle_manual_focus(cx);
-                                }
-                                "enter" => {
-                                    app.connect_manual(cx);
-                                }
-                                _ => {
-                                    if let Some(edit) = text_edit_from_key(event) {
-                                        app.edit_manual(edit, cx);
-                                    }
-                                }
-                            })
-                            .ok();
-                    },
-                ),
-        )
-}
-
-pub fn render_connecting() -> impl IntoElement {
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .size_full()
-        .child(
-            div()
-                .text_size(px(18.))
-                .text_color(theme::TEXT_SECONDARY)
-                .child("Connecting to daemon..."),
-        )
+fn compact_count(value: u64) -> String {
+    match value {
+        0..=999 => value.to_string(),
+        1_000..=999_999 => format!("{:.1}k", value as f64 / 1_000.0),
+        _ => format!("{:.1}M", value as f64 / 1_000_000.0),
+    }
 }

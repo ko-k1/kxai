@@ -2,6 +2,7 @@
 #![recursion_limit = "512"]
 
 mod app;
+mod input;
 mod theme;
 mod views;
 
@@ -57,30 +58,38 @@ fn main() {
     let _guard = rt.enter();
 
     Application::new().run(move |cx: &mut gpui::App| {
+        input::bind_keys(cx);
+        app::bind_keys(cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::centered(
                     Size {
-                        width: px(1024.),
-                        height: px(720.),
+                        width: px(1200.),
+                        height: px(800.),
                     },
                     cx,
                 )),
+                window_min_size: Some(Size {
+                    width: px(720.),
+                    height: px(480.),
+                }),
                 titlebar: Some(TitlebarOptions {
                     title: Some("koteli".into()),
                     appears_transparent: false,
                     ..Default::default()
                 }),
+                app_id: Some("koteli".into()),
                 ..Default::default()
             },
-            |_window, cx| {
+            |window, cx| {
                 cx.new(|cx| {
-                    let mut app = App::new(verbose);
+                    let mut app = App::new(verbose, window, cx);
                     app.connect(cx);
                     app
                 })
             },
         )
         .expect("failed to open window");
+        cx.activate(true);
     });
 }

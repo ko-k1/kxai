@@ -3,6 +3,20 @@
 ## [Unreleased]
 
 ### Added
+- **Agent chat in `koteli-gui`** (`apps/gui/src/{model,gateway,app,views,input,theme,main}.rs`,
+  `apps/gui/Cargo.toml`): the GUI is now a desktop coding-agent client in the style
+  of Codex and OpenCode desktop: a thread sidebar, a streamed transcript, and a
+  composer. Each thread runs daemon agent turns (`chat_agent.start` plus
+  `chat_session.attach`, re-attaching after a lost connection), renders tool calls,
+  reasoning, and fenced code, and answers approvals in place (allow once, allow for
+  the session, deny). Turns can be stopped with `Esc` and safe failed turns retried;
+  turns keep running while another thread is open. A new IME-aware, multi-line GPUI
+  text input (`input.rs`) replaces key-down handlers that never received focus, so
+  typing now works in the composer, the task form, and the manual-connect dialog.
+  The task list, detail, and submit views are restyled and kept. Threads are held
+  in memory only. `serde_json` moves from a dev-dependency to a dependency of
+  `koteli-gui` to read tool-call arguments. See
+  [Interaction Model](docs/agents/interaction-model.md#gui-koteli-gui).
 - **`koteli-gui` on Linux** (`apps/gui/Cargo.toml`, `apps/gui/src/main.rs`, `flake.nix`,
   `.envrc`): on Linux and FreeBSD the GPUI client enables the `wayland` and `x11`
   backends, so it opens a window instead of falling back to GPUI's headless client.
