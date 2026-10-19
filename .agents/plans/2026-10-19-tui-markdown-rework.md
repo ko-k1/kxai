@@ -27,6 +27,42 @@ HTML blocks, half-streamed tables) renders as written.
 - Inline HTML stripping turns `Vec<String>` into `Vec`; HTML blocks print their
   markdown literally; a table header shows as raw pipes until its delimiter row arrives.
 
+### Second pass (2026-10-19, release build, 450-entry / 887 KB restored session, 140x45)
+
+| Measurement | Result |
+|---|---|
+| syntect init (first highlighted render) | ~47 ms |
+| Final render of one 6 KB answer (40-line Rust block) | 24.6 ms, of which plain markdown is 0.9 ms |
+| Restored session first draw, 8-entry window | 75–130 ms |
+| Same session, whole history (`visible_entry_start = 0`) | 3.8 s |
+| Warm redraw with no change (whole history) | 0.74 ms |
+| Streaming 11 KB in 60-byte chunks, plain code | 202 frames, p50 2.0 ms, total 0.4 s |
+| Final re-render at stream end | 50–58 ms single frame |
+| `append_chat_message` on the 887 KB session | 1.7 ms |
+
+- Syntax highlighting is ~96% of render cost, so the 8-entry window exists to
+  hide a multi-second first draw. Removing it alone would freeze the UI.
+- Streaming code is plain by design (`MarkdownRenderMode::Streaming` in
+  `render_code_block`); highlight appears only at the Final re-render.
+- Any width change (resize, split, sidebar) re-renders every revealed entry
+  synchronously: after scrolling to the top of a long session, a resize costs
+  the full-history first draw again.
+- Scrollbar: `max_scroll` counts only the revealed window, so the thumb
+  measures the last 8 entries. Dragging it to the top does not reveal older
+  entries (only `scroll_up` at row 0 does), and PageUp/PageDown move 2 rows.
+- `▶️` (U+25B6 U+FE0F): ratatui and our wrapper agree on 2 cells. Terminals
+  do not: kitty and ghostty draw 2; wcwidth-style terminals (tmux, screen,
+  foot's default, alacritty, WezTerm's default `unicode_version`) draw 1, so the
+  skip cell keeps a stale glyph. A text-default symbol a terminal draws wide
+  (ambiguous-width setting) shifts the rest of the row instead. koteli does no
+  terminal width detection.
+- Session append I/O is not a measurable stall at this size; P4 drops in priority.
+
+opentui width handling (`packages/native/src/terminal.zig`, `renderer.zig`):
+DECRQM `?2027` plus XTVERSION and env (`TMUX`, `STY`, `TERM_PROGRAM`) pick a
+`wcwidth` or `unicode` width table; kitty gets OSC 66 explicit widths; tmux,
+screen, and alacritty get an explicit cursor move after each grapheme cluster.
+
 Reference design: opentui (`packages/core/src/renderables/{markdown-parser,Markdown,Code}.ts`)
 reuses unchanged top-level tokens and re-lexes only the tail (last 2 blocks
 unstable), highlights code in a worker with snapshot ids while showing the last
@@ -38,9 +74,10 @@ result, renders unknown inline HTML as text, and culls the scroll viewport.
 |---|---|---|
 | P0 | Benchmarks for large Final renders, streamed prefixes, and restored transcripts; p99 draw time in the render metrics log | `apps/tui/benches/phase0.rs`, `apps/tui/src/runtime/schedule.rs` |
 | P1 | Unknown inline HTML renders as text; HTML blocks render their contents as markdown; a streaming table header renders as a table before its delimiter row arrives | `apps/tui/src/markdown/{mod,sanitize}.rs` |
+| P1.5 | Wide-grapheme guard in a backend wrapper: before a non-ASCII grapheme, blank its skip cell, then move the cursor explicitly past it; optional `ui.unicode_width = auto\|unicode\|wcwidth` that drops U+FE0F after text-default symbols under `wcwidth` | `runtime.rs` (backend), `markdown/sanitize.rs` |
 | P2 | Incremental top-level block parse with per-block cache, render worker with revision-checked results, per-line syntect state for streaming code | `markdown/*`, `view/chat.rs`, `view/chat/messages.rs`, `runtime.rs` |
-| P3 | Virtualized transcript with height index and entry-anchored scroll; remove the 8-entry window | `view/chat.rs`, `model/chat/{mod,session,input}.rs` |
-| P4 | Append-only `messages.jsonl` with torn-line recovery; session I/O off the UI thread | `session/{messages,persistence}.rs`, `app/chat/sync.rs` |
+| P3 | Virtualized transcript with height index (estimated for unrendered entries) and entry-anchored scroll; remove the 8-entry window; scrollbar and drag span the whole transcript; PageUp/PageDown move a page; resize re-lays out only near the viewport | `view/chat.rs`, `model/chat/{mod,session,input}.rs` |
+| P4 (low priority: 1.7 ms measured) | Append-only `messages.jsonl` with torn-line recovery; session I/O off the UI thread | `session/{messages,persistence}.rs`, `app/chat/sync.rs` |
 
 Each step is its own session with its own plan and agreement. P2 needs a plan
 review before code (more than two files, behavior change). P4 changes how a
@@ -67,3 +104,7 @@ persisted file is written: ask before it and follow rules/compatibility.md.
   recursion), `complete_streaming_table_header` reads only the last three
   lines. Benches unchanged (stream and restore p > 0.05). Gate passed (Linux).
   Next: P2 plan.
+- 2026-10-19 — Second pass after user report (stale "older" history, scrollbar
+  size, broken `▶️`, no streaming highlight, render delay). Findings and P1.5
+  added above; P2 now also removes the stream-end hitch, P3 also fixes the
+  scrollbar, paging, and resize freezes. Next: agree on P1.5 and the P2 plan.
