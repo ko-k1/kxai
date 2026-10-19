@@ -186,8 +186,9 @@ with terminal-native styling. Unknown HTML tags such as the `<String>` in
 `Vec<String>` stay as text, HTML blocks render their contents as markdown,
 and a streaming table header renders as a table before its delimiter row
 arrives. A grapheme of several code points (`▶️`, keycaps, ZWJ
-sequences) is drawn with its trailing cells blanked and an explicit cursor
-move after it, so terminals that size it differently keep their rows aligned.
+sequences) is drawn with its trailing cells blanked first, the trailing cells
+ratatui's diff sends after it dropped, and an explicit cursor move past it, so
+terminals that size it differently keep their rows aligned while scrolling.
 Code blocks are syntax-highlighted while they stream; highlighted lines are
 cached by syntax and preceding lines, and a streaming answer re-renders only
 the top-level blocks that changed. The transcript renders only the entries in view and

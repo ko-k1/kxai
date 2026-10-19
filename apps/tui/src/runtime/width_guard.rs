@@ -1,6 +1,7 @@
 //! Terminal output that survives grapheme-width disagreements.
 
 use std::iter;
+use std::ops::Range;
 
 use ratatui::backend::{Backend, ClearType, WindowSize};
 use ratatui::buffer::{Cell, CellWidth};
@@ -14,11 +15,13 @@ use ratatui::layout::{Position, Size};
 /// kitty and ghostty draw `▶️` two cells wide, while tmux, screen, foot,
 /// alacritty, and WezTerm's default draw it one cell wide. A narrower terminal
 /// never paints the skipped cell, so it keeps the previous frame's glyph; a
-/// wider one shifts the rest of the row. Such a grapheme is drawn in its own
-/// run: its trailing cells are blanked first, then the grapheme overwrites as
-/// many as the terminal gives it, and the next cell opens a new run, so the
-/// inner backend moves the cursor there explicitly instead of trusting the
-/// terminal's advance. Single code points (ASCII, CJK, most emoji), on which
+/// wider one shifts the rest of the row (ratatui's diff also prints the
+/// trailing cell of a VS16 grapheme where the cursor happens to be). Such a
+/// grapheme is drawn in its own run: its trailing cells are blanked first,
+/// then the grapheme overwrites as many as the terminal gives it; trailing
+/// cells the diff sends after it are dropped, and the next cell opens a new
+/// run, so the inner backend moves the cursor there explicitly instead of
+/// trusting the terminal's advance. Single code points (ASCII, CJK, most emoji), on which
 /// terminals agree, keep the one-run path.
 pub(crate) struct WidthGuardBackend<B> {
     inner: B,
@@ -49,7 +52,21 @@ impl<B: Backend> Backend for WidthGuardBackend<B> {
         I: Iterator<Item = (u16, u16, &'a Cell)>,
     {
         let mut run: Vec<(u16, u16, &'a Cell)> = Vec::new();
+        // Cells hidden under the last disputed grapheme: its row and columns.
+        let mut covered: Option<(u16, Range<u16>)> = None;
         for (x, y, cell) in content {
+            // WHY: for a VS16 grapheme ratatui's diff also sends the trailing
+            // cell, right after the grapheme and without a cursor move. Printed,
+            // it lands past a two-cell glyph and shifts the row, or, after an
+            // explicit move, overwrites the glyph's right half, which kitty
+            // answers by erasing the glyph. It was blanked before the grapheme.
+            if covered
+                .as_ref()
+                .is_some_and(|(row, columns)| *row == y && columns.contains(&x))
+            {
+                continue;
+            }
+            covered = None;
             if !has_disputed_width(cell.symbol()) {
                 run.push((x, y, cell));
                 continue;
@@ -61,6 +78,8 @@ impl<B: Backend> Backend for WidthGuardBackend<B> {
             // row stays one surface where a narrow terminal leaves it showing.
             let mut blank = Cell::EMPTY;
             blank.set_style(cell.style());
+            let end = x.saturating_add(cell.cell_width());
+            covered = Some((y, x.saturating_add(1)..end));
             let trailing = (1..cell.cell_width()).map(|offset| (x.saturating_add(offset), y));
             self.inner.draw(
                 trailing
@@ -126,6 +145,7 @@ mod tests {
     use ratatui::text::{Line, Span};
 
     use super::*;
+    use crate::runtime::terminal_model::{TerminalWidths, replay_frames};
 
     /// Records every `draw` call as the runs the backend received.
     #[derive(Default)]
@@ -223,6 +243,37 @@ mod tests {
         assert_eq!(symbols(&runs[2]), [(3, "b")]);
         assert_eq!(symbols(&runs[3]), [(5, " "), (4, "1️⃣")]);
         assert_eq!(symbols(&runs[4]), [(6, "c")]);
+    }
+
+    /// Each frame puts a VS16 grapheme where the last one had other text, as
+    /// scrolling does, so ratatui's diff also emits the grapheme's trailing
+    /// cell.
+    const SCROLLED_FRAMES: [&str; 4] = ["abcdefghij", "a▶️cdefghi", "xyz", "q▶️rs1️⃣t"];
+
+    fn assert_scrolled_rows_hold(widths: TerminalWidths) {
+        let frames: Vec<Buffer> = SCROLLED_FRAMES
+            .iter()
+            .map(|frame| buffer_of(frame, 12))
+            .collect();
+        for end in 1..=frames.len() {
+            let terminal = replay_frames(&frames[..end], widths);
+            assert_eq!(
+                terminal.rows(),
+                terminal.expected_rows(&frames[end - 1]),
+                "{widths:?} after frame {}",
+                end - 1
+            );
+        }
+    }
+
+    #[test]
+    fn scrolling_vs16_graphemes_keeps_rows_on_a_per_cluster_terminal() {
+        assert_scrolled_rows_hold(TerminalWidths::PerCluster);
+    }
+
+    #[test]
+    fn scrolling_vs16_graphemes_keeps_rows_on_a_per_code_point_terminal() {
+        assert_scrolled_rows_hold(TerminalWidths::PerCodePoint);
     }
 
     #[test]
