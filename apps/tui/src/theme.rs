@@ -120,8 +120,8 @@ const BUILTIN_THEMES: &[NamedTheme] = &[
         colors: Theme {
             background: Color::Reset,
             ..Theme::from_palette(rgb_palette([
-                0x0d1117, 0x161b22, 0x21262d, 0x30363d, 0xe6edf3, 0x8b949e, 0x5f3efb, 0x00ffff,
-                0x3fb950, 0xd29922, 0xf85149,
+                0x0d1117, 0x161b22, 0x21262d, 0x30363d, 0xe6edf3, 0x8b949e, 0x9c73d9, 0x819dd6,
+                0x66d49d, 0xdea266, 0xd15e86,
             ]))
         },
     },

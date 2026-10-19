@@ -127,6 +127,11 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **Softer `default` TUI theme** (`apps/tui/src/theme.rs`): the accent, secondary
+  accent, success, warning, and error colors change from saturated violet `#5f3efb`,
+  cyan `#00ffff`, `#3fb950`, `#d29922`, and `#f85149` to muted `#9c73d9`, `#819dd6`,
+  `#66d49d`, `#dea266`, and `#d15e86`. Background, surface, border, and text colors
+  are unchanged, and the other built-in themes are untouched.
 - **Agent instructions live in `.agents/`** (`AGENTS.md`, `.agents/`):
   `AGENTS.md` is now a short project summary with the hard rules every task
   needs, the main commands, and a task-to-file routing table into `.agents/` —
