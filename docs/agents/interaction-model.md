@@ -9,8 +9,9 @@ reading_order: 8
 
 # Interaction Model
 
-Status: **Current daemon, CLI, TUI, GUI-task, TCP, and HTTP boundaries** as of
-2026-07-26. Web/GUI graph and GUI chat capabilities are Future.
+Status: **Current daemon, CLI, TUI, GUI chat and task, TCP, and HTTP
+boundaries** as of 2026-10-19. Web/GUI graph capabilities and GUI conversation
+persistence are Future.
 
 ## Design Principle
 
@@ -205,13 +206,32 @@ guide](../migrations/phase-12-compatibility-release.md)).
 
 ## GUI (`koteli-gui`)
 
-GPUI desktop app, Windows-gated: pure model/reducer with a fakeable gateway
-covering connection generations, manual endpoints, task ops, bounded
-event/reasoning retention, and visible failures. `model.rs` owns pure
-state/effects, `gateway.rs` the active complete endpoint and typed ops,
-`app.rs` the GPUI translation; task list/detail/submit/connection views are
-implemented with events bounded to 256 and history to 200 entries. Chat and
-node-graph views are Future.
+GPUI desktop app for Windows and Linux (Wayland/X11), laid out like a desktop
+coding agent: a thread sidebar, a transcript, and a composer.
+
+- **Threads.** Each thread is one daemon conversation (`conversation_id`). A
+  prompt starts a daemon-run agent turn (`chat_agent.start`, root `.`, the
+  default profile, `allow_destructive: false`) and the GUI follows its session
+  (`chat_session.attach`), re-attaching up to three times after a lost
+  connection. The transcript shows streamed text with fenced code blocks,
+  collapsible reasoning, tool-call cards with bounded output (20,000 chars,
+  50 progress lines), and approval cards (allow once, allow for the session,
+  deny) answered with `chat_agent.confirm`. The `Transcript` event's messages
+  become the next turn's history; a failed turn the daemon marks safe offers
+  Retry. Stop (`Esc`) cancels with `chat_session.cancel`. Turns keep running in
+  background threads; the sidebar marks running, approval-needed, and failed
+  threads. Threads live in memory only and are lost when the window closes.
+- **Input.** Fields are focusable, IME-aware GPUI text inputs: `Enter` sends,
+  `Shift+Enter` adds a line, `Tab` moves between form fields, and clipboard and
+  selection keys use the platform modifier. `Ctrl+N` opens a new thread,
+  `Ctrl+T` the background tasks, `Ctrl+L` the composer.
+- **Tasks.** Task list/detail/submit and the manual connection dialog remain;
+  the event log needs `--verbose`.
+
+`model.rs` owns pure state and effects, `gateway.rs` the active endpoint and
+typed ops, `input.rs` the text field, and `app.rs`/`views.rs` the GPUI
+translation. Event forwarding and agent steps are bounded to 256 and event
+history to 200 entries. Node-graph views are Future.
 
 ## HTTP API (REST + SSE)
 

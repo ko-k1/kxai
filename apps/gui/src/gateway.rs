@@ -1,15 +1,30 @@
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use koteli_client::{ClientError, DaemonClient, DaemonEndpoint, EventStream};
-use koteli_protocol::{EventFrame, SubmitTaskParams, SubscribeFilter, TaskSummary};
+use koteli_protocol::{
+    ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction, ChatSessionDelta,
+    ChatSessionStartResult, EventFrame, SubmitTaskParams, SubscribeFilter, TaskSummary,
+};
 use koteli_shared::id::TaskId;
 use tokio::sync::{Mutex, mpsc, watch};
 
 use crate::model::ConnectionTarget;
 
 pub const EVENT_FORWARD_CAPACITY: usize = 256;
+/// Bound on agent steps buffered between the daemon and the window.
+pub const AGENT_EVENT_CAPACITY: usize = 256;
+
+/// How often a lost attachment to an agent turn is re-established, and the
+/// pause before each try.
+///
+/// WHY: the daemon runs the turn whether or not this window watches, so a
+/// dropped connection is not the turn failing. Bounded, so a daemon that is
+/// really gone still ends the turn within about a second.
+const REATTACH_ATTEMPTS: u32 = 3;
+const REATTACH_BACKOFF: Duration = Duration::from_millis(250);
 
 pub enum GatewayEvent {
     Frame(Box<EventFrame>),
@@ -29,6 +44,31 @@ pub trait DaemonGateway: Send + Sync {
     async fn cancel_task(&self, task_id: &TaskId) -> Result<(), ClientError>;
 
     async fn retry_task(&self, task_id: &TaskId) -> Result<(), ClientError>;
+
+    /// Start a daemon-run agent turn; the daemon owns its tool loop.
+    async fn start_agent_turn(
+        &self,
+        params: ChatAgentStartParams,
+    ) -> Result<ChatSessionStartResult, ClientError>;
+
+    /// Relay one agent session's steps from `cursor` until the turn ends.
+    async fn follow_agent_turn(
+        &self,
+        session_id: String,
+        cursor: u64,
+        events: mpsc::Sender<ChatAgentEvent>,
+    ) -> Result<(), ClientError>;
+
+    /// Answer a parked confirmation; `false` means the turn stopped waiting.
+    async fn answer_confirmation(
+        &self,
+        session_id: &str,
+        confirmation_id: &str,
+        action: ChatConfirmationAction,
+    ) -> Result<bool, ClientError>;
+
+    /// Cancel the running turn of a conversation.
+    async fn cancel_conversation(&self, conversation_id: &str) -> Result<(), ClientError>;
 }
 
 pub struct ClientDaemonGateway {
@@ -92,6 +132,117 @@ impl DaemonGateway for ClientDaemonGateway {
     async fn retry_task(&self, task_id: &TaskId) -> Result<(), ClientError> {
         self.client.lock().await.retry_task(task_id).await
     }
+
+    async fn start_agent_turn(
+        &self,
+        params: ChatAgentStartParams,
+    ) -> Result<ChatSessionStartResult, ClientError> {
+        // WHY: a fresh connection, so a long turn start never holds the
+        // shared client that task refreshes and cancels use.
+        DaemonClient::connect_endpoint(self.endpoint.clone())
+            .await?
+            .chat_agent_start(params)
+            .await
+    }
+
+    async fn follow_agent_turn(
+        &self,
+        session_id: String,
+        cursor: u64,
+        events: mpsc::Sender<ChatAgentEvent>,
+    ) -> Result<(), ClientError> {
+        let client = DaemonClient::connect_endpoint(self.endpoint.clone()).await?;
+        let mut next_cursor = cursor;
+        let mut failures = 0;
+        loop {
+            let attached_at = next_cursor;
+            let (delta_tx, delta_rx) = mpsc::channel(AGENT_EVENT_CAPACITY);
+            let attach = client.chat_session_attach_sequenced(&session_id, attached_at, delta_tx);
+            let relay = relay_agent_steps(delta_rx, &events);
+            let (attached, (relayed_to, listening)) = tokio::join!(attach, relay);
+            next_cursor = next_cursor.max(relayed_to.unwrap_or(next_cursor));
+            if !listening {
+                return Ok(());
+            }
+            let error = match attached {
+                Ok(_) => return Ok(()),
+                Err(error) => error,
+            };
+            // Only consecutive failures count: an attachment that relayed
+            // anything proved the daemon reachable.
+            failures = if next_cursor > attached_at {
+                1
+            } else {
+                failures + 1
+            };
+            if !is_lost_attachment(&error) || failures > REATTACH_ATTEMPTS {
+                return Err(error);
+            }
+            tokio::time::sleep(REATTACH_BACKOFF).await;
+            // Past a replay gap the session keeps only newer steps; the
+            // transcript that ends the turn restores the conversation anyway.
+            if let Ok(mut probe) = DaemonClient::connect_endpoint(self.endpoint.clone()).await
+                && let Ok(state) = probe.chat_session_get(&session_id).await
+            {
+                next_cursor = next_cursor.max(state.oldest_cursor);
+            }
+        }
+    }
+
+    async fn answer_confirmation(
+        &self,
+        session_id: &str,
+        confirmation_id: &str,
+        action: ChatConfirmationAction,
+    ) -> Result<bool, ClientError> {
+        let result = self
+            .client
+            .lock()
+            .await
+            .chat_agent_confirm(session_id, confirmation_id, action)
+            .await?;
+        Ok(result.delivered)
+    }
+
+    async fn cancel_conversation(&self, conversation_id: &str) -> Result<(), ClientError> {
+        self.client
+            .lock()
+            .await
+            .chat_session_cancel(conversation_id)
+            .await?;
+        Ok(())
+    }
+}
+
+/// Forward the agent steps of one attachment.
+///
+/// Returns the cursor after the last relayed delta, and `false` once the
+/// window stopped listening; keeps draining then so the attachment can reach
+/// its final frame instead of blocking on a full channel.
+async fn relay_agent_steps(
+    mut deltas: mpsc::Receiver<ChatSessionDelta>,
+    events: &mpsc::Sender<ChatAgentEvent>,
+) -> (Option<u64>, bool) {
+    let mut relayed_to = None;
+    let mut listening = true;
+    while let Some(delta) = deltas.recv().await {
+        relayed_to = Some(delta.cursor.saturating_add(1));
+        // Text-only deltas belong to plain completions; an agent session
+        // carries every step in `event`.
+        let Some(event) = delta.event else { continue };
+        if listening && events.send(*event).await.is_err() {
+            listening = false;
+        }
+    }
+    (relayed_to, listening)
+}
+
+/// Whether an attachment ended without its turn ending.
+fn is_lost_attachment(error: &ClientError) -> bool {
+    matches!(
+        error,
+        ClientError::Io(_) | ClientError::ConnectionClosed | ClientError::ConnectionRefused(_)
+    )
 }
 
 pub async fn forward_events(
@@ -201,5 +352,145 @@ mod tests {
 
         assert_eq!(gateway.endpoint(), &endpoint);
         server.await.unwrap();
+    }
+
+    /// How a fake daemon answers `chat_session.attach`.
+    #[derive(Clone, Copy)]
+    enum AttachReply {
+        /// Replay a token, a text-only delta, and `Done`, then finish.
+        Replay,
+        /// Refuse the attachment with a daemon error.
+        Refuse,
+    }
+
+    /// Serve status, agent-start, and attach requests on every connection.
+    async fn fake_agent_daemon(listener: TcpListener, reply: AttachReply) {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                while let Ok(Some(value)) = recv_frame(&mut stream).await {
+                    let request: RequestEnvelope = serde_json::from_value(value).unwrap();
+                    let id = request.id;
+                    let response = if request.method == RpcMethod::DaemonStatus.as_str() {
+                        ResponseEnvelope::ok(
+                            id,
+                            serde_json::json!({
+                                "running_tasks": 0,
+                                "queued_tasks": 0,
+                                "total_events": 0,
+                                "uptime_secs": 0
+                            }),
+                        )
+                    } else if request.method == RpcMethod::ChatAgentStart.as_str() {
+                        let params: ChatAgentStartParams =
+                            serde_json::from_value(request.params).unwrap();
+                        assert_eq!(params.conversation_id, "thread-1");
+                        ResponseEnvelope::ok(
+                            id,
+                            serde_json::json!({
+                                "session_id": "s1",
+                                "next_cursor": 0,
+                                "status": "running"
+                            }),
+                        )
+                    } else if request.method == RpcMethod::ChatSessionAttach.as_str() {
+                        if let AttachReply::Refuse = reply {
+                            ResponseEnvelope::err(id, "unknown chat session")
+                        } else {
+                            let steps = [
+                                (Some(ChatAgentEvent::Token { text: "hi".into() }), ""),
+                                (None, "plain completion text"),
+                                (Some(ChatAgentEvent::Done), ""),
+                            ];
+                            for (cursor, (event, content)) in steps.into_iter().enumerate() {
+                                let frame = koteli_protocol::ChatSessionDeltaFrame {
+                                    request_id: id,
+                                    delta: ChatSessionDelta {
+                                        session_id: "s1".into(),
+                                        cursor: cursor as u64,
+                                        reasoning: String::new(),
+                                        content: content.into(),
+                                        retry: None,
+                                        event: event.map(Box::new),
+                                    },
+                                };
+                                send_frame(&mut stream, &frame).await.unwrap();
+                            }
+                            ResponseEnvelope::ok(
+                                id,
+                                serde_json::json!({
+                                    "content": "",
+                                    "tool_calls": [],
+                                    "token_usage": 0
+                                }),
+                            )
+                        }
+                    } else {
+                        ResponseEnvelope::err(id, "unexpected method")
+                    };
+                    send_frame(&mut stream, &response).await.unwrap();
+                }
+            });
+        }
+    }
+
+    async fn agent_gateway(reply: AttachReply) -> Arc<dyn DaemonGateway> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        tokio::spawn(fake_agent_daemon(listener, reply));
+        ClientDaemonGateway::connect(&ConnectionTarget::Endpoint(endpoint))
+            .await
+            .unwrap()
+    }
+
+    fn start_params() -> ChatAgentStartParams {
+        ChatAgentStartParams {
+            conversation_id: "thread-1".into(),
+            root: ".".into(),
+            history: Vec::new(),
+            messages: vec![koteli_protocol::ChatMessage::user("hello")],
+            retry: None,
+            previous_manifest: None,
+            profile: None,
+            system_prompt: None,
+            allow_destructive: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn agent_turn_relays_only_agent_steps_until_the_session_ends() {
+        let gateway = agent_gateway(AttachReply::Replay).await;
+        let started = gateway.start_agent_turn(start_params()).await.unwrap();
+        assert_eq!(started.session_id, "s1");
+
+        let (tx, mut rx) = mpsc::channel(AGENT_EVENT_CAPACITY);
+        let follow = gateway.follow_agent_turn(started.session_id, started.next_cursor, tx);
+        let collect = async {
+            let mut events = Vec::new();
+            while let Some(event) = rx.recv().await {
+                events.push(event);
+            }
+            events
+        };
+        let (result, events) = tokio::join!(follow, collect);
+
+        result.unwrap();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(&events[0], ChatAgentEvent::Token { text } if text == "hi"));
+        assert!(matches!(events[1], ChatAgentEvent::Done));
+    }
+
+    #[tokio::test]
+    async fn a_refused_attachment_fails_without_reattaching() {
+        let gateway = agent_gateway(AttachReply::Refuse).await;
+        let (tx, mut rx) = mpsc::channel(AGENT_EVENT_CAPACITY);
+
+        let error = gateway
+            .follow_agent_turn("s1".into(), 0, tx)
+            .await
+            .unwrap_err();
+
+        assert!(!is_lost_attachment(&error));
+        assert!(error.to_string().contains("unknown chat session"));
+        assert!(rx.recv().await.is_none());
     }
 }

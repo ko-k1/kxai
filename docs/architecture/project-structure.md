@@ -32,7 +32,7 @@ koteli/
 │   ├── cli/             `koteli-cli` terminal commands and self-contained assembly
 │   ├── kotelid/         daemon TCP and loopback HTTP servers
 │   ├── tui/             `koteli` ratatui task/chat/session client
-│   └── gui/             GPUI task client
+│   └── gui/             GPUI agent-chat and task client
 └── scripts/
     ├── check_dependency_boundaries.py   CI: layer and symbol boundaries
     ├── generate_dependency_graph.py     CI: docs/generated/crate-dependencies.md
@@ -264,8 +264,9 @@ fallback.
   and session mutation are application-side: `app/project_context.rs` only
   ranks and labels what `koteli_application::project_context` returns, so the
   TUI carries no `koteli-infrastructure` dependency.
-- `apps/gui` is a client-facing GPUI executable with a pure model/reducer,
-  active-client daemon gateway, and no agent/provider composition.
+- `apps/gui` is a client-facing GPUI executable with a pure model/reducer and
+  an active-client daemon gateway. Agent turns run in the daemon
+  (`chat_agent.start`); the GUI composes no agent or provider.
 
 ## Semantic package
 
