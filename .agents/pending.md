@@ -8,4 +8,5 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 
 <!-- pending:start -->
 - P2: .agents/skills/verify-change/scripts/gate.py: add a step that runs cargo check -p koteli --features phase0-bench --benches, because the gate never builds that feature and the benchmark library stayed broken on master until a perf task needed it
+- L2: Test TUI terminal-output changes by replaying frame diffs against a non-blank previous frame on both per-cluster and per-code-point terminal models (runtime/terminal_model.rs); a diff from a blank screen hides trailing-cell bugs.
 <!-- pending:end -->
