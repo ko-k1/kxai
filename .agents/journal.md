@@ -11,3 +11,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-19 | review | approve change P1, applied by hand | used: - | helped: - | misled: - | changed: P1
 - 2026-10-19 | task | test(scripts): start scratch repos from an empty learning loop | used: debug-issue, verify-change | helped: verify-change | misled: - | changed: -
 - 2026-10-19 | task | fix(tui): markdown rework P0 benchmarks and P1 HTML/table rendering | used: improve-agents, plan-change, rules/docs, rules/git, rules/rust, verify-change | helped: plan-change, verify-change | misled: - | changed: P2
+- 2026-10-19 | task | TUI second-pass investigation: measured syntect as 96% of render cost (3.8 s full-history draw), confirmed plain streaming code, window-only scrollbar, VS16 width mismatch; plan updated with P1.5 and revised P2/P3 | used: debug-issue | helped: - | misled: - | changed: -
+- 2026-10-19 | task | TUI P1.5 width guard backend and P2 line/block render caches: stream-end frame 50-58 ms to <1 ms, streaming code highlighted, gate passed | used: plan-change, verify-change | helped: - | misled: - | changed: -

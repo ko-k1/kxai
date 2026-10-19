@@ -1,8 +1,10 @@
+mod blocks;
 mod code;
 mod sanitize;
 mod table;
 mod wrap;
 
+pub use self::blocks::MarkdownBlockCache;
 pub(crate) use self::code::highlight_code_line_spans;
 pub(crate) use self::code::{code_block_label, code_block_width};
 pub(crate) use self::sanitize::strip_terminal_controls;
@@ -21,7 +23,7 @@ use crate::theme::theme;
 use self::code::{code_pane_line, highlight_code_lines};
 use self::sanitize::{HtmlContext, html_to_text, strip_escape_sequences};
 use self::table::{complete_streaming_table_header, fit_table_width, table_border};
-use self::wrap::{prefix_width, quote_prefix, trim_blank_edges, wrap_code_line, wrap_spans};
+use self::wrap::{prefix_width, quote_prefix, trim_blank_edges, wrap_spans};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum MarkdownRenderMode {
@@ -126,17 +128,16 @@ struct Renderer {
     /// WHY: set on the renderer for an HTML block's own text, so a tag left in
     /// that text cannot start another nested render.
     literal_html: bool,
+    /// Earlier blocks of the same document produced rows.
+    ///
+    /// WHY: a block rendered on its own (see `blocks`) must still put the
+    /// blank row before a heading that a whole-document render would.
+    preceded: bool,
 }
 
 pub fn render_markdown(text: &str, options: MarkdownRenderOptions) -> Vec<Line<'static>> {
-    if text.trim().is_empty() {
+    let Some(text) = prepare_source(text, options.mode) else {
         return Vec::new();
-    }
-
-    let text = strip_escape_sequences(text);
-    let text = match options.mode {
-        MarkdownRenderMode::Streaming => complete_streaming_table_header(&text),
-        MarkdownRenderMode::Final => std::borrow::Cow::Borrowed(text.as_ref()),
     };
     let mut renderer = Renderer {
         options,
@@ -146,15 +147,30 @@ pub fn render_markdown(text: &str, options: MarkdownRenderOptions) -> Vec<Line<'
     renderer.lines
 }
 
+/// The source a render parses, or `None` when it renders nothing.
+fn prepare_source(text: &str, mode: MarkdownRenderMode) -> Option<String> {
+    if text.trim().is_empty() {
+        return None;
+    }
+    let text = strip_escape_sequences(text);
+    Some(match mode {
+        MarkdownRenderMode::Streaming => complete_streaming_table_header(&text).into_owned(),
+        MarkdownRenderMode::Final => text.into_owned(),
+    })
+}
+
+fn parser_options() -> Options {
+    let mut options = Options::empty();
+    options.insert(Options::ENABLE_TABLES);
+    options.insert(Options::ENABLE_STRIKETHROUGH);
+    options.insert(Options::ENABLE_TASKLISTS);
+    options.insert(Options::ENABLE_GFM);
+    options
+}
+
 impl Renderer {
     fn render(&mut self, text: &str) {
-        let mut parser_options = Options::empty();
-        parser_options.insert(Options::ENABLE_TABLES);
-        parser_options.insert(Options::ENABLE_STRIKETHROUGH);
-        parser_options.insert(Options::ENABLE_TASKLISTS);
-        parser_options.insert(Options::ENABLE_GFM);
-
-        for event in Parser::new_ext(text, parser_options) {
+        for event in Parser::new_ext(text, parser_options()) {
             self.event(event);
         }
         self.finish();
@@ -184,7 +200,7 @@ impl Renderer {
             Tag::Paragraph => {}
             Tag::Heading { level, .. } => {
                 self.flush();
-                if !self.lines.is_empty() {
+                if self.preceded || !self.lines.is_empty() {
                     self.lines.push(Line::from(""));
                 }
                 self.state.heading = Some(level);
@@ -315,6 +331,12 @@ impl Renderer {
     }
 
     fn finish(&mut self) {
+        self.close_open_blocks();
+        trim_blank_edges(&mut self.lines);
+    }
+
+    /// Render whatever the source left open, without trimming the edges.
+    fn close_open_blocks(&mut self) {
         if self.in_code {
             let code = std::mem::take(&mut self.code_buf);
             let lang = self.code_lang.take();
@@ -326,7 +348,6 @@ impl Renderer {
         }
         self.render_html_block();
         self.flush();
-        trim_blank_edges(&mut self.lines);
     }
 
     fn push_text(&mut self, text: &str) {
@@ -555,20 +576,9 @@ impl Renderer {
         )));
 
         let content_width = width.saturating_sub(4).max(1);
-        let plain = self.options.mode == MarkdownRenderMode::Streaming;
-        let rendered_lines = if plain {
-            code.lines()
-                .flat_map(|line| wrap_code_line(line, content_width))
-                .map(|line| {
-                    vec![Span::styled(
-                        line,
-                        Style::default().fg(theme().code_label).bg(theme().code_bg),
-                    )]
-                })
-                .collect::<Vec<_>>()
-        } else {
-            highlight_code_lines(code, lang, content_width)
-        };
+        // Streaming code is highlighted too: complete lines come from the
+        // line cache, so a frame highlights only the lines that just arrived.
+        let rendered_lines = highlight_code_lines(code, lang, content_width);
 
         if rendered_lines.is_empty() {
             self.lines.push(code_pane_line(Vec::new(), width));
@@ -1033,7 +1043,7 @@ mod tests {
     // ── code blocks ─────────────────────────────────────────────
 
     #[test]
-    fn renders_code_blocks_differently_for_streaming_and_final() {
+    fn streaming_code_blocks_are_highlighted_like_final() {
         let source = "```rust\nfn main() {}\n```";
         let streaming = render_markdown(
             source,
@@ -1051,8 +1061,8 @@ mod tests {
         );
         assert!(plain(&streaming).join("\n").contains("rust"));
         assert!(plain(&streaming).join("\n").contains("fn main"));
-        assert_eq!(plain(&streaming), plain(&final_lines));
-        let syntax_colors = final_lines
+        assert_eq!(streaming, final_lines);
+        let syntax_colors = streaming
             .iter()
             .flat_map(|line| &line.spans)
             .filter(|span| span.style.bg == Some(theme().code_bg))

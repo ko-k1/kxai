@@ -266,6 +266,8 @@ pub struct ChatEntryRenderCache {
     pub lines: Vec<Line<'static>>,
     pub width: u16,
     pub tool_heading: Option<ToolHeadingRenderCache>,
+    /// Rows of a streaming answer's top-level blocks, reused across frames.
+    pub markdown_blocks: crate::markdown::MarkdownBlockCache,
 }
 
 pub struct ToolHeadingRenderCache {

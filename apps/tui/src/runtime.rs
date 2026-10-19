@@ -20,8 +20,10 @@ use crate::app::{App, SynchronizedOutputMode};
 use crate::event::{handle_key, handle_mouse, handle_paste};
 
 mod schedule;
+mod width_guard;
 
 use self::schedule::{FrameSchedule, RenderMetrics, read_event_batch};
+use self::width_guard::WidthGuardBackend;
 
 const DIAGNOSTIC_LOG_INTERVAL: Duration = Duration::from_secs(5);
 /// How long quitting waits for the daemon to cancel this TUI's running turns.
@@ -550,7 +552,7 @@ where
     }
 }
 
-type BufferedTerminal = Terminal<CrosstermBackend<BufWriter<io::Stdout>>>;
+type BufferedTerminal = Terminal<WidthGuardBackend<CrosstermBackend<BufWriter<io::Stdout>>>>;
 
 /// Wipe the screen and force the next draw to repaint every cell.
 ///
@@ -569,7 +571,7 @@ fn reset_screen<B: Backend>(terminal: &mut Terminal<B>) -> Result<(), B::Error> 
 pub fn run(app: &mut App) -> anyhow::Result<()> {
     with_terminal_session(SystemTerminalControl, |session| {
         let writer = BufWriter::with_capacity(TERMINAL_BUFFER_CAPACITY, io::stdout());
-        let backend = CrosstermBackend::new(writer);
+        let backend = WidthGuardBackend::new(CrosstermBackend::new(writer));
         let mut terminal = Terminal::new(backend)?;
         run_loop(&mut terminal, app, session)
     })

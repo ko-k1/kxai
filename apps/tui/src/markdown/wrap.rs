@@ -153,32 +153,6 @@ pub(super) fn wrap_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Line<'s
     lines
 }
 
-pub(super) fn wrap_code_line(line: &str, width: usize) -> Vec<String> {
-    if line.is_empty() {
-        return vec![String::new()];
-    }
-
-    let mut out = Vec::new();
-    let mut current = String::new();
-    let mut current_width = 0usize;
-    for grapheme in line.graphemes(true) {
-        let grapheme_width = grapheme_width(grapheme);
-        if grapheme_width > 0
-            && !current.is_empty()
-            && current_width.saturating_add(grapheme_width) > width
-        {
-            out.push(std::mem::take(&mut current));
-            current_width = 0;
-        }
-        current.push_str(grapheme);
-        current_width = current_width.saturating_add(grapheme_width);
-    }
-    if !current.is_empty() {
-        out.push(current);
-    }
-    out
-}
-
 fn cells_to_line(cells: Vec<Cell>) -> Line<'static> {
     Line::from(cells_to_spans(cells))
 }
@@ -316,15 +290,11 @@ mod tests {
         let family = "👨‍👩‍👧";
         let input = family.repeat(3);
 
-        for lines in [
-            wrap_code_line(&input, 3),
-            wrap_code_spans(vec![Span::raw(input.clone())], 3)
-                .iter()
-                .map(|line| spans_text(line))
-                .collect(),
-        ] {
-            assert_eq!(lines, vec![family; 3]);
-        }
+        let lines: Vec<String> = wrap_code_spans(vec![Span::raw(input.clone())], 3)
+            .iter()
+            .map(|line| spans_text(line))
+            .collect();
+        assert_eq!(lines, vec![family; 3]);
         // A cluster wider than the remaining room is dropped whole, never halved.
         let truncated = truncate_spans_to_width(vec![Span::raw(format!("ab{family}"))], 3);
         assert_eq!(spans_text(&truncated), "ab");
@@ -346,15 +316,6 @@ mod tests {
             input
         );
         assert!(lines.iter().flatten().all(|span| span.style == style));
-    }
-
-    #[test]
-    fn plain_code_wrapping_preserves_wide_characters_without_overflow() {
-        let input = "abc界def語ghi";
-        let lines = wrap_code_line(input, 5);
-
-        assert!(lines.iter().all(|line| str_display_width(line) <= 5));
-        assert_eq!(lines.concat(), input);
     }
 
     #[test]
