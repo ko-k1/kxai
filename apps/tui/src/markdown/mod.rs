@@ -19,8 +19,8 @@ use ratatui::text::{Line, Span};
 use crate::theme::theme;
 
 use self::code::{code_pane_line, highlight_code_lines};
-use self::sanitize::{strip_escape_sequences, strip_html_tags};
-use self::table::{fit_table_width, table_border};
+use self::sanitize::{HtmlContext, html_to_text, strip_escape_sequences};
+use self::table::{complete_streaming_table_header, fit_table_width, table_border};
 use self::wrap::{prefix_width, quote_prefix, trim_blank_edges, wrap_code_line, wrap_spans};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -119,6 +119,13 @@ struct Renderer {
     code_buf: String,
     /// Marker of an item whose first row has not been emitted yet.
     item_marker: Option<Span<'static>>,
+    /// Source of the HTML block being collected, rendered at its end.
+    html_block: Option<String>,
+    /// Render HTML as written instead of re-parsing it.
+    ///
+    /// WHY: set on the renderer for an HTML block's own text, so a tag left in
+    /// that text cannot start another nested render.
+    literal_html: bool,
 }
 
 pub fn render_markdown(text: &str, options: MarkdownRenderOptions) -> Vec<Line<'static>> {
@@ -126,27 +133,33 @@ pub fn render_markdown(text: &str, options: MarkdownRenderOptions) -> Vec<Line<'
         return Vec::new();
     }
 
-    let mut parser_options = Options::empty();
-    parser_options.insert(Options::ENABLE_TABLES);
-    parser_options.insert(Options::ENABLE_STRIKETHROUGH);
-    parser_options.insert(Options::ENABLE_TASKLISTS);
-    parser_options.insert(Options::ENABLE_GFM);
-
     let text = strip_escape_sequences(text);
-    let parser = Parser::new_ext(&text, parser_options);
+    let text = match options.mode {
+        MarkdownRenderMode::Streaming => complete_streaming_table_header(&text),
+        MarkdownRenderMode::Final => std::borrow::Cow::Borrowed(text.as_ref()),
+    };
     let mut renderer = Renderer {
         options,
         ..Renderer::default()
     };
-
-    for event in parser {
-        renderer.event(event);
-    }
-    renderer.finish();
+    renderer.render(&text);
     renderer.lines
 }
 
 impl Renderer {
+    fn render(&mut self, text: &str) {
+        let mut parser_options = Options::empty();
+        parser_options.insert(Options::ENABLE_TABLES);
+        parser_options.insert(Options::ENABLE_STRIKETHROUGH);
+        parser_options.insert(Options::ENABLE_TASKLISTS);
+        parser_options.insert(Options::ENABLE_GFM);
+
+        for event in Parser::new_ext(text, parser_options) {
+            self.event(event);
+        }
+        self.finish();
+    }
+
     fn event(&mut self, event: Event<'_>) {
         match event {
             Event::Start(tag) => self.start(tag),
@@ -156,7 +169,11 @@ impl Renderer {
             Event::SoftBreak => self.push_text(" "),
             Event::HardBreak => self.push_break(),
             Event::Rule => self.push_rule(),
-            Event::Html(html) | Event::InlineHtml(html) => self.push_html(&html),
+            Event::Html(html) => match &mut self.html_block {
+                Some(block) => block.push_str(&html),
+                None => self.push_inline_html(&html),
+            },
+            Event::InlineHtml(html) => self.push_inline_html(&html),
             Event::TaskListMarker(checked) => self.push_task_marker(checked),
             Event::FootnoteReference(_) | Event::InlineMath(_) | Event::DisplayMath(_) => {}
         }
@@ -221,6 +238,10 @@ impl Renderer {
             Tag::Strong => self.state.strong += 1,
             Tag::Strikethrough => self.state.strike += 1,
             Tag::Link { .. } => self.state.link = true,
+            Tag::HtmlBlock => {
+                self.flush();
+                self.html_block = Some(String::new());
+            }
             Tag::Table(_) => {
                 self.flush();
                 self.in_table = true;
@@ -283,6 +304,7 @@ impl Renderer {
                     is_head: self.in_table_head,
                 });
             }
+            TagEnd::HtmlBlock => self.render_html_block(),
             TagEnd::Table => {
                 self.render_table();
                 self.in_table = false;
@@ -302,6 +324,7 @@ impl Renderer {
         if self.in_table && !self.table_rows.is_empty() {
             self.render_table();
         }
+        self.render_html_block();
         self.flush();
         trim_blank_edges(&mut self.lines);
     }
@@ -344,21 +367,60 @@ impl Renderer {
         }
     }
 
-    fn push_html(&mut self, html: &str) {
-        if self.in_code {
-            self.code_buf.push_str(html);
+    fn push_inline_html(&mut self, html: &str) {
+        let text = if self.literal_html {
+            html.replace('\n', " ")
+        } else {
+            html_to_text(html, HtmlContext::Inline)
+        };
+        if !text.is_empty() {
+            self.push_text(&text);
+        }
+    }
+
+    /// Render an HTML block's text as markdown, inside the current container.
+    ///
+    /// WHY: LLMs wrap markdown in `<div>` or `<details>`; flattening the
+    /// block into one tag-stripped paragraph printed its `**` and list
+    /// markers literally and joined its lines.
+    fn render_html_block(&mut self) {
+        let Some(html) = self.html_block.take() else {
+            return;
+        };
+        self.flush();
+        if self.literal_html {
+            for line in html.lines().map(str::trim).filter(|line| !line.is_empty()) {
+                self.push_text(line);
+                self.flush();
+            }
             return;
         }
 
-        if html.trim().eq_ignore_ascii_case("<br>") || html.trim().eq_ignore_ascii_case("<br/>") {
-            self.push_text(" ");
-            return;
-        }
+        // WHY: tag indentation would otherwise turn the text into an indented
+        // code block once the tags are gone.
+        let source = html_to_text(&html, HtmlContext::Block)
+            .lines()
+            .map(str::trim_start)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let max_width = self.options.max_width.map(|width| {
+            width
+                .saturating_sub(prefix_width(&self.block_prefix()))
+                .max(1)
+        });
+        let mut nested = Renderer {
+            options: MarkdownRenderOptions {
+                max_width,
+                ..self.options
+            },
+            literal_html: true,
+            ..Renderer::default()
+        };
+        nested.render(&source);
 
-        let cleaned = strip_html_tags(html);
-        if !cleaned.is_empty() {
-            self.push_text(&cleaned);
-        }
+        let start = self.lines.len();
+        self.lines.append(&mut nested.lines);
+        self.prefix_block_lines(start);
     }
 
     fn push_task_marker(&mut self, checked: bool) {
@@ -860,6 +922,47 @@ mod tests {
     }
 
     #[test]
+    fn unknown_inline_tags_render_as_written() {
+        assert_eq!(
+            plain(&render("Use Vec<String> and Option<T>, then </Foo>.", 80)),
+            vec!["Use Vec<String> and Option<T>, then </Foo>."]
+        );
+        // Known tags and comments still disappear.
+        assert_eq!(
+            plain(&render("a <span>x</span> <kbd>K</kbd><!-- note --> b", 80)),
+            vec!["a x K b"]
+        );
+    }
+
+    #[test]
+    fn html_blocks_render_their_text_as_markdown() {
+        let lines = render("<div>\n**bold** text\n\n- item\n</div>", 80);
+        assert_eq!(plain(&lines), vec!["bold text", "• item"]);
+        assert!(lines[0].spans.iter().any(|span| {
+            span.content == "bold" && span.style.add_modifier.contains(Modifier::BOLD)
+        }));
+
+        for (source, expected) in [
+            // Tag indentation does not turn the text into an indented code block.
+            ("<div>\n    <p>Hello</p>\n</div>", vec!["Hello"]),
+            ("<!-- hidden -->\n\nshown", vec!["shown"]),
+            // Unknown tags stay, and their block is not parsed a second time.
+            (
+                "<Widget>\nbar\n</Widget>",
+                vec!["<Widget>", "bar", "</Widget>"],
+            ),
+        ] {
+            assert_eq!(plain(&render(source, 80)), expected, "{source:?}");
+        }
+
+        let quoted = plain(&render(
+            "> <details>\n> <summary>More</summary>\n>\n> body\n> </details>",
+            40,
+        ));
+        assert_eq!(quoted, vec!["┃ ▶ More", "┃ body"]);
+    }
+
+    #[test]
     fn strips_terminal_controls_from_markdown_output() {
         let lines = render(
             "\x1b]52;c;secret\x07plain `co\x1b[31mde`\n\n```ru\x1b[31mst\nfn\x1b[2J main() {}\n```\n<span>x\x1b[2Jy</span>",
@@ -1104,6 +1207,46 @@ mod tests {
         let narrow = render(table, 24);
         assert!(plain(&wide).join("\n").contains("Name"));
         assert!(plain(&narrow).iter().all(|line| line.chars().count() <= 24));
+    }
+
+    #[test]
+    fn streaming_table_header_renders_as_a_table_before_its_delimiter_row() {
+        let streaming = |source| {
+            plain(&render_markdown(
+                source,
+                MarkdownRenderOptions {
+                    max_width: Some(40),
+                    mode: MarkdownRenderMode::Streaming,
+                },
+            ))
+        };
+        for source in [
+            "| h1 | h2 |",
+            "| h1 | h2 |\n",
+            "| h1 | h2 |\n| --",
+            "| h1 | h2 |\n-",
+            "Intro.\n\n| h1 | h2 \\| x |",
+        ] {
+            let text = streaming(source);
+            assert!(
+                text.iter().any(|line| line.starts_with('┌')),
+                "{source:?}: {text:?}"
+            );
+            assert!(text.iter().any(|line| line.contains("h1")), "{source:?}");
+        }
+
+        // A finished answer, a fenced or blank-terminated row, and a body row
+        // are left to the parser.
+        assert_eq!(plain(&render("| h1 | h2 |", 40)), vec!["| h1 | h2 |"]);
+        assert!(
+            !streaming("```\n| a |")
+                .iter()
+                .any(|line| line.contains('┌'))
+        );
+        assert_eq!(streaming("| a |\n\n"), vec!["| a |"]);
+        let body = streaming("| a |\n|---|\n| 1");
+        assert_eq!(body.iter().filter(|line| line.starts_with('├')).count(), 1);
+        assert!(body.iter().any(|line| line.contains("│ 1")), "{body:?}");
     }
 
     #[test]
