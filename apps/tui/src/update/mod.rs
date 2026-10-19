@@ -47,6 +47,8 @@ pub fn maintenance_tick(app: &mut App) -> bool {
 
 pub fn poll_visible(app: &mut App, elapsed: Duration, animate: bool) -> bool {
     let mut visible_changed = false;
+    // Code left plain past a frame's highlight budget finishes on later frames.
+    visible_changed |= has_pending_highlight(app);
     if let Some(workspace) = app.chat_workspace_mut() {
         for tab in workspace.tabs_mut() {
             visible_changed |= tab.chat.poll_events();
@@ -83,8 +85,16 @@ pub fn poll_visible(app: &mut App, elapsed: Duration, animate: bool) -> bool {
     visible_changed
 }
 
+fn has_pending_highlight(app: &App) -> bool {
+    app.render
+        .chat_panes
+        .values()
+        .any(|pane| pane.highlight_pending)
+}
+
 pub fn has_high_frequency_work(app: &App) -> bool {
     app.task.list.is_thinking()
+        || has_pending_highlight(app)
         || app.active_shell_is_alive()
         || app
             .chat_workspace()

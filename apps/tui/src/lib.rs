@@ -16,6 +16,9 @@ pub mod theme;
 #[doc(hidden)]
 pub fn phase0_benchmark_linkage() {
     let _ = markdown::highlight_code_line_spans;
+    let _ = markdown::deferred_highlight_lines;
+    let _ = markdown::prewarm_highlighting;
+    let _ = || markdown::with_highlight_deadline(std::time::Instant::now(), || ());
     let _ = theme::shell_theme_colors;
     let _ = theme::set_shell_theme_colors;
 }

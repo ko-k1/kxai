@@ -1,7 +1,8 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::time::Instant;
 use std::{str::FromStr, sync::OnceLock};
 
 use ratatui::style::{Color, Modifier, Style};
@@ -183,6 +184,51 @@ impl LineCache {
 
 thread_local! {
     static LINE_CACHE: RefCell<LineCache> = RefCell::default();
+    /// When syntect stops for the current frame; `None` highlights everything.
+    static HIGHLIGHT_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// Code lines ever shown plain because a deadline had passed.
+    static DEFERRED_LINES: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Run `render` with syntect stopping at `deadline`.
+///
+/// WHY: a cold answer costs ~0.6 ms a code line, so the first look at a long
+/// restored answer (or a scroll into one) stalled the frame. Past the
+/// deadline, uncached lines show plain; [`deferred_highlight_lines`] tells the
+/// caller to render again on a later frame, when the cached lines let syntect
+/// resume where it stopped.
+pub(crate) fn with_highlight_deadline<R>(deadline: Instant, render: impl FnOnce() -> R) -> R {
+    let previous = HIGHLIGHT_DEADLINE.replace(Some(deadline));
+    let out = render();
+    HIGHLIGHT_DEADLINE.set(previous);
+    out
+}
+
+/// Code lines shown plain past a deadline so far; a render that changes this
+/// count is incomplete.
+pub(crate) fn deferred_highlight_lines() -> u64 {
+    DEFERRED_LINES.get()
+}
+
+fn past_highlight_deadline() -> bool {
+    HIGHLIGHT_DEADLINE
+        .get()
+        .is_some_and(|deadline| Instant::now() >= deadline)
+}
+
+/// Load the syntaxes and compile common grammars off the UI thread.
+///
+/// WHY: the first highlight otherwise spends ~47 ms loading syntect inside a
+/// frame; the loaded set is shared, so the first answer draws without it.
+pub(crate) fn prewarm_highlighting() {
+    let _ = std::thread::Builder::new()
+        .name("syntax-prewarm".into())
+        .spawn(|| {
+            for lang in ["rust", "python", "javascript", "bash", "json"] {
+                let mut highlighter = HighlightLines::new(find_syntax(Some(lang)), syntax_theme());
+                let _ = highlighter.highlight_line("x = 1\n", syntax_set());
+            }
+        });
 }
 
 fn chain_key(previous: u64, line: &str) -> u64 {
@@ -205,6 +251,9 @@ fn highlight_raw_lines(code: &str, syntax: &SyntaxReference) -> Vec<Vec<(SyntaxS
         let mut resume: Option<Rc<CachedLine>> = None;
         let mut state: Option<(HighlightState, ParseState)> = None;
         let mut out = Vec::new();
+        // False once a line went plain past the deadline: the state after it is
+        // unknown until a cached line supplies one again.
+        let mut state_known = true;
 
         for raw_line in LinesWithEndings::from(code) {
             let line = strip_terminal_controls(raw_line);
@@ -218,9 +267,18 @@ fn highlight_raw_lines(code: &str, syntax: &SyntaxReference) -> Vec<Vec<(SyntaxS
                 out.push(cached.spans.clone());
                 resume = Some(cached);
                 state = None;
+                state_known = true;
                 continue;
             }
 
+            if !state_known || past_highlight_deadline() {
+                DEFERRED_LINES.set(DEFERRED_LINES.get() + 1);
+                out.push(vec![(SyntaxStyle::default(), line)]);
+                state = None;
+                resume = None;
+                state_known = false;
+                continue;
+            }
             let mut highlighter = match (state.take(), resume.take()) {
                 (Some((highlight, parse)), _) => {
                     HighlightLines::from_state(syntax_theme(), highlight, parse)
@@ -483,6 +541,57 @@ mod tests {
             highlight_raw_lines(&finished, syntax),
             uncached(&finished, syntax)
         );
+    }
+
+    #[test]
+    fn past_the_deadline_lines_show_plain_and_highlight_on_a_later_render() {
+        let syntax = find_syntax(Some("rust"));
+        let code = "fn deferred_one() {}\n/* open\nstill */\nfn deferred_two() {}\n";
+        let expired = Instant::now() - std::time::Duration::from_secs(1);
+        let before = deferred_highlight_lines();
+
+        let deferred = with_highlight_deadline(expired, || highlight_raw_lines(code, syntax));
+        assert_eq!(deferred_highlight_lines() - before, 4);
+        assert!(deferred.iter().all(|line| {
+            line.iter()
+                .all(|(style, _)| *style == SyntaxStyle::default())
+        }));
+        assert_eq!(
+            cached_line_count_for(code, syntax),
+            0,
+            "plain lines are not cached"
+        );
+
+        assert_eq!(highlight_raw_lines(code, syntax), uncached(code, syntax));
+    }
+
+    #[test]
+    fn a_deferred_line_after_cached_ones_resumes_from_their_state() {
+        let syntax = find_syntax(Some("rust"));
+        let head = "/* open\nstill */\n";
+        highlight_raw_lines(head, syntax);
+        let code = format!("{head}fn after() {{}}\n");
+        let expired = Instant::now() - std::time::Duration::from_secs(1);
+
+        let deferred = with_highlight_deadline(expired, || highlight_raw_lines(&code, syntax));
+        assert_eq!(
+            deferred[..2],
+            uncached(head, syntax)[..],
+            "cached lines stay colored"
+        );
+        assert_eq!(highlight_raw_lines(&code, syntax), uncached(&code, syntax));
+    }
+
+    fn cached_line_count_for(code: &str, syntax: &SyntaxReference) -> usize {
+        let mut key = chain_key(0, &syntax.name);
+        LINE_CACHE.with_borrow_mut(|cache| {
+            LinesWithEndings::from(code)
+                .filter(|line| {
+                    key = chain_key(key, &strip_terminal_controls(line));
+                    cache.get(key).is_some()
+                })
+                .count()
+        })
     }
 
     #[test]

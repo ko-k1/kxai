@@ -190,7 +190,9 @@ sequences) is drawn with its trailing cells blanked and an explicit cursor
 move after it, so terminals that size it differently keep their rows aligned.
 Code blocks are syntax-highlighted while they stream; highlighted lines are
 cached by syntax and preceding lines, and a streaming answer re-renders only
-the top-level blocks that changed.
+the top-level blocks that changed. The transcript renders only the entries in view and
+estimates the rest, so a restored session shows its whole history; syntax
+highlighting is capped at 8 ms a frame and finishes on later frames.
 
 ## TUI (`koteli`)
 

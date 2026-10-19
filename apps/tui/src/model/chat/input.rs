@@ -657,14 +657,25 @@ impl ChatModel {
 
     pub fn scroll_up(&mut self) {
         self.auto_scroll = false;
-        if self.scroll == 0 && self.reveal_older_transcript_entries() {
-            return;
-        }
         self.scroll = self.scroll.saturating_sub(2);
     }
 
     pub fn scroll_down(&mut self) {
         self.scroll = self.scroll.saturating_add(2);
+    }
+
+    /// Rows a page scroll moves: the last viewport, keeping two rows of context.
+    fn page_rows(&self) -> usize {
+        self.viewport_rows.saturating_sub(2).max(1)
+    }
+
+    pub fn page_up(&mut self) {
+        self.auto_scroll = false;
+        self.scroll = self.scroll.saturating_sub(self.page_rows());
+    }
+
+    pub fn page_down(&mut self) {
+        self.scroll = self.scroll.saturating_add(self.page_rows());
     }
 
     pub fn scroll_to_end(&mut self) {

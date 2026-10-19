@@ -569,6 +569,7 @@ fn reset_screen<B: Backend>(terminal: &mut Terminal<B>) -> Result<(), B::Error> 
 }
 
 pub fn run(app: &mut App) -> anyhow::Result<()> {
+    crate::markdown::prewarm_highlighting();
     with_terminal_session(SystemTerminalControl, |session| {
         let writer = BufWriter::with_capacity(TERMINAL_BUFFER_CAPACITY, io::stdout());
         let backend = WidthGuardBackend::new(CrosstermBackend::new(writer));

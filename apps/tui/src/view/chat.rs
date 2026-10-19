@@ -4,6 +4,7 @@ mod new_session;
 mod overlays;
 mod shell_surface;
 mod tool_calls;
+mod transcript;
 
 use ratatui::{
     Frame,
@@ -14,6 +15,7 @@ use ratatui::{
 };
 
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::time::{Duration, Instant};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -29,9 +31,9 @@ use uuid::Uuid;
 
 use confirmation::{confirmation_pane_height, render_confirmation_pane};
 use messages::{
-    LiveThought, render_assistant_message, render_labeled_plain_entry, render_notification_pane,
-    render_response_footer, render_sticky_user_line, render_thought, render_thought_heading,
-    render_user_message, sticky_hover_bg,
+    LiveThought, estimate_assistant_rows, render_assistant_message, render_labeled_plain_entry,
+    render_notification_pane, render_response_footer, render_sticky_user_line, render_thought,
+    render_thought_heading, render_user_message, sticky_hover_bg,
 };
 use overlays::{
     render_chat_overlays, render_input_with_focus, render_mention_pane, render_slash_pane,
@@ -85,10 +87,16 @@ fn tool_call_is_expandable(entry: &crate::model::chat::ChatEntry) -> bool {
     )
 }
 
+/// Draw the rows `scroll..` of the transcript from the entries in view.
+///
+/// INVARIANT: every entry with a row in view is rendered at this width
+/// (`starts` come from its real line count); entries out of view may hold
+/// stale lines and are never read.
 fn render_transcript(
     f: &mut Frame,
     area: Rect,
     entries: &[ChatEntryRenderCache],
+    starts: &[usize],
     scroll: usize,
     hovered_row: Option<u16>,
 ) {
@@ -98,21 +106,13 @@ fn render_transcript(
 
     f.buffer_mut().set_style(area, Style::default());
     let visible_end = scroll.saturating_add(area.height as usize);
-    let mut offset = 0;
     let mut y = area.y;
-    for entry in entries {
-        let entry_end = offset + entry.lines.len();
-        if entry_end <= scroll {
-            offset = entry_end;
-            continue;
-        }
-        if offset >= visible_end {
-            break;
-        }
-
-        let start = scroll.saturating_sub(offset);
-        let end = visible_end.saturating_sub(offset).min(entry.lines.len());
-        for line in &entry.lines[start..end] {
+    for idx in transcript::entries_in(starts, scroll..visible_end) {
+        let lines = &entries[idx].lines;
+        let offset = starts[idx];
+        let end = (visible_end - offset).min(lines.len());
+        let start = scroll.saturating_sub(offset).min(end);
+        for line in &lines[start..end] {
             if Some(y) == hovered_row {
                 let hovered = line
                     .clone()
@@ -123,7 +123,6 @@ fn render_transcript(
             }
             y += 1;
         }
-        offset = entry_end;
     }
 }
 
@@ -673,13 +672,197 @@ pub(super) fn truncate_to_width(text: &str, max_width: usize) -> String {
     out
 }
 
-/// Line range a user message occupies in the transcript, relative to
-/// `visible_entry_start` — the same basis as [`ChatModel::scroll`].
+/// Line range a user message occupies in the transcript — the same basis as
+/// [`ChatModel::scroll`].
 #[derive(Clone, Copy)]
 struct UserMessageRange {
     entry_idx: usize,
     line_start: usize,
     line_end: usize,
+}
+
+/// Syntect time one chat pane may spend per frame before code shows plain.
+///
+/// WHY: half a 60 fps frame; the rest of a cold answer highlights over the
+/// following frames instead of stalling the first.
+const HIGHLIGHT_FRAME_BUDGET: Duration = Duration::from_millis(8);
+
+/// What decides how an entry renders this frame.
+#[derive(Clone, Copy)]
+struct EntryRenderInput {
+    key: u64,
+    markdown_mode: markdown::MarkdownRenderMode,
+    live_thought: Option<LiveThought>,
+}
+
+fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryRenderInput> {
+    let agent_busy = chat.agent_busy;
+    let last_assistant_idx = chat
+        .entries
+        .iter()
+        .rposition(|entry| entry.kind == ChatEntryKind::AssistantToken);
+    // Thought deltas only ever extend the newest entry, so only it can still be streaming.
+    let last_entry_idx = chat.entries.len().checked_sub(1);
+    let thought_elapsed = chat
+        .thought_started_at
+        .or(chat.thinking_started_at)
+        .map(|started| started.elapsed())
+        .unwrap_or_default();
+    chat.entries
+        .iter()
+        .enumerate()
+        .map(|(entry_idx, entry)| {
+            let markdown_mode = if entry.kind == ChatEntryKind::AssistantToken
+                && agent_busy
+                && Some(entry_idx) == last_assistant_idx
+            {
+                markdown::MarkdownRenderMode::Streaming
+            } else {
+                markdown::MarkdownRenderMode::Final
+            };
+            let live_thought = match entry.kind {
+                ChatEntryKind::Thought { duration: None, .. }
+                    if agent_busy && Some(entry_idx) == last_entry_idx =>
+                {
+                    Some(LiveThought {
+                        phase: thinking_wave_phase,
+                        elapsed: thought_elapsed,
+                    })
+                }
+                _ => None,
+            };
+            EntryRenderInput {
+                key: render_cache_key(entry, markdown_mode, live_thought.is_some()),
+                markdown_mode,
+                live_thought,
+            }
+        })
+        .collect()
+}
+
+fn render_entry(
+    entry: &crate::model::chat::ChatEntry,
+    cache: &mut ChatEntryRenderCache,
+    input: EntryRenderInput,
+    avail: usize,
+    width: u16,
+    deadline: Instant,
+) {
+    let deferred_before = markdown::deferred_highlight_lines();
+    let lines = markdown::with_highlight_deadline(deadline, || match &entry.kind {
+        ChatEntryKind::UserMessage => render_user_message(&entry.text, avail),
+        ChatEntryKind::AssistantToken => render_assistant_message(
+            &entry.text,
+            avail,
+            input.markdown_mode,
+            &mut cache.markdown_blocks,
+        ),
+        ChatEntryKind::Thought { duration, expanded } => {
+            render_thought(&entry.text, avail, *duration, *expanded, input.live_thought)
+        }
+        ChatEntryKind::ToolCall => {
+            render_tool_call_entry_cached(&entry.text, avail, entry.action.as_ref(), cache)
+        }
+        ChatEntryKind::ToolSuccess => {
+            render_labeled_plain_entry("ok", theme().success, &entry.text, avail)
+        }
+        ChatEntryKind::ToolError => {
+            render_labeled_plain_entry("err", theme().error, &entry.text, avail)
+        }
+        ChatEntryKind::ResponseFooter => render_response_footer(&entry.text, avail),
+        ChatEntryKind::Separator => vec![render_separator(&entry.text, avail)],
+    });
+    cache.highlight_pending = markdown::deferred_highlight_lines() != deferred_before;
+    // Only a streaming (or still highlighting) answer re-renders often enough
+    // to keep its blocks; a finished one would hold its rows twice.
+    if input.markdown_mode == markdown::MarkdownRenderMode::Final && !cache.highlight_pending {
+        cache.markdown_blocks = markdown::MarkdownBlockCache::default();
+    }
+    cache.lines = lines;
+    cache.key = Some(input.key);
+    cache.width = width;
+}
+
+/// Rows of an answer not rendered at this width, estimated from its text.
+fn estimated_rows(
+    entry: &crate::model::chat::ChatEntry,
+    cache: &mut ChatEntryRenderCache,
+    key: u64,
+    width: u16,
+    avail: usize,
+) -> usize {
+    match cache.estimate {
+        Some((estimate_key, estimate_width, rows))
+            if estimate_key == key && estimate_width == width =>
+        {
+            rows
+        }
+        _ => {
+            let rows = estimate_assistant_rows(&entry.text, avail);
+            cache.estimate = Some((key, width, rows));
+            rows
+        }
+    }
+}
+
+fn user_message_ranges(
+    entries: &[crate::model::chat::ChatEntry],
+    starts: &[usize],
+) -> Vec<UserMessageRange> {
+    entries
+        .iter()
+        .enumerate()
+        .filter(|(idx, entry)| {
+            entry.kind == ChatEntryKind::UserMessage && starts[idx + 1] > starts[*idx]
+        })
+        .map(|(entry_idx, _)| UserMessageRange {
+            entry_idx,
+            line_start: starts[entry_idx],
+            line_end: starts[entry_idx + 1],
+        })
+        .collect()
+}
+
+/// Clamp the scroll (`None` follows the end) and decide the sticky header.
+fn resolve_scroll(
+    total_lines: usize,
+    track_lines: usize,
+    requested: Option<usize>,
+    user_msg_ranges: &[UserMessageRange],
+) -> (usize, usize, Option<UserMessageRange>) {
+    // The header names the prompt the *top visible line* belongs to, and only
+    // when that prompt has itself scrolled out of sight. Taking the prompt
+    // governing the top line (rather than any prompt above it) is what stops a
+    // stale header hanging over the next prompt once that one reaches the top.
+    let pinned_at = |scroll: usize| -> Option<UserMessageRange> {
+        user_msg_ranges
+            .iter()
+            .rev()
+            .find(|range| range.line_start <= scroll)
+            .filter(|range| range.line_end <= scroll)
+            .copied()
+    };
+    // WHY: The header costs a transcript row, so the scroll clamp depends on
+    // whether it is shown — while whether it is shown depends on the resulting
+    // scroll position. Lay out both ways and keep the one that agrees with
+    // itself, preferring the header when both do.
+    let layout = |reserve_header: bool| {
+        let viewport = track_lines - usize::from(reserve_header);
+        let max_scroll = total_lines.saturating_sub(viewport);
+        let scroll = requested.map_or(max_scroll, |scroll| scroll.min(max_scroll));
+        (max_scroll, scroll, pinned_at(scroll))
+    };
+
+    // A one-row transcript has no row to give up, so it never pins a header.
+    match (track_lines > 1).then(|| layout(true)) {
+        Some(resolved @ (_, _, Some(_))) => resolved,
+        // Reserving the row scrolled us onto the next prompt, which needs no
+        // header after all — fall back to the full-height layout.
+        _ => {
+            let (max_scroll, scroll, _) = layout(false);
+            (max_scroll, scroll, None)
+        }
+    }
 }
 
 struct ChatPaneRenderInput<'a> {
@@ -791,183 +974,13 @@ fn draw_chat_pane(
     // WHY: Two gutter columns plus the scrollbar column; wrap width must match
     // `content_area` or lines clip.
     let avail = (chat_area.width.saturating_sub(3) as usize).max(1);
-    let mut total_lines = 0;
-    let mut detail_toggle_lines = Vec::new();
-    let mut viewport_delta = 0isize;
-    // WHY: Record the line range of every user message so we can find the *most
-    // recently scrolled-past* one for the sticky header, not just the very last
-    // one in the transcript. Offsets are relative to `visible_entry_start`, the
-    // same basis as `chat.scroll`.
-    let mut user_msg_ranges: Vec<UserMessageRange> = Vec::new();
+    let width = chat_area.width;
 
-    let agent_busy = chat.agent_busy;
-    let visible_entry_start = chat.visible_entry_start.min(chat.entries.len());
-    let pending_history_prepend = chat
-        .pending_history_prepend
-        .min(chat.entries.len().saturating_sub(visible_entry_start));
-    let mut prepended_history_lines = 0;
-    let last_assistant_idx = chat
-        .entries
-        .iter()
-        .rposition(|entry| entry.kind == ChatEntryKind::AssistantToken);
-    // Thought deltas only ever extend the newest entry, so only it can still be streaming.
-    let last_entry_idx = chat.entries.len().checked_sub(1);
-    let thought_elapsed = chat
-        .thought_started_at
-        .or(chat.thinking_started_at)
-        .map(|started| started.elapsed())
-        .unwrap_or_default();
-    pane_render
-        .entry_caches
-        .resize_with(chat.entries.len(), ChatEntryRenderCache::default);
-    pane_render.entry_caches.truncate(chat.entries.len());
-
-    for (visible_idx, (entry_idx, entry)) in chat
-        .entries
-        .iter_mut()
-        .enumerate()
-        .skip(visible_entry_start)
-        .enumerate()
-    {
-        let cache = &mut pane_render.entry_caches[entry_idx];
-        let markdown_mode = if entry.kind == ChatEntryKind::AssistantToken
-            && agent_busy
-            && Some(entry_idx) == last_assistant_idx
-        {
-            markdown::MarkdownRenderMode::Streaming
-        } else {
-            markdown::MarkdownRenderMode::Final
-        };
-        let live_thought = match entry.kind {
-            ChatEntryKind::Thought { duration: None, .. }
-                if agent_busy && Some(entry_idx) == last_entry_idx =>
-            {
-                Some(LiveThought {
-                    phase: thinking_wave_phase,
-                    elapsed: thought_elapsed,
-                })
-            }
-            _ => None,
-        };
-        let render_key = render_cache_key(entry, markdown_mode, live_thought.is_some());
-        // Collapsed tool calls and thoughts are anchored on their heading row, so
-        // expanding grows the entry downwards and leaves the clicked row in place.
-        let old_toggle_line = 0;
-
-        if cache.key == Some(render_key)
-            && cache.width == chat_area.width
-            && entry.kind == ChatEntryKind::ToolCall
-            && !refresh_running_tool_heading(
-                &mut cache.lines,
-                entry.action.as_ref(),
-                &mut cache.tool_heading,
-                avail,
-            )
-        {
-            cache.key = None;
-        }
-        if cache.key != Some(render_key) || cache.width != chat_area.width {
-            let entry_lines = match &entry.kind {
-                ChatEntryKind::UserMessage => render_user_message(&entry.text, avail),
-                ChatEntryKind::AssistantToken => {
-                    let lines = render_assistant_message(
-                        &entry.text,
-                        avail,
-                        markdown_mode,
-                        &mut cache.markdown_blocks,
-                    );
-                    // Only a streaming answer re-renders often enough to keep
-                    // its blocks; a finished one would hold its rows twice.
-                    if markdown_mode == markdown::MarkdownRenderMode::Final {
-                        cache.markdown_blocks = markdown::MarkdownBlockCache::default();
-                    }
-                    lines
-                }
-                ChatEntryKind::Thought { duration, expanded } => {
-                    render_thought(&entry.text, avail, *duration, *expanded, live_thought)
-                }
-                ChatEntryKind::ToolCall => {
-                    render_tool_call_entry_cached(&entry.text, avail, entry.action.as_ref(), cache)
-                }
-                ChatEntryKind::ToolSuccess => {
-                    render_labeled_plain_entry("ok", theme().success, &entry.text, avail)
-                }
-                ChatEntryKind::ToolError => {
-                    render_labeled_plain_entry("err", theme().error, &entry.text, avail)
-                }
-                ChatEntryKind::ResponseFooter => render_response_footer(&entry.text, avail),
-                ChatEntryKind::Separator => vec![render_separator(&entry.text, avail)],
-            };
-            if pane_render.pending_detail_viewport_adjustment == Some(entry_idx) {
-                viewport_delta = 0 - old_toggle_line as isize;
-            }
-            cache.lines = entry_lines;
-            cache.key = Some(render_key);
-            cache.width = chat_area.width;
-        }
-        // The streaming heading's colour wave and elapsed count move every frame;
-        // the body stays cached.
-        if let (Some(live), ChatEntryKind::Thought { duration, expanded }) =
-            (live_thought, &entry.kind)
-            && let Some(heading) = cache.lines.first_mut()
-        {
-            *heading = render_thought_heading(*duration, *expanded, Some(live));
-        }
-
-        // The heading row toggles the entry; an expanded tool call also keeps its
-        // trailing "show less" row clickable.
-        let heading_toggles = match &entry.kind {
-            ChatEntryKind::Thought { .. } => !entry.text.trim().is_empty(),
-            ChatEntryKind::ToolCall => tool_call_is_expandable(entry),
-            _ => false,
-        };
-        if heading_toggles {
-            detail_toggle_lines.push((entry_idx, total_lines));
-        }
-        if entry.kind == ChatEntryKind::ToolCall
-            && cache.lines.last().is_some_and(is_tool_toggle_line)
-        {
-            detail_toggle_lines.push((entry_idx, total_lines + cache.lines.len() - 1));
-        }
-        if entry.kind == ChatEntryKind::UserMessage && !cache.lines.is_empty() {
-            user_msg_ranges.push(UserMessageRange {
-                entry_idx,
-                line_start: total_lines,
-                line_end: total_lines + cache.lines.len(),
-            });
-        }
-        if visible_idx < pending_history_prepend {
-            prepended_history_lines += cache.lines.len();
-        }
-        total_lines += cache.lines.len();
-    }
-
-    if !chat.auto_scroll {
-        if viewport_delta >= 0 {
-            chat.scroll = chat.scroll.saturating_add(viewport_delta as usize);
-        } else {
-            chat.scroll = chat.scroll.saturating_sub(viewport_delta.unsigned_abs());
-        }
-        if pending_history_prepend > 0 {
-            chat.scroll = chat
-                .scroll
-                .saturating_add(prepended_history_lines)
-                .saturating_sub(2);
-        }
-    }
-    pane_render.pending_detail_viewport_adjustment = None;
-    chat.pending_history_prepend = 0;
-
-    let title = if visible_entry_start > 0 {
-        " Chat · ↑ older "
-    } else {
-        " Chat "
-    };
     // WHY: A blank one-cell gutter replaces the frame so the transcript keeps
     // its spacing (and geometry) without drawing border lines.
     let msg_block = Block::default()
         .padding(Padding::new(1, 1, 0, 1))
-        .title(title)
+        .title(" Chat ")
         .title_style(
             Style::default()
                 .fg(theme().accent)
@@ -1014,42 +1027,103 @@ fn draw_chat_pane(
     };
     let track_lines = transcript_track_area.height as usize;
 
-    // The header names the prompt the *top visible line* belongs to, and only
-    // when that prompt has itself scrolled out of sight. Taking the prompt
-    // governing the top line (rather than any prompt above it) is what stops a
-    // stale header hanging over the next prompt once that one reaches the top.
-    let pinned_at = |scroll: usize| -> Option<UserMessageRange> {
-        user_msg_ranges
-            .iter()
-            .rev()
-            .find(|range| range.line_start <= scroll)
-            .filter(|range| range.line_end <= scroll)
-            .copied()
-    };
-    // WHY: The header costs a transcript row, so the scroll clamp depends on
-    // whether it is shown — while whether it is shown depends on the resulting
-    // scroll position. Lay out both ways and keep the one that agrees with
-    // itself, preferring the header when both do.
-    let layout = |reserve_header: bool| {
-        let viewport = track_lines - usize::from(reserve_header);
-        let max_scroll = total_lines.saturating_sub(viewport);
-        let scroll = if chat.auto_scroll {
-            max_scroll
-        } else {
-            chat.scroll.min(max_scroll)
-        };
-        (max_scroll, scroll, pinned_at(scroll))
-    };
+    let entry_count = chat.entries.len();
+    pane_render
+        .entry_caches
+        .resize_with(entry_count, ChatEntryRenderCache::default);
+    pane_render.entry_caches.truncate(entry_count);
+    let inputs = entry_render_inputs(chat, thinking_wave_phase);
+    let deadline = Instant::now() + HIGHLIGHT_FRAME_BUDGET;
+    let is_fresh =
+        |cache: &ChatEntryRenderCache, key: u64| cache.key == Some(key) && cache.width == width;
 
-    // A one-row transcript has no row to give up, so it never pins a header.
-    let header_layout = (track_lines > 1).then(|| layout(true));
-    let (max_scroll, scroll_pos, pinned) = match header_layout {
-        Some(resolved @ (_, _, Some(_))) => resolved,
-        // Reserving the row scrolled us onto the next prompt, which needs no
-        // header after all — fall back to the full-height layout.
-        _ => {
-            let (max_scroll, scroll, _) = layout(false);
-            (max_scroll, scroll, None)
+    // Every entry gets a height: exact once rendered at this width, estimated
+    // for an answer out of view. Other kinds render now: they never reach
+    // syntect, so they are cheap, and their heights stay exact.
+    let mut rendered = vec![false; entry_count];
+    let mut heights = Vec::with_capacity(entry_count);
+    for (idx, entry) in chat.entries.iter().enumerate() {
+        let cache = &mut pane_render.entry_caches[idx];
+        let input = inputs[idx];
+        if is_fresh(cache, input.key)
+            && entry.kind == ChatEntryKind::ToolCall
+            && !refresh_running_tool_heading(
+                &mut cache.lines,
+                entry.action.as_ref(),
+                &mut cache.tool_heading,
+                avail,
+            )
+        {
+            cache.key = None;
+        }
+        if !is_fresh(cache, input.key) && entry.kind != ChatEntryKind::AssistantToken {
+            render_entry(entry, cache, input, avail, width, deadline);
+            rendered[idx] = true;
+        }
+        // The streaming heading's colour wave and elapsed count move every frame;
+        // the body stays cached.
+        if let (Some(live), ChatEntryKind::Thought { duration, expanded }) =
+            (input.live_thought, &entry.kind)
+            && let Some(heading) = cache.lines.first_mut()
+        {
+            *heading = render_thought_heading(*duration, *expanded, Some(live));
+        }
+        heights.push(if is_fresh(cache, input.key) {
+            cache.lines.len()
+        } else {
+            estimated_rows(entry, cache, input.key, width, avail)
+        });
+    }
+
+    // Render what the viewport shows, then lay out again: the real heights
+    // move rows below them, and may pull more entries into view. Each pass
+    // renders at least one entry, and an entry renders once a frame.
+    let mut starts = transcript::entry_starts(&heights);
+    let mut requested = (!chat.auto_scroll).then(|| match pane_render.scroll_anchor {
+        Some(anchor) if anchor.scroll == chat.scroll && anchor.entry_idx < entry_count => {
+            transcript::anchored_scroll(&starts, anchor)
+        }
+        _ => chat.scroll,
+    });
+    let (max_scroll, scroll_pos, pinned) = loop {
+        let user_msg_ranges = user_message_ranges(&chat.entries, &starts);
+        let (max_scroll, scroll, pinned) = resolve_scroll(
+            starts[entry_count],
+            track_lines,
+            requested,
+            &user_msg_ranges,
+        );
+        let caches = &pane_render.entry_caches;
+        let stale: Vec<usize> = transcript::entries_in(&starts, scroll..scroll + track_lines)
+            .filter(|&idx| {
+                !rendered[idx]
+                    && (!is_fresh(&caches[idx], inputs[idx].key) || caches[idx].highlight_pending)
+            })
+            .collect();
+        if stale.is_empty() {
+            break (max_scroll, scroll, pinned);
+        }
+        let anchor = requested.map(|_| {
+            transcript::anchor_at(&starts, scroll, track_lines, |idx| {
+                is_fresh(&caches[idx], inputs[idx].key)
+            })
+        });
+        for idx in stale {
+            let cache = &mut pane_render.entry_caches[idx];
+            render_entry(
+                &chat.entries[idx],
+                cache,
+                inputs[idx],
+                avail,
+                width,
+                deadline,
+            );
+            rendered[idx] = true;
+            heights[idx] = cache.lines.len();
+        }
+        starts = transcript::entry_starts(&heights);
+        if let Some(anchor) = anchor {
+            requested = Some(transcript::anchored_scroll(&starts, anchor));
         }
     };
 
@@ -1058,6 +1132,37 @@ fn draw_chat_pane(
         chat.auto_scroll = true;
     }
     chat.max_scroll = max_scroll;
+    chat.viewport_rows = track_lines.saturating_sub(usize::from(pinned.is_some()));
+    pane_render.pending_detail_viewport_adjustment = None;
+    pane_render.scroll_anchor = Some(transcript::anchor_at(
+        &starts,
+        scroll_pos,
+        track_lines,
+        |_| true,
+    ));
+    let in_view = transcript::entries_in(&starts, scroll_pos..scroll_pos + track_lines);
+    pane_render.highlight_pending = in_view
+        .clone()
+        .any(|idx| pane_render.entry_caches[idx].highlight_pending);
+
+    // The heading row toggles the entry; an expanded tool call also keeps its
+    // trailing "show less" row clickable.
+    let mut detail_toggle_lines = Vec::new();
+    for idx in in_view {
+        let entry = &chat.entries[idx];
+        let lines = &pane_render.entry_caches[idx].lines;
+        let heading_toggles = match &entry.kind {
+            ChatEntryKind::Thought { .. } => !entry.text.trim().is_empty(),
+            ChatEntryKind::ToolCall => tool_call_is_expandable(entry),
+            _ => false,
+        };
+        if heading_toggles {
+            detail_toggle_lines.push((idx, starts[idx]));
+        }
+        if entry.kind == ChatEntryKind::ToolCall && lines.last().is_some_and(is_tool_toggle_line) {
+            detail_toggle_lines.push((idx, starts[idx + 1] - 1));
+        }
+    }
     let has_scrollbar = max_scroll > 0;
     let inner_chunks = Layout::default()
         .direction(Direction::Horizontal)
@@ -1162,7 +1267,8 @@ fn draw_chat_pane(
     render_transcript(
         f,
         transcript_content_area,
-        &pane_render.entry_caches[visible_entry_start..],
+        &pane_render.entry_caches,
+        &starts,
         scroll_pos,
         hovered_toggle_row,
     );
@@ -1559,8 +1665,191 @@ mod tests {
         assert_eq!(pane_render.scrollbar_area, Rect::default());
     }
 
+    /// Answers whose estimate misses their real height: the paragraph's two
+    /// source lines render as one row.
+    fn misestimated_answers(count: usize) -> ChatModel {
+        let mut chat = chat();
+        chat.entries = (0..count)
+            .map(|index| ChatEntry {
+                kind: ChatEntryKind::AssistantToken,
+                text: format!(
+                    "answer {index} begins\nand continues\n\n```rust\nfn f{index}() {{}}\n```\n"
+                ),
+                action: None,
+            })
+            .collect();
+        chat.notifications.clear();
+        chat
+    }
+
+    fn draw_pane(
+        terminal: &mut ratatui::Terminal<ratatui::backend::TestBackend>,
+        chat: &mut ChatModel,
+        pane_render: &mut ChatPaneRenderState,
+        area: Rect,
+    ) {
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
+        let mut prepare_shell = |_, _, _| None;
+        terminal
+            .draw(|frame| {
+                draw_chat_pane(
+                    frame,
+                    chat,
+                    pane_render,
+                    &mut prepare_shell,
+                    ChatPaneRenderInput {
+                        area,
+                        thinking_wave_phase: 0.0,
+                        sessions: &catalog,
+                        active_shell_session: None,
+                        shell_visible: false,
+                        is_focused: true,
+                    },
+                );
+            })
+            .unwrap();
+    }
+
+    /// Transcript rows on screen, without the scrollbar column.
+    fn transcript_rows(
+        terminal: &ratatui::Terminal<ratatui::backend::TestBackend>,
+        chat: &ChatModel,
+        width: u16,
+    ) -> Vec<String> {
+        let buffer = terminal.backend().buffer();
+        (1..=chat.viewport_rows as u16)
+            .map(|y| {
+                (0..width.saturating_sub(3))
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect()
+            })
+            .collect()
+    }
+
     #[test]
-    fn restored_transcript_renders_recent_entries_and_prepends_older_entries_on_scroll() {
+    fn scrolling_up_into_estimated_answers_moves_the_view_by_the_scrolled_rows() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut chat = misestimated_answers(30);
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
+        let area = Rect::new(0, 0, 60, 20);
+        draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+        assert!(
+            pane_render.entry_caches[0].key.is_none(),
+            "head starts estimated"
+        );
+
+        for _ in 0..100 {
+            let before = transcript_rows(&terminal, &chat, 60);
+            chat.scroll_up();
+            draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+            // At the top the view moves by what was left above it.
+            if chat.scroll == 0 {
+                break;
+            }
+            // `chat.scroll` itself may move by more: an estimated answer that
+            // rendered above the view changed the rows before it.
+            let after = transcript_rows(&terminal, &chat, 60);
+            assert_eq!(
+                after[2..],
+                before[..before.len() - 2],
+                "rows already on screen must shift by the two scrolled rows alone"
+            );
+        }
+        assert_eq!(chat.scroll, 0);
+        assert!(transcript_rows(&terminal, &chat, 60)[0].contains("answer 0"));
+    }
+
+    #[test]
+    fn an_answer_rendered_past_the_budget_finishes_highlighting_on_the_next_frame() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut chat = misestimated_answers(1);
+        chat.entries[0].text = "```rust\nfn pending_highlight_probe() {}\n```\n".into();
+        let mut pane_render = ChatPaneRenderState::default();
+        let input = entry_render_inputs(&chat, 0.0)[0];
+        let mut cache = ChatEntryRenderCache::default();
+        let expired = Instant::now() - Duration::from_secs(1);
+        render_entry(&chat.entries[0], &mut cache, input, 57, 60, expired);
+        assert!(cache.highlight_pending);
+        pane_render.entry_caches.push(cache);
+
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+        draw_pane(
+            &mut terminal,
+            &mut chat,
+            &mut pane_render,
+            Rect::new(0, 0, 60, 12),
+        );
+
+        let cache = &pane_render.entry_caches[0];
+        assert!(!cache.highlight_pending);
+        assert!(!pane_render.highlight_pending);
+        let colors = cache
+            .lines
+            .iter()
+            .flat_map(|line| &line.spans)
+            .filter(|span| span.style.bg == Some(theme().code_bg))
+            .filter_map(|span| span.style.fg)
+            .collect::<std::collections::HashSet<_>>();
+        assert!(colors.len() > 1, "the code is highlighted now");
+    }
+
+    #[test]
+    fn a_resize_keeps_the_entry_at_the_top_of_the_view() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut chat = misestimated_answers(30);
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(80, 20)).unwrap();
+        draw_pane(
+            &mut terminal,
+            &mut chat,
+            &mut pane_render,
+            Rect::new(0, 0, 80, 20),
+        );
+        chat.auto_scroll = false;
+        chat.scroll = chat.max_scroll / 2;
+        draw_pane(
+            &mut terminal,
+            &mut chat,
+            &mut pane_render,
+            Rect::new(0, 0, 80, 20),
+        );
+        let top = transcript_rows(&terminal, &chat, 80)
+            .into_iter()
+            .find_map(|row| {
+                row.split_whitespace()
+                    .skip_while(|word| *word != "answer")
+                    .nth(1)
+                    .map(str::to_string)
+            })
+            .expect("an answer heading in view");
+
+        // Narrower: every entry above re-estimates at the new width.
+        draw_pane(
+            &mut terminal,
+            &mut chat,
+            &mut pane_render,
+            Rect::new(0, 0, 50, 20),
+        );
+        let rows = transcript_rows(&terminal, &chat, 50);
+        assert!(
+            rows.iter()
+                .any(|row| row.contains(&format!("answer {top} "))),
+            "answer {top} left the view: {rows:#?}"
+        );
+    }
+
+    #[test]
+    fn a_long_transcript_renders_only_entries_near_the_viewport() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
 
@@ -1577,7 +1866,8 @@ mod tests {
                 action: None,
             })
             .collect();
-        chat.visible_entry_start = 8;
+        // The "type a message" notice would overlay the transcript head.
+        chat.notifications.clear();
         let mut prepare_shell = |_, _, _| None;
         let mut pane_render = ChatPaneRenderState::default();
         let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
@@ -1606,44 +1896,30 @@ mod tests {
 
         draw(&mut terminal, &mut chat, &mut pane_render);
 
-        assert!(terminal_text(&terminal, 60, 12).contains("↑ older"));
-        assert!(
-            pane_render.entry_caches[..8]
-                .iter()
-                .all(|cache| cache.key.is_none())
-        );
-        assert!(
-            pane_render.entry_caches[8..]
-                .iter()
-                .all(|cache| cache.key.is_some())
-        );
+        // The tail is rendered; the head is only estimated, yet the scrollbar
+        // spans every entry (one row each).
+        let screen = terminal_text(&terminal, 60, 12);
+        assert!(screen.contains("reply 39"), "{screen:?}");
+        assert!(!screen.contains("older"), "{screen:?}");
+        assert!(pane_render.entry_caches[0].key.is_none());
+        assert!(pane_render.entry_caches[39].key.is_some());
+        assert_eq!(chat.max_scroll, 40 - chat.viewport_rows);
 
+        // Scrolling to the top renders the head.
         chat.auto_scroll = false;
         chat.scroll = 0;
-        chat.scroll_up();
-        assert_eq!(chat.visible_entry_start, 0);
-        assert_eq!(chat.pending_history_prepend, 8);
-
         draw(&mut terminal, &mut chat, &mut pane_render);
 
-        let prepended_lines = pane_render.entry_caches[..8]
-            .iter()
-            .map(|cache| cache.lines.len())
-            .sum::<usize>();
-        assert_eq!(chat.scroll, prepended_lines.saturating_sub(2));
-        assert_eq!(chat.pending_history_prepend, 0);
-        assert!(
-            pane_render
-                .entry_caches
-                .iter()
-                .all(|cache| cache.key.is_some())
-        );
+        let screen = terminal_text(&terminal, 60, 12);
+        assert!(screen.contains("reply 0"), "{screen:?}");
+        assert!(pane_render.entry_caches[0].key.is_some());
+        assert_eq!(chat.scroll, 0);
 
         let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
-    fn restored_transcript_with_footers_pages_and_reveals_head_intact() {
+    fn restored_transcript_with_footers_shows_head_intact_at_the_top() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
 
@@ -1720,33 +1996,16 @@ mod tests {
                 .unwrap();
         };
 
-        // Initial window shows the tail with the "older" hint: head content
-        // is paged, not lost.
+        // The restore follows the end.
         draw(&mut terminal, &mut chat, &mut pane_render);
         let first_screen = terminal_text(&terminal, 60, 12);
-        assert!(first_screen.contains("↑ older"));
         assert!(first_screen.contains("done"));
 
-        // Scrolling to the top reveals the head prompts with every marker.
+        // Scrolling to the top shows the head prompts with every marker.
         chat.auto_scroll = false;
-        chat.scroll = 0;
-        while chat.visible_entry_start > 0 {
-            let before = chat.visible_entry_start;
-            chat.scroll_up();
-            assert!(
-                chat.visible_entry_start < before,
-                "scroll-up must keep revealing older entries"
-            );
-        }
-        // The reveal compensates scroll to hold the viewport steady; reset
-        // past it to actually look at the top.
-        chat.pending_history_prepend = 0;
         chat.scroll = 0;
         draw(&mut terminal, &mut chat, &mut pane_render);
         let top_screen = terminal_text(&terminal, 60, 12);
-        // Window reached the very first entry: no older hint, head prompt
-        // and its marker render instead of being lost.
-        assert!(!top_screen.contains("↑ older"));
         assert!(
             top_screen.contains("> h"),
             "head prompt renders: {top_screen:?}"

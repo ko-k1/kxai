@@ -13,8 +13,6 @@ use super::{
     message_tail_matches,
 };
 
-const RESTORED_TRANSCRIPT_BATCH_SIZE: usize = 8;
-
 fn restored_tool_result(content: &str) -> (bool, &str) {
     content
         .strip_prefix("error: ")
@@ -67,20 +65,6 @@ impl ChatModel {
         self.history_index = None;
         self.history_saved_input.clear();
         self.pending_session_delete = None;
-        self.visible_entry_start = self
-            .entries
-            .len()
-            .saturating_sub(RESTORED_TRANSCRIPT_BATCH_SIZE);
-        // Never strand a turn marker above the viewport without its prompt:
-        // back the window start past leading footers to a turn boundary.
-        while self.visible_entry_start > 0
-            && matches!(
-                self.entries.get(self.visible_entry_start),
-                Some(entry) if entry.kind == ChatEntryKind::ResponseFooter
-            )
-        {
-            self.visible_entry_start -= 1;
-        }
     }
 
     pub fn restore_retryable_turn(&mut self, retry: StagedRetry) {
@@ -205,7 +189,6 @@ impl ChatModel {
         self.messages.clear();
         self.invalidate_context_token_estimate();
         self.entries.clear();
-        self.visible_entry_start = 0;
         self.clear_input();
         self.slash_selection = 0;
         self.show_help = false;
@@ -218,7 +201,6 @@ impl ChatModel {
         self.scroll = 0;
         self.auto_scroll = true;
         self.max_scroll = 0;
-        self.pending_history_prepend = 0;
         self.input_history.clear();
         self.history_index = None;
         self.history_saved_input.clear();
@@ -362,10 +344,8 @@ impl ChatModel {
         footers: &[TurnFooterAnchor],
     ) {
         self.entries.clear();
-        self.visible_entry_start = 0;
         self.last_separator_date = None;
         self.last_separator_text = None;
-        self.pending_history_prepend = 0;
         let mut footers_by_pos: BTreeMap<usize, Vec<&TurnFooterAnchor>> = BTreeMap::new();
         for footer in footers {
             let pos = footer.after_message_count.min(stored.len());
@@ -500,16 +480,6 @@ impl ChatModel {
             push_footer_group(&mut self.entries, group);
         }
         self.scroll_to_end();
-    }
-
-    pub(crate) fn reveal_older_transcript_entries(&mut self) -> bool {
-        if self.visible_entry_start == 0 {
-            return false;
-        }
-        let previous_start = self.visible_entry_start;
-        self.visible_entry_start = previous_start.saturating_sub(RESTORED_TRANSCRIPT_BATCH_SIZE);
-        self.pending_history_prepend += previous_start - self.visible_entry_start;
-        true
     }
 
     /// Re-render the whole transcript: `messages`, then any unsent retry
@@ -1128,7 +1098,7 @@ mod tests {
     }
 
     #[test]
-    fn restoration_defers_older_transcript_entries_until_scroll_reaches_top() {
+    fn restoration_keeps_every_entry_and_follows_the_end() {
         let timestamp = Local::now();
         let records = (0..100)
             .map(|index| stored(timestamp, ChatMessage::assistant(format!("reply {index}"))))
@@ -1139,21 +1109,7 @@ mod tests {
 
         assert_eq!(chat.messages.len(), 100);
         assert_eq!(chat.entries.len(), 100);
-        assert_eq!(
-            chat.visible_entry_start,
-            100 - RESTORED_TRANSCRIPT_BATCH_SIZE
-        );
-        assert_eq!(chat.pending_history_prepend, 0);
-
-        chat.scroll = 0;
-        chat.scroll_up();
-
-        assert_eq!(
-            chat.visible_entry_start,
-            100 - RESTORED_TRANSCRIPT_BATCH_SIZE * 2
-        );
-        assert_eq!(chat.pending_history_prepend, RESTORED_TRANSCRIPT_BATCH_SIZE);
-        assert!(!chat.auto_scroll);
+        assert!(chat.auto_scroll);
     }
 
     #[test]

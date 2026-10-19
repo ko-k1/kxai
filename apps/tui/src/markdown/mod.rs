@@ -7,6 +7,9 @@ mod wrap;
 pub use self::blocks::MarkdownBlockCache;
 pub(crate) use self::code::highlight_code_line_spans;
 pub(crate) use self::code::{code_block_label, code_block_width};
+pub(crate) use self::code::{
+    deferred_highlight_lines, prewarm_highlighting, with_highlight_deadline,
+};
 pub(crate) use self::sanitize::strip_terminal_controls;
 pub(crate) use self::wrap::spans_text_width;
 pub(crate) use self::wrap::str_display_width;

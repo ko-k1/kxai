@@ -8,6 +8,7 @@ use ratatui::text::Line;
 
 use crate::theme::theme_revision;
 
+use super::code::deferred_highlight_lines;
 use super::wrap::trim_blank_edges;
 use super::{MarkdownRenderOptions, Renderer, parser_options, prepare_source};
 
@@ -108,27 +109,32 @@ impl BlockRender<'_> {
         let key = hasher.finish();
 
         // A repeated block (two identical rules) finds its twin in `current`.
-        let rows = match self
+        if let Some(rows) = self
             .previous
             .remove(&key)
             .or_else(|| self.current.get(&key).cloned())
         {
-            Some(rows) => rows,
-            None => {
-                let mut renderer = Renderer {
-                    options: self.options,
-                    preceded,
-                    ..Renderer::default()
-                };
-                for event in events {
-                    renderer.event(event);
-                }
-                renderer.close_open_blocks();
-                renderer.lines
-            }
+            self.lines.extend(rows.iter().cloned());
+            self.current.insert(key, rows);
+            return;
+        }
+
+        let deferred_before = deferred_highlight_lines();
+        let mut renderer = Renderer {
+            options: self.options,
+            preceded,
+            ..Renderer::default()
         };
-        self.lines.extend(rows.iter().cloned());
-        self.current.insert(key, rows);
+        for event in events {
+            renderer.event(event);
+        }
+        renderer.close_open_blocks();
+        self.lines.extend(renderer.lines.iter().cloned());
+        // A block with code left plain past the highlight deadline renders
+        // again next time instead of keeping its plain rows.
+        if deferred_highlight_lines() == deferred_before {
+            self.current.insert(key, renderer.lines);
+        }
     }
 }
 
@@ -195,6 +201,21 @@ mod tests {
         assert_eq!(
             cache.render(document, narrow),
             render_markdown(document, narrow)
+        );
+    }
+
+    #[test]
+    fn a_block_left_plain_past_the_highlight_deadline_is_not_kept() {
+        let mut cache = MarkdownBlockCache::default();
+        let options = options(MarkdownRenderMode::Final, 40);
+        let document = "Intro.\n\n```rust\nfn kept_out_of_the_block_cache() {}\n```\n";
+        let expired = std::time::Instant::now() - std::time::Duration::from_secs(1);
+
+        super::super::with_highlight_deadline(expired, || cache.render(document, options));
+        assert_eq!(cache.len(), 1, "only the paragraph is kept");
+        assert_eq!(
+            cache.render(document, options),
+            render_markdown(document, options)
         );
     }
 
