@@ -182,7 +182,10 @@ Chat runs a tool-capable REPL (`koteli-cli chat [--provider <name>]
 [--allow-destructive]`); see
 [`conversational-agent.md`](conversational-agent.md). The TUI chat view
 renders assistant markdown (headings, lists, code, links, quotes, tables)
-with terminal-native styling.
+with terminal-native styling. Unknown HTML tags such as the `<String>` in
+`Vec<String>` stay as text, HTML blocks render their contents as markdown,
+and a streaming table header renders as a table before its delimiter row
+arrives.
 
 ## TUI (`koteli`)
 

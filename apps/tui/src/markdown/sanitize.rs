@@ -6,34 +6,149 @@ static TERMINAL_ESCAPE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\x1B(?:\][^\x07\x1B]*(?:\x07|\x1B\\)?|\[[0-?]*[ -/]*[@-~]|[@-Z\\-_])").unwrap()
 });
 
-pub(super) fn strip_html_tags(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut in_tag = false;
-    let mut tag = String::new();
+/// HTML elements the renderer recognizes. Any other `<name>` is text the
+/// writer meant literally.
+///
+/// WHY: LLM answers write generics unquoted (`Vec<String>`, `Option<T>`), and
+/// the markdown parser reports those as inline HTML; stripping every tag
+/// deleted them from the answer.
+const KNOWN_HTML_TAGS: &[&str] = &[
+    "a",
+    "abbr",
+    "article",
+    "aside",
+    "b",
+    "big",
+    "blockquote",
+    "br",
+    "caption",
+    "center",
+    "cite",
+    "code",
+    "dd",
+    "del",
+    "details",
+    "dfn",
+    "div",
+    "dl",
+    "dt",
+    "em",
+    "figcaption",
+    "figure",
+    "font",
+    "footer",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hr",
+    "i",
+    "img",
+    "ins",
+    "kbd",
+    "li",
+    "main",
+    "mark",
+    "nav",
+    "ol",
+    "p",
+    "picture",
+    "pre",
+    "q",
+    "s",
+    "samp",
+    "section",
+    "small",
+    "source",
+    "span",
+    "strike",
+    "strong",
+    "sub",
+    "summary",
+    "sup",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "time",
+    "tr",
+    "tt",
+    "u",
+    "ul",
+    "var",
+    "wbr",
+];
 
-    for ch in s.chars() {
-        match ch {
-            '<' => {
-                in_tag = true;
-                tag.clear();
+/// Where an HTML fragment sits, which decides how line-level tags read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HtmlContext {
+    /// Inside a paragraph: breaks become spaces.
+    Inline,
+    /// A whole HTML block whose text is parsed as markdown again: breaks
+    /// become line or paragraph breaks.
+    Block,
+}
+
+/// Text an HTML fragment renders as: known tags are dropped (`<summary>`
+/// becomes a disclosure marker), comments and declarations disappear, and
+/// unknown tags such as `<String>` stay as written.
+pub(super) fn html_to_text(html: &str, context: HtmlContext) -> String {
+    let mut out = String::with_capacity(html.len());
+    let mut rest = html;
+
+    while let Some(open) = rest.find('<') {
+        out.push_str(&rest[..open]);
+        let fragment = &rest[open..];
+        if let Some(body) = fragment.strip_prefix("<!--") {
+            // An unterminated comment (still streaming) hides the rest.
+            rest = body.find("-->").map_or("", |end| &body[end + 3..]);
+            continue;
+        }
+        let Some(close) = fragment.find('>') else {
+            out.push_str(fragment);
+            rest = "";
+            break;
+        };
+        let tag = &fragment[..=close];
+        rest = &fragment[close + 1..];
+        if tag.starts_with("<!") || tag.starts_with("<?") {
+            continue;
+        }
+        let closing = tag.starts_with("</");
+        let name = tag
+            .trim_start_matches('<')
+            .trim_start_matches('/')
+            .split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '-')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !KNOWN_HTML_TAGS.contains(&name.as_str()) {
+            out.push_str(tag);
+            continue;
+        }
+        // WHY: only the opening `<summary>` marks the disclosure; the closing
+        // one separates the summary from the body.
+        match (name.as_str(), closing, context) {
+            ("summary", false, _) => out.push_str("▶ "),
+            ("br", _, HtmlContext::Inline) | ("summary", true, HtmlContext::Inline) => {
+                out.push(' ')
             }
-            '>' => {
-                in_tag = false;
-                // WHY: `</summary>` trims to `summary` too; only the opening tag
-                // marks the disclosure, the closing one just separates the body.
-                let closing = tag.trim_start().starts_with('/');
-                match (tag.trim_matches('/').trim(), closing) {
-                    ("br", _) | ("summary", true) => out.push(' '),
-                    ("summary", false) => out.push_str("▶ "),
-                    _ => {}
-                }
-            }
-            _ if in_tag => tag.push(ch),
-            _ => out.push(ch),
+            ("br", _, HtmlContext::Block) => out.push('\n'),
+            ("summary", true, HtmlContext::Block) => out.push_str("\n\n"),
+            _ => {}
         }
     }
+    out.push_str(rest);
 
-    collapse_ws(&out)
+    match context {
+        HtmlContext::Inline => out.replace('\n', " "),
+        HtmlContext::Block => out,
+    }
 }
 
 /// Remove only escape sequences, keeping tabs and line breaks.
@@ -81,21 +196,4 @@ fn is_bidi_control(ch: char) -> bool {
         ch,
         '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
     )
-}
-
-fn collapse_ws(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut prev_space = false;
-    for ch in s.chars() {
-        if ch.is_whitespace() {
-            if !prev_space {
-                out.push(' ');
-                prev_space = true;
-            }
-        } else {
-            out.push(ch);
-            prev_space = false;
-        }
-    }
-    out.trim().to_string()
 }

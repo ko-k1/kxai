@@ -224,6 +224,12 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **TUI markdown keeps what the answer wrote** (`apps/tui/src/markdown/{mod,sanitize,table}.rs`):
+  unknown inline tags render as text, so `Vec<String>` and `Option<T>` no longer lose
+  their type parameter; HTML blocks such as `<div>` and `<details>` render their
+  contents as markdown instead of one tag-stripped line with literal `**`; and while an
+  answer streams, a table header renders as a table before its delimiter row arrives
+  instead of showing raw pipes (or a heading) for a frame.
 - **The TUI bounds streamed reasoning** (`apps/tui/src/model/tasks.rs`): the thinking
   buffer grew with every token and was re-rendered whole each time; it now stops at
   800 characters like the GUI's.
