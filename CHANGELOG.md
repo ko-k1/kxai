@@ -127,6 +127,16 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **TUI code is highlighted while it streams, and long answers stop stalling the frame**
+  (`apps/tui/src/markdown/{blocks,code,mod,wrap}.rs`, `apps/tui/src/view/chat.rs`,
+  `apps/tui/src/view/chat/messages.rs`, `apps/tui/src/app/state.rs`): highlighted code
+  lines are cached by their syntax and preceding lines, so a streaming code block is
+  highlighted line by line instead of shown plain, and the stream-end, resize, and
+  restore renders reuse those lines. A streaming answer re-renders only the top-level
+  blocks that changed. Measured on a 12 KB answer: the stream-end frame drops from
+  50–58 ms to under 1 ms; the `tui/markdown_final_large` and
+  `tui/markdown_restore_32_answers` benchmarks drop about 81%, and the new
+  `tui/markdown_stream_blocks` streams an answer in 5.4 ms against 24.8 ms before.
 - **Softer `default` TUI theme** (`apps/tui/src/theme.rs`): the accent, secondary
   accent, success, warning, and error colors change from saturated violet `#5f3efb`,
   cyan `#00ffff`, `#3fb950`, `#d29922`, and `#f85149` to muted `#9c73d9`, `#819dd6`,

@@ -138,11 +138,12 @@ pub(super) fn render_assistant_message(
     text: &str,
     avail: usize,
     mode: markdown::MarkdownRenderMode,
+    blocks: &mut markdown::MarkdownBlockCache,
 ) -> Vec<Line<'static>> {
     let markdown_width = avail
         .saturating_sub(ASSISTANT_PREFIX.chars().count())
         .max(1);
-    let mut lines = markdown::render_markdown(
+    let mut lines = blocks.render(
         text,
         markdown::MarkdownRenderOptions {
             max_width: Some(markdown_width),
@@ -494,6 +495,7 @@ mod tests {
             "**bold** words that wrap across several lines",
             11,
             markdown::MarkdownRenderMode::Final,
+            &mut markdown::MarkdownBlockCache::default(),
         );
         let text = lines_text(&lines);
 

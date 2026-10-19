@@ -188,6 +188,9 @@ and a streaming table header renders as a table before its delimiter row
 arrives. A grapheme of several code points (`▶️`, keycaps, ZWJ
 sequences) is drawn with its trailing cells blanked and an explicit cursor
 move after it, so terminals that size it differently keep their rows aligned.
+Code blocks are syntax-highlighted while they stream; highlighted lines are
+cached by syntax and preceding lines, and a streaming answer re-renders only
+the top-level blocks that changed.
 
 ## TUI (`koteli`)
 

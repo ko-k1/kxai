@@ -1,13 +1,17 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 use std::{str::FromStr, sync::OnceLock};
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use syntect::easy::HighlightLines;
 use syntect::highlighting::{
-    Color as SyntaxColor, FontStyle, ScopeSelectors, StyleModifier, Theme as SyntaxTheme,
-    ThemeItem, ThemeSettings,
+    Color as SyntaxColor, FontStyle, HighlightState, ScopeSelectors, Style as SyntaxStyle,
+    StyleModifier, Theme as SyntaxTheme, ThemeItem, ThemeSettings,
 };
-use syntect::parsing::{SyntaxReference, SyntaxSet};
+use syntect::parsing::{ParseState, SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -125,22 +129,155 @@ fn syntax_style(style: &syntect::highlighting::Style, bg: Color) -> Style {
     out
 }
 
+/// Complete lines kept per cache generation.
+///
+/// WHY: bounds memory (a line holds its spans and two syntect states) while
+/// covering every code block on screen and in the streaming answer.
+const LINE_CACHE_GENERATION: usize = 8192;
+
+/// Longest unfinished line that is highlighted; a longer one shows plain.
+///
+/// WHY: the unfinished last line of a streaming block is highlighted again on
+/// every frame, and syntect costs ~4 µs a byte, so a streamed minified file
+/// would stall each frame until its newline arrives.
+const MAX_UNFINISHED_LINE_HIGHLIGHT: usize = 512;
+
+/// A highlighted complete line and the syntect state after it.
+struct CachedLine {
+    spans: Vec<(SyntaxStyle, String)>,
+    parse: ParseState,
+    highlight: HighlightState,
+}
+
+/// Highlighted code lines keyed by their syntax and every line before them.
+///
+/// WHY: syntect is ~96% of a markdown render (~0.6 ms per line). A streaming
+/// answer re-renders every frame, and the stream-end, resize, and restore
+/// renders repeat the same code; a key chained over the syntax and all
+/// preceding lines covers everything that decides a line's colors, so only
+/// lines never seen before reach syntect. Two generations give LRU-like
+/// eviction: a hit in the old generation moves the line to the new one.
+#[derive(Default)]
+struct LineCache {
+    current: HashMap<u64, Rc<CachedLine>>,
+    previous: HashMap<u64, Rc<CachedLine>>,
+}
+
+impl LineCache {
+    fn get(&mut self, key: u64) -> Option<Rc<CachedLine>> {
+        if let Some(line) = self.current.get(&key) {
+            return Some(Rc::clone(line));
+        }
+        let line = self.previous.remove(&key)?;
+        self.insert(key, Rc::clone(&line));
+        Some(line)
+    }
+
+    fn insert(&mut self, key: u64, line: Rc<CachedLine>) {
+        if self.current.len() >= LINE_CACHE_GENERATION {
+            self.previous = std::mem::take(&mut self.current);
+        }
+        self.current.insert(key, line);
+    }
+}
+
+thread_local! {
+    static LINE_CACHE: RefCell<LineCache> = RefCell::default();
+}
+
+fn chain_key(previous: u64, line: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    previous.hash(&mut hasher);
+    line.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Highlight `code` one line at a time, reusing every complete line seen
+/// before with the same syntax and preceding lines.
+///
+/// INVARIANT: only lines ending in `\n` are cached; a streaming block's last,
+/// unfinished line is highlighted afresh from the state before it.
+fn highlight_raw_lines(code: &str, syntax: &SyntaxReference) -> Vec<Vec<(SyntaxStyle, String)>> {
+    LINE_CACHE.with_borrow_mut(|cache| {
+        let mut key = chain_key(0, &syntax.name);
+        // State after the previous line: a cached line to resume from, or one
+        // just highlighted.
+        let mut resume: Option<Rc<CachedLine>> = None;
+        let mut state: Option<(HighlightState, ParseState)> = None;
+        let mut out = Vec::new();
+
+        for raw_line in LinesWithEndings::from(code) {
+            let line = strip_terminal_controls(raw_line);
+            key = chain_key(key, &line);
+            let complete = line.ends_with('\n');
+            if !complete && line.len() > MAX_UNFINISHED_LINE_HIGHLIGHT {
+                out.push(vec![(SyntaxStyle::default(), line)]);
+                continue;
+            }
+            if complete && let Some(cached) = cache.get(key) {
+                out.push(cached.spans.clone());
+                resume = Some(cached);
+                state = None;
+                continue;
+            }
+
+            let mut highlighter = match (state.take(), resume.take()) {
+                (Some((highlight, parse)), _) => {
+                    HighlightLines::from_state(syntax_theme(), highlight, parse)
+                }
+                (None, Some(cached)) => HighlightLines::from_state(
+                    syntax_theme(),
+                    cached.highlight.clone(),
+                    cached.parse.clone(),
+                ),
+                (None, None) => HighlightLines::new(syntax, syntax_theme()),
+            };
+            let spans: Vec<(SyntaxStyle, String)> = highlighter
+                .highlight_line(&line, syntax_set())
+                .unwrap_or_else(|_| vec![(SyntaxStyle::default(), line.as_ref())])
+                .into_iter()
+                .map(|(style, text)| (style, text.to_string()))
+                .collect();
+            let (highlight, parse) = highlighter.state();
+            if complete {
+                cache.insert(
+                    key,
+                    Rc::new(CachedLine {
+                        spans: spans.clone(),
+                        parse: parse.clone(),
+                        highlight: highlight.clone(),
+                    }),
+                );
+            }
+            state = Some((highlight, parse));
+            out.push(spans);
+        }
+        out
+    })
+}
+
 pub(super) fn highlight_code_lines(
     code: &str,
     lang: Option<&str>,
     content_width: usize,
 ) -> Vec<Vec<Span<'static>>> {
-    let syntax = find_syntax(lang);
-    let mut highlighter = HighlightLines::new(syntax, syntax_theme());
-    let mut out = Vec::new();
-
-    for raw_line in LinesWithEndings::from(code) {
-        let raw_line = strip_terminal_controls(raw_line);
-        let spans = highlight_code_line_with(&mut highlighter, &raw_line, theme().code_bg);
-        out.extend(wrap_code_spans(spans, content_width));
-    }
-
-    out
+    let bg = theme().code_bg;
+    highlight_raw_lines(code, find_syntax(lang))
+        .into_iter()
+        .flat_map(|line| {
+            let spans = line
+                .into_iter()
+                .map(|(style, text)| {
+                    let text = match text.strip_suffix('\n') {
+                        Some(text) => text.to_string(),
+                        None => text,
+                    };
+                    Span::styled(text, syntax_style(&style, bg))
+                })
+                .collect();
+            wrap_code_spans(spans, content_width)
+        })
+        .collect()
 }
 
 pub(crate) fn highlight_code_line_spans(
@@ -282,6 +419,110 @@ mod tests {
 
         assert_eq!(foreground_for(&lines, "continued"), Some(theme().muted));
         assert_eq!(foreground_for(&lines, "let"), Some(theme().accent));
+    }
+
+    fn uncached(code: &str, syntax: &SyntaxReference) -> Vec<Vec<(SyntaxStyle, String)>> {
+        let mut highlighter = HighlightLines::new(syntax, syntax_theme());
+        LinesWithEndings::from(code)
+            .map(|line| {
+                let line = strip_terminal_controls(line);
+                highlighter
+                    .highlight_line(&line, syntax_set())
+                    .unwrap()
+                    .into_iter()
+                    .map(|(style, text)| (style, text.to_string()))
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn cached_line_count() -> usize {
+        LINE_CACHE.with_borrow(|cache| cache.current.len() + cache.previous.len())
+    }
+
+    #[test]
+    fn every_streamed_prefix_highlights_like_one_uncached_pass() {
+        let code =
+            "/* opening\n   still comment */\nfn main() {\n    let s = \"a\nb\";\n    // done\n}\n";
+        let syntax = find_syntax(Some("rust"));
+        let boundaries = (1..=code.len()).filter(|&end| code.is_char_boundary(end));
+
+        for end in boundaries {
+            let prefix = &code[..end];
+            assert_eq!(
+                highlight_raw_lines(prefix, syntax),
+                uncached(prefix, syntax),
+                "prefix {prefix:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn complete_lines_are_highlighted_once_and_the_unfinished_tail_is_not_kept() {
+        let syntax = find_syntax(Some("python"));
+        let before = cached_line_count();
+
+        highlight_raw_lines("def a():\n    return 1\nx = a(", syntax);
+        assert_eq!(cached_line_count(), before + 2);
+        highlight_raw_lines("def a():\n    return 1\nx = a(", syntax);
+        assert_eq!(cached_line_count(), before + 2);
+        highlight_raw_lines("def a():\n    return 1\nx = a()\n", syntax);
+        assert_eq!(cached_line_count(), before + 3);
+    }
+
+    #[test]
+    fn a_long_unfinished_line_shows_plain_until_its_newline_arrives() {
+        let syntax = find_syntax(Some("javascript"));
+        let long = format!("let x = \"{}\";", "a".repeat(MAX_UNFINISHED_LINE_HIGHLIGHT));
+
+        let streaming = highlight_raw_lines(&format!("let y = 1;\n{long}"), syntax);
+        assert_eq!(streaming[1], vec![(SyntaxStyle::default(), long.clone())]);
+
+        let finished = format!("let y = 1;\n{long}\n");
+        assert_eq!(
+            highlight_raw_lines(&finished, syntax),
+            uncached(&finished, syntax)
+        );
+    }
+
+    #[test]
+    fn the_same_line_after_different_lines_is_cached_apart() {
+        let syntax = find_syntax(Some("rust"));
+        let in_comment = highlight_raw_lines("/*\nlet x = 1;\n", syntax);
+        let in_code = highlight_raw_lines("//\nlet x = 1;\n", syntax);
+
+        assert_ne!(in_comment[1], in_code[1]);
+    }
+
+    #[test]
+    fn line_cache_keeps_recent_lines_across_a_generation_turnover() {
+        let syntax = find_syntax(Some("rust"));
+        let mut highlighter = HighlightLines::new(syntax, syntax_theme());
+        highlighter.highlight_line("x\n", syntax_set()).unwrap();
+        let (highlight, parse) = highlighter.state();
+        let line = Rc::new(CachedLine {
+            spans: Vec::new(),
+            parse,
+            highlight,
+        });
+        let mut cache = LineCache::default();
+        cache.insert(0, Rc::clone(&line));
+        for key in 1..LINE_CACHE_GENERATION as u64 {
+            cache.insert(key, Rc::clone(&line));
+        }
+        // The next insert turns the generation over; key 0 survives in the old
+        // one and moves back on a hit.
+        cache.insert(u64::MAX, Rc::clone(&line));
+        assert!(cache.get(0).is_some());
+        assert!(cache.current.contains_key(&0));
+        for key in 0..LINE_CACHE_GENERATION as u64 {
+            cache.insert(u64::MAX - 1 - key, Rc::clone(&line));
+        }
+        cache.insert(1, Rc::clone(&line));
+        assert!(
+            cache.get(2).is_none(),
+            "lines unused for two generations go"
+        );
     }
 
     #[test]

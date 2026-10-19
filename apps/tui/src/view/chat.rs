@@ -870,7 +870,18 @@ fn draw_chat_pane(
             let entry_lines = match &entry.kind {
                 ChatEntryKind::UserMessage => render_user_message(&entry.text, avail),
                 ChatEntryKind::AssistantToken => {
-                    render_assistant_message(&entry.text, avail, markdown_mode)
+                    let lines = render_assistant_message(
+                        &entry.text,
+                        avail,
+                        markdown_mode,
+                        &mut cache.markdown_blocks,
+                    );
+                    // Only a streaming answer re-renders often enough to keep
+                    // its blocks; a finished one would hold its rows twice.
+                    if markdown_mode == markdown::MarkdownRenderMode::Final {
+                        cache.markdown_blocks = markdown::MarkdownBlockCache::default();
+                    }
+                    lines
                 }
                 ChatEntryKind::Thought { duration, expanded } => {
                     render_thought(&entry.text, avail, *duration, *expanded, live_thought)

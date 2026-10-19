@@ -136,3 +136,17 @@ P2 — `apps/tui/src/markdown/{code,mod}.rs`, `markdown/blocks.rs` (new),
 Tests: equivalence on every streamed prefix; streaming code is highlighted;
 cache-hit counts; existing markdown tests. Bench: `markdown_stream_prefixes`
 and a new stream-end bench.
+- 2026-10-19 — P1.5 done (`runtime/width_guard.rs`): run-structure and
+  byte-order tests; vt100 sizes `▶️` as two cells, so it cannot stand in for a
+  narrow terminal and the narrow-terminal effect is unverified on a real one.
+- 2026-10-19 — P2 done. Line cache (`markdown/code.rs`, 8192 lines per
+  generation) and block cache (`markdown/blocks.rs`, equal to `render_markdown`
+  on every prefix of a corpus). Probe, 450-entry session: stream p50 2.0 → 1.8 ms
+  with highlighting on, stream-end frame 50–58 ms → 0.98 ms, full-history resize
+  3.8 s → 0.22 s; first draws unchanged (cold syntect, P3). Benches (warm line
+  cache): `markdown_final_large` 3.1 ms (−81%), `markdown_restore_32_answers`
+  4.6 ms (−82%), `markdown_stream_prefixes` 30.1 ms (+22%, no block cache, now
+  highlighted), new `markdown_stream_blocks` 5.4 ms. An unfinished line over
+  512 bytes stays plain until its newline arrives (syntect ~4 µs a byte would
+  stall every frame of a streamed minified file). Gate passed (Linux).
+  Next: P3 plan.

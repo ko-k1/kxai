@@ -1,7 +1,9 @@
 use chrono::Utc;
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use koteli::compaction::{estimate_messages_tokens, local_structured_summary, whole_turn_split};
-use koteli::markdown::{MarkdownRenderMode, MarkdownRenderOptions, render_markdown};
+use koteli::markdown::{
+    MarkdownBlockCache, MarkdownRenderMode, MarkdownRenderOptions, render_markdown,
+};
 #[cfg(not(feature = "phase0-baseline"))]
 use koteli::session::CompactionWrite;
 use koteli::session::{CompactionRecord, SessionStore};
@@ -108,6 +110,20 @@ fn markdown_and_compaction_helpers(c: &mut Criterion) {
         bencher.iter(|| {
             for prefix in &prefixes {
                 criterion::black_box(render_markdown(
+                    criterion::black_box(prefix),
+                    options(MarkdownRenderMode::Streaming),
+                ));
+            }
+        });
+    });
+
+    // The chat view streams through a block cache: a frame re-renders only the
+    // blocks that changed since the last one.
+    c.bench_function("tui/markdown_stream_blocks", |bencher| {
+        bencher.iter(|| {
+            let mut blocks = MarkdownBlockCache::default();
+            for prefix in &prefixes {
+                criterion::black_box(blocks.render(
                     criterion::black_box(prefix),
                     options(MarkdownRenderMode::Streaming),
                 ));
