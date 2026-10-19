@@ -224,6 +224,12 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **Emoji such as `▶️` no longer corrupt TUI rows** (`apps/tui/src/runtime.rs`,
+  `apps/tui/src/runtime/width_guard.rs`):
+  terminals size multi-code-point graphemes (`▶️`, keycaps, ZWJ sequences, flags)
+  differently from ratatui, so a narrow terminal left a stale glyph beside them and a
+  wide one shifted the rest of the row. The TUI now blanks such a grapheme's trailing
+  cells before drawing it and moves the cursor explicitly after it.
 - **TUI markdown keeps what the answer wrote** (`apps/tui/src/markdown/{mod,sanitize,table}.rs`):
   unknown inline tags render as text, so `Vec<String>` and `Option<T>` no longer lose
   their type parameter; HTML blocks such as `<div>` and `<details>` render their

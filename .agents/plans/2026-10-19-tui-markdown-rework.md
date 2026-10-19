@@ -108,3 +108,31 @@ persisted file is written: ask before it and follow rules/compatibility.md.
   size, broken `▶️`, no streaming highlight, render delay). Findings and P1.5
   added above; P2 now also removes the stream-end hitch, P3 also fixes the
   scrollbar, paging, and resize freezes. Next: agree on P1.5 and the P2 plan.
+
+## P1.5 and P2 detail (agreed 2026-10-19: "go ahead with P1.5 and P2")
+
+P1.5 — `apps/tui/src/runtime/width_guard.rs` (new), `runtime.rs`:
+`WidthGuardBackend` wraps the crossterm backend. A grapheme of more than one
+code point (`▶️`, keycaps, ZWJ, flags, combining marks) is drawn in its own
+backend run: its trailing cells are blanked first, then the grapheme, and the
+next cell opens a new run so the backend moves the cursor explicitly. Single
+code points (ASCII, CJK, plain emoji) keep the one-run fast path. No config key:
+the `unicode|wcwidth` switch and U+FE0F stripping are deferred.
+Tests: recorded run structure; a vt100 replay shows no stale cell.
+
+P2 — `apps/tui/src/markdown/{code,mod}.rs`, `markdown/blocks.rs` (new),
+`view/chat/messages.rs`, `view/chat.rs`, `app/state.rs`:
+- Per-line highlight cache: complete code lines are keyed by a chained hash
+  (syntax name, previous key, line) and store syntect's raw styles plus the
+  parse and highlight state after the line, in a two-generation bounded cache.
+  Streaming code is highlighted (the plain branch goes); each frame highlights
+  only new lines; the stream-end, resize, and thought re-renders hit the cache.
+- Block cache for assistant messages: one whole-document parse per render,
+  split into top-level blocks; a block's lines are reused when its source,
+  width, preceding-output flag, reference definitions, and theme revision
+  match. Output equals `render_markdown` (property test over every prefix of a
+  corpus). The cache lives on `ChatEntryRenderCache` and is dropped once the
+  message renders Final.
+Tests: equivalence on every streamed prefix; streaming code is highlighted;
+cache-hit counts; existing markdown tests. Bench: `markdown_stream_prefixes`
+and a new stream-end bench.
