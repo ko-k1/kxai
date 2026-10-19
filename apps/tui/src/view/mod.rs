@@ -16,6 +16,11 @@ use crate::model::Mode;
 use crate::theme;
 
 pub fn draw(f: &mut Frame, app: &mut App) {
+    // Only panes drawn this frame may keep frames coming for pending
+    // highlights; a hidden tab or another view must not.
+    for pane in app.render.chat_panes.values_mut() {
+        pane.highlight_pending = false;
+    }
     if app.is_starting() {
         return;
     }

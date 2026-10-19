@@ -234,6 +234,23 @@ pub struct ChatPaneRenderState {
     pub sticky_user_msg_scroll_target: Option<usize>,
     /// Last known mouse position, so a hovered toggle row can be underlined.
     pub hovered_position: Option<ratatui::layout::Position>,
+    /// Where the last frame's viewport sat, so heights changing above it
+    /// (estimates rendered, a resize) leave the visible rows in place.
+    pub scroll_anchor: Option<ScrollAnchor>,
+    /// An entry in view still shows code plain past a frame's highlight
+    /// budget; the runtime keeps drawing frames until it is complete.
+    pub highlight_pending: bool,
+}
+
+/// A viewport pinned to an entry: the entry's first row sits `entry_row`
+/// rows below the viewport top (negative when scrolled into it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScrollAnchor {
+    pub entry_idx: usize,
+    pub entry_row: isize,
+    /// `ChatModel::scroll` when the anchor was taken; a different scroll
+    /// means the user moved and the anchor no longer applies.
+    pub scroll: usize,
 }
 
 impl Default for ChatPaneRenderState {
@@ -250,6 +267,8 @@ impl Default for ChatPaneRenderState {
             sticky_user_msg_area: None,
             sticky_user_msg_scroll_target: None,
             hovered_position: None,
+            scroll_anchor: None,
+            highlight_pending: false,
         }
     }
 }
@@ -268,6 +287,10 @@ pub struct ChatEntryRenderCache {
     pub tool_heading: Option<ToolHeadingRenderCache>,
     /// Rows of a streaming answer's top-level blocks, reused across frames.
     pub markdown_blocks: crate::markdown::MarkdownBlockCache,
+    /// Estimated rows of an unrendered answer: its render key, width, rows.
+    pub estimate: Option<(u64, u16, usize)>,
+    /// Rendered past the frame's highlight budget, so some code shows plain.
+    pub highlight_pending: bool,
 }
 
 pub struct ToolHeadingRenderCache {

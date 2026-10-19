@@ -1,6 +1,6 @@
 # TUI markdown and transcript rendering rework
 
-Status: in progress — 2026-10-19
+Status: in progress — 2026-10-19 (P0–P3 done; P4 open)
 
 ## Goal
 
@@ -150,3 +150,37 @@ and a new stream-end bench.
   512 bytes stays plain until its newline arrives (syntect ~4 µs a byte would
   stall every frame of a streamed minified file). Gate passed (Linux).
   Next: P3 plan.
+
+## P3 detail (agreed 2026-10-19: "go ahead with P3")
+
+- Virtual layout in `view/chat.rs`: every entry gets a height each frame —
+  exact when its cache is fresh, an O(text) estimate for an unrendered
+  assistant answer (cached per key and width); other kinds render eagerly
+  (cheap, no syntect). Entries intersecting the viewport are rendered, then the
+  layout repeats until none in view is stale (each entry renders at most once
+  a frame). `render_transcript` draws from prefix offsets, not cached lines.
+- Scroll anchor (`ChatPaneRenderState::scroll_anchor`): the first fresh entry
+  in view and its row relative to the viewport top. While the user has not
+  scrolled since the last frame, scroll is re-derived from it, so estimates
+  turning exact, resizes, and expansions above keep the visible rows still.
+- The 8-entry window goes (`visible_entry_start`, `pending_history_prepend`,
+  `reveal_older_transcript_entries`, "↑ older" title). Scrollbar, drag, and
+  sticky header cover the whole transcript. PageUp/PageDown move a viewport
+  minus two rows (`ChatModel::viewport_rows`).
+- Highlight budget (`markdown/code.rs`): during a chat pane draw, syntect
+  stops after 8 ms; the rest of that block shows plain, the block cache skips
+  it, the entry is marked `highlight_pending` and re-rendered next frame (the
+  runtime keeps frames coming while any pane has pending highlights). Plain and
+  highlighted code wrap identically, so heights do not change.
+- Syntect's ~47 ms load moves to a background thread at TUI start.
+Tests: windowless restore renders only entries near the viewport; scrolling to
+the top renders the head; anchor keeps the visible rows on estimate→exact and
+resize; page keys; deferred highlight completes over frames; budgeted render
+equals unbudgeted output once complete.
+- 2026-10-19 — P3 done. Virtual layout with an anchor (`view/chat/transcript.rs`),
+  estimates for unrendered answers, 8 ms highlight budget with pending
+  re-renders, syntect prewarm thread, page keys. Probe (release, 450 entries):
+  restore first draw 20 ms with the whole history (syntect load 32 ms moved off
+  the UI thread), highlighting done after 3 more ~10 ms frames, scroll through
+  cold history p50 0.76 ms / max 11.6 ms, resize 6 ms, warm redraw 0.72 ms,
+  streaming unchanged (p50 1.8 ms). Remaining: P4 (low priority).

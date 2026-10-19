@@ -261,11 +261,11 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
             false
         }
         KeyCode::PageUp => {
-            chat.scroll_up();
+            chat.page_up();
             false
         }
         KeyCode::PageDown => {
-            chat.scroll_down();
+            chat.page_down();
             false
         }
         KeyCode::Tab if is_mention => {
@@ -715,6 +715,7 @@ mod tests {
             let chat = app.chat_model_mut().unwrap();
             chat.send("previous prompt".into());
             chat.scroll = 8;
+            chat.viewport_rows = 5;
         }
 
         assert!(!on_key(
@@ -744,7 +745,11 @@ mod tests {
             &mut app,
             &KeyEvent::new(KeyCode::PageUp, KeyModifiers::NONE)
         ));
-        assert_eq!(app.chat_model().unwrap().scroll, 6);
+        assert_eq!(
+            app.chat_model().unwrap().scroll,
+            5,
+            "a page is the viewport less two rows"
+        );
         assert!(!on_key(
             &mut app,
             &KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)

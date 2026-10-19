@@ -7,6 +7,8 @@ use ratatui::{
 };
 use std::time::Duration;
 
+use unicode_width::UnicodeWidthStr;
+
 use crate::markdown;
 use crate::model::chat::{AgentType, ChatModel, ChatNotification};
 use crate::theme::*;
@@ -170,6 +172,41 @@ pub(super) fn render_assistant_message(
             }
         })
         .collect()
+}
+
+/// Rows an answer will take, estimated from its markdown source.
+///
+/// WHY: the transcript needs a height for every answer to size its scrollbar
+/// and place the viewport, but rendering one costs syntect time; this counts
+/// wrapped source lines instead. Paragraph lines are counted apart (the
+/// render joins them) and blank lines not at all (the render drops them), so
+/// the estimate errs both ways by a few rows; the scroll anchor absorbs that
+/// when the answer renders.
+pub(super) fn estimate_assistant_rows(text: &str, avail: usize) -> usize {
+    let width = avail
+        .saturating_sub(ASSISTANT_PREFIX.chars().count())
+        .max(1);
+    let code_width = width.saturating_sub(4).max(1);
+    let wrapped = |line: &str, width: usize| UnicodeWidthStr::width(line).div_ceil(width).max(1);
+    let mut rows = 0;
+    let mut in_code = false;
+    for line in text.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            // Fences become the code pane's top and bottom borders.
+            in_code = !in_code;
+            rows += 1;
+        } else if in_code {
+            rows += wrapped(line, code_width);
+        } else if trimmed.is_empty() {
+        } else if trimmed.starts_with('#') {
+            // Headings after other rows get a blank row above them.
+            rows += 1 + usize::from(rows > 0);
+        } else {
+            rows += wrapped(trimmed, width);
+        }
+    }
+    rows.max(1)
 }
 
 /// A thought that is still streaming: the colour-wave phase and how long it has run.

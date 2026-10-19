@@ -127,6 +127,19 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The TUI shows a restored session's whole history at once** (`apps/tui/src/view/chat.rs`,
+  `apps/tui/src/view/chat/{transcript,messages}.rs`, `apps/tui/src/model/chat/{mod,session,input}.rs`,
+  `apps/tui/src/markdown/{code,blocks,mod}.rs`, `apps/tui/src/app/state.rs`,
+  `apps/tui/src/update/{chat,mod}.rs`, `apps/tui/src/view/mod.rs`, `apps/tui/src/runtime.rs`):
+  the 8-entry window and its "↑ older" title are gone. The transcript renders only the
+  entries in view and estimates the rest, so the scrollbar, dragging it, and the sticky
+  prompt header span the whole session, and the visible rows stay put while estimates
+  turn exact or the pane resizes. Syntax highlighting stops after 8 ms a frame and
+  finishes on the following frames, and syntect loads on a background thread at start.
+  PageUp and PageDown move a page instead of two rows. Measured on a 450-entry
+  session: the first draw takes 20 ms with the whole history (75–130 ms for the last 8
+  entries before), scrolling through it stays under 12 ms a frame, and a resize takes
+  6 ms (220 ms).
 - **TUI code is highlighted while it streams, and long answers stop stalling the frame**
   (`apps/tui/src/markdown/{blocks,code,mod,wrap}.rs`, `apps/tui/src/view/chat.rs`,
   `apps/tui/src/view/chat/messages.rs`, `apps/tui/src/app/state.rs`): highlighted code
