@@ -7,5 +7,4 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - Reject: `loop.py reject <id>` drops it.
 
 <!-- pending:start -->
-- L1: Expect any test kotelid, even on --port overrides, to rewrite ~/.koteli/daemon.json; stop it with SIGTERM so it removes the file and stops shadowing the user's daemon.
 <!-- pending:end -->

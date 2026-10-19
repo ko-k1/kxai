@@ -7,3 +7,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-16 | curate | start the self-improvement cycle: journal, curation schedule, lesson IDs, skill pinning | used: improve-agents | helped: - | misled: - | changed: improve-agents
 - 2026-10-17 | task | feat(gui): open a Wayland/X11 window on Linux with a flake dev shell | used: plan-change, rules/docs, rules/git, verify-change | helped: verify-change | misled: - | changed: P1
 - 2026-10-19 | task | feat(gui): agent chat threads with approvals and a working text input | used: plan-change, rules/architecture, rules/docs, rules/rust, verify-change | helped: rules/architecture, verify-change | misled: - | changed: L1
+- 2026-10-19 | review | approve lesson L1 | used: - | helped: - | misled: - | changed: L1
+- 2026-10-19 | review | approve change P1, applied by hand | used: - | helped: - | misled: - | changed: P1

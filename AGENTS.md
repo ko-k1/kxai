@@ -1,6 +1,6 @@
 # AGENTS.md — koteli
 
-koteli is a single-process Rust 2024 AI orchestration runtime. The `kotelid` daemon (TCP `:42137`, loopback HTTP `:42138`) serves the `koteli-cli` CLI, the `koteli` TUI, and the Windows-focused `koteli-gui`; agents are actors on an in-process event bus. The default `mock` provider runs offline with no required env vars, database, or queue. Project state lives in `.koteli/`.
+koteli is a single-process Rust 2024 AI orchestration runtime. The `kotelid` daemon (TCP `:42137`, loopback HTTP `:42138`) serves the `koteli-cli` CLI, the `koteli` TUI, and the GPUI `koteli-gui` (Windows, Linux); agents are actors on an in-process event bus. The default `mock` provider runs offline with no required env vars, database, or queue. Project state lives in `.koteli/`.
 
 Deterministic parts belong to the system (scheduling, state, event routing); non-deterministic parts go to AI (reasoning, generation). Code lives in `crates/` (libraries) and `apps/` (executables). [`docs/`](docs/INDEX.md) is the architecture source of truth, but many pages describe Future work: trust each page's `Status` line and [`dev/gaps.md`](dev/gaps.md) over its prose.
 
@@ -54,4 +54,5 @@ After exploring, open what matches the task. Rules live in `.agents/rules/`; pro
 Lessons agents proposed through [improve-agents](.agents/skills/improve-agents/SKILL.md) and the user approved with `loop.py approve`, as `- L<n>: <lesson>`: one line each, at most 10, checked by `scripts/check_agent_files.py`. Curation proposes promoting a lesson that helped twice and revising one that misled.
 
 <!-- learned:start -->
+- L1: Expect any test kotelid, even on --port overrides, to rewrite ~/.koteli/daemon.json; stop it with SIGTERM so it removes the file and stops shadowing the user's daemon.
 <!-- learned:end -->
