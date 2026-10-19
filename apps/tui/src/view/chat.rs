@@ -1849,6 +1849,64 @@ mod tests {
     }
 
     #[test]
+    fn scrolling_past_emoji_keeps_every_row_on_both_kinds_of_terminal() {
+        use crate::runtime::terminal_model::{Replay, TerminalWidths};
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let answer = |index: usize| {
+            format!(
+                "Palette {index} ▶️ entries:\n\n```toml\n[palette.entries]\nhelp = {{ name = \"Help\", icon = \"🔎\" }}\nclear = {{ name = \"Clear\", icon = \"⌫\" }}\necho  = {{ name = \"Echo\", icon = \"▶️\", category = \"Text\" }}\npwd   = {{ name = \"Dir\", icon = \"📁\" }}\nstep  = \"1️⃣ then #️⃣\"\n```\n\n- ▶️ run\n- ⚠️ warn\n\n| icon | key |\n|---|---|\n| ▶️ | echo |\n"
+            )
+        };
+        let mut chat = chat();
+        chat.notifications.clear();
+        for index in 0..4 {
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::UserMessage,
+                text: format!("show palette {index}"),
+                action: None,
+            });
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::AssistantToken,
+                text: answer(index),
+                action: None,
+            });
+        }
+        let (width, height) = (64, 18);
+        let area = Rect::new(0, 0, width, height);
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        let mut replays = [TerminalWidths::PerCluster, TerminalWidths::PerCodePoint]
+            .map(|widths| (widths, Replay::new(area, widths)));
+        let mut check = |terminal: &Terminal<TestBackend>, step: &str| {
+            let frame = terminal.backend().buffer();
+            for (widths, replay) in &mut replays {
+                let shown = replay.draw(frame);
+                assert_eq!(
+                    shown.rows(),
+                    shown.expected_rows(frame),
+                    "{widths:?} {step}"
+                );
+            }
+        };
+
+        draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+        check(&terminal, "at the end");
+        chat.auto_scroll = false;
+        while chat.scroll > 0 {
+            chat.scroll -= 1;
+            draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+            check(&terminal, &format!("scrolled up to {}", chat.scroll));
+        }
+        while !chat.auto_scroll {
+            chat.scroll += 3;
+            draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+            check(&terminal, &format!("scrolled down to {}", chat.scroll));
+        }
+    }
+
+    #[test]
     fn a_long_transcript_renders_only_entries_near_the_viewport() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;

@@ -20,7 +20,9 @@ use crate::app::{App, SynchronizedOutputMode};
 use crate::event::{handle_key, handle_mouse, handle_paste};
 
 mod schedule;
-mod width_guard;
+#[cfg(test)]
+pub(crate) mod terminal_model;
+pub(crate) mod width_guard;
 
 use self::schedule::{FrameSchedule, RenderMetrics, read_event_batch};
 use self::width_guard::WidthGuardBackend;

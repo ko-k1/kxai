@@ -251,8 +251,12 @@
   `apps/tui/src/runtime/width_guard.rs`):
   terminals size multi-code-point graphemes (`▶️`, keycaps, ZWJ sequences, flags)
   differently from ratatui, so a narrow terminal left a stale glyph beside them and a
-  wide one shifted the rest of the row. The TUI now blanks such a grapheme's trailing
-  cells before drawing it and moves the cursor explicitly after it.
+  wide one shifted the rest of the row. While scrolling, ratatui's diff also printed a
+  VS16 grapheme's trailing cell where the cursor happened to be, which on kitty and
+  ghostty shifted the row or erased the glyph. The TUI now blanks such a grapheme's
+  trailing cells before drawing it, drops the trailing cells the diff sends after it,
+  and moves the cursor explicitly past it (`apps/tui/src/runtime/terminal_model.rs`
+  replays frames on per-cluster and per-code-point terminals in tests).
 - **TUI markdown keeps what the answer wrote** (`apps/tui/src/markdown/{mod,sanitize,table}.rs`):
   unknown inline tags render as text, so `Vec<String>` and `Option<T>` no longer lose
   their type parameter; HTML blocks such as `<div>` and `<details>` render their
