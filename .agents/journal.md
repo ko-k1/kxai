@@ -10,3 +10,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-19 | review | approve lesson L1 | used: - | helped: - | misled: - | changed: L1
 - 2026-10-19 | review | approve change P1, applied by hand | used: - | helped: - | misled: - | changed: P1
 - 2026-10-19 | task | test(scripts): start scratch repos from an empty learning loop | used: debug-issue, verify-change | helped: verify-change | misled: - | changed: -
+- 2026-10-19 | task | fix(tui): markdown rework P0 benchmarks and P1 HTML/table rendering | used: improve-agents, plan-change, rules/docs, rules/git, rules/rust, verify-change | helped: plan-change, verify-change | misled: - | changed: P2

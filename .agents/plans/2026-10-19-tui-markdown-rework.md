@@ -62,3 +62,8 @@ persisted file is written: ask before it and follow rules/compatibility.md.
   --features phase0-bench --bench phase0 -- tui/markdown`):
   `markdown_render_wrap` 344 µs, `markdown_final_large` 16.8 ms,
   `markdown_stream_prefixes` 24.8 ms, `markdown_restore_32_answers` 25.8 ms.
+- 2026-10-19 — P1 done: `html_to_text` keeps unknown tags, HTML blocks
+  re-render as markdown through a nested `Renderer` (`literal_html` stops
+  recursion), `complete_streaming_table_header` reads only the last three
+  lines. Benches unchanged (stream and restore p > 0.05). Gate passed (Linux).
+  Next: P2 plan.
