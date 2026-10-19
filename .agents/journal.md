@@ -9,3 +9,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-19 | task | feat(gui): agent chat threads with approvals and a working text input | used: plan-change, rules/architecture, rules/docs, rules/rust, verify-change | helped: rules/architecture, verify-change | misled: - | changed: L1
 - 2026-10-19 | review | approve lesson L1 | used: - | helped: - | misled: - | changed: L1
 - 2026-10-19 | review | approve change P1, applied by hand | used: - | helped: - | misled: - | changed: P1
+- 2026-10-19 | task | test(scripts): start scratch repos from an empty learning loop | used: debug-issue, verify-change | helped: verify-change | misled: - | changed: -
