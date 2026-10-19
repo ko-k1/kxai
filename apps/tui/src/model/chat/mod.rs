@@ -222,27 +222,7 @@ pub(crate) fn turn_failure_status(error: &str) -> String {
     }
 }
 
-/// Single construction site for turn-end footer text
-/// (`agent|model|elapsed[|status]`). An empty status renders nothing, so
-/// success markers stay tripartite. Status text is flattened to one line
-/// with `|` replaced: provider errors carry newlines and JSON, which would
-/// otherwise split into bogus footer fields or break the footer row.
-pub(crate) fn format_turn_footer(
-    agent: &str,
-    model: &str,
-    elapsed: &str,
-    status: Option<&str>,
-) -> String {
-    let mut text = format!("{agent}|{model}|{elapsed}");
-    let status = status
-        .map(|status| status.split_whitespace().collect::<Vec<_>>().join(" "))
-        .filter(|status| !status.is_empty());
-    if let Some(status) = status {
-        text.push('|');
-        text.push_str(&status.replace('|', "/"));
-    }
-    text
-}
+pub(crate) use crate::session::format_turn_footer;
 
 /// Whether a footer rendered by [`format_turn_footer`] carries a status
 /// (interrupted/error) rather than marking a completed turn.

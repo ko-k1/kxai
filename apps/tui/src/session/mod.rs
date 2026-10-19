@@ -130,9 +130,34 @@ pub enum StoredTurnLogEntry {
     },
 }
 
+/// Single construction site for turn-end footer text
+/// (`agent|model|elapsed[|status]`). An empty status renders nothing, so
+/// success markers stay tripartite. Status text is flattened to one line
+/// with `|` replaced: provider errors carry newlines and JSON, which would
+/// otherwise split into bogus footer fields or break the footer row.
+///
+/// WHY: it lives here, not in `model::chat`, so the benchmark library
+/// (`lib.rs`), which compiles `session` without `model`, still builds.
+pub(crate) fn format_turn_footer(
+    agent: &str,
+    model: &str,
+    elapsed: &str,
+    status: Option<&str>,
+) -> String {
+    let mut text = format!("{agent}|{model}|{elapsed}");
+    let status = status
+        .map(|status| status.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|status| !status.is_empty());
+    if let Some(status) = status {
+        text.push('|');
+        text.push_str(&status.replace('|', "/"));
+    }
+    text
+}
+
 impl StoredTurnFooter {
     pub fn footer_text(&self) -> String {
-        crate::model::chat::format_turn_footer(
+        format_turn_footer(
             &self.agent,
             &self.model,
             &self.elapsed,
