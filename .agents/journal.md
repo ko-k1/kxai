@@ -23,3 +23,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-21 | task | docs(tui): accept ADR-0011, approve L3/L4, draft the P1 switch-over plan | used: plan-change, update-docs | helped: - | misled: - | changed: -
 - 2026-10-21 | task | feat(tui): P1a render blocks for prompts, thoughts, footers, separators | used: L3, plan-change, rules/rust, verify-change | helped: L3 | misled: - | changed: -
 - 2026-10-21 | task | feat(tui): P1b tool calls as render blocks | used: L3, plan-change, rules/rust, verify-change | helped: L3 | misled: - | changed: -
+- 2026-10-21 | task | feat(tui): P1c render blocks are the only transcript renderer | used: L3, plan-change, rules/rust, update-docs, verify-change | helped: L3 | misled: - | changed: -
