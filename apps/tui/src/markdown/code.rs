@@ -338,6 +338,24 @@ pub(super) fn highlight_code_lines(
         .collect()
 }
 
+/// Highlighted spans for each source line of `code`, unwrapped and without
+/// line endings, through the same line cache and deadline as
+/// `highlight_code_lines`.
+#[cfg(feature = "render-blocks")]
+pub(crate) fn highlight_rows(code: &str, lang: Option<&str>, bg: Color) -> Vec<Vec<Span<'static>>> {
+    highlight_raw_lines(code, find_syntax(lang))
+        .into_iter()
+        .map(|line| {
+            line.into_iter()
+                .map(|(style, text)| {
+                    let text = text.strip_suffix('\n').map(str::to_string).unwrap_or(text);
+                    Span::styled(text, syntax_style(&style, bg))
+                })
+                .collect()
+        })
+        .collect()
+}
+
 pub(crate) fn highlight_code_line_spans(
     code: &str,
     lang: Option<&str>,

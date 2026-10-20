@@ -86,7 +86,7 @@ const KNOWN_HTML_TAGS: &[&str] = &[
 
 /// Where an HTML fragment sits, which decides how line-level tags read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum HtmlContext {
+pub(crate) enum HtmlContext {
     /// Inside a paragraph: breaks become spaces.
     Inline,
     /// A whole HTML block whose text is parsed as markdown again: breaks
@@ -97,7 +97,7 @@ pub(super) enum HtmlContext {
 /// Text an HTML fragment renders as: known tags are dropped (`<summary>`
 /// becomes a disclosure marker), comments and declarations disappear, and
 /// unknown tags such as `<String>` stay as written.
-pub(super) fn html_to_text(html: &str, context: HtmlContext) -> String {
+pub(crate) fn html_to_text(html: &str, context: HtmlContext) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
 

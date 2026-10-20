@@ -1,6 +1,6 @@
 # TUI render blocks spike (ADR-0011)
 
-Status: draft — 2026-10-20
+Status: in progress — 2026-10-21 (spike done; width probe and ADR decision open)
 
 ## Goal
 
@@ -175,3 +175,54 @@ sessions, and modes becoming overlays.
   becomes a fallback); the spike adds headless copy and find and the highlight
   overlay; phases P1 to P4 deliver the switch-over, selection and copy,
   search, and the native-selection options. Next: agreement on this plan.
+- 2026-10-21 — Spike done on `feat/tui-render-blocks-spike` (agreed
+  2026-10-20: "go ahead with the spike"). `render/` lays out markdown and tool
+  output into `RenderedLine`s with segments over a Text Projection; the view
+  uses it for `AssistantToken`, `ToolSuccess`, and `ToolError` under
+  `render-blocks`. Default builds are unchanged; the gate passed (10 steps),
+  and with the feature 517 bin tests pass (17 new in `render/`).
+
+  Go criteria:
+
+  | Check | Result |
+  |---|---|
+  | Frame probe, medians of 3 alternating release runs (`render_probe`, 451 entries, 880 KB, 140x45) | first draw 21.4 → 20.5 ms, warm redraw p50 637 → 592 µs, scroll p50 696 → 673 µs, resize 5.74 → 6.08 ms (+6%), stream p50 783 → 767 µs: all within 10% |
+  | Warm redraw with a full-viewport selection | viewport draw 76 → 86 µs (+10 µs, about 1.6% of a frame) |
+  | Projection invariant | holds at widths 20 to 200, both profiles |
+  | Copy and find | pass |
+  | Replay on both profiles | pass |
+  | Prefix layout equivalence | pass |
+  | Width probe | not run: needs each terminal (`cargo run -p koteli --example width_probe`) |
+  | Projection build, 887 KB | 37.9 ms for all 1,811 answers (about 21 µs each); 742 KB of projections; `find` over all 1.14 ms |
+  | Code size | not met: 1,120 lines in `render/` against 1,024 in the paths it replaces (`markdown/{mod,blocks,wrap}.rs`, the code pane), plus 144 for selection, copy, and search; the old path is deleted only in P1 |
+
+  Benches (`cargo bench ... -- "tui/(markdown|blocks)"`, warm line cache):
+  final large 3.40 → 0.56 ms, restore 32 answers 5.10 → 2.82 ms, stream
+  6.01 → 5.90 ms, resize 32 answers 3.00 → 2.97 ms.
+
+  Findings and deviations:
+  - Space-filled Surface backgrounds cost +11–12% on warm redraw, scroll,
+    and stream frames; `RenderedLine::fill` paints the background past the
+    text with `Buffer::set_style` instead (−7%, −3%, −2% after).
+  - The first layout cost +69% on resize: a `Vec` per grapheme in wrapping
+    and two allocations per cell. Wrapping now breaks only where a source
+    grapheme starts, and cell symbols borrow ASCII from a static table.
+  - A per-code-point layout split a ZWJ family across rows; wrapping keeps a
+    source grapheme's cells together. Emoji modifier sequences (`👍🏽`)
+    still differ there: the known gap for ADR-0011 Decision 10.
+  - The emoji replay test diffed `TestBackend`'s patched buffer, which keeps
+    stale symbols under wide glyphs; `draw_pane` now returns the rendered
+    frame, the base the real `Terminal` diffs against. The old path passes
+    it too.
+  - Surface colors come from existing theme colors (`code_bg`, `surface`,
+    `success`, `error`) instead of new `Theme` fields, which would change the
+    saved custom-theme format.
+  - Also touched: `app/state.rs` (`render_parts` and `fills` cache fields) and
+    `view/chat/messages.rs` (`render_assistant_blocks`,
+    `render_tool_output_block`). The overlay is benchmarked and tested but
+    not drawn by the view, which has no selection yet (P2).
+  - Tabs reach the projection as four spaces (`strip_terminal_controls`), so
+    copied code has spaces, not tabs: a P2 decision.
+
+  Next: run the width probe on each terminal, then decide whether to accept
+  ADR-0011.

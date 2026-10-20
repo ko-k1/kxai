@@ -136,6 +136,7 @@ fn prefix_rich_line(
     Line::from(spans).style(style)
 }
 
+#[cfg_attr(feature = "render-blocks", allow(dead_code))]
 pub(super) fn render_assistant_message(
     text: &str,
     avail: usize,
@@ -172,6 +173,63 @@ pub(super) fn render_assistant_message(
             }
         })
         .collect()
+}
+
+/// An answer as Render Blocks (ADR-0011 spike): the same rail, with code on
+/// Surfaces instead of borders.
+#[cfg(feature = "render-blocks")]
+pub(super) fn render_assistant_blocks(
+    text: &str,
+    avail: usize,
+    mode: markdown::MarkdownRenderMode,
+    parts: &mut crate::render::MarkdownLayoutCache,
+) -> Vec<crate::render::RenderedLine> {
+    let width = avail
+        .saturating_sub(ASSISTANT_PREFIX.chars().count())
+        .max(1);
+    let mut lines = parts
+        .layout(
+            text,
+            width,
+            mode,
+            crate::render::TerminalWidthProfile::default(),
+        )
+        .lines;
+    if lines.is_empty() {
+        lines.push(crate::render::RenderedLine::default());
+    }
+    let prefix_style = Style::default()
+        .fg(theme().success)
+        .add_modifier(Modifier::BOLD);
+    let rail_style = Style::default().fg(theme().success);
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(idx, line)| {
+            let (prefix, style) = if idx == 0 {
+                (ASSISTANT_PREFIX, prefix_style)
+            } else {
+                (ASSISTANT_RAIL, rail_style)
+            };
+            line.prefixed(Span::styled(prefix, style))
+        })
+        .collect()
+}
+
+/// Tool output on a tool Surface (ADR-0011 spike).
+#[cfg(feature = "render-blocks")]
+pub(super) fn render_tool_output_block(
+    succeeded: bool,
+    text: &str,
+    avail: usize,
+) -> Vec<crate::render::RenderedLine> {
+    crate::render::tool_output_layout(
+        text,
+        succeeded,
+        avail.max(4),
+        crate::render::TerminalWidthProfile::default(),
+    )
+    .lines
 }
 
 /// Rows an answer will take, estimated from its markdown source.
@@ -283,6 +341,7 @@ pub(super) fn render_thought(
     lines
 }
 
+#[cfg_attr(feature = "render-blocks", allow(dead_code))]
 pub(super) fn render_labeled_plain_entry(
     label: &str,
     color: Color,

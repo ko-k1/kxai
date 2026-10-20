@@ -287,6 +287,12 @@ pub struct ChatEntryRenderCache {
     pub tool_heading: Option<ToolHeadingRenderCache>,
     /// Rows of a streaming answer's top-level blocks, reused across frames.
     pub markdown_blocks: crate::markdown::MarkdownBlockCache,
+    /// Layouts of a streaming answer's top-level parts (ADR-0011 spike).
+    #[cfg(feature = "render-blocks")]
+    pub render_parts: crate::render::MarkdownLayoutCache,
+    /// Style-only fill of each line, painted after it (ADR-0011 spike).
+    #[cfg(feature = "render-blocks")]
+    pub fills: Vec<Option<(ratatui::style::Style, std::ops::Range<u16>)>>,
     /// Estimated rows of an unrendered answer: its render key, width, rows.
     pub estimate: Option<(u64, u16, usize)>,
     /// Rendered past the frame's highlight budget, so some code shows plain.

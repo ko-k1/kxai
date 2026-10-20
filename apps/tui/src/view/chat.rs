@@ -31,10 +31,12 @@ use uuid::Uuid;
 
 use confirmation::{confirmation_pane_height, render_confirmation_pane};
 use messages::{
-    LiveThought, estimate_assistant_rows, render_assistant_message, render_labeled_plain_entry,
-    render_notification_pane, render_response_footer, render_sticky_user_line, render_thought,
-    render_thought_heading, render_user_message, sticky_hover_bg,
+    LiveThought, estimate_assistant_rows, render_notification_pane, render_response_footer,
+    render_sticky_user_line, render_thought, render_thought_heading, render_user_message,
+    sticky_hover_bg,
 };
+#[cfg(not(feature = "render-blocks"))]
+use messages::{render_assistant_message, render_labeled_plain_entry};
 use overlays::{
     render_chat_overlays, render_input_with_focus, render_mention_pane, render_slash_pane,
     should_show_mention_pane, should_show_slash_pane,
@@ -112,7 +114,7 @@ fn render_transcript(
         let offset = starts[idx];
         let end = (visible_end - offset).min(lines.len());
         let start = scroll.saturating_sub(offset).min(end);
-        for line in &lines[start..end] {
+        for (index, line) in lines.iter().enumerate().take(end).skip(start) {
             if Some(y) == hovered_row {
                 let hovered = line
                     .clone()
@@ -121,9 +123,30 @@ fn render_transcript(
             } else {
                 f.buffer_mut().set_line(area.x, y, line, area.width);
             }
+            if let Some((style, columns)) = line_fill(&entries[idx], index) {
+                let fill = Rect::new(
+                    area.x.saturating_add(columns.start),
+                    y,
+                    columns.end.saturating_sub(columns.start),
+                    1,
+                )
+                .intersection(area);
+                f.buffer_mut().set_style(fill, *style);
+            }
             y += 1;
         }
     }
+}
+
+/// The style-only fill painted after an entry's line (ADR-0011 spike).
+#[cfg(feature = "render-blocks")]
+fn line_fill(entry: &ChatEntryRenderCache, index: usize) -> Option<&(Style, std::ops::Range<u16>)> {
+    entry.fills.get(index).and_then(Option::as_ref)
+}
+
+#[cfg(not(feature = "render-blocks"))]
+fn line_fill(_: &ChatEntryRenderCache, _: usize) -> Option<&(Style, std::ops::Range<u16>)> {
+    None
 }
 
 fn scrollbar_thumb_geometry(
@@ -749,13 +772,26 @@ fn render_entry(
     deadline: Instant,
 ) {
     let deferred_before = markdown::deferred_highlight_lines();
+    #[cfg(feature = "render-blocks")]
+    let mut fills = Vec::new();
     let lines = markdown::with_highlight_deadline(deadline, || match &entry.kind {
         ChatEntryKind::UserMessage => render_user_message(&entry.text, avail),
+        #[cfg(not(feature = "render-blocks"))]
         ChatEntryKind::AssistantToken => render_assistant_message(
             &entry.text,
             avail,
             input.markdown_mode,
             &mut cache.markdown_blocks,
+        ),
+        #[cfg(feature = "render-blocks")]
+        ChatEntryKind::AssistantToken => split_fills(
+            messages::render_assistant_blocks(
+                &entry.text,
+                avail,
+                input.markdown_mode,
+                &mut cache.render_parts,
+            ),
+            &mut fills,
         ),
         ChatEntryKind::Thought { duration, expanded } => {
             render_thought(&entry.text, avail, *duration, *expanded, input.live_thought)
@@ -763,12 +799,23 @@ fn render_entry(
         ChatEntryKind::ToolCall => {
             render_tool_call_entry_cached(&entry.text, avail, entry.action.as_ref(), cache)
         }
+        #[cfg(not(feature = "render-blocks"))]
         ChatEntryKind::ToolSuccess => {
             render_labeled_plain_entry("ok", theme().success, &entry.text, avail)
         }
+        #[cfg(not(feature = "render-blocks"))]
         ChatEntryKind::ToolError => {
             render_labeled_plain_entry("err", theme().error, &entry.text, avail)
         }
+        #[cfg(feature = "render-blocks")]
+        kind @ (ChatEntryKind::ToolSuccess | ChatEntryKind::ToolError) => split_fills(
+            messages::render_tool_output_block(
+                *kind == ChatEntryKind::ToolSuccess,
+                &entry.text,
+                avail,
+            ),
+            &mut fills,
+        ),
         ChatEntryKind::ResponseFooter => render_response_footer(&entry.text, avail),
         ChatEntryKind::Separator => vec![render_separator(&entry.text, avail)],
     });
@@ -777,10 +824,34 @@ fn render_entry(
     // to keep its blocks; a finished one would hold its rows twice.
     if input.markdown_mode == markdown::MarkdownRenderMode::Final && !cache.highlight_pending {
         cache.markdown_blocks = markdown::MarkdownBlockCache::default();
+        #[cfg(feature = "render-blocks")]
+        {
+            cache.render_parts = crate::render::MarkdownLayoutCache::default();
+        }
     }
     cache.lines = lines;
+    #[cfg(feature = "render-blocks")]
+    {
+        cache.fills = fills;
+    }
     cache.key = Some(input.key);
     cache.width = width;
+}
+
+/// Lines to draw, with their style-only fills set aside (ADR-0011 spike).
+#[cfg(feature = "render-blocks")]
+fn split_fills(
+    lines: Vec<crate::render::RenderedLine>,
+    fills: &mut Vec<Option<(Style, std::ops::Range<u16>)>>,
+) -> Vec<Line<'static>> {
+    fills.clear();
+    lines
+        .into_iter()
+        .map(|line| {
+            fills.push(line.fill);
+            line.line
+        })
+        .collect()
 }
 
 /// Rows of an answer not rendered at this width, estimated from its text.
@@ -1687,12 +1758,15 @@ mod tests {
         chat: &mut ChatModel,
         pane_render: &mut ChatPaneRenderState,
         area: Rect,
-    ) {
+    ) -> ratatui::buffer::Buffer {
         let catalog = SessionCatalogView {
             sessions: Vec::new(),
             current_id: None,
         };
         let mut prepare_shell = |_, _, _| None;
+        // WHY: return the frame as rendered, the base the real `Terminal`
+        // diffs against; `TestBackend` keeps stale symbols in cells hidden
+        // under wide glyphs, which a diff against it never resends.
         terminal
             .draw(|frame| {
                 draw_chat_pane(
@@ -1710,7 +1784,9 @@ mod tests {
                     },
                 );
             })
-            .unwrap();
+            .unwrap()
+            .buffer
+            .clone()
     }
 
     /// Transcript rows on screen, without the scrollbar column.
@@ -1879,8 +1955,7 @@ mod tests {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
         let mut replays = [TerminalWidths::PerCluster, TerminalWidths::PerCodePoint]
             .map(|widths| (widths, Replay::new(area, widths)));
-        let mut check = |terminal: &Terminal<TestBackend>, step: &str| {
-            let frame = terminal.backend().buffer();
+        let mut check = |frame: &ratatui::buffer::Buffer, step: &str| {
             for (widths, replay) in &mut replays {
                 let shown = replay.draw(frame);
                 assert_eq!(
@@ -1891,19 +1966,129 @@ mod tests {
             }
         };
 
-        draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
-        check(&terminal, "at the end");
+        let frame = draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+        check(&frame, "at the end");
         chat.auto_scroll = false;
         while chat.scroll > 0 {
             chat.scroll -= 1;
-            draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
-            check(&terminal, &format!("scrolled up to {}", chat.scroll));
+            let frame = draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+            check(&frame, &format!("scrolled up to {}", chat.scroll));
         }
         while !chat.auto_scroll {
             chat.scroll += 3;
-            draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
-            check(&terminal, &format!("scrolled down to {}", chat.scroll));
+            let frame = draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+            check(&frame, &format!("scrolled down to {}", chat.scroll));
         }
+    }
+
+    /// Frame times of the chat pane on a 450-entry, ~880 KB transcript at
+    /// 140x45, the size of the 2026-10-19 probe session. Compare builds with
+    /// and without `render-blocks`:
+    /// `cargo test --release -p koteli --bin koteli render_probe -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing probe; run by hand in release"]
+    fn render_probe() {
+        use std::time::{Duration, Instant};
+
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        fn answer(index: usize) -> String {
+            (0..7)
+                .map(|section| {
+                    format!(
+                        "## Part {index}.{section}\n\nThe **adapter** keeps `Vec<String>` buffers and links to [docs](https://example.com). {}\n\n- first point ▶️\n- second point with 日本語\n\n```rust\nfn handle_{index}(input: &[u8]) -> Result<usize, Error> {{\n    let parsed = parse(input)?;\n    Ok(parsed.len())\n}}\n```\n\n| Package | Status |\n| --- | --- |\n| core | green |\n\n",
+                        "Lorem ipsum dolor sit amet, consectetur adipiscing elit. ".repeat(4)
+                    )
+                })
+                .collect()
+        }
+        fn percentile(samples: &mut [Duration], p: usize) -> Duration {
+            samples.sort();
+            samples[(samples.len() - 1) * p / 100]
+        }
+
+        crate::markdown::prewarm_highlighting();
+        std::thread::sleep(Duration::from_millis(200));
+        let mut chat = chat();
+        chat.notifications.clear();
+        for index in 0..225 {
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::UserMessage,
+                text: format!("question {index}"),
+                action: None,
+            });
+            chat.entries.push(ChatEntry {
+                kind: ChatEntryKind::AssistantToken,
+                text: answer(index),
+                action: None,
+            });
+        }
+        let bytes: usize = chat.entries.iter().map(|entry| entry.text.len()).sum();
+        let area = Rect::new(0, 0, 140, 45);
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(140, 45)).unwrap();
+        let mut timed = |chat: &mut ChatModel, pane: &mut ChatPaneRenderState, area: Rect| {
+            let started = Instant::now();
+            draw_pane(&mut terminal, chat, pane, area);
+            started.elapsed()
+        };
+
+        let first = timed(&mut chat, &mut pane_render, area);
+        let settle: Vec<Duration> = (0..10)
+            .map(|_| timed(&mut chat, &mut pane_render, area))
+            .collect();
+        let mut warm: Vec<Duration> = (0..50)
+            .map(|_| timed(&mut chat, &mut pane_render, area))
+            .collect();
+
+        chat.auto_scroll = false;
+        let mut scroll = Vec::new();
+        while chat.scroll >= 3 && scroll.len() < 300 {
+            chat.scroll -= 3;
+            scroll.push(timed(&mut chat, &mut pane_render, area));
+        }
+
+        let narrower = Rect::new(0, 0, 139, 45);
+        let resize = timed(&mut chat, &mut pane_render, narrower);
+
+        chat.auto_scroll = true;
+        chat.agent_busy = true;
+        chat.entries.push(ChatEntry {
+            kind: ChatEntryKind::AssistantToken,
+            text: String::new(),
+            action: None,
+        });
+        let streamed = answer(999);
+        let mut stream = Vec::new();
+        let mut end = 0;
+        while end < streamed.len() {
+            end = (end + 60).min(streamed.len());
+            while !streamed.is_char_boundary(end) {
+                end += 1;
+            }
+            if let Some(last) = chat.entries.last_mut() {
+                last.text = streamed[..end].to_string();
+            }
+            stream.push(timed(&mut chat, &mut pane_render, narrower));
+        }
+
+        eprintln!(
+            "render_probe render-blocks={} entries={} bytes={bytes}\n  first draw {:?}, settle max {:?}\n  warm p50 {:?} p99 {:?}\n  scroll n={} p50 {:?} max {:?}\n  resize {:?}\n  stream n={} p50 {:?} max {:?}",
+            cfg!(feature = "render-blocks"),
+            chat.entries.len(),
+            first,
+            settle.iter().max().copied().unwrap_or_default(),
+            percentile(&mut warm, 50),
+            percentile(&mut warm, 99),
+            scroll.len(),
+            percentile(&mut scroll, 50),
+            scroll.iter().max().copied().unwrap_or_default(),
+            resize,
+            stream.len(),
+            percentile(&mut stream, 50),
+            stream.iter().max().copied().unwrap_or_default(),
+        );
     }
 
     #[test]

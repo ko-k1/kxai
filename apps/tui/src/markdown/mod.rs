@@ -14,6 +14,11 @@ pub(crate) use self::sanitize::strip_terminal_controls;
 pub(crate) use self::wrap::spans_text_width;
 pub(crate) use self::wrap::str_display_width;
 pub(crate) use self::wrap::truncate_spans_to_width;
+#[cfg(feature = "render-blocks")]
+pub(crate) use self::{
+    code::highlight_rows,
+    wrap::{grapheme_width, wide_break_before},
+};
 
 use pulldown_cmark::{
     BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
@@ -24,8 +29,10 @@ use ratatui::text::{Line, Span};
 use crate::theme::theme;
 
 use self::code::{code_pane_line, highlight_code_lines};
-use self::sanitize::{HtmlContext, html_to_text, strip_escape_sequences};
-use self::table::{complete_streaming_table_header, fit_table_width, table_border};
+use self::sanitize::strip_escape_sequences;
+pub(crate) use self::sanitize::{HtmlContext, html_to_text};
+pub(crate) use self::table::fit_table_width;
+use self::table::{complete_streaming_table_header, table_border};
 use self::wrap::{prefix_width, quote_prefix, trim_blank_edges, wrap_spans};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -151,7 +158,7 @@ pub fn render_markdown(text: &str, options: MarkdownRenderOptions) -> Vec<Line<'
 }
 
 /// The source a render parses, or `None` when it renders nothing.
-fn prepare_source(text: &str, mode: MarkdownRenderMode) -> Option<String> {
+pub(crate) fn prepare_source(text: &str, mode: MarkdownRenderMode) -> Option<String> {
     if text.trim().is_empty() {
         return None;
     }
@@ -162,7 +169,7 @@ fn prepare_source(text: &str, mode: MarkdownRenderMode) -> Option<String> {
     })
 }
 
-fn parser_options() -> Options {
+pub(crate) fn parser_options() -> Options {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
@@ -724,7 +731,7 @@ fn row_bg_style_applied(style: Style, background: Option<Color>) -> Style {
     }
 }
 
-fn heading_color(level: HeadingLevel) -> Color {
+pub(crate) fn heading_color(level: HeadingLevel) -> Color {
     let colors = theme();
     match level {
         HeadingLevel::H1 => colors.heading_1,

@@ -14,7 +14,7 @@ type Cell = (String, Style);
 /// with `CellWidth`. Summing per-`char` widths instead over-counts modifier,
 /// ZWJ and flag sequences (`👍🏽` = 4, `👨‍👩‍👧` = 6) and pulls padded borders
 /// out of line, so every measurement here uses ratatui's own rule.
-pub(super) fn grapheme_width(grapheme: &str) -> usize {
+pub(crate) fn grapheme_width(grapheme: &str) -> usize {
     // INVARIANT: ratatui drops graphemes containing control characters
     // (`Span::styled_graphemes`), so they occupy no cells.
     if grapheme.contains(char::is_control) {
@@ -38,7 +38,7 @@ fn is_whitespace(grapheme: &str) -> bool {
 /// last space it saw — stranding a list bullet or an English word on its
 /// own row. Wide (CJK) cells may break between each other, except where
 /// line-start/line-end punctuation rules (kinsoku) forbid it.
-fn wide_break_before(before: &str, after: &str) -> bool {
+pub(crate) fn wide_break_before(before: &str, after: &str) -> bool {
     const NO_LINE_START: &str =
         "、。，．・：；？！ー）」』】〕〉》｝］〙〗ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ々";
     const NO_LINE_END: &str = "（「『【〔〈《｛［〘〖";

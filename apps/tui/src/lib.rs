@@ -8,6 +8,8 @@
 
 pub mod compaction;
 pub mod markdown;
+#[cfg(feature = "render-blocks")]
+pub mod render;
 pub mod session;
 pub mod theme;
 

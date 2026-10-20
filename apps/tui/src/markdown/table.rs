@@ -111,7 +111,7 @@ pub(super) fn table_border(
     Line::from(Span::styled(text, Style::default().fg(color)))
 }
 
-pub(super) fn fit_table_width(widths: &mut [usize], max_width: usize) {
+pub(crate) fn fit_table_width(widths: &mut [usize], max_width: usize) {
     if widths.is_empty() || max_width == usize::MAX {
         return;
     }
