@@ -1241,7 +1241,7 @@ title: ADR-0011 TUI Transcript as Render Blocks with Selection, Copy, and Search
 task_type: decision
 priority: recommended
 reading_order: 11
-status: Proposed
+status: Accepted
 concepts:
   - Decision: The transcript is a document of Render Blocks laid out once per width into ratatui lines mapped to a Text Projection
   - Decision: Selection is anchored in projections, copy takes the projection slice, search finds matches in projections

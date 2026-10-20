@@ -1,0 +1,85 @@
+# TUI render blocks switch-over (ADR-0011 P1)
+
+Status: draft — 2026-10-21
+
+## Goal
+
+Every transcript entry renders as Render Blocks, the `render-blocks`
+feature is gone, and the old per-entry renderer is deleted, so P2
+(selection and copy) and P3 (search) can build on one path. Each entry's
+cache holds its `RenderedLine`s and Text Projection, not bare `Line`s.
+
+## Scope
+
+- In: user messages, thoughts, response footers, separators, and tool calls
+  (heading, output, write and edit previews, diffs) as Render Blocks; the
+  entry cache keeping `BlockLayout`; removing the feature and the old path.
+- Out: selection, copy, and search UI (P2, P3); Terminal Width Profile
+  detection at startup (after the width probe results, P1d below); overlays,
+  input, status bar; daemon-owned sessions.
+
+## Steps
+
+Each step is its own commit and keeps the gate green; the feature stays
+until P1c.
+
+| Step | Change | Main files |
+|---|---|---|
+| P1a | User messages, thoughts (markdown through `MarkdownLayoutCache`), footers, and separators as Render Blocks; the entry cache stores `BlockLayout` (lines, fills, projection) instead of `lines` plus `fills` | `view/chat/messages.rs`, `view/chat.rs`, `app/state.rs`, `render/layout.rs` |
+| P1b | Tool calls as Render Blocks: heading and toggle row, collapsed and expanded output on a tool Surface, write and edit previews on code Surfaces (replacing the bordered panes), diffs; toggle rows, hover, and detail hit areas keep working | `view/chat/tool_calls.rs`, `render/` |
+| P1c | Remove the `render-blocks` feature; delete the old renderer and its caches: `markdown/blocks.rs`, the `Renderer` in `markdown/mod.rs`, the code pane and label helpers in `markdown/code.rs`, `render_assistant_message`, `render_labeled_plain_entry`, `ChatEntryRenderCache::markdown_blocks`; tests that assert border glyphs are rewritten for Surfaces | `markdown/`, `view/chat/`, `app/state.rs`, `Cargo.toml`, `benches/phase0.rs` |
+| P1d | Terminal Width Profile detection at startup (DECRQM `?2027`, XTVERSION, env) once the width probe answers are recorded | `runtime.rs`, `render/width.rs` |
+
+## Behavior and compatibility
+
+From P1c the transcript looks different for everyone: code and tool output
+sit on background Surfaces instead of borders, and a code block fills the
+transcript width. `CHANGELOG.md` gets the entry in P1c. No wire, persisted,
+config, or CLI change; saved custom themes keep loading (Surface colors
+come from existing theme colors).
+
+## Tests
+
+- Success: every entry kind satisfies the projection invariant at several
+  widths; toggling a tool call or thought changes only that entry's lines;
+  hover and detail hit areas land on the same rows as before; the emoji
+  replay passes on both profiles; `render_probe` stays within 10% of the
+  spike's numbers.
+- Failure: an empty tool output, an unknown tool action, and a zero-width
+  pane render without panicking; a thought collapsed mid-stream keeps its
+  heading.
+
+## Verification
+
+```sh
+cargo test -p koteli --features render-blocks   # P1a, P1b
+cargo test -p koteli                            # P1c onward
+cargo test --release -p koteli --bin koteli render_probe -- --ignored --nocapture
+cargo bench -p koteli --features phase0-bench --bench phase0
+python .agents/skills/verify-change/scripts/gate.py
+```
+
+Manual: run the TUI on kitty and ghostty with a seeded session
+(`scripts/seed_tui_markdown_session.py`), expand and collapse tool calls and
+thoughts, stream an answer, resize.
+
+## Risks and rollback
+
+- `tool_calls.rs` (2.8k lines) holds most of the transcript's special cases;
+  P1b is the largest step and may split further.
+- Visual regressions in rows the old tests did not cover; the seeded session
+  is the manual check.
+- Rollback: P1a and P1b sit behind the feature; P1c is one revertible
+  commit.
+
+## Approvals needed
+
+- P1c: deleting `markdown/blocks.rs` and the old renderer code listed above,
+  and removing the `render-blocks` feature.
+- P1d: none expected; a user override of the profile would be a new config
+  key and needs its own review.
+
+## Progress log
+
+- 2026-10-21 — ADR-0011 accepted, lessons L3 and L4 approved, this plan
+  drafted. Next: agreement on this plan, then P1a.

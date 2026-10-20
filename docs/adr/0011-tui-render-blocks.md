@@ -9,11 +9,16 @@ reading_order: 11
 
 # ADR-0011: TUI Transcript as Render Blocks with Selection, Copy, and Search
 
-Status: **Future proposed decision, not yet accepted** as of 2026-10-20. It is
-accepted or rejected on the result of the spike in
-[`.agents/plans/2026-10-20-tui-render-blocks-spike.md`](../../.agents/plans/2026-10-20-tui-render-blocks-spike.md).
-Revised before acceptance on the same day: blocks lay out to ratatui lines
-instead of a custom cell grid, and selection, copy, and search were added.
+Status: **Current accepted decision about a Future renderer** as of
+2026-10-21. Accepted on the spike in
+[`.agents/plans/2026-10-20-tui-render-blocks-spike.md`](../../.agents/plans/2026-10-20-tui-render-blocks-spike.md):
+frame times within budget and the projection, copy, search, and replay
+checks passing. Two checks were open at acceptance: the terminal width probe
+had not been run, and the spike's code was larger than the paths it replaces
+until they are deleted. The renderer ships behind the `render-blocks`
+feature until the switch-over. Revised before acceptance on 2026-10-20:
+blocks lay out to ratatui lines instead of a custom cell grid, and
+selection, copy, and search were added.
 
 **Date:** 2026-10-20
 
