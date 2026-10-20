@@ -1235,6 +1235,23 @@ referenced_by: [architecture/architecture.md, agents/memory-model.md, agents/age
 contains_decisions: true
 ```
 
+### adr/0011-tui-render-blocks.md
+```yaml
+title: ADR-0011 TUI Transcript Renders Retained Blocks onto a Cell Grid
+task_type: decision
+priority: recommended
+reading_order: 11
+status: Proposed
+concepts:
+  - Decision: The transcript is a document of Render Blocks laid out once per width into a cell grid
+  - Decision: Widths are decided once under a detected Terminal Width Profile and painted with ForcedWidth
+  - Decision: Surfaces (background, padding, header, accent) replace border glyphs; ratatui stays the buffer and diff
+  - Acceptance: a spike meeting the 2026-10-19 performance baselines and width replay checks
+depends_on: [agents/interaction-model.md, agents/conversational-agent.md, adr/0005-daemon-owned-agent-loop.md]
+referenced_by: []
+contains_decisions: true
+```
+
 ---
 
 ## Reading Paths
