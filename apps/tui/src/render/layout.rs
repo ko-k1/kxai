@@ -25,6 +25,41 @@ pub struct BlockLayout {
     pub text: String,
 }
 
+impl BlockLayout {
+    /// Lines of chrome only, with no selectable text.
+    pub fn chrome(lines: Vec<ratatui::text::Line<'static>>) -> Self {
+        Self {
+            lines: lines.into_iter().map(RenderedLine::chrome).collect(),
+            text: String::new(),
+        }
+    }
+
+    /// A layout from rows of cells whose text ranges point into `text`.
+    pub(crate) fn from_rows(rows: &[Vec<super::lines::Cell>], text: String) -> Self {
+        Self {
+            lines: rows
+                .iter()
+                .map(|row| RenderedLine::from_cells(row))
+                .collect(),
+            text,
+        }
+    }
+
+    /// Prefix each line with the chrome `prefix(row)` returns.
+    pub(crate) fn prefixed(
+        mut self,
+        prefix: impl Fn(usize) -> ratatui::text::Span<'static>,
+    ) -> Self {
+        self.lines = self
+            .lines
+            .into_iter()
+            .enumerate()
+            .map(|(row, line)| line.prefixed(prefix(row)))
+            .collect();
+        self
+    }
+}
+
 #[derive(Clone, Debug)]
 struct Part {
     lines: Vec<RenderedLine>,

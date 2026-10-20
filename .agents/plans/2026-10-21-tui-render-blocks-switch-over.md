@@ -1,6 +1,6 @@
 # TUI render blocks switch-over (ADR-0011 P1)
 
-Status: draft — 2026-10-21
+Status: in progress — 2026-10-21 (P1a done; P1b next)
 
 ## Goal
 
@@ -83,3 +83,16 @@ thoughts, stream an answer, resize.
 
 - 2026-10-21 — ADR-0011 accepted, lessons L3 and L4 approved, this plan
   drafted. Next: agreement on this plan, then P1a.
+- 2026-10-21 — Plan agreed ("go ahead"). P1a done: under `render-blocks`
+  every entry kind but tool calls lays out as Render Blocks (user prompts on
+  a user Surface with the `> ` marker as chrome; thoughts through
+  `MarkdownLayoutCache` with the heading as chrome and the body in the
+  projection even when collapsed; footers selectable; separators chrome);
+  tool calls draw their old lines as chrome. The entry cache keeps
+  `meta: Vec<LineMeta>` and `projection` beside `lines`, replacing `fills`.
+  Footer parsing moved to a shared `footer_pieces`. Tests: 521 pass with the
+  feature (4 new), the gate passed. Probe medians of 3 against the spike:
+  first draw 21.5 ms (+5%), warm 616 µs (+4%), scroll 664 µs (−1%), resize
+  5.83 ms (−4%), stream 792 µs (+3%). Thought headings and Surfaces still
+  overflow panes under 20 and 4 columns, as the old path does; ratatui
+  clips them. Next: P1b, tool calls.

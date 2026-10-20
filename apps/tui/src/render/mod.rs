@@ -17,6 +17,10 @@ mod width;
 mod tests;
 
 pub use self::layout::{BlockLayout, MarkdownLayoutCache, markdown_projection, tool_output_layout};
-pub use self::lines::{RenderedLine, Segment};
+pub use self::lines::{LineMeta, RenderedLine, Segment};
 pub use self::overlay::{Anchor, columns, copy_text, find, paint};
 pub use self::width::TerminalWidthProfile;
+// Building blocks for entry kinds laid out in the view.
+pub(crate) use self::lines::{Cell, push_grapheme};
+pub(crate) use self::markdown::{wrap_graphemes, wrap_words};
+pub(crate) use self::surface::Surface;

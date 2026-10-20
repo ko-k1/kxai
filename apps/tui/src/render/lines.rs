@@ -108,6 +108,13 @@ pub struct Segment {
     pub text: Range<usize>,
 }
 
+/// What a view keeps beside a drawn line: its text map and style-only fill.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LineMeta {
+    pub segments: Vec<Segment>,
+    pub fill: Option<(Style, Range<u16>)>,
+}
+
 /// A drawable line plus the map from its content columns to projection text.
 ///
 /// INVARIANT: chrome (padding, bars, markers, borders) lies outside every
@@ -178,6 +185,25 @@ impl RenderedLine {
 
     pub fn width(&self) -> usize {
         self.line.width()
+    }
+
+    /// A line of chrome only: nothing in it is selectable text.
+    pub fn chrome(line: Line<'static>) -> Self {
+        Self {
+            line,
+            ..Self::default()
+        }
+    }
+
+    /// The drawable line and what the view keeps beside it.
+    pub fn split(self) -> (Line<'static>, LineMeta) {
+        (
+            self.line,
+            LineMeta {
+                segments: self.segments,
+                fill: self.fill,
+            },
+        )
     }
 
     /// The line behind a chrome prefix, its segments moved right to match.

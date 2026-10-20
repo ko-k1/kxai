@@ -699,7 +699,7 @@ fn trim_end(cells: &mut Vec<Cell>) {
 }
 
 /// Hard-wrap cells to `width` at any source grapheme, as code wraps.
-fn wrap_graphemes(cells: Vec<Cell>, width: usize) -> Vec<Vec<Cell>> {
+pub(crate) fn wrap_graphemes(cells: Vec<Cell>, width: usize) -> Vec<Vec<Cell>> {
     let width = width.max(1);
     let mut rows = Vec::new();
     let mut current: Vec<Cell> = Vec::new();

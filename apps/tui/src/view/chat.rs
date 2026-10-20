@@ -31,12 +31,14 @@ use uuid::Uuid;
 
 use confirmation::{confirmation_pane_height, render_confirmation_pane};
 use messages::{
-    LiveThought, estimate_assistant_rows, render_notification_pane, render_response_footer,
-    render_sticky_user_line, render_thought, render_thought_heading, render_user_message,
-    sticky_hover_bg,
+    LiveThought, estimate_assistant_rows, render_notification_pane, render_sticky_user_line,
+    render_thought_heading, sticky_hover_bg,
 };
 #[cfg(not(feature = "render-blocks"))]
-use messages::{render_assistant_message, render_labeled_plain_entry};
+use messages::{
+    render_assistant_message, render_labeled_plain_entry, render_response_footer, render_thought,
+    render_user_message,
+};
 use overlays::{
     render_chat_overlays, render_input_with_focus, render_mention_pane, render_slash_pane,
     should_show_mention_pane, should_show_slash_pane,
@@ -141,7 +143,7 @@ fn render_transcript(
 /// The style-only fill painted after an entry's line (ADR-0011 spike).
 #[cfg(feature = "render-blocks")]
 fn line_fill(entry: &ChatEntryRenderCache, index: usize) -> Option<&(Style, std::ops::Range<u16>)> {
-    entry.fills.get(index).and_then(Option::as_ref)
+    entry.meta.get(index).and_then(|meta| meta.fill.as_ref())
 }
 
 #[cfg(not(feature = "render-blocks"))]
@@ -772,53 +774,8 @@ fn render_entry(
     deadline: Instant,
 ) {
     let deferred_before = markdown::deferred_highlight_lines();
-    #[cfg(feature = "render-blocks")]
-    let mut fills = Vec::new();
-    let lines = markdown::with_highlight_deadline(deadline, || match &entry.kind {
-        ChatEntryKind::UserMessage => render_user_message(&entry.text, avail),
-        #[cfg(not(feature = "render-blocks"))]
-        ChatEntryKind::AssistantToken => render_assistant_message(
-            &entry.text,
-            avail,
-            input.markdown_mode,
-            &mut cache.markdown_blocks,
-        ),
-        #[cfg(feature = "render-blocks")]
-        ChatEntryKind::AssistantToken => split_fills(
-            messages::render_assistant_blocks(
-                &entry.text,
-                avail,
-                input.markdown_mode,
-                &mut cache.render_parts,
-            ),
-            &mut fills,
-        ),
-        ChatEntryKind::Thought { duration, expanded } => {
-            render_thought(&entry.text, avail, *duration, *expanded, input.live_thought)
-        }
-        ChatEntryKind::ToolCall => {
-            render_tool_call_entry_cached(&entry.text, avail, entry.action.as_ref(), cache)
-        }
-        #[cfg(not(feature = "render-blocks"))]
-        ChatEntryKind::ToolSuccess => {
-            render_labeled_plain_entry("ok", theme().success, &entry.text, avail)
-        }
-        #[cfg(not(feature = "render-blocks"))]
-        ChatEntryKind::ToolError => {
-            render_labeled_plain_entry("err", theme().error, &entry.text, avail)
-        }
-        #[cfg(feature = "render-blocks")]
-        kind @ (ChatEntryKind::ToolSuccess | ChatEntryKind::ToolError) => split_fills(
-            messages::render_tool_output_block(
-                *kind == ChatEntryKind::ToolSuccess,
-                &entry.text,
-                avail,
-            ),
-            &mut fills,
-        ),
-        ChatEntryKind::ResponseFooter => render_response_footer(&entry.text, avail),
-        ChatEntryKind::Separator => vec![render_separator(&entry.text, avail)],
-    });
+    let layout =
+        markdown::with_highlight_deadline(deadline, || entry_layout(entry, cache, input, avail));
     cache.highlight_pending = markdown::deferred_highlight_lines() != deferred_before;
     // Only a streaming (or still highlighting) answer re-renders often enough
     // to keep its blocks; a finished one would hold its rows twice.
@@ -829,29 +786,100 @@ fn render_entry(
             cache.render_parts = crate::render::MarkdownLayoutCache::default();
         }
     }
-    cache.lines = lines;
-    #[cfg(feature = "render-blocks")]
-    {
-        cache.fills = fills;
-    }
+    store_layout(cache, layout);
     cache.key = Some(input.key);
     cache.width = width;
 }
 
-/// Lines to draw, with their style-only fills set aside (ADR-0011 spike).
-#[cfg(feature = "render-blocks")]
-fn split_fills(
-    lines: Vec<crate::render::RenderedLine>,
-    fills: &mut Vec<Option<(Style, std::ops::Range<u16>)>>,
+#[cfg(not(feature = "render-blocks"))]
+fn entry_layout(
+    entry: &crate::model::chat::ChatEntry,
+    cache: &mut ChatEntryRenderCache,
+    input: EntryRenderInput,
+    avail: usize,
 ) -> Vec<Line<'static>> {
-    fills.clear();
-    lines
-        .into_iter()
-        .map(|line| {
-            fills.push(line.fill);
-            line.line
-        })
-        .collect()
+    match &entry.kind {
+        ChatEntryKind::UserMessage => render_user_message(&entry.text, avail),
+        ChatEntryKind::AssistantToken => render_assistant_message(
+            &entry.text,
+            avail,
+            input.markdown_mode,
+            &mut cache.markdown_blocks,
+        ),
+        ChatEntryKind::Thought { duration, expanded } => {
+            render_thought(&entry.text, avail, *duration, *expanded, input.live_thought)
+        }
+        ChatEntryKind::ToolCall => {
+            render_tool_call_entry_cached(&entry.text, avail, entry.action.as_ref(), cache)
+        }
+        ChatEntryKind::ToolSuccess => {
+            render_labeled_plain_entry("ok", theme().success, &entry.text, avail)
+        }
+        ChatEntryKind::ToolError => {
+            render_labeled_plain_entry("err", theme().error, &entry.text, avail)
+        }
+        ChatEntryKind::ResponseFooter => render_response_footer(&entry.text, avail),
+        ChatEntryKind::Separator => vec![render_separator(&entry.text, avail)],
+    }
+}
+
+/// Every entry kind as Render Blocks (ADR-0011); tool calls still draw their
+/// old lines as chrome until they move (P1b).
+#[cfg(feature = "render-blocks")]
+fn entry_layout(
+    entry: &crate::model::chat::ChatEntry,
+    cache: &mut ChatEntryRenderCache,
+    input: EntryRenderInput,
+    avail: usize,
+) -> crate::render::BlockLayout {
+    use crate::render::BlockLayout;
+    match &entry.kind {
+        ChatEntryKind::UserMessage => messages::render_user_block(&entry.text, avail),
+        ChatEntryKind::AssistantToken => messages::render_assistant_blocks(
+            &entry.text,
+            avail,
+            input.markdown_mode,
+            &mut cache.render_parts,
+        ),
+        ChatEntryKind::Thought { duration, expanded } => messages::render_thought_block(
+            &entry.text,
+            avail,
+            *duration,
+            *expanded,
+            input.live_thought,
+            &mut cache.render_parts,
+        ),
+        ChatEntryKind::ToolCall => BlockLayout::chrome(render_tool_call_entry_cached(
+            &entry.text,
+            avail,
+            entry.action.as_ref(),
+            cache,
+        )),
+        kind @ (ChatEntryKind::ToolSuccess | ChatEntryKind::ToolError) => {
+            messages::render_tool_output_block(
+                *kind == ChatEntryKind::ToolSuccess,
+                &entry.text,
+                avail,
+            )
+        }
+        ChatEntryKind::ResponseFooter => messages::render_footer_block(&entry.text, avail),
+        ChatEntryKind::Separator => BlockLayout::chrome(vec![render_separator(&entry.text, avail)]),
+    }
+}
+
+#[cfg(not(feature = "render-blocks"))]
+fn store_layout(cache: &mut ChatEntryRenderCache, lines: Vec<Line<'static>>) {
+    cache.lines = lines;
+}
+
+/// Keep the drawable lines where the view reads them and the text map and
+/// projection beside them.
+#[cfg(feature = "render-blocks")]
+fn store_layout(cache: &mut ChatEntryRenderCache, layout: crate::render::BlockLayout) {
+    let (lines, meta) = layout.lines.into_iter().map(|line| line.split()).unzip();
+    cache.lines = lines;
+    cache.meta = meta;
+    cache.projection = layout.text;
 }
 
 /// Rows of an answer not rendered at this width, estimated from its text.
