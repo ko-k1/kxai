@@ -24,3 +24,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-21 | task | feat(tui): P1a render blocks for prompts, thoughts, footers, separators | used: L3, plan-change, rules/rust, verify-change | helped: L3 | misled: - | changed: -
 - 2026-10-21 | task | feat(tui): P1b tool calls as render blocks | used: L3, plan-change, rules/rust, verify-change | helped: L3 | misled: - | changed: -
 - 2026-10-21 | task | feat(tui): P1c render blocks are the only transcript renderer | used: L3, plan-change, rules/rust, update-docs, verify-change | helped: L3 | misled: - | changed: -
+- 2026-10-21 | task | P2 selection and copy: mouse selection over Text Projections, platform clipboard with OSC 52 fallback, /copy, tui.toml mouse/copy tables; gate passed, 525 tests | used: L3, plan-change, verify-change | helped: - | misled: - | changed: -

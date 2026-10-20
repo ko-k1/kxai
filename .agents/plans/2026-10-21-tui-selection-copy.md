@@ -1,6 +1,6 @@
 # TUI selection and copy (ADR-0011 P2)
 
-Status: agreed — 2026-10-21
+Status: complete — 2026-10-21 (real-terminal checks still to be run by the user)
 
 ## Goal
 
@@ -220,3 +220,31 @@ used. This is ADR-0011 decisions 5, 6, and 8. Search (decision 7) is P3, and
 ## Progress log
 
 - 2026-10-21: plan drafted on `feat/tui-selection-copy`.
+- 2026-10-21 — Done in three commits: `ad0d34c` selection, `cf41d3b`
+  clipboard paths and `/copy`, `6ce7ffb` `tui.toml` keys and mouse modes.
+  Gate passed (10 steps); 525 bin tests; clippy is clean with and without
+  `phase0-bench`. Probe medians over 3 release runs (451 entries, 140x45):
+  warm 613 µs, warm with the whole transcript selected 629 µs (+2.6%),
+  scroll 698 µs, resize 6.0 ms, stream 797 µs, first draw 22.9 ms. All are
+  within 10% of P1c.
+  Deviations from the plan:
+  - Copy takes only the drawn bytes (`render::copy_shown`), not the
+    projection slice, so a collapsed thought's hidden body is never copied.
+    Whitespace gaps such as soft-wrap spaces are kept.
+  - Entries are joined with one newline, as `copy_text` already did, not a
+    blank line.
+  - UAX #29 makes each CJK ideograph its own word for double-click.
+  - A file without `[render]` used to fail as a whole. Now each table loads
+    on its own and an invalid table is reported.
+  - The `/preferences` popup is sized to its rows.
+
+  Not verified:
+  - The Win32 clipboard path. No Windows target is installed here; the
+    signatures were checked against the windows-sys 0.61.2 source.
+  - Real-terminal checks. The ConPTY acceptance suite is Windows-only, so
+    the user still needs to try drag, copy and paste, `wl-copy`, tmux, OSC 52
+    over SSH, and `mouse.mode = "off"`.
+  - Edge scrolling has no timer yet.
+
+  Next: P3 search.
+
