@@ -1,5 +1,6 @@
 mod agent_picker;
 mod confirmation;
+mod selection;
 mod session_picker;
 mod shell_trigger;
 mod slash;
@@ -68,6 +69,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
 
     if app.shell_input_active() {
         return app.handle_shell_key(key);
+    }
+
+    if let Some(handled) = selection::on_key(app, key) {
+        return handled;
     }
 
     if is_control_c_key(key) {
@@ -432,6 +437,16 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
 
     let pos = ratatui::layout::Position::new(ev.column, ev.row);
 
+    // A held selection follows the pointer anywhere, even off its pane.
+    if matches!(
+        ev.kind,
+        MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left)
+    ) && let Some(tab_id) = selection::dragging_tab(app)
+    {
+        selection::on_drag_or_release(app, tab_id, ev);
+        return;
+    }
+
     if matches!(ev.kind, MouseEventKind::Moved) {
         app.render.chat_workspace.hovered_tab = app.render.chat_workspace.tab_at(pos);
         for render in app.render.chat_panes.values_mut() {
@@ -555,6 +570,13 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
             }
             return;
         }
+    }
+
+    if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left))
+        && !scrollbar_area.contains(pos)
+        && selection::on_press(app, target_tab, ev)
+    {
+        return;
     }
 
     let Some(chat) = app

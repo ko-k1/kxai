@@ -101,6 +101,8 @@ trait TerminalControl {
     fn show_cursor(&mut self) -> io::Result<()>;
     fn begin_synchronized_output(&mut self) -> io::Result<()>;
     fn end_synchronized_output(&mut self) -> io::Result<()>;
+    /// Send bytes the app queued for the terminal itself, such as OSC 52.
+    fn write_raw(&mut self, bytes: &[u8]) -> io::Result<()>;
 
     #[cfg(windows)]
     fn console_input_mode(&mut self) -> io::Result<u32> {
@@ -186,6 +188,12 @@ impl TerminalControl for SystemTerminalControl {
     fn end_synchronized_output(&mut self) -> io::Result<()> {
         let mut stdout = io::stdout().lock();
         stdout.write_all(SYNCHRONIZED_OUTPUT_END)?;
+        stdout.flush()
+    }
+
+    fn write_raw(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(bytes)?;
         stdout.flush()
     }
 
@@ -682,6 +690,12 @@ fn run_loop<C: TerminalControl>(
                 Ok(())
             })?;
             clear_pending = false;
+            // WHY: after the frame, so a sequence never splits its output.
+            for sequence in std::mem::take(&mut app.render.terminal_writes) {
+                if let Err(error) = session.control.write_raw(sequence.as_bytes()) {
+                    tracing::warn!(%error, "terminal write failed");
+                }
+            }
             let completed = Instant::now();
             let missed = schedule.frame_rendered(completed);
             metrics.frame(completed.saturating_duration_since(draw_started), missed);
@@ -1159,6 +1173,10 @@ mod tests {
 
         fn end_synchronized_output(&mut self) -> io::Result<()> {
             self.perform(Operation::EndSynchronizedOutput)
+        }
+
+        fn write_raw(&mut self, _bytes: &[u8]) -> io::Result<()> {
+            Ok(())
         }
     }
 

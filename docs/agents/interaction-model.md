@@ -196,7 +196,16 @@ or path in a dimmed header, tool output on a tool background with a
 success or error accent bar, and prompts on the user background; tables keep
 a header rule, column separators, and striped rows without an outer box.
 Each line maps its text columns to the entry's plain text (its Text
-Projection), which in-app selection, copy, and search will use (Future).
+Projection). Dragging the mouse over the transcript selects that text, not
+screen cells: the selection stays on its text while the transcript scrolls,
+streams, or re-wraps, dragging past the top or bottom edge scrolls,
+double-click selects a word, triple-click a line, and `Shift`+click extends.
+Releasing the button copies the selection, and so does `Ctrl+C` (or
+`Ctrl+Shift+C`) while one exists; `Esc` clears it. A copy joins soft-wrapped
+rows, keeps line breaks, and leaves out padding, headers, markers, and text
+hidden in collapsed entries. It is sent to the terminal's clipboard with
+OSC 52, which a terminal never acknowledges, so the notice says it was sent.
+Search is Future.
 Code blocks are syntax-highlighted while they stream; highlighted lines are
 cached by syntax and preceding lines, and a streaming answer lays out only
 the top-level blocks that changed. The transcript renders only the entries in view and

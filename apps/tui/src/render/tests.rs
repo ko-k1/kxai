@@ -122,29 +122,29 @@ fn per_code_point_layout_draws_only_graphemes_both_rules_size_alike() {
 }
 
 /// The projection offset under a screen cell, from the line's segments.
-fn offset_at(block: &BlockLayout, row: usize, column: u16) -> usize {
+fn offset_under(block: &BlockLayout, row: usize, column: u16) -> usize {
     let line = &block.lines[row];
-    let segment = line
-        .segments
-        .iter()
-        .find(|segment| segment.columns.contains(&column))
-        .expect("content under the cell");
-    let mut at = segment.columns.start;
-    for (offset, grapheme) in block.text[segment.text.clone()].grapheme_indices(true) {
-        let next = at + TerminalWidthProfile::PerCluster.width(grapheme) as u16;
-        if (at..next).contains(&column) {
-            return segment.text.start + offset;
-        }
-        at = next;
-    }
-    unreachable!("segment columns cover the cell")
+    assert!(
+        line.segments
+            .iter()
+            .any(|segment| segment.columns.contains(&column)),
+        "content under the cell"
+    );
+    offset_at(
+        &line.segments,
+        &block.text,
+        column,
+        TerminalWidthProfile::PerCluster,
+    )
+    .expect("a line with content")
+    .start
 }
 
 /// The screen cell showing projection byte `offset`.
 fn cell_of(block: &BlockLayout, offset: usize) -> (usize, u16) {
     for (row, line) in block.lines.iter().enumerate() {
         let found = columns(
-            line,
+            &line.segments,
             &block.text,
             &(offset..offset + 1),
             TerminalWidthProfile::PerCluster,
@@ -171,11 +171,11 @@ fn a_selection_into_a_code_surface_copies_text_without_chrome_at_any_width() {
         let (end_row, end_column) = cell_of(&block, end);
         let from = Anchor {
             block: 0,
-            offset: offset_at(&block, start_row, start_column),
+            offset: offset_under(&block, start_row, start_column),
         };
         let to = Anchor {
             block: 0,
-            offset: offset_at(&block, end_row, end_column) + 1,
+            offset: offset_under(&block, end_row, end_column) + 1,
         };
         assert_eq!(
             copy_text(&[&block.text], from, to),
@@ -271,10 +271,15 @@ fn find_is_smart_case_and_highlights_exactly_the_match_once_laid_out() {
                 .lines
                 .iter()
                 .flat_map(|line| {
-                    columns(line, &block.text, found, TerminalWidthProfile::PerCluster)
-                        .into_iter()
-                        .map(|range| shown(&line.line, range))
-                        .collect::<Vec<_>>()
+                    columns(
+                        &line.segments,
+                        &block.text,
+                        found,
+                        TerminalWidthProfile::PerCluster,
+                    )
+                    .into_iter()
+                    .map(|range| shown(&line.line, range))
+                    .collect::<Vec<_>>()
                 })
                 .collect();
             assert_eq!(highlighted, "println", "width {width}");
@@ -299,7 +304,12 @@ fn painting_a_highlight_changes_only_the_matched_cells() {
         &mut painted,
         0,
         0,
-        &columns(line, &block.text, &found, TerminalWidthProfile::PerCluster),
+        &columns(
+            &line.segments,
+            &block.text,
+            &found,
+            TerminalWidthProfile::PerCluster,
+        ),
         style,
     );
     let changed: Vec<u16> = (0..40)
@@ -453,4 +463,118 @@ fn a_reference_definition_arriving_later_relays_out_the_link_above_it() {
         .find(|span| span.content.contains("docs"))
         .unwrap();
     assert_eq!(link.style.fg, Some(theme().link));
+}
+
+#[test]
+fn offset_at_inverts_columns_at_every_content_cell() {
+    for document in CORPUS {
+        for width in [20, 40, 100] {
+            for profile in PROFILES {
+                let block = layout(document, width, profile);
+                for (row, line) in block.lines.iter().enumerate() {
+                    for segment in &line.segments {
+                        for column in segment.columns.clone() {
+                            let range = offset_at(&line.segments, &block.text, column, profile)
+                                .expect("a line with content");
+                            let back = columns(&line.segments, &block.text, &range, profile);
+                            assert!(
+                                back.iter().any(|cells| cells.contains(&column)),
+                                "row {row} column {column} width {width} {profile:?}: {range:?} maps to {back:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn chrome_columns_snap_to_the_nearest_content_edge() {
+    let segments = [
+        Segment {
+            columns: 2..5,
+            text: 0..3,
+        },
+        Segment {
+            columns: 8..10,
+            text: 4..6,
+        },
+    ];
+    let text = "abc de";
+    let at = |column| offset_at(&segments, text, column, TerminalWidthProfile::PerCluster);
+    assert_eq!(at(0), Some(0..0), "left padding snaps to the first start");
+    assert_eq!(at(3), Some(1..2));
+    assert_eq!(at(6), Some(4..4), "a gap snaps to the next segment");
+    assert_eq!(at(9), Some(5..6));
+    assert_eq!(at(30), Some(6..6), "right padding snaps to the last end");
+    assert_eq!(
+        offset_at(&[], text, 0, TerminalWidthProfile::PerCluster),
+        None
+    );
+}
+
+#[test]
+fn word_and_line_ranges_follow_unicode_boundaries() {
+    let text = "let größe = 日本語;\nnext ▶️ line";
+    let word = |offset| &text[word_at(text, offset)];
+    assert_eq!(word(5), "größe");
+    assert_eq!(word(3), " ");
+    // WHY: UAX #29 has no dictionary, so ideographs are a word each.
+    assert_eq!(word(text.find('本').unwrap()), "本");
+    assert_eq!(word(text.find('▶').unwrap()), "▶️");
+    let line = |offset| &text[line_at(text, offset)];
+    assert_eq!(line(0), "let größe = 日本語;");
+    assert_eq!(line(text.len()), "next ▶️ line");
+    assert_eq!(line(text.find('\n').unwrap()), "let größe = 日本語;");
+}
+
+#[test]
+fn copy_shown_keeps_drawn_text_and_leaves_hidden_text_out() {
+    let document =
+        "First paragraph that wraps across a few narrow rows.\n\n```rust\nlet x = 1;\n```\n";
+    let metas = |block: &BlockLayout| -> Vec<LineMeta> {
+        block
+            .lines
+            .iter()
+            .map(|line| line.clone().split().1)
+            .collect()
+    };
+    let narrow = layout(document, 20, TerminalWidthProfile::PerCluster);
+    let wide = layout(document, 80, TerminalWidthProfile::PerCluster);
+    let (narrow_meta, wide_meta) = (metas(&narrow), metas(&wide));
+    let from = Anchor {
+        block: 0,
+        offset: narrow.text.find("paragraph").unwrap(),
+    };
+    let to = Anchor {
+        block: 0,
+        offset: narrow.text.find("= 1").unwrap() + 3,
+    };
+    let copied = copy_shown(&[(&narrow.text, &narrow_meta)], from, to);
+    assert_eq!(
+        copied,
+        "paragraph that wraps across a few narrow rows.\nlet x = 1"
+    );
+    assert_eq!(copy_shown(&[(&wide.text, &wide_meta)], from, to), copied);
+
+    // A collapsed block draws no content: nothing of it is copied, and the
+    // blocks around it join with one newline.
+    let hidden = [LineMeta::default()];
+    let joined = copy_shown(
+        &[
+            (&wide.text, &wide_meta),
+            ("hidden thought", &hidden),
+            (&wide.text, &wide_meta),
+        ],
+        Anchor {
+            block: 0,
+            offset: wide.text.find("= 1").unwrap(),
+        },
+        Anchor {
+            block: 2,
+            offset: wide.text.find(" paragraph").unwrap(),
+        },
+    );
+    assert_eq!(joined, "= 1;\nFirst");
 }

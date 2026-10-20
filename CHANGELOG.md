@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **Transcript selection and copy in the TUI** (`apps/tui/src/update/chat/selection.rs`,
+  `apps/tui/src/clipboard.rs`, `apps/tui/src/render/overlay.rs`, `apps/tui/src/view/chat.rs`):
+  dragging the mouse selects transcript text by content
+  ([ADR-0011](docs/adr/0011-tui-render-blocks.md) decisions 5 and 6). The selection
+  survives scrolling, streaming, and resizing; dragging past an edge scrolls;
+  double-click selects a word, triple-click a line, and `Shift`+click extends. Release,
+  `Ctrl+C`, or `Ctrl+Shift+C` copies the shown text without padding or chrome, over
+  OSC 52; `Esc` clears the selection.
 - **Agent chat in `koteli-gui`** (`apps/gui/src/{model,gateway,app,views,input,theme,main}.rs`,
   `apps/gui/Cargo.toml`): the GUI is now a desktop coding-agent client in the style
   of Codex and OpenCode desktop: a thread sidebar, a streamed transcript, and a
