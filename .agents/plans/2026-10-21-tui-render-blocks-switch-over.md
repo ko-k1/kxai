@@ -1,6 +1,6 @@
 # TUI render blocks switch-over (ADR-0011 P1)
 
-Status: in progress — 2026-10-21 (P1a done; P1b next)
+Status: in progress — 2026-10-21 (P1a, P1b done; P1c next, needs deletion approval)
 
 ## Goal
 
@@ -96,3 +96,16 @@ thoughts, stream an answer, resize.
   5.83 ms (−4%), stream 792 µs (+3%). Thought headings and Surfaces still
   overflow panes under 20 and 4 columns, as the old path does; ratatui
   clips them. Next: P1b, tool calls.
+- 2026-10-21 — P1b done: tool calls lay out as Render Blocks under the
+  feature. The tool builders now return `ToolPart`s (rows, fenced code,
+  numbered code, markdown) that both paths draw: the old path exactly as
+  before (500 default tests unchanged), the new one with the heading and
+  toggle as chrome, code and markdown on Surfaces, `read_file` on a code
+  Surface with line numbers as chrome, and other rows (command, grep, file
+  tree, diffs, errors) as selectable text through `BlockLayout::text_lines`
+  (a wrapped row copies with a newline at the wrap). A running heading
+  redrawn in place realigns the line metadata. Tests: 525 with the feature
+  (4 new), the gate passed; probe warm 586 µs, scroll 646 µs, stream
+  785 µs, first draw 21.1 ms, resize 5.42 ms. The gate does not build the
+  `render-blocks` feature; clippy and tests ran with it by hand. Next: P1c,
+  which needs approval to delete the old renderer.

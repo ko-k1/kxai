@@ -21,9 +21,52 @@ struct ParsedToolCall<'a> {
     args: Option<serde_json::Value>,
 }
 
+/// A tool call's rows before they are drawn: the heading, the body and
+/// output parts, and the trailing toggle.
+///
+/// WHY: the decision of what a tool shows is shared; only drawing differs
+/// between the line renderer and Render Blocks (ADR-0011).
 struct RenderedToolCall {
-    lines: Vec<Line<'static>>,
+    heading: Vec<Line<'static>>,
+    parts: Vec<ToolPart>,
+    toggle: Option<Line<'static>>,
     heading_cache: Option<ToolHeadingRenderCache>,
+}
+
+/// One piece of a tool call's body or output.
+enum ToolPart {
+    /// Rows drawn as they are; their text is the selectable content.
+    Lines(Vec<Line<'static>>),
+    /// A fenced code block in language `label`.
+    Code { label: String, text: String },
+    /// Source lines numbered from `start_line`, labelled with their path.
+    GutterCode {
+        label: String,
+        text: String,
+        start_line: usize,
+    },
+    /// Markdown output.
+    Markdown(String),
+}
+
+impl RenderedToolCall {
+    fn into_lines(self, avail: usize) -> Vec<Line<'static>> {
+        let mut lines = self.heading;
+        for part in self.parts {
+            lines.extend(match part {
+                ToolPart::Lines(rows) => rows,
+                ToolPart::Code { label, text } => render_schemed_code_block(&label, &text, avail),
+                ToolPart::GutterCode {
+                    label,
+                    text,
+                    start_line,
+                } => render_code_block_with_gutter_at(&label, &text, avail, start_line),
+                ToolPart::Markdown(text) => render_markdown_output(&text, avail),
+            });
+        }
+        lines.extend(self.toggle);
+        lines
+    }
 }
 
 fn parse_tool_call_entry(text: &str) -> Option<ParsedToolCall<'_>> {
@@ -48,18 +91,143 @@ pub(super) fn render_tool_call_entry(
     avail: usize,
     action: Option<&ToolActionState>,
 ) -> Vec<Line<'static>> {
-    render_tool_call(text, avail, action).lines
+    render_tool_call(text, avail, action).into_lines(avail)
 }
 
+#[cfg_attr(feature = "render-blocks", allow(dead_code))]
 pub(super) fn render_tool_call_entry_cached(
     text: &str,
     avail: usize,
     action: Option<&ToolActionState>,
     cache: &mut ChatEntryRenderCache,
 ) -> Vec<Line<'static>> {
-    let rendered = render_tool_call(text, avail, action);
-    cache.tool_heading = rendered.heading_cache;
-    rendered.lines
+    let mut rendered = render_tool_call(text, avail, action);
+    cache.tool_heading = rendered.heading_cache.take();
+    rendered.into_lines(avail)
+}
+
+/// A tool call as Render Blocks (ADR-0011): the heading and toggle are
+/// chrome; code and markdown sit on Surfaces; other rows are selectable text.
+#[cfg(feature = "render-blocks")]
+pub(super) fn render_tool_call_block(
+    text: &str,
+    avail: usize,
+    action: Option<&ToolActionState>,
+    cache: &mut ChatEntryRenderCache,
+) -> crate::render::BlockLayout {
+    use crate::render::{BlockLayout, MarkdownLayoutCache, TerminalWidthProfile};
+
+    let mut rendered = render_tool_call(text, avail, action);
+    cache.tool_heading = rendered.heading_cache.take();
+    let mut layout = BlockLayout::chrome(rendered.heading);
+    for part in rendered.parts {
+        let fenced = |label: &str, text: &str| {
+            let fence = code_fence_for(text);
+            format!("{fence}{}\n{text}\n{fence}", label.trim())
+        };
+        layout.append(match part {
+            ToolPart::Lines(rows) => BlockLayout::text_lines(rows),
+            ToolPart::Code { label, text } => MarkdownLayoutCache::default().layout(
+                &fenced(&label, &text),
+                avail,
+                markdown::MarkdownRenderMode::Final,
+                TerminalWidthProfile::default(),
+            ),
+            ToolPart::GutterCode {
+                label,
+                text,
+                start_line,
+            } => gutter_code_layout(&label, &text, avail, start_line),
+            ToolPart::Markdown(text) => MarkdownLayoutCache::default().layout(
+                &text,
+                avail,
+                markdown::MarkdownRenderMode::Final,
+                TerminalWidthProfile::default(),
+            ),
+        });
+    }
+    layout.append(BlockLayout::chrome(rendered.toggle.into_iter().collect()));
+    layout
+}
+
+/// Numbered source lines on a code Surface: the path in the header, the line
+/// numbers as chrome, the code as the projection.
+#[cfg(feature = "render-blocks")]
+fn gutter_code_layout(
+    label: &str,
+    text: &str,
+    avail: usize,
+    start_line: usize,
+) -> crate::render::BlockLayout {
+    use crate::render::{
+        BlockLayout, Cell, Surface, TerminalWidthProfile, push_grapheme, wrap_graphemes,
+    };
+    use unicode_segmentation::UnicodeSegmentation;
+
+    // Only the exact paging footer `read_file` appends is set apart from the
+    // code; a source line that merely starts with `(` is still a source line.
+    let (code, footer) = koteli_shared::text_window::split_footer(text);
+    let code_lines: Vec<&str> = code.lines().collect();
+    let lang = std::path::Path::new(label)
+        .extension()
+        .and_then(|extension| extension.to_str());
+    let code_bg = theme().code_bg;
+    let surface = Surface {
+        bg: code_bg,
+        accent: None,
+        header: Some(if label.is_empty() { "code" } else { label }.to_string()),
+        header_fg: theme().muted,
+    };
+    let content_width = surface.content_width(avail);
+    let end_line = start_line.saturating_add(code_lines.len().saturating_sub(1));
+    let gutter_width = gutter_width_for_line_number(end_line).min(content_width.saturating_sub(1));
+    let code_width = content_width.saturating_sub(gutter_width).max(1);
+    let gutter_style =
+        Style::default()
+            .fg(theme().muted_light)
+            .bg(blend(code_bg, theme().background, 0.3));
+
+    let mut projection = String::new();
+    let mut rows: Vec<Vec<Cell>> = Vec::new();
+    for (idx, raw_line) in code_lines.iter().enumerate() {
+        let number = start_line.saturating_add(idx);
+        let mut cells = Vec::new();
+        for span in markdown::highlight_code_line_spans(raw_line, lang, code_bg) {
+            for grapheme in span.content.graphemes(true) {
+                let start = projection.len();
+                projection.push_str(grapheme);
+                push_grapheme(
+                    &mut cells,
+                    grapheme,
+                    span.style,
+                    start..projection.len(),
+                    TerminalWidthProfile::default(),
+                );
+            }
+        }
+        projection.push('\n');
+        for (row_idx, row) in wrap_graphemes(cells, code_width).into_iter().enumerate() {
+            let gutter = if row_idx == 0 {
+                format!("{number:>w$} ", w = gutter_width.saturating_sub(1))
+            } else {
+                " ".repeat(gutter_width)
+            };
+            rows.push(
+                std::iter::once(Cell::chrome(gutter, gutter_style))
+                    .chain(row)
+                    .collect(),
+            );
+        }
+    }
+    if rows.is_empty() {
+        rows.push(Vec::new());
+    }
+    let mut rows = surface.frame(rows, avail);
+    let footer_style = Style::default().fg(theme().muted_light);
+    for line in footer.map_or_else(Vec::new, |footer| footer.lines().collect()) {
+        rows.push(vec![Cell::chrome(line.to_string(), footer_style)]);
+    }
+    BlockLayout::from_rows(&rows, projection)
 }
 
 fn render_tool_call(
@@ -69,12 +237,14 @@ fn render_tool_call(
 ) -> RenderedToolCall {
     let Some(parsed) = parse_tool_call_entry(text) else {
         return RenderedToolCall {
-            lines: render_labeled_plain_entry(
+            heading: Vec::new(),
+            parts: vec![ToolPart::Lines(render_labeled_plain_entry(
                 "tool",
                 theme().warn,
                 &markdown::strip_terminal_controls(text),
                 avail,
-            ),
+            ))],
+            toggle: None,
             heading_cache: None,
         };
     };
@@ -94,9 +264,9 @@ fn render_tool_call(
 
     let body = if matches!(parsed.name, "write_file" | "edit_file") {
         build_file_mutation_body(&parsed, avail, action, render_body)
-            .unwrap_or_else(|| build_generic_body(&parsed, avail, render_body, finished))
+            .unwrap_or_else(|| build_generic_body(&parsed, render_body, finished))
     } else {
-        build_generic_body(&parsed, avail, render_body, finished)
+        build_generic_body(&parsed, render_body, finished)
     };
     let output = build_tool_output(&parsed, action, avail, render_body);
 
@@ -117,21 +287,21 @@ fn render_tool_call(
     }
 
     let heading_content = heading.clone();
-    let mut lines = render_tool_heading(heading, action, avail);
-    let heading_line_count = lines.len();
+    let heading = render_tool_heading(heading, action, avail);
+    let heading_line_count = heading.len();
 
+    let mut parts = Vec::new();
     if render_body {
-        lines.extend(body.lines);
+        parts.extend(body.parts);
         if let Some(output) = output {
-            lines.extend(output.lines);
+            parts.extend(output.parts);
         }
-    }
-    if collapsible && expanded {
-        lines.push(tool_toggle_line("show less"));
     }
 
     RenderedToolCall {
-        lines,
+        heading,
+        parts,
+        toggle: (collapsible && expanded).then(|| tool_toggle_line("show less")),
         heading_cache: Some(ToolHeadingRenderCache {
             content: heading_content,
             line_count: heading_line_count,
@@ -172,26 +342,24 @@ pub(super) fn refresh_running_tool_heading(
 /// Heading plus the collapsible body rendered from the tool arguments.
 struct ToolCallBody {
     heading: Vec<Span<'static>>,
-    lines: Vec<Line<'static>>,
+    parts: Vec<ToolPart>,
     summary: Option<String>,
 }
 
-fn build_generic_body(
-    parsed: &ParsedToolCall<'_>,
-    avail: usize,
-    render: bool,
-    finished: bool,
-) -> ToolCallBody {
+fn build_generic_body(parsed: &ParsedToolCall<'_>, render: bool, finished: bool) -> ToolCallBody {
     let (heading, show_args) = semantic_tool_heading(parsed, finished);
     let args_text = parsed.args_text.trim();
-    let lines = if render && show_args && !args_text.is_empty() {
-        render_schemed_code_block("json", args_text, avail)
+    let parts = if render && show_args && !args_text.is_empty() {
+        vec![ToolPart::Code {
+            label: "json".to_string(),
+            text: args_text.to_string(),
+        }]
     } else {
         Vec::new()
     };
     ToolCallBody {
         heading,
-        lines,
+        parts,
         summary: None,
     }
 }
@@ -241,14 +409,18 @@ fn build_file_mutation_body(
         })
         .unwrap_or_else(|| build_create_diff_rows(path, content));
     let summary = diff_rows_summary(&diff_rows);
-    let lines = if render {
-        render_write_file_diff_block(diff_rows, avail, Some(path))
+    let parts = if render {
+        vec![ToolPart::Lines(render_write_file_diff_block(
+            diff_rows,
+            avail,
+            Some(path),
+        ))]
     } else {
         Vec::new()
     };
     Some(ToolCallBody {
         heading: vec![verb_span(verb), Span::raw(" "), path_span(path)],
-        lines,
+        parts,
         summary,
     })
 }
@@ -529,7 +701,7 @@ fn humanize_tool_name(name: &str) -> String {
 
 /// The finished tool result: its rendered body plus the one-line heading summary.
 struct ToolOutput {
-    lines: Vec<Line<'static>>,
+    parts: Vec<ToolPart>,
     summary: Option<String>,
 }
 
@@ -550,19 +722,28 @@ fn build_tool_output(
     }
 
     let clean = markdown::strip_terminal_controls(output);
-    let (lines, summary) = if *succeeded {
+    let (part, summary) = if *succeeded {
         (
-            render.then(|| render_success_output(parsed, &clean, avail)),
+            render.then(|| success_output_part(parsed, &clean, avail)),
             success_output_summary(parsed, &clean),
         )
     } else {
         (
-            render.then(|| render_labeled_plain_entry("error", theme().error, &clean, avail)),
+            render.then(|| {
+                ToolPart::Lines(render_labeled_plain_entry(
+                    "error",
+                    theme().error,
+                    &clean,
+                    avail,
+                ))
+            }),
             failure_output_summary(parsed, &clean),
         )
     };
-    let lines = lines.unwrap_or_default();
-    Some(ToolOutput { lines, summary })
+    Some(ToolOutput {
+        parts: part.into_iter().collect(),
+        summary,
+    })
 }
 
 /// One-line description of the hidden tool result, shown in the heading.
@@ -673,11 +854,7 @@ fn truncate_summary(text: &str, max_chars: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
-fn render_success_output(
-    parsed: &ParsedToolCall<'_>,
-    output: &str,
-    avail: usize,
-) -> Vec<Line<'static>> {
+fn success_output_part(parsed: &ParsedToolCall<'_>, output: &str, avail: usize) -> ToolPart {
     match parsed.name {
         "read_file" => {
             let path = parsed
@@ -694,19 +871,22 @@ fn render_success_output(
                 .and_then(|offset| usize::try_from(offset).ok())
                 .unwrap_or(1)
                 .max(1);
-            render_code_block_with_gutter_at(path, output, avail, start_line)
+            ToolPart::GutterCode {
+                label: path.to_string(),
+                text: output.to_string(),
+                start_line,
+            }
         }
-        "bash" | "run_command" => render_command_output(output, avail),
-        "grep_code" => render_grep_output(output, avail),
-        "search_files" => render_file_search_output(output, avail),
-        "write_file" | "edit_file" => render_semantic_plain_output(output, avail),
+        "bash" | "run_command" => ToolPart::Lines(render_command_output(output, avail)),
+        "grep_code" => ToolPart::Lines(render_grep_output(output, avail)),
+        "search_files" => ToolPart::Lines(render_file_search_output(output, avail)),
+        "write_file" | "edit_file" => ToolPart::Lines(render_semantic_plain_output(output, avail)),
         _ => match serde_json::from_str::<serde_json::Value>(output) {
-            Ok(json) => render_schemed_code_block(
-                "json",
-                &serde_json::to_string_pretty(&json).unwrap_or_else(|_| output.to_string()),
-                avail,
-            ),
-            Err(_) => render_markdown_output(output, avail),
+            Ok(json) => ToolPart::Code {
+                label: "json".to_string(),
+                text: serde_json::to_string_pretty(&json).unwrap_or_else(|_| output.to_string()),
+            },
+            Err(_) => ToolPart::Markdown(output.to_string()),
         },
     }
 }
@@ -2400,9 +2580,8 @@ mod tests {
             "new_text": "fn new() {}"
         });
         let call = format!("[edit_file] {args}");
-        let rendered = render_tool_call(&call, 80, None);
+        let rendered = render_tool_call(&call, 80, None).into_lines(80);
         let text = rendered
-            .lines
             .iter()
             .map(line_text)
             .collect::<Vec<_>>()
@@ -2756,5 +2935,140 @@ mod tests {
         let lines = render_code_block_with_gutter("x", "overflow", 4);
 
         assert!(lines.iter().all(|line| line.width() == 4));
+    }
+
+    #[cfg(feature = "render-blocks")]
+    fn done(output: &str, succeeded: bool) -> ToolActionState {
+        ToolActionState::Finished {
+            duration: Some(std::time::Duration::from_millis(1200)),
+            succeeded,
+            output: output.to_string(),
+            expanded: true,
+        }
+    }
+
+    /// What `line` shows in `columns`.
+    #[cfg(feature = "render-blocks")]
+    fn shown(line: &Line<'static>, columns: std::ops::Range<u16>) -> String {
+        use unicode_segmentation::UnicodeSegmentation;
+        let mut column = 0u16;
+        let mut out = String::new();
+        for span in &line.spans {
+            for grapheme in span.content.graphemes(true) {
+                if columns.contains(&column) {
+                    out.push_str(grapheme);
+                }
+                column += markdown::str_display_width(grapheme) as u16;
+            }
+        }
+        out
+    }
+
+    #[cfg(feature = "render-blocks")]
+    fn block(
+        text: &str,
+        avail: usize,
+        action: Option<&ToolActionState>,
+    ) -> crate::render::BlockLayout {
+        render_tool_call_block(text, avail, action, &mut ChatEntryRenderCache::default())
+    }
+
+    #[cfg(feature = "render-blocks")]
+    #[test]
+    fn every_tool_shape_maps_its_text_as_render_blocks() {
+        let read = serde_json::json!({"path": "src/lib.rs", "offset": 3});
+        let edit = serde_json::json!({
+            "path": "src/lib.rs", "old_text": "fn old() {}", "new_text": "fn new() {}"
+        });
+        let cases = [
+            (
+                format!("[read_file] {read}"),
+                done("fn a() {}\nlet ▶️ = 1;\n", true),
+            ),
+            (
+                "[bash] {\"command\":\"cargo test\"}".to_string(),
+                done("running 3 tests\nok", true),
+            ),
+            (
+                "[grep_code] {\"pattern\":\"fn\"}".to_string(),
+                done("src/lib.rs:1:fn a() {}", true),
+            ),
+            (
+                "[some_tool] {\"a\":1}".to_string(),
+                done("{\"ok\":true}", true),
+            ),
+            (
+                "[some_tool] {\"a\":1}".to_string(),
+                done("**done** with `x`", true),
+            ),
+            (
+                "[bash] {\"command\":\"false\"}".to_string(),
+                done("exit status 1", false),
+            ),
+            (
+                format!("[edit_file] {edit}"),
+                done("Edited src/lib.rs", true),
+            ),
+            ("not a tool call".to_string(), done("", true)),
+        ];
+        for (call, action) in &cases {
+            for avail in [24, 60, 120] {
+                let layout = block(call, avail, Some(action));
+                assert!(!layout.lines.is_empty(), "{call}");
+                for line in &layout.lines {
+                    for segment in &line.segments {
+                        assert_eq!(
+                            shown(&line.line, segment.columns.clone()),
+                            layout.text[segment.text.clone()],
+                            "{call} at {avail}: {line:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "render-blocks")]
+    #[test]
+    fn read_file_output_sits_on_a_code_surface_with_numbers_outside_its_text() {
+        let args = serde_json::json!({"path": "src/lib.rs", "offset": 7});
+        let layout = block(
+            &format!("[read_file] {args}"),
+            60,
+            Some(&done("fn a() {}\nfn b() {}", true)),
+        );
+        let rows: Vec<String> = layout
+            .lines
+            .iter()
+            .map(|line| shown(&line.line, 0..60))
+            .collect();
+        assert!(
+            rows.iter().any(|row| row.trim() == "src/lib.rs"),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter().any(|row| row.contains("7 fn a() {}")),
+            "{rows:?}"
+        );
+        for row in &rows {
+            assert!(!row.contains(['▏', '▕', '▁', '▔']), "{row:?}");
+        }
+        assert!(
+            layout.text.ends_with("fn a() {}\nfn b() {}\n"),
+            "{:?}",
+            layout.text
+        );
+        assert!(!layout.text.contains('7'), "line numbers are chrome");
+    }
+
+    #[cfg(feature = "render-blocks")]
+    #[test]
+    fn the_heading_and_toggle_are_chrome() {
+        let layout = block("[bash] {\"command\":\"ls\"}", 60, Some(&done("a\nb", true)));
+        assert!(layout.lines.first().unwrap().segments.is_empty());
+        let last = layout.lines.last().unwrap();
+        assert!(shown(&last.line, 0..60).contains("show less"));
+        assert!(last.segments.is_empty());
+        assert!(layout.text.contains("a\nb\n"));
     }
 }

@@ -46,9 +46,9 @@ use overlays::{
 use shell_surface::{
     full_shell_layout, render_shell_surfaces, shell_input_height, shell_output_band_height,
 };
-use tool_calls::{
-    is_tool_toggle_line, refresh_running_tool_heading, render_tool_call_entry_cached,
-};
+#[cfg(not(feature = "render-blocks"))]
+use tool_calls::render_tool_call_entry_cached;
+use tool_calls::{is_tool_toggle_line, refresh_running_tool_heading};
 
 fn render_cache_key(
     entry: &crate::model::chat::ChatEntry,
@@ -139,6 +139,29 @@ fn render_transcript(
         }
     }
 }
+
+/// Keep line metadata beside `lines` after a running tool heading was
+/// redrawn in place with a different row count (ADR-0011).
+///
+/// INVARIANT: the heading rows lead the entry and are chrome, so rows added
+/// or removed there take empty metadata from the front.
+#[cfg(feature = "render-blocks")]
+fn realign_heading_meta(cache: &mut ChatEntryRenderCache, lines_before: usize) {
+    let lines = cache.lines.len();
+    if lines > lines_before {
+        let added = lines - lines_before;
+        cache.meta.splice(
+            0..0,
+            std::iter::repeat_with(crate::render::LineMeta::default).take(added),
+        );
+    } else if lines < lines_before {
+        let removed = (lines_before - lines).min(cache.meta.len());
+        cache.meta.drain(..removed);
+    }
+}
+
+#[cfg(not(feature = "render-blocks"))]
+fn realign_heading_meta(_: &mut ChatEntryRenderCache, _: usize) {}
 
 /// The style-only fill painted after an entry's line (ADR-0011 spike).
 #[cfg(feature = "render-blocks")]
@@ -849,12 +872,9 @@ fn entry_layout(
             input.live_thought,
             &mut cache.render_parts,
         ),
-        ChatEntryKind::ToolCall => BlockLayout::chrome(render_tool_call_entry_cached(
-            &entry.text,
-            avail,
-            entry.action.as_ref(),
-            cache,
-        )),
+        ChatEntryKind::ToolCall => {
+            tool_calls::render_tool_call_block(&entry.text, avail, entry.action.as_ref(), cache)
+        }
         kind @ (ChatEntryKind::ToolSuccess | ChatEntryKind::ToolError) => {
             messages::render_tool_output_block(
                 *kind == ChatEntryKind::ToolSuccess,
@@ -1144,6 +1164,7 @@ fn draw_chat_pane(
     for (idx, entry) in chat.entries.iter().enumerate() {
         let cache = &mut pane_render.entry_caches[idx];
         let input = inputs[idx];
+        let lines_before = cache.lines.len();
         if is_fresh(cache, input.key)
             && entry.kind == ChatEntryKind::ToolCall
             && !refresh_running_tool_heading(
@@ -1155,6 +1176,7 @@ fn draw_chat_pane(
         {
             cache.key = None;
         }
+        realign_heading_meta(cache, lines_before);
         if !is_fresh(cache, input.key) && entry.kind != ChatEntryKind::AssistantToken {
             render_entry(entry, cache, input, avail, width, deadline);
             rendered[idx] = true;
@@ -2285,6 +2307,44 @@ mod tests {
             top_screen.contains("interrupted"),
             "head marker renders: {top_screen:?}"
         );
+    }
+
+    #[test]
+    #[cfg(feature = "render-blocks")]
+    fn running_tool_headings_keep_line_metadata_aligned() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let mut chat = chat();
+        chat.notifications.clear();
+        let narrow = "[run_command] {\"command\":\"a very long command line that wraps the heading across rows\"}";
+        chat.entries = vec![
+            ChatEntry {
+                kind: ChatEntryKind::ToolCall,
+                text: narrow.into(),
+                action: Some(ToolActionState::Running {
+                    id: "run".into(),
+                    started_at: Instant::now() - Duration::from_secs(3),
+                    animation: ThinkingAnimation::new(ThinkingPattern::ToneCycle),
+                }),
+            },
+            ChatEntry {
+                kind: ChatEntryKind::AssistantToken,
+                text: "after".into(),
+                action: None,
+            },
+        ];
+        let mut pane_render = ChatPaneRenderState::default();
+        for width in [100, 40, 100, 30] {
+            let area = Rect::new(0, 0, width, 20);
+            let mut terminal = Terminal::new(TestBackend::new(width, 20)).unwrap();
+            for _ in 0..3 {
+                draw_pane(&mut terminal, &mut chat, &mut pane_render, area);
+                for cache in &pane_render.entry_caches {
+                    assert_eq!(cache.meta.len(), cache.lines.len(), "width {width}");
+                }
+            }
+        }
     }
 
     #[test]

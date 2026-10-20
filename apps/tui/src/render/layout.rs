@@ -34,6 +34,53 @@ impl BlockLayout {
         }
     }
 
+    /// Drawn rows whose visible text is all content: each row's text up to
+    /// its trailing spaces is one segment and one projection line.
+    ///
+    /// WHY: tool output renderers already lay out command, search, tree, and
+    /// diff rows; reading their text back keeps them selectable without a
+    /// second layout of each. A row wrapped from one source line copies with
+    /// a newline at the wrap.
+    pub fn text_lines(lines: Vec<ratatui::text::Line<'static>>) -> Self {
+        let mut text = String::new();
+        let lines = lines
+            .into_iter()
+            .map(|line| {
+                let shown: String = line
+                    .spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect();
+                let content = shown.trim_end();
+                let start = text.len();
+                text.push_str(content);
+                let segments = if content.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![super::lines::Segment {
+                        columns: 0..crate::markdown::str_display_width(content) as u16,
+                        text: start..text.len(),
+                    }]
+                };
+                text.push('\n');
+                RenderedLine {
+                    line,
+                    segments,
+                    fill: None,
+                }
+            })
+            .collect();
+        Self { lines, text }
+    }
+
+    /// Add `other` below, its segments moved past this projection.
+    pub fn append(&mut self, other: BlockLayout) {
+        let offset = self.text.len();
+        self.text.push_str(&other.text);
+        self.lines
+            .extend(other.lines.into_iter().map(|line| line.offset_text(offset)));
+    }
+
     /// A layout from rows of cells whose text ranges point into `text`.
     pub(crate) fn from_rows(rows: &[Vec<super::lines::Cell>], text: String) -> Self {
         Self {
