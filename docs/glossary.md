@@ -273,7 +273,7 @@ client and server. It is distinct from the future MCP design documents.
 
 **Reasoning Log** — The record of an AI's reasoning for a decision. Attached to events in the bounded observation journal (which supports replay only, not event sourcing).
 
-**Render Block** — *(Future, proposed in [ADR-0011](adr/0011-tui-render-blocks.md))* The TUI transcript's unit of caching, layout, and invalidation: one markdown segment, code block, tool output, or message, identified by id and revision and laid out once per width into a cell grid. Unrelated to **Semantic Block**.
+**Render Block** — *(Future, proposed in [ADR-0011](adr/0011-tui-render-blocks.md))* The TUI transcript's unit of caching, layout, and invalidation: one markdown segment, code block, tool output, or message, identified by id and revision and laid out once per width into ratatui lines whose content maps to its **Text Projection**. Unrelated to **Semantic Block**.
 
 **Repository** — The source control abstraction layer. Provides read/write/snapshot/commit/rollback without exposing git directly.
 
@@ -346,6 +346,8 @@ Future, not dormant production code.
 **Task Memory** — *(Superseded design, [ADR-0010](adr/0010-semantic-world-direction.md))* A layer of the withdrawn memory hierarchy. See Context Compiler.
 
 **Terminal Width Profile** — *(Future, proposed in [ADR-0011](adr/0011-tui-render-blocks.md))* Whether the terminal sizes a multi-code-point grapheme such as `▶️` per cluster or per code point; the TUI lays text out with the profile it detects.
+
+**Text Projection** — *(Future, proposed in [ADR-0011](adr/0011-tui-render-blocks.md))* A **Render Block**'s width-independent plain text: what the reader sees without padding, borders, or other chrome. TUI selection, copy, and search work on it instead of on screen cells.
 
 **Token Budget** — A limit on the number of LLM tokens a task can consume. Prevents token runaway.
 
