@@ -18,3 +18,6 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-20 | task | Drafted ADR-0011 (TUI render blocks, proposed) and the spike plan; links and agent checks pass | used: plan-change, update-docs | helped: - | misled: - | changed: -
 - 2026-10-20 | task | Revised ADR-0011 and its spike plan: ratatui lines over a Text Projection, selection/copy/search phases P1-P4; links and agent checks pass | used: plan-change, update-docs | helped: - | misled: - | changed: -
 - 2026-10-21 | task | feat(tui): render blocks spike behind render-blocks; probe within budget, width probe pending | used: debug-issue, plan-change, rules/rust, verify-change | helped: - | misled: - | changed: L3, L4
+- 2026-10-21 | review | approve lesson L3 | used: - | helped: - | misled: - | changed: L3
+- 2026-10-21 | review | approve lesson L4 | used: - | helped: - | misled: - | changed: L4
+- 2026-10-21 | task | docs(tui): accept ADR-0011, approve L3/L4, draft the P1 switch-over plan | used: plan-change, update-docs | helped: - | misled: - | changed: -
