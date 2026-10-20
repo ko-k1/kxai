@@ -542,7 +542,15 @@ impl Walker {
         fit_table_width(&mut widths, self.block_width(width) + 4);
         let border = Style::default().fg(theme().table_border);
         let mut rows = Vec::new();
+        let mut body_rows = 0usize;
         for (row, head) in table.rows {
+            // Every second body row is striped across the table's width.
+            let stripe = if head {
+                None
+            } else {
+                body_rows += 1;
+                body_rows.is_multiple_of(2).then(|| theme().surface)
+            };
             let parts: Vec<Vec<Vec<Cell>>> = (0..cols)
                 .map(|idx| {
                     let mut cells = row.get(idx).cloned().unwrap_or_default();
@@ -564,11 +572,21 @@ impl Walker {
                     let cells = part.get(line).cloned().unwrap_or_default();
                     let used: usize = cells.iter().map(|cell| cell.width).sum();
                     out.extend(cells);
-                    if widths[idx] > used && idx + 1 < cols {
+                    // A striped row pads its last cell too, so the stripe
+                    // spans the whole table.
+                    if widths[idx] > used && (idx + 1 < cols || stripe.is_some()) {
                         out.push(Cell::chrome(
                             " ".repeat(widths[idx] - used),
                             Style::default(),
                         ));
+                    }
+                }
+                if let Some(stripe) = stripe {
+                    for cell in &mut out {
+                        // Inline code keeps its own background.
+                        if cell.style.bg.is_none() {
+                            cell.style = cell.style.bg(stripe);
+                        }
                     }
                 }
                 rows.push(out);

@@ -49,26 +49,6 @@ enum ToolPart {
     Markdown(String),
 }
 
-impl RenderedToolCall {
-    fn into_lines(self, avail: usize) -> Vec<Line<'static>> {
-        let mut lines = self.heading;
-        for part in self.parts {
-            lines.extend(match part {
-                ToolPart::Lines(rows) => rows,
-                ToolPart::Code { label, text } => render_schemed_code_block(&label, &text, avail),
-                ToolPart::GutterCode {
-                    label,
-                    text,
-                    start_line,
-                } => render_code_block_with_gutter_at(&label, &text, avail, start_line),
-                ToolPart::Markdown(text) => render_markdown_output(&text, avail),
-            });
-        }
-        lines.extend(self.toggle);
-        lines
-    }
-}
-
 fn parse_tool_call_entry(text: &str) -> Option<ParsedToolCall<'_>> {
     let rest = text.strip_prefix('[')?;
     let end = rest.find(']')?;
@@ -91,24 +71,15 @@ pub(super) fn render_tool_call_entry(
     avail: usize,
     action: Option<&ToolActionState>,
 ) -> Vec<Line<'static>> {
-    render_tool_call(text, avail, action).into_lines(avail)
-}
-
-#[cfg_attr(feature = "render-blocks", allow(dead_code))]
-pub(super) fn render_tool_call_entry_cached(
-    text: &str,
-    avail: usize,
-    action: Option<&ToolActionState>,
-    cache: &mut ChatEntryRenderCache,
-) -> Vec<Line<'static>> {
-    let mut rendered = render_tool_call(text, avail, action);
-    cache.tool_heading = rendered.heading_cache.take();
-    rendered.into_lines(avail)
+    render_tool_call_block(text, avail, action, &mut ChatEntryRenderCache::default())
+        .lines
+        .into_iter()
+        .map(|line| line.line)
+        .collect()
 }
 
 /// A tool call as Render Blocks (ADR-0011): the heading and toggle are
 /// chrome; code and markdown sit on Surfaces; other rows are selectable text.
-#[cfg(feature = "render-blocks")]
 pub(super) fn render_tool_call_block(
     text: &str,
     avail: usize,
@@ -152,7 +123,6 @@ pub(super) fn render_tool_call_block(
 
 /// Numbered source lines on a code Surface: the path in the header, the line
 /// numbers as chrome, the code as the projection.
-#[cfg(feature = "render-blocks")]
 fn gutter_code_layout(
     label: &str,
     text: &str,
@@ -891,16 +861,6 @@ fn success_output_part(parsed: &ParsedToolCall<'_>, output: &str, avail: usize) 
     }
 }
 
-fn render_markdown_output(output: &str, avail: usize) -> Vec<Line<'static>> {
-    markdown::render_markdown(
-        output,
-        markdown::MarkdownRenderOptions {
-            max_width: Some(avail),
-            mode: markdown::MarkdownRenderMode::Final,
-        },
-    )
-}
-
 fn render_command_output(output: &str, avail: usize) -> Vec<Line<'static>> {
     enum Stream {
         Stdout,
@@ -1245,121 +1205,6 @@ fn edit_result_source_lines(action: Option<&ToolActionState>) -> Vec<usize> {
         }
     }
     Vec::new()
-}
-
-fn render_schemed_code_block(label: &str, text: &str, avail: usize) -> Vec<Line<'static>> {
-    let fence = code_fence_for(text);
-    let source = if label.trim().is_empty() {
-        format!("{fence}\n{text}\n{fence}")
-    } else {
-        format!("{fence}{}\n{text}\n{fence}", label.trim())
-    };
-    markdown::render_markdown(
-        &source,
-        markdown::MarkdownRenderOptions {
-            max_width: Some(avail),
-            mode: markdown::MarkdownRenderMode::Final,
-        },
-    )
-}
-
-#[cfg(test)]
-fn render_code_block_with_gutter(label: &str, text: &str, avail: usize) -> Vec<Line<'static>> {
-    render_code_block_with_gutter_at(label, text, avail, 1)
-}
-
-fn render_code_block_with_gutter_at(
-    label: &str,
-    text: &str,
-    avail: usize,
-    start_line: usize,
-) -> Vec<Line<'static>> {
-    // Only the exact paging footer `read_file` appends is set apart from the
-    // code; a source line that merely starts with `(` is still a source line.
-    let (code, footer) = koteli_shared::text_window::split_footer(text);
-    let code_lines: Vec<&str> = code.lines().collect();
-    let footer_lines: Vec<&str> = footer.map_or_else(Vec::new, |footer| footer.lines().collect());
-    let code_text = code_lines.join("\n");
-    let lang = std::path::Path::new(label)
-        .extension()
-        .and_then(|e| e.to_str());
-    let end_line = start_line.saturating_add(code_lines.len().saturating_sub(1));
-    let required_gutter_width = gutter_width_for_line_number(end_line);
-    let width = markdown::code_block_width(&code_text, label, avail)
-        .saturating_add(required_gutter_width.saturating_sub(1))
-        .min(avail.max(4));
-    let label_text = markdown::code_block_label(label, width);
-    let top_fill = width.saturating_sub(markdown::str_display_width(&label_text) + 2);
-    let border_fg = theme().code_border;
-    let border_style = Style::default().fg(border_fg);
-    let code_bg = theme().code_bg;
-    // Side borders share the pane background so the block reads as one surface.
-    let side_border_style = border_style.bg(code_bg);
-    let gutter_bg = blend(code_bg, theme().background, 0.3);
-    let gutter_fg = theme().muted_light;
-    let content_width = width.saturating_sub(3);
-    let gutter_width = required_gutter_width.min(content_width);
-    let code_content_width = content_width.saturating_sub(gutter_width);
-    let _code_style = Style::default().fg(theme().text).bg(code_bg);
-
-    let mut out = Vec::new();
-
-    out.push(Line::from(Span::styled(
-        format!("▁{label_text}{}▁", "▁".repeat(top_fill)),
-        border_style,
-    )));
-
-    let pane_style = Style::default().bg(code_bg);
-    for (i, raw_line) in code_lines.iter().enumerate() {
-        let num = start_line.saturating_add(i);
-        let gutter_text = format!("{num:>w$} ", w = gutter_width.saturating_sub(1));
-        let gutter_style = Style::default().fg(gutter_fg).bg(gutter_bg);
-        let gutter_spans = markdown::truncate_spans_to_width(
-            vec![Span::styled(gutter_text, gutter_style)],
-            gutter_width,
-        );
-        let mut spans = vec![Span::styled("▏", side_border_style)];
-        spans.extend(gutter_spans);
-        let code_spans = markdown::highlight_code_line_spans(raw_line, lang, code_bg);
-        let code_spans = markdown::truncate_spans_to_width(code_spans, code_content_width);
-        let code_len = markdown::spans_text_width(&code_spans);
-        let pad = code_content_width.saturating_sub(code_len);
-        spans.extend(code_spans);
-        if pad > 0 {
-            spans.push(Span::styled(" ".repeat(pad), pane_style));
-        }
-        spans.extend([
-            Span::styled(" ", pane_style),
-            Span::styled("▕", side_border_style),
-        ]);
-        out.push(Line::from(spans));
-    }
-
-    if code_lines.is_empty() {
-        let mut spans = vec![Span::styled("▏", side_border_style)];
-        let pad = content_width;
-        if pad > 0 {
-            spans.push(Span::styled(" ".repeat(pad), pane_style));
-        }
-        spans.extend([
-            Span::styled(" ", pane_style),
-            Span::styled("▕", side_border_style),
-        ]);
-        out.push(Line::from(spans));
-    }
-
-    out.push(Line::from(Span::styled(
-        format!("▔{}▔", "▔".repeat(width.saturating_sub(2))),
-        border_style,
-    )));
-
-    for raw_line in footer_lines {
-        let footer_style = Style::default().fg(theme().muted_light).bg(theme().code_bg);
-        let footer_line = Line::from(Span::styled(raw_line.to_string(), footer_style));
-        out.push(footer_line);
-    }
-
-    out
 }
 
 fn gutter_width_for_line_number(line_number: usize) -> usize {
@@ -2060,12 +1905,16 @@ mod tests {
         };
         *started_at = Instant::now() - Duration::from_secs(3_599);
         let mut cache = ChatEntryRenderCache::default();
-        let mut lines = render_tool_call_entry_cached(
+        let mut lines: Vec<Line<'static>> = render_tool_call_block(
             r#"[custom_tool] {"command":"cargo test","path":"src/lib.rs"}"#,
             28,
             Some(&action),
             &mut cache,
-        );
+        )
+        .lines
+        .into_iter()
+        .map(|line| line.line)
+        .collect();
         let heading_lines = cache
             .tool_heading
             .as_ref()
@@ -2113,20 +1962,9 @@ mod tests {
         assert!(joined.contains("json"));
         assert!(joined.contains("\"command\""));
         assert!(!joined.contains("[custom_tool]"));
-        assert!(joined.contains('▁'));
-        assert!(joined.contains('▔'));
-        assert!(joined.contains('▏'));
+        // A code Surface, not a box.
+        assert!(!joined.contains(['▁', '▔', '▏', '▕']));
         assert!(lines.iter().all(|line| line.width() <= 60));
-
-        let code_lines: Vec<&Line<'static>> = lines
-            .iter()
-            .filter(|line| {
-                let text = line_text(line);
-                text.starts_with('▏') || text.starts_with('▁') || text.starts_with('▔')
-            })
-            .collect();
-        assert!(!code_lines.is_empty());
-        assert!(code_lines.iter().all(|line| line.width() == 21));
         assert!(
             lines
                 .iter()
@@ -2373,7 +2211,11 @@ mod tests {
         let lines = render_code_block_with_gutter_at("src/lib.rs", output, 60, 3);
         let text: Vec<String> = lines.iter().map(line_text).collect();
 
-        let boxed: Vec<&String> = text.iter().filter(|line| line.starts_with('▏')).collect();
+        let boxed: Vec<&String> = text
+            .iter()
+            .skip(1)
+            .filter(|line| line.starts_with(' '))
+            .collect();
         assert_eq!(
             boxed.len(),
             2,
@@ -2395,7 +2237,8 @@ mod tests {
         let boxed = lines
             .iter()
             .map(line_text)
-            .filter(|line| line.starts_with('▏'))
+            .skip(1)
+            .filter(|line| line.starts_with(' '))
             .count();
 
         assert_eq!(boxed, 3, "every source line belongs in the box");
@@ -2485,7 +2328,11 @@ mod tests {
         let json_text = lines_text(&json).join("\n");
         assert!(json_text.contains("\"enabled\""));
         assert!(json_text.contains("true"));
-        assert!(json.iter().any(|line| line_text(line).contains("▁")));
+        assert!(json.iter().any(|line| {
+            line.spans
+                .iter()
+                .any(|span| span.style.bg == Some(theme().code_bg))
+        }));
 
         let code = render_tool_call_entry(
             "[custom_tool] {}",
@@ -2580,7 +2427,7 @@ mod tests {
             "new_text": "fn new() {}"
         });
         let call = format!("[edit_file] {args}");
-        let rendered = render_tool_call(&call, 80, None).into_lines(80);
+        let rendered = render_tool_call_entry(&call, 80, None);
         let text = rendered
             .iter()
             .map(line_text)
@@ -2821,16 +2668,15 @@ mod tests {
         let call = r#"[read_file] {"path":"src/lib.rs","offset":40,"limit":3}"#;
         let output = "forty\nforty one\nforty two\n(lines 40–42 of 100 total)";
         let lines = render_tool_call_entry(call, 60, Some(&finished(output, true, true)));
-        let gutters = lines
-            .iter()
-            .flat_map(|line| &line.spans)
-            .map(|span| span.content.as_ref())
-            .collect::<Vec<_>>();
+        let text = lines_text(&lines);
 
-        for expected in ["40 ", "41 ", "42 "] {
-            assert!(gutters.contains(&expected));
+        for expected in ["40 forty", "41 forty one", "42 forty two"] {
+            assert!(
+                text.iter().any(|line| line.contains(expected)),
+                "{expected}: {text:?}"
+            );
         }
-        assert!(!gutters.contains(&"1 "));
+        assert!(!text.iter().any(|line| line.trim_start().starts_with("1 ")));
     }
 
     #[test]
@@ -2895,49 +2741,44 @@ mod tests {
     }
 
     #[test]
-    fn read_file_long_line_right_border_stays_aligned() {
-        let path = "src/lib.rs";
-        let long_line = "a".repeat(200);
-        let output = format!("{long_line}\nshort\n");
-        let lines = render_code_block_with_gutter(path, &output, 40);
-
-        for line in &lines {
-            let text = line_text(line);
-            if text.starts_with('▏') && text.ends_with('▕') {
-                assert_eq!(
-                    line.width(),
-                    40,
-                    "line width should equal box width: {text:?}"
-                );
+    fn read_file_surface_rows_fill_to_the_edge_beside_long_and_wide_lines() {
+        for output in [
+            format!("{}\nshort\n", "a".repeat(200)),
+            format!("{}\nshort\n", "界".repeat(100)),
+        ] {
+            let layout = gutter_code_layout("src/lib.rs", &output, 40, 1);
+            for line in &layout.lines {
+                let (_, columns) = line.fill.clone().expect("a code row fills");
+                assert_eq!(columns.end, 40, "{:?}", line.line);
+                assert!(line.width() <= 40);
             }
         }
     }
 
-    #[test]
-    fn read_file_wide_line_right_border_stays_aligned() {
-        let output = format!("{}\nshort\n", "界".repeat(100));
-        let lines = render_code_block_with_gutter("src/lib.rs", &output, 40);
+    fn render_code_block_with_gutter_at(
+        label: &str,
+        text: &str,
+        avail: usize,
+        start_line: usize,
+    ) -> Vec<Line<'static>> {
+        gutter_code_layout(label, text, avail, start_line)
+            .lines
+            .into_iter()
+            .map(|line| line.line)
+            .collect()
+    }
 
-        for line in &lines {
-            let text = line_text(line);
-            if text.starts_with('▏') && text.ends_with('▕') {
-                assert_eq!(
-                    line.width(),
-                    40,
-                    "wide line should equal box width: {text:?}"
-                );
-            }
-        }
+    fn render_code_block_with_gutter(label: &str, text: &str, avail: usize) -> Vec<Line<'static>> {
+        render_code_block_with_gutter_at(label, text, avail, 1)
     }
 
     #[test]
     fn read_file_box_preserves_minimum_width() {
         let lines = render_code_block_with_gutter("x", "overflow", 4);
 
-        assert!(lines.iter().all(|line| line.width() == 4));
+        assert!(lines.iter().all(|line| line.width() <= 4));
     }
 
-    #[cfg(feature = "render-blocks")]
     fn done(output: &str, succeeded: bool) -> ToolActionState {
         ToolActionState::Finished {
             duration: Some(std::time::Duration::from_millis(1200)),
@@ -2948,7 +2789,6 @@ mod tests {
     }
 
     /// What `line` shows in `columns`.
-    #[cfg(feature = "render-blocks")]
     fn shown(line: &Line<'static>, columns: std::ops::Range<u16>) -> String {
         use unicode_segmentation::UnicodeSegmentation;
         let mut column = 0u16;
@@ -2964,7 +2804,6 @@ mod tests {
         out
     }
 
-    #[cfg(feature = "render-blocks")]
     fn block(
         text: &str,
         avail: usize,
@@ -2973,7 +2812,6 @@ mod tests {
         render_tool_call_block(text, avail, action, &mut ChatEntryRenderCache::default())
     }
 
-    #[cfg(feature = "render-blocks")]
     #[test]
     fn every_tool_shape_maps_its_text_as_render_blocks() {
         let read = serde_json::json!({"path": "src/lib.rs", "offset": 3});
@@ -3028,7 +2866,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "render-blocks")]
     #[test]
     fn read_file_output_sits_on_a_code_surface_with_numbers_outside_its_text() {
         let args = serde_json::json!({"path": "src/lib.rs", "offset": 7});
@@ -3061,7 +2898,6 @@ mod tests {
         assert!(!layout.text.contains('7'), "line numbers are chrome");
     }
 
-    #[cfg(feature = "render-blocks")]
     #[test]
     fn the_heading_and_toggle_are_chrome() {
         let layout = block("[bash] {\"command\":\"ls\"}", 60, Some(&done("a\nb", true)));

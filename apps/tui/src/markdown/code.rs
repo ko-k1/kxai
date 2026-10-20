@@ -6,7 +6,7 @@ use std::time::Instant;
 use std::{str::FromStr, sync::OnceLock};
 
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::Span;
 use syntect::easy::HighlightLines;
 use syntect::highlighting::{
     Color as SyntaxColor, FontStyle, HighlightState, ScopeSelectors, Style as SyntaxStyle,
@@ -14,14 +14,10 @@ use syntect::highlighting::{
 };
 use syntect::parsing::{ParseState, SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
-use unicode_segmentation::UnicodeSegmentation;
 
 use crate::theme::theme;
 
 use super::sanitize::strip_terminal_controls;
-use super::wrap::{
-    grapheme_width, spans_text_width, str_display_width, truncate_spans_to_width, wrap_code_spans,
-};
 
 // Syntect assigns category markers; syntax_style maps them to the active RGB or ANSI palette.
 const SYNTAX_TEXT: u8 = 1;
@@ -314,34 +310,8 @@ fn highlight_raw_lines(code: &str, syntax: &SyntaxReference) -> Vec<Vec<(SyntaxS
     })
 }
 
-pub(super) fn highlight_code_lines(
-    code: &str,
-    lang: Option<&str>,
-    content_width: usize,
-) -> Vec<Vec<Span<'static>>> {
-    let bg = theme().code_bg;
-    highlight_raw_lines(code, find_syntax(lang))
-        .into_iter()
-        .flat_map(|line| {
-            let spans = line
-                .into_iter()
-                .map(|(style, text)| {
-                    let text = match text.strip_suffix('\n') {
-                        Some(text) => text.to_string(),
-                        None => text,
-                    };
-                    Span::styled(text, syntax_style(&style, bg))
-                })
-                .collect();
-            wrap_code_spans(spans, content_width)
-        })
-        .collect()
-}
-
 /// Highlighted spans for each source line of `code`, unwrapped and without
-/// line endings, through the same line cache and deadline as
-/// `highlight_code_lines`.
-#[cfg(feature = "render-blocks")]
+/// line endings, through the line cache and the highlight deadline.
 pub(crate) fn highlight_rows(code: &str, lang: Option<&str>, bg: Color) -> Vec<Vec<Span<'static>>> {
     highlight_raw_lines(code, find_syntax(lang))
         .into_iter()
@@ -384,64 +354,6 @@ fn highlight_code_line_with(
         .collect()
 }
 
-pub(crate) fn code_block_width(code: &str, label: &str, max_width: usize) -> usize {
-    let longest_code_line = code.lines().map(str_display_width).max().unwrap_or(0);
-    let content_width = longest_code_line + 4;
-    let label_width = str_display_width(&format!("▁ {label} ")) + 2;
-
-    content_width.max(label_width).max(8).min(max_width.max(4))
-}
-
-pub(crate) fn code_block_label(label: &str, width: usize) -> String {
-    // The label begins with the custom top-border glyph and the language tag.
-    // We measure by display width for correctness, then truncate.
-    let label_text = format!("▁ {label} ");
-    let label_display_width = str_display_width(&label_text);
-    let max_display_width = width.saturating_sub(2);
-
-    if label_display_width <= max_display_width {
-        return label_text;
-    }
-
-    // Truncate to fit within max_display_width display columns.
-    let mut used = 0usize;
-    let mut result = String::new();
-    for grapheme in label_text.graphemes(true) {
-        let w = grapheme_width(grapheme);
-        if used + w > max_display_width {
-            break;
-        }
-        result.push_str(grapheme);
-        used += w;
-    }
-    result
-}
-
-pub(super) fn code_pane_line(content: Vec<Span<'static>>, width: usize) -> Line<'static> {
-    let content_width = width.saturating_sub(4);
-    let content = truncate_spans_to_width(content, content_width);
-    let content_len = spans_text_width(&content);
-    let pad = content_width.saturating_sub(content_len);
-    let pane_style = Style::default().bg(theme().code_bg);
-    // Side borders share the pane background so the block reads as one surface.
-    let border_style = pane_style.fg(theme().code_border);
-
-    let mut spans = vec![
-        Span::styled("▏", border_style),
-        Span::styled(" ", pane_style),
-    ];
-    spans.extend(content);
-    if pad > 0 {
-        spans.push(Span::styled(" ".repeat(pad), pane_style));
-    }
-    spans.extend([
-        Span::styled(" ", pane_style),
-        Span::styled("▕", border_style),
-    ]);
-
-    Line::from(spans)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -470,7 +382,7 @@ mod tests {
             ("yaml", "# one-line comment\nkey: value\n", "key"),
             ("c", "// one-line comment\nint value;\n", "int"),
         ] {
-            let lines = highlight_code_lines(code, Some(language), 80);
+            let lines = highlight_rows(code, Some(language), theme().code_bg);
 
             assert_eq!(
                 foreground_for(&lines, "comment"),
@@ -487,10 +399,10 @@ mod tests {
 
     #[test]
     fn multiline_comments_remain_colored_until_they_close() {
-        let lines = highlight_code_lines(
+        let lines = highlight_rows(
             "/* opening comment\ncontinued */\nlet value = 1;\n",
             Some("rust"),
-            80,
+            theme().code_bg,
         );
 
         assert_eq!(foreground_for(&lines, "continued"), Some(theme().muted));
@@ -649,39 +561,6 @@ mod tests {
         assert!(
             cache.get(2).is_none(),
             "lines unused for two generations go"
-        );
-    }
-
-    #[test]
-    fn code_pane_line_truncates_overflow_to_align_right_border() {
-        let long_content: Vec<Span<'static>> = vec![Span::styled(
-            "a".repeat(100),
-            Style::default().fg(Color::Red),
-        )];
-        let line = code_pane_line(long_content, 20);
-        assert_eq!(
-            line.width(),
-            20,
-            "code pane line must fit within the box width"
-        );
-        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(
-            text.ends_with("▕"),
-            "right border must be present and at the end"
-        );
-    }
-
-    #[test]
-    fn code_pane_line_preserves_width_at_minimum_box_size() {
-        let line = code_pane_line(vec![Span::raw("overflow")], 4);
-
-        assert_eq!(line.width(), 4);
-        assert_eq!(
-            line.spans
-                .iter()
-                .map(|span| span.content.as_ref())
-                .collect::<String>(),
-            "▏  ▕"
         );
     }
 }

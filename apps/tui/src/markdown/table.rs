@@ -1,8 +1,5 @@
 use std::borrow::Cow;
 
-use ratatui::style::{Color, Style};
-use ratatui::text::{Line, Span};
-
 /// Add the delimiter row a streaming table has not received yet.
 ///
 /// WHY: a table's header row arrives before its delimiter row, so until then
@@ -91,24 +88,6 @@ fn table_cell_count(row: &str) -> usize {
         }
     }
     separators + 1
-}
-
-pub(super) fn table_border(
-    left: &str,
-    mid: &str,
-    right: &str,
-    widths: &[usize],
-    color: Color,
-) -> Line<'static> {
-    let mut text = String::from(left);
-    for (idx, width) in widths.iter().enumerate() {
-        text.push_str(&"─".repeat(*width + 2));
-        if idx + 1 < widths.len() {
-            text.push_str(mid);
-        }
-    }
-    text.push_str(right);
-    Line::from(Span::styled(text, Style::default().fg(color)))
 }
 
 pub(crate) fn fit_table_width(widths: &mut [usize], max_width: usize) {

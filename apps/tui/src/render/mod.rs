@@ -1,10 +1,13 @@
-//! Render Blocks (ADR-0011 spike): blocks laid out into ratatui lines whose
+//! Render Blocks (ADR-0011): blocks laid out into ratatui lines whose
 //! content columns map to the block's Text Projection, so selection, copy,
 //! and search work on text instead of screen cells.
 
-// WHY: the spike proves selection, copy, and search headless; their UI
-// arrives in phases P2 and P3, so the binary does not call them yet.
-#![cfg_attr(not(test), allow(dead_code, unused_imports))]
+// WHY: selection, copy, and search have no UI until phases P2 and P3, and
+// the benchmark library leaves out the view that uses the building blocks.
+#![cfg_attr(
+    any(not(test), feature = "phase0-bench"),
+    allow(dead_code, unused_imports)
+)]
 
 mod layout;
 mod lines;
@@ -13,6 +16,8 @@ mod overlay;
 mod surface;
 mod width;
 
+#[cfg(test)]
+mod markdown_tests;
 #[cfg(test)]
 mod tests;
 

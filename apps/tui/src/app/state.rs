@@ -286,15 +286,11 @@ pub struct ChatEntryRenderCache {
     pub width: u16,
     pub tool_heading: Option<ToolHeadingRenderCache>,
     /// Rows of a streaming answer's top-level blocks, reused across frames.
-    pub markdown_blocks: crate::markdown::MarkdownBlockCache,
     /// Layouts of a streaming answer's top-level parts (ADR-0011 spike).
-    #[cfg(feature = "render-blocks")]
     pub render_parts: crate::render::MarkdownLayoutCache,
     /// Text map and style-only fill of each line in `lines` (ADR-0011).
-    #[cfg(feature = "render-blocks")]
     pub meta: Vec<crate::render::LineMeta>,
     /// The entry's Text Projection, which `meta` segments point into.
-    #[cfg(feature = "render-blocks")]
     pub projection: String,
     /// Estimated rows of an unrendered answer: its render key, width, rows.
     pub estimate: Option<(u64, u16, usize)>,

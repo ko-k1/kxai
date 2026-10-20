@@ -189,8 +189,16 @@ arrives. A grapheme of several code points (`▶️`, keycaps, ZWJ
 sequences) is drawn with its trailing cells blanked first, the trailing cells
 ratatui's diff sends after it dropped, and an explicit cursor move past it, so
 terminals that size it differently keep their rows aligned while scrolling.
+Every entry lays out as Render Blocks
+([ADR-0011](../adr/0011-tui-render-blocks.md)): code blocks, tool arguments,
+and `read_file` output sit on a full-width code background with the language
+or path in a dimmed header, tool output on a tool background with a
+success or error accent bar, and prompts on the user background; tables keep
+a header rule, column separators, and striped rows without an outer box.
+Each line maps its text columns to the entry's plain text (its Text
+Projection), which in-app selection, copy, and search will use (Future).
 Code blocks are syntax-highlighted while they stream; highlighted lines are
-cached by syntax and preceding lines, and a streaming answer re-renders only
+cached by syntax and preceding lines, and a streaming answer lays out only
 the top-level blocks that changed. The transcript renders only the entries in view and
 estimates the rest, so a restored session shows its whole history; syntax
 highlighting is capped at 8 ms a frame and finishes on later frames.

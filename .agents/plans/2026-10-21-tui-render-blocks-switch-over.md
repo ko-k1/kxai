@@ -1,6 +1,6 @@
 # TUI render blocks switch-over (ADR-0011 P1)
 
-Status: in progress — 2026-10-21 (P1a, P1b done; P1c next, needs deletion approval)
+Status: in progress — 2026-10-21 (P1a–P1c done; P1d waits on the width probe)
 
 ## Goal
 
@@ -109,3 +109,20 @@ thoughts, stream an answer, resize.
   785 µs, first draw 21.1 ms, resize 5.42 ms. The gate does not build the
   `render-blocks` feature; clippy and tests ran with it by hand. Next: P1c,
   which needs approval to delete the old renderer.
+- 2026-10-21 — P1c done (deletions approved: "yes"). The `render-blocks`
+  feature is gone and Render Blocks are the only transcript path. Deleted:
+  `markdown/blocks.rs`, the `Renderer` and `render_markdown` in
+  `markdown/mod.rs`, the code-pane, label, and line-wrap helpers in
+  `markdown/{code,wrap,table}.rs`, the old user, assistant, thought, and
+  footer renderers, and the boxed tool code panes; `markdown_blocks` left the
+  entry cache. Tables keep striped rows (added to the walker). 24 markdown
+  behavior tests moved to `render/markdown_tests.rs`, the sanitizer test to
+  `markdown/sanitize.rs`, and border tests were rewritten for Surfaces. The
+  old markdown benches went; `blocks_*` remain. CHANGELOG and
+  `docs/agents/interaction-model.md` updated. Gate passed; 504 bin tests;
+  clippy clean with and without `phase0-bench` (the bench library's old
+  unused-import warning went with the dead code). Probe medians of 3: first
+  draw 21.3 ms, warm 593 µs, scroll 653 µs, resize 5.57 ms, stream 750 µs,
+  each equal or better than the old renderer. Benches: final large 0.51 ms,
+  stream 5.53 ms, restore 32 answers 2.53 ms, resize 32 answers 2.50 ms.
+  Next: P1d once the width probe answers are recorded, then P2.

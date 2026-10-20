@@ -197,3 +197,22 @@ fn is_bidi_control(ch: char) -> bool {
         '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_text_drops_bidi_overrides_and_resolves_carriage_returns() {
+        assert_eq!(
+            strip_terminal_controls("a\u{202e}b\u{2066}c\u{2069}"),
+            "abc"
+        );
+        assert_eq!(
+            strip_terminal_controls("10%\r50%\r100%\r\nnext\tcol"),
+            "100%\nnext    col"
+        );
+        // Ordinary text, including RTL letters themselves, is untouched.
+        assert_eq!(strip_terminal_controls("שלום abc"), "שלום abc");
+    }
+}

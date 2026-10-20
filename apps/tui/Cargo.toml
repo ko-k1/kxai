@@ -6,8 +6,6 @@ edition.workspace = true
 [features]
 phase0-bench = []
 phase0-baseline = []
-# ADR-0011 spike: transcript Render Blocks (off by default).
-render-blocks = []
 
 [dependencies]
 koteli-shared = { path = "../../crates/shared" }

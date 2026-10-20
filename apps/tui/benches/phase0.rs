@@ -1,9 +1,7 @@
 use chrono::Utc;
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use koteli::compaction::{estimate_messages_tokens, local_structured_summary, whole_turn_split};
-use koteli::markdown::{
-    MarkdownBlockCache, MarkdownRenderMode, MarkdownRenderOptions, render_markdown,
-};
+use koteli::markdown::MarkdownRenderMode;
 #[cfg(not(feature = "phase0-baseline"))]
 use koteli::session::CompactionWrite;
 use koteli::session::{CompactionRecord, SessionStore};
@@ -66,84 +64,7 @@ fn frame_prefixes(text: &str, step: usize) -> Vec<&str> {
     prefixes
 }
 
-fn options(mode: MarkdownRenderMode) -> MarkdownRenderOptions {
-    MarkdownRenderOptions {
-        max_width: Some(100),
-        mode,
-    }
-}
-
-fn markdown_and_compaction_helpers(c: &mut Criterion) {
-    let markdown = format!(
-        "# Refactoring report\n\n{}\n\n```rust\npub fn boundary() -> bool {{ true }}\n```\n\n| Package | Status |\n| --- | --- |\n| core | green |\n| tui | green |\n",
-        "A paragraph with CJK 日本語 and emoji 👋 that must wrap consistently. ".repeat(32)
-    );
-    c.bench_function("tui/markdown_render_wrap", |bencher| {
-        bencher.iter(|| {
-            criterion::black_box(render_markdown(
-                criterion::black_box(&markdown),
-                MarkdownRenderOptions {
-                    max_width: Some(80),
-                    mode: MarkdownRenderMode::Final,
-                },
-            ));
-        });
-    });
-
-    // WHY: the Final render runs syntect inside the draw; a long answer with
-    // code blocks is the first-render and stream-end stall.
-    let large = assistant_answer(40);
-    c.bench_function("tui/markdown_final_large", |bencher| {
-        bencher.iter(|| {
-            criterion::black_box(render_markdown(
-                criterion::black_box(&large),
-                options(MarkdownRenderMode::Final),
-            ));
-        });
-    });
-
-    // Streaming re-renders the whole message once per frame; this is the total
-    // cost of one answer arriving in 64-byte frames.
-    let streamed = assistant_answer(10);
-    let prefixes = frame_prefixes(&streamed, 64);
-    c.bench_function("tui/markdown_stream_prefixes", |bencher| {
-        bencher.iter(|| {
-            for prefix in &prefixes {
-                criterion::black_box(render_markdown(
-                    criterion::black_box(prefix),
-                    options(MarkdownRenderMode::Streaming),
-                ));
-            }
-        });
-    });
-
-    // The chat view streams through a block cache: a frame re-renders only the
-    // blocks that changed since the last one.
-    c.bench_function("tui/markdown_stream_blocks", |bencher| {
-        bencher.iter(|| {
-            let mut blocks = MarkdownBlockCache::default();
-            for prefix in &prefixes {
-                criterion::black_box(blocks.render(
-                    criterion::black_box(prefix),
-                    options(MarkdownRenderMode::Streaming),
-                ));
-            }
-        });
-    });
-
-    // A restored session renders every visible answer before its first frame.
-    let transcript = (0..32).map(|_| assistant_answer(2)).collect::<Vec<_>>();
-    c.bench_function("tui/markdown_restore_32_answers", |bencher| {
-        bencher.iter(|| {
-            for answer in &transcript {
-                criterion::black_box(render_markdown(
-                    criterion::black_box(answer),
-                    options(MarkdownRenderMode::Final),
-                ));
-            }
-        });
-    });
-
+fn compaction_helpers(c: &mut Criterion) {
     let messages = conversation(64);
     c.bench_function("tui/compaction_estimate_and_split", |bencher| {
         bencher.iter(|| {
@@ -164,10 +85,8 @@ fn markdown_and_compaction_helpers(c: &mut Criterion) {
     });
 }
 
-/// ADR-0011 spike: Render Blocks against the same inputs as the markdown
-/// benches above, plus what only Render Blocks do (projections, search,
-/// highlight painting).
-#[cfg(feature = "render-blocks")]
+/// Transcript markdown as Render Blocks (ADR-0011): layout, streaming,
+/// resizing, projections, search, and highlight painting.
 fn render_blocks(c: &mut Criterion) {
     use koteli::render::{
         MarkdownLayoutCache, TerminalWidthProfile, columns, find, markdown_projection, paint,
@@ -222,25 +141,6 @@ fn render_blocks(c: &mut Criterion) {
     });
 
     // A resize re-lays out every answer in view at the new width.
-    c.bench_function("tui/markdown_resize_32_answers", |bencher| {
-        let mut caches: Vec<MarkdownBlockCache> = transcript
-            .iter()
-            .map(|_| MarkdownBlockCache::default())
-            .collect();
-        let mut width = 100;
-        bencher.iter(|| {
-            width = if width == 100 { 99 } else { 100 };
-            for (answer, cache) in transcript.iter().zip(&mut caches) {
-                criterion::black_box(cache.render(
-                    answer,
-                    MarkdownRenderOptions {
-                        max_width: Some(width),
-                        mode: MarkdownRenderMode::Final,
-                    },
-                ));
-            }
-        });
-    });
     c.bench_function("tui/blocks_resize_32_answers", |bencher| {
         let mut caches: Vec<MarkdownLayoutCache> = transcript
             .iter()
@@ -321,9 +221,6 @@ fn render_blocks(c: &mut Criterion) {
         });
     });
 }
-
-#[cfg(not(feature = "render-blocks"))]
-fn render_blocks(_: &mut Criterion) {}
 
 fn session_operations(c: &mut Criterion) {
     let messages = conversation(32);
@@ -417,6 +314,6 @@ criterion_group! {
         .sample_size(30)
         .warm_up_time(std::time::Duration::from_secs(1))
         .measurement_time(std::time::Duration::from_secs(3));
-    targets = markdown_and_compaction_helpers, render_blocks, session_operations
+    targets = compaction_helpers, render_blocks, session_operations
 }
 criterion_main!(benches);

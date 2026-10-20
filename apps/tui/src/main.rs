@@ -4,7 +4,6 @@ mod daemon;
 mod event;
 mod markdown;
 mod model;
-#[cfg(feature = "render-blocks")]
 mod render;
 mod runtime;
 mod session;

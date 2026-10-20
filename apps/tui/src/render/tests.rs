@@ -427,3 +427,30 @@ fn tool_output_projection_excludes_the_accent_and_padding() {
         }]
     );
 }
+
+#[test]
+fn a_reference_definition_arriving_later_relays_out_the_link_above_it() {
+    let mut cache = MarkdownLayoutCache::default();
+    let profile = TerminalWidthProfile::PerCluster;
+    cache.layout(
+        "See [docs][d].\n\n",
+        40,
+        MarkdownRenderMode::Streaming,
+        profile,
+    );
+    let document = "See [docs][d].\n\n[d]: https://example.com\n";
+    let fresh =
+        MarkdownLayoutCache::default().layout(document, 40, MarkdownRenderMode::Streaming, profile);
+    assert_eq!(
+        cache.layout(document, 40, MarkdownRenderMode::Streaming, profile),
+        fresh
+    );
+    // The link is styled once its definition is known.
+    let link = fresh.lines[0]
+        .line
+        .spans
+        .iter()
+        .find(|span| span.content.contains("docs"))
+        .unwrap();
+    assert_eq!(link.style.fg, Some(theme().link));
+}

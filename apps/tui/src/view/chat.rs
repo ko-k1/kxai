@@ -34,11 +34,6 @@ use messages::{
     LiveThought, estimate_assistant_rows, render_notification_pane, render_sticky_user_line,
     render_thought_heading, sticky_hover_bg,
 };
-#[cfg(not(feature = "render-blocks"))]
-use messages::{
-    render_assistant_message, render_labeled_plain_entry, render_response_footer, render_thought,
-    render_user_message,
-};
 use overlays::{
     render_chat_overlays, render_input_with_focus, render_mention_pane, render_slash_pane,
     should_show_mention_pane, should_show_slash_pane,
@@ -46,8 +41,6 @@ use overlays::{
 use shell_surface::{
     full_shell_layout, render_shell_surfaces, shell_input_height, shell_output_band_height,
 };
-#[cfg(not(feature = "render-blocks"))]
-use tool_calls::render_tool_call_entry_cached;
 use tool_calls::{is_tool_toggle_line, refresh_running_tool_heading};
 
 fn render_cache_key(
@@ -145,7 +138,6 @@ fn render_transcript(
 ///
 /// INVARIANT: the heading rows lead the entry and are chrome, so rows added
 /// or removed there take empty metadata from the front.
-#[cfg(feature = "render-blocks")]
 fn realign_heading_meta(cache: &mut ChatEntryRenderCache, lines_before: usize) {
     let lines = cache.lines.len();
     if lines > lines_before {
@@ -160,18 +152,9 @@ fn realign_heading_meta(cache: &mut ChatEntryRenderCache, lines_before: usize) {
     }
 }
 
-#[cfg(not(feature = "render-blocks"))]
-fn realign_heading_meta(_: &mut ChatEntryRenderCache, _: usize) {}
-
 /// The style-only fill painted after an entry's line (ADR-0011 spike).
-#[cfg(feature = "render-blocks")]
 fn line_fill(entry: &ChatEntryRenderCache, index: usize) -> Option<&(Style, std::ops::Range<u16>)> {
     entry.meta.get(index).and_then(|meta| meta.fill.as_ref())
-}
-
-#[cfg(not(feature = "render-blocks"))]
-fn line_fill(_: &ChatEntryRenderCache, _: usize) -> Option<&(Style, std::ops::Range<u16>)> {
-    None
 }
 
 fn scrollbar_thumb_geometry(
@@ -803,8 +786,6 @@ fn render_entry(
     // Only a streaming (or still highlighting) answer re-renders often enough
     // to keep its blocks; a finished one would hold its rows twice.
     if input.markdown_mode == markdown::MarkdownRenderMode::Final && !cache.highlight_pending {
-        cache.markdown_blocks = markdown::MarkdownBlockCache::default();
-        #[cfg(feature = "render-blocks")]
         {
             cache.render_parts = crate::render::MarkdownLayoutCache::default();
         }
@@ -814,41 +795,8 @@ fn render_entry(
     cache.width = width;
 }
 
-#[cfg(not(feature = "render-blocks"))]
-fn entry_layout(
-    entry: &crate::model::chat::ChatEntry,
-    cache: &mut ChatEntryRenderCache,
-    input: EntryRenderInput,
-    avail: usize,
-) -> Vec<Line<'static>> {
-    match &entry.kind {
-        ChatEntryKind::UserMessage => render_user_message(&entry.text, avail),
-        ChatEntryKind::AssistantToken => render_assistant_message(
-            &entry.text,
-            avail,
-            input.markdown_mode,
-            &mut cache.markdown_blocks,
-        ),
-        ChatEntryKind::Thought { duration, expanded } => {
-            render_thought(&entry.text, avail, *duration, *expanded, input.live_thought)
-        }
-        ChatEntryKind::ToolCall => {
-            render_tool_call_entry_cached(&entry.text, avail, entry.action.as_ref(), cache)
-        }
-        ChatEntryKind::ToolSuccess => {
-            render_labeled_plain_entry("ok", theme().success, &entry.text, avail)
-        }
-        ChatEntryKind::ToolError => {
-            render_labeled_plain_entry("err", theme().error, &entry.text, avail)
-        }
-        ChatEntryKind::ResponseFooter => render_response_footer(&entry.text, avail),
-        ChatEntryKind::Separator => vec![render_separator(&entry.text, avail)],
-    }
-}
-
 /// Every entry kind as Render Blocks (ADR-0011); tool calls still draw their
 /// old lines as chrome until they move (P1b).
-#[cfg(feature = "render-blocks")]
 fn entry_layout(
     entry: &crate::model::chat::ChatEntry,
     cache: &mut ChatEntryRenderCache,
@@ -887,14 +835,8 @@ fn entry_layout(
     }
 }
 
-#[cfg(not(feature = "render-blocks"))]
-fn store_layout(cache: &mut ChatEntryRenderCache, lines: Vec<Line<'static>>) {
-    cache.lines = lines;
-}
-
 /// Keep the drawable lines where the view reads them and the text map and
 /// projection beside them.
-#[cfg(feature = "render-blocks")]
 fn store_layout(cache: &mut ChatEntryRenderCache, layout: crate::render::BlockLayout) {
     let (lines, meta) = layout.lines.into_iter().map(|line| line.split()).unzip();
     cache.lines = lines;
@@ -2032,8 +1974,8 @@ mod tests {
     }
 
     /// Frame times of the chat pane on a 450-entry, ~880 KB transcript at
-    /// 140x45, the size of the 2026-10-19 probe session. Compare builds with
-    /// and without `render-blocks`:
+    /// 140x45, the size of the 2026-10-19 probe session. Compare a change
+    /// against its base commit:
     /// `cargo test --release -p koteli --bin koteli render_probe -- --ignored --nocapture`.
     #[test]
     #[ignore = "timing probe; run by hand in release"]
@@ -2124,8 +2066,7 @@ mod tests {
         }
 
         eprintln!(
-            "render_probe render-blocks={} entries={} bytes={bytes}\n  first draw {:?}, settle max {:?}\n  warm p50 {:?} p99 {:?}\n  scroll n={} p50 {:?} max {:?}\n  resize {:?}\n  stream n={} p50 {:?} max {:?}",
-            cfg!(feature = "render-blocks"),
+            "render_probe entries={} bytes={bytes}\n  first draw {:?}, settle max {:?}\n  warm p50 {:?} p99 {:?}\n  scroll n={} p50 {:?} max {:?}\n  resize {:?}\n  stream n={} p50 {:?} max {:?}",
             chat.entries.len(),
             first,
             settle.iter().max().copied().unwrap_or_default(),
@@ -2310,7 +2251,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "render-blocks")]
     fn running_tool_headings_keep_line_metadata_aligned() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
