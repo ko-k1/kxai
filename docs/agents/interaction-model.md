@@ -209,7 +209,10 @@ the Windows clipboard; inside tmux also to the tmux buffer (`tmux
 load-buffer -w`); over SSH, or when no tool works, to the terminal with
 OSC 52. The tools run off the UI thread, and the notice names the path: a
 terminal never acknowledges OSC 52, so that notice says the text was sent.
-Search is Future.
+`[mouse] mode` in `tui.toml` (also in `/preferences`) can keep only the
+wheel and clicks (`scroll`) or release the mouse to the terminal's own
+selection (`off`); see
+[Configuration](../architecture/configuration.md#tuitoml). Search is Future.
 Code blocks are syntax-highlighted while they stream; highlighted lines are
 cached by syntax and preceding lines, and a streaming answer lays out only
 the top-level blocks that changed. The transcript renders only the entries in view and

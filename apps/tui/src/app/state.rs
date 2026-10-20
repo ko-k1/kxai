@@ -19,7 +19,7 @@ use crate::session::SessionStore;
 use crate::shell::ShellSession;
 use crate::supervisor::OwnedTask;
 
-use super::config::RenderPreferences;
+use super::config::{CopyPreferences, MousePreferences, RenderPreferences, TuiPreferences};
 use super::{chat, connection};
 
 pub struct ConnectionState {
@@ -142,7 +142,8 @@ pub struct RenderState {
     /// Sequences for the terminal itself (OSC 52), written after the next
     /// frame.
     pub terminal_writes: Vec<String>,
-    pub clipboard_mode: crate::clipboard::ClipboardMode,
+    pub mouse: MousePreferences,
+    pub copy: CopyPreferences,
     /// Copies report back here from the clipboard worker, to the pane that
     /// asked.
     pub copy_reports: std::sync::mpsc::Receiver<crate::clipboard::CopyReport<ChatTabId>>,
@@ -150,17 +151,18 @@ pub struct RenderState {
 }
 
 impl RenderState {
-    pub(super) fn new(preferences: RenderPreferences) -> Self {
+    pub(super) fn new(preferences: TuiPreferences) -> Self {
         let (copy_sender, copy_reports) = std::sync::mpsc::channel();
         Self {
-            preferences,
+            preferences: preferences.render,
             preferences_generation: 0,
             thinking_wave_phase: 0.0,
             chat_workspace: ChatWorkspaceRenderState::default(),
             chat_panes: HashMap::new(),
             last_shell_output_generation: 0,
             terminal_writes: Vec::new(),
-            clipboard_mode: crate::clipboard::ClipboardMode::default(),
+            mouse: preferences.mouse,
+            copy: preferences.copy,
             copy_reports,
             copy_sender,
         }
@@ -169,7 +171,7 @@ impl RenderState {
 
 impl Default for RenderState {
     fn default() -> Self {
-        Self::new(RenderPreferences::default())
+        Self::new(TuiPreferences::default())
     }
 }
 

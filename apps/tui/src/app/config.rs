@@ -64,60 +64,175 @@ impl RenderPreferences {
     }
 }
 
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
-struct TuiConfig {
-    render: RenderPreferences,
+/// What the mouse does in the TUI (`[mouse] mode`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MouseMode {
+    /// Wheel, clicks, and in-app selection.
+    #[default]
+    Full,
+    /// Wheel and clicks; a drag selects nothing.
+    Scroll,
+    /// No capture: the terminal's own selection and wheel work instead.
+    Off,
 }
 
-pub(crate) fn load_render_preferences() -> RenderPreferences {
-    static INVALID_CONFIG_WARNING: std::sync::Once = std::sync::Once::new();
+impl MouseMode {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Full => Self::Scroll,
+            Self::Scroll => Self::Off,
+            Self::Off => Self::Full,
+        }
+    }
 
-    let path = tui_config_path();
-    match load_render_preferences_from(&path) {
-        Ok(preferences) => preferences,
-        Err(error) => {
-            INVALID_CONFIG_WARNING.call_once(|| {
-                tracing::warn!(
-                    path = %path.display(),
-                    %error,
-                    "invalid TUI render configuration; using defaults"
-                );
-            });
-            RenderPreferences::default()
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Full => "Full",
+            Self::Scroll => "Scroll only",
+            Self::Off => "Off (terminal selection)",
         }
     }
 }
 
-pub(crate) fn persist_render_preferences(preferences: &RenderPreferences) -> Result<(), String> {
-    persist_render_preferences_to(&tui_config_path(), preferences)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct MousePreferences {
+    pub mode: MouseMode,
 }
 
-fn load_render_preferences_from(path: &Path) -> Result<RenderPreferences, String> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct CopyPreferences {
+    /// Copy when a mouse selection is released.
+    pub on_select: bool,
+    pub clipboard: crate::clipboard::ClipboardMode,
+}
+
+impl Default for CopyPreferences {
+    fn default() -> Self {
+        Self {
+            on_select: true,
+            clipboard: crate::clipboard::ClipboardMode::Auto,
+        }
+    }
+}
+
+/// Everything `tui.toml` holds that the TUI edits: one table each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TuiPreferences {
+    pub render: RenderPreferences,
+    pub mouse: MousePreferences,
+    pub copy: CopyPreferences,
+}
+
+pub(crate) fn load_tui_preferences() -> TuiPreferences {
+    static INVALID_CONFIG_WARNING: std::sync::Once = std::sync::Once::new();
+
+    let path = tui_config_path();
+    let (preferences, problems) = load_tui_preferences_from(&path);
+    if !problems.is_empty() {
+        INVALID_CONFIG_WARNING.call_once(|| {
+            tracing::warn!(
+                path = %path.display(),
+                problems = %problems.join("; "),
+                "invalid TUI configuration; using defaults where invalid"
+            );
+        });
+    }
+    preferences
+}
+
+pub(crate) fn persist_tui_preferences(preferences: &TuiPreferences) -> Result<(), String> {
+    persist_tui_preferences_to(&tui_config_path(), preferences)
+}
+
+/// Each table loads on its own: a missing one takes its defaults, and so
+/// does an invalid one, which is reported.
+fn load_tui_preferences_from(path: &Path) -> (TuiPreferences, Vec<String>) {
+    let mut preferences = TuiPreferences::default();
+    let mut problems = Vec::new();
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(RenderPreferences::default());
+            return (preferences, problems);
         }
-        Err(error) => return Err(format!("could not read configuration: {error}")),
+        Err(error) => {
+            problems.push(format!("could not read configuration: {error}"));
+            return (preferences, problems);
+        }
     };
-    let config = toml::from_str::<TuiConfig>(&contents)
-        .map_err(|error| format!("could not parse configuration: {error}"))?;
-    config.render.validate()
+    let table = match contents.parse::<toml::Table>() {
+        Ok(table) => table,
+        Err(error) => {
+            problems.push(format!("could not parse configuration: {error}"));
+            return (preferences, problems);
+        }
+    };
+    fn section<T: serde::de::DeserializeOwned>(
+        table: &toml::Table,
+        name: &str,
+        problems: &mut Vec<String>,
+    ) -> Option<T> {
+        let value = table.get(name)?.clone();
+        value
+            .try_into()
+            .map_err(|error| problems.push(format!("[{name}]: {error}")))
+            .ok()
+    }
+    if let Some(render) = section::<RenderPreferences>(&table, "render", &mut problems) {
+        match render.validate() {
+            Ok(render) => preferences.render = render,
+            Err(error) => problems.push(format!("[render]: {error}")),
+        }
+    }
+    if let Some(mouse) = section(&table, "mouse", &mut problems) {
+        preferences.mouse = mouse;
+    }
+    if let Some(copy) = section(&table, "copy", &mut problems) {
+        preferences.copy = copy;
+    }
+    (preferences, problems)
 }
 
-fn persist_render_preferences_to(
-    path: &Path,
-    preferences: &RenderPreferences,
-) -> Result<(), String> {
-    preferences.validate()?;
+/// Rewrite the TUI's own tables and keep every other table and key.
+///
+/// WHY: the file is the user's; a setting the TUI does not know (from a
+/// newer build, or added by hand) must survive a preference change. A file
+/// that does not parse is left as it is.
+fn persist_tui_preferences_to(path: &Path, preferences: &TuiPreferences) -> Result<(), String> {
+    preferences.render.validate()?;
+    let mut table = match std::fs::read_to_string(path) {
+        Ok(contents) => contents.parse::<toml::Table>().map_err(|error| {
+            format!(
+                "{} does not parse, so it was left unchanged: {error}",
+                path.display()
+            )
+        })?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => toml::Table::new(),
+        Err(error) => return Err(format!("could not read {}: {error}", path.display())),
+    };
+    let encode = |value: Result<toml::Value, toml::ser::Error>| {
+        value.map_err(|error| format!("could not encode configuration: {error}"))
+    };
+    table.insert(
+        "render".into(),
+        encode(toml::Value::try_from(preferences.render))?,
+    );
+    table.insert(
+        "mouse".into(),
+        encode(toml::Value::try_from(preferences.mouse))?,
+    );
+    table.insert(
+        "copy".into(),
+        encode(toml::Value::try_from(preferences.copy))?,
+    );
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("could not create config directory: {error}"))?;
     }
-    let contents = toml::to_string_pretty(&TuiConfig {
-        render: *preferences,
-    })
-    .map_err(|error| format!("could not encode configuration: {error}"))?;
+    let contents = toml::to_string_pretty(&table)
+        .map_err(|error| format!("could not encode configuration: {error}"))?;
     std::fs::write(path, contents)
         .map_err(|error| format!("could not save {}: {error}", path.display()))
 }
@@ -378,6 +493,80 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(saved["llm_provider"].as_str(), Some("openai"));
         assert_eq!(saved["allow_destructive"].as_bool(), Some(true));
+    }
+
+    #[test]
+    fn tui_preferences_load_by_table_and_default_what_is_missing_or_invalid() {
+        let dir = test_dir("tui-load");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tui.toml");
+        let load = |contents: &str| {
+            std::fs::write(&path, contents).unwrap();
+            load_tui_preferences_from(&path)
+        };
+
+        // A file from before the mouse and copy tables.
+        let (old, problems) = load("[render]\nfps = 120\nsynchronized_output = \"on\"\n");
+        assert!(problems.is_empty());
+        assert_eq!(old.render.fps, 120);
+        assert_eq!(old.mouse, MousePreferences::default());
+        assert_eq!(old.copy, CopyPreferences::default());
+
+        // No [render]: it defaults instead of failing the file.
+        let (without_render, problems) =
+            load("[mouse]\nmode = \"off\"\n[copy]\non_select = false\nclipboard = \"osc52\"\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(without_render.render, RenderPreferences::default());
+        assert_eq!(without_render.mouse.mode, MouseMode::Off);
+        assert!(!without_render.copy.on_select);
+        assert_eq!(
+            without_render.copy.clipboard,
+            crate::clipboard::ClipboardMode::Osc52
+        );
+
+        // An invalid table defaults alone and is reported.
+        let (invalid, problems) =
+            load("[mouse]\nmode = \"sometimes\"\n[copy]\non_select = false\n");
+        assert_eq!(invalid.mouse, MousePreferences::default());
+        assert!(!invalid.copy.on_select, "the valid table still loads");
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].starts_with("[mouse]"), "{problems:?}");
+
+        let (_, problems) = load("not toml at all");
+        assert!(problems[0].contains("parse"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_tui_preferences_keeps_other_tables_and_refuses_a_broken_file() {
+        let dir = test_dir("tui-save");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tui.toml");
+        std::fs::write(
+            &path,
+            "top = 1\n[render]\nfps = 30\nsynchronized_output = \"auto\"\n[future]\nflag = true\n",
+        )
+        .unwrap();
+        let preferences = TuiPreferences {
+            mouse: MousePreferences {
+                mode: MouseMode::Scroll,
+            },
+            ..TuiPreferences::default()
+        };
+        persist_tui_preferences_to(&path, &preferences).unwrap();
+        let saved: toml::Table = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+        assert_eq!(saved["top"].as_integer(), Some(1));
+        assert_eq!(saved["future"]["flag"].as_bool(), Some(true));
+        assert_eq!(saved["render"]["fps"].as_integer(), Some(60));
+        assert_eq!(saved["mouse"]["mode"].as_str(), Some("scroll"));
+        assert_eq!(saved["copy"]["clipboard"].as_str(), Some("auto"));
+        assert_eq!(load_tui_preferences_from(&path), (preferences, Vec::new()));
+
+        let broken = "[render\nfps = 30\n";
+        std::fs::write(&path, broken).unwrap();
+        assert!(persist_tui_preferences_to(&path, &preferences).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -9,7 +9,7 @@ mod test_support;
 
 use std::time::{Duration, Instant};
 
-use crate::app::{App, RenderPreferences, persist_render_preferences};
+use crate::app::{App, TuiPreferences, persist_tui_preferences};
 use crate::model::Mode;
 use crate::model::chat::{SpatialDirection, matching_slash_commands};
 
@@ -317,7 +317,7 @@ fn handle_statusbar_preferences_key(
     if !app.overlay.preferences_open {
         return None;
     }
-    const PREFERENCE_ROWS: usize = 4;
+    const PREFERENCE_ROWS: usize = 7;
     match key.code {
         KeyCode::Esc => app.overlay.preferences_open = false,
         KeyCode::Up | KeyCode::Char('k') => {
@@ -331,15 +331,19 @@ fn handle_statusbar_preferences_key(
         KeyCode::Enter | KeyCode::Char(' ') => match app.overlay.preferences_selection {
             0 => app.overlay.show_cache = !app.overlay.show_cache,
             1 => app.overlay.show_spend = !app.overlay.show_spend,
-            2 => {
-                let mut candidate = app.render.preferences;
-                candidate.fps = next_frame_rate(candidate.fps);
-                save_render_candidate(app, candidate);
-            }
-            _ => {
-                let mut candidate = app.render.preferences;
-                candidate.synchronized_output = candidate.synchronized_output.next();
-                save_render_candidate(app, candidate);
+            row => {
+                let mut candidate = app.tui_preferences();
+                match row {
+                    2 => candidate.render.fps = next_frame_rate(candidate.render.fps),
+                    3 => {
+                        candidate.render.synchronized_output =
+                            candidate.render.synchronized_output.next();
+                    }
+                    4 => candidate.mouse.mode = candidate.mouse.mode.next(),
+                    5 => candidate.copy.on_select = !candidate.copy.on_select,
+                    _ => candidate.copy.clipboard = candidate.copy.clipboard.next(),
+                }
+                save_preferences_candidate(app, candidate);
             }
         },
         _ => {}
@@ -355,17 +359,17 @@ fn next_frame_rate(current: u16) -> u16 {
         .unwrap_or(FRAME_RATES[0])
 }
 
-fn save_render_candidate(app: &mut App, candidate: RenderPreferences) {
-    save_render_candidate_with(app, candidate, persist_render_preferences);
+fn save_preferences_candidate(app: &mut App, candidate: TuiPreferences) {
+    save_preferences_candidate_with(app, candidate, persist_tui_preferences);
 }
 
-fn save_render_candidate_with(
+fn save_preferences_candidate_with(
     app: &mut App,
-    candidate: RenderPreferences,
-    persist: impl FnOnce(&RenderPreferences) -> Result<(), String>,
+    candidate: TuiPreferences,
+    persist: impl FnOnce(&TuiPreferences) -> Result<(), String>,
 ) {
     match persist(&candidate) {
-        Ok(()) => app.apply_render_preferences(candidate),
+        Ok(()) => app.apply_tui_preferences(candidate),
         Err(error) => {
             if let Some(chat) = app.chat_model_mut() {
                 chat.notify_error(format!("Failed to save preferences: {error}"));
@@ -574,6 +578,7 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
     }
 
     if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left))
+        && app.render.mouse.mode == crate::app::MouseMode::Full
         && !scrollbar_area.contains(pos)
         && selection::on_press(app, target_tab, ev)
     {
@@ -669,14 +674,20 @@ mod tests {
 
         let root = test_root("render-preferences-save");
         let mut app = test_app(&root);
-        let original = app.render.preferences;
-        let candidate = RenderPreferences {
-            fps: 144,
-            synchronized_output: SynchronizedOutputMode::On,
+        let original = app.tui_preferences();
+        let candidate = TuiPreferences {
+            render: crate::app::RenderPreferences {
+                fps: 144,
+                synchronized_output: SynchronizedOutputMode::On,
+            },
+            mouse: crate::app::MousePreferences {
+                mode: crate::app::MouseMode::Off,
+            },
+            ..original
         };
 
-        save_render_candidate_with(&mut app, candidate, |_| Err("disk full".into()));
-        assert_eq!(app.render.preferences, original);
+        save_preferences_candidate_with(&mut app, candidate, |_| Err("disk full".into()));
+        assert_eq!(app.tui_preferences(), original);
         assert!(
             app.chat_model()
                 .unwrap()
@@ -688,8 +699,8 @@ mod tests {
         );
 
         let generation = app.render.preferences_generation;
-        save_render_candidate_with(&mut app, candidate, |_| Ok(()));
-        assert_eq!(app.render.preferences, candidate);
+        save_preferences_candidate_with(&mut app, candidate, |_| Ok(()));
+        assert_eq!(app.tui_preferences(), candidate);
         assert_eq!(
             app.render.preferences_generation,
             generation.wrapping_add(1)

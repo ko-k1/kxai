@@ -15,8 +15,9 @@ Status: **Current accepted decision about a Future renderer** as of
 frame times within budget and the projection, copy, search, and replay
 checks passing. Two checks were open at acceptance: the terminal width probe
 had not been run, and the spike's code was larger than the paths it replaces
-until they are deleted. The renderer ships behind the `render-blocks`
-feature until the switch-over. Revised before acceptance on 2026-10-20:
+until they are deleted. The renderer replaced the line renderer on
+2026-10-21 and the old paths were deleted; selection and copy (decisions 5,
+6, and 8 without `/export`) followed the same day. Revised before acceptance on 2026-10-20:
 blocks lay out to ratatui lines instead of a custom cell grid, and
 selection, copy, and search were added.
 

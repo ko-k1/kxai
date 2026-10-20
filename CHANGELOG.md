@@ -15,6 +15,11 @@
   features `Win32_System_DataExchange` and `Win32_System_Memory`), inside tmux also to
   its buffer, and over SSH or when no tool works through OSC 52; the notice names the
   path.
+- **Mouse and copy settings in `tui.toml`** (`apps/tui/src/app/config.rs`,
+  `apps/tui/src/runtime.rs`, `apps/tui/src/view/status_bar.rs`): optional `[mouse] mode`
+  (`full`, `scroll`, or `off`, which hands selection back to the terminal),
+  `[copy] on_select`, and `[copy] clipboard` (`auto`, `native`, or `osc52`), also in
+  `/preferences`. See [Configuration](docs/architecture/configuration.md#tuitoml).
 - **Agent chat in `koteli-gui`** (`apps/gui/src/{model,gateway,app,views,input,theme,main}.rs`,
   `apps/gui/Cargo.toml`): the GUI is now a desktop coding-agent client in the style
   of Codex and OpenCode desktop: a thread sidebar, a streamed transcript, and a
@@ -272,6 +277,10 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **`tui.toml` keeps what the TUI does not own** (`apps/tui/src/app/config.rs`): saving a
+  preference rewrote the file with only `[render]`, dropping every other table; it now
+  replaces only its own tables, and leaves a file that does not parse unchanged. A file
+  without `[render]` loads its other settings instead of falling back to defaults.
 - **Emoji such as `▶️` no longer corrupt TUI rows** (`apps/tui/src/runtime.rs`,
   `apps/tui/src/runtime/width_guard.rs`):
   terminals size multi-code-point graphemes (`▶️`, keycaps, ZWJ sequences, flags)

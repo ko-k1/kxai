@@ -24,6 +24,24 @@ pub enum ClipboardMode {
     Osc52,
 }
 
+impl ClipboardMode {
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Native,
+            Self::Native => Self::Osc52,
+            Self::Osc52 => Self::Auto,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Native => "Clipboard tools only",
+            Self::Osc52 => "OSC 52 only",
+        }
+    }
+}
+
 /// What the environment says about where a copy can go.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ClipboardEnv {

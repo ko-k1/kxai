@@ -7,9 +7,11 @@ mod shell;
 mod state;
 
 pub(crate) use self::config::{
-    RenderPreferences, SynchronizedOutputMode, initialize_project_config,
-    persist_allow_destructive, persist_render_preferences,
+    MouseMode, SynchronizedOutputMode, TuiPreferences, initialize_project_config,
+    persist_allow_destructive, persist_tui_preferences,
 };
+#[cfg(test)]
+pub(crate) use self::config::{MousePreferences, RenderPreferences};
 
 use std::path::PathBuf;
 
@@ -62,7 +64,7 @@ impl App {
             },
             overlay: OverlayState::default(),
             shell: ShellWorkspaceState::default(),
-            render: RenderState::new(config::load_render_preferences()),
+            render: RenderState::new(config::load_tui_preferences()),
         };
         // WHY: chat is the start page (offline-capable); this keeps the
         // Chat-mode/workspace invariant so no caller boots half-initialized.
@@ -70,8 +72,23 @@ impl App {
         app
     }
 
-    pub(crate) fn apply_render_preferences(&mut self, preferences: RenderPreferences) {
-        self.render.preferences = preferences;
+    pub(crate) fn tui_preferences(&self) -> TuiPreferences {
+        TuiPreferences {
+            render: self.render.preferences,
+            mouse: self.render.mouse,
+            copy: self.render.copy,
+        }
+    }
+
+    pub(crate) fn apply_tui_preferences(&mut self, preferences: TuiPreferences) {
+        self.render.preferences = preferences.render;
+        self.render.mouse = preferences.mouse;
+        self.render.copy = preferences.copy;
+        if preferences.mouse.mode != MouseMode::Full {
+            for pane in self.render.chat_panes.values_mut() {
+                pane.selection = None;
+            }
+        }
         self.render.preferences_generation = self.render.preferences_generation.wrapping_add(1);
     }
     pub fn chat_model(&self) -> Option<&ChatModel> {
@@ -114,7 +131,7 @@ impl App {
     /// clipboard worker reports.
     pub(crate) fn copy_to_clipboard(&mut self, tab: ChatTabId, text: String) {
         let route = crate::clipboard::CopyRoute::new(
-            self.render.clipboard_mode,
+            self.render.copy.clipboard,
             crate::clipboard::ClipboardEnv::current(),
         );
         crate::clipboard::copy(route, text, tab, self.render.copy_sender.clone());

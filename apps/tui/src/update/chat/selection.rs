@@ -131,7 +131,9 @@ pub(super) fn on_drag_or_release(app: &mut App, tab: ChatTabId, ev: &MouseEvent)
                 pane.selection = None;
                 return;
             }
-            copy_selection(app, tab);
+            if app.render.copy.on_select {
+                copy_selection(app, tab);
+            }
         }
         _ => {}
     }
@@ -229,6 +231,8 @@ mod tests {
 
     fn app_with(name: &str, entries: Vec<ChatEntry>) -> (App, ChatTabId) {
         let mut app = test_app(&test_root(name));
+        // WHY: the developer's own tui.toml must not change what a test sees.
+        app.apply_tui_preferences(crate::app::TuiPreferences::default());
         let tab = app.chat_workspace().unwrap().focused_tab_id();
         let chat = &mut app.chat_workspace_mut().unwrap().tab_mut(tab).unwrap().chat;
         chat.entries = entries;
@@ -530,5 +534,30 @@ mod tests {
                 .any(|notice| notice.text.contains("No answer"))
         );
         let _ = tab;
+    }
+
+    #[test]
+    fn scroll_mode_selects_nothing_and_copy_on_select_can_be_off() {
+        let (mut app, tab) = answer_app("selection-modes");
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let buffer = draw(&mut terminal, &mut app);
+        let (from, to) = (cell_of(&buffer, "world"), cell_of(&buffer, "more"));
+
+        let mut preferences = app.tui_preferences();
+        preferences.mouse.mode = crate::app::MouseMode::Scroll;
+        app.apply_tui_preferences(preferences);
+        drag(&mut app, from, to);
+        assert!(app.render.chat_panes[&tab].selection.is_none());
+
+        preferences.mouse.mode = crate::app::MouseMode::Full;
+        preferences.copy.on_select = false;
+        app.apply_tui_preferences(preferences);
+        drag(&mut app, from, to);
+        assert!(app.render.chat_panes[&tab].selection.is_some());
+        assert!(
+            app.render.terminal_writes.is_empty(),
+            "release does not copy"
+        );
+        assert_eq!(selected(&mut app, tab).as_deref(), Some("world and m"));
     }
 }
