@@ -121,6 +121,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/quit", "Exit the app (alias of /exit)"),
     slash_command("/retry", "Re-send last message"),
     slash_command("/details", "Toggle thoughts and tool details"),
+    slash_command("/copy", "Copy the last answer's markdown"),
     slash_command("/compact", "Compact conversation or configure auto mode"),
     slash_command("/context", "Show context and cache telemetry"),
     slash_command("/cost", "Show cumulative token spend"),

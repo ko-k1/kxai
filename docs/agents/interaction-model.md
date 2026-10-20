@@ -203,8 +203,12 @@ double-click selects a word, triple-click a line, and `Shift`+click extends.
 Releasing the button copies the selection, and so does `Ctrl+C` (or
 `Ctrl+Shift+C`) while one exists; `Esc` clears it. A copy joins soft-wrapped
 rows, keeps line breaks, and leaves out padding, headers, markers, and text
-hidden in collapsed entries. It is sent to the terminal's clipboard with
-OSC 52, which a terminal never acknowledges, so the notice says it was sent.
+hidden in collapsed entries. `/copy` copies the last answer's markdown
+source. Locally the text goes to `wl-copy`, `xclip` or `xsel`, `pbcopy`, or
+the Windows clipboard; inside tmux also to the tmux buffer (`tmux
+load-buffer -w`); over SSH, or when no tool works, to the terminal with
+OSC 52. The tools run off the UI thread, and the notice names the path: a
+terminal never acknowledges OSC 52, so that notice says the text was sent.
 Search is Future.
 Code blocks are syntax-highlighted while they stream; highlighted lines are
 cached by syntax and preceding lines, and a streaming answer lays out only

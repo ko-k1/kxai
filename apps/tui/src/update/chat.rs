@@ -31,6 +31,7 @@ pub fn tick(app: &mut App) -> bool {
         })
         .unwrap_or(0);
     let theme_changed = tick_theme_picker(app);
+    let copied = app.poll_copy_reports();
     app.poll_chat_compactions();
     let notifications_after = app
         .chat_workspace()
@@ -42,7 +43,7 @@ pub fn tick(app: &mut App) -> bool {
                 .sum::<usize>()
         })
         .unwrap_or(0);
-    theme_changed || notifications_before != notifications_after
+    theme_changed || copied || notifications_before != notifications_after
 }
 
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {

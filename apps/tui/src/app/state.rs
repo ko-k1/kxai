@@ -142,10 +142,16 @@ pub struct RenderState {
     /// Sequences for the terminal itself (OSC 52), written after the next
     /// frame.
     pub terminal_writes: Vec<String>,
+    pub clipboard_mode: crate::clipboard::ClipboardMode,
+    /// Copies report back here from the clipboard worker, to the pane that
+    /// asked.
+    pub copy_reports: std::sync::mpsc::Receiver<crate::clipboard::CopyReport<ChatTabId>>,
+    pub copy_sender: std::sync::mpsc::Sender<crate::clipboard::CopyReport<ChatTabId>>,
 }
 
 impl RenderState {
     pub(super) fn new(preferences: RenderPreferences) -> Self {
+        let (copy_sender, copy_reports) = std::sync::mpsc::channel();
         Self {
             preferences,
             preferences_generation: 0,
@@ -154,6 +160,9 @@ impl RenderState {
             chat_panes: HashMap::new(),
             last_shell_output_generation: 0,
             terminal_writes: Vec::new(),
+            clipboard_mode: crate::clipboard::ClipboardMode::default(),
+            copy_reports,
+            copy_sender,
         }
     }
 }

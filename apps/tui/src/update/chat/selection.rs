@@ -167,7 +167,7 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> Option<bool> {
     None
 }
 
-/// Copy `tab`'s selection and report how in the pane's notices.
+/// Copy `tab`'s selection; the pane's notices say how.
 pub(crate) fn copy_selection(app: &mut App, tab: ChatTabId) {
     let phase = app.render.thinking_wave_phase;
     let text = match (
@@ -180,27 +180,8 @@ pub(crate) fn copy_selection(app: &mut App, tab: ChatTabId) {
         (Some(tab), Some(pane)) => crate::view::chat::selection_text(&tab.chat, pane, phase),
         _ => None,
     };
-    let Some(text) = text else {
-        return;
-    };
-    let outcome = crate::clipboard::osc52(&text);
-    let chars = text.chars().count();
-    if let Ok(sequence) = &outcome {
-        app.render.terminal_writes.push(sequence.clone());
-    }
-    let Some(chat) = app
-        .chat_workspace_mut()
-        .and_then(|workspace| workspace.tab_mut(tab))
-        .map(|tab| &mut tab.chat)
-    else {
-        return;
-    };
-    match outcome {
-        // WHY: a terminal never answers OSC 52, so this cannot say "copied".
-        Ok(_) => chat.notify_info(format!(
-            "Sent {chars} chars to the terminal clipboard (OSC 52)"
-        )),
-        Err(error) => chat.notify_warn(format!("Copy failed: {error}")),
+    if let Some(text) = text {
+        app.copy_to_clipboard(tab, text);
     }
 }
 
@@ -521,5 +502,33 @@ mod tests {
             ChatEntryKind::Thought { expanded: true, .. }
         ));
         assert!(app.render.chat_panes[&tab].selection.is_none());
+    }
+
+    #[test]
+    fn slash_copy_copies_the_last_answer_source() {
+        let (mut app, tab) = app_with(
+            "selection-slash-copy",
+            vec![
+                entry(ChatEntryKind::AssistantToken, ANSWER),
+                entry(ChatEntryKind::UserMessage, "thanks"),
+            ],
+        );
+        assert!(!super::super::handle_slash_command(&mut app, "/copy"));
+        assert_eq!(
+            app.render.terminal_writes,
+            vec![crate::clipboard::osc52(ANSWER).unwrap()],
+            "the markdown source, not the rendered text"
+        );
+
+        let (mut app, tab_without) = app_with("selection-slash-copy-none", vec![]);
+        assert!(!super::super::handle_slash_command(&mut app, "/copy"));
+        assert!(app.render.terminal_writes.is_empty());
+        let chat = &app.chat_workspace().unwrap().tab(tab_without).unwrap().chat;
+        assert!(
+            chat.notifications
+                .iter()
+                .any(|notice| notice.text.contains("No answer"))
+        );
+        let _ = tab;
     }
 }

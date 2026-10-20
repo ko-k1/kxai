@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use crate::model::{
     Mode,
-    chat::{ChatModel, ChatWorkspace},
+    chat::{ChatModel, ChatTabId, ChatWorkspace},
 };
 use crate::session::SessionStore;
 
@@ -108,6 +108,44 @@ impl App {
 
     pub fn tui_log_dir(&self) -> Option<PathBuf> {
         Some(self.session.store.sessions_dir().to_path_buf())
+    }
+
+    /// Copy `text` out of the TUI; `tab`'s pane gets the notice once the
+    /// clipboard worker reports.
+    pub(crate) fn copy_to_clipboard(&mut self, tab: ChatTabId, text: String) {
+        let route = crate::clipboard::CopyRoute::new(
+            self.render.clipboard_mode,
+            crate::clipboard::ClipboardEnv::current(),
+        );
+        crate::clipboard::copy(route, text, tab, self.render.copy_sender.clone());
+        self.poll_copy_reports();
+    }
+
+    /// Turn finished copies into notices and queued OSC 52 writes. Returns
+    /// whether any finished.
+    pub(crate) fn poll_copy_reports(&mut self) -> bool {
+        let mut finished = false;
+        while let Ok(report) = self.render.copy_reports.try_recv() {
+            finished = true;
+            let (notice, sequence) = report.outcome();
+            if let Some(sequence) = sequence {
+                self.render.terminal_writes.push(sequence);
+            }
+            let Some(chat) = self
+                .chat
+                .workspace
+                .as_mut()
+                .and_then(|workspace| workspace.tab_mut(report.key))
+                .map(|tab| &mut tab.chat)
+            else {
+                continue;
+            };
+            match notice {
+                Ok(notice) => chat.notify_info(notice),
+                Err(notice) => chat.notify_warn(notice),
+            }
+        }
+        finished
     }
 }
 

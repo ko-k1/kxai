@@ -9,8 +9,12 @@
   ([ADR-0011](docs/adr/0011-tui-render-blocks.md) decisions 5 and 6). The selection
   survives scrolling, streaming, and resizing; dragging past an edge scrolls;
   double-click selects a word, triple-click a line, and `Shift`+click extends. Release,
-  `Ctrl+C`, or `Ctrl+Shift+C` copies the shown text without padding or chrome, over
-  OSC 52; `Esc` clears the selection.
+  `Ctrl+C`, or `Ctrl+Shift+C` copies the shown text without padding or chrome; `Esc`
+  clears the selection. `/copy` copies the last answer's markdown source. Copies go to
+  `wl-copy`, `xclip`/`xsel`, `pbcopy`, or the Win32 clipboard (new `windows-sys`
+  features `Win32_System_DataExchange` and `Win32_System_Memory`), inside tmux also to
+  its buffer, and over SSH or when no tool works through OSC 52; the notice names the
+  path.
 - **Agent chat in `koteli-gui`** (`apps/gui/src/{model,gateway,app,views,input,theme,main}.rs`,
   `apps/gui/Cargo.toml`): the GUI is now a desktop coding-agent client in the style
   of Codex and OpenCode desktop: a thread sidebar, a streamed transcript, and a
