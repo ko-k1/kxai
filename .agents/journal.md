@@ -17,3 +17,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-19 | task | fix(tui): drop ratatui's trailing VS16 cells in the width guard; reproduced on a real session with a per-cluster terminal model | used: debug-issue, verify-change | helped: - | misled: - | changed: L2
 - 2026-10-20 | task | Drafted ADR-0011 (TUI render blocks, proposed) and the spike plan; links and agent checks pass | used: plan-change, update-docs | helped: - | misled: - | changed: -
 - 2026-10-20 | task | Revised ADR-0011 and its spike plan: ratatui lines over a Text Projection, selection/copy/search phases P1-P4; links and agent checks pass | used: plan-change, update-docs | helped: - | misled: - | changed: -
+- 2026-10-21 | task | feat(tui): render blocks spike behind render-blocks; probe within budget, width probe pending | used: debug-issue, plan-change, rules/rust, verify-change | helped: - | misled: - | changed: L3, L4
