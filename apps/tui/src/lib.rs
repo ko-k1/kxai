@@ -8,6 +8,7 @@
 
 pub mod compaction;
 pub mod markdown;
+pub mod render;
 pub mod session;
 pub mod theme;
 

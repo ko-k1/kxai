@@ -15,3 +15,12 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-19 | task | TUI P1.5 width guard backend and P2 line/block render caches: stream-end frame 50-58 ms to <1 ms, streaming code highlighted, gate passed | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-10-19 | task | TUI P3 virtual transcript: 8-entry window removed, estimates plus scroll anchor, 8 ms highlight budget, syntect prewarm; restore first draw 20 ms with whole history, gate passed | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-10-19 | task | fix(tui): drop ratatui's trailing VS16 cells in the width guard; reproduced on a real session with a per-cluster terminal model | used: debug-issue, verify-change | helped: - | misled: - | changed: L2
+- 2026-10-20 | task | Drafted ADR-0011 (TUI render blocks, proposed) and the spike plan; links and agent checks pass | used: plan-change, update-docs | helped: - | misled: - | changed: -
+- 2026-10-20 | task | Revised ADR-0011 and its spike plan: ratatui lines over a Text Projection, selection/copy/search phases P1-P4; links and agent checks pass | used: plan-change, update-docs | helped: - | misled: - | changed: -
+- 2026-10-21 | task | feat(tui): render blocks spike behind render-blocks; probe within budget, width probe pending | used: debug-issue, plan-change, rules/rust, verify-change | helped: - | misled: - | changed: L3, L4
+- 2026-10-21 | review | approve lesson L3 | used: - | helped: - | misled: - | changed: L3
+- 2026-10-21 | review | approve lesson L4 | used: - | helped: - | misled: - | changed: L4
+- 2026-10-21 | task | docs(tui): accept ADR-0011, approve L3/L4, draft the P1 switch-over plan | used: plan-change, update-docs | helped: - | misled: - | changed: -
+- 2026-10-21 | task | feat(tui): P1a render blocks for prompts, thoughts, footers, separators | used: L3, plan-change, rules/rust, verify-change | helped: L3 | misled: - | changed: -
+- 2026-10-21 | task | feat(tui): P1b tool calls as render blocks | used: L3, plan-change, rules/rust, verify-change | helped: L3 | misled: - | changed: -
+- 2026-10-21 | task | feat(tui): P1c render blocks are the only transcript renderer | used: L3, plan-change, rules/rust, update-docs, verify-change | helped: L3 | misled: - | changed: -

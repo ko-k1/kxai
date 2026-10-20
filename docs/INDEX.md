@@ -1235,6 +1235,24 @@ referenced_by: [architecture/architecture.md, agents/memory-model.md, agents/age
 contains_decisions: true
 ```
 
+### adr/0011-tui-render-blocks.md
+```yaml
+title: ADR-0011 TUI Transcript as Render Blocks with Selection, Copy, and Search
+task_type: decision
+priority: recommended
+reading_order: 11
+status: Accepted
+concepts:
+  - Decision: The transcript is a document of Render Blocks laid out once per width into ratatui lines mapped to a Text Projection
+  - Decision: Selection is anchored in projections, copy takes the projection slice, search finds matches in projections
+  - Decision: Surfaces (background, padding, header, accent) replace border glyphs; widths follow a detected Terminal Width Profile
+  - Decision: ratatui stays; a ForcedWidth cell grid is only the fallback
+  - Acceptance: a spike meeting the 2026-10-19 performance baselines, the projection invariant, and width replay checks
+depends_on: [agents/interaction-model.md, agents/conversational-agent.md, architecture/configuration.md, adr/0005-daemon-owned-agent-loop.md]
+referenced_by: []
+contains_decisions: true
+```
+
 ---
 
 ## Reading Paths

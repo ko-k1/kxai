@@ -4,6 +4,7 @@ mod daemon;
 mod event;
 mod markdown;
 mod model;
+mod render;
 mod runtime;
 mod session;
 mod shell;

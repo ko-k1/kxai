@@ -13,9 +13,8 @@ use crate::markdown;
 use crate::model::chat::{AgentType, ChatModel, ChatNotification};
 use crate::theme::*;
 
-use super::{pad_line_to_width, truncate_to_width, wrap_line, wrap_line_raw};
+use super::{pad_line_to_width, truncate_to_width, wrap_line};
 
-const USER_HORIZONTAL_PADDING: usize = 1;
 const USER_PREFIX: &str = "> ";
 const USER_VERTICAL_PADDING: usize = 1;
 const ASSISTANT_PREFIX: &str = "│  ";
@@ -39,63 +38,6 @@ fn user_styles() -> UserStyles {
         content: pane.fg(theme().text),
         pane,
     }
-}
-
-pub(super) fn render_user_message(text: &str, avail: usize) -> Vec<Line<'static>> {
-    let prefix_width = USER_PREFIX.chars().count();
-    let horizontal_padding = if avail > prefix_width + USER_HORIZONTAL_PADDING * 2 {
-        USER_HORIZONTAL_PADDING
-    } else {
-        0
-    };
-    let content_width = avail
-        .saturating_sub(prefix_width + horizontal_padding * 2)
-        .max(1);
-    let UserStyles {
-        prefix: prefix_style,
-        content: content_style,
-        pane: pane_style,
-    } = user_styles();
-
-    let mut lines = Vec::new();
-    for _ in 0..USER_VERTICAL_PADDING {
-        lines.push(Line::from(Span::styled(" ".repeat(avail), pane_style)).style(pane_style));
-    }
-
-    // WHY: prompts are pasted text; ratatui drops raw control bytes, which
-    // would glue tab-separated words and leave `[31m` remnants on screen.
-    let text = markdown::strip_terminal_controls(text);
-    for typed_line in text.split('\n') {
-        lines.extend(
-            wrap_line_raw(
-                &Line::from(Span::styled(typed_line.to_string(), content_style)),
-                content_width,
-            )
-            .into_iter()
-            .enumerate()
-            .map(|(idx, line)| {
-                let mut spans = Vec::new();
-                if horizontal_padding > 0 {
-                    spans.push(Span::styled(" ".repeat(horizontal_padding), pane_style));
-                }
-                if idx == 0 {
-                    spans.push(Span::styled(USER_PREFIX, prefix_style));
-                } else {
-                    spans.push(Span::styled(" ".repeat(prefix_width), pane_style));
-                }
-                spans.extend(line.spans);
-                let mut line = Line::from(spans).style(pane_style);
-                pad_line_to_width(&mut line, avail, pane_style);
-                line
-            }),
-        );
-    }
-
-    for _ in 0..USER_VERTICAL_PADDING {
-        lines.push(Line::from(Span::styled(" ".repeat(avail), pane_style)).style(pane_style));
-    }
-
-    lines
 }
 
 /// Background for the pinned prompt row while the pointer rests on it.
@@ -125,53 +67,160 @@ pub(super) fn render_sticky_user_line(text: &str, width: usize) -> Line<'static>
     line
 }
 
-fn prefix_rich_line(
-    prefix: &'static str,
-    prefix_style: Style,
-    line: Line<'static>,
-) -> Line<'static> {
-    let style = line.style;
-    let mut spans = vec![Span::styled(prefix, prefix_style)];
-    spans.extend(line.spans);
-    Line::from(spans).style(style)
-}
-
-pub(super) fn render_assistant_message(
+/// An answer as Render Blocks (ADR-0011): the same rail, with code on
+/// Surfaces instead of borders.
+pub(super) fn render_assistant_blocks(
     text: &str,
     avail: usize,
     mode: markdown::MarkdownRenderMode,
-    blocks: &mut markdown::MarkdownBlockCache,
-) -> Vec<Line<'static>> {
-    let markdown_width = avail
+    parts: &mut crate::render::MarkdownLayoutCache,
+) -> crate::render::BlockLayout {
+    let width = avail
         .saturating_sub(ASSISTANT_PREFIX.chars().count())
         .max(1);
-    let mut lines = blocks.render(
+    let mut layout = parts.layout(
         text,
-        markdown::MarkdownRenderOptions {
-            max_width: Some(markdown_width),
-            mode,
-        },
+        width,
+        mode,
+        crate::render::TerminalWidthProfile::default(),
     );
-    if lines.is_empty() {
-        lines.push(Line::from(""));
+    if layout.lines.is_empty() {
+        layout.lines.push(crate::render::RenderedLine::default());
     }
-
     let prefix_style = Style::default()
         .fg(theme().success)
         .add_modifier(Modifier::BOLD);
     let rail_style = Style::default().fg(theme().success);
+    layout.prefixed(|row| {
+        if row == 0 {
+            Span::styled(ASSISTANT_PREFIX, prefix_style)
+        } else {
+            Span::styled(ASSISTANT_RAIL, rail_style)
+        }
+    })
+}
 
-    lines
-        .into_iter()
-        .enumerate()
-        .map(|(idx, line)| {
-            if idx == 0 {
-                prefix_rich_line(ASSISTANT_PREFIX, prefix_style, line)
+/// Tool output on a tool Surface (ADR-0011).
+pub(super) fn render_tool_output_block(
+    succeeded: bool,
+    text: &str,
+    avail: usize,
+) -> crate::render::BlockLayout {
+    crate::render::tool_output_layout(
+        text,
+        succeeded,
+        avail.max(4),
+        crate::render::TerminalWidthProfile::default(),
+    )
+}
+
+/// A prompt on the user Surface (ADR-0011): the `> ` marker and padding are
+/// chrome, the typed text is the projection.
+pub(super) fn render_user_block(text: &str, avail: usize) -> crate::render::BlockLayout {
+    use crate::render::{
+        BlockLayout, Cell, Surface, TerminalWidthProfile, push_grapheme, wrap_graphemes,
+    };
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let styles = user_styles();
+    let surface = Surface {
+        bg: theme().user_bg,
+        accent: None,
+        header: None,
+        header_fg: theme().muted,
+    };
+    let prefix_width = USER_PREFIX.chars().count();
+    let content_width = surface
+        .content_width(avail)
+        .saturating_sub(prefix_width)
+        .max(1);
+    let mut projection = String::new();
+    let mut rows: Vec<Vec<Cell>> = vec![Vec::new(); USER_VERTICAL_PADDING];
+    // WHY: prompts are pasted text; ratatui drops raw control bytes, which
+    // would glue tab-separated words and leave `[31m` remnants on screen.
+    for typed in markdown::strip_terminal_controls(text).split('\n') {
+        let mut cells = Vec::new();
+        for grapheme in typed.graphemes(true) {
+            let start = projection.len();
+            projection.push_str(grapheme);
+            push_grapheme(
+                &mut cells,
+                grapheme,
+                styles.content,
+                start..projection.len(),
+                TerminalWidthProfile::default(),
+            );
+        }
+        projection.push('\n');
+        // Pasted text keeps its spacing: a hard wrap that trims nothing.
+        for (idx, row) in wrap_graphemes(cells, content_width).into_iter().enumerate() {
+            let marker = if idx == 0 {
+                Cell::chrome(USER_PREFIX, styles.prefix)
             } else {
-                prefix_rich_line(ASSISTANT_RAIL, rail_style, line)
-            }
-        })
-        .collect()
+                Cell::chrome(" ".repeat(prefix_width), styles.pane)
+            };
+            rows.push(std::iter::once(marker).chain(row).collect());
+        }
+    }
+    rows.extend(std::iter::repeat_with(Vec::new).take(USER_VERTICAL_PADDING));
+    BlockLayout::from_rows(&surface.frame(rows, avail), projection)
+}
+
+/// A thought (ADR-0011): the heading is chrome; the body, shown or
+/// collapsed, is the projection, so a search finds text in a collapsed one.
+pub(super) fn render_thought_block(
+    text: &str,
+    avail: usize,
+    duration: Option<Duration>,
+    expanded: bool,
+    live: Option<LiveThought>,
+    parts: &mut crate::render::MarkdownLayoutCache,
+) -> crate::render::BlockLayout {
+    use crate::render::{BlockLayout, RenderedLine, TerminalWidthProfile, markdown_projection};
+
+    let mode = if duration.is_none() {
+        markdown::MarkdownRenderMode::Streaming
+    } else {
+        markdown::MarkdownRenderMode::Final
+    };
+    let heading = RenderedLine::chrome(render_thought_heading(duration, expanded, live));
+    if !expanded {
+        return BlockLayout {
+            lines: vec![heading],
+            text: markdown_projection(text, mode),
+        };
+    }
+    let width = avail.saturating_sub(ASSISTANT_RAIL.chars().count()).max(1);
+    let rail_style = Style::default().fg(theme().muted);
+    let mut body = parts
+        .layout(text, width, mode, TerminalWidthProfile::default())
+        .prefixed(|_| Span::styled(ASSISTANT_RAIL, rail_style));
+    body.lines.insert(0, heading);
+    body
+}
+
+/// The footer (ADR-0011): its text is selectable, so an error can be copied.
+pub(super) fn render_footer_block(text: &str, avail: usize) -> crate::render::BlockLayout {
+    use crate::render::{BlockLayout, TerminalWidthProfile, push_grapheme, wrap_words};
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let mut projection = String::new();
+    let mut cells = Vec::new();
+    for (piece, style) in footer_pieces(text) {
+        for grapheme in piece.graphemes(true) {
+            let start = projection.len();
+            projection.push_str(grapheme);
+            push_grapheme(
+                &mut cells,
+                grapheme,
+                style,
+                start..projection.len(),
+                TerminalWidthProfile::default(),
+            );
+        }
+    }
+    projection.push('\n');
+    BlockLayout::from_rows(&wrap_words(cells, avail.max(1)), projection)
 }
 
 /// Rows an answer will take, estimated from its markdown source.
@@ -251,36 +300,6 @@ pub(super) fn render_thought_heading(
         ]);
     }
     Line::from(heading)
-}
-
-pub(super) fn render_thought(
-    text: &str,
-    avail: usize,
-    duration: Option<Duration>,
-    expanded: bool,
-    live: Option<LiveThought>,
-) -> Vec<Line<'static>> {
-    let mut lines = vec![render_thought_heading(duration, expanded, live)];
-    if expanded {
-        let width = avail.saturating_sub(ASSISTANT_RAIL.chars().count()).max(1);
-        let rail_style = Style::default().fg(theme().muted);
-        lines.extend(
-            markdown::render_markdown(
-                text,
-                markdown::MarkdownRenderOptions {
-                    max_width: Some(width),
-                    mode: if duration.is_none() {
-                        markdown::MarkdownRenderMode::Streaming
-                    } else {
-                        markdown::MarkdownRenderMode::Final
-                    },
-                },
-            )
-            .into_iter()
-            .map(|line| prefix_rich_line(ASSISTANT_RAIL, rail_style, line)),
-        );
-    }
-    lines
 }
 
 pub(super) fn render_labeled_plain_entry(
@@ -391,7 +410,8 @@ pub(super) fn render_notification_pane(
     f.render_widget(Paragraph::new(Text::from(content)).block(block), pane_area);
 }
 
-pub(super) fn render_response_footer(text: &str, avail: usize) -> Vec<Line<'static>> {
+/// The footer's text pieces and styles: the agent, then each status part.
+fn footer_pieces(text: &str) -> Vec<(String, Style)> {
     // WHY: the status carries provider error text, which can embed escapes.
     let text = markdown::strip_terminal_controls(text);
     let parts: Vec<&str> = text.split('|').collect();
@@ -403,9 +423,9 @@ pub(super) fn render_response_footer(text: &str, avail: usize) -> Vec<Line<'stat
         .map(|a| a.color())
         .unwrap_or(theme().muted);
 
-    let mut spans = Vec::new();
+    let mut pieces = Vec::new();
     if !agent_name.is_empty() {
-        spans.push(Span::styled(
+        pieces.push((
             agent_name.to_string(),
             Style::default()
                 .fg(agent_color)
@@ -413,22 +433,16 @@ pub(super) fn render_response_footer(text: &str, avail: usize) -> Vec<Line<'stat
         ));
     }
     for part in rest {
-        spans.push(Span::raw(" · "));
+        pieces.push((" · ".to_string(), Style::default()));
         let is_error = part.starts_with("error") || *part == "interrupted";
-        if is_error {
-            spans.push(Span::styled(
-                part.to_string(),
-                Style::default().fg(theme().error),
-            ));
+        let color = if is_error {
+            theme().error
         } else {
-            spans.push(Span::styled(
-                part.to_string(),
-                Style::default().fg(theme().muted),
-            ));
-        }
+            theme().muted
+        };
+        pieces.push((part.to_string(), Style::default().fg(color)));
     }
-
-    wrap_line(&Line::from(spans), avail)
+    pieces
 }
 
 #[cfg(test)]
@@ -447,95 +461,85 @@ mod tests {
         lines.iter().map(line_text).collect()
     }
 
-    #[test]
-    fn user_message_uses_marker_background_and_no_bracket_prefix() {
-        let lines = render_user_message("hello from the user message", 12);
+    fn drawn(layout: crate::render::BlockLayout) -> Vec<Line<'static>> {
+        layout.lines.into_iter().map(|line| line.line).collect()
+    }
 
+    fn render_user_message(text: &str, avail: usize) -> Vec<Line<'static>> {
+        drawn(render_user_block(text, avail))
+    }
+
+    fn render_response_footer(text: &str, avail: usize) -> Vec<Line<'static>> {
+        drawn(render_footer_block(text, avail))
+    }
+
+    #[test]
+    fn a_prompt_sits_on_the_user_surface_with_its_marker() {
+        let layout = render_user_block("hello from the user message", 12);
+        let lines = &layout.lines;
         assert!(lines.len() > 3);
-        assert_eq!(line_text(lines.first().unwrap()), " ".repeat(12));
-        assert_eq!(line_text(lines.last().unwrap()), " ".repeat(12));
-        for line in &lines {
-            let text = line_text(line);
-            assert!(!text.contains("[You]"));
-            assert_eq!(line.width(), 12);
-            assert_eq!(line.style.bg, Some(theme().user_bg));
+        // Padding rows above and below are chrome.
+        assert!(lines.first().unwrap().segments.is_empty());
+        assert!(lines.last().unwrap().segments.is_empty());
+        for line in lines {
+            assert!(!line_text(&line.line).contains("[You]"));
+            let (style, columns) = line.fill.clone().expect("the Surface fills the row");
+            assert_eq!(style.bg, Some(theme().user_bg));
+            assert_eq!(columns.end, 12);
             assert!(
-                line.spans
+                line.line
+                    .spans
                     .iter()
                     .all(|span| span.style.bg == Some(theme().user_bg))
             );
         }
-
-        let text_lines = &lines[USER_VERTICAL_PADDING..lines.len() - USER_VERTICAL_PADDING];
-        for line in text_lines {
-            let text = line_text(line);
-            assert!(text.starts_with(' '));
-        }
+        let rows = &lines[USER_VERTICAL_PADDING..lines.len() - USER_VERTICAL_PADDING];
         assert!(
-            line_text(&text_lines[0])
+            line_text(&rows[0].line)
                 .trim_start()
                 .starts_with(USER_PREFIX)
         );
         assert!(
-            text_lines
-                .iter()
+            rows.iter()
                 .skip(1)
-                .any(|line| !line_text(line).trim_start().starts_with(USER_PREFIX))
+                .any(|line| !line_text(&line.line).trim_start().starts_with(USER_PREFIX))
         );
-
-        let marker_span = text_lines[0]
+        let marker = rows[0]
+            .line
             .spans
             .iter()
             .find(|span| span.content.as_ref() == USER_PREFIX)
             .unwrap();
-        let marker_style = marker_span.style;
-        assert_eq!(marker_style.fg, Some(theme().accent));
-        assert!(marker_style.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(marker.style.fg, Some(theme().accent));
+        assert!(marker.style.add_modifier.contains(Modifier::BOLD));
     }
 
     #[test]
-    fn user_message_marks_typed_lines_but_not_soft_wraps() {
-        let lines = render_user_message("alpha beta gamma\nsecond typed line", 14);
-        let text_lines = &lines[USER_VERTICAL_PADDING..lines.len() - USER_VERTICAL_PADDING];
-        let text = lines_text(text_lines);
-
-        assert!(text.len() >= 4);
-        assert!(text.iter().all(|line| !line.contains("[You]")));
-        assert!(text_lines.iter().all(|line| line.width() == 14));
-        assert!(
-            text_lines
-                .iter()
-                .all(|line| line.style.bg == Some(theme().user_bg))
-        );
-        assert!(text_lines.iter().all(|line| {
-            line.spans
-                .iter()
-                .all(|span| span.style.bg == Some(theme().user_bg))
-        }));
-
-        let marked_rows: Vec<usize> = text
+    fn a_prompt_marks_typed_lines_but_not_wrapped_rows() {
+        let layout = render_user_block("alpha beta gamma\nsecond typed line", 14);
+        let rows = &layout.lines[USER_VERTICAL_PADDING..layout.lines.len() - USER_VERTICAL_PADDING];
+        let text: Vec<String> = rows.iter().map(|line| line_text(&line.line)).collect();
+        assert!(text.len() >= 4, "{text:?}");
+        let marked: Vec<usize> = text
             .iter()
             .enumerate()
             .filter_map(|(idx, line)| line.trim_start().starts_with(USER_PREFIX).then_some(idx))
             .collect();
-        assert_eq!(marked_rows, vec![0, 2]);
-
-        for idx in [1usize, 3] {
-            assert!(text[idx].starts_with("   "));
-            assert!(!text[idx].trim_start().starts_with(USER_PREFIX));
-        }
+        assert_eq!(marked.len(), 2, "{text:?}");
+        assert_eq!(marked[0], 0);
+        assert_eq!(layout.text, "alpha beta gamma\nsecond typed line\n");
     }
 
     #[test]
-    fn assistant_message_uses_rail_prefix_and_markdown_width() {
-        let lines = render_assistant_message(
+    fn an_answer_uses_the_rail_and_its_markdown_width() {
+        let layout = render_assistant_blocks(
             "**bold** words that wrap across several lines",
             11,
             markdown::MarkdownRenderMode::Final,
-            &mut markdown::MarkdownBlockCache::default(),
+            &mut crate::render::MarkdownLayoutCache::default(),
         );
+        let lines = drawn(layout);
         let text = lines_text(&lines);
-
         assert!(lines.len() > 1);
         assert!(text[0].starts_with(ASSISTANT_PREFIX));
         assert!(
@@ -543,16 +547,14 @@ mod tests {
                 .skip(1)
                 .all(|line| line.starts_with(ASSISTANT_RAIL))
         );
-        assert!(text.iter().all(|line| !line.contains("[AI]")));
         assert!(text.join("\n").contains("bold"));
         assert!(lines.iter().all(|line| line.width() <= 11));
-
-        let prefix_style = lines[0].spans[0].style;
-        assert_eq!(prefix_style.fg, Some(theme().success));
-        assert!(prefix_style.add_modifier.contains(Modifier::BOLD));
-        let rail_style = lines[1].spans[0].style;
-        assert_eq!(rail_style.fg, Some(theme().success));
-        assert!(!rail_style.add_modifier.contains(Modifier::BOLD));
+        let prefix = lines[0].spans[0].style;
+        assert_eq!(prefix.fg, Some(theme().success));
+        assert!(prefix.add_modifier.contains(Modifier::BOLD));
+        let rail = lines[1].spans[0].style;
+        assert_eq!(rail.fg, Some(theme().success));
+        assert!(!rail.add_modifier.contains(Modifier::BOLD));
     }
 
     #[test]
@@ -698,5 +700,140 @@ mod tests {
                 .add_modifier
                 .contains(Modifier::BOLD)
         );
+    }
+
+    /// What `line` shows in `columns`.
+    fn shown(line: &Line<'static>, columns: std::ops::Range<u16>) -> String {
+        use unicode_segmentation::UnicodeSegmentation;
+        let mut column = 0u16;
+        let mut out = String::new();
+        for span in &line.spans {
+            for grapheme in span.content.graphemes(true) {
+                if columns.contains(&column) {
+                    out.push_str(grapheme);
+                }
+                column += UnicodeWidthStr::width(grapheme) as u16;
+            }
+        }
+        out
+    }
+
+    /// Every segment shows its projection slice; from 20 columns up (room
+    /// for a thought heading or a Surface) no line passes `avail`.
+    fn assert_maps_text(layout: &crate::render::BlockLayout, avail: usize) {
+        for line in &layout.lines {
+            let end = line
+                .fill
+                .as_ref()
+                .map_or(line.width(), |(_, columns)| usize::from(columns.end));
+            assert!(avail < 20 || end <= avail, "{line:?}");
+            for segment in &line.segments {
+                assert_eq!(
+                    shown(&line.line, segment.columns.clone()),
+                    layout.text[segment.text.clone()],
+                    "{line:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_new_entry_kind_maps_its_text_at_any_width() {
+        let thought = "Plan: **check** the `cache`, then ▶️ 日本語 notes.\n\n- one\n- two";
+        for avail in [1, 6, 40, 120] {
+            let mut parts = crate::render::MarkdownLayoutCache::default();
+            let layouts = [
+                render_user_block("hello  pasted\ttext\nsecond line ▶️ 日本語", avail),
+                render_thought_block(
+                    thought,
+                    avail,
+                    Some(Duration::from_secs(2)),
+                    true,
+                    None,
+                    &mut parts,
+                ),
+                render_thought_block(
+                    thought,
+                    avail,
+                    Some(Duration::from_secs(2)),
+                    false,
+                    None,
+                    &mut parts,
+                ),
+                render_footer_block("Build|3.2s|error: provider failed", avail),
+                render_tool_output_block(false, "cargo test\nfailed", avail),
+            ];
+            for layout in &layouts {
+                assert_maps_text(layout, avail);
+            }
+        }
+    }
+
+    #[test]
+    fn a_prompt_keeps_its_spacing_and_leaves_the_marker_out_of_its_text() {
+        let layout = render_user_block("a  b", 20);
+        assert_eq!(layout.text, "a  b\n");
+        let content = layout
+            .lines
+            .iter()
+            .find(|line| !line.segments.is_empty())
+            .unwrap();
+        assert!(shown(&content.line, 0..20).contains("> a  b"));
+        assert_eq!(
+            shown(&content.line, content.segments[0].columns.clone()),
+            "a  b"
+        );
+        // Padding rows above and below, each filled to the edge.
+        assert!(layout.lines.first().unwrap().segments.is_empty());
+        assert!(layout.lines.last().unwrap().segments.is_empty());
+        for line in &layout.lines {
+            let (style, columns) = line.fill.clone().expect("the Surface fills the row");
+            assert_eq!(style.bg, Some(theme().user_bg));
+            assert_eq!(columns.end, 20);
+        }
+    }
+
+    #[test]
+    fn a_collapsed_thought_shows_its_heading_but_keeps_its_text_for_search() {
+        let mut parts = crate::render::MarkdownLayoutCache::default();
+        let text = "Check the **cache** first.";
+        let collapsed = render_thought_block(
+            text,
+            40,
+            Some(Duration::from_secs(1)),
+            false,
+            None,
+            &mut parts,
+        );
+        assert_eq!(collapsed.lines.len(), 1);
+        assert!(
+            collapsed.lines[0].segments.is_empty(),
+            "the heading is chrome"
+        );
+        assert_eq!(collapsed.text, "Check the cache first.\n");
+        let expanded = render_thought_block(
+            text,
+            40,
+            Some(Duration::from_secs(1)),
+            true,
+            None,
+            &mut parts,
+        );
+        assert!(expanded.lines.len() > 1);
+        assert_eq!(expanded.text, collapsed.text);
+    }
+
+    #[test]
+    fn a_footer_reads_as_its_parts_and_styles_errors() {
+        let layout = render_footer_block("Build|3.2s|interrupted", 80);
+        assert_eq!(layout.text, "Build · 3.2s · interrupted\n");
+        let error = layout.lines[0]
+            .line
+            .spans
+            .iter()
+            .find(|span| span.content.contains("interrupted"))
+            .unwrap();
+        assert_eq!(error.style.fg, Some(theme().error));
+        assert_eq!(render_footer_block("", 80).text, "\n");
     }
 }

@@ -55,4 +55,6 @@ Lessons agents proposed through [improve-agents](.agents/skills/improve-agents/S
 
 <!-- learned:start -->
 - L1: Expect any test kotelid, even on --port overrides, to rewrite ~/.koteli/daemon.json; stop it with SIGTERM so it removes the file and stops shadowing the user's daemon.
+- L3: Make multi-line source edits with an exact-match edit tool, not perl -0pi: with | as the delimiter an escaped \| becomes regex alternation and rewrites matches across the whole file.
+- L4: Replay TUI test frames from the buffer Terminal::draw returns, not TestBackend::buffer(): the backend keeps stale symbols under wide glyphs that a real diff would resend.
 <!-- learned:end -->
