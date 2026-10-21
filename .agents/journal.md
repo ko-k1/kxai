@@ -39,3 +39,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-21 | task | a run of adjacent tool calls is indented one column instead of a rail; asked the user to disambiguate a terse layout request with previews; gate passed | used: verify-change | helped: - | misled: - | changed: -
 - 2026-10-21 | task | table stripe now runs under the inner column separators; gate passed | used: verify-change | helped: - | misled: - | changed: -
 - 2026-10-21 | task | status line shows ~-shortened dir and git branch (read from HEAD, worktree-aware) on the right; gate passed | used: verify-change | helped: - | misled: - | changed: -
+- 2026-10-21 | curate | proposed promoting L3 into rules/rust | used: - | helped: - | misled: - | changed: P5
+- 2026-10-21 | task | feat(tui): append chat messages to the session log instead of rewriting it | used: plan-change, rules/compatibility, rules/docs, rules/git, rules/rust, update-docs, verify-change | helped: rules/compatibility, verify-change | misled: - | changed: -
