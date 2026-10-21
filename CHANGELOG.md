@@ -151,6 +151,9 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A running TUI tool call spins a one-cell braille circle** (`apps/tui/src/model/chat/entry.rs`,
+  `apps/tui/src/model/thinking.rs`): the `⠉⠛⠿⠶⠤` fill that bounced up and down is replaced
+  by the `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` circle the task view already uses, at the same 100 ms cadence.
 - **The TUI chat pane drops its ` Chat ` title row** (`apps/tui/src/view/chat.rs`): the
   transcript starts at the pane's top row and gains that row. Dragging a selection on
   the transcript's first or last row now scrolls it, since there may be no row beyond.

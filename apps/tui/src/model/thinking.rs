@@ -1,13 +1,11 @@
 use std::time::Duration;
 
 const SPINNER_FRAMES: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-const TONE_CYCLE_FRAMES: &[&str] = &["⠉", "⠛", "⠿", "⠶", "⠤", "⠤", "⠶", "⠿", "⠛", "⠉"];
 const THINKING_SPINNER_FRAMES: &[&str] = &["⠸⠉", "⠘⠙", "⠈⠹", "⠀⠽", "⠠⠼", "⠰⠴", "⠸⠤", "⠸⠅"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThinkingPattern {
     Spinner,
-    ToneCycle,
     ThinkingSpinner,
 }
 
@@ -22,7 +20,6 @@ impl ThinkingAnimation {
     pub fn new(pattern: ThinkingPattern) -> Self {
         let frames = match pattern {
             ThinkingPattern::Spinner => SPINNER_FRAMES,
-            ThinkingPattern::ToneCycle => TONE_CYCLE_FRAMES,
             ThinkingPattern::ThinkingSpinner => THINKING_SPINNER_FRAMES,
         };
         Self {
