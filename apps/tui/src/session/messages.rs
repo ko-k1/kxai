@@ -8,7 +8,10 @@ use koteli_shared::context::LlmCallTelemetry;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use super::persistence::{Replacement, TransactionTarget, atomic_write, commit_transaction};
+use super::persistence::{
+    Replacement, TransactionTarget, append_synced, atomic_write, commit_transaction,
+    truncate_synced,
+};
 use super::{
     CompactionRecord, CompactionWrite, SessionStore, StoredMessage, normalize_session_title,
 };
@@ -89,23 +92,95 @@ impl SessionStore {
             session.title = title;
         }
 
-        let messages = self.message_file_with_appended(session_id, &[stored])?;
-        let sessions = self.reconciled_index(&self.sessions, &sessions);
-        commit_transaction(
-            &self.sessions_dir,
-            vec![
-                Replacement {
-                    target: TransactionTarget::Messages { session_id },
-                    contents: messages,
-                },
-                Replacement {
-                    target: TransactionTarget::Index,
-                    contents: Self::serialize_index(&sessions)?,
-                },
-            ],
-        )?;
-        self.sessions = sessions;
+        session.message_count = self.append_message_lines(session_id, &[stored])?;
+        let previous = std::mem::replace(&mut self.sessions, sessions);
+        // WHY: the message log is the source of truth and the line is already
+        // durable. Failing here would make the caller re-send the message and
+        // duplicate it; the in-memory index keeps the update, and the next
+        // index write (or an append's recount) heals the file on disk.
+        if let Err(error) = self.save_index_change(&previous) {
+            tracing::warn!(%session_id, %error, "message appended but session index write failed");
+        }
         Ok(())
+    }
+
+    /// Append `messages` to the session's log in one synced write and return
+    /// the log's message count afterwards.
+    ///
+    /// WHY: appending replaces the read-validate-rewrite transaction that made
+    /// every message cost a whole-file rewrite. Only the cheap line count reads
+    /// the existing file; a crash mid-append leaves at most a torn final line,
+    /// which `repair_torn_tail` handles on the next write.
+    fn append_message_lines(
+        &self,
+        session_id: Uuid,
+        messages: &[StoredMessage],
+    ) -> io::Result<usize> {
+        let path = self.get_messages_path(session_id);
+        let existing = self.repair_torn_tail(session_id)?;
+        let existing_count = existing
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.trim_ascii().is_empty())
+            .count();
+        let mut contents = Vec::new();
+        for stored in messages {
+            contents.extend(Self::serialize_stored_message(stored)?);
+            contents.push(b'\n');
+        }
+        append_synced(&path, &contents)?;
+        Ok(existing_count + messages.len())
+    }
+
+    /// Read the session's log and make it end on a line boundary.
+    ///
+    /// An unterminated final line that parses (a hand-edited file) gets its
+    /// newline. One that does not is a torn append: its bytes are copied to
+    /// `messages.jsonl.torn-<id>` before the log is cut back, because raw
+    /// session data is never destroyed without a backup.
+    fn repair_torn_tail(&self, session_id: Uuid) -> io::Result<Vec<u8>> {
+        let path = self.get_messages_path(session_id);
+        let mut contents = match std::fs::read(&path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        if contents.is_empty() || contents.ends_with(b"\n") {
+            return Ok(contents);
+        }
+        let Some(tail_start) = Self::torn_tail_start(&contents) else {
+            append_synced(&path, b"\n")?;
+            contents.push(b'\n');
+            return Ok(contents);
+        };
+        let tail = &contents[tail_start..];
+        let backup = path.with_file_name(format!("messages.jsonl.torn-{}", Uuid::now_v7()));
+        atomic_write(&backup, tail)?;
+        truncate_synced(&path, tail_start as u64)?;
+        tracing::warn!(
+            path = %path.display(),
+            backup = %backup.display(),
+            bytes = tail.len(),
+            "cut a torn final line from the session message log"
+        );
+        contents.truncate(tail_start);
+        Ok(contents)
+    }
+
+    /// Where a torn final line starts: the log does not end in a newline and
+    /// its last line is not a whole message. `None` for a clean log or an
+    /// unterminated line that still parses.
+    fn torn_tail_start(contents: &[u8]) -> Option<usize> {
+        if contents.is_empty() || contents.ends_with(b"\n") {
+            return None;
+        }
+        let tail_start = contents
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |index| index + 1);
+        let tail_parses = std::str::from_utf8(&contents[tail_start..])
+            .ok()
+            .is_some_and(|line| line.trim().is_empty() || Self::parse_stored_message(line).is_ok());
+        (!tail_parses).then_some(tail_start)
     }
 
     pub fn load_messages(&self, session_id: Uuid) -> Vec<StoredMessage> {
@@ -134,11 +209,20 @@ impl SessionStore {
 
     fn load_all_messages_result(&self, session_id: Uuid) -> io::Result<Vec<StoredMessage>> {
         let path = self.get_messages_path(session_id);
-        let contents = match std::fs::read_to_string(&path) {
-            Ok(contents) => contents,
+        let mut bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error),
         };
+        // WHY: a crash mid-append leaves an unterminated final line, possibly
+        // cut inside a UTF-8 sequence. Reading must not lose the whole session
+        // over it; the next write backs it up and cuts it (`repair_torn_tail`).
+        if let Some(tail_start) = Self::torn_tail_start(&bytes) {
+            tracing::warn!(path = %path.display(), "skipping a torn final line in the session message log");
+            bytes.truncate(tail_start);
+        }
+        let contents = String::from_utf8(bytes)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         contents
             .lines()
             .enumerate()
@@ -225,20 +309,7 @@ impl SessionStore {
         messages: &[StoredMessage],
     ) -> io::Result<Vec<u8>> {
         let path = self.get_messages_path(session_id);
-        let mut contents = match std::fs::read(&path) {
-            Ok(contents) => contents,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error),
-        };
-        if !contents.is_empty() && !contents.ends_with(b"\n") {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!(
-                    "message log has an incomplete final line: {}",
-                    path.display()
-                ),
-            ));
-        }
+        let mut contents = self.repair_torn_tail(session_id)?;
         for (index, line) in String::from_utf8_lossy(&contents).lines().enumerate() {
             if !line.trim().is_empty() {
                 Self::parse_stored_message(line).map_err(|error| {

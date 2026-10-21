@@ -193,7 +193,7 @@ impl SessionStore {
     }
 
     /// Persist an in-place edit of `self.sessions` made from `previous`.
-    fn save_index_change(&mut self, previous: &[SessionInfo]) -> io::Result<()> {
+    pub(super) fn save_index_change(&mut self, previous: &[SessionInfo]) -> io::Result<()> {
         let merged = self.reconciled_index(previous, &self.sessions);
         self.write_sessions(&merged)?;
         self.sessions = merged;
