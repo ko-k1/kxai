@@ -122,12 +122,11 @@ fn render_transcript(
         let start = scroll.saturating_sub(offset).min(end);
         for (index, line) in lines.iter().enumerate().take(end).skip(start) {
             f.buffer_mut().set_line(area.x, y, line, area.width);
-            // A hovered toggle row lifts its background across the row, as a
-            // hovered tab does.
+            // A hovered toggle row lifts the background behind its text, as a
+            // hovered tab does, leaving the gap before a right-hand status.
             if Some(y) == hover.toggle_row {
-                let row = Rect::new(area.x, y, area.width, 1);
-                f.buffer_mut()
-                    .set_style(row, Style::default().bg(hover_bg(theme().surface)));
+                let style = Style::default().bg(hover_bg(theme().surface));
+                crate::render::paint(f.buffer_mut(), area.x, y, &text_runs(line), style);
             }
             if let Some((style, columns)) = line_fill(&entries[idx], index) {
                 let fill = Rect::new(
@@ -174,6 +173,29 @@ fn render_transcript(
             y += 1;
         }
     }
+}
+
+/// Columns of `line` that show text: runs of words, joined across single
+/// spaces, so a title and a right-aligned status are two runs.
+fn text_runs(line: &Line<'_>) -> Vec<std::ops::Range<u16>> {
+    use unicode_segmentation::UnicodeSegmentation;
+
+    let mut runs: Vec<std::ops::Range<u16>> = Vec::new();
+    let mut column = 0u16;
+    for span in &line.spans {
+        for grapheme in span.content.graphemes(true) {
+            let next = column + markdown::str_display_width(grapheme) as u16;
+            if !grapheme.trim().is_empty() {
+                match runs.last_mut() {
+                    // One space between words keeps them in one run.
+                    Some(run) if column <= run.end + 1 => run.end = next,
+                    _ => runs.push(column..next),
+                }
+            }
+            column = next;
+        }
+    }
+    runs
 }
 
 /// Keep line metadata beside `lines` after a running tool heading was
@@ -2796,9 +2818,21 @@ mod tests {
 
         draw(&mut terminal, &mut chat, &mut pane_render);
         let hit = pane_render.detail_toggle_areas[0].area;
+        // The text is lifted; the gap before the right-hand status is not.
         let highlighted = |terminal: &Terminal<TestBackend>, y: u16| {
             let buffer = terminal.backend().buffer();
-            (hit.x..hit.x + hit.width).all(|x| buffer[(x, y)].bg == hover_bg(theme().surface))
+            let lifted = |x: u16| buffer[(x, y)].bg == hover_bg(theme().surface);
+            let cells: Vec<&str> = (hit.x..hit.x + hit.width)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect();
+            let first = cells.iter().position(|cell| cell.trim() != "").unwrap();
+            let last = cells.iter().rposition(|cell| cell.trim() != "").unwrap();
+            let gap = (first..last)
+                .find(|&at| cells[at] == " " && cells[at + 1] == " ")
+                .expect("a gap before the status");
+            lifted(hit.x + first as u16)
+                && lifted(hit.x + last as u16)
+                && !lifted(hit.x + gap as u16 + 1)
         };
         assert!(
             !highlighted(&terminal, hit.y),
