@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- **A copy button on TUI code block headers** (`apps/tui/src/render/`,
+  `apps/tui/src/view/chat.rs`, `apps/tui/src/view/chat/tool_calls.rs`,
+  `apps/tui/src/update/chat/selection.rs`): every code header (an answer's code block, a
+  tool's code pane, `read_file` output) ends with a dimmed `copy` that lifts on hover; a
+  click copies exactly that block's code, without padding, header, line numbers, or a
+  trailing newline, through the same clipboard path as a selection. A header too narrow
+  for its label and the button keeps the label.
 - **Transcript selection and copy in the TUI** (`apps/tui/src/update/chat/selection.rs`,
   `apps/tui/src/clipboard.rs`, `apps/tui/src/render/overlay.rs`, `apps/tui/src/view/chat.rs`):
   dragging the mouse selects transcript text by content

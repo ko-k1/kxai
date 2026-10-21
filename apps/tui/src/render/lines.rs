@@ -14,6 +14,9 @@ pub(crate) struct Cell {
     pub(crate) width: usize,
     /// Projection bytes the cell shows; `None` for chrome.
     pub(crate) text: Option<Range<usize>>,
+    /// Projection bytes a click on this chrome cell copies (a code block's
+    /// `copy` button).
+    pub(crate) copies: Option<Range<usize>>,
 }
 
 impl Cell {
@@ -24,6 +27,7 @@ impl Cell {
             style,
             width,
             text: None,
+            copies: None,
         }
     }
 
@@ -39,6 +43,15 @@ impl Cell {
             style,
             width,
             text: None,
+            copies: None,
+        }
+    }
+
+    /// A chrome label that copies projection bytes `copies` when clicked.
+    pub(crate) fn button(symbol: &str, style: Style, copies: Range<usize>) -> Self {
+        Self {
+            copies: Some(copies),
+            ..Self::chrome(symbol, style)
         }
     }
 }
@@ -87,6 +100,7 @@ pub(crate) fn push_grapheme(
             style,
             width: grapheme_width(symbol),
             text: Some(text),
+            copies: None,
         }),
         Cow::Owned(shown) => {
             for symbol in shown.graphemes(true) {
@@ -95,6 +109,7 @@ pub(crate) fn push_grapheme(
                     style,
                     width: grapheme_width(symbol),
                     text: Some(text.clone()),
+                    copies: None,
                 });
             }
         }
@@ -108,11 +123,21 @@ pub struct Segment {
     pub text: Range<usize>,
 }
 
-/// What a view keeps beside a drawn line: its text map and style-only fill.
+/// A clickable label on a line: its columns and the projection bytes a
+/// click copies.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CopyButton {
+    pub columns: Range<u16>,
+    pub text: Range<usize>,
+}
+
+/// What a view keeps beside a drawn line: its text map, style-only fill, and
+/// copy button.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LineMeta {
     pub segments: Vec<Segment>,
     pub fill: Option<(Style, Range<u16>)>,
+    pub copy: Option<CopyButton>,
 }
 
 /// A drawable line plus the map from its content columns to projection text.
@@ -130,6 +155,7 @@ pub struct RenderedLine {
     /// WHY: filling them with space characters made every frame draw a
     /// grapheme per cell; styling a range costs a fraction of that.
     pub fill: Option<(Style, Range<u16>)>,
+    pub copy: Option<CopyButton>,
 }
 
 impl RenderedLine {
@@ -140,6 +166,7 @@ impl RenderedLine {
         let mut previous: Option<Range<usize>> = None;
         let mut column = 0u16;
         let mut fill = None;
+        let mut copy: Option<CopyButton> = None;
         for cell in cells {
             if cell.is_fill() {
                 let end = column.saturating_add(cell.width as u16);
@@ -154,6 +181,17 @@ impl RenderedLine {
                 _ => spans.push(Span::styled(cell.symbol.to_string(), cell.style)),
             }
             let end = column.saturating_add(cell.width as u16);
+            if let Some(copies) = &cell.copies {
+                match &mut copy {
+                    Some(button) if button.columns.end == column => button.columns.end = end,
+                    _ => {
+                        copy = Some(CopyButton {
+                            columns: column..end,
+                            text: copies.clone(),
+                        });
+                    }
+                }
+            }
             match &cell.text {
                 Some(text) => {
                     // A source grapheme drawn as several cells repeats its range.
@@ -180,6 +218,7 @@ impl RenderedLine {
             line: Line::from(spans),
             segments,
             fill,
+            copy,
         }
     }
 
@@ -202,6 +241,7 @@ impl RenderedLine {
             LineMeta {
                 segments: self.segments,
                 fill: self.fill,
+                copy: self.copy,
             },
         )
     }
@@ -216,6 +256,9 @@ impl RenderedLine {
         if let Some((_, columns)) = &mut self.fill {
             *columns = columns.start + shift..columns.end + shift;
         }
+        if let Some(button) = &mut self.copy {
+            button.columns = button.columns.start + shift..button.columns.end + shift;
+        }
         self
     }
 
@@ -223,6 +266,9 @@ impl RenderedLine {
     pub(crate) fn offset_text(mut self, bytes: usize) -> Self {
         for segment in &mut self.segments {
             segment.text = segment.text.start + bytes..segment.text.end + bytes;
+        }
+        if let Some(button) = &mut self.copy {
+            button.text = button.text.start + bytes..button.text.end + bytes;
         }
         self
     }
@@ -238,6 +284,7 @@ mod tests {
             style: Style::default(),
             width: crate::markdown::str_display_width(symbol),
             text: Some(text),
+            copies: None,
         }
     }
 

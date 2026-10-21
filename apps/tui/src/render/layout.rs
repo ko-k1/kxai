@@ -67,6 +67,7 @@ impl BlockLayout {
                     line,
                     segments,
                     fill: None,
+                    copy: None,
                 }
             })
             .collect();

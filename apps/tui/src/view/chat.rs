@@ -84,6 +84,15 @@ fn tool_call_is_expandable(entry: &crate::model::chat::ChatEntry) -> bool {
     )
 }
 
+/// Where the pointer rests over the transcript.
+#[derive(Clone, Copy)]
+struct TranscriptHover {
+    /// A hovered toggle row, highlighted across.
+    toggle_row: Option<u16>,
+    /// The hovered cell, which lifts a copy button under it.
+    cell: Option<ratatui::layout::Position>,
+}
+
 /// Draw the rows `scroll..` of the transcript from the entries in view.
 ///
 /// INVARIANT: every entry with a row in view is rendered at this width
@@ -95,7 +104,7 @@ fn render_transcript(
     entries: &[ChatEntryRenderCache],
     starts: &[usize],
     scroll: usize,
-    hovered_row: Option<u16>,
+    hover: TranscriptHover,
     selection: Option<(crate::render::Anchor, crate::render::Anchor)>,
 ) {
     if area.is_empty() {
@@ -115,7 +124,7 @@ fn render_transcript(
             f.buffer_mut().set_line(area.x, y, line, area.width);
             // A hovered toggle row lifts its background across the row, as a
             // hovered tab does.
-            if Some(y) == hovered_row {
+            if Some(y) == hover.toggle_row {
                 let row = Rect::new(area.x, y, area.width, 1);
                 f.buffer_mut()
                     .set_style(row, Style::default().bg(hover_bg(theme().surface)));
@@ -129,6 +138,26 @@ fn render_transcript(
                 )
                 .intersection(area);
                 f.buffer_mut().set_style(fill, *style);
+            }
+            // A hovered copy button lifts like a hovered toggle row.
+            if let Some(button) = entries[idx]
+                .meta
+                .get(index)
+                .and_then(|meta| meta.copy.as_ref())
+                .filter(|button| {
+                    hover.cell.is_some_and(|cell| {
+                        cell.y == y && button.columns.contains(&cell.x.saturating_sub(area.x))
+                    })
+                })
+            {
+                let style = Style::default().bg(hover_bg(theme().code_bg));
+                crate::render::paint(
+                    f.buffer_mut(),
+                    area.x,
+                    y,
+                    std::slice::from_ref(&button.columns),
+                    style,
+                );
             }
             if let Some(range) =
                 selection.and_then(|(from, to)| selected_bytes(idx, &entries[idx], from, to))
@@ -272,6 +301,32 @@ pub(crate) fn transcript_end_at(
         .find_map(|meta| meta.segments.first())
         .map_or(cache.projection.len(), |segment| segment.text.start);
     Some(at(idx, next..next))
+}
+
+/// The code a copy button under `position` copies, in the last frame's
+/// transcript.
+pub(crate) fn copy_button_at(
+    pane: &ChatPaneRenderState,
+    position: ratatui::layout::Position,
+) -> Option<String> {
+    let geometry = &pane.transcript;
+    if !geometry.area.contains(position) {
+        return None;
+    }
+    let row = geometry.scroll + usize::from(position.y - geometry.area.y);
+    let column = position.x - geometry.area.x;
+    let idx = transcript::entries_in(&geometry.entry_starts, row..row + 1).start;
+    let cache = pane.entry_caches.get(idx)?;
+    let meta = cache
+        .meta
+        .get(row.checked_sub(*geometry.entry_starts.get(idx)?)?)?;
+    let button = meta.copy.as_ref()?;
+    button
+        .columns
+        .contains(&column)
+        .then(|| cache.projection.get(button.text.clone()))
+        .flatten()
+        .map(str::to_string)
 }
 
 /// The text a pane's selection shows, laying out any entry in it that is
@@ -1477,7 +1532,10 @@ fn draw_chat_pane(
         &pane_render.entry_caches,
         &starts,
         scroll_pos,
-        hovered_toggle_row,
+        TranscriptHover {
+            toggle_row: hovered_toggle_row,
+            cell: pane_render.hovered_position,
+        },
         pane_render
             .selection
             .as_ref()

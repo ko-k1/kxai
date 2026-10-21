@@ -179,6 +179,8 @@ fn gutter_code_layout(
 
     let mut projection = String::new();
     let mut rows: Vec<Vec<Cell>> = Vec::new();
+    // WHY: the copy button copies the code, never the line numbers, which
+    // are chrome outside the projection.
     for (idx, raw_line) in code_lines.iter().enumerate() {
         let number = start_line.saturating_add(idx);
         let mut cells = Vec::new();
@@ -212,7 +214,8 @@ fn gutter_code_layout(
     if rows.is_empty() {
         rows.push(Vec::new());
     }
-    let mut rows = surface.frame(rows, avail);
+    let copies = 0..projection.len().saturating_sub(1);
+    let mut rows = surface.frame_with_copy(rows, avail, Some(copies));
     let footer_style = Style::default().fg(theme().muted_light);
     for line in footer.map_or_else(Vec::new, |footer| footer.lines().collect()) {
         rows.push(vec![Cell::chrome(line.to_string(), footer_style)]);
@@ -3003,7 +3006,8 @@ mod tests {
             .map(|line| shown(&line.line, 0..60))
             .collect();
         assert!(
-            rows.iter().any(|row| row.trim() == "src/lib.rs"),
+            rows.iter()
+                .any(|row| row.split_whitespace().collect::<Vec<_>>() == ["src/lib.rs", "copy"]),
             "{rows:?}"
         );
         assert!(

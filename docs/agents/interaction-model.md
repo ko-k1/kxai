@@ -199,7 +199,8 @@ arguments, diffs, and `read_file` output sit 2 columns in under its heading,
 a column short of the edge, set apart by a blank row above and below; the
 heading keeps the title and duration on the left and puts the status (such
 as `3 matches`) at the right. Each code background carries the language or
-path in a dimmed header; tool output sits on a tool background with a success
+path in a dimmed header that ends with a `copy` button, which copies exactly
+that block's code (no line numbers) when clicked; tool output sits on a tool background with a success
 or error accent bar, and prompts on the user background. Panes narrower than
 20 columns drop the indents.
 Each line maps its text columns to the entry's plain text (its Text

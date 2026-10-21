@@ -187,7 +187,7 @@ fn a_selection_into_a_code_surface_copies_text_without_chrome_at_any_width() {
             block
                 .lines
                 .iter()
-                .any(|line| shown(&line.line, 0..200).trim() == "rust")
+                .any(|line| shown(&line.line, 0..200).trim().starts_with("rust"))
         );
     }
 }
@@ -373,7 +373,10 @@ fn a_code_surface_has_no_border_glyphs_and_keeps_the_highlighting() {
         .iter()
         .map(|line| shown(&line.line, 0..40))
         .collect();
-    assert_eq!(rows[0].trim(), "rust");
+    assert_eq!(
+        rows[0].split_whitespace().collect::<Vec<_>>(),
+        ["rust", "copy"]
+    );
     for (row, line) in rows.iter().zip(&block.lines) {
         assert!(!row.contains(['▏', '▕', '▁', '▔', '┌', '│']), "{row:?}");
         // The background past the text is a style-only fill to the edge.
@@ -592,12 +595,12 @@ fn an_answer_code_block_fits_its_content_and_a_tool_code_pane_spans_the_width() 
     let profile = TerminalWidthProfile::PerCluster;
     let ends = |block: &BlockLayout| block.lines.iter().map(end).collect::<Vec<_>>();
 
-    // 2 columns in from the prose; the narrowest block still reads as one.
-    assert_eq!(ends(&layout("```\nx\n```\n", 40, profile)), vec![10, 10]);
-    // The label counts: `typescript` is wider than its code.
+    // 2 columns in from the prose; the header's label, gap, and `copy`
+    // set the narrowest width.
+    assert_eq!(ends(&layout("```\nx\n```\n", 40, profile)), vec![14, 14]);
     assert_eq!(
         ends(&layout("```typescript\nx\n```\n", 40, profile)),
-        vec![14, 14]
+        vec![20, 20]
     );
     // A line longer than the pane caps the block a column short of the edge.
     let long = format!("```\n{}\n```\n", "y".repeat(50));
@@ -675,7 +678,7 @@ fn code_blocks_and_tables_are_set_apart_by_one_blank_row() {
         vec![
             "Intro.",
             "",
-            "code",
+            "code  copy",
             "x",
             "",
             "┌─────┐",
@@ -690,4 +693,54 @@ fn code_blocks_and_tables_are_set_apart_by_one_blank_row() {
         ],
         "one blank row between blocks, never two"
     );
+}
+
+#[test]
+fn a_code_header_copy_button_copies_exactly_the_code() {
+    let profile = TerminalWidthProfile::PerCluster;
+    let code = "fn main() {\n    println!(\"a long line that wraps in a narrow pane\");\n}";
+    let block = layout(&format!("Intro.\n\n```rust\n{code}\n```\n"), 30, profile);
+    let (row, header) = block
+        .lines
+        .iter()
+        .enumerate()
+        .find(|(_, line)| line.copy.is_some())
+        .expect("the header has a copy button");
+    let button = header.copy.clone().unwrap();
+    assert_eq!(shown(&header.line, button.columns.clone()), "copy");
+    let fill_end = header
+        .fill
+        .as_ref()
+        .map_or(header.width(), |(_, columns)| usize::from(columns.end));
+    assert_eq!(
+        usize::from(button.columns.end) + 1,
+        fill_end,
+        "the button ends before the header's padding: {:?}",
+        shown(&header.line, 0..30)
+    );
+    // Wrapped rows join back; no padding, header, or trailing newline.
+    assert_eq!(&block.text[button.text.clone()], code);
+    assert!(
+        block
+            .lines
+            .iter()
+            .skip(row + 1)
+            .all(|line| line.copy.is_none())
+    );
+
+    // Indented, the button moves with the row.
+    let shifted = block.clone().prefixed(|_| ratatui::text::Span::raw("  "));
+    let moved = shifted.lines[row].copy.clone().unwrap();
+    assert_eq!(
+        moved.columns,
+        button.columns.start + 2..button.columns.end + 2
+    );
+
+    // A tool's code pane carries one too.
+    let pane = tool_code_layout("```json\n{}\n```", 40, profile);
+    let button = pane.lines[0].copy.clone().expect("a pane header button");
+    assert_eq!(&pane.text[button.text], "{}");
+    // Too narrow for the label and the button, the header keeps the label.
+    let narrow = layout("```typescript\nx\n```\n", 12, profile);
+    assert!(narrow.lines.iter().all(|line| line.copy.is_none()));
 }

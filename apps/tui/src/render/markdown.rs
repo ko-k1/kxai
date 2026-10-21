@@ -528,6 +528,7 @@ impl Walker {
             header_fg: theme.muted,
         };
         let highlighted = highlight_rows(code, lang, theme.code_bg);
+        let code_start = self.text.len();
         let mut line_cells = Vec::with_capacity(lines.len());
         for (idx, line) in lines.iter().enumerate() {
             // INVARIANT: the highlighter strips each line as `lines` does, so
@@ -562,21 +563,21 @@ impl Walker {
             self.text.push('\n');
             line_cells.push(cells);
         }
+        // The copy button takes the code without its last newline.
+        let copies = code_start..self.text.len().saturating_sub(1).max(code_start);
         let (available, indent) = self.inset(width);
         let block_width = if self.full_width_code {
             available
         } else {
-            // An answer's code block fits its longest line and its label,
-            // up to the width there is; longer lines wrap.
+            // An answer's code block fits its longest line and its header's
+            // label and copy button, up to the width there is; longer lines
+            // wrap.
             let longest = line_cells
                 .iter()
                 .map(|cells| cells.iter().map(|cell| cell.width).sum::<usize>())
                 .max()
                 .unwrap_or(0);
-            let label = surface
-                .header
-                .as_deref()
-                .map_or(0, crate::markdown::str_display_width);
+            let label = surface.header_with_copy_width();
             surface
                 .width_for(longest.max(label))
                 .max(MIN_CODE_WIDTH)
@@ -590,7 +591,7 @@ impl Walker {
         if rows.is_empty() {
             rows.push(Vec::new());
         }
-        let framed = surface.frame(rows, block_width);
+        let framed = surface.frame_with_copy(rows, block_width, Some(copies));
         self.push_inset_rows(framed, indent);
     }
 

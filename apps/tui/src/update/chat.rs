@@ -577,6 +577,14 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         }
     }
 
+    // A code block's copy button answers a click in every mouse mode that
+    // takes clicks.
+    if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left))
+        && selection::on_copy_button(app, target_tab, ev)
+    {
+        return;
+    }
+
     if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left))
         && app.render.mouse.mode == crate::app::MouseMode::Full
         && !scrollbar_area.contains(pos)

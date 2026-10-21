@@ -23,6 +23,22 @@ pub(super) fn dragging_tab(app: &App) -> Option<ChatTabId> {
     })
 }
 
+/// A left press on a code block's `copy` button in `tab`'s pane copies that
+/// block. Returns whether the press was on one.
+pub(super) fn on_copy_button(app: &mut App, tab: ChatTabId, ev: &MouseEvent) -> bool {
+    let position = Position::new(ev.column, ev.row);
+    let Some(code) = app
+        .render
+        .chat_panes
+        .get(&tab)
+        .and_then(|pane| crate::view::chat::copy_button_at(pane, position))
+    else {
+        return false;
+    };
+    app.copy_to_clipboard(tab, code);
+    true
+}
+
 /// A left press in `tab`'s pane: starts, extends, or clears its selection.
 /// Returns whether the press was on the transcript.
 pub(super) fn on_press(app: &mut App, tab: ChatTabId, ev: &MouseEvent) -> bool {
@@ -561,5 +577,68 @@ mod tests {
             "release does not copy"
         );
         assert_eq!(selected(&mut app, tab).as_deref(), Some("world and m"));
+    }
+
+    #[test]
+    fn a_click_on_a_code_header_copy_button_copies_that_code() {
+        use crate::model::chat::ToolActionState;
+
+        let read = ChatEntry {
+            kind: ChatEntryKind::ToolCall,
+            text: r#"[read_file] {"path":"src/a.rs","offset":7}"#.into(),
+            action: Some(ToolActionState::Finished {
+                duration: None,
+                succeeded: true,
+                output: "fn a() {}\nfn b() {}".into(),
+                expanded: true,
+            }),
+        };
+        let (mut app, tab) = app_with(
+            "selection-copy-button",
+            vec![entry(ChatEntryKind::AssistantToken, ANSWER), read],
+        );
+        let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
+        let buffer = draw(&mut terminal, &mut app);
+
+        // The first `copy` is the answer's code block, the second read_file's.
+        let first = cell_of(&buffer, "copy");
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), first);
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), first);
+        assert_eq!(
+            app.render.terminal_writes,
+            vec![crate::clipboard::osc52("let x = 1;").unwrap()]
+        );
+        assert!(
+            app.render.chat_panes[&tab].selection.is_none(),
+            "no selection"
+        );
+
+        app.render.terminal_writes.clear();
+        let (x, y) = first;
+        let mut second = None;
+        for row in y + 1..buffer.area.height {
+            let line: String = (0..buffer.area.width)
+                .map(|x| buffer[(x, row)].symbol())
+                .collect();
+            if let Some(at) = line.find("copy") {
+                assert!(line[..at].is_ascii());
+                second = Some((at as u16, row));
+                break;
+            }
+        }
+        let second = second.expect("read_file's header has a copy button");
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), second);
+        assert_eq!(
+            app.render.terminal_writes,
+            vec![crate::clipboard::osc52("fn a() {}\nfn b() {}").unwrap()],
+            "the code without its line numbers"
+        );
+
+        // Hovering the button lifts it.
+        mouse(&mut app, MouseEventKind::Moved, (x + 1, y));
+        let buffer = draw(&mut terminal, &mut app);
+        let lifted = crate::theme::hover_bg(crate::theme::theme().code_bg);
+        assert!((x..x + 4).all(|column| buffer[(column, y)].bg == lifted));
+        assert_ne!(buffer[(x - 2, y)].bg, lifted);
     }
 }
