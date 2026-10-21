@@ -41,3 +41,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-21 | task | status line shows ~-shortened dir and git branch (read from HEAD, worktree-aware) on the right; gate passed | used: verify-change | helped: - | misled: - | changed: -
 - 2026-10-21 | curate | proposed promoting L3 into rules/rust | used: - | helped: - | misled: - | changed: P5
 - 2026-10-21 | task | feat(tui): append chat messages to the session log instead of rewriting it | used: plan-change, rules/compatibility, rules/docs, rules/git, rules/rust, update-docs, verify-change | helped: rules/compatibility, verify-change | misled: - | changed: -
+- 2026-10-22 | task | feat(tui): search the transcript with ctrl+f | used: plan-change, rules/docs, rules/git, rules/rust, update-docs, verify-change | helped: plan-change, verify-change | misled: - | changed: -
