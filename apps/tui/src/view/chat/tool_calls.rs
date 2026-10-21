@@ -98,10 +98,9 @@ pub(super) fn render_tool_call_block(
         };
         layout.append(match part {
             ToolPart::Lines(rows) => BlockLayout::text_lines(rows),
-            ToolPart::Code { label, text } => MarkdownLayoutCache::default().layout(
+            ToolPart::Code { label, text } => crate::render::tool_code_layout(
                 &fenced(&label, &text),
                 avail,
-                markdown::MarkdownRenderMode::Final,
                 TerminalWidthProfile::default(),
             ),
             ToolPart::GutterCode {

@@ -1,4 +1,4 @@
-//! Surfaces: a full-width background with padding instead of border glyphs.
+//! Surfaces: a background with padding instead of border glyphs.
 
 use ratatui::style::{Color, Modifier, Style};
 
@@ -24,6 +24,11 @@ impl Surface {
         width
             .saturating_sub(usize::from(self.accent.is_some()) + 2 * PADDING)
             .max(1)
+    }
+
+    /// The width that fits `content` columns of content.
+    pub(crate) fn width_for(&self, content: usize) -> usize {
+        content + usize::from(self.accent.is_some()) + 2 * PADDING
     }
 
     /// Frame `rows` to exactly `width` columns: accent, padding, content on

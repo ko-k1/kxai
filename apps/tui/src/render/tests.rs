@@ -380,7 +380,7 @@ fn a_code_surface_has_no_border_glyphs_and_keeps_the_highlighting() {
         let (style, columns) = line.fill.clone().expect("a Surface row fills");
         assert_eq!(style.bg, Some(theme().code_bg));
         assert_eq!(usize::from(columns.start), line.width());
-        assert_eq!(columns.end, 40, "a Surface fills the width");
+        assert_eq!(columns.end, 14, "the Surface fits the code and its padding");
     }
     assert_eq!(block.text, "fn main() {}\n");
 
@@ -577,4 +577,74 @@ fn copy_shown_keeps_drawn_text_and_leaves_hidden_text_out() {
         },
     );
     assert_eq!(joined, "= 1;\nFirst");
+}
+
+#[test]
+fn an_answer_code_block_fits_its_content_and_a_tool_code_pane_spans_the_width() {
+    let end = |line: &RenderedLine| {
+        line.fill
+            .as_ref()
+            .map_or(line.width(), |(_, columns)| usize::from(columns.end))
+    };
+    let profile = TerminalWidthProfile::PerCluster;
+    let ends = |block: &BlockLayout| block.lines.iter().map(end).collect::<Vec<_>>();
+
+    // The narrowest block still reads as one.
+    assert_eq!(ends(&layout("```\nx\n```\n", 40, profile)), vec![8, 8]);
+    // The label counts: `typescript` is wider than its code.
+    assert_eq!(
+        ends(&layout("```typescript\nx\n```\n", 40, profile)),
+        vec![12, 12]
+    );
+    // A line longer than the pane caps the block and wraps.
+    let long = format!("```\n{}\n```\n", "y".repeat(50));
+    let block = layout(&long, 30, profile);
+    assert!(block.lines.len() > 2, "the long line wraps");
+    assert!(ends(&block).iter().all(|&end| end == 30));
+    assert_eq!(block.text, format!("{}\n", "y".repeat(50)));
+
+    let pane = tool_code_layout("```json\n{}\n```", 40, profile);
+    assert_eq!(ends(&pane), vec![40, 40]);
+    assert_eq!(pane.text, "{}\n");
+}
+
+#[test]
+fn a_table_has_an_outer_box_and_copies_only_its_cells() {
+    let block = layout(
+        "| a | b |\n|---|---|\n| 1 | 2 |\n",
+        40,
+        TerminalWidthProfile::PerCluster,
+    );
+    let rows: Vec<String> = block
+        .lines
+        .iter()
+        .map(|line| shown(&line.line, 0..40).trim_end().to_string())
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            "┌─────┬─────┐",
+            "│ a   │ b   │",
+            "├─────┼─────┤",
+            "│ 1   │ 2   │",
+            "└─────┴─────┘"
+        ]
+    );
+    let metas: Vec<LineMeta> = block
+        .lines
+        .iter()
+        .map(|line| line.clone().split().1)
+        .collect();
+    let all = copy_shown(
+        &[(&block.text, &metas)],
+        Anchor {
+            block: 0,
+            offset: 0,
+        },
+        Anchor {
+            block: 0,
+            offset: block.text.len(),
+        },
+    );
+    assert_eq!(all, "a\tb\n1\t2");
 }

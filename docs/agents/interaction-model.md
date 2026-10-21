@@ -190,11 +190,13 @@ sequences) is drawn with its trailing cells blanked first, the trailing cells
 ratatui's diff sends after it dropped, and an explicit cursor move past it, so
 terminals that size it differently keep their rows aligned while scrolling.
 Every entry lays out as Render Blocks
-([ADR-0011](../adr/0011-tui-render-blocks.md)): code blocks, tool arguments,
-and `read_file` output sit on a full-width code background with the language
-or path in a dimmed header, tool output on a tool background with a
-success or error accent bar, and prompts on the user background; tables keep
-a header rule, column separators, and striped rows without an outer box.
+([ADR-0011](../adr/0011-tui-render-blocks.md)): an answer's code block sits
+on a code background as wide as its longest line or label (at least 8
+columns, at most the pane; longer lines wrap), tool arguments, diffs, and
+`read_file` output on a full-width one, each with the language or path in a
+dimmed header; tool output sits on a tool background with a success or error
+accent bar, and prompts on the user background; tables keep their box,
+header rule, column separators, and striped rows.
 Each line maps its text columns to the entry's plain text (its Text
 Projection). Dragging the mouse over the transcript selects that text, not
 screen cells: the selection stays on its text while the transcript scrolls,

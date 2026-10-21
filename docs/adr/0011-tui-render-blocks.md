@@ -17,7 +17,8 @@ checks passing. Two checks were open at acceptance: the terminal width probe
 had not been run, and the spike's code was larger than the paths it replaces
 until they are deleted. The renderer replaced the line renderer on
 2026-10-21 and the old paths were deleted; selection and copy (decisions 5,
-6, and 8 without `/export`) followed the same day. Revised before acceptance on 2026-10-20:
+6, and 8 without `/export`) followed the same day. Revised on 2026-10-21:
+an answer's code block fits its content and tables keep their box. Revised before acceptance on 2026-10-20:
 blocks lay out to ratatui lines instead of a custom cell grid, and
 selection, copy, and search were added.
 
@@ -87,11 +88,14 @@ had none.
    laid out again at the same width, and a streaming answer re-lays out only
    its unfinished tail, using the top-level split `markdown/blocks.rs`
    already performs. The syntect line cache is reused unchanged.
-4. **Surfaces replace borders.** A Surface fills a block's full width with a
-   background, adds one column of padding on each side, and may carry a
-   dimmed header line and a one-column accent bar. No box-drawing glyphs.
-   Code blocks keep today's highlighting and wrapping on a code Surface with
-   the language in the header. Tool output, user messages, thoughts, and
+4. **Surfaces replace borders around code and output.** A Surface fills a
+   block's width with a background, adds one column of padding on each side,
+   and may carry a dimmed header line and a one-column accent bar, with no
+   box-drawing glyphs. Code blocks keep today's highlighting and wrapping on
+   a code Surface with the language in the header; an answer's code block is
+   as wide as its longest line or label (at least 8 columns, at most the
+   width), as before, while a tool's code pane spans the width. Tables keep
+   their box-drawn border, separators, and header rule. Tool output, user messages, thoughts, and
    errors each get their own Surface; a tool's accent shows pending, success,
    or error. Assistant prose stays on the default background. The theme gains
    `surface.{user,code,tool,tool_error,thinking}` tokens with 256-color

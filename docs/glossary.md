@@ -331,7 +331,7 @@ Future, not dormant production code.
 
 **Suspension** — A paused agent state that preserves state and snapshot without consuming execution resources.
 
-**Surface** — *(Future, accepted in [ADR-0011](adr/0011-tui-render-blocks.md))* A TUI block style that fills the block's full width with a background, pads it by one column on each side, and may add a dimmed header and an accent bar, in place of border glyphs.
+**Surface** — *(Future, accepted in [ADR-0011](adr/0011-tui-render-blocks.md))* A TUI block style that fills a block's width with a background, pads it by one column on each side, and may add a dimmed header and an accent bar, in place of border glyphs.
 
 **SystemError** — The top-level error type encompassing all system errors (Task, Agent, Repository, LLM, etc.).
 

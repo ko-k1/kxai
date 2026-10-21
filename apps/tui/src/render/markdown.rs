@@ -43,6 +43,10 @@ struct Table {
     in_head: bool,
 }
 
+/// The narrowest an answer's code block gets, so a one-word block still
+/// reads as a block.
+const MIN_CODE_WIDTH: usize = 8;
+
 /// One markdown walk: the projection always, rows when it has a width.
 #[derive(Debug, Default)]
 pub(crate) struct Walker {
@@ -64,6 +68,9 @@ pub(crate) struct Walker {
     literal_html: bool,
     /// Rows precede this walk (a heading then starts with a blank row).
     preceded: bool,
+    /// Code Surfaces span the whole width instead of fitting their content
+    /// (a tool's code pane, not an answer's code block).
+    full_width_code: bool,
 }
 
 impl Walker {
@@ -74,6 +81,12 @@ impl Walker {
             preceded,
             ..Self::default()
         }
+    }
+
+    /// Code Surfaces span the whole width (see `full_width_code`).
+    pub(crate) fn full_width_code(mut self) -> Self {
+        self.full_width_code = true;
+        self
     }
 
     pub(crate) fn render(&mut self, source: &str) {
@@ -468,10 +481,8 @@ impl Walker {
             header: Some(lang.unwrap_or("code").to_string()),
             header_fg: theme.muted,
         };
-        let block_width = self.block_width(width);
-        let content_width = surface.content_width(block_width);
         let highlighted = highlight_rows(code, lang, theme.code_bg);
-        let mut rows = Vec::new();
+        let mut line_cells = Vec::with_capacity(lines.len());
         for (idx, line) in lines.iter().enumerate() {
             // INVARIANT: the highlighter strips each line as `lines` does, so
             // its spans spell the line; a mismatch falls back to plain text.
@@ -503,8 +514,33 @@ impl Walker {
                 ),
             }
             self.text.push('\n');
-            rows.extend(wrap_graphemes(cells, content_width));
+            line_cells.push(cells);
         }
+        let available = self.block_width(width);
+        let block_width = if self.full_width_code {
+            available
+        } else {
+            // An answer's code block fits its longest line and its label,
+            // up to the width there is; longer lines wrap.
+            let longest = line_cells
+                .iter()
+                .map(|cells| cells.iter().map(|cell| cell.width).sum::<usize>())
+                .max()
+                .unwrap_or(0);
+            let label = surface
+                .header
+                .as_deref()
+                .map_or(0, crate::markdown::str_display_width);
+            surface
+                .width_for(longest.max(label))
+                .max(MIN_CODE_WIDTH)
+                .min(available)
+        };
+        let content_width = surface.content_width(block_width);
+        let mut rows: Vec<Vec<Cell>> = line_cells
+            .into_iter()
+            .flat_map(|cells| wrap_graphemes(cells, content_width))
+            .collect();
         if rows.is_empty() {
             rows.push(Vec::new());
         }
@@ -536,12 +572,18 @@ impl Walker {
                 widths[idx] = widths[idx].max(cell_width);
             }
         }
-        // WHY: `fit_table_width` reserves the boxed table's 3 * cols + 1
-        // border columns; this table only has 3 * (cols - 1) separator
-        // columns, four fewer.
-        fit_table_width(&mut widths, self.block_width(width) + 4);
+        fit_table_width(&mut widths, self.block_width(width));
         let border = Style::default().fg(theme().table_border);
-        let mut rows = Vec::new();
+        // A horizontal border: `left`, each column's run of `─`, `cross`
+        // between columns, and `right`.
+        let rule = |left: &str, cross: &str, right: &str| {
+            let runs: Vec<String> = widths.iter().map(|width| "─".repeat(width + 2)).collect();
+            vec![Cell::chrome(
+                format!("{left}{}{right}", runs.join(cross)),
+                border,
+            )]
+        };
+        let mut rows = vec![rule("┌", "┬", "┐")];
         let mut body_rows = 0usize;
         for (row, head) in table.rows {
             // Every second body row is striped across the table's width.
@@ -564,42 +606,39 @@ impl Walker {
                 .collect();
             let height = parts.iter().map(Vec::len).max().unwrap_or(1).max(1);
             for line in 0..height {
-                let mut out = Vec::new();
+                let mut out = vec![Cell::chrome("│", border)];
                 for (idx, part) in parts.iter().enumerate() {
                     if idx > 0 {
-                        out.push(Cell::chrome(" │ ", border));
+                        out.push(Cell::chrome("│", border));
                     }
+                    // A cell is padded to its column, so a stripe spans the
+                    // table between the borders.
+                    let mut cell = vec![Cell::chrome(" ", Style::default())];
                     let cells = part.get(line).cloned().unwrap_or_default();
                     let used: usize = cells.iter().map(|cell| cell.width).sum();
-                    out.extend(cells);
-                    // A striped row pads its last cell too, so the stripe
-                    // spans the whole table.
-                    if widths[idx] > used && (idx + 1 < cols || stripe.is_some()) {
-                        out.push(Cell::chrome(
-                            " ".repeat(widths[idx] - used),
-                            Style::default(),
-                        ));
-                    }
-                }
-                if let Some(stripe) = stripe {
-                    for cell in &mut out {
-                        // Inline code keeps its own background.
-                        if cell.style.bg.is_none() {
-                            cell.style = cell.style.bg(stripe);
+                    cell.extend(cells);
+                    cell.push(Cell::chrome(
+                        " ".repeat(widths[idx].saturating_sub(used) + 1),
+                        Style::default(),
+                    ));
+                    if let Some(stripe) = stripe {
+                        for cell in &mut cell {
+                            // Inline code keeps its own background.
+                            if cell.style.bg.is_none() {
+                                cell.style = cell.style.bg(stripe);
+                            }
                         }
                     }
+                    out.extend(cell);
                 }
+                out.push(Cell::chrome("│", border));
                 rows.push(out);
             }
             if head {
-                let rule = widths
-                    .iter()
-                    .map(|width| "─".repeat(*width))
-                    .collect::<Vec<_>>()
-                    .join("─┼─");
-                rows.push(vec![Cell::chrome(rule, border)]);
+                rows.push(rule("├", "┼", "┤"));
             }
         }
+        rows.push(rule("└", "┴", "┘"));
         self.push_block_rows(rows);
     }
 

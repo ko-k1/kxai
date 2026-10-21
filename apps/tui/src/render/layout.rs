@@ -278,6 +278,26 @@ pub fn markdown_projection(text: &str, mode: MarkdownRenderMode) -> String {
     walker.text
 }
 
+/// A tool's code pane, such as its arguments: markdown whose code blocks
+/// span the whole width, where an answer's code block fits its content.
+pub fn tool_code_layout(text: &str, width: usize, profile: TerminalWidthProfile) -> BlockLayout {
+    let Some(source) = prepare_source(text, MarkdownRenderMode::Final) else {
+        return BlockLayout::default();
+    };
+    let mut walker = Walker::new(Some(width), profile, false).full_width_code();
+    walker.render(&source);
+    let mut out = BlockLayout {
+        lines: walker
+            .rows
+            .iter()
+            .map(|row| RenderedLine::from_cells(row))
+            .collect(),
+        text: walker.text,
+    };
+    trim_blank_edges(&mut out.lines);
+    out
+}
+
 /// Tool output on a tool Surface whose accent shows success or failure.
 pub fn tool_output_layout(
     text: &str,

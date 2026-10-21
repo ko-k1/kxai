@@ -148,11 +148,12 @@
   borders** (`apps/tui/src/render/`, `apps/tui/src/view/chat.rs`,
   `apps/tui/src/view/chat/{messages,tool_calls}.rs`, `apps/tui/src/markdown/`,
   `apps/tui/src/app/state.rs`): every transcript entry now lays out as Render Blocks
-  ([ADR-0011](docs/adr/0011-tui-render-blocks.md)). Code blocks, tool arguments, and
-  `read_file` output sit on a full-width code background with the language or path in a
-  dimmed header and no `▁▏▕▔` frame; tool output sits on a tool background with a green
-  or red accent bar; prompts keep their user background. Tables lose their outer box
-  but keep the header rule, column separators, and striped rows. Each line now knows
+  ([ADR-0011](docs/adr/0011-tui-render-blocks.md)). Code blocks sit on a code
+  background as wide as their longest line or label (at least 8 columns, at most the
+  pane), and tool arguments, diffs, and `read_file` output on a full-width one, each with
+  the language or path in a dimmed header and no `▁▏▕▔` frame; tool output sits on a
+  tool background with a green or red accent bar; prompts keep their user background.
+  Tables keep their box, header rule, column separators, and striped rows. Each line now knows
   which text it shows, the groundwork for in-app selection, copy, and search; layout
   is equal or faster than before (a large answer 3.40 → 0.56 ms, restoring 32 answers
   5.10 → 2.82 ms). The old line renderer (`markdown/blocks.rs` and the `Renderer` in
