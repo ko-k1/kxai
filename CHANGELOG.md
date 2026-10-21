@@ -155,8 +155,9 @@
   transcript starts at the pane's top row and gains that row. Dragging a selection on
   the transcript's first or last row now scrolls it, since there may be no row beyond.
 - **A hovered tool toggle row is highlighted instead of underlined**
-  (`apps/tui/src/view/chat.rs`): the row that opens or closes a tool's details lifts its
-  background across the transcript width, as a hovered tab does.
+  (`apps/tui/src/view/chat.rs`): the row that opens or closes a tool's details lifts the
+  background behind its text, as a hovered tab does: the title and the right-hand status
+  each as one run, the gap between them left plain.
 - **The TUI transcript draws code and tool output on background Surfaces instead of
   borders** (`apps/tui/src/render/`, `apps/tui/src/view/chat.rs`,
   `apps/tui/src/view/chat/{messages,tool_calls}.rs`, `apps/tui/src/markdown/`,

@@ -30,3 +30,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-21 | task | Dropped the chat pane title row; edge-row drag scroll; clipboard exit status race fixed; gate passed, 529 tests | used: verify-change | helped: - | misled: - | changed: -
 - 2026-10-21 | task | Hovered tool toggle row highlights instead of underline; gate passed, 529 tests | used: verify-change | helped: - | misled: - | changed: -
 - 2026-10-21 | task | Copy button on code block headers; gate passed, 531 tests | used: L3, verify-change | helped: - | misled: - | changed: -
+- 2026-10-21 | task | Tool toggle hover highlights only text runs; gate passed, 531 tests | used: verify-change | helped: - | misled: - | changed: -
