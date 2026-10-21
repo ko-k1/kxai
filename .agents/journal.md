@@ -43,3 +43,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-21 | task | feat(tui): append chat messages to the session log instead of rewriting it | used: plan-change, rules/compatibility, rules/docs, rules/git, rules/rust, update-docs, verify-change | helped: rules/compatibility, verify-change | misled: - | changed: -
 - 2026-10-22 | task | feat(tui): search the transcript with ctrl+f | used: plan-change, rules/docs, rules/git, rules/rust, update-docs, verify-change | helped: plan-change, verify-change | misled: - | changed: -
 - 2026-10-22 | task | feat(tui): one-row status bar with an opt-in developer row | used: rules/compatibility, rules/rust, update-docs, verify-change | helped: rules/compatibility | misled: - | changed: -
+- 2026-10-22 | task | feat(tui): export the transcript to a pager or a file | used: L1, L3, plan-change, rules/git, verify-change | helped: L1, L3 | misled: - | changed: L6

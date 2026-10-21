@@ -11,4 +11,5 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - L2: Test TUI terminal-output changes by replaying frame diffs against a non-blank previous frame on both per-cluster and per-code-point terminal models (runtime/terminal_model.rs); a diff from a blank screen hides trailing-cell bugs.
 - L5: Apply a user's visual instruction only to the elements they named ("remove code block borders" did not cover tables), and check a redesign against the old renderer's widths before deleting it.
 - P5: .agents/rules/rust.md: promote L3 into the I/O section as 'Make multi-line source edits with an exact-match edit tool, not perl -0pi. Reason: an escaped pipe delimiter turns into regex alternation and rewrites matches across the whole file.' and remove L3 from AGENTS.md Learned — helped 3x in 7 uses, never misled
+- L6: Drive the TUI from tmux send-keys one key per call about 150 ms apart: text and Enter within 50 ms count as a paste, so Enter inserts a newline instead of sending.
 <!-- pending:end -->
