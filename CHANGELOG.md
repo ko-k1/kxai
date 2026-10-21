@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **Keyboard transcript mode in the TUI** (`apps/tui/src/update/chat/transcript_mode.rs`,
+  `apps/tui/src/view/chat.rs`, `apps/tui/src/view/chat/overlays.rs`,
+  `apps/tui/src/update/chat/search.rs`): `Ctrl+O` swaps the composer for a Transcript bar,
+  keeping the draft, and gives the keys to a highlighted row cursor the transcript scrolls
+  to follow ([ADR-0011](docs/adr/0011-tui-render-blocks.md) P4). `j`/`k`, `Ctrl+D`/`Ctrl+U`,
+  `PageDown`/`PageUp`, and `g`/`G` move it; `v` selects whole rows and `y` copies them (or
+  the cursor row) and closes the mode; `/` opens the Find bar, whose `Esc` returns to the
+  mode with the matches kept for `n`/`N`, which move the cursor onto each match. `Esc`
+  clears a selection, then closes the mode. The help overlay lists `Ctrl+F`, `Ctrl+O`, and
+  the mode's keys.
 - **`/export` in the TUI** (`apps/tui/src/export.rs`, `apps/tui/src/update/chat/slash.rs`,
   `apps/tui/src/runtime.rs`): `/export` opens the whole transcript in `$PAGER` (`less`
   when unset, `more` on Windows), releasing the terminal while the pager runs and taking

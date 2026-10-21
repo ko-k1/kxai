@@ -57,6 +57,8 @@ pub struct Theme {
     pub search_match: Color,
     /// Background of the current transcript search match.
     pub search_current: Color,
+    /// Background of the transcript mode's cursor row.
+    pub cursor_line: Color,
     pub logo_start: Color,
     pub logo_end: Color,
 }
@@ -111,6 +113,7 @@ impl Theme {
             selection: mix_colors(palette.selected, palette.accent, 35),
             search_match: mix_colors(palette.background, palette.warn, 30),
             search_current: mix_colors(palette.background, palette.warn, 65),
+            cursor_line: mix_colors(palette.selected, palette.accent, 18),
             logo_start: palette.accent_alt,
             logo_end: palette.accent,
         }

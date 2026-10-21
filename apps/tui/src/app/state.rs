@@ -274,6 +274,25 @@ pub struct ChatPaneRenderState {
     pub last_press: Option<(std::time::Instant, ratatui::layout::Position, u8)>,
     /// The open search bar, if any (ADR-0011 decision 7).
     pub search: Option<TranscriptSearch>,
+    /// The keyboard transcript mode (`Ctrl+O`), if open.
+    pub transcript_mode: Option<TranscriptMode>,
+}
+
+/// A transcript row: an entry and a row of its layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TranscriptRow {
+    pub entry: usize,
+    pub line: usize,
+}
+
+/// The keyboard transcript mode: a row cursor the viewport follows, and the
+/// row `v` started a selection on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TranscriptMode {
+    pub cursor: TranscriptRow,
+    pub mark: Option<TranscriptRow>,
+    /// The cursor moved: the next frame scrolls it into view.
+    pub reveal: bool,
 }
 
 /// Text for the pager, and the pane told how it went.
@@ -301,6 +320,9 @@ pub struct TranscriptSearch {
     pub matched_query: Option<String>,
     /// Every entry has its text; until then matches grow over frames.
     pub complete: bool,
+    /// The bar was closed in transcript mode: matches stay highlighted for
+    /// `n`/`N`, and keys go to the mode.
+    pub parked: bool,
     /// Per entry: the search key and width its text was built for, and the
     /// text (the entry's projection with every collapsible part expanded).
     pub texts: Vec<Option<(u64, usize, String)>>,
@@ -392,6 +414,7 @@ impl Default for ChatPaneRenderState {
             selection: None,
             last_press: None,
             search: None,
+            transcript_mode: None,
         }
     }
 }
