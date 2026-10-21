@@ -78,8 +78,10 @@ pub(super) fn on_drag_or_release(app: &mut App, tab: ChatTabId, ev: &MouseEvent)
     let position = Position::new(ev.column, ev.row);
     match ev.kind {
         MouseEventKind::Drag(MouseButton::Left) => {
-            // Past the top or bottom edge the transcript scrolls a row a move
-            // and the selection keeps growing into the new rows.
+            // On or past the top or bottom row the transcript scrolls a row a
+            // move and the selection keeps growing into the new rows.
+            // WHY: the transcript can start at the screen's top row, where
+            // there is nothing above to drag into.
             let area = app
                 .render
                 .chat_panes
@@ -91,10 +93,10 @@ pub(super) fn on_drag_or_release(app: &mut App, tab: ChatTabId, ev: &MouseEvent)
                 .and_then(|workspace| workspace.tab_mut(tab))
                 .map(|tab| {
                     let chat = &mut tab.chat;
-                    if position.y < area.y {
+                    if position.y <= area.y {
                         chat.auto_scroll = false;
                         chat.scroll = chat.scroll.saturating_sub(1);
-                    } else if position.y >= area.bottom() {
+                    } else if position.y + 1 >= area.bottom() {
                         chat.scroll = (chat.scroll + 1).min(chat.max_scroll);
                         chat.auto_scroll = chat.scroll >= chat.max_scroll;
                     }

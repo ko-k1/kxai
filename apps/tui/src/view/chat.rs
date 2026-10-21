@@ -1187,15 +1187,9 @@ fn draw_chat_pane(
     let width = chat_area.width;
 
     // WHY: A blank one-cell gutter replaces the frame so the transcript keeps
-    // its spacing (and geometry) without drawing border lines.
-    let msg_block = Block::default()
-        .padding(Padding::new(1, 1, 0, 1))
-        .title(" Chat ")
-        .title_style(
-            Style::default()
-                .fg(theme().accent)
-                .add_modifier(Modifier::BOLD),
-        );
+    // its spacing (and geometry) without drawing border lines; with no title
+    // row, the transcript starts at the pane's top.
+    let msg_block = Block::default().padding(Padding::new(1, 1, 0, 1));
 
     f.render_widget(&msg_block, chat_area);
 
@@ -1776,7 +1770,7 @@ mod tests {
             })
             .unwrap();
 
-        assert_eq!(pane_render.scrollbar_area, Rect::new(58, 1, 1, 6));
+        assert_eq!(pane_render.scrollbar_area, Rect::new(58, 0, 1, 7));
         assert_eq!(
             terminal.backend().buffer()[(58, 7)].symbol(),
             " ",
@@ -1826,7 +1820,11 @@ mod tests {
         let buffer = terminal.backend().buffer();
         // Transcript pane is rows 0..9; the 3-row input box sits below it.
         let text = terminal_text(&terminal, 40, 9);
-        assert!(text.contains("Chat"), "title row stays: {text:?}");
+        assert!(!text.contains("Chat"), "no title row: {text:?}");
+        assert!(
+            text.lines().next().is_some_and(|row| row.contains("reply")),
+            "the transcript starts at the top row: {text:?}"
+        );
         assert!(text.contains("reply"), "content still renders: {text:?}");
         for y in 0..9u16 {
             for x in [0, 39] {
@@ -1949,7 +1947,8 @@ mod tests {
         width: u16,
     ) -> Vec<String> {
         let buffer = terminal.backend().buffer();
-        (1..=chat.viewport_rows as u16)
+        // The transcript starts at the pane's top row.
+        (0..chat.viewport_rows as u16)
             .map(|y| {
                 (0..width.saturating_sub(3))
                     .map(|x| buffer[(x, y)].symbol())
@@ -3513,7 +3512,7 @@ mod tests {
             second_sticky.contains("> second prompt"),
             "sticky row should show the most recently scrolled-past prompt: {second_sticky:?}"
         );
-        assert_eq!(terminal.backend().buffer()[(1, 1)].symbol(), ">");
+        assert_eq!(terminal.backend().buffer()[(1, 0)].symbol(), ">");
         assert_eq!(
             pane_render.sticky_user_msg_scroll_target,
             Some(4),
@@ -3546,7 +3545,7 @@ mod tests {
             first_sticky.contains("> first prompt"),
             "sticky row should switch to the older prompt: {first_sticky:?}"
         );
-        assert_eq!(terminal.backend().buffer()[(1, 1)].symbol(), ">");
+        assert_eq!(terminal.backend().buffer()[(1, 0)].symbol(), ">");
         assert_eq!(
             pane_render.sticky_user_msg_scroll_target,
             Some(0),
@@ -3597,7 +3596,7 @@ mod tests {
         chat.scroll = 2;
         draw(&mut terminal, &mut chat, &mut pane_render);
         assert_eq!(
-            terminal.backend().buffer()[(1, 1)].symbol(),
+            terminal.backend().buffer()[(1, 0)].symbol(),
             " ",
             "no sticky row when the most recent prompt is only partially scrolled off"
         );

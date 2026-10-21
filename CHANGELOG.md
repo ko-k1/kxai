@@ -144,6 +144,9 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The TUI chat pane drops its ` Chat ` title row** (`apps/tui/src/view/chat.rs`): the
+  transcript starts at the pane's top row and gains that row. Dragging a selection on
+  the transcript's first or last row now scrolls it, since there may be no row beyond.
 - **The TUI transcript draws code and tool output on background Surfaces instead of
   borders** (`apps/tui/src/render/`, `apps/tui/src/view/chat.rs`,
   `apps/tui/src/view/chat/{messages,tool_calls}.rs`, `apps/tui/src/markdown/`,
