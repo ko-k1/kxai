@@ -372,6 +372,8 @@ pub struct ChatEntryRenderCache {
 
 pub struct ToolHeadingRenderCache {
     pub content: Vec<Span<'static>>,
+    /// Drawn at the heading's right edge, such as `3 matches`.
+    pub status: Option<String>,
     pub line_count: usize,
 }
 

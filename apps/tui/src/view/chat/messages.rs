@@ -106,12 +106,25 @@ pub(super) fn render_tool_output_block(
     text: &str,
     avail: usize,
 ) -> crate::render::BlockLayout {
-    crate::render::tool_output_layout(
+    use crate::render::BlockLayout;
+
+    // Indented and set apart like a tool call's body (`tool_body_inset`).
+    let (indent, width) = super::tool_calls::tool_body_inset(avail.max(4));
+    let output = crate::render::tool_output_layout(
         text,
         succeeded,
-        avail.max(4),
+        width,
         crate::render::TerminalWidthProfile::default(),
-    )
+    );
+    let blank = || BlockLayout::chrome(vec![Line::default()]);
+    let mut layout = blank();
+    layout.append(if indent > 0 {
+        output.prefixed(|_| Span::raw(" ".repeat(indent)))
+    } else {
+        output
+    });
+    layout.append(blank());
+    layout
 }
 
 /// A prompt on the user Surface (ADR-0011): the `> ` marker and padding are

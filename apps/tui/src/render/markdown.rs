@@ -47,6 +47,13 @@ struct Table {
 /// reads as a block.
 const MIN_CODE_WIDTH: usize = 8;
 
+/// An answer's code blocks and tables sit this far in from its prose, with
+/// a column free at the right, once the block is at least `INSET_MIN_WIDTH`
+/// wide; a narrower one keeps every column for content.
+const INSET_LEFT: usize = 2;
+const INSET_RIGHT: usize = 1;
+const INSET_MIN_WIDTH: usize = 20;
+
 /// One markdown walk: the projection always, rows when it has a width.
 #[derive(Debug, Default)]
 pub(crate) struct Walker {
@@ -142,7 +149,9 @@ impl Walker {
         match tag {
             Tag::Heading { level, .. } => {
                 self.flush();
-                if self.preceded || !self.rows.is_empty() {
+                if (self.preceded || !self.rows.is_empty())
+                    && self.rows.last().is_none_or(|row| !row.is_empty())
+                {
                     self.rows.push(Vec::new());
                 }
                 self.inline.heading = Some(level);
@@ -440,6 +449,43 @@ impl Walker {
         }
     }
 
+    /// Columns an inset block (code, table) may use, and its left indent.
+    fn inset(&self, width: usize) -> (usize, usize) {
+        let available = self.block_width(width);
+        if self.full_width_code || available < INSET_MIN_WIDTH {
+            (available, 0)
+        } else {
+            (available - INSET_LEFT - INSET_RIGHT, INSET_LEFT)
+        }
+    }
+
+    /// Push an inset block's rows `indent` columns in, set apart by a blank
+    /// row above and below when it is not nested in a quote or list.
+    fn push_inset_rows(&mut self, rows: Vec<Vec<Cell>>, indent: usize) {
+        let top_level = !self.full_width_code && self.block_prefix().is_empty();
+        if top_level
+            && (self.preceded || !self.rows.is_empty())
+            && self.rows.last().is_none_or(|row| !row.is_empty())
+        {
+            self.rows.push(Vec::new());
+        }
+        let rows = rows
+            .into_iter()
+            .map(|row| {
+                if indent == 0 {
+                    return row;
+                }
+                std::iter::once(Cell::chrome(" ".repeat(indent), Style::default()))
+                    .chain(row)
+                    .collect()
+            })
+            .collect();
+        self.push_block_rows(rows);
+        if top_level {
+            self.rows.push(Vec::new());
+        }
+    }
+
     fn push_block_rows(&mut self, rows: Vec<Vec<Cell>>) {
         let prefix = self.block_prefix();
         for row in rows {
@@ -516,7 +562,7 @@ impl Walker {
             self.text.push('\n');
             line_cells.push(cells);
         }
-        let available = self.block_width(width);
+        let (available, indent) = self.inset(width);
         let block_width = if self.full_width_code {
             available
         } else {
@@ -545,7 +591,7 @@ impl Walker {
             rows.push(Vec::new());
         }
         let framed = surface.frame(rows, block_width);
-        self.push_block_rows(framed);
+        self.push_inset_rows(framed, indent);
     }
 
     fn end_table(&mut self) {
@@ -572,7 +618,8 @@ impl Walker {
                 widths[idx] = widths[idx].max(cell_width);
             }
         }
-        fit_table_width(&mut widths, self.block_width(width));
+        let (available, indent) = self.inset(width);
+        fit_table_width(&mut widths, available);
         let border = Style::default().fg(theme().table_border);
         // A horizontal border: `left`, each column's run of `─`, `cross`
         // between columns, and `right`.
@@ -639,7 +686,7 @@ impl Walker {
             }
         }
         rows.push(rule("└", "┴", "┘"));
-        self.push_block_rows(rows);
+        self.push_inset_rows(rows, indent);
     }
 
     /// An HTML block's text, laid out as markdown inside the current

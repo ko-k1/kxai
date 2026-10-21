@@ -2528,7 +2528,18 @@ mod tests {
             .unwrap();
         let first = terminal_text(&terminal, 100, 24);
         assert!(first.contains("⠉ Running ls · 3s"));
-        assert!(first.contains("⠉ Writing src/action.rs · +1 · 4s"));
+        // The duration stays with the title; the `+1` status sits at the right.
+        assert!(first.contains("⠉ Writing src/action.rs · 4s"));
+        // (A notice covers the frame's right side, so read the heading.)
+        let write_heading: String = pane_render.entry_caches[1].lines[0]
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
+        assert!(
+            write_heading.trim_end().ends_with("+1"),
+            "{write_heading:?}"
+        );
         assert!(
             pane_render
                 .entry_caches
@@ -2606,7 +2617,7 @@ mod tests {
             .unwrap();
         let finished = terminal_text(&terminal, 100, 24);
         assert!(finished.contains("✓ Ran ls · 3s"));
-        assert!(finished.contains("✗ Wrote src/action.rs · +1 · 4s"));
+        assert!(finished.contains("✗ Wrote src/action.rs · 4s"));
 
         let _ = std::fs::remove_dir_all(root);
     }

@@ -249,12 +249,20 @@ impl PartLayout {
     }
 }
 
+/// Add a part below `out`. A blank row where they meet is kept once: a
+/// part laid out after others may open with one, and an inset block ends
+/// with one.
 fn append(out: &mut BlockLayout, part: &Part) {
     let offset = out.text.len();
     out.text.push_str(&part.text);
+    let skip = usize::from(
+        out.lines.last().is_some_and(|line| line.width() == 0)
+            && part.lines.first().is_some_and(|line| line.width() == 0),
+    );
     out.lines.extend(
         part.lines
             .iter()
+            .skip(skip)
             .cloned()
             .map(|line| line.offset_text(offset)),
     );

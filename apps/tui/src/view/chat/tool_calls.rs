@@ -90,31 +90,52 @@ pub(super) fn render_tool_call_block(
 
     let mut rendered = render_tool_call(text, avail, action);
     cache.tool_heading = rendered.heading_cache.take();
+    // A call without a heading (unparsed) draws its rows as they are.
+    let inset = !rendered.heading.is_empty();
+    let (indent, width) = if inset {
+        tool_body_inset(avail)
+    } else {
+        (0, avail)
+    };
     let mut layout = BlockLayout::chrome(rendered.heading);
+    let blank = || BlockLayout::chrome(vec![Line::default()]);
+    let had_parts = !rendered.parts.is_empty();
     for part in rendered.parts {
         let fenced = |label: &str, text: &str| {
             let fence = code_fence_for(text);
             format!("{fence}{}\n{text}\n{fence}", label.trim())
         };
-        layout.append(match part {
+        let part = match part {
             ToolPart::Lines(rows) => BlockLayout::text_lines(rows),
             ToolPart::Code { label, text } => crate::render::tool_code_layout(
                 &fenced(&label, &text),
-                avail,
+                width,
                 TerminalWidthProfile::default(),
             ),
             ToolPart::GutterCode {
                 label,
                 text,
                 start_line,
-            } => gutter_code_layout(&label, &text, avail, start_line),
+            } => gutter_code_layout(&label, &text, width, start_line),
             ToolPart::Markdown(text) => MarkdownLayoutCache::default().layout(
                 &text,
-                avail,
+                width,
                 markdown::MarkdownRenderMode::Final,
                 TerminalWidthProfile::default(),
             ),
+        };
+        // Each part is set apart by a blank row, as the indent sets it in.
+        if inset {
+            layout.append(blank());
+        }
+        layout.append(if indent > 0 {
+            part.prefixed(|_| Span::raw(" ".repeat(indent)))
+        } else {
+            part
         });
+    }
+    if inset && had_parts {
+        layout.append(blank());
     }
     layout.append(BlockLayout::chrome(rendered.toggle.into_iter().collect()));
     layout
@@ -232,14 +253,14 @@ fn render_tool_call(
     let finished = !matches!(action, Some(ToolActionState::Running { .. }));
 
     let body = if matches!(parsed.name, "write_file" | "edit_file") {
-        build_file_mutation_body(&parsed, avail, action, render_body)
+        build_file_mutation_body(&parsed, tool_body_inset(avail).1, action, render_body)
             .unwrap_or_else(|| build_generic_body(&parsed, render_body, finished))
     } else {
         build_generic_body(&parsed, render_body, finished)
     };
-    let output = build_tool_output(&parsed, action, avail, render_body);
+    let output = build_tool_output(&parsed, action, tool_body_inset(avail).1, render_body);
 
-    let mut heading = body.heading;
+    let heading = body.heading;
     let summary = [
         body.summary,
         output.as_ref().and_then(|out| out.summary.clone()),
@@ -248,15 +269,10 @@ fn render_tool_call(
     .flatten()
     .collect::<Vec<_>>()
     .join(" · ");
-    if !summary.is_empty() {
-        heading.push(Span::styled(
-            format!(" · {summary}"),
-            Style::default().fg(theme().muted),
-        ));
-    }
+    let status = (!summary.is_empty()).then_some(summary);
 
     let heading_content = heading.clone();
-    let heading = render_tool_heading(heading, action, avail);
+    let heading = render_tool_heading(heading, status.as_deref(), action, avail);
     let heading_line_count = heading.len();
 
     let mut parts = Vec::new();
@@ -273,6 +289,7 @@ fn render_tool_call(
         toggle: (collapsible && expanded).then(|| tool_toggle_line("show less")),
         heading_cache: Some(ToolHeadingRenderCache {
             content: heading_content,
+            status,
             line_count: heading_line_count,
         }),
     }
@@ -287,9 +304,13 @@ pub(super) fn refresh_running_tool_heading(
     let Some(action) = action else {
         return true;
     };
-    let (content, old_line_count) = match action {
+    let (content, status, old_line_count) = match action {
         ToolActionState::Running { .. } => match heading_cache.as_ref() {
-            Some(cache) => (cache.content.clone(), cache.line_count),
+            Some(cache) => (
+                cache.content.clone(),
+                cache.status.clone(),
+                cache.line_count,
+            ),
             None => return false,
         },
         ToolActionState::Finished { .. } => return true,
@@ -298,11 +319,12 @@ pub(super) fn refresh_running_tool_heading(
         return false;
     }
 
-    let heading = render_tool_heading(content.clone(), Some(action), avail);
+    let heading = render_tool_heading(content.clone(), status.as_deref(), Some(action), avail);
     let line_count = heading.len();
     lines.splice(..old_line_count, heading);
     *heading_cache = Some(ToolHeadingRenderCache {
         content,
+        status,
         line_count,
     });
     true
@@ -421,8 +443,28 @@ fn diff_rows_summary(rows: &[ToolDiffRow]) -> Option<String> {
     }
 }
 
+/// A tool's body sits this far in from its heading, with a column free at
+/// the right, as Claude Code and Codex indent tool output; a pane narrower
+/// than `TOOL_INSET_MIN_WIDTH` keeps every column for content.
+const TOOL_INDENT: usize = 2;
+const TOOL_RIGHT_MARGIN: usize = 1;
+const TOOL_INSET_MIN_WIDTH: usize = 20;
+
+/// The body's left indent and the columns it may use.
+pub(super) fn tool_body_inset(avail: usize) -> (usize, usize) {
+    if avail < TOOL_INSET_MIN_WIDTH {
+        (0, avail.max(1))
+    } else {
+        (TOOL_INDENT, avail - TOOL_INDENT - TOOL_RIGHT_MARGIN)
+    }
+}
+
+/// The heading: icon, title, and duration on the left, `status` (such as
+/// `3 matches`) ending where the body ends; it takes a row of its own when
+/// both do not fit on one.
 fn render_tool_heading(
     content: Vec<Span<'static>>,
+    status: Option<&str>,
     action: Option<&ToolActionState>,
     avail: usize,
 ) -> Vec<Line<'static>> {
@@ -462,7 +504,7 @@ fn render_tool_heading(
         ]);
     }
 
-    wrap_line(&Line::from(content), content_width)
+    let mut lines: Vec<Line<'static>> = wrap_line(&Line::from(content), content_width)
         .into_iter()
         .enumerate()
         .map(|(idx, line)| {
@@ -480,7 +522,26 @@ fn render_tool_heading(
             spans.extend(line.spans);
             Line::from(spans)
         })
-        .collect()
+        .collect();
+    if let Some(status) = status.filter(|status| !status.is_empty()) {
+        let (indent, body) = tool_body_inset(avail);
+        let right = indent + body;
+        let status_width = markdown::str_display_width(status);
+        let style = Style::default().fg(theme().muted);
+        let used = lines.last().map_or(0, Line::width);
+        match lines.last_mut() {
+            Some(last) if used + 2 + status_width <= right => {
+                last.spans
+                    .push(Span::raw(" ".repeat(right - used - status_width)));
+                last.spans.push(Span::styled(status.to_string(), style));
+            }
+            _ => lines.push(Line::from(vec![
+                Span::raw(" ".repeat(right.saturating_sub(status_width))),
+                Span::styled(status.to_string(), style),
+            ])),
+        }
+    }
+    lines
 }
 
 /// Heading verb tense: progressive while the call runs, past once it has finished.
@@ -2155,14 +2216,14 @@ mod tests {
             let collapsed = render_tool_call_entry(call, 80, Some(&finished(output, true, false)));
             assert_eq!(collapsed.len(), 1, "{call} should collapse to one line");
             assert!(
-                line_text(&collapsed[0]).contains(summary),
+                heading_text(&collapsed[0]).contains(summary),
                 "{call} heading should carry {summary:?}: {:?}",
-                line_text(&collapsed[0])
+                heading_text(&collapsed[0])
             );
 
             let expanded = render_tool_call_entry(call, 80, Some(&finished(output, true, true)));
             assert!(expanded.len() > 1, "{call} should expand");
-            assert!(line_text(&expanded[0]).contains(summary));
+            assert!(heading_text(&expanded[0]).contains(summary));
             assert_eq!(line_text(expanded.last().unwrap()), "show less");
         }
     }
@@ -2174,7 +2235,7 @@ mod tests {
 
         let collapsed = render_tool_call_entry(call, 80, Some(&finished(output, false, false)));
 
-        let heading = line_text(&collapsed[0]);
+        let heading = heading_text(&collapsed[0]);
         assert!(
             heading.contains("· failed: Validation failed"),
             "{heading:?}"
@@ -2186,7 +2247,7 @@ mod tests {
             80,
             Some(&finished("Coding task x failed", false, false)),
         );
-        assert!(line_text(&other[0]).contains("· Coding task x failed"));
+        assert!(heading_text(&other[0]).contains("· Coding task x failed"));
     }
 
     #[test]
@@ -2197,9 +2258,9 @@ mod tests {
         let collapsed = render_tool_call_entry(call, 80, Some(&finished(output, true, false)));
 
         assert!(
-            line_text(&collapsed[0]).contains("· 2 lines"),
+            heading_text(&collapsed[0]).contains("· 2 lines"),
             "{:?}",
-            line_text(&collapsed[0])
+            heading_text(&collapsed[0])
         );
     }
 
@@ -2252,7 +2313,7 @@ mod tests {
         );
 
         assert_eq!(lines.len(), 1);
-        assert!(line_text(&lines[0]).contains("· no such file: src/missing.rs"));
+        assert!(heading_text(&lines[0]).contains("· no such file: src/missing.rs"));
     }
 
     #[test]
@@ -2265,7 +2326,7 @@ mod tests {
                 "content": "let value = 2;\n"
             })
         );
-        let heading = line_text(&render_tool_call_entry(&call, 80, None)[0]);
+        let heading = heading_text(&render_tool_call_entry(&call, 80, None)[0]);
 
         assert!(heading.contains("Wrote src/lib.rs · +1 −2"), "{heading:?}");
     }
@@ -2373,11 +2434,12 @@ mod tests {
             serde_json::to_string_pretty(&args).unwrap()
         );
         let lines = render_tool_call_entry(&call, 44, None);
+        let lines = unindented(lines);
         let text = lines_text(&lines);
         let joined = text.join("\n");
 
         assert!(joined.starts_with("tool Wrote"), "{joined}");
-        assert!(joined.contains("target/create-preview.rs · +2"));
+        assert!(heading_text(&lines[0]).contains("target/create-preview.rs · +2"));
         assert!(joined.contains("+++ target/create-preview.rs"));
         assert!(joined.contains("+ fn main() {}"));
         assert!(!joined.contains("[write_file]"));
@@ -2448,6 +2510,7 @@ mod tests {
         let call = format!("[edit_file] {args}");
         let action = finished("edited src/lib.rs (1 replacement at line 40)", true, true);
         let lines = render_tool_call_entry(&call, 80, Some(&action));
+        let lines = unindented(lines);
         let removed = lines
             .iter()
             .find(|line| line_text(line).contains("fn old()"))
@@ -2466,6 +2529,7 @@ mod tests {
         });
         let call = format!("[edit_file] {args}");
         let lines = render_tool_call_entry(&call, 80, None);
+        let lines = unindented(lines);
         let removed = lines
             .iter()
             .find(|line| line_text(line).contains("fn old()"))
@@ -2500,6 +2564,7 @@ mod tests {
             })
         );
         let lines = render_tool_call_entry(&call, 80, None);
+        let lines = unindented(lines);
         let text = lines_text(&lines);
         let joined = text.join("\n");
 
@@ -2534,6 +2599,7 @@ mod tests {
             serde_json::to_string_pretty(&args).unwrap()
         );
         let lines = render_tool_call_entry(&call, 52, None);
+        let lines = unindented(lines);
         let text = lines_text(&lines);
         let joined = text.join("\n");
 
@@ -2776,6 +2842,64 @@ mod tests {
         let lines = render_code_block_with_gutter("x", "overflow", 4);
 
         assert!(lines.iter().all(|line| line.width() <= 4));
+    }
+
+    /// A heading's text with its right-aligned status joined by ` · `, the
+    /// way the heading reads.
+    fn heading_text(line: &Line<'static>) -> String {
+        let text = line_text(line);
+        let text = text.trim_end();
+        match text.rfind("  ") {
+            Some(at) => format!("{} · {}", text[..at].trim_end(), text[at..].trim()),
+            None => text.to_string(),
+        }
+    }
+
+    /// Body lines without the 2-column indent they are drawn with.
+    fn unindented(lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
+        lines
+            .into_iter()
+            .map(|mut line| {
+                if line.spans.first().is_some_and(|span| span.content == "  ") {
+                    line.spans.remove(0);
+                }
+                line
+            })
+            .collect()
+    }
+
+    #[test]
+    fn tool_output_is_indented_set_apart_and_its_status_sits_at_the_right() {
+        let call = r#"[read_file] {"path":"src/lib.rs"}"#;
+        let lines = render_tool_call_entry(call, 60, Some(&done("a\nb", true)));
+        let text: Vec<String> = lines.iter().map(line_text).collect();
+
+        // The duration stays with the title; the status ends where the body
+        // ends, a column short of the edge.
+        assert!(text[0].starts_with("✓ Read src/lib.rs · "), "{text:#?}");
+        assert!(text[0].ends_with("2 lines"), "{text:#?}");
+        assert_eq!(lines[0].width(), 59);
+        assert_eq!(text[1], "", "a blank row above the body");
+        let body = &lines[2..lines.len() - 2];
+        assert!(!body.is_empty());
+        for line in body {
+            assert_eq!(line.spans[0].content, "  ", "{:?}", line_text(line));
+            let end = line.width();
+            assert!(end <= 59, "{:?} ends at {end}", line_text(line));
+        }
+        assert_eq!(text[text.len() - 2], "", "a blank row below the body");
+        assert_eq!(text[text.len() - 1], "show less");
+
+        // Too narrow for both, the status takes its own row, still right.
+        let narrow = render_tool_call_entry(call, 24, Some(&finished("a\nb", true, false)));
+        let narrow: Vec<String> = narrow.iter().map(line_text).collect();
+        assert!(narrow[0].starts_with("✓ Read"), "{narrow:#?}");
+        assert!(
+            narrow
+                .iter()
+                .any(|line| line.ends_with("2 lines") && line.trim_start() == "2 lines"),
+            "{narrow:#?}"
+        );
     }
 
     fn done(output: &str, succeeded: bool) -> ToolActionState {

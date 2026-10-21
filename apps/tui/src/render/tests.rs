@@ -380,7 +380,10 @@ fn a_code_surface_has_no_border_glyphs_and_keeps_the_highlighting() {
         let (style, columns) = line.fill.clone().expect("a Surface row fills");
         assert_eq!(style.bg, Some(theme().code_bg));
         assert_eq!(usize::from(columns.start), line.width());
-        assert_eq!(columns.end, 14, "the Surface fits the code and its padding");
+        assert_eq!(
+            columns.end, 16,
+            "2 columns in, the Surface fits the code and its padding"
+        );
     }
     assert_eq!(block.text, "fn main() {}\n");
 
@@ -589,18 +592,24 @@ fn an_answer_code_block_fits_its_content_and_a_tool_code_pane_spans_the_width() 
     let profile = TerminalWidthProfile::PerCluster;
     let ends = |block: &BlockLayout| block.lines.iter().map(end).collect::<Vec<_>>();
 
-    // The narrowest block still reads as one.
-    assert_eq!(ends(&layout("```\nx\n```\n", 40, profile)), vec![8, 8]);
+    // 2 columns in from the prose; the narrowest block still reads as one.
+    assert_eq!(ends(&layout("```\nx\n```\n", 40, profile)), vec![10, 10]);
     // The label counts: `typescript` is wider than its code.
     assert_eq!(
         ends(&layout("```typescript\nx\n```\n", 40, profile)),
-        vec![12, 12]
+        vec![14, 14]
     );
-    // A line longer than the pane caps the block and wraps.
+    // A line longer than the pane caps the block a column short of the edge.
     let long = format!("```\n{}\n```\n", "y".repeat(50));
     let block = layout(&long, 30, profile);
     assert!(block.lines.len() > 2, "the long line wraps");
-    assert!(ends(&block).iter().all(|&end| end == 30));
+    assert!(ends(&block).iter().all(|&end| end == 29));
+    // A narrow pane keeps every column for the code.
+    assert!(
+        ends(&layout(&long, 16, profile))
+            .iter()
+            .all(|&end| end == 16)
+    );
     assert_eq!(block.text, format!("{}\n", "y".repeat(50)));
 
     let pane = tool_code_layout("```json\n{}\n```", 40, profile);
@@ -623,11 +632,11 @@ fn a_table_has_an_outer_box_and_copies_only_its_cells() {
     assert_eq!(
         rows,
         vec![
-            "┌─────┬─────┐",
-            "│ a   │ b   │",
-            "├─────┼─────┤",
-            "│ 1   │ 2   │",
-            "└─────┴─────┘"
+            "  ┌─────┬─────┐",
+            "  │ a   │ b   │",
+            "  ├─────┼─────┤",
+            "  │ 1   │ 2   │",
+            "  └─────┴─────┘"
         ]
     );
     let metas: Vec<LineMeta> = block
@@ -647,4 +656,38 @@ fn a_table_has_an_outer_box_and_copies_only_its_cells() {
         },
     );
     assert_eq!(all, "a\tb\n1\t2");
+}
+
+#[test]
+fn code_blocks_and_tables_are_set_apart_by_one_blank_row() {
+    let block = layout(
+        "Intro.\n```\nx\n```\n| a |\n|---|\n| 1 |\n\nAfter.\n\n## Next\n",
+        40,
+        TerminalWidthProfile::PerCluster,
+    );
+    let rows: Vec<String> = block
+        .lines
+        .iter()
+        .map(|line| shown(&line.line, 0..40).trim().to_string())
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            "Intro.",
+            "",
+            "code",
+            "x",
+            "",
+            "┌─────┐",
+            "│ a   │",
+            "├─────┤",
+            "│ 1   │",
+            "└─────┘",
+            "",
+            "After.",
+            "",
+            "Next"
+        ],
+        "one blank row between blocks, never two"
+    );
 }
