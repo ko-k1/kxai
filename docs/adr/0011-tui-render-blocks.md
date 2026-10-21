@@ -17,7 +17,8 @@ checks passing. Two checks were open at acceptance: the terminal width probe
 had not been run, and the spike's code was larger than the paths it replaces
 until they are deleted. The renderer replaced the line renderer on
 2026-10-21 and the old paths were deleted; selection and copy (decisions 5,
-6, and 8 without `/export`) followed the same day. Revised on 2026-10-21:
+6, and 8 without `/export`) followed the same day, and search (decision 7)
+on 2026-10-22, its first pass reading entries 8 ms a frame. Revised on 2026-10-21:
 an answer's code block fits its content, tables keep their box, and blocks
 are inset with tool status at the right. Revised before acceptance on 2026-10-20:
 blocks lay out to ratatui lines instead of a custom cell grid, and

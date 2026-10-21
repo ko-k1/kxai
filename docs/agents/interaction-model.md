@@ -225,7 +225,18 @@ terminal never acknowledges OSC 52, so that notice says the text was sent.
 `[mouse] mode` in `tui.toml` (also in `/preferences`) can keep only the
 wheel and clicks (`scroll`) or release the mouse to the terminal's own
 selection (`off`); see
-[Configuration](../architecture/configuration.md#tuitoml). Search is Future.
+[Configuration](../architecture/configuration.md#tuitoml).
+`Ctrl+F` replaces the composer with a Find bar (the draft stays as it was)
+that searches every entry's plain text, including entries not yet laid out
+and the bodies of collapsed thoughts and tool calls. Matching is literal and
+smart-case: an uppercase letter makes it case-sensitive. The bar shows
+`current/total`; `Enter` or `↓` moves to the next match and `Shift+Enter`
+or `↑` to the previous, wrapping at both ends, and the current match is
+scrolled a third of the way down the pane, expanding its block if it was
+collapsed. Visible matches are highlighted and the current one stands out.
+`PageUp`/`PageDown` and the mouse still scroll; `Esc` closes the bar. A long
+session's first search reads its entries over a few frames, 8 ms at a time;
+until it is done the count ends in `…`.
 Code blocks are syntax-highlighted while they stream; highlighted lines are
 cached by syntax and preceding lines, and a streaming answer lays out only
 the top-level blocks that changed. The transcript renders only the entries in view and

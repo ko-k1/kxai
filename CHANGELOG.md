@@ -3,6 +3,17 @@
 ## [Unreleased]
 
 ### Added
+- **Transcript search in the TUI** (`apps/tui/src/update/chat/search.rs`,
+  `apps/tui/src/view/chat/search.rs`, `apps/tui/src/view/chat.rs`,
+  `apps/tui/src/view/chat/overlays.rs`): `Ctrl+F` swaps the composer for a Find bar, keeping
+  the draft, and searches every entry's plain text, including entries not yet laid out and
+  the bodies of collapsed thoughts and tool calls
+  ([ADR-0011](docs/adr/0011-tui-render-blocks.md) decision 7). Matching is literal and
+  smart-case; the bar shows `current/total`, `Enter`/`↓` and `Shift+Enter`/`↑` step through
+  matches with wrap-around, the current match is scrolled into view with its block
+  expanded, and visible matches are highlighted with the current one distinct. A long
+  session's first search reads entries 8 ms a frame: the 887 KB probe session finishes in
+  16 frames (longest 10.4 ms), and later keystrokes take about 2.4 ms.
 - **The TUI status line shows the directory and git branch** (`apps/tui/src/view/status_bar.rs`,
   `apps/tui/src/app/git_head.rs`): its right side shows the directory the TUI started in,
   with the home directory as `~`, followed by the checked-out branch (a short commit id

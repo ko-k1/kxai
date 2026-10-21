@@ -25,8 +25,8 @@ use crate::session::SessionStore;
 use self::config::resolve_session_koteli_dir;
 pub(crate) use self::state::{
     ChatEntryRenderCache, ChatPaneRenderState, ChatWorkspaceRenderState, DetailToggleHitArea,
-    HitArea, ScrollAnchor, SelectionEnd, SessionCatalogView, SessionListItem,
-    ToolHeadingRenderCache, TranscriptGeometry, TranscriptSelection,
+    HitArea, ScrollAnchor, SearchMatch, SelectionEnd, SessionCatalogView, SessionListItem,
+    ToolHeadingRenderCache, TranscriptGeometry, TranscriptSearch, TranscriptSelection,
 };
 use self::state::{
     ChatWorkspaceState, ConnectionState, OverlayState, RenderState, SessionState,

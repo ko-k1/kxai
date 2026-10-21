@@ -184,6 +184,20 @@ thread_local! {
     static HIGHLIGHT_DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
     /// Code lines ever shown plain because a deadline had passed.
     static DEFERRED_LINES: Cell<u64> = const { Cell::new(0) };
+    /// Inside [`without_highlighting`]: every code line shows plain.
+    static PLAIN_CODE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Run `render` with every code line plain, never calling syntect.
+///
+/// WHY: transcript search lays entries out only for their projection text,
+/// which colours never change; highlighting each tool pane of a long session
+/// for it cost ~1.2 ms a call.
+pub(crate) fn without_highlighting<R>(render: impl FnOnce() -> R) -> R {
+    let previous = PLAIN_CODE.replace(true);
+    let out = render();
+    PLAIN_CODE.set(previous);
+    out
 }
 
 /// Run `render` with syntect stopping at `deadline`.
@@ -207,9 +221,10 @@ pub(crate) fn deferred_highlight_lines() -> u64 {
 }
 
 fn past_highlight_deadline() -> bool {
-    HIGHLIGHT_DEADLINE
-        .get()
-        .is_some_and(|deadline| Instant::now() >= deadline)
+    PLAIN_CODE.get()
+        || HIGHLIGHT_DEADLINE
+            .get()
+            .is_some_and(|deadline| Instant::now() >= deadline)
 }
 
 /// Load the syntaxes and compile common grammars off the UI thread.
@@ -332,6 +347,13 @@ pub(crate) fn highlight_code_line_spans(
     bg: Color,
 ) -> Vec<Span<'static>> {
     let code = strip_terminal_controls(code);
+    if PLAIN_CODE.get() {
+        let text = code.strip_suffix('\n').unwrap_or(&code).to_string();
+        return vec![Span::styled(
+            text,
+            syntax_style(&syntect::highlighting::Style::default(), bg),
+        )];
+    }
     let mut highlighter = HighlightLines::new(find_syntax(lang), syntax_theme());
     highlight_code_line_with(&mut highlighter, &code, bg)
 }

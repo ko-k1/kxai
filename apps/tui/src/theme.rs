@@ -53,6 +53,10 @@ pub struct Theme {
     pub diff_remove_bg: Color,
     /// Background of selected transcript text.
     pub selection: Color,
+    /// Background of a transcript search match.
+    pub search_match: Color,
+    /// Background of the current transcript search match.
+    pub search_current: Color,
     pub logo_start: Color,
     pub logo_end: Color,
 }
@@ -105,6 +109,8 @@ impl Theme {
             diff_add_bg: mix_colors(palette.background, palette.success, 20),
             diff_remove_bg: mix_colors(palette.background, palette.error, 20),
             selection: mix_colors(palette.selected, palette.accent, 35),
+            search_match: mix_colors(palette.background, palette.warn, 30),
+            search_current: mix_colors(palette.background, palette.warn, 65),
             logo_start: palette.accent_alt,
             logo_end: palette.accent,
         }

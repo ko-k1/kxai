@@ -1,5 +1,6 @@
 mod agent_picker;
 mod confirmation;
+mod search;
 mod selection;
 mod session_picker;
 mod shell_trigger;
@@ -70,6 +71,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
 
     if app.shell_input_active() {
         return app.handle_shell_key(key);
+    }
+
+    if let Some(handled) = search::on_key(app, key) {
+        return handled;
     }
 
     if let Some(handled) = selection::on_key(app, key) {
