@@ -35,3 +35,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-21 | task | tool call rows spin a braille circle instead of the bouncy fill; gate passed | used: verify-change | helped: - | misled: - | changed: -
 - 2026-10-21 | task | busy thinking text shimmers with one sweeping band instead of a sine wave; gate passed | used: verify-change | helped: - | misled: - | changed: -
 - 2026-10-21 | task | adjacent tool calls group on a rail, blank rows separate unlike entries, sub-second durations hidden; gate passed | used: verify-change | helped: - | misled: - | changed: -
+- 2026-10-21 | task | dropped the tool call grouping rail on user request, kept spacing and sub-second duration hiding; gate passed | used: verify-change | helped: - | misled: - | changed: -

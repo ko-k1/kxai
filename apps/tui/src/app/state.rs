@@ -378,8 +378,6 @@ pub struct ToolHeadingRenderCache {
     /// Drawn at the heading's right edge, such as `3 matches`.
     pub status: Option<String>,
     pub line_count: usize,
-    /// The call's place in a run of adjacent tool calls, drawn as a rail.
-    pub rail: Option<crate::view::chat::ToolRail>,
 }
 
 pub fn current_task_id(mode: crate::model::Mode, tasks: &TaskListModel) -> Option<TaskId> {
