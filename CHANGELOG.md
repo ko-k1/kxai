@@ -154,6 +154,10 @@
 - **A running TUI tool call spins a one-cell braille circle** (`apps/tui/src/model/chat/entry.rs`,
   `apps/tui/src/model/thinking.rs`): the `⠉⠛⠿⠶⠤` fill that bounced up and down is replaced
   by the `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` circle the task view already uses, at the same 100 ms cadence.
+- **The TUI busy text shimmers instead of waving** (`apps/tui/src/view/chat/overlays.rs`,
+  `apps/tui/src/update/mod.rs`): the input row's spinner and `Thinking...` status, and a
+  live thought's `Thinking` heading, are dim with one soft bright band sweeping left to
+  right every two seconds, replacing the repeating colour wave.
 - **The TUI chat pane drops its ` Chat ` title row** (`apps/tui/src/view/chat.rs`): the
   transcript starts at the pane's top row and gains that row. Dragging a selection on
   the transcript's first or last row now scrolls it, since there may be no row beyond.

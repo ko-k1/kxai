@@ -33,3 +33,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-21 | task | Tool toggle hover highlights only text runs; gate passed, 531 tests | used: verify-change | helped: - | misled: - | changed: -
 - 2026-10-21 | task | Tool toggle hover brightens text instead of lifting background; gate passed, 531 tests | used: verify-change | helped: - | misled: - | changed: -
 - 2026-10-21 | task | tool call rows spin a braille circle instead of the bouncy fill; gate passed | used: verify-change | helped: - | misled: - | changed: -
+- 2026-10-21 | task | busy thinking text shimmers with one sweeping band instead of a sine wave; gate passed | used: verify-change | helped: - | misled: - | changed: -
