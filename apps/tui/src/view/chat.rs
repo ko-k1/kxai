@@ -949,6 +949,27 @@ struct EntryRenderInput {
     live_thought: Option<LiveThought>,
     /// Blank rows setting the entry apart from the one before.
     lead_rows: usize,
+    /// Columns the entry's rows are indented by.
+    indent: usize,
+}
+
+/// Columns a run of two or more adjacent tool calls (such as one response's
+/// parallel calls) is indented by, which sets the run in from lone entries.
+const TOOL_RUN_INDENT: usize = 1;
+
+/// Indent of every entry: `TOOL_RUN_INDENT` for a tool call next to another.
+fn entry_indents(entries: &[crate::model::chat::ChatEntry]) -> Vec<usize> {
+    let is_call = |idx: Option<usize>| {
+        idx.and_then(|idx| entries.get(idx))
+            .is_some_and(|entry| entry.kind == ChatEntryKind::ToolCall)
+    };
+    (0..entries.len())
+        .map(|idx| {
+            let in_run =
+                is_call(Some(idx)) && (is_call(idx.checked_sub(1)) || is_call(Some(idx + 1)));
+            if in_run { TOOL_RUN_INDENT } else { 0 }
+        })
+        .collect()
 }
 
 fn is_tool_entry(kind: &ChatEntryKind) -> bool {
@@ -985,10 +1006,12 @@ fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryR
         .or(chat.thinking_started_at)
         .map(|started| started.elapsed())
         .unwrap_or_default();
+    let indents = entry_indents(&chat.entries);
     chat.entries
         .iter()
         .enumerate()
         .map(|(entry_idx, entry)| {
+            let indent = indents[entry_idx];
             let lead_rows = lead_rows(
                 entry_idx
                     .checked_sub(1)
@@ -1016,12 +1039,13 @@ fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryR
             };
             let mut hasher = DefaultHasher::new();
             render_cache_key(entry, markdown_mode, live_thought.is_some()).hash(&mut hasher);
-            lead_rows.hash(&mut hasher);
+            (lead_rows, indent).hash(&mut hasher);
             EntryRenderInput {
                 key: hasher.finish(),
                 markdown_mode,
                 live_thought,
                 lead_rows,
+                indent,
             }
         })
         .collect()
@@ -1061,8 +1085,13 @@ fn entry_layout(
 ) -> crate::render::BlockLayout {
     use crate::render::BlockLayout;
     cache.lead_rows = input.lead_rows;
+    cache.indent = input.indent.min(avail.saturating_sub(1));
     let mut layout = BlockLayout::chrome(vec![Line::default(); input.lead_rows]);
-    layout.append(entry_body_layout(entry, cache, input, avail));
+    let body = entry_body_layout(entry, cache, input, avail - cache.indent);
+    layout.append(match cache.indent {
+        0 => body,
+        indent => body.prefixed(|_| Span::raw(" ".repeat(indent))),
+    });
     layout
 }
 
@@ -1380,6 +1409,7 @@ fn draw_chat_pane(
             && !refresh_running_tool_heading(
                 &mut cache.lines,
                 cache.lead_rows,
+                cache.indent,
                 entry.action.as_ref(),
                 &mut cache.tool_heading,
                 avail,
@@ -2662,20 +2692,22 @@ mod tests {
         assert_eq!(rows[first - 1], "", "{rows:#?}");
         assert_eq!(answer, first + 4, "{rows:#?}");
         assert_eq!(lone, answer + 2, "{rows:#?}");
-        // Calls in a run sit flush, each with its status icon at the edge.
-        assert!(rows[first].trim_start().starts_with("✓ Read"), "{rows:#?}");
-        assert!(
-            rows[first + 1].trim_start().starts_with("✓ Read"),
-            "{rows:#?}"
-        );
-        assert!(
-            rows[first + 2].trim_start().starts_with("✗ Ran"),
-            "{rows:#?}"
-        );
-        assert!(
-            rows[lone].trim_start().starts_with("✓ Ran cargo fmt"),
-            "{rows:#?}"
-        );
+        // Calls in a run sit flush and one column in from a lone call.
+        // Only spaces precede the icon, so its byte offset is its column.
+        let column = |row: &str, icon: &str| row.find(icon);
+        let lone_column = column(&rows[lone], "✓ Ran cargo fmt").expect("lone call");
+        for (row, icon) in [
+            (first, "✓ Read"),
+            (first + 1, "✓ Read"),
+            (first + 2, "✗ Ran"),
+        ] {
+            assert_eq!(
+                column(&rows[row], icon),
+                Some(lone_column + TOOL_RUN_INDENT),
+                "{rows:#?}"
+            );
+        }
+        assert_eq!(column(&rows[thought], "▶"), Some(lone_column), "{rows:#?}");
         // Instant calls drop their `0s`; a slower one keeps its time.
         assert!(!rows[first].contains("0s"), "{rows:#?}");
         assert!(!rows[lone].contains("0s"), "{rows:#?}");
