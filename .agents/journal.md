@@ -29,3 +29,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-21 | task | Inset tool output and answer code/tables with blank rows, right-aligned tool status; gate passed, 529 tests | used: L3, verify-change | helped: - | misled: - | changed: -
 - 2026-10-21 | task | Dropped the chat pane title row; edge-row drag scroll; clipboard exit status race fixed; gate passed, 529 tests | used: verify-change | helped: - | misled: - | changed: -
 - 2026-10-21 | task | Hovered tool toggle row highlights instead of underline; gate passed, 529 tests | used: verify-change | helped: - | misled: - | changed: -
+- 2026-10-21 | task | Copy button on code block headers; gate passed, 531 tests | used: L3, verify-change | helped: - | misled: - | changed: -
