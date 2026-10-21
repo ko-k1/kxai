@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- **TUI tool calls group on a rail, with spacing between transcript blocks**
+  (`apps/tui/src/view/chat.rs`, `apps/tui/src/view/chat/tool_calls.rs`): adjacent tool
+  calls, such as one response's parallel calls, are joined by a `╭ ├ ╰` rail down their
+  left edge; one blank row sets apart a prompt, a thought, a run of tool calls, and an
+  answer, while calls in a run sit flush; and a call that took under a second no longer
+  shows `· 0s`.
 - **A copy button on TUI code block headers** (`apps/tui/src/render/`,
   `apps/tui/src/view/chat.rs`, `apps/tui/src/view/chat/tool_calls.rs`,
   `apps/tui/src/update/chat/selection.rs`): every code header (an answer's code block, a

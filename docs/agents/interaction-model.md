@@ -198,7 +198,14 @@ their box, header rule, column separators, and striped rows. A tool call's
 arguments, diffs, and `read_file` output sit 2 columns in under its heading,
 a column short of the edge, set apart by a blank row above and below; the
 heading keeps the title and duration on the left and puts the status (such
-as `3 matches`) at the right. Each code background carries the language or
+as `3 matches`) at the right. A call that took under a second shows no
+duration. Adjacent tool calls (one response's parallel calls, or calls with
+nothing said between them) group on a rail down their left edge, `╭` at the
+first heading, `├` at each next one, and `╰` closing the run; panes too
+narrow for its 2 columns drop it. One blank row sets apart unlike
+neighbours, such as a prompt, a thought, a run of tool calls, and an answer;
+calls in a run, segments of one answer, and the footer closing a turn sit
+flush. Each code background carries the language or
 path in a dimmed header that ends with a `copy` button, which copies exactly
 that block's code (no line numbers) when clicked; tool output sits on a tool background with a success
 or error accent bar, and prompts on the user background. Panes narrower than

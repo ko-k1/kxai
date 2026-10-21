@@ -41,6 +41,7 @@ use overlays::{
 use shell_surface::{
     full_shell_layout, render_shell_surfaces, shell_input_height, shell_output_band_height,
 };
+pub use tool_calls::ToolRail;
 use tool_calls::{is_tool_toggle_line, refresh_running_tool_heading};
 
 fn render_cache_key(
@@ -198,8 +199,8 @@ fn brighten_text(buffer: &mut ratatui::buffer::Buffer, x: u16, y: u16, width: u1
 /// Keep line metadata beside `lines` after a running tool heading was
 /// redrawn in place with a different row count (ADR-0011).
 ///
-/// INVARIANT: the heading rows lead the entry and are chrome, so rows added
-/// or removed there take empty metadata from the front.
+/// INVARIANT: the lead and heading rows open the entry and are all chrome, so
+/// rows added or removed there take empty metadata from the front.
 fn realign_heading_meta(cache: &mut ChatEntryRenderCache, lines_before: usize) {
     let lines = cache.lines.len();
     if lines > lines_before {
@@ -947,6 +948,53 @@ struct EntryRenderInput {
     key: u64,
     markdown_mode: markdown::MarkdownRenderMode,
     live_thought: Option<LiveThought>,
+    /// Blank rows setting the entry apart from the one before.
+    lead_rows: usize,
+    /// The entry's place in a run of adjacent tool calls.
+    rail: Option<ToolRail>,
+}
+
+fn is_tool_entry(kind: &ChatEntryKind) -> bool {
+    matches!(
+        kind,
+        ChatEntryKind::ToolCall | ChatEntryKind::ToolSuccess | ChatEntryKind::ToolError
+    )
+}
+
+/// Blank rows before an entry: one between unlike neighbours, such as a
+/// thought and the tool calls after it, and none inside a run of tool calls,
+/// between segments of one answer, or before the footer and separator that
+/// close a turn.
+fn lead_rows(previous: Option<&ChatEntryKind>, kind: &ChatEntryKind) -> usize {
+    match (previous, kind) {
+        (None, _) | (_, ChatEntryKind::ResponseFooter | ChatEntryKind::Separator) => 0,
+        (Some(ChatEntryKind::Separator), _) => 0,
+        (Some(ChatEntryKind::AssistantToken), ChatEntryKind::AssistantToken) => 0,
+        (Some(previous), kind) if is_tool_entry(previous) && is_tool_entry(kind) => 0,
+        _ => 1,
+    }
+}
+
+/// Rails for every entry: adjacent tool calls (one model response's parallel
+/// calls, or calls with nothing said between them) group into one run.
+fn tool_rails(entries: &[crate::model::chat::ChatEntry]) -> Vec<Option<ToolRail>> {
+    let is_call = |idx: Option<usize>| {
+        idx.and_then(|idx| entries.get(idx))
+            .is_some_and(|entry| entry.kind == ChatEntryKind::ToolCall)
+    };
+    (0..entries.len())
+        .map(|idx| {
+            if !is_call(Some(idx)) {
+                return None;
+            }
+            match (is_call(idx.checked_sub(1)), is_call(Some(idx + 1))) {
+                (false, false) => None,
+                (false, true) => Some(ToolRail::First),
+                (true, true) => Some(ToolRail::Middle),
+                (true, false) => Some(ToolRail::Last),
+            }
+        })
+        .collect()
 }
 
 fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryRenderInput> {
@@ -962,10 +1010,18 @@ fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryR
         .or(chat.thinking_started_at)
         .map(|started| started.elapsed())
         .unwrap_or_default();
+    let rails = tool_rails(&chat.entries);
     chat.entries
         .iter()
         .enumerate()
         .map(|(entry_idx, entry)| {
+            let lead_rows = lead_rows(
+                entry_idx
+                    .checked_sub(1)
+                    .map(|previous| &chat.entries[previous].kind),
+                &entry.kind,
+            );
+            let rail = rails[entry_idx];
             let markdown_mode = if entry.kind == ChatEntryKind::AssistantToken
                 && agent_busy
                 && Some(entry_idx) == last_assistant_idx
@@ -985,10 +1041,15 @@ fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryR
                 }
                 _ => None,
             };
+            let mut hasher = DefaultHasher::new();
+            render_cache_key(entry, markdown_mode, live_thought.is_some()).hash(&mut hasher);
+            (lead_rows, rail).hash(&mut hasher);
             EntryRenderInput {
-                key: render_cache_key(entry, markdown_mode, live_thought.is_some()),
+                key: hasher.finish(),
                 markdown_mode,
                 live_thought,
+                lead_rows,
+                rail,
             }
         })
         .collect()
@@ -1027,6 +1088,19 @@ fn entry_layout(
     avail: usize,
 ) -> crate::render::BlockLayout {
     use crate::render::BlockLayout;
+    cache.lead_rows = input.lead_rows;
+    let mut layout = BlockLayout::chrome(vec![Line::default(); input.lead_rows]);
+    layout.append(entry_body_layout(entry, cache, input, avail));
+    layout
+}
+
+fn entry_body_layout(
+    entry: &crate::model::chat::ChatEntry,
+    cache: &mut ChatEntryRenderCache,
+    input: EntryRenderInput,
+    avail: usize,
+) -> crate::render::BlockLayout {
+    use crate::render::BlockLayout;
     match &entry.kind {
         ChatEntryKind::UserMessage => messages::render_user_block(&entry.text, avail),
         ChatEntryKind::AssistantToken => messages::render_assistant_blocks(
@@ -1043,9 +1117,13 @@ fn entry_layout(
             input.live_thought,
             &mut cache.render_parts,
         ),
-        ChatEntryKind::ToolCall => {
-            tool_calls::render_tool_call_block(&entry.text, avail, entry.action.as_ref(), cache)
-        }
+        ChatEntryKind::ToolCall => tool_calls::render_tool_call_block(
+            &entry.text,
+            avail,
+            entry.action.as_ref(),
+            input.rail,
+            cache,
+        ),
         kind @ (ChatEntryKind::ToolSuccess | ChatEntryKind::ToolError) => {
             messages::render_tool_output_block(
                 *kind == ChatEntryKind::ToolSuccess,
@@ -1089,20 +1167,25 @@ fn estimated_rows(
     }
 }
 
+/// Rows of every prompt, without the blank rows that set it apart.
 fn user_message_ranges(
     entries: &[crate::model::chat::ChatEntry],
     starts: &[usize],
+    inputs: &[EntryRenderInput],
 ) -> Vec<UserMessageRange> {
     entries
         .iter()
         .enumerate()
-        .filter(|(idx, entry)| {
-            entry.kind == ChatEntryKind::UserMessage && starts[idx + 1] > starts[*idx]
-        })
-        .map(|(entry_idx, _)| UserMessageRange {
-            entry_idx,
-            line_start: starts[entry_idx],
-            line_end: starts[entry_idx + 1],
+        .filter_map(|(entry_idx, entry)| {
+            let line_start = starts[entry_idx] + inputs[entry_idx].lead_rows;
+            let line_end = starts[entry_idx + 1];
+            (entry.kind == ChatEntryKind::UserMessage && line_end > line_start).then_some(
+                UserMessageRange {
+                    entry_idx,
+                    line_start,
+                    line_end,
+                },
+            )
         })
         .collect()
 }
@@ -1328,6 +1411,7 @@ fn draw_chat_pane(
             && entry.kind == ChatEntryKind::ToolCall
             && !refresh_running_tool_heading(
                 &mut cache.lines,
+                cache.lead_rows,
                 entry.action.as_ref(),
                 &mut cache.tool_heading,
                 avail,
@@ -1344,14 +1428,14 @@ fn draw_chat_pane(
         // the body stays cached.
         if let (Some(live), ChatEntryKind::Thought { duration, expanded }) =
             (input.live_thought, &entry.kind)
-            && let Some(heading) = cache.lines.first_mut()
+            && let Some(heading) = cache.lines.get_mut(cache.lead_rows)
         {
             *heading = render_thought_heading(*duration, *expanded, Some(live));
         }
         heights.push(if is_fresh(cache, input.key) {
             cache.lines.len()
         } else {
-            estimated_rows(entry, cache, input.key, width, avail)
+            input.lead_rows + estimated_rows(entry, cache, input.key, width, avail)
         });
     }
 
@@ -1366,7 +1450,7 @@ fn draw_chat_pane(
         _ => chat.scroll,
     });
     let (max_scroll, scroll_pos, pinned) = loop {
-        let user_msg_ranges = user_message_ranges(&chat.entries, &starts);
+        let user_msg_ranges = user_message_ranges(&chat.entries, &starts, &inputs);
         let (max_scroll, scroll, pinned) = resolve_scroll(
             starts[entry_count],
             track_lines,
@@ -1431,14 +1515,15 @@ fn draw_chat_pane(
     let mut detail_toggle_lines = Vec::new();
     for idx in in_view {
         let entry = &chat.entries[idx];
-        let lines = &pane_render.entry_caches[idx].lines;
+        let cache = &pane_render.entry_caches[idx];
+        let lines = &cache.lines;
         let heading_toggles = match &entry.kind {
             ChatEntryKind::Thought { .. } => !entry.text.trim().is_empty(),
             ChatEntryKind::ToolCall => tool_call_is_expandable(entry),
             _ => false,
         };
         if heading_toggles {
-            detail_toggle_lines.push((idx, starts[idx]));
+            detail_toggle_lines.push((idx, starts[idx] + cache.lead_rows));
         }
         if entry.kind == ChatEntryKind::ToolCall && lines.last().is_some_and(is_tool_toggle_line) {
             detail_toggle_lines.push((idx, starts[idx + 1] - 1));
@@ -2511,6 +2596,136 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_tool_calls_share_a_rail_set_apart_by_blank_rows() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
+        let mut chat = chat();
+        chat.notifications.clear();
+        let finished = |millis, succeeded: bool, output: &str| ToolActionState::Finished {
+            duration: Some(Duration::from_millis(millis)),
+            succeeded,
+            output: output.into(),
+            expanded: false,
+        };
+        let call = |text: &str, action| ChatEntry {
+            kind: ChatEntryKind::ToolCall,
+            text: text.into(),
+            action: Some(action),
+        };
+        chat.entries = vec![
+            ChatEntry {
+                kind: ChatEntryKind::UserMessage,
+                text: "fix the parser".into(),
+                action: None,
+            },
+            ChatEntry {
+                kind: ChatEntryKind::Thought {
+                    duration: Some(Duration::from_secs(4)),
+                    expanded: false,
+                },
+                text: "Read the parser first.".into(),
+                action: None,
+            },
+            call(
+                "[read_file] {\"path\":\"src/parser.rs\"}",
+                finished(12, true, "fn parse() {}\n"),
+            ),
+            call(
+                "[read_file] {\"path\":\"src/lexer.rs\"}",
+                finished(9, true, "fn lex() {}\n"),
+            ),
+            call(
+                "[run_command] {\"command\":\"cargo test parser\"}",
+                finished(2_300, false, "test parser ... FAILED"),
+            ),
+            ChatEntry {
+                kind: ChatEntryKind::AssistantToken,
+                text: "The parser test fails.".into(),
+                action: None,
+            },
+            call(
+                "[run_command] {\"command\":\"cargo fmt\"}",
+                finished(400, true, ""),
+            ),
+        ];
+        let mut prepare_shell = |_, _, _| None;
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(70, 20)).unwrap();
+        terminal
+            .draw(|frame| {
+                draw_chat_pane(
+                    frame,
+                    &mut chat,
+                    &mut pane_render,
+                    &mut prepare_shell,
+                    ChatPaneRenderInput {
+                        area: Rect::new(0, 0, 70, 20),
+                        thinking_wave_phase: 0.0,
+                        sessions: &catalog,
+                        active_shell_session: None,
+                        shell_visible: false,
+                        is_focused: true,
+                    },
+                );
+            })
+            .unwrap();
+        let rows: Vec<String> = terminal_text(&terminal, 70, 20)
+            .lines()
+            .map(|row| row.trim_end().to_string())
+            .collect();
+        let row_of = |needle: &str| {
+            rows.iter()
+                .position(|row| row.contains(needle))
+                .unwrap_or_else(|| panic!("{needle:?} not in {rows:#?}"))
+        };
+
+        let thought = row_of("Thought");
+        let first = row_of("Read src/parser.rs");
+        let answer = row_of("The parser test fails.");
+        let lone = row_of("Ran cargo fmt");
+        // One blank row between unlike entries, none inside the run.
+        assert_eq!(rows[thought - 1], "", "{rows:#?}");
+        assert_eq!(first, thought + 2, "{rows:#?}");
+        assert_eq!(rows[first - 1], "", "{rows:#?}");
+        assert_eq!(answer, first + 4, "{rows:#?}");
+        assert_eq!(lone, answer + 2, "{rows:#?}");
+        // The run's rail opens, continues, and closes; a lone call has none.
+        assert!(
+            rows[first].trim_start().starts_with("╭ ✓ Read"),
+            "{rows:#?}"
+        );
+        assert!(
+            rows[first + 1].trim_start().starts_with("├ ✓ Read"),
+            "{rows:#?}"
+        );
+        assert!(
+            rows[first + 2].trim_start().starts_with("╰ ✗ Ran"),
+            "{rows:#?}"
+        );
+        assert!(
+            rows[lone].trim_start().starts_with("✓ Ran cargo fmt"),
+            "{rows:#?}"
+        );
+        // Instant calls drop their `0s`; a slower one keeps its time.
+        assert!(!rows[first].contains("0s"), "{rows:#?}");
+        assert!(!rows[lone].contains("0s"), "{rows:#?}");
+        assert!(rows[first + 2].contains("· 2s"), "{rows:#?}");
+        // The heading below a blank lead row is still the toggle target.
+        let toggle_rows: Vec<u16> = pane_render
+            .detail_toggle_areas
+            .iter()
+            .map(|area| area.area.y)
+            .collect();
+        assert!(toggle_rows.contains(&(first as u16)), "{toggle_rows:?}");
+        assert!(toggle_rows.contains(&(thought as u16)), "{toggle_rows:?}");
+    }
+
+    #[test]
     fn running_tool_headings_keep_line_metadata_aligned() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
@@ -3530,11 +3745,12 @@ mod tests {
         let mut chat = chat();
         chat.notifications.clear();
         // Two user messages interleaved with assistant replies.
-        // Line layout (each user msg = 3 lines, each assistant = 1 line):
+        // Line layout (each user msg = 3 lines, each assistant = 1 line, and a
+        // blank row between a prompt and a reply):
         //   lines 0-2:  user "first prompt"
-        //   line 3:   assistant "reply 0"
-        //   lines 4-6:  user "second prompt"
-        //   lines 7-26: assistant "reply 1".."reply 20"  → 27 total lines
+        //   line 4:   assistant "reply 0" (blank row 3 above)
+        //   lines 6-8:  user "second prompt" (blank row 5 above)
+        //   lines 10-29: assistant "reply 1".."reply 20" (blank row 9) → 30 lines
         chat.entries.push(ChatEntry {
             kind: ChatEntryKind::UserMessage,
             text: "first prompt".into(),
@@ -3600,10 +3816,10 @@ mod tests {
             "the newest line stays visible once the header takes a row: {following:?}"
         );
 
-        // Scroll past the latest user message (ends at line 7): sticky shows
+        // Scroll past the latest user message (ends at line 9): sticky shows
         // the most recently scrolled-past prompt ("second prompt").
         chat.auto_scroll = false;
-        chat.scroll = 7;
+        chat.scroll = 9;
         draw(&mut terminal, &mut chat, &mut pane_render);
         let second_sticky = terminal_text(&terminal, 60, 12);
         assert!(
@@ -3613,14 +3829,14 @@ mod tests {
         assert_eq!(terminal.backend().buffer()[(1, 0)].symbol(), ">");
         assert_eq!(
             pane_render.sticky_user_msg_scroll_target,
-            Some(4),
+            Some(6),
             "clicking sticky row should jump to the second prompt's line offset"
         );
 
-        // Keep scrolling up into the second prompt (lines 4-6): it now governs
+        // Keep scrolling up into the second prompt (lines 6-8): it now governs
         // the top of the viewport without having scrolled past, so the older
         // prompt must let go of the header instead of hanging over it.
-        for scroll in [6, 5, 4] {
+        for scroll in [8, 7, 6] {
             chat.scroll = scroll;
             draw(&mut terminal, &mut chat, &mut pane_render);
             let rendered = terminal_text(&terminal, 60, 12);
@@ -3634,9 +3850,9 @@ mod tests {
             );
         }
 
-        // Scroll further past the older user message (ends at line 3):
+        // Scroll further past the older user message (reply 0 at line 4):
         // sticky row switches to "first prompt".
-        chat.scroll = 3;
+        chat.scroll = 4;
         draw(&mut terminal, &mut chat, &mut pane_render);
         let first_sticky = terminal_text(&terminal, 60, 12);
         assert!(

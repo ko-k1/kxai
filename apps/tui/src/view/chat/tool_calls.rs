@@ -14,6 +14,42 @@ const TOOL_SUMMARY_MAX_CHARS: usize = 60;
 const TOOL_DIFF_LINE_LIMIT: usize = 160;
 const SIDE_BY_SIDE_DIFF_MIN_WIDTH: usize = 48;
 
+/// A tool call's place in a run of two or more adjacent calls, such as one
+/// model response's parallel calls; a rail down the run's left edge groups
+/// them, with a mark at each call's heading.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ToolRail {
+    First,
+    Middle,
+    Last,
+}
+
+/// Columns the rail takes before a grouped call's rows.
+const RAIL_WIDTH: usize = 2;
+
+impl ToolRail {
+    /// The rail cell before `row` of a call `rows` rows tall: a mark at the
+    /// heading, a line between headings, and the corner closing the run.
+    fn prefix(self, row: usize, rows: usize) -> Span<'static> {
+        let glyph = match self {
+            ToolRail::Last if row + 1 == rows => "╰ ",
+            ToolRail::First if row == 0 => "╭ ",
+            _ if row == 0 => "├ ",
+            _ => "│ ",
+        };
+        Span::styled(glyph, Style::default().fg(theme().muted))
+    }
+}
+
+/// The rail drawn at width `avail` (none when too narrow to spare its
+/// columns), and the width left for the call's own rows.
+fn fit_rail(rail: Option<ToolRail>, avail: usize) -> (Option<ToolRail>, usize) {
+    match rail {
+        Some(rail) if avail > RAIL_WIDTH * 4 => (Some(rail), avail - RAIL_WIDTH),
+        _ => (None, avail),
+    }
+}
+
 #[derive(Debug)]
 struct ParsedToolCall<'a> {
     name: &'a str,
@@ -71,16 +107,44 @@ pub(super) fn render_tool_call_entry(
     avail: usize,
     action: Option<&ToolActionState>,
 ) -> Vec<Line<'static>> {
-    render_tool_call_block(text, avail, action, &mut ChatEntryRenderCache::default())
-        .lines
-        .into_iter()
-        .map(|line| line.line)
-        .collect()
+    render_tool_call_block(
+        text,
+        avail,
+        action,
+        None,
+        &mut ChatEntryRenderCache::default(),
+    )
+    .lines
+    .into_iter()
+    .map(|line| line.line)
+    .collect()
 }
 
 /// A tool call as Render Blocks (ADR-0011): the heading and toggle are
 /// chrome; code and markdown sit on Surfaces; other rows are selectable text.
+/// A `rail` groups the call with its neighbours down the left edge.
 pub(super) fn render_tool_call_block(
+    text: &str,
+    avail: usize,
+    action: Option<&ToolActionState>,
+    rail: Option<ToolRail>,
+    cache: &mut ChatEntryRenderCache,
+) -> crate::render::BlockLayout {
+    let (rail, avail) = fit_rail(rail, avail);
+    let layout = tool_call_layout(text, avail, action, cache);
+    if let Some(heading) = cache.tool_heading.as_mut() {
+        heading.rail = rail;
+    }
+    match rail {
+        Some(rail) => {
+            let rows = layout.lines.len();
+            layout.prefixed(|row| rail.prefix(row, rows))
+        }
+        None => layout,
+    }
+}
+
+fn tool_call_layout(
     text: &str,
     avail: usize,
     action: Option<&ToolActionState>,
@@ -294,12 +358,15 @@ fn render_tool_call(
             content: heading_content,
             status,
             line_count: heading_line_count,
+            rail: None,
         }),
     }
 }
 
+/// Redraw a running call's heading, which starts `lead` rows into `lines`.
 pub(super) fn refresh_running_tool_heading(
     lines: &mut Vec<Line<'static>>,
+    lead: usize,
     action: Option<&ToolActionState>,
     heading_cache: &mut Option<ToolHeadingRenderCache>,
     avail: usize,
@@ -307,28 +374,43 @@ pub(super) fn refresh_running_tool_heading(
     let Some(action) = action else {
         return true;
     };
-    let (content, status, old_line_count) = match action {
+    let (content, status, old_line_count, rail) = match action {
         ToolActionState::Running { .. } => match heading_cache.as_ref() {
             Some(cache) => (
                 cache.content.clone(),
                 cache.status.clone(),
                 cache.line_count,
+                cache.rail,
             ),
             None => return false,
         },
         ToolActionState::Finished { .. } => return true,
     };
-    if old_line_count > lines.len() {
+    if lead + old_line_count > lines.len() {
         return false;
     }
 
+    let (rail, avail) = fit_rail(rail, avail);
     let heading = render_tool_heading(content.clone(), status.as_deref(), Some(action), avail);
     let line_count = heading.len();
-    lines.splice(..old_line_count, heading);
+    let rows = lines.len() - lead - old_line_count + line_count;
+    let heading = heading
+        .into_iter()
+        .enumerate()
+        .map(|(row, line)| match rail {
+            Some(rail) => {
+                let mut spans = vec![rail.prefix(row, rows)];
+                spans.extend(line.spans);
+                Line::from(spans)
+            }
+            None => line,
+        });
+    lines.splice(lead..lead + old_line_count, heading);
     *heading_cache = Some(ToolHeadingRenderCache {
         content,
         status,
         line_count,
+        rail,
     });
     true
 }
@@ -479,7 +561,7 @@ fn render_tool_heading(
         }) => (
             animation.current().to_string(),
             theme().warn,
-            Some(ChatModel::format_elapsed(started_at.elapsed())),
+            shown_elapsed(Some(started_at.elapsed())),
         ),
         Some(ToolActionState::Finished {
             duration,
@@ -492,7 +574,7 @@ fn render_tool_heading(
             } else {
                 theme().error
             },
-            duration.map(ChatModel::format_elapsed),
+            shown_elapsed(*duration),
         ),
         None => ("tool".to_string(), theme().warn, None),
     };
@@ -545,6 +627,14 @@ fn render_tool_heading(
         }
     }
     lines
+}
+
+/// A call's elapsed time as its heading shows it: none under a second, where
+/// every call would read `0s` and the count only adds noise.
+fn shown_elapsed(elapsed: Option<std::time::Duration>) -> Option<String> {
+    elapsed
+        .filter(|elapsed| *elapsed >= std::time::Duration::from_secs(1))
+        .map(ChatModel::format_elapsed)
 }
 
 /// Heading verb tense: progressive while the call runs, past once it has finished.
@@ -1972,6 +2062,7 @@ mod tests {
             r#"[custom_tool] {"command":"cargo test","path":"src/lib.rs"}"#,
             28,
             Some(&action),
+            None,
             &mut cache,
         )
         .lines
@@ -1991,6 +2082,7 @@ mod tests {
         *started_at = Instant::now() - Duration::from_secs(3_600);
         assert!(refresh_running_tool_heading(
             &mut lines,
+            0,
             Some(&action),
             &mut cache.tool_heading,
             28
@@ -2008,11 +2100,78 @@ mod tests {
         let mut missing_heading = None;
         assert!(!refresh_running_tool_heading(
             &mut sentinel,
+            0,
             Some(&uncached),
             &mut missing_heading,
             28
         ));
         assert_eq!(lines_text(&sentinel), ["body"]);
+    }
+
+    #[test]
+    fn a_running_grouped_call_keeps_its_rail_and_lead_row_on_refresh() {
+        use std::time::{Duration, Instant};
+
+        let mut action = ToolActionState::running("call".into());
+        let ToolActionState::Running { started_at, .. } = &mut action else {
+            unreachable!();
+        };
+        *started_at = Instant::now() - Duration::from_millis(200);
+        let mut cache = ChatEntryRenderCache::default();
+        let mut lines = vec![Line::default()];
+        lines.extend(
+            render_tool_call_block(
+                r#"[run_command] {"command":"cargo test"}"#,
+                60,
+                Some(&action),
+                Some(ToolRail::Last),
+                &mut cache,
+            )
+            .lines
+            .into_iter()
+            .map(|line| line.line),
+        );
+        assert_eq!(lines_text(&lines[1..2]), ["╰ ⠋ Running cargo test"]);
+
+        let ToolActionState::Running { started_at, .. } = &mut action else {
+            unreachable!();
+        };
+        *started_at = Instant::now() - Duration::from_secs(3);
+        assert!(refresh_running_tool_heading(
+            &mut lines,
+            1,
+            Some(&action),
+            &mut cache.tool_heading,
+            60
+        ));
+        assert_eq!(lines_text(&lines), ["", "╰ ⠋ Running cargo test · 3s"]);
+    }
+
+    #[test]
+    fn instant_calls_drop_their_elapsed_time() {
+        assert_eq!(shown_elapsed(None), None);
+        assert_eq!(
+            shown_elapsed(Some(std::time::Duration::from_millis(999))),
+            None
+        );
+        assert_eq!(
+            shown_elapsed(Some(std::time::Duration::from_millis(2_300))).as_deref(),
+            Some("2s")
+        );
+    }
+
+    #[test]
+    fn a_rail_marks_each_heading_and_closes_on_the_last_row() {
+        let glyphs = |rail: ToolRail, rows| {
+            (0..rows)
+                .map(|row| rail.prefix(row, rows).content.into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(glyphs(ToolRail::First, 2), ["╭ ", "│ "]);
+        assert_eq!(glyphs(ToolRail::Middle, 2), ["├ ", "│ "]);
+        assert_eq!(glyphs(ToolRail::Last, 1), ["╰ "]);
+        assert_eq!(glyphs(ToolRail::Last, 3), ["├ ", "│ ", "╰ "]);
+        assert_eq!(fit_rail(Some(ToolRail::First), 8), (None, 8));
     }
 
     #[test]
@@ -2935,7 +3094,13 @@ mod tests {
         avail: usize,
         action: Option<&ToolActionState>,
     ) -> crate::render::BlockLayout {
-        render_tool_call_block(text, avail, action, &mut ChatEntryRenderCache::default())
+        render_tool_call_block(
+            text,
+            avail,
+            action,
+            None,
+            &mut ChatEntryRenderCache::default(),
+        )
     }
 
     #[test]
