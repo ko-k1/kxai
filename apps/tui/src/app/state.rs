@@ -146,6 +146,9 @@ pub struct RenderState {
     /// Sequences for the terminal itself (OSC 52), written after the next
     /// frame.
     pub terminal_writes: Vec<String>,
+    /// A transcript `/export` hands to the pager; the runtime suspends the
+    /// terminal for it between frames.
+    pub pager: Option<PagerRequest>,
     pub mouse: MousePreferences,
     pub copy: CopyPreferences,
     pub ui: UiPreferences,
@@ -166,6 +169,7 @@ impl RenderState {
             chat_panes: HashMap::new(),
             last_shell_output_generation: 0,
             terminal_writes: Vec::new(),
+            pager: None,
             mouse: preferences.mouse,
             copy: preferences.copy,
             ui: preferences.ui,
@@ -270,6 +274,13 @@ pub struct ChatPaneRenderState {
     pub last_press: Option<(std::time::Instant, ratatui::layout::Position, u8)>,
     /// The open search bar, if any (ADR-0011 decision 7).
     pub search: Option<TranscriptSearch>,
+}
+
+/// Text for the pager, and the pane told how it went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PagerRequest {
+    pub tab: ChatTabId,
+    pub text: String,
 }
 
 /// A pane's transcript search: the bar's query and the matches it finds in

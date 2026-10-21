@@ -3,6 +3,7 @@ mod clipboard;
 mod compaction;
 mod daemon;
 mod event;
+mod export;
 mod markdown;
 mod model;
 mod render;

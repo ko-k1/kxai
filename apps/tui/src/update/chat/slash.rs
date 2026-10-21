@@ -96,6 +96,11 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
+    if input == "/export" || input.starts_with("/export ") {
+        handle_export_command(app, input, &current_dir);
+        return false;
+    }
+
     if input == "/preferences" || input == "/statusbar" {
         app.overlay.preferences_open = true;
         app.overlay.preferences_selection = 0;
@@ -315,6 +320,42 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             chat.clear_input();
             false
         }
+    }
+}
+
+/// `/export` queues the transcript for the pager; `/export <path>` writes it
+/// to a new file, relative to the session's directory.
+fn handle_export_command(app: &mut App, input: &str, current_dir: &str) {
+    let Some(tab) = app
+        .chat_workspace()
+        .map(|workspace| workspace.focused_tab_id())
+    else {
+        return;
+    };
+    let Some(chat) = app.chat_model_mut() else {
+        return;
+    };
+    chat.clear_input();
+    let Some(text) = crate::export::transcript_markdown(&chat.entries) else {
+        chat.notify_warn("Nothing to export yet.");
+        return;
+    };
+    let target = input.strip_prefix("/export").unwrap_or_default().trim();
+    if target.is_empty() {
+        app.render.pager = Some(crate::app::PagerRequest { tab, text });
+        return;
+    }
+    let path = std::path::Path::new(current_dir).join(target);
+    match crate::export::write_new(&path, &text) {
+        Ok(()) => chat.notify_info(format!(
+            "Exported the transcript to {} ({} bytes).",
+            path.display(),
+            text.len()
+        )),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => chat.notify_warn(
+            format!("{} already exists; choose a new file name.", path.display()),
+        ),
+        Err(error) => chat.notify_error(format!("Export to {} failed: {error}", path.display())),
     }
 }
 
@@ -1089,5 +1130,115 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn notices(app: &App) -> Vec<String> {
+        app.chat_model()
+            .unwrap()
+            .notifications
+            .iter()
+            .map(|notice| notice.text.clone())
+            .collect()
+    }
+
+    fn text_entry(kind: ChatEntryKind, text: &str) -> ChatEntry {
+        ChatEntry {
+            kind,
+            text: text.into(),
+            action: None,
+        }
+    }
+
+    #[test]
+    fn export_queues_the_transcript_for_the_pager() {
+        let root = test_root("export-pager");
+        let mut app = test_app(&root);
+        let tab = app.chat_workspace().unwrap().focused_tab_id();
+        let chat = app.chat_model_mut().unwrap();
+        chat.entries = vec![
+            text_entry(ChatEntryKind::UserMessage, "hi"),
+            text_entry(ChatEntryKind::AssistantToken, "**hello**"),
+        ];
+        chat.input = "/export".into();
+
+        assert!(!handle_slash_command(&mut app, "/export"));
+
+        assert_eq!(
+            app.render.pager,
+            Some(crate::app::PagerRequest {
+                tab,
+                text: "## You\n\nhi\n\n**hello**\n".into(),
+            })
+        );
+        assert!(app.chat_model().unwrap().input.is_empty());
+    }
+
+    #[test]
+    fn export_to_a_path_writes_a_new_file_and_never_overwrites() {
+        let root = test_root("export-file");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut app = test_app(&root);
+        app.session.current_dir = root.display().to_string();
+        app.chat_model_mut().unwrap().entries = vec![text_entry(ChatEntryKind::UserMessage, "hi")];
+
+        assert!(!handle_slash_command(&mut app, "/export chat.md"));
+        let path = root.join("chat.md");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "## You\n\nhi\n");
+        assert!(app.render.pager.is_none());
+        assert!(
+            notices(&app).iter().any(|notice| {
+                notice.contains("Exported the transcript") && notice.contains("chat.md")
+            }),
+            "{:?}",
+            notices(&app)
+        );
+
+        app.chat_model_mut().unwrap().entries[0].text = "changed".into();
+        assert!(!handle_slash_command(&mut app, "/export chat.md"));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "## You\n\nhi\n");
+        assert!(
+            notices(&app)
+                .iter()
+                .any(|notice| notice.contains("already exists")),
+            "{:?}",
+            notices(&app)
+        );
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn export_of_an_empty_transcript_warns_and_queues_nothing() {
+        let root = test_root("export-empty");
+        let mut app = test_app(&root);
+
+        assert!(!handle_slash_command(&mut app, "/export"));
+
+        assert!(app.render.pager.is_none());
+        assert!(
+            notices(&app)
+                .iter()
+                .any(|notice| notice == "Nothing to export yet.")
+        );
+    }
+
+    #[test]
+    fn a_failed_pager_run_warns_in_its_pane() {
+        let root = test_root("export-pager-failed");
+        let mut app = test_app(&root);
+        let tab = app.chat_workspace().unwrap().focused_tab_id();
+
+        let before = notices(&app);
+        app.finish_pager(tab, Ok(()));
+        assert_eq!(notices(&app), before);
+
+        app.finish_pager(
+            tab,
+            Err("The pager `less` exited with exit status: 2".into()),
+        );
+        assert_eq!(
+            notices(&app)[before.len()..],
+            ["The pager `less` exited with exit status: 2. Try /export <file> instead."]
+        );
     }
 }
