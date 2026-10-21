@@ -16,21 +16,42 @@ use super::{truncate_to_width, wrap_line_raw};
 const SLASH_COMMAND_VISIBLE_ROWS: usize = 11;
 const MENTION_VISIBLE_ROWS: usize = 11;
 
-fn thinking_color(angle: f64) -> Color {
-    let shaped = angle + 0.35 * (2.0 * angle).sin();
-    let weight = (shaped.sin() + 1.0) * 0.5;
+/// Half-width, in columns, of the shimmer's bright band.
+const SHIMMER_BAND: f64 = 4.0;
+/// Columns the band travels past each end of the run, so a sweep ends in a
+/// short all-dim pause before the next one starts.
+const SHIMMER_PAD: f64 = SHIMMER_BAND + 3.0;
+
+/// Colour of column `column` in a `run_len`-column run while the shimmer band
+/// is `phase / TAU` of the way through its sweep: dim, rising on a cosine to
+/// full text colour at the band's centre.
+fn thinking_color(phase: f64, column: usize, run_len: usize) -> Color {
+    let progress = phase.rem_euclid(std::f64::consts::TAU) / std::f64::consts::TAU;
+    let centre = progress * (run_len as f64 + 2.0 * SHIMMER_PAD) - SHIMMER_PAD;
+    let distance = (column as f64 - centre).abs();
+    let weight = if distance < SHIMMER_BAND {
+        0.5 * (1.0 + (std::f64::consts::PI * distance / SHIMMER_BAND).cos())
+    } else {
+        0.0
+    };
     blend(theme().muted, theme().text, weight)
 }
 
-/// `text` as one span per character on the busy-input colour wave; `offset` is
-/// the column the text starts at, so adjacent runs continue the same wave.
-pub(super) fn thinking_wave_spans(text: &str, phase: f64, offset: usize) -> Vec<Span<'static>> {
+/// `text` as one span per character under the busy shimmer, a bright band
+/// sweeping left to right over dim text. `offset` is the column the text starts
+/// at within a `run_len`-column run, so adjacent texts share one sweep.
+pub(super) fn thinking_wave_spans(
+    text: &str,
+    phase: f64,
+    offset: usize,
+    run_len: usize,
+) -> Vec<Span<'static>> {
     text.chars()
         .enumerate()
         .map(|(index, character)| {
             Span::styled(
                 character.to_string(),
-                Style::default().fg(thinking_color(phase + (offset + index) as f64 * 0.2)),
+                Style::default().fg(thinking_color(phase, offset + index, run_len)),
             )
         })
         .collect()
@@ -82,20 +103,25 @@ fn chat_input_lines(
         .as_ref()
         .map(|animation| animation.current())
         .unwrap_or("⠸⠉");
-    let mut spans = thinking_wave_spans(spinner, thinking_wave_phase, 0);
-    spans.push(Span::raw(" "));
+    let spinner_len = spinner.chars().count();
     if chat.input.is_empty() {
         let status = chat
             .retry_status_text()
             .unwrap_or_else(|| "Thinking...".into());
+        let run_len = spinner_len + 1 + status.chars().count();
+        let mut spans = thinking_wave_spans(spinner, thinking_wave_phase, 0, run_len);
+        spans.push(Span::raw(" "));
         spans.extend(thinking_wave_spans(
             &status,
             thinking_wave_phase,
-            spinner.len() + 1,
+            spinner_len + 1,
+            run_len,
         ));
-    } else {
-        spans.extend(styled_input_line(chat).spans);
+        return wrap_line_raw(&Line::from(spans), width);
     }
+    let mut spans = thinking_wave_spans(spinner, thinking_wave_phase, 0, spinner_len);
+    spans.push(Span::raw(" "));
+    spans.extend(styled_input_line(chat).spans);
     wrap_line_raw(&Line::from(spans), width)
 }
 
@@ -1186,6 +1212,22 @@ mod tests {
                 telemetry: None,
             })
         }
+    }
+
+    #[test]
+    fn shimmer_lights_one_band_and_leaves_the_rest_dim() {
+        let run_len = 10;
+        let span = run_len as f64 + 2.0 * SHIMMER_PAD;
+        // Phase that puts the band centre on column 5.
+        let phase = (5.0 + SHIMMER_PAD) / span * std::f64::consts::TAU;
+        assert_eq!(thinking_color(phase, 5, run_len), theme().text);
+        assert_eq!(thinking_color(phase, 0, run_len), theme().muted);
+        assert_eq!(thinking_color(phase, 9, run_len), theme().muted);
+        let near = thinking_color(phase, 4, run_len);
+        assert_ne!(near, theme().text);
+        assert_ne!(near, theme().muted);
+        // At the start of a sweep the band sits off the left edge: all dim.
+        assert!((0..run_len).all(|column| thinking_color(0.0, column, run_len) == theme().muted));
     }
 
     #[test]

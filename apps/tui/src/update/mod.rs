@@ -69,8 +69,10 @@ pub fn poll_visible(app: &mut App, elapsed: Duration, animate: bool) -> bool {
         .chat_workspace()
         .is_some_and(|workspace| workspace.tabs().iter().any(|tab| tab.chat.agent_busy));
     if chat_is_busy && !elapsed.is_zero() {
-        app.render.thinking_wave_phase =
-            (app.render.thinking_wave_phase + elapsed.as_secs_f64() * 7.0) % std::f64::consts::TAU;
+        // One full shimmer sweep every two seconds.
+        app.render.thinking_wave_phase = (app.render.thinking_wave_phase
+            + elapsed.as_secs_f64() * std::f64::consts::PI)
+            % std::f64::consts::TAU;
         visible_changed = true;
     }
 

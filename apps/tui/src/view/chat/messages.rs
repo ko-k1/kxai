@@ -279,7 +279,7 @@ pub(super) struct LiveThought {
 }
 
 /// Thought heading row. While `live` is set the label reads "Thinking" on the
-/// busy-input colour wave, followed by a running elapsed count.
+/// busy shimmer, followed by a running elapsed count.
 pub(super) fn render_thought_heading(
     duration: Option<Duration>,
     expanded: bool,
@@ -294,7 +294,7 @@ pub(super) fn render_thought_heading(
     ];
     match live {
         Some(live) => heading.extend(super::overlays::thinking_wave_spans(
-            "Thinking", live.phase, 0,
+            "Thinking", live.phase, 0, 8,
         )),
         None => heading.push(Span::styled(
             "Thought",
