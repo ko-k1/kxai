@@ -292,12 +292,11 @@ fn run_program(program: &str, args: &[&str], text: &str) -> Result<(), String> {
             Err(error) => return Err(error.to_string()),
         }
     };
-    written.map_err(|error| error.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("exited with {status}"))
+    // WHY: a tool that exits early breaks the pipe; its status says why.
+    if !status.success() {
+        return Err(format!("exited with {status}"));
     }
+    written.map_err(|error| error.to_string())
 }
 
 #[cfg(windows)]
