@@ -162,6 +162,12 @@ fn spans_width(spans: &[Span<'_>]) -> u16 {
         .sum()
 }
 
+/// Rows the status bar takes: the location and context row, and below it,
+/// in developer mode only, the connection, task, and key-hint row.
+pub fn height(app: &App) -> u16 {
+    1 + u16::from(app.render.ui.developer_mode)
+}
+
 pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
@@ -169,7 +175,9 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
         .split(area);
 
     draw_info_line(f, chunks[0], app);
-    draw_status_line(f, chunks[1], app);
+    if app.render.ui.developer_mode {
+        draw_status_line(f, chunks[1], app);
+    }
 }
 
 fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
@@ -238,26 +246,7 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
         ));
     }
     let block = Block::default().style(Style::default().bg(theme().surface).fg(theme().text));
-    f.render_widget(block, area);
-
-    let home = std::env::var("HOME")
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .ok();
-    let location = location_spans(
-        &display_dir(&app.session.terminal_dir, home.as_deref()),
-        app.session.git_head.label(),
-        area.width,
-    );
-    let location_width = spans_width(&location).min(area.width);
-    let [hints_area, location_area] = Layout::default()
-        .direction(Direction::Horizontal)
-        .constraints([Constraint::Min(0), Constraint::Length(location_width)])
-        .areas(area);
-    f.render_widget(Paragraph::new(Line::from(status_spans)), hints_area);
-    f.render_widget(
-        Paragraph::new(Line::from(location).right_aligned()),
-        location_area,
-    );
+    f.render_widget(Paragraph::new(Line::from(status_spans)).block(block), area);
 }
 
 fn chat_mode_hint(app: &App) -> &'static str {
@@ -296,14 +285,31 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
         )
     };
 
-    let line = Line::from(right).right_aligned();
     let block = Block::default().style(Style::default().bg(theme().surface).fg(theme().text));
-    f.render_widget(Paragraph::new(line).block(block), area);
+    f.render_widget(block, area);
+
+    let context_width = spans_width(&right).min(area.width);
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok();
+    let location = location_spans(
+        &display_dir(&app.session.terminal_dir, home.as_deref()),
+        app.session.git_head.label(),
+        area.width.saturating_sub(context_width + LOCATION_GAP),
+    );
+    let [location_area, context_area] = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Min(0), Constraint::Length(context_width)])
+        .areas(area);
+    f.render_widget(Paragraph::new(Line::from(location)), location_area);
+    f.render_widget(
+        Paragraph::new(Line::from(right).right_aligned()),
+        context_area,
+    );
 }
 
-/// Columns the status line keeps for its own hints before the location
-/// shortens to the directory's name.
-const STATUS_MIN_LEFT: u16 = 24;
+/// Columns kept blank between the location and the context readout.
+const LOCATION_GAP: u16 = 2;
 
 /// `dir` with the home directory written as `~`.
 fn display_dir(dir: &str, home: Option<&str>) -> String {
@@ -318,22 +324,24 @@ fn display_dir(dir: &str, home: Option<&str>) -> String {
 }
 
 /// The working directory, then its git branch in the link colour, drawn at
-/// the status line's right edge; only the directory's name once the full
-/// path would crowd the hints out of `width` columns.
+/// the left end of the context row; only the directory's name once the full
+/// path does not fit the `width` columns left of the context readout.
 fn location_spans(dir: &str, branch: Option<&str>, width: u16) -> Vec<Span<'static>> {
     let spans = |dir: String| {
-        let mut spans = vec![Span::styled(dir, Style::default().fg(theme().muted))];
+        let mut spans = vec![
+            Span::raw(" "),
+            Span::styled(dir, Style::default().fg(theme().muted)),
+        ];
         if let Some(branch) = branch {
             spans.extend([
                 Span::raw("  "),
                 Span::styled(branch.to_string(), Style::default().fg(theme().link)),
             ]);
         }
-        spans.push(Span::raw(" "));
         spans
     };
     let full = spans(dir.to_string());
-    if spans_width(&full) + STATUS_MIN_LEFT <= width {
+    if spans_width(&full) <= width {
         return full;
     }
     let name = std::path::Path::new(dir).file_name().map_or_else(
@@ -422,6 +430,11 @@ pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
             app.render.copy.clipboard.label().to_string(),
             app.overlay.preferences_selection == 6,
         ),
+        option(
+            "Developer mode (status and key-hint row)",
+            app.render.ui.developer_mode,
+            app.overlay.preferences_selection == 7,
+        ),
         Line::from(""),
         Line::from(Span::styled(
             "  ↑/↓ or j/k select · Enter/Space change · Esc close",
@@ -494,15 +507,20 @@ mod tests {
                 .collect::<String>()
         };
         let wide = location_spans("~/src/kxai", Some("main"), 80);
-        assert_eq!(text(&wide), "~/src/kxai  main ");
+        assert_eq!(text(&wide), " ~/src/kxai  main");
         let branch = wide.iter().find(|span| span.content == "main").unwrap();
         assert_eq!(branch.style.fg, Some(theme().link));
 
-        let narrow = location_spans("~/src/kxai", Some("main"), 30);
-        assert_eq!(text(&narrow), "kxai  main ");
+        // Exactly the full width still fits; one column less shortens it.
+        assert_eq!(
+            text(&location_spans("~/src/kxai", Some("main"), 17)),
+            " ~/src/kxai  main"
+        );
+        let narrow = location_spans("~/src/kxai", Some("main"), 16);
+        assert_eq!(text(&narrow), " kxai  main");
 
         let outside = location_spans("/tmp/scratch", None, 80);
-        assert_eq!(text(&outside), "/tmp/scratch ");
+        assert_eq!(text(&outside), " /tmp/scratch");
     }
 
     #[test]

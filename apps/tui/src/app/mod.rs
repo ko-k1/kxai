@@ -12,7 +12,7 @@ pub(crate) use self::config::{
     persist_allow_destructive, persist_tui_preferences,
 };
 #[cfg(test)]
-pub(crate) use self::config::{MousePreferences, RenderPreferences};
+pub(crate) use self::config::{MousePreferences, RenderPreferences, UiPreferences};
 
 use std::path::PathBuf;
 
@@ -79,6 +79,7 @@ impl App {
             render: self.render.preferences,
             mouse: self.render.mouse,
             copy: self.render.copy,
+            ui: self.render.ui,
         }
     }
 
@@ -86,6 +87,7 @@ impl App {
         self.render.preferences = preferences.render;
         self.render.mouse = preferences.mouse;
         self.render.copy = preferences.copy;
+        self.render.ui = preferences.ui;
         if preferences.mouse.mode != MouseMode::Full {
             for pane in self.render.chat_panes.values_mut() {
                 pane.selection = None;

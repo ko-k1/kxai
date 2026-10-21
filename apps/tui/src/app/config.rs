@@ -118,12 +118,21 @@ impl Default for CopyPreferences {
     }
 }
 
+/// `[ui]` in `tui.toml`: what the screen shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct UiPreferences {
+    /// Show the bottom status row: daemon connection, task counts, key hints.
+    pub developer_mode: bool,
+}
+
 /// Everything `tui.toml` holds that the TUI edits: one table each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TuiPreferences {
     pub render: RenderPreferences,
     pub mouse: MousePreferences,
     pub copy: CopyPreferences,
+    pub ui: UiPreferences,
 }
 
 pub(crate) fn load_tui_preferences() -> TuiPreferences {
@@ -192,6 +201,9 @@ fn load_tui_preferences_from(path: &Path) -> (TuiPreferences, Vec<String>) {
     if let Some(copy) = section(&table, "copy", &mut problems) {
         preferences.copy = copy;
     }
+    if let Some(ui) = section(&table, "ui", &mut problems) {
+        preferences.ui = ui;
+    }
     (preferences, problems)
 }
 
@@ -227,6 +239,7 @@ fn persist_tui_preferences_to(path: &Path, preferences: &TuiPreferences) -> Resu
         "copy".into(),
         encode(toml::Value::try_from(preferences.copy))?,
     );
+    table.insert("ui".into(), encode(toml::Value::try_from(preferences.ui))?);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("could not create config directory: {error}"))?;
@@ -511,6 +524,14 @@ mod tests {
         assert_eq!(old.render.fps, 120);
         assert_eq!(old.mouse, MousePreferences::default());
         assert_eq!(old.copy, CopyPreferences::default());
+        assert!(!old.ui.developer_mode, "developer mode is off by default");
+
+        let (ui, problems) = load("[ui]\ndeveloper_mode = true\n");
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(ui.ui.developer_mode);
+        let (ui, problems) = load("[ui]\ndeveloper_mode = \"yes\"\n");
+        assert!(!ui.ui.developer_mode);
+        assert!(problems[0].starts_with("[ui]"), "{problems:?}");
 
         // No [render]: it defaults instead of failing the file.
         let (without_render, problems) =
@@ -551,6 +572,9 @@ mod tests {
             mouse: MousePreferences {
                 mode: MouseMode::Scroll,
             },
+            ui: UiPreferences {
+                developer_mode: true,
+            },
             ..TuiPreferences::default()
         };
         persist_tui_preferences_to(&path, &preferences).unwrap();
@@ -560,6 +584,7 @@ mod tests {
         assert_eq!(saved["render"]["fps"].as_integer(), Some(60));
         assert_eq!(saved["mouse"]["mode"].as_str(), Some("scroll"));
         assert_eq!(saved["copy"]["clipboard"].as_str(), Some("auto"));
+        assert_eq!(saved["ui"]["developer_mode"].as_bool(), Some(true));
         assert_eq!(load_tui_preferences_from(&path), (preferences, Vec::new()));
 
         let broken = "[render\nfps = 30\n";

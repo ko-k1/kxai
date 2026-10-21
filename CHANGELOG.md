@@ -174,6 +174,13 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The TUI status bar is one row unless developer mode is on** (`apps/tui/src/view/status_bar.rs`,
+  `apps/tui/src/app/config.rs`, `apps/tui/src/update/chat.rs`): the directory and git branch
+  moved to the left end of the context-meter row, and the row below with the daemon
+  connection, task counts, and key hints now shows only with the new optional
+  `[ui] developer_mode = true` in `tui.toml` (also a `/preferences` checkbox), off by
+  default on every screen. The transcript gets the freed row; files without `[ui]` keep
+  loading.
 - **TUI chat messages are appended to the session log** (`apps/tui/src/session/messages.rs`,
   `apps/tui/src/session/persistence.rs`): each message is one synced append to
   `messages.jsonl` followed by the `sessions.json` update, instead of re-reading,

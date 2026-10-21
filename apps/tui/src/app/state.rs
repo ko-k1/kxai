@@ -19,7 +19,9 @@ use crate::session::SessionStore;
 use crate::shell::ShellSession;
 use crate::supervisor::OwnedTask;
 
-use super::config::{CopyPreferences, MousePreferences, RenderPreferences, TuiPreferences};
+use super::config::{
+    CopyPreferences, MousePreferences, RenderPreferences, TuiPreferences, UiPreferences,
+};
 use super::{chat, connection};
 
 pub struct ConnectionState {
@@ -146,6 +148,7 @@ pub struct RenderState {
     pub terminal_writes: Vec<String>,
     pub mouse: MousePreferences,
     pub copy: CopyPreferences,
+    pub ui: UiPreferences,
     /// Copies report back here from the clipboard worker, to the pane that
     /// asked.
     pub copy_reports: std::sync::mpsc::Receiver<crate::clipboard::CopyReport<ChatTabId>>,
@@ -165,6 +168,7 @@ impl RenderState {
             terminal_writes: Vec::new(),
             mouse: preferences.mouse,
             copy: preferences.copy,
+            ui: preferences.ui,
             copy_reports,
             copy_sender,
         }
