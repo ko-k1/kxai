@@ -41,7 +41,6 @@ use overlays::{
 use shell_surface::{
     full_shell_layout, render_shell_surfaces, shell_input_height, shell_output_band_height,
 };
-pub use tool_calls::ToolRail;
 use tool_calls::{is_tool_toggle_line, refresh_running_tool_heading};
 
 fn render_cache_key(
@@ -950,8 +949,6 @@ struct EntryRenderInput {
     live_thought: Option<LiveThought>,
     /// Blank rows setting the entry apart from the one before.
     lead_rows: usize,
-    /// The entry's place in a run of adjacent tool calls.
-    rail: Option<ToolRail>,
 }
 
 fn is_tool_entry(kind: &ChatEntryKind) -> bool {
@@ -975,28 +972,6 @@ fn lead_rows(previous: Option<&ChatEntryKind>, kind: &ChatEntryKind) -> usize {
     }
 }
 
-/// Rails for every entry: adjacent tool calls (one model response's parallel
-/// calls, or calls with nothing said between them) group into one run.
-fn tool_rails(entries: &[crate::model::chat::ChatEntry]) -> Vec<Option<ToolRail>> {
-    let is_call = |idx: Option<usize>| {
-        idx.and_then(|idx| entries.get(idx))
-            .is_some_and(|entry| entry.kind == ChatEntryKind::ToolCall)
-    };
-    (0..entries.len())
-        .map(|idx| {
-            if !is_call(Some(idx)) {
-                return None;
-            }
-            match (is_call(idx.checked_sub(1)), is_call(Some(idx + 1))) {
-                (false, false) => None,
-                (false, true) => Some(ToolRail::First),
-                (true, true) => Some(ToolRail::Middle),
-                (true, false) => Some(ToolRail::Last),
-            }
-        })
-        .collect()
-}
-
 fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryRenderInput> {
     let agent_busy = chat.agent_busy;
     let last_assistant_idx = chat
@@ -1010,7 +985,6 @@ fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryR
         .or(chat.thinking_started_at)
         .map(|started| started.elapsed())
         .unwrap_or_default();
-    let rails = tool_rails(&chat.entries);
     chat.entries
         .iter()
         .enumerate()
@@ -1021,7 +995,6 @@ fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryR
                     .map(|previous| &chat.entries[previous].kind),
                 &entry.kind,
             );
-            let rail = rails[entry_idx];
             let markdown_mode = if entry.kind == ChatEntryKind::AssistantToken
                 && agent_busy
                 && Some(entry_idx) == last_assistant_idx
@@ -1043,13 +1016,12 @@ fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryR
             };
             let mut hasher = DefaultHasher::new();
             render_cache_key(entry, markdown_mode, live_thought.is_some()).hash(&mut hasher);
-            (lead_rows, rail).hash(&mut hasher);
+            lead_rows.hash(&mut hasher);
             EntryRenderInput {
                 key: hasher.finish(),
                 markdown_mode,
                 live_thought,
                 lead_rows,
-                rail,
             }
         })
         .collect()
@@ -1117,13 +1089,9 @@ fn entry_body_layout(
             input.live_thought,
             &mut cache.render_parts,
         ),
-        ChatEntryKind::ToolCall => tool_calls::render_tool_call_block(
-            &entry.text,
-            avail,
-            entry.action.as_ref(),
-            input.rail,
-            cache,
-        ),
+        ChatEntryKind::ToolCall => {
+            tool_calls::render_tool_call_block(&entry.text, avail, entry.action.as_ref(), cache)
+        }
         kind @ (ChatEntryKind::ToolSuccess | ChatEntryKind::ToolError) => {
             messages::render_tool_output_block(
                 *kind == ChatEntryKind::ToolSuccess,
@@ -2596,7 +2564,7 @@ mod tests {
     }
 
     #[test]
-    fn adjacent_tool_calls_share_a_rail_set_apart_by_blank_rows() {
+    fn adjacent_tool_calls_sit_flush_set_apart_by_blank_rows() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
 
@@ -2694,17 +2662,14 @@ mod tests {
         assert_eq!(rows[first - 1], "", "{rows:#?}");
         assert_eq!(answer, first + 4, "{rows:#?}");
         assert_eq!(lone, answer + 2, "{rows:#?}");
-        // The run's rail opens, continues, and closes; a lone call has none.
+        // Calls in a run sit flush, each with its status icon at the edge.
+        assert!(rows[first].trim_start().starts_with("✓ Read"), "{rows:#?}");
         assert!(
-            rows[first].trim_start().starts_with("╭ ✓ Read"),
+            rows[first + 1].trim_start().starts_with("✓ Read"),
             "{rows:#?}"
         );
         assert!(
-            rows[first + 1].trim_start().starts_with("├ ✓ Read"),
-            "{rows:#?}"
-        );
-        assert!(
-            rows[first + 2].trim_start().starts_with("╰ ✗ Ran"),
+            rows[first + 2].trim_start().starts_with("✗ Ran"),
             "{rows:#?}"
         );
         assert!(
