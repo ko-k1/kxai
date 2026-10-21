@@ -317,7 +317,7 @@ fn code_surfaces_fill_the_width_and_keep_wrapped_indentation() {
 }
 
 #[test]
-fn code_surfaces_fill_the_same_width_beside_emoji_and_cjk() {
+fn code_surface_rows_share_one_width_beside_emoji_and_cjk() {
     for code in [
         "let x = \"🎉🎊🎈\";",
         "let s = \"日本語のテキスト\";",
@@ -327,13 +327,24 @@ fn code_surfaces_fill_the_same_width_beside_emoji_and_cjk() {
     ] {
         let source = format!("```rust\n{code}\n{code}{code}\n```");
         for width in [20, 33, 60] {
-            for line in render(&source, width) {
-                let end = line
-                    .fill
-                    .as_ref()
-                    .map_or(line.width(), |(_, columns)| usize::from(columns.end));
-                assert_eq!(end, width, "{code:?} at {width}: {:?}", line.line);
-                assert!(line.width() <= width);
+            let lines = render(&source, width);
+            let ends: Vec<usize> = lines
+                .iter()
+                .map(|line| {
+                    assert!(line.width() <= width);
+                    line.fill
+                        .as_ref()
+                        .map_or(line.width(), |(_, columns)| usize::from(columns.end))
+                })
+                .collect();
+            assert!(
+                ends.windows(2).all(|pair| pair[0] == pair[1]),
+                "{code:?} at {width}: {ends:?}"
+            );
+            // The doubled line is longer than 20 columns, so it wraps there,
+            // a column short of the edge.
+            if width == 20 {
+                assert_eq!(ends[0], 19, "{code:?}");
             }
         }
     }
@@ -373,7 +384,10 @@ fn streaming_table_header_renders_as_a_table_before_its_delimiter_row() {
     assert_eq!(streaming("| a |\n\n"), vec!["| a |"]);
     let body = streaming("| a | b |\n|---|---|\n| 1");
     assert_eq!(body.iter().filter(|line| line.contains('┼')).count(), 1);
-    assert!(body.iter().any(|line| line.starts_with('1')), "{body:?}");
+    assert!(
+        body.iter().any(|line| line.trim_start().starts_with("│ 1")),
+        "{body:?}"
+    );
 }
 
 #[test]
@@ -419,11 +433,13 @@ fn stripes_every_second_table_body_row_across_the_table() {
         let line = row(text);
         if striped {
             assert_eq!(line.width(), width, "{text}: the stripe spans the table");
+            // Between the borders, which keep the default background like
+            // the indent before them.
+            assert_eq!(line.line.spans[0].content, "  ");
             assert!(
-                line.line
-                    .spans
+                line.line.spans[1..]
                     .iter()
-                    .all(|span| span.style.bg == Some(theme().surface)),
+                    .all(|span| (span.content == "│") == (span.style.bg != Some(theme().surface))),
                 "{text}"
             );
         } else {
@@ -455,7 +471,7 @@ fn striped_rows_fill_every_wrapped_line_and_keep_inline_code() {
         "the striped row wraps onto several lines"
     );
     for line in &striped {
-        for span in &line.line.spans {
+        for span in line.line.spans.iter().filter(|span| span.content != "│") {
             let expected = if span.content.contains("code") {
                 theme().inline_code_bg
             } else {

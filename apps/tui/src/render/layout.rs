@@ -67,6 +67,7 @@ impl BlockLayout {
                     line,
                     segments,
                     fill: None,
+                    copy: None,
                 }
             })
             .collect();
@@ -249,12 +250,20 @@ impl PartLayout {
     }
 }
 
+/// Add a part below `out`. A blank row where they meet is kept once: a
+/// part laid out after others may open with one, and an inset block ends
+/// with one.
 fn append(out: &mut BlockLayout, part: &Part) {
     let offset = out.text.len();
     out.text.push_str(&part.text);
+    let skip = usize::from(
+        out.lines.last().is_some_and(|line| line.width() == 0)
+            && part.lines.first().is_some_and(|line| line.width() == 0),
+    );
     out.lines.extend(
         part.lines
             .iter()
+            .skip(skip)
             .cloned()
             .map(|line| line.offset_text(offset)),
     );
@@ -276,6 +285,26 @@ pub fn markdown_projection(text: &str, mode: MarkdownRenderMode) -> String {
     let mut walker = Walker::new(None, TerminalWidthProfile::PerCluster, false);
     walker.render(&source);
     walker.text
+}
+
+/// A tool's code pane, such as its arguments: markdown whose code blocks
+/// span the whole width, where an answer's code block fits its content.
+pub fn tool_code_layout(text: &str, width: usize, profile: TerminalWidthProfile) -> BlockLayout {
+    let Some(source) = prepare_source(text, MarkdownRenderMode::Final) else {
+        return BlockLayout::default();
+    };
+    let mut walker = Walker::new(Some(width), profile, false).full_width_code();
+    walker.render(&source);
+    let mut out = BlockLayout {
+        lines: walker
+            .rows
+            .iter()
+            .map(|row| RenderedLine::from_cells(row))
+            .collect(),
+        text: walker.text,
+    };
+    trim_blank_edges(&mut out.lines);
+    out
 }
 
 /// Tool output on a tool Surface whose accent shows success or failure.

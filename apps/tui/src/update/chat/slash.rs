@@ -69,6 +69,33 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
+    if input == "/copy" {
+        let Some(tab) = app
+            .chat_workspace()
+            .map(|workspace| workspace.focused_tab_id())
+        else {
+            return false;
+        };
+        let Some(chat) = app.chat_model_mut() else {
+            return false;
+        };
+        chat.clear_input();
+        let answer = chat
+            .entries
+            .iter()
+            .rev()
+            .find(|entry| {
+                entry.kind == crate::model::chat::ChatEntryKind::AssistantToken
+                    && !entry.text.trim().is_empty()
+            })
+            .map(|entry| entry.text.clone());
+        match answer {
+            Some(answer) => app.copy_to_clipboard(tab, answer),
+            None => chat.notify_warn("No answer to copy yet."),
+        }
+        return false;
+    }
+
     if input == "/preferences" || input == "/statusbar" {
         app.overlay.preferences_open = true;
         app.overlay.preferences_selection = 0;

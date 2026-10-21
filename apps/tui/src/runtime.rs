@@ -101,6 +101,8 @@ trait TerminalControl {
     fn show_cursor(&mut self) -> io::Result<()>;
     fn begin_synchronized_output(&mut self) -> io::Result<()>;
     fn end_synchronized_output(&mut self) -> io::Result<()>;
+    /// Send bytes the app queued for the terminal itself, such as OSC 52.
+    fn write_raw(&mut self, bytes: &[u8]) -> io::Result<()>;
 
     #[cfg(windows)]
     fn console_input_mode(&mut self) -> io::Result<u32> {
@@ -189,6 +191,12 @@ impl TerminalControl for SystemTerminalControl {
         stdout.flush()
     }
 
+    fn write_raw(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(bytes)?;
+        stdout.flush()
+    }
+
     #[cfg(windows)]
     fn console_input_mode(&mut self) -> io::Result<u32> {
         windows_console::input_mode()
@@ -248,6 +256,9 @@ struct TerminalSession<C: TerminalControl> {
     completed: CompletedTerminalSteps,
     diagnostics: DiagnosticLogLimiter,
     synchronized_frame_open: bool,
+    /// The mouse belongs to the app (`false` under `[mouse] mode = "off"`),
+    /// so recovery after focus or resize captures it again only then.
+    mouse_wanted: bool,
     #[cfg(windows)]
     next_console_health_check: Instant,
 }
@@ -259,6 +270,7 @@ impl<C: TerminalControl> TerminalSession<C> {
             completed: CompletedTerminalSteps::default(),
             diagnostics: DiagnosticLogLimiter::default(),
             synchronized_frame_open: false,
+            mouse_wanted: true,
             #[cfg(windows)]
             next_console_health_check: Instant::now() + CONSOLE_HEALTH_CHECK_INTERVAL,
         };
@@ -292,6 +304,22 @@ impl<C: TerminalControl> TerminalSession<C> {
         Ok(session)
     }
 
+    /// Capture the mouse for the app, or hand it back to the terminal so
+    /// its own selection works.
+    fn set_mouse_capture(&mut self, capture: bool) -> io::Result<()> {
+        if capture == self.mouse_wanted {
+            return Ok(());
+        }
+        self.mouse_wanted = capture;
+        if capture {
+            self.control.enable_mouse_capture()?;
+        } else {
+            self.control.disable_mouse_capture()?;
+        }
+        self.completed.mouse_capture = capture;
+        Ok(())
+    }
+
     fn reassert_capture(&mut self, reason: RecaptureReason) {
         let mut failures = Vec::new();
         Self::record_failure(
@@ -304,11 +332,13 @@ impl<C: TerminalControl> TerminalSession<C> {
             "enable focus reporting",
             self.control.enable_focus_reporting(),
         );
-        Self::record_failure(
-            &mut failures,
-            "enable mouse capture",
-            self.control.enable_mouse_capture(),
-        );
+        if self.mouse_wanted {
+            Self::record_failure(
+                &mut failures,
+                "enable mouse capture",
+                self.control.enable_mouse_capture(),
+            );
+        }
         Self::record_failure(
             &mut failures,
             "enable bracketed paste",
@@ -600,6 +630,11 @@ fn run_loop<C: TerminalControl>(
             preferences_generation = app.render.preferences_generation;
             schedule.reconfigure(app.render.preferences.fps, now);
         }
+        if let Err(error) =
+            session.set_mouse_capture(app.render.mouse.mode != crate::app::MouseMode::Off)
+        {
+            tracing::warn!(%error, "could not change mouse capture");
+        }
 
         schedule.set_high_frequency(focused && crate::update::has_high_frequency_work(app), now);
         if schedule.maintenance_due(now) {
@@ -682,6 +717,12 @@ fn run_loop<C: TerminalControl>(
                 Ok(())
             })?;
             clear_pending = false;
+            // WHY: after the frame, so a sequence never splits its output.
+            for sequence in std::mem::take(&mut app.render.terminal_writes) {
+                if let Err(error) = session.control.write_raw(sequence.as_bytes()) {
+                    tracing::warn!(%error, "terminal write failed");
+                }
+            }
             let completed = Instant::now();
             let missed = schedule.frame_rendered(completed);
             metrics.frame(completed.saturating_duration_since(draw_started), missed);
@@ -1160,6 +1201,10 @@ mod tests {
         fn end_synchronized_output(&mut self) -> io::Result<()> {
             self.perform(Operation::EndSynchronizedOutput)
         }
+
+        fn write_raw(&mut self, _bytes: &[u8]) -> io::Result<()> {
+            Ok(())
+        }
     }
 
     fn setup_operations() -> Vec<Operation> {
@@ -1415,6 +1460,40 @@ mod tests {
         state.borrow_mut().operations.clear();
         assert!(!recover_for_event(&mut session, &Event::FocusLost));
         assert!(state.borrow().operations.is_empty());
+    }
+
+    #[test]
+    fn mouse_mode_off_releases_the_mouse_and_recovery_leaves_it_released() {
+        let (control, state) = RecordingControl::new();
+        let mut session = TerminalSession::start(control).unwrap();
+        state.borrow_mut().operations.clear();
+
+        session.set_mouse_capture(false).unwrap();
+        session.set_mouse_capture(false).unwrap();
+        assert_eq!(state.borrow().operations, vec![Operation::DisableMouse]);
+
+        state.borrow_mut().operations.clear();
+        assert!(recover_for_event(&mut session, &Event::FocusGained));
+        assert!(
+            !state.borrow().operations.contains(&Operation::EnableMouse),
+            "focus recovery keeps the terminal's selection"
+        );
+
+        state.borrow_mut().operations.clear();
+        session.cleanup().unwrap();
+        assert!(
+            !state.borrow().operations.contains(&Operation::DisableMouse),
+            "nothing to release at exit"
+        );
+
+        let (control, state) = RecordingControl::new();
+        let mut session = TerminalSession::start(control).unwrap();
+        session.set_mouse_capture(false).unwrap();
+        state.borrow_mut().operations.clear();
+        session.set_mouse_capture(true).unwrap();
+        assert_eq!(state.borrow().operations, vec![Operation::EnableMouse]);
+        session.cleanup().unwrap();
+        assert!(state.borrow().operations.contains(&Operation::DisableMouse));
     }
 
     #[test]

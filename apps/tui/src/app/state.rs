@@ -19,7 +19,7 @@ use crate::session::SessionStore;
 use crate::shell::ShellSession;
 use crate::supervisor::OwnedTask;
 
-use super::config::RenderPreferences;
+use super::config::{CopyPreferences, MousePreferences, RenderPreferences, TuiPreferences};
 use super::{chat, connection};
 
 pub struct ConnectionState {
@@ -139,24 +139,39 @@ pub struct RenderState {
     pub chat_workspace: ChatWorkspaceRenderState,
     pub chat_panes: HashMap<ChatTabId, ChatPaneRenderState>,
     pub last_shell_output_generation: u64,
+    /// Sequences for the terminal itself (OSC 52), written after the next
+    /// frame.
+    pub terminal_writes: Vec<String>,
+    pub mouse: MousePreferences,
+    pub copy: CopyPreferences,
+    /// Copies report back here from the clipboard worker, to the pane that
+    /// asked.
+    pub copy_reports: std::sync::mpsc::Receiver<crate::clipboard::CopyReport<ChatTabId>>,
+    pub copy_sender: std::sync::mpsc::Sender<crate::clipboard::CopyReport<ChatTabId>>,
 }
 
 impl RenderState {
-    pub(super) fn new(preferences: RenderPreferences) -> Self {
+    pub(super) fn new(preferences: TuiPreferences) -> Self {
+        let (copy_sender, copy_reports) = std::sync::mpsc::channel();
         Self {
-            preferences,
+            preferences: preferences.render,
             preferences_generation: 0,
             thinking_wave_phase: 0.0,
             chat_workspace: ChatWorkspaceRenderState::default(),
             chat_panes: HashMap::new(),
             last_shell_output_generation: 0,
+            terminal_writes: Vec::new(),
+            mouse: preferences.mouse,
+            copy: preferences.copy,
+            copy_reports,
+            copy_sender,
         }
     }
 }
 
 impl Default for RenderState {
     fn default() -> Self {
-        Self::new(RenderPreferences::default())
+        Self::new(TuiPreferences::default())
     }
 }
 
@@ -240,6 +255,60 @@ pub struct ChatPaneRenderState {
     /// An entry in view still shows code plain past a frame's highlight
     /// budget; the runtime keeps drawing frames until it is complete.
     pub highlight_pending: bool,
+    /// Where the last frame drew the transcript, for mouse hit tests.
+    pub transcript: TranscriptGeometry,
+    pub selection: Option<TranscriptSelection>,
+    /// The last left press in the transcript: when, where, and how many
+    /// presses in a row (2 selects a word, 3 a line).
+    pub last_press: Option<(std::time::Instant, ratatui::layout::Position, u8)>,
+}
+
+/// The transcript rows of the last frame: its area, the first row shown,
+/// each entry's first row, and the widths entries were laid out at.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TranscriptGeometry {
+    pub area: Rect,
+    pub scroll: usize,
+    pub entry_starts: Vec<usize>,
+    pub avail: usize,
+    pub width: u16,
+}
+
+/// A transcript selection in projection text (ADR-0011).
+///
+/// The selected text runs from the earlier start to the later end of the
+/// two ends, so a drag in either direction covers both graphemes (or words
+/// or lines) under its ends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TranscriptSelection {
+    /// Where the press was.
+    pub anchor: SelectionEnd,
+    /// Where the pointer is.
+    pub head: SelectionEnd,
+    /// The press is held.
+    pub dragging: bool,
+    /// The pointer moved since the press, or the press picked a word or line.
+    pub extended: bool,
+    /// Render keys of the anchor and head entries when they were set; the
+    /// selection is dropped when either entry changes under it.
+    pub keys: [Option<u64>; 2],
+}
+
+/// One end of a selection: the projection bytes under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SelectionEnd {
+    pub start: crate::render::Anchor,
+    pub end: crate::render::Anchor,
+}
+
+impl TranscriptSelection {
+    /// The selected text, in order: `(from, to)`.
+    pub fn range(&self) -> (crate::render::Anchor, crate::render::Anchor) {
+        (
+            self.anchor.start.min(self.head.start),
+            self.anchor.end.max(self.head.end),
+        )
+    }
 }
 
 /// A viewport pinned to an entry: the entry's first row sits `entry_row`
@@ -269,6 +338,9 @@ impl Default for ChatPaneRenderState {
             hovered_position: None,
             scroll_anchor: None,
             highlight_pending: false,
+            transcript: TranscriptGeometry::default(),
+            selection: None,
+            last_press: None,
         }
     }
 }
@@ -300,6 +372,8 @@ pub struct ChatEntryRenderCache {
 
 pub struct ToolHeadingRenderCache {
     pub content: Vec<Span<'static>>,
+    /// Drawn at the heading's right edge, such as `3 matches`.
+    pub status: Option<String>,
     pub line_count: usize,
 }
 

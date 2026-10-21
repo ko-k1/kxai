@@ -9,7 +9,7 @@ reading_order: 7
 
 # Configuration
 
-Status: **Current** as of 2026-07-28.
+Status: **Current** as of 2026-10-21.
 
 ## Resolution and ownership
 
@@ -174,6 +174,33 @@ Agent profiles may select a provider/model, context window, prompt, and tool
 permissions. Profile resolution and backend health are application-owned.
 Private profile credentials and prompt text are not returned by daemon status
 or profile RPCs.
+
+### `tui.toml`
+
+`~/.koteli/tui.toml` holds the TUI's own settings, edited from
+`/preferences` or by hand. Every table and key is optional:
+
+```toml
+[render]
+fps = 60                      # 10..=240
+synchronized_output = "auto"  # "auto" | "on" | "off"
+
+[mouse]
+mode = "full"                 # "full" | "scroll" | "off"
+
+[copy]
+on_select = true              # copy when a mouse selection is released
+clipboard = "auto"            # "auto" | "native" | "osc52"
+```
+
+`mouse.mode = "scroll"` keeps the wheel and clicks but drags select nothing;
+`"off"` releases the mouse so the terminal's own selection works.
+`copy.clipboard = "native"` uses only the platform's clipboard tools and tmux,
+`"osc52"` only the terminal. Each table loads on its own: a missing table
+takes its defaults, and an invalid one takes its defaults with a logged
+warning while the others still apply. Saving from `/preferences` rewrites
+only these three tables and keeps any other table or key; a file that does
+not parse is left unchanged and the save reports an error.
 
 ## Daemon CLI
 

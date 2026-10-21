@@ -24,3 +24,9 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-21 | task | feat(tui): P1a render blocks for prompts, thoughts, footers, separators | used: L3, plan-change, rules/rust, verify-change | helped: L3 | misled: - | changed: -
 - 2026-10-21 | task | feat(tui): P1b tool calls as render blocks | used: L3, plan-change, rules/rust, verify-change | helped: L3 | misled: - | changed: -
 - 2026-10-21 | task | feat(tui): P1c render blocks are the only transcript renderer | used: L3, plan-change, rules/rust, update-docs, verify-change | helped: L3 | misled: - | changed: -
+- 2026-10-21 | task | P2 selection and copy: mouse selection over Text Projections, platform clipboard with OSC 52 fallback, /copy, tui.toml mouse/copy tables; gate passed, 525 tests | used: L3, plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-10-21 | task | Restored content-fit width for markdown code blocks and table outer box after user correction; tool panes stay full width; gate passed, 527 tests | used: L3, verify-change | helped: - | misled: - | changed: -
+- 2026-10-21 | task | Inset tool output and answer code/tables with blank rows, right-aligned tool status; gate passed, 529 tests | used: L3, verify-change | helped: - | misled: - | changed: -
+- 2026-10-21 | task | Dropped the chat pane title row; edge-row drag scroll; clipboard exit status race fixed; gate passed, 529 tests | used: verify-change | helped: - | misled: - | changed: -
+- 2026-10-21 | task | Hovered tool toggle row highlights instead of underline; gate passed, 529 tests | used: verify-change | helped: - | misled: - | changed: -
+- 2026-10-21 | task | Copy button on code block headers; gate passed, 531 tests | used: L3, verify-change | helped: - | misled: - | changed: -

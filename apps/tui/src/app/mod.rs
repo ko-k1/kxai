@@ -7,22 +7,25 @@ mod shell;
 mod state;
 
 pub(crate) use self::config::{
-    RenderPreferences, SynchronizedOutputMode, initialize_project_config,
-    persist_allow_destructive, persist_render_preferences,
+    MouseMode, SynchronizedOutputMode, TuiPreferences, initialize_project_config,
+    persist_allow_destructive, persist_tui_preferences,
 };
+#[cfg(test)]
+pub(crate) use self::config::{MousePreferences, RenderPreferences};
 
 use std::path::PathBuf;
 
 use crate::model::{
     Mode,
-    chat::{ChatModel, ChatWorkspace},
+    chat::{ChatModel, ChatTabId, ChatWorkspace},
 };
 use crate::session::SessionStore;
 
 use self::config::resolve_session_koteli_dir;
 pub(crate) use self::state::{
     ChatEntryRenderCache, ChatPaneRenderState, ChatWorkspaceRenderState, DetailToggleHitArea,
-    HitArea, ScrollAnchor, SessionCatalogView, SessionListItem, ToolHeadingRenderCache,
+    HitArea, ScrollAnchor, SelectionEnd, SessionCatalogView, SessionListItem,
+    ToolHeadingRenderCache, TranscriptGeometry, TranscriptSelection,
 };
 use self::state::{
     ChatWorkspaceState, ConnectionState, OverlayState, RenderState, SessionState,
@@ -61,7 +64,7 @@ impl App {
             },
             overlay: OverlayState::default(),
             shell: ShellWorkspaceState::default(),
-            render: RenderState::new(config::load_render_preferences()),
+            render: RenderState::new(config::load_tui_preferences()),
         };
         // WHY: chat is the start page (offline-capable); this keeps the
         // Chat-mode/workspace invariant so no caller boots half-initialized.
@@ -69,8 +72,23 @@ impl App {
         app
     }
 
-    pub(crate) fn apply_render_preferences(&mut self, preferences: RenderPreferences) {
-        self.render.preferences = preferences;
+    pub(crate) fn tui_preferences(&self) -> TuiPreferences {
+        TuiPreferences {
+            render: self.render.preferences,
+            mouse: self.render.mouse,
+            copy: self.render.copy,
+        }
+    }
+
+    pub(crate) fn apply_tui_preferences(&mut self, preferences: TuiPreferences) {
+        self.render.preferences = preferences.render;
+        self.render.mouse = preferences.mouse;
+        self.render.copy = preferences.copy;
+        if preferences.mouse.mode != MouseMode::Full {
+            for pane in self.render.chat_panes.values_mut() {
+                pane.selection = None;
+            }
+        }
         self.render.preferences_generation = self.render.preferences_generation.wrapping_add(1);
     }
     pub fn chat_model(&self) -> Option<&ChatModel> {
@@ -107,6 +125,44 @@ impl App {
 
     pub fn tui_log_dir(&self) -> Option<PathBuf> {
         Some(self.session.store.sessions_dir().to_path_buf())
+    }
+
+    /// Copy `text` out of the TUI; `tab`'s pane gets the notice once the
+    /// clipboard worker reports.
+    pub(crate) fn copy_to_clipboard(&mut self, tab: ChatTabId, text: String) {
+        let route = crate::clipboard::CopyRoute::new(
+            self.render.copy.clipboard,
+            crate::clipboard::ClipboardEnv::current(),
+        );
+        crate::clipboard::copy(route, text, tab, self.render.copy_sender.clone());
+        self.poll_copy_reports();
+    }
+
+    /// Turn finished copies into notices and queued OSC 52 writes. Returns
+    /// whether any finished.
+    pub(crate) fn poll_copy_reports(&mut self) -> bool {
+        let mut finished = false;
+        while let Ok(report) = self.render.copy_reports.try_recv() {
+            finished = true;
+            let (notice, sequence) = report.outcome();
+            if let Some(sequence) = sequence {
+                self.render.terminal_writes.push(sequence);
+            }
+            let Some(chat) = self
+                .chat
+                .workspace
+                .as_mut()
+                .and_then(|workspace| workspace.tab_mut(report.key))
+                .map(|tab| &mut tab.chat)
+            else {
+                continue;
+            };
+            match notice {
+                Ok(notice) => chat.notify_info(notice),
+                Err(notice) => chat.notify_warn(notice),
+            }
+        }
+        finished
     }
 }
 

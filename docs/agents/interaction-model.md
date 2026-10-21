@@ -190,13 +190,37 @@ sequences) is drawn with its trailing cells blanked first, the trailing cells
 ratatui's diff sends after it dropped, and an explicit cursor move past it, so
 terminals that size it differently keep their rows aligned while scrolling.
 Every entry lays out as Render Blocks
-([ADR-0011](../adr/0011-tui-render-blocks.md)): code blocks, tool arguments,
-and `read_file` output sit on a full-width code background with the language
-or path in a dimmed header, tool output on a tool background with a
-success or error accent bar, and prompts on the user background; tables keep
-a header rule, column separators, and striped rows without an outer box.
+([ADR-0011](../adr/0011-tui-render-blocks.md)): an answer's code blocks and
+tables sit 2 columns in from its prose with a blank row above and below; a
+code block's background is as wide as its longest line or label (at least 8
+columns, at most the width less a column; longer lines wrap), and tables keep
+their box, header rule, column separators, and striped rows. A tool call's
+arguments, diffs, and `read_file` output sit 2 columns in under its heading,
+a column short of the edge, set apart by a blank row above and below; the
+heading keeps the title and duration on the left and puts the status (such
+as `3 matches`) at the right. Each code background carries the language or
+path in a dimmed header that ends with a `copy` button, which copies exactly
+that block's code (no line numbers) when clicked; tool output sits on a tool background with a success
+or error accent bar, and prompts on the user background. Panes narrower than
+20 columns drop the indents.
 Each line maps its text columns to the entry's plain text (its Text
-Projection), which in-app selection, copy, and search will use (Future).
+Projection). Dragging the mouse over the transcript selects that text, not
+screen cells: the selection stays on its text while the transcript scrolls,
+streams, or re-wraps, dragging past the top or bottom edge scrolls,
+double-click selects a word, triple-click a line, and `Shift`+click extends.
+Releasing the button copies the selection, and so does `Ctrl+C` (or
+`Ctrl+Shift+C`) while one exists; `Esc` clears it. A copy joins soft-wrapped
+rows, keeps line breaks, and leaves out padding, headers, markers, and text
+hidden in collapsed entries. `/copy` copies the last answer's markdown
+source. Locally the text goes to `wl-copy`, `xclip` or `xsel`, `pbcopy`, or
+the Windows clipboard; inside tmux also to the tmux buffer (`tmux
+load-buffer -w`); over SSH, or when no tool works, to the terminal with
+OSC 52. The tools run off the UI thread, and the notice names the path: a
+terminal never acknowledges OSC 52, so that notice says the text was sent.
+`[mouse] mode` in `tui.toml` (also in `/preferences`) can keep only the
+wheel and clicks (`scroll`) or release the mouse to the terminal's own
+selection (`off`); see
+[Configuration](../architecture/configuration.md#tuitoml). Search is Future.
 Code blocks are syntax-highlighted while they stream; highlighted lines are
 cached by syntax and preceding lines, and a streaming answer lays out only
 the top-level blocks that changed. The transcript renders only the entries in view and

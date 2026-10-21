@@ -3,6 +3,30 @@
 ## [Unreleased]
 
 ### Added
+- **A copy button on TUI code block headers** (`apps/tui/src/render/`,
+  `apps/tui/src/view/chat.rs`, `apps/tui/src/view/chat/tool_calls.rs`,
+  `apps/tui/src/update/chat/selection.rs`): every code header (an answer's code block, a
+  tool's code pane, `read_file` output) ends with a dimmed `copy` that lifts on hover; a
+  click copies exactly that block's code, without padding, header, line numbers, or a
+  trailing newline, through the same clipboard path as a selection. A header too narrow
+  for its label and the button keeps the label.
+- **Transcript selection and copy in the TUI** (`apps/tui/src/update/chat/selection.rs`,
+  `apps/tui/src/clipboard.rs`, `apps/tui/src/render/overlay.rs`, `apps/tui/src/view/chat.rs`):
+  dragging the mouse selects transcript text by content
+  ([ADR-0011](docs/adr/0011-tui-render-blocks.md) decisions 5 and 6). The selection
+  survives scrolling, streaming, and resizing; dragging past an edge scrolls;
+  double-click selects a word, triple-click a line, and `Shift`+click extends. Release,
+  `Ctrl+C`, or `Ctrl+Shift+C` copies the shown text without padding or chrome; `Esc`
+  clears the selection. `/copy` copies the last answer's markdown source. Copies go to
+  `wl-copy`, `xclip`/`xsel`, `pbcopy`, or the Win32 clipboard (new `windows-sys`
+  features `Win32_System_DataExchange` and `Win32_System_Memory`), inside tmux also to
+  its buffer, and over SSH or when no tool works through OSC 52; the notice names the
+  path.
+- **Mouse and copy settings in `tui.toml`** (`apps/tui/src/app/config.rs`,
+  `apps/tui/src/runtime.rs`, `apps/tui/src/view/status_bar.rs`): optional `[mouse] mode`
+  (`full`, `scroll`, or `off`, which hands selection back to the terminal),
+  `[copy] on_select`, and `[copy] clipboard` (`auto`, `native`, or `osc52`), also in
+  `/preferences`. See [Configuration](docs/architecture/configuration.md#tuitoml).
 - **Agent chat in `koteli-gui`** (`apps/gui/src/{model,gateway,app,views,input,theme,main}.rs`,
   `apps/gui/Cargo.toml`): the GUI is now a desktop coding-agent client in the style
   of Codex and OpenCode desktop: a thread sidebar, a streamed transcript, and a
@@ -127,15 +151,26 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **The TUI chat pane drops its ` Chat ` title row** (`apps/tui/src/view/chat.rs`): the
+  transcript starts at the pane's top row and gains that row. Dragging a selection on
+  the transcript's first or last row now scrolls it, since there may be no row beyond.
+- **A hovered tool toggle row is highlighted instead of underlined**
+  (`apps/tui/src/view/chat.rs`): the row that opens or closes a tool's details lifts its
+  background across the transcript width, as a hovered tab does.
 - **The TUI transcript draws code and tool output on background Surfaces instead of
   borders** (`apps/tui/src/render/`, `apps/tui/src/view/chat.rs`,
   `apps/tui/src/view/chat/{messages,tool_calls}.rs`, `apps/tui/src/markdown/`,
   `apps/tui/src/app/state.rs`): every transcript entry now lays out as Render Blocks
-  ([ADR-0011](docs/adr/0011-tui-render-blocks.md)). Code blocks, tool arguments, and
-  `read_file` output sit on a full-width code background with the language or path in a
-  dimmed header and no `▁▏▕▔` frame; tool output sits on a tool background with a green
-  or red accent bar; prompts keep their user background. Tables lose their outer box
-  but keep the header rule, column separators, and striped rows. Each line now knows
+  ([ADR-0011](docs/adr/0011-tui-render-blocks.md)). Code blocks sit 2 columns in from
+  the prose on a code background as wide as their longest line or label (at least 8
+  columns, at most the pane less a column); tool arguments, diffs, and `read_file` output
+  sit 2 columns in under their heading, a column short of the edge, with a blank row above
+  and below, as Claude Code and Codex indent tool output; each has the language or path
+  in a dimmed header and no `▁▏▕▔` frame. A tool heading keeps its title and duration on
+  the left and puts its status (`3 matches`, `+1 −2`) at the right. Tool output sits on a
+  tool background with a green or red accent bar; prompts keep their user background.
+  Tables keep their box, header rule, column separators, and striped rows, and like code
+  blocks are indented and set apart by a blank row. Each line now knows
   which text it shows, the groundwork for in-app selection, copy, and search; layout
   is equal or faster than before (a large answer 3.40 → 0.56 ms, restoring 32 answers
   5.10 → 2.82 ms). The old line renderer (`markdown/blocks.rs` and the `Renderer` in
@@ -260,6 +295,10 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **`tui.toml` keeps what the TUI does not own** (`apps/tui/src/app/config.rs`): saving a
+  preference rewrote the file with only `[render]`, dropping every other table; it now
+  replaces only its own tables, and leaves a file that does not parse unchanged. A file
+  without `[render]` loads its other settings instead of falling back to defaults.
 - **Emoji such as `▶️` no longer corrupt TUI rows** (`apps/tui/src/runtime.rs`,
   `apps/tui/src/runtime/width_guard.rs`):
   terminals size multi-code-point graphemes (`▶️`, keycaps, ZWJ sequences, flags)

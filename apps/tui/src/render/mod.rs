@@ -21,9 +21,13 @@ mod markdown_tests;
 #[cfg(test)]
 mod tests;
 
-pub use self::layout::{BlockLayout, MarkdownLayoutCache, markdown_projection, tool_output_layout};
+pub use self::layout::{
+    BlockLayout, MarkdownLayoutCache, markdown_projection, tool_code_layout, tool_output_layout,
+};
 pub use self::lines::{LineMeta, RenderedLine, Segment};
-pub use self::overlay::{Anchor, columns, copy_text, find, paint};
+pub use self::overlay::{
+    Anchor, columns, copy_shown, copy_text, find, line_at, offset_at, paint, word_at,
+};
 pub use self::width::TerminalWidthProfile;
 // Building blocks for entry kinds laid out in the view.
 pub(crate) use self::lines::{Cell, push_grapheme};

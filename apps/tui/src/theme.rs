@@ -51,6 +51,8 @@ pub struct Theme {
     pub inline_code_bg: Color,
     pub diff_add_bg: Color,
     pub diff_remove_bg: Color,
+    /// Background of selected transcript text.
+    pub selection: Color,
     pub logo_start: Color,
     pub logo_end: Color,
 }
@@ -102,6 +104,7 @@ impl Theme {
             inline_code_bg: palette.selected,
             diff_add_bg: mix_colors(palette.background, palette.success, 20),
             diff_remove_bg: mix_colors(palette.background, palette.error, 20),
+            selection: mix_colors(palette.selected, palette.accent, 35),
             logo_start: palette.accent_alt,
             logo_end: palette.accent,
         }

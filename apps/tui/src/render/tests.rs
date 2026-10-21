@@ -122,29 +122,29 @@ fn per_code_point_layout_draws_only_graphemes_both_rules_size_alike() {
 }
 
 /// The projection offset under a screen cell, from the line's segments.
-fn offset_at(block: &BlockLayout, row: usize, column: u16) -> usize {
+fn offset_under(block: &BlockLayout, row: usize, column: u16) -> usize {
     let line = &block.lines[row];
-    let segment = line
-        .segments
-        .iter()
-        .find(|segment| segment.columns.contains(&column))
-        .expect("content under the cell");
-    let mut at = segment.columns.start;
-    for (offset, grapheme) in block.text[segment.text.clone()].grapheme_indices(true) {
-        let next = at + TerminalWidthProfile::PerCluster.width(grapheme) as u16;
-        if (at..next).contains(&column) {
-            return segment.text.start + offset;
-        }
-        at = next;
-    }
-    unreachable!("segment columns cover the cell")
+    assert!(
+        line.segments
+            .iter()
+            .any(|segment| segment.columns.contains(&column)),
+        "content under the cell"
+    );
+    offset_at(
+        &line.segments,
+        &block.text,
+        column,
+        TerminalWidthProfile::PerCluster,
+    )
+    .expect("a line with content")
+    .start
 }
 
 /// The screen cell showing projection byte `offset`.
 fn cell_of(block: &BlockLayout, offset: usize) -> (usize, u16) {
     for (row, line) in block.lines.iter().enumerate() {
         let found = columns(
-            line,
+            &line.segments,
             &block.text,
             &(offset..offset + 1),
             TerminalWidthProfile::PerCluster,
@@ -171,11 +171,11 @@ fn a_selection_into_a_code_surface_copies_text_without_chrome_at_any_width() {
         let (end_row, end_column) = cell_of(&block, end);
         let from = Anchor {
             block: 0,
-            offset: offset_at(&block, start_row, start_column),
+            offset: offset_under(&block, start_row, start_column),
         };
         let to = Anchor {
             block: 0,
-            offset: offset_at(&block, end_row, end_column) + 1,
+            offset: offset_under(&block, end_row, end_column) + 1,
         };
         assert_eq!(
             copy_text(&[&block.text], from, to),
@@ -187,7 +187,7 @@ fn a_selection_into_a_code_surface_copies_text_without_chrome_at_any_width() {
             block
                 .lines
                 .iter()
-                .any(|line| shown(&line.line, 0..200).trim() == "rust")
+                .any(|line| shown(&line.line, 0..200).trim().starts_with("rust"))
         );
     }
 }
@@ -271,10 +271,15 @@ fn find_is_smart_case_and_highlights_exactly_the_match_once_laid_out() {
                 .lines
                 .iter()
                 .flat_map(|line| {
-                    columns(line, &block.text, found, TerminalWidthProfile::PerCluster)
-                        .into_iter()
-                        .map(|range| shown(&line.line, range))
-                        .collect::<Vec<_>>()
+                    columns(
+                        &line.segments,
+                        &block.text,
+                        found,
+                        TerminalWidthProfile::PerCluster,
+                    )
+                    .into_iter()
+                    .map(|range| shown(&line.line, range))
+                    .collect::<Vec<_>>()
                 })
                 .collect();
             assert_eq!(highlighted, "println", "width {width}");
@@ -299,7 +304,12 @@ fn painting_a_highlight_changes_only_the_matched_cells() {
         &mut painted,
         0,
         0,
-        &columns(line, &block.text, &found, TerminalWidthProfile::PerCluster),
+        &columns(
+            &line.segments,
+            &block.text,
+            &found,
+            TerminalWidthProfile::PerCluster,
+        ),
         style,
     );
     let changed: Vec<u16> = (0..40)
@@ -363,14 +373,20 @@ fn a_code_surface_has_no_border_glyphs_and_keeps_the_highlighting() {
         .iter()
         .map(|line| shown(&line.line, 0..40))
         .collect();
-    assert_eq!(rows[0].trim(), "rust");
+    assert_eq!(
+        rows[0].split_whitespace().collect::<Vec<_>>(),
+        ["rust", "copy"]
+    );
     for (row, line) in rows.iter().zip(&block.lines) {
         assert!(!row.contains(['▏', '▕', '▁', '▔', '┌', '│']), "{row:?}");
         // The background past the text is a style-only fill to the edge.
         let (style, columns) = line.fill.clone().expect("a Surface row fills");
         assert_eq!(style.bg, Some(theme().code_bg));
         assert_eq!(usize::from(columns.start), line.width());
-        assert_eq!(columns.end, 40, "a Surface fills the width");
+        assert_eq!(
+            columns.end, 16,
+            "2 columns in, the Surface fits the code and its padding"
+        );
     }
     assert_eq!(block.text, "fn main() {}\n");
 
@@ -453,4 +469,278 @@ fn a_reference_definition_arriving_later_relays_out_the_link_above_it() {
         .find(|span| span.content.contains("docs"))
         .unwrap();
     assert_eq!(link.style.fg, Some(theme().link));
+}
+
+#[test]
+fn offset_at_inverts_columns_at_every_content_cell() {
+    for document in CORPUS {
+        for width in [20, 40, 100] {
+            for profile in PROFILES {
+                let block = layout(document, width, profile);
+                for (row, line) in block.lines.iter().enumerate() {
+                    for segment in &line.segments {
+                        for column in segment.columns.clone() {
+                            let range = offset_at(&line.segments, &block.text, column, profile)
+                                .expect("a line with content");
+                            let back = columns(&line.segments, &block.text, &range, profile);
+                            assert!(
+                                back.iter().any(|cells| cells.contains(&column)),
+                                "row {row} column {column} width {width} {profile:?}: {range:?} maps to {back:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn chrome_columns_snap_to_the_nearest_content_edge() {
+    let segments = [
+        Segment {
+            columns: 2..5,
+            text: 0..3,
+        },
+        Segment {
+            columns: 8..10,
+            text: 4..6,
+        },
+    ];
+    let text = "abc de";
+    let at = |column| offset_at(&segments, text, column, TerminalWidthProfile::PerCluster);
+    assert_eq!(at(0), Some(0..0), "left padding snaps to the first start");
+    assert_eq!(at(3), Some(1..2));
+    assert_eq!(at(6), Some(4..4), "a gap snaps to the next segment");
+    assert_eq!(at(9), Some(5..6));
+    assert_eq!(at(30), Some(6..6), "right padding snaps to the last end");
+    assert_eq!(
+        offset_at(&[], text, 0, TerminalWidthProfile::PerCluster),
+        None
+    );
+}
+
+#[test]
+fn word_and_line_ranges_follow_unicode_boundaries() {
+    let text = "let größe = 日本語;\nnext ▶️ line";
+    let word = |offset| &text[word_at(text, offset)];
+    assert_eq!(word(5), "größe");
+    assert_eq!(word(3), " ");
+    // WHY: UAX #29 has no dictionary, so ideographs are a word each.
+    assert_eq!(word(text.find('本').unwrap()), "本");
+    assert_eq!(word(text.find('▶').unwrap()), "▶️");
+    let line = |offset| &text[line_at(text, offset)];
+    assert_eq!(line(0), "let größe = 日本語;");
+    assert_eq!(line(text.len()), "next ▶️ line");
+    assert_eq!(line(text.find('\n').unwrap()), "let größe = 日本語;");
+}
+
+#[test]
+fn copy_shown_keeps_drawn_text_and_leaves_hidden_text_out() {
+    let document =
+        "First paragraph that wraps across a few narrow rows.\n\n```rust\nlet x = 1;\n```\n";
+    let metas = |block: &BlockLayout| -> Vec<LineMeta> {
+        block
+            .lines
+            .iter()
+            .map(|line| line.clone().split().1)
+            .collect()
+    };
+    let narrow = layout(document, 20, TerminalWidthProfile::PerCluster);
+    let wide = layout(document, 80, TerminalWidthProfile::PerCluster);
+    let (narrow_meta, wide_meta) = (metas(&narrow), metas(&wide));
+    let from = Anchor {
+        block: 0,
+        offset: narrow.text.find("paragraph").unwrap(),
+    };
+    let to = Anchor {
+        block: 0,
+        offset: narrow.text.find("= 1").unwrap() + 3,
+    };
+    let copied = copy_shown(&[(&narrow.text, &narrow_meta)], from, to);
+    assert_eq!(
+        copied,
+        "paragraph that wraps across a few narrow rows.\nlet x = 1"
+    );
+    assert_eq!(copy_shown(&[(&wide.text, &wide_meta)], from, to), copied);
+
+    // A collapsed block draws no content: nothing of it is copied, and the
+    // blocks around it join with one newline.
+    let hidden = [LineMeta::default()];
+    let joined = copy_shown(
+        &[
+            (&wide.text, &wide_meta),
+            ("hidden thought", &hidden),
+            (&wide.text, &wide_meta),
+        ],
+        Anchor {
+            block: 0,
+            offset: wide.text.find("= 1").unwrap(),
+        },
+        Anchor {
+            block: 2,
+            offset: wide.text.find(" paragraph").unwrap(),
+        },
+    );
+    assert_eq!(joined, "= 1;\nFirst");
+}
+
+#[test]
+fn an_answer_code_block_fits_its_content_and_a_tool_code_pane_spans_the_width() {
+    let end = |line: &RenderedLine| {
+        line.fill
+            .as_ref()
+            .map_or(line.width(), |(_, columns)| usize::from(columns.end))
+    };
+    let profile = TerminalWidthProfile::PerCluster;
+    let ends = |block: &BlockLayout| block.lines.iter().map(end).collect::<Vec<_>>();
+
+    // 2 columns in from the prose; the header's label, gap, and `copy`
+    // set the narrowest width.
+    assert_eq!(ends(&layout("```\nx\n```\n", 40, profile)), vec![14, 14]);
+    assert_eq!(
+        ends(&layout("```typescript\nx\n```\n", 40, profile)),
+        vec![20, 20]
+    );
+    // A line longer than the pane caps the block a column short of the edge.
+    let long = format!("```\n{}\n```\n", "y".repeat(50));
+    let block = layout(&long, 30, profile);
+    assert!(block.lines.len() > 2, "the long line wraps");
+    assert!(ends(&block).iter().all(|&end| end == 29));
+    // A narrow pane keeps every column for the code.
+    assert!(
+        ends(&layout(&long, 16, profile))
+            .iter()
+            .all(|&end| end == 16)
+    );
+    assert_eq!(block.text, format!("{}\n", "y".repeat(50)));
+
+    let pane = tool_code_layout("```json\n{}\n```", 40, profile);
+    assert_eq!(ends(&pane), vec![40, 40]);
+    assert_eq!(pane.text, "{}\n");
+}
+
+#[test]
+fn a_table_has_an_outer_box_and_copies_only_its_cells() {
+    let block = layout(
+        "| a | b |\n|---|---|\n| 1 | 2 |\n",
+        40,
+        TerminalWidthProfile::PerCluster,
+    );
+    let rows: Vec<String> = block
+        .lines
+        .iter()
+        .map(|line| shown(&line.line, 0..40).trim_end().to_string())
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            "  ┌─────┬─────┐",
+            "  │ a   │ b   │",
+            "  ├─────┼─────┤",
+            "  │ 1   │ 2   │",
+            "  └─────┴─────┘"
+        ]
+    );
+    let metas: Vec<LineMeta> = block
+        .lines
+        .iter()
+        .map(|line| line.clone().split().1)
+        .collect();
+    let all = copy_shown(
+        &[(&block.text, &metas)],
+        Anchor {
+            block: 0,
+            offset: 0,
+        },
+        Anchor {
+            block: 0,
+            offset: block.text.len(),
+        },
+    );
+    assert_eq!(all, "a\tb\n1\t2");
+}
+
+#[test]
+fn code_blocks_and_tables_are_set_apart_by_one_blank_row() {
+    let block = layout(
+        "Intro.\n```\nx\n```\n| a |\n|---|\n| 1 |\n\nAfter.\n\n## Next\n",
+        40,
+        TerminalWidthProfile::PerCluster,
+    );
+    let rows: Vec<String> = block
+        .lines
+        .iter()
+        .map(|line| shown(&line.line, 0..40).trim().to_string())
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            "Intro.",
+            "",
+            "code  copy",
+            "x",
+            "",
+            "┌─────┐",
+            "│ a   │",
+            "├─────┤",
+            "│ 1   │",
+            "└─────┘",
+            "",
+            "After.",
+            "",
+            "Next"
+        ],
+        "one blank row between blocks, never two"
+    );
+}
+
+#[test]
+fn a_code_header_copy_button_copies_exactly_the_code() {
+    let profile = TerminalWidthProfile::PerCluster;
+    let code = "fn main() {\n    println!(\"a long line that wraps in a narrow pane\");\n}";
+    let block = layout(&format!("Intro.\n\n```rust\n{code}\n```\n"), 30, profile);
+    let (row, header) = block
+        .lines
+        .iter()
+        .enumerate()
+        .find(|(_, line)| line.copy.is_some())
+        .expect("the header has a copy button");
+    let button = header.copy.clone().unwrap();
+    assert_eq!(shown(&header.line, button.columns.clone()), "copy");
+    let fill_end = header
+        .fill
+        .as_ref()
+        .map_or(header.width(), |(_, columns)| usize::from(columns.end));
+    assert_eq!(
+        usize::from(button.columns.end) + 1,
+        fill_end,
+        "the button ends before the header's padding: {:?}",
+        shown(&header.line, 0..30)
+    );
+    // Wrapped rows join back; no padding, header, or trailing newline.
+    assert_eq!(&block.text[button.text.clone()], code);
+    assert!(
+        block
+            .lines
+            .iter()
+            .skip(row + 1)
+            .all(|line| line.copy.is_none())
+    );
+
+    // Indented, the button moves with the row.
+    let shifted = block.clone().prefixed(|_| ratatui::text::Span::raw("  "));
+    let moved = shifted.lines[row].copy.clone().unwrap();
+    assert_eq!(
+        moved.columns,
+        button.columns.start + 2..button.columns.end + 2
+    );
+
+    // A tool's code pane carries one too.
+    let pane = tool_code_layout("```json\n{}\n```", 40, profile);
+    let button = pane.lines[0].copy.clone().expect("a pane header button");
+    assert_eq!(&pane.text[button.text], "{}");
+    // Too narrow for the label and the button, the header keeps the label.
+    let narrow = layout("```typescript\nx\n```\n", 12, profile);
+    assert!(narrow.lines.iter().all(|line| line.copy.is_none()));
 }

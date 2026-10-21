@@ -180,7 +180,7 @@ fn render_blocks(c: &mut Criterion) {
             let mut buffer = Buffer::empty(area);
             for (y, line) in rows.iter().enumerate() {
                 buffer.set_line(0, y as u16, &line.line, 140);
-                let covered = columns(line, &viewport.text, &selection, profile);
+                let covered = columns(&line.segments, &viewport.text, &selection, profile);
                 paint(&mut buffer, 0, y as u16, &covered, highlight);
             }
             criterion::black_box(buffer);

@@ -307,7 +307,6 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
 }
 
 pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
-    let popup = super::centered_rect(area, 52, 40);
     let option = |label: &str, enabled: bool, selected: bool| {
         Line::from(vec![
             Span::styled(
@@ -371,6 +370,21 @@ pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
                 .to_string(),
             app.overlay.preferences_selection == 3,
         ),
+        value(
+            "Mouse",
+            app.render.mouse.mode.label().to_string(),
+            app.overlay.preferences_selection == 4,
+        ),
+        option(
+            "Copy on select",
+            app.render.copy.on_select,
+            app.overlay.preferences_selection == 5,
+        ),
+        value(
+            "Clipboard",
+            app.render.copy.clipboard.label().to_string(),
+            app.overlay.preferences_selection == 6,
+        ),
         Line::from(""),
         Line::from(Span::styled(
             "  ↑/↓ or j/k select · Enter/Space change · Esc close",
@@ -387,6 +401,13 @@ pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
                 .fg(theme().accent)
                 .add_modifier(Modifier::BOLD),
         );
+    // Tall enough for every row, centered, as wide as before.
+    let height = (content.len() as u16 + 2).min(area.height);
+    let popup = Rect {
+        y: area.y + (area.height - height) / 2,
+        height,
+        ..super::centered_rect(area, 52, 40)
+    };
     clear(f, popup);
     f.render_widget(Paragraph::new(Text::from(content)).block(block), popup);
 }
@@ -590,9 +611,12 @@ mod tests {
         let mut app = App::new_disconnected();
         app.overlay.preferences_open = true;
         app.overlay.preferences_selection = 2;
-        app.apply_render_preferences(RenderPreferences {
-            fps: 73,
-            synchronized_output: SynchronizedOutputMode::On,
+        app.apply_tui_preferences(crate::app::TuiPreferences {
+            render: RenderPreferences {
+                fps: 73,
+                synchronized_output: SynchronizedOutputMode::On,
+            },
+            ..app.tui_preferences()
         });
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
 
