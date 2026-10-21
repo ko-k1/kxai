@@ -37,3 +37,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-21 | task | adjacent tool calls group on a rail, blank rows separate unlike entries, sub-second durations hidden; gate passed | used: verify-change | helped: - | misled: - | changed: -
 - 2026-10-21 | task | dropped the tool call grouping rail on user request, kept spacing and sub-second duration hiding; gate passed | used: verify-change | helped: - | misled: - | changed: -
 - 2026-10-21 | task | a run of adjacent tool calls is indented one column instead of a rail; asked the user to disambiguate a terse layout request with previews; gate passed | used: verify-change | helped: - | misled: - | changed: -
+- 2026-10-21 | task | table stripe now runs under the inner column separators; gate passed | used: verify-change | helped: - | misled: - | changed: -

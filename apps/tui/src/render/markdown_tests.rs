@@ -433,14 +433,23 @@ fn stripes_every_second_table_body_row_across_the_table() {
         let line = row(text);
         if striped {
             assert_eq!(line.width(), width, "{text}: the stripe spans the table");
-            // Between the borders, which keep the default background like
-            // the indent before them.
-            assert_eq!(line.line.spans[0].content, "  ");
+            // Between the outer borders, which keep the default background
+            // like the indent before them; the column separator is striped.
+            let spans = &line.line.spans;
+            assert_eq!(spans[0].content, "  ");
+            let last = spans.len() - 1;
+            for (idx, span) in spans.iter().enumerate().skip(1) {
+                let outer = idx == 1 || idx == last;
+                assert_eq!(
+                    span.style.bg,
+                    (!outer).then(|| theme().surface),
+                    "{text}: {:?} at {idx}",
+                    span.content
+                );
+            }
             assert!(
-                line.line.spans[1..]
-                    .iter()
-                    .all(|span| (span.content == "│") == (span.style.bg != Some(theme().surface))),
-                "{text}"
+                spans[2..last].iter().any(|span| span.content == "│"),
+                "{text}: the separator sits inside the stripe"
             );
         } else {
             assert!(
