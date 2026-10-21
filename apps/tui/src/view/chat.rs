@@ -122,11 +122,9 @@ fn render_transcript(
         let start = scroll.saturating_sub(offset).min(end);
         for (index, line) in lines.iter().enumerate().take(end).skip(start) {
             f.buffer_mut().set_line(area.x, y, line, area.width);
-            // A hovered toggle row lifts the background behind its text, as a
-            // hovered tab does, leaving the gap before a right-hand status.
+            // A hovered toggle row brightens its text; its background stays.
             if Some(y) == hover.toggle_row {
-                let style = Style::default().bg(hover_bg(theme().surface));
-                crate::render::paint(f.buffer_mut(), area.x, y, &text_runs(line), style);
+                brighten_text(f.buffer_mut(), area.x, y, line.width() as u16);
             }
             if let Some((style, columns)) = line_fill(&entries[idx], index) {
                 let fill = Rect::new(
@@ -175,27 +173,26 @@ fn render_transcript(
     }
 }
 
-/// Columns of `line` that show text: runs of words, joined across single
-/// spaces, so a title and a right-aligned status are two runs.
-fn text_runs(line: &Line<'_>) -> Vec<std::ops::Range<u16>> {
-    use unicode_segmentation::UnicodeSegmentation;
-
-    let mut runs: Vec<std::ops::Range<u16>> = Vec::new();
-    let mut column = 0u16;
-    for span in &line.spans {
-        for grapheme in span.content.graphemes(true) {
-            let next = column + markdown::str_display_width(grapheme) as u16;
-            if !grapheme.trim().is_empty() {
-                match runs.last_mut() {
-                    // One space between words keeps them in one run.
-                    Some(run) if column <= run.end + 1 => run.end = next,
-                    _ => runs.push(column..next),
-                }
+/// Brighten the text of the `width` columns at (`x`, `y`): each colored
+/// character moves halfway toward the theme's text color, so dim parts (a
+/// duration, a status) brighten most and every color keeps its hue. A named
+/// terminal color has no channels to mix, so it turns bold instead.
+fn brighten_text(buffer: &mut ratatui::buffer::Buffer, x: u16, y: u16, width: u16) {
+    let text = theme().text;
+    let area = Rect::new(x, y, width, 1).intersection(buffer.area);
+    for column in area.left()..area.right() {
+        let cell = &mut buffer[(column, y)];
+        if cell.symbol().trim().is_empty() {
+            continue;
+        }
+        match (cell.fg, text) {
+            (ratatui::style::Color::Rgb(..), ratatui::style::Color::Rgb(..)) => {
+                cell.fg = mix_colors(cell.fg, text, 50);
             }
-            column = next;
+            (ratatui::style::Color::Reset, _) => {}
+            _ => cell.modifier.insert(Modifier::BOLD),
         }
     }
-    runs
 }
 
 /// Keep line metadata beside `lines` after a running tool heading was
@@ -2818,21 +2815,22 @@ mod tests {
 
         draw(&mut terminal, &mut chat, &mut pane_render);
         let hit = pane_render.detail_toggle_areas[0].area;
-        // The text is lifted; the gap before the right-hand status is not.
-        let highlighted = |terminal: &Terminal<TestBackend>, y: u16| {
+        // The dim status at the row's right end brightens toward the text
+        // color; no cell's background changes.
+        let last_char = |terminal: &Terminal<TestBackend>| {
             let buffer = terminal.backend().buffer();
-            let lifted = |x: u16| buffer[(x, y)].bg == hover_bg(theme().surface);
-            let cells: Vec<&str> = (hit.x..hit.x + hit.width)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect();
-            let first = cells.iter().position(|cell| cell.trim() != "").unwrap();
-            let last = cells.iter().rposition(|cell| cell.trim() != "").unwrap();
-            let gap = (first..last)
-                .find(|&at| cells[at] == " " && cells[at + 1] == " ")
-                .expect("a gap before the status");
-            lifted(hit.x + first as u16)
-                && lifted(hit.x + last as u16)
-                && !lifted(hit.x + gap as u16 + 1)
+            (hit.x..hit.x + hit.width)
+                .rev()
+                .map(|x| buffer[(x, hit.y)].clone())
+                .find(|cell| !cell.symbol().trim().is_empty())
+                .unwrap()
+        };
+        let resting = last_char(&terminal);
+        assert_eq!(resting.fg, theme().muted, "the status rests dim");
+        let highlighted = |terminal: &Terminal<TestBackend>, _y: u16| {
+            let cell = last_char(terminal);
+            assert_eq!(cell.bg, resting.bg, "the background stays");
+            cell.fg == mix_colors(theme().muted, theme().text, 50)
         };
         assert!(
             !highlighted(&terminal, hit.y),
@@ -2843,7 +2841,7 @@ mod tests {
         draw(&mut terminal, &mut chat, &mut pane_render);
         assert!(
             highlighted(&terminal, hit.y),
-            "hovered row is highlighted across"
+            "a hovered row's dim text brightens"
         );
         assert!(
             !terminal.backend().buffer()[(hit.x, hit.y)]
@@ -2928,11 +2926,12 @@ mod tests {
         assert_eq!(chat.scroll, old_scroll);
 
         let hit = pane_render.detail_toggle_areas[0].area;
+        let resting = terminal.backend().buffer()[(hit.x, hit.y)].clone();
         pane_render.hovered_position = Some(ratatui::layout::Position::new(hit.x + 2, hit.y));
         draw(&mut terminal, &mut chat, &mut pane_render);
-        assert_ne!(
-            terminal.backend().buffer()[(hit.x, hit.y)].bg,
-            hover_bg(theme().surface),
+        assert_eq!(
+            terminal.backend().buffer()[(hit.x, hit.y)],
+            resting,
             "a hovered thought heading is not highlighted"
         );
 
