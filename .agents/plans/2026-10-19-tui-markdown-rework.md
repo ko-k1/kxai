@@ -1,6 +1,6 @@
 # TUI markdown and transcript rendering rework
 
-Status: in progress — 2026-10-19 (P0–P3 done; P4 open)
+Status: in progress — 2026-10-21 (P0–P3 and P4a done; P4b deferred)
 
 ## Goal
 
@@ -184,3 +184,13 @@ equals unbudgeted output once complete.
   the UI thread), highlighting done after 3 more ~10 ms frames, scroll through
   cold history p50 0.76 ms / max 11.6 ms, resize 6 ms, warm redraw 0.72 ms,
   streaming unchanged (p50 1.8 ms). Remaining: P4 (low priority).
+- 2026-10-21 — P4 split (agreed: "go ahead"). P4a done: chat messages append to
+  `messages.jsonl` in one synced write, then the index updates; the log is the
+  source of truth and each append recounts it, an index write failure after a
+  durable append is logged instead of returned (the caller would re-send and
+  duplicate), and a torn final line is skipped on load and backed up then cut
+  on the next write. Compaction keeps its transaction. Bench
+  `tui/session_append_887k` (884 KB log): tmpfs 5.52 → 1.18 ms, btrfs/NVMe
+  10.1 → 2.75 ms; small-session append 4.39 → 2.05 ms on disk. The remainder is
+  fsync (append, index, directory). P4b (session I/O off the UI thread) stays
+  deferred: ~2–3 ms per message is now the cost it would remove.
