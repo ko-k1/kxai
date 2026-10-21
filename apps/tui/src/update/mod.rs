@@ -38,6 +38,10 @@ pub fn maintenance_tick(app: &mut App) -> bool {
         }
     }
     app.sync_chat_session();
+    visible_changed |= app.session.git_head.refresh(
+        std::path::Path::new(&app.session.terminal_dir),
+        std::time::Instant::now(),
+    );
 
     app.connection.daemon.auto_refresh();
     visible_changed
