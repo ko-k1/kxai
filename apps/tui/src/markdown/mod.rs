@@ -10,6 +10,7 @@ mod wrap;
 pub(crate) use self::code::highlight_code_line_spans;
 pub(crate) use self::code::{
     deferred_highlight_lines, highlight_rows, prewarm_highlighting, with_highlight_deadline,
+    without_highlighting,
 };
 pub(crate) use self::sanitize::strip_terminal_controls;
 pub(crate) use self::sanitize::{HtmlContext, html_to_text};

@@ -2,6 +2,7 @@ mod confirmation;
 mod messages;
 mod new_session;
 mod overlays;
+mod search;
 mod shell_surface;
 mod tool_calls;
 mod transcript;
@@ -35,8 +36,8 @@ use messages::{
     render_thought_heading, sticky_hover_bg,
 };
 use overlays::{
-    render_chat_overlays, render_input_with_focus, render_mention_pane, render_slash_pane,
-    should_show_mention_pane, should_show_slash_pane,
+    render_chat_overlays, render_input_with_focus, render_mention_pane, render_search_bar,
+    render_slash_pane, should_show_mention_pane, should_show_slash_pane,
 };
 use shell_surface::{
     full_shell_layout, render_shell_surfaces, shell_input_height, shell_output_band_height,
@@ -93,6 +94,13 @@ struct TranscriptHover {
     cell: Option<ratatui::layout::Position>,
 }
 
+/// What paints over the transcript text: the selection and search matches.
+#[derive(Clone, Copy)]
+struct TranscriptMarks<'a> {
+    selection: Option<(crate::render::Anchor, crate::render::Anchor)>,
+    search: Option<&'a crate::app::TranscriptSearch>,
+}
+
 /// Draw the rows `scroll..` of the transcript from the entries in view.
 ///
 /// INVARIANT: every entry with a row in view is rendered at this width
@@ -105,17 +113,41 @@ fn render_transcript(
     starts: &[usize],
     scroll: usize,
     hover: TranscriptHover,
-    selection: Option<(crate::render::Anchor, crate::render::Anchor)>,
+    marks: TranscriptMarks<'_>,
 ) {
     if area.is_empty() {
         return;
     }
+    let TranscriptMarks { selection, search } = marks;
     let selection_style = Style::default().bg(theme().selection);
+    let match_style = Style::default().bg(theme().search_match);
+    let current_style = Style::default()
+        .bg(theme().search_current)
+        .add_modifier(Modifier::BOLD);
+    let current = search.and_then(|search| search.current);
 
     f.buffer_mut().set_style(area, Style::default());
     let visible_end = scroll.saturating_add(area.height as usize);
     let mut y = area.y;
     for idx in transcript::entries_in(starts, scroll..visible_end) {
+        // WHY: matches index the expanded projection; a collapsed tool shows
+        // a different one, and its hidden matches have nothing to paint.
+        let matches = search
+            .filter(|search| {
+                search
+                    .texts
+                    .get(idx)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|(_, _, text)| *text == entries[idx].projection)
+            })
+            .map(|search| {
+                let first = search.matches.partition_point(|found| found.entry < idx);
+                let count = search.matches[first..]
+                    .iter()
+                    .take_while(|found| found.entry == idx)
+                    .count();
+                (first, &search.matches[first..first + count])
+            });
         let lines = &entries[idx].lines;
         let offset = starts[idx];
         let end = (visible_end - offset).min(lines.len());
@@ -167,6 +199,24 @@ fn render_transcript(
                     crate::render::TerminalWidthProfile::default(),
                 );
                 crate::render::paint(f.buffer_mut(), area.x, y, &columns, selection_style);
+            }
+            if let Some((first, found)) = matches
+                && let Some(meta) = entries[idx].meta.get(index)
+            {
+                for (offset, found) in found.iter().enumerate() {
+                    let columns = crate::render::columns(
+                        &meta.segments,
+                        &entries[idx].projection,
+                        &found.range,
+                        crate::render::TerminalWidthProfile::default(),
+                    );
+                    let style = if current == Some(first + offset) {
+                        current_style
+                    } else {
+                        match_style
+                    };
+                    crate::render::paint(f.buffer_mut(), area.x, y, &columns, style);
+                }
             }
             y += 1;
         }
@@ -993,12 +1043,20 @@ fn lead_rows(previous: Option<&ChatEntryKind>, kind: &ChatEntryKind) -> usize {
     }
 }
 
+/// The answer still streaming: the newest one while the agent is busy.
+fn streaming_answer_idx(chat: &ChatModel) -> Option<usize> {
+    chat.agent_busy
+        .then(|| {
+            chat.entries
+                .iter()
+                .rposition(|entry| entry.kind == ChatEntryKind::AssistantToken)
+        })
+        .flatten()
+}
+
 fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryRenderInput> {
     let agent_busy = chat.agent_busy;
-    let last_assistant_idx = chat
-        .entries
-        .iter()
-        .rposition(|entry| entry.kind == ChatEntryKind::AssistantToken);
+    let streaming_idx = streaming_answer_idx(chat);
     // Thought deltas only ever extend the newest entry, so only it can still be streaming.
     let last_entry_idx = chat.entries.len().checked_sub(1);
     let thought_elapsed = chat
@@ -1018,10 +1076,7 @@ fn entry_render_inputs(chat: &ChatModel, thinking_wave_phase: f64) -> Vec<EntryR
                     .map(|previous| &chat.entries[previous].kind),
                 &entry.kind,
             );
-            let markdown_mode = if entry.kind == ChatEntryKind::AssistantToken
-                && agent_busy
-                && Some(entry_idx) == last_assistant_idx
-            {
+            let markdown_mode = if Some(entry_idx) == streaming_idx {
                 markdown::MarkdownRenderMode::Streaming
             } else {
                 markdown::MarkdownRenderMode::Final
@@ -1299,15 +1354,18 @@ fn draw_chat_pane(
     } else {
         wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), input_inner).len()
     };
+    let searching = pane_render.search.is_some();
     let input_height = if shell_visible {
         shell_input_height(area)
+    } else if searching {
+        3
     } else {
         (input_wrapped + 2)
             .min(area.height.saturating_sub(3) as usize)
             .max(3) as u16
     };
-    let show_slash = is_focused && should_show_slash_pane(chat, shell_visible);
-    let show_mention = is_focused && should_show_mention_pane(chat, shell_visible);
+    let show_slash = is_focused && !searching && should_show_slash_pane(chat, shell_visible);
+    let show_mention = is_focused && !searching && should_show_mention_pane(chat, shell_visible);
     let confirmation_height = if is_focused {
         confirmation_pane_height(chat, area, input_height)
     } else {
@@ -1390,6 +1448,24 @@ fn draw_chat_pane(
         .entry_caches
         .resize_with(entry_count, ChatEntryRenderCache::default);
     pane_render.entry_caches.truncate(entry_count);
+    // Search runs before the layout, since revealing a match can expand its
+    // block. A new query starts from the entry at the last frame's top row.
+    let top_entry = pane_render
+        .transcript
+        .entry_starts
+        .partition_point(|&start| start <= pane_render.transcript.scroll)
+        .saturating_sub(1);
+    let reveal = pane_render.search.as_mut().and_then(|search| {
+        search::refresh(
+            search,
+            chat,
+            avail,
+            top_entry,
+            Instant::now() + HIGHLIGHT_FRAME_BUDGET,
+        );
+        let entry = search::prepare_reveal(search, chat)?;
+        Some((entry, search.matches[search.current?].range.clone()))
+    });
     let inputs = entry_render_inputs(chat, thinking_wave_phase);
     let deadline = Instant::now() + HIGHLIGHT_FRAME_BUDGET;
     let is_fresh =
@@ -1447,6 +1523,26 @@ fn draw_chat_pane(
         }
         _ => chat.scroll,
     });
+    // The current match's row sits a third of the way down the viewport.
+    if let Some((idx, range)) = reveal.filter(|(idx, _)| *idx < entry_count) {
+        let cache = &mut pane_render.entry_caches[idx];
+        if !is_fresh(cache, inputs[idx].key) {
+            render_entry(
+                &chat.entries[idx],
+                cache,
+                inputs[idx],
+                avail,
+                width,
+                deadline,
+            );
+            rendered[idx] = true;
+            heights[idx] = cache.lines.len();
+            starts = transcript::entry_starts(&heights);
+        }
+        let row = starts[idx] + search::match_row(cache, &range);
+        requested = Some(row.saturating_sub(track_lines / 3));
+        chat.auto_scroll = false;
+    }
     let (max_scroll, scroll_pos, pinned) = loop {
         let user_msg_ranges = user_message_ranges(&chat.entries, &starts, &inputs);
         let (max_scroll, scroll, pinned) = resolve_scroll(
@@ -1503,9 +1599,14 @@ fn draw_chat_pane(
         |_| true,
     ));
     let in_view = transcript::entries_in(&starts, scroll_pos..scroll_pos + track_lines);
+    // A search still building texts needs frames too, as pending highlights do.
     pane_render.highlight_pending = in_view
         .clone()
-        .any(|idx| pane_render.entry_caches[idx].highlight_pending);
+        .any(|idx| pane_render.entry_caches[idx].highlight_pending)
+        || pane_render
+            .search
+            .as_ref()
+            .is_some_and(|search| !search.complete);
     retain_selection(pane_render, entry_count);
 
     // The heading row toggles the entry; an expanded tool call also keeps its
@@ -1638,10 +1739,13 @@ fn draw_chat_pane(
             toggle_row: hovered_toggle_row,
             cell: pane_render.hovered_position,
         },
-        pane_render
-            .selection
-            .as_ref()
-            .map(|selection| selection.range()),
+        TranscriptMarks {
+            selection: pane_render
+                .selection
+                .as_ref()
+                .map(|selection| selection.range()),
+            search: pane_render.search.as_ref(),
+        },
     );
     pane_render.transcript = crate::app::TranscriptGeometry {
         area: transcript_content_area,
@@ -1712,7 +1816,9 @@ fn draw_chat_pane(
         render_confirmation_pane(f, chat, confirmation_area);
     }
 
-    if !shell_visible {
+    if let Some(search) = pane_render.search.as_ref().filter(|_| !shell_visible) {
+        render_search_bar(f, search, input_area, is_focused);
+    } else if !shell_visible {
         render_input_with_focus(f, chat, thinking_wave_phase, input_area, is_focused);
         if is_focused && show_slash {
             render_slash_pane(f, chat, thinking_wave_phase, input_area);
@@ -1816,7 +1922,7 @@ mod tests {
         }
     }
 
-    fn chat() -> ChatModel {
+    pub(super) fn chat() -> ChatModel {
         ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default())
     }
 

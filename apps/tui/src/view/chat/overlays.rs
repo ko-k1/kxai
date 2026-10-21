@@ -1184,6 +1184,79 @@ pub(super) fn render_input_with_focus(
     }
 }
 
+/// The search bar drawn in place of the composer (ADR-0011 decision 7): the
+/// query with its cursor, and `current/total` or `no matches` at the right.
+pub(super) fn render_search_bar(
+    f: &mut Frame,
+    search: &crate::app::TranscriptSearch,
+    area: Rect,
+    focused: bool,
+) {
+    use unicode_segmentation::UnicodeSegmentation;
+    use unicode_width::UnicodeWidthStr;
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(if focused {
+            theme().accent
+        } else {
+            theme().border
+        }))
+        .title(" Find ")
+        .title_style(Style::default().fg(if focused {
+            theme().accent
+        } else {
+            theme().muted
+        }));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if inner.is_empty() {
+        return;
+    }
+
+    // While texts are still being built the total can grow: `…` says so.
+    let more = if search.complete { "" } else { "…" };
+    let (count, count_color) = match (search.query.is_empty(), search.current) {
+        (true, _) => (String::new(), theme().muted),
+        (false, Some(current)) => (
+            format!("{}/{}{more}", current + 1, search.matches.len()),
+            theme().muted,
+        ),
+        (false, None) if !search.complete => ("searching…".to_string(), theme().muted),
+        (false, None) => ("no matches".to_string(), theme().warn),
+    };
+    let count_width = count.width() as u16;
+    let query_width = inner.width.saturating_sub(count_width + 1).max(1) as usize;
+    // Keep the cursor in view: drop leading graphemes of a long query.
+    let mut start = 0;
+    while search.query[start..search.cursor].width() >= query_width {
+        let Some(first) = search.query[start..search.cursor].graphemes(true).next() else {
+            break;
+        };
+        start += first.len();
+    }
+    let mut shown = String::new();
+    for grapheme in search.query[start..].graphemes(true) {
+        if shown.width() + grapheme.width() > query_width {
+            break;
+        }
+        shown.push_str(grapheme);
+    }
+    let pad = (inner.width as usize).saturating_sub(shown.width() + count_width as usize);
+    let line = Line::from(vec![
+        Span::styled(shown, Style::default().fg(theme().text)),
+        Span::raw(" ".repeat(pad)),
+        Span::styled(count, Style::default().fg(count_color)),
+    ]);
+    f.buffer_mut()
+        .set_line(inner.x, inner.y, &line, inner.width);
+    if focused {
+        let column = search.query[start..search.cursor].width() as u16;
+        f.set_cursor_position((inner.x + column.min(inner.width - 1), inner.y));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

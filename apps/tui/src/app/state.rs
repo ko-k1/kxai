@@ -255,7 +255,8 @@ pub struct ChatPaneRenderState {
     /// (estimates rendered, a resize) leave the visible rows in place.
     pub scroll_anchor: Option<ScrollAnchor>,
     /// An entry in view still shows code plain past a frame's highlight
-    /// budget; the runtime keeps drawing frames until it is complete.
+    /// budget, or the search is still building texts; the runtime keeps
+    /// drawing frames until it is complete.
     pub highlight_pending: bool,
     /// Where the last frame drew the transcript, for mouse hit tests.
     pub transcript: TranscriptGeometry,
@@ -263,6 +264,38 @@ pub struct ChatPaneRenderState {
     /// The last left press in the transcript: when, where, and how many
     /// presses in a row (2 selects a word, 3 a line).
     pub last_press: Option<(std::time::Instant, ratatui::layout::Position, u8)>,
+    /// The open search bar, if any (ADR-0011 decision 7).
+    pub search: Option<TranscriptSearch>,
+}
+
+/// A pane's transcript search: the bar's query and the matches it finds in
+/// every entry's projection, laid out or not.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TranscriptSearch {
+    pub query: String,
+    /// Cursor position in `query`, in bytes.
+    pub cursor: usize,
+    /// Matches in transcript order.
+    pub matches: Vec<SearchMatch>,
+    /// Index into `matches` of the current match.
+    pub current: Option<usize>,
+    /// The current match moved: the next frame expands its block if it is
+    /// collapsed and scrolls it into view.
+    pub reveal: bool,
+    /// The query `matches` were found for; a different `query` re-runs them.
+    pub matched_query: Option<String>,
+    /// Every entry has its text; until then matches grow over frames.
+    pub complete: bool,
+    /// Per entry: the search key and width its text was built for, and the
+    /// text (the entry's projection with every collapsible part expanded).
+    pub texts: Vec<Option<(u64, usize, String)>>,
+}
+
+/// One match: an entry and the bytes of its search text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchMatch {
+    pub entry: usize,
+    pub range: std::ops::Range<usize>,
 }
 
 /// The transcript rows of the last frame: its area, the first row shown,
@@ -343,6 +376,7 @@ impl Default for ChatPaneRenderState {
             transcript: TranscriptGeometry::default(),
             selection: None,
             last_press: None,
+            search: None,
         }
     }
 }
