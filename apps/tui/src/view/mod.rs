@@ -34,7 +34,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
 
     let chunks = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(2)])
+        .constraints([
+            Constraint::Min(1),
+            Constraint::Length(self::status_bar::height(app)),
+        ])
         .split(area);
 
     draw_body(f, chunks[0], app);

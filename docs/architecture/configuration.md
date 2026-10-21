@@ -191,16 +191,23 @@ mode = "full"                 # "full" | "scroll" | "off"
 [copy]
 on_select = true              # copy when a mouse selection is released
 clipboard = "auto"            # "auto" | "native" | "osc52"
+
+[ui]
+developer_mode = false        # show the daemon status and key-hint row
 ```
 
 `mouse.mode = "scroll"` keeps the wheel and clicks but drags select nothing;
 `"off"` releases the mouse so the terminal's own selection works.
 `copy.clipboard = "native"` uses only the platform's clipboard tools and tmux,
-`"osc52"` only the terminal. Each table loads on its own: a missing table
-takes its defaults, and an invalid one takes its defaults with a logged
-warning while the others still apply. Saving from `/preferences` rewrites
-only these three tables and keeps any other table or key; a file that does
-not parse is left unchanged and the save reports an error.
+`"osc52"` only the terminal. The status bar is one row, with the directory
+and git branch at the left and the context meter at the right;
+`ui.developer_mode = true` adds a row below it with the daemon connection,
+task counts, and the current view's key hints, on every screen. Each table
+loads on its own: a missing table takes its defaults, and an invalid one
+takes its defaults with a logged warning while the others still apply.
+Saving from `/preferences` rewrites only these four tables and keeps any
+other table or key; a file that does not parse is left unchanged and the
+save reports an error.
 
 ## Daemon CLI
 

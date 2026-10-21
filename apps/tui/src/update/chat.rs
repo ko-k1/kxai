@@ -322,7 +322,7 @@ fn handle_statusbar_preferences_key(
     if !app.overlay.preferences_open {
         return None;
     }
-    const PREFERENCE_ROWS: usize = 7;
+    const PREFERENCE_ROWS: usize = 8;
     match key.code {
         KeyCode::Esc => app.overlay.preferences_open = false,
         KeyCode::Up | KeyCode::Char('k') => {
@@ -337,23 +337,29 @@ fn handle_statusbar_preferences_key(
             0 => app.overlay.show_cache = !app.overlay.show_cache,
             1 => app.overlay.show_spend = !app.overlay.show_spend,
             row => {
-                let mut candidate = app.tui_preferences();
-                match row {
-                    2 => candidate.render.fps = next_frame_rate(candidate.render.fps),
-                    3 => {
-                        candidate.render.synchronized_output =
-                            candidate.render.synchronized_output.next();
-                    }
-                    4 => candidate.mouse.mode = candidate.mouse.mode.next(),
-                    5 => candidate.copy.on_select = !candidate.copy.on_select,
-                    _ => candidate.copy.clipboard = candidate.copy.clipboard.next(),
-                }
+                let candidate = changed_preference(app.tui_preferences(), row);
                 save_preferences_candidate(app, candidate);
             }
         },
         _ => {}
     }
     Some(false)
+}
+
+/// `preferences` with the saved setting on `/preferences` row `row` (2 on)
+/// moved to its next value.
+fn changed_preference(mut preferences: TuiPreferences, row: usize) -> TuiPreferences {
+    match row {
+        2 => preferences.render.fps = next_frame_rate(preferences.render.fps),
+        3 => {
+            preferences.render.synchronized_output = preferences.render.synchronized_output.next();
+        }
+        4 => preferences.mouse.mode = preferences.mouse.mode.next(),
+        5 => preferences.copy.on_select = !preferences.copy.on_select,
+        6 => preferences.copy.clipboard = preferences.copy.clipboard.next(),
+        _ => preferences.ui.developer_mode = !preferences.ui.developer_mode,
+    }
+    preferences
 }
 
 fn next_frame_rate(current: u16) -> u16 {
@@ -720,6 +726,65 @@ mod tests {
         );
         assert_eq!(next_frame_rate(73), 90);
         assert_eq!(next_frame_rate(240), 10);
+
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_last_preferences_row_toggles_developer_mode_and_the_rest_leave_it() {
+        let off = TuiPreferences::default();
+        let on = changed_preference(off, 7);
+        assert!(on.ui.developer_mode);
+        assert_eq!(TuiPreferences { ui: off.ui, ..on }, off);
+        assert!(!changed_preference(on, 7).ui.developer_mode);
+        for row in 2..7 {
+            assert!(!changed_preference(off, row).ui.developer_mode, "row {row}");
+        }
+    }
+
+    fn status_rows(app: &mut App) -> Vec<String> {
+        use ratatui::{Terminal, backend::TestBackend};
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let buffer = terminal
+            .draw(|f| crate::view::draw(f, app))
+            .unwrap()
+            .buffer
+            .clone();
+        (0..24)
+            .map(|y| (0..80).map(|x| buffer[(x, y)].symbol()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn the_status_bar_is_one_row_until_developer_mode_adds_the_hint_row() {
+        let root = test_root("status-rows");
+        let mut app = test_app(&root);
+        app.apply_tui_preferences(TuiPreferences::default());
+        app.session.terminal_dir = "/tmp/status-dir".into();
+
+        let rows = status_rows(&mut app);
+        let last = &rows[23];
+        assert!(last.starts_with(" /tmp/status-dir"), "{last:?}");
+        assert!(
+            last.trim_end()
+                .ends_with(|c: char| c.is_ascii_digit() || c == '?')
+        );
+        assert!(last.contains("ctx "), "{last:?}");
+        let screen = rows.join("\n");
+        assert!(!screen.contains("Looking for daemon"), "{screen}");
+        assert!(!screen.contains("[/] commands"), "{screen}");
+
+        app.apply_tui_preferences(TuiPreferences {
+            ui: crate::app::UiPreferences {
+                developer_mode: true,
+            },
+            ..TuiPreferences::default()
+        });
+        let rows = status_rows(&mut app);
+        assert!(rows[22].starts_with(" /tmp/status-dir"), "{:?}", rows[22]);
+        assert!(rows[22].contains("ctx "), "{:?}", rows[22]);
+        assert!(rows[23].contains("[Enter] send"), "{:?}", rows[23]);
+        assert!(!rows[23].contains("status-dir"), "{:?}", rows[23]);
 
         let _ = std::fs::remove_dir_all(root);
     }
