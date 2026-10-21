@@ -237,6 +237,15 @@ collapsed. Visible matches are highlighted and the current one stands out.
 `PageUp`/`PageDown` and the mouse still scroll; `Esc` closes the bar. A long
 session's first search reads its entries over a few frames, 8 ms at a time;
 until it is done the count ends in `…`.
+`/export` hands the whole transcript to `$PAGER` (run through the shell, so
+`PAGER="less -R"` works; `less` when unset, `more` on Windows): the TUI
+releases the terminal, waits for the pager, and takes the terminal back.
+`/export <file>` writes it to a new file relative to the session's directory
+and never overwrites an existing one. The transcript is Markdown built from
+the entries, so it does not depend on the pane width: prompts under
+`## You`, answers as their markdown source, thoughts quoted, and each tool
+call as a heading with its status and its output in a fence, collapsed parts
+included.
 Code blocks are syntax-highlighted while they stream; highlighted lines are
 cached by syntax and preceding lines, and a streaming answer lays out only
 the top-level blocks that changed. The transcript renders only the entries in view and

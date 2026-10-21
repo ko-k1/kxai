@@ -274,24 +274,31 @@ impl<C: TerminalControl> TerminalSession<C> {
             #[cfg(windows)]
             next_console_health_check: Instant::now() + CONSOLE_HEALTH_CHECK_INTERVAL,
         };
+        session.capture()?;
+        Ok(session)
+    }
 
-        session.control.enable_raw_mode()?;
-        session.completed.raw_mode = true;
+    /// Take the terminal for the app: the setup steps `cleanup` undoes.
+    fn capture(&mut self) -> io::Result<()> {
+        self.control.enable_raw_mode()?;
+        self.completed.raw_mode = true;
 
-        session.control.enter_alternate_screen()?;
-        session.completed.alternate_screen = true;
+        self.control.enter_alternate_screen()?;
+        self.completed.alternate_screen = true;
 
-        session.control.enable_focus_reporting()?;
-        session.completed.focus_reporting = true;
+        self.control.enable_focus_reporting()?;
+        self.completed.focus_reporting = true;
 
-        session.control.enable_mouse_capture()?;
-        session.completed.mouse_capture = true;
+        if self.mouse_wanted {
+            self.control.enable_mouse_capture()?;
+            self.completed.mouse_capture = true;
+        }
 
-        session.control.enable_bracketed_paste()?;
-        session.completed.bracketed_paste = true;
+        self.control.enable_bracketed_paste()?;
+        self.completed.bracketed_paste = true;
 
-        match session.control.push_keyboard_enhancement() {
-            Ok(()) => session.completed.keyboard_enhancement = true,
+        match self.control.push_keyboard_enhancement() {
+            Ok(()) => self.completed.keyboard_enhancement = true,
             Err(error) if error.kind() == io::ErrorKind::Unsupported => {
                 tracing::debug!(
                     %error,
@@ -300,8 +307,21 @@ impl<C: TerminalControl> TerminalSession<C> {
             }
             Err(error) => return Err(error),
         }
+        self.completed.cursor_restored = false;
+        Ok(())
+    }
 
-        Ok(session)
+    /// Hand the terminal back to the user for `body` (a pager), then take it
+    /// again. `body` does not run when the terminal could not be released.
+    fn suspend<T>(&mut self, body: impl FnOnce() -> T) -> io::Result<T> {
+        if let Err(error) = self.cleanup() {
+            // Steps that did undo are taken again, so the app keeps working.
+            self.capture()?;
+            return Err(error);
+        }
+        let value = body();
+        self.capture()?;
+        Ok(value)
     }
 
     /// Capture the mouse for the app, or hand it back to the terminal so
@@ -727,8 +747,28 @@ fn run_loop<C: TerminalControl>(
             let missed = schedule.frame_rendered(completed);
             metrics.frame(completed.saturating_duration_since(draw_started), missed);
         }
+        if let Some(request) = app.render.pager.take() {
+            run_pager(session, app, request);
+            clear_pending = true;
+            let coalesced = schedule.request_immediate_render(Instant::now());
+            metrics.request(coalesced);
+        }
         metrics.log_if_due(Instant::now());
     }
+}
+
+/// Give the terminal to the pager for `/export`, and tell the pane how it
+/// went.
+fn run_pager<C: TerminalControl>(
+    session: &mut TerminalSession<C>,
+    app: &mut App,
+    request: crate::app::PagerRequest,
+) {
+    let command = crate::export::pager_command(std::env::var("PAGER").ok().as_deref());
+    let outcome = session
+        .suspend(|| crate::export::page(command, &request.text))
+        .unwrap_or_else(|error| Err(format!("Could not hand the terminal to the pager: {error}")));
+    app.finish_pager(request.tab, outcome);
 }
 
 fn synchronized_output_enabled(mode: SynchronizedOutputMode) -> bool {
@@ -1239,6 +1279,70 @@ mod tests {
         let mut expected = setup_operations();
         expected.extend(cleanup_operations());
         assert_eq!(state.borrow().operations, expected);
+    }
+
+    #[test]
+    fn suspend_releases_the_terminal_around_the_pager_and_takes_it_back() {
+        let (control, state) = RecordingControl::new();
+        let mut session = TerminalSession::start(control).unwrap();
+        state.borrow_mut().operations.clear();
+
+        let seen = Rc::clone(&state);
+        let during = session
+            .suspend(|| seen.borrow().operations.clone())
+            .unwrap();
+        assert_eq!(during, cleanup_operations());
+        assert_eq!(
+            state.borrow().operations[during.len()..],
+            setup_operations()
+        );
+
+        // The cursor shown for the pager is shown again on the final cleanup.
+        state.borrow_mut().operations.clear();
+        session.cleanup().unwrap();
+        assert_eq!(state.borrow().operations, cleanup_operations());
+    }
+
+    #[test]
+    fn suspend_keeps_the_mouse_with_the_terminal_when_mode_is_off() {
+        let (control, state) = RecordingControl::new();
+        let mut session = TerminalSession::start(control).unwrap();
+        session.set_mouse_capture(false).unwrap();
+        state.borrow_mut().operations.clear();
+
+        session.suspend(|| ()).unwrap();
+
+        let operations = state.borrow().operations.clone();
+        assert!(
+            !operations.contains(&Operation::EnableMouse),
+            "{operations:?}"
+        );
+        assert!(
+            !operations.contains(&Operation::DisableMouse),
+            "{operations:?}"
+        );
+    }
+
+    #[test]
+    fn suspend_skips_the_pager_when_the_terminal_cannot_be_released() {
+        let (control, state) = RecordingControl::new();
+        let mut session = TerminalSession::start(control).unwrap();
+        state
+            .borrow_mut()
+            .failures
+            .insert(Operation::LeaveAlternate, 1);
+        state.borrow_mut().operations.clear();
+
+        let mut ran = false;
+        let result = session.suspend(|| ran = true);
+
+        assert!(result.is_err());
+        assert!(!ran);
+        assert!(
+            state.borrow().operations.ends_with(&setup_operations()),
+            "{:?}",
+            state.borrow().operations
+        );
     }
 
     #[test]

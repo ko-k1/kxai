@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **`/export` in the TUI** (`apps/tui/src/export.rs`, `apps/tui/src/update/chat/slash.rs`,
+  `apps/tui/src/runtime.rs`): `/export` opens the whole transcript in `$PAGER` (`less`
+  when unset, `more` on Windows), releasing the terminal while the pager runs and taking
+  it back after, and `/export <file>` writes it to a new file without overwriting one
+  ([ADR-0011](docs/adr/0011-tui-render-blocks.md) decision 8). The text is Markdown built
+  from the entries, independent of pane width, with collapsed thoughts and tool output in
+  full; a pager that fails to start or exits non-zero leaves a warning pointing at
+  `/export <file>`.
 - **Transcript search in the TUI** (`apps/tui/src/update/chat/search.rs`,
   `apps/tui/src/view/chat/search.rs`, `apps/tui/src/view/chat.rs`,
   `apps/tui/src/view/chat/overlays.rs`): `Ctrl+F` swaps the composer for a Find bar, keeping

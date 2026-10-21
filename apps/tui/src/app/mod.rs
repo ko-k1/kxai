@@ -25,8 +25,9 @@ use crate::session::SessionStore;
 use self::config::resolve_session_koteli_dir;
 pub(crate) use self::state::{
     ChatEntryRenderCache, ChatPaneRenderState, ChatWorkspaceRenderState, DetailToggleHitArea,
-    HitArea, ScrollAnchor, SearchMatch, SelectionEnd, SessionCatalogView, SessionListItem,
-    ToolHeadingRenderCache, TranscriptGeometry, TranscriptSearch, TranscriptSelection,
+    HitArea, PagerRequest, ScrollAnchor, SearchMatch, SelectionEnd, SessionCatalogView,
+    SessionListItem, ToolHeadingRenderCache, TranscriptGeometry, TranscriptSearch,
+    TranscriptSelection,
 };
 use self::state::{
     ChatWorkspaceState, ConnectionState, OverlayState, RenderState, SessionState,
@@ -140,6 +141,23 @@ impl App {
         );
         crate::clipboard::copy(route, text, tab, self.render.copy_sender.clone());
         self.poll_copy_reports();
+    }
+
+    /// Report a finished `/export` pager run in `tab`'s pane; a clean run
+    /// needs no notice.
+    pub(crate) fn finish_pager(&mut self, tab: ChatTabId, outcome: Result<(), String>) {
+        let Err(error) = outcome else {
+            return;
+        };
+        if let Some(tab) = self
+            .chat
+            .workspace
+            .as_mut()
+            .and_then(|workspace| workspace.tab_mut(tab))
+        {
+            tab.chat
+                .notify_warn(format!("{error}. Try /export <file> instead."));
+        }
     }
 
     /// Turn finished copies into notices and queued OSC 52 writes. Returns
