@@ -368,6 +368,9 @@ pub struct ChatEntryRenderCache {
     pub estimate: Option<(u64, u16, usize)>,
     /// Rendered past the frame's highlight budget, so some code shows plain.
     pub highlight_pending: bool,
+    /// Blank rows above the entry's own first row, which set it apart from
+    /// the entry before; the heading sits right below them.
+    pub lead_rows: usize,
 }
 
 pub struct ToolHeadingRenderCache {
@@ -375,6 +378,8 @@ pub struct ToolHeadingRenderCache {
     /// Drawn at the heading's right edge, such as `3 matches`.
     pub status: Option<String>,
     pub line_count: usize,
+    /// The call's place in a run of adjacent tool calls, drawn as a rail.
+    pub rail: Option<crate::view::chat::ToolRail>,
 }
 
 pub fn current_task_id(mode: crate::model::Mode, tasks: &TaskListModel) -> Option<TaskId> {
