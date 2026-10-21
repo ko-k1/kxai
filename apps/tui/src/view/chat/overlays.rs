@@ -260,6 +260,16 @@ fn render_help_overlay(f: &mut Frame, help_area: &mut Rect, area: Rect) {
         k("Tab", "Rotate agent (slash: complete command)"),
         k("↑ / ↓", "Navigate history / command list"),
         k("PgUp / PgDn", "Scroll chat"),
+        k("Ctrl+F", "Find in the transcript"),
+        k("Ctrl+O", "Transcript mode (keyboard)"),
+        Line::from(""),
+        hdr(" Transcript Mode"),
+        k("j / k", "Move the cursor row"),
+        k("g / G", "Top / bottom"),
+        k("Ctrl+D / U", "Half a page down / up"),
+        k("v / y", "Select rows / copy"),
+        k("/  n / N", "Find, next / previous match"),
+        k("Esc", "Clear selection, then close"),
         Line::from(""),
         hdr(" Shell Pane"),
         k("!", "Open shell from empty input"),
@@ -1255,6 +1265,66 @@ pub(super) fn render_search_bar(
         let column = search.query[start..search.cursor].width() as u16;
         f.set_cursor_position((inner.x + column.min(inner.width - 1), inner.y));
     }
+}
+
+/// The transcript mode bar in the composer's place: its keys, then whether
+/// rows are being selected and where a parked search stands.
+pub(super) fn render_transcript_mode_bar(
+    f: &mut Frame,
+    mode: crate::app::TranscriptMode,
+    search: Option<&crate::app::TranscriptSearch>,
+    area: Rect,
+    focused: bool,
+) {
+    use unicode_width::UnicodeWidthStr;
+
+    let accent = if focused {
+        theme().accent
+    } else {
+        theme().border
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(accent))
+        .title(" Transcript ")
+        .title_style(Style::default().fg(if focused {
+            theme().accent
+        } else {
+            theme().muted
+        }));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if inner.is_empty() {
+        return;
+    }
+
+    let mut state = Vec::new();
+    if mode.mark.is_some() {
+        state.push("selecting".to_string());
+    }
+    if let Some(search) = search.filter(|search| !search.query.is_empty()) {
+        state.push(match search.current {
+            Some(current) => format!("{}/{}", current + 1, search.matches.len()),
+            None => "no matches".to_string(),
+        });
+    }
+    let state = state.join(" · ");
+    let hints = if mode.mark.is_some() {
+        "j/k extend · y copy · esc cancel"
+    } else {
+        "j/k move · v select · y copy · / find · n/N match · esc close"
+    };
+    let room = (inner.width as usize).saturating_sub(state.width() + 1);
+    let hints = super::truncate_to_width(hints, room);
+    let pad = (inner.width as usize).saturating_sub(hints.width() + state.width());
+    let line = Line::from(vec![
+        Span::styled(hints, Style::default().fg(theme().muted)),
+        Span::raw(" ".repeat(pad)),
+        Span::styled(state, Style::default().fg(theme().text)),
+    ]);
+    f.buffer_mut()
+        .set_line(inner.x, inner.y, &line, inner.width);
 }
 
 #[cfg(test)]

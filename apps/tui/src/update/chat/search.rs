@@ -25,20 +25,18 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> Option<bool> {
         if blocked {
             return None;
         }
-        app.render
-            .chat_panes
-            .entry(tab)
-            .or_default()
-            .search
-            .get_or_insert_with(TranscriptSearch::default);
+        open(app, tab);
         return Some(false);
     }
 
     let pane = app.render.chat_panes.get_mut(&tab)?;
-    let search = pane.search.as_mut()?;
+    // A parked search leaves the keys to transcript mode.
+    let search = pane.search.as_mut().filter(|search| !search.parked)?;
     match key.code {
         KeyCode::PageUp | KeyCode::PageDown => return None,
         _ if super::is_control_c_key(key) => return None,
+        // In transcript mode the matches stay for `n`/`N`.
+        KeyCode::Esc if pane.transcript_mode.is_some() => search.parked = true,
         KeyCode::Esc => pane.search = None,
         KeyCode::Enter if key.modifiers.contains(KeyModifiers::SHIFT) => step(search, false),
         KeyCode::Enter | KeyCode::Down => step(search, true),
@@ -66,8 +64,19 @@ pub(super) fn on_key(app: &mut App, key: &KeyEvent) -> Option<bool> {
     Some(false)
 }
 
+/// Open `tab`'s search bar, or bring back a parked one with its query.
+pub(super) fn open(app: &mut App, tab: crate::model::chat::ChatTabId) {
+    app.render
+        .chat_panes
+        .entry(tab)
+        .or_default()
+        .search
+        .get_or_insert_with(TranscriptSearch::default)
+        .parked = false;
+}
+
 /// Make the next (or previous) match current, wrapping at both ends.
-fn step(search: &mut TranscriptSearch, forward: bool) {
+pub(super) fn step(search: &mut TranscriptSearch, forward: bool) {
     let count = search.matches.len();
     if count == 0 {
         return;

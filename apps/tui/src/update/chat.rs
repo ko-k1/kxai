@@ -7,6 +7,7 @@ mod shell_trigger;
 mod slash;
 #[cfg(test)]
 mod test_support;
+mod transcript_mode;
 
 use std::time::{Duration, Instant};
 
@@ -74,6 +75,10 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     }
 
     if let Some(handled) = search::on_key(app, key) {
+        return handled;
+    }
+
+    if let Some(handled) = transcript_mode::on_key(app, key) {
         return handled;
     }
 

@@ -37,7 +37,8 @@ use messages::{
 };
 use overlays::{
     render_chat_overlays, render_input_with_focus, render_mention_pane, render_search_bar,
-    render_slash_pane, should_show_mention_pane, should_show_slash_pane,
+    render_slash_pane, render_transcript_mode_bar, should_show_mention_pane,
+    should_show_slash_pane,
 };
 use shell_surface::{
     full_shell_layout, render_shell_surfaces, shell_input_height, shell_output_band_height,
@@ -94,11 +95,13 @@ struct TranscriptHover {
     cell: Option<ratatui::layout::Position>,
 }
 
-/// What paints over the transcript text: the selection and search matches.
+/// What paints over the transcript text: the transcript mode's cursor row,
+/// the selection, and search matches.
 #[derive(Clone, Copy)]
 struct TranscriptMarks<'a> {
     selection: Option<(crate::render::Anchor, crate::render::Anchor)>,
     search: Option<&'a crate::app::TranscriptSearch>,
+    cursor: Option<crate::app::TranscriptRow>,
 }
 
 /// Draw the rows `scroll..` of the transcript from the entries in view.
@@ -118,7 +121,12 @@ fn render_transcript(
     if area.is_empty() {
         return;
     }
-    let TranscriptMarks { selection, search } = marks;
+    let TranscriptMarks {
+        selection,
+        search,
+        cursor,
+    } = marks;
+    let cursor_style = Style::default().bg(theme().cursor_line);
     let selection_style = Style::default().bg(theme().selection);
     let match_style = Style::default().bg(theme().search_match);
     let current_style = Style::default()
@@ -167,6 +175,16 @@ fn render_transcript(
                 )
                 .intersection(area);
                 f.buffer_mut().set_style(fill, *style);
+            }
+            // The cursor row spans the pane, under the selection and matches.
+            if cursor
+                == Some(crate::app::TranscriptRow {
+                    entry: idx,
+                    line: index,
+                })
+            {
+                f.buffer_mut()
+                    .set_style(Rect::new(area.x, y, area.width, 1), cursor_style);
             }
             // A hovered copy button lifts like a hovered toggle row.
             if let Some(button) = entries[idx]
@@ -370,6 +388,43 @@ pub(crate) fn transcript_end_at(
         .find_map(|meta| meta.segments.first())
         .map_or(cache.projection.len(), |segment| segment.text.start);
     Some(at(idx, next..next))
+}
+
+/// The text transcript row `row` shows, as last laid out: from its first
+/// segment to its last. A row of only chrome snaps to the entry's next
+/// content, or to its end, as `transcript_end_at` does.
+pub(crate) fn row_text(
+    pane: &ChatPaneRenderState,
+    row: crate::app::TranscriptRow,
+) -> Option<crate::app::SelectionEnd> {
+    use crate::render::Anchor;
+
+    let cache = pane.entry_caches.get(row.entry)?;
+    let segments = cache
+        .meta
+        .get(row.line)
+        .map(|meta| meta.segments.as_slice());
+    let range = match segments {
+        Some([first, .., last]) => first.text.start..last.text.end,
+        Some([only]) => only.text.clone(),
+        _ => {
+            let next = cache
+                .meta
+                .iter()
+                .skip(row.line + 1)
+                .find_map(|meta| meta.segments.first())
+                .map_or(cache.projection.len(), |segment| segment.text.start);
+            next..next
+        }
+    };
+    let at = |offset| Anchor {
+        block: row.entry,
+        offset,
+    };
+    Some(crate::app::SelectionEnd {
+        start: at(range.start),
+        end: at(range.end),
+    })
 }
 
 /// The code a copy button under `position` copies, in the last frame's
@@ -1354,18 +1409,24 @@ fn draw_chat_pane(
     } else {
         wrap_line_raw(&Line::from(Span::raw(chat.input.clone())), input_inner).len()
     };
-    let searching = pane_render.search.is_some();
+    let searching = pane_render
+        .search
+        .as_ref()
+        .is_some_and(|search| !search.parked);
+    // The Find bar and the transcript mode bar each take the composer's place.
+    let composer_hidden = searching || pane_render.transcript_mode.is_some();
     let input_height = if shell_visible {
         shell_input_height(area)
-    } else if searching {
+    } else if composer_hidden {
         3
     } else {
         (input_wrapped + 2)
             .min(area.height.saturating_sub(3) as usize)
             .max(3) as u16
     };
-    let show_slash = is_focused && !searching && should_show_slash_pane(chat, shell_visible);
-    let show_mention = is_focused && !searching && should_show_mention_pane(chat, shell_visible);
+    let show_slash = is_focused && !composer_hidden && should_show_slash_pane(chat, shell_visible);
+    let show_mention =
+        is_focused && !composer_hidden && should_show_mention_pane(chat, shell_visible);
     let confirmation_height = if is_focused {
         confirmation_pane_height(chat, area, input_height)
     } else {
@@ -1542,6 +1603,62 @@ fn draw_chat_pane(
         let row = starts[idx] + search::match_row(cache, &range);
         requested = Some(row.saturating_sub(track_lines / 3));
         chat.auto_scroll = false;
+        // In transcript mode the cursor lands on the match.
+        if let Some(mode) = pane_render.transcript_mode.as_mut() {
+            mode.cursor = crate::app::TranscriptRow {
+                entry: idx,
+                line: row - starts[idx],
+            };
+            mode.reveal = false;
+        }
+    }
+    // A moved transcript cursor is laid out and scrolled just into view.
+    if let Some(mode) = pane_render
+        .transcript_mode
+        .as_mut()
+        .filter(|mode| mode.reveal && entry_count > 0)
+    {
+        mode.reveal = false;
+        let idx = mode.cursor.entry.min(entry_count - 1);
+        let cache = &mut pane_render.entry_caches[idx];
+        if !is_fresh(cache, inputs[idx].key) {
+            render_entry(
+                &chat.entries[idx],
+                cache,
+                inputs[idx],
+                avail,
+                width,
+                deadline,
+            );
+            rendered[idx] = true;
+            heights[idx] = cache.lines.len();
+            starts = transcript::entry_starts(&heights);
+        }
+        let line = if idx == mode.cursor.entry {
+            mode.cursor.line
+        } else {
+            usize::MAX
+        };
+        mode.cursor = crate::app::TranscriptRow {
+            entry: idx,
+            line: line.min(cache.lines.len().saturating_sub(1)),
+        };
+        let row = starts[idx] + mode.cursor.line;
+        // WHY: one row short of the track, so a pinned prompt header cannot
+        // cover the cursor's row.
+        let viewport = track_lines.saturating_sub(1).max(1);
+        let current = requested.unwrap_or_else(|| starts[entry_count].saturating_sub(track_lines));
+        let target = if row < current {
+            Some(row)
+        } else if row >= current + viewport {
+            Some(row + 1 - viewport)
+        } else {
+            None
+        };
+        if let Some(target) = target {
+            requested = Some(target);
+            chat.auto_scroll = false;
+        }
     }
     let (max_scroll, scroll_pos, pinned) = loop {
         let user_msg_ranges = user_message_ranges(&chat.entries, &starts, &inputs);
@@ -1608,6 +1725,14 @@ fn draw_chat_pane(
             .as_ref()
             .is_some_and(|search| !search.complete);
     retain_selection(pane_render, entry_count);
+    // Entries can shrink or leave under the cursor (compaction, `/clear`).
+    if entry_count == 0 {
+        pane_render.transcript_mode = None;
+    } else if let Some(mode) = pane_render.transcript_mode.as_mut() {
+        mode.cursor.entry = mode.cursor.entry.min(entry_count - 1);
+        let lines = pane_render.entry_caches[mode.cursor.entry].lines.len();
+        mode.cursor.line = mode.cursor.line.min(lines.saturating_sub(1));
+    }
 
     // The heading row toggles the entry; an expanded tool call also keeps its
     // trailing "show less" row clickable.
@@ -1745,6 +1870,7 @@ fn draw_chat_pane(
                 .as_ref()
                 .map(|selection| selection.range()),
             search: pane_render.search.as_ref(),
+            cursor: pane_render.transcript_mode.map(|mode| mode.cursor),
         },
     );
     pane_render.transcript = crate::app::TranscriptGeometry {
@@ -1816,8 +1942,14 @@ fn draw_chat_pane(
         render_confirmation_pane(f, chat, confirmation_area);
     }
 
-    if let Some(search) = pane_render.search.as_ref().filter(|_| !shell_visible) {
+    if let Some(search) = pane_render
+        .search
+        .as_ref()
+        .filter(|search| !shell_visible && !search.parked)
+    {
         render_search_bar(f, search, input_area, is_focused);
+    } else if let Some(mode) = pane_render.transcript_mode.filter(|_| !shell_visible) {
+        render_transcript_mode_bar(f, mode, pane_render.search.as_ref(), input_area, is_focused);
     } else if !shell_visible {
         render_input_with_focus(f, chat, thinking_wave_phase, input_area, is_focused);
         if is_focused && show_slash {

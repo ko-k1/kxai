@@ -246,6 +246,17 @@ the entries, so it does not depend on the pane width: prompts under
 `## You`, answers as their markdown source, thoughts quoted, and each tool
 call as a heading with its status and its output in a fence, collapsed parts
 included.
+`Ctrl+O` opens transcript mode, for reading and copying without a mouse: a
+Transcript bar replaces the composer (the draft stays as it was) and a
+highlighted cursor row starts at the bottom row shown; the transcript scrolls
+to keep it in view. `j`/`k` (or `↓`/`↑`) move it a row, `Ctrl+D`/`Ctrl+U` half
+a page, `PageDown`/`PageUp` a page, and `g`/`G` (or `Home`/`End`) to the top
+or bottom. `v` starts selecting whole rows from the cursor, moving extends
+the selection, and `y` copies it, or the cursor row when nothing is
+selected, and closes the mode. `/` opens the Find bar; `Esc` there returns to
+the mode with the matches kept, and `n`/`N` move the cursor to the next or
+previous match. `Esc` clears a selection, then closes the mode, as does
+`Ctrl+O`.
 Code blocks are syntax-highlighted while they stream; highlighted lines are
 cached by syntax and preceding lines, and a streaming answer lays out only
 the top-level blocks that changed. The transcript renders only the entries in view and
