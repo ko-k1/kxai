@@ -257,6 +257,58 @@ fn session_operations(c: &mut Criterion) {
         );
     });
 
+    // One append to a session whose log is ~887 KB, the size of the largest
+    // session measured in the markdown rework plan. The log is seeded with a
+    // single compaction write so setup does not pay for a thousand appends.
+    #[cfg(not(feature = "phase0-baseline"))]
+    {
+        let messages = conversation(760);
+        let directory = tempfile::tempdir().expect("create benchmark directory");
+        let mut store = SessionStore::from_koteli_dir(&directory.path().join(".koteli"));
+        let session_id = store.create_session("Ask", "mock");
+        store
+            .persist_compaction(CompactionWrite {
+                session_id,
+                raw_message_count: 0,
+                removed: &messages[..1],
+                replacement: &messages,
+                agent: "Ask",
+                model: "mock",
+                cumulative_token_usage: 0,
+                telemetry: None,
+                record: CompactionRecord {
+                    timestamp: Utc::now(),
+                    removed_messages: 1,
+                    before_tokens: 0,
+                    after_tokens: 0,
+                    method: "phase0-benchmark".into(),
+                },
+            })
+            .expect("seed large session");
+        let log = directory
+            .path()
+            .join(".koteli/session")
+            .join(session_id.to_string())
+            .join("messages.jsonl");
+        eprintln!(
+            "session-append: {} log bytes",
+            std::fs::metadata(&log).map_or(0, |metadata| metadata.len())
+        );
+        c.bench_function("tui/session_append_887k", |bencher| {
+            bencher.iter(|| {
+                store
+                    .append_chat_message(
+                        session_id,
+                        ChatMessage::user("one additional benchmark message"),
+                        "Ask",
+                        "mock",
+                        128,
+                    )
+                    .expect("session append should succeed");
+            });
+        });
+    }
+
     c.bench_function("tui/session_compaction_transaction", |bencher| {
         bencher.iter_batched(
             || {

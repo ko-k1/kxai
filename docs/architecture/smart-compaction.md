@@ -100,6 +100,13 @@ transaction. Stage files and a committed manifest live temporarily under
 `~/.koteli/session/.transactions/`. Startup replays a partially applied committed
 transaction and removes an uncommitted staging directory.
 
+Ordinary chat messages do not use a transaction: each is appended to
+`messages.jsonl` in one synced write, then `sessions.json` is updated. The log
+is the source of truth, so a crash between the two leaves the index's message
+count low until the next append recounts it. A crash mid-append leaves a torn
+final line: loading skips it, and the next write copies it to
+`messages.jsonl.torn-<id>` beside the log before cutting it off.
+
 See the [0.1.0 compatibility migration
 guide](../migrations/phase-12-compatibility-release.md) for format and recovery
 details.

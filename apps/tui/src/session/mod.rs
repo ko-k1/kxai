@@ -1046,4 +1046,176 @@ mod tests {
         assert!(observer.refresh_index().unwrap());
         assert_eq!(observer.sessions[0].title, "After");
     }
+
+    fn appended_session(root: &std::path::Path, count: usize) -> (SessionStore, Uuid) {
+        let mut store = SessionStore::new(root);
+        let sid = store
+            .try_create_session_with_title("Ask", "test-model", "append")
+            .unwrap();
+        for index in 0..count {
+            store
+                .append_chat_message(
+                    sid,
+                    ChatMessage::user(format!("message {index}")),
+                    "Ask",
+                    "test-model",
+                    0,
+                )
+                .unwrap();
+        }
+        (store, sid)
+    }
+
+    fn info(store: &SessionStore, sid: Uuid) -> &SessionInfo {
+        store
+            .sessions
+            .iter()
+            .find(|session| session.id == sid)
+            .unwrap()
+    }
+
+    #[test]
+    fn append_keeps_earlier_bytes_and_counts_messages() {
+        let root = test_root();
+        let (mut store, sid) = appended_session(&root, 2);
+        let path = store.get_messages_path(sid);
+        let before = std::fs::read(&path).unwrap();
+        store
+            .append_chat_message(sid, ChatMessage::user("third"), "Ask", "test-model", 0)
+            .unwrap();
+
+        let after = std::fs::read(&path).unwrap();
+        assert!(after.starts_with(&before));
+        assert!(after.len() > before.len());
+        assert_eq!(info(&store, sid).message_count, 3);
+        assert_eq!(SessionStore::new(&root).sessions[0].message_count, 3);
+        assert_eq!(store.load_messages_result(sid).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn torn_final_line_is_skipped_on_load_then_backed_up_and_cut_on_append() {
+        let root = test_root();
+        let (mut store, sid) = appended_session(&root, 1);
+        let path = store.get_messages_path(sid);
+        let torn = br#"{"version":1,"stored":{"timest"#;
+        let mut contents = std::fs::read(&path).unwrap();
+        contents.extend_from_slice(torn);
+        std::fs::write(&path, &contents).unwrap();
+
+        assert_eq!(store.load_messages_result(sid).unwrap().len(), 1);
+
+        store
+            .append_chat_message(
+                sid,
+                ChatMessage::user("after crash"),
+                "Ask",
+                "test-model",
+                0,
+            )
+            .unwrap();
+        let messages = store.load_messages_result(sid).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[1].message.content, "after crash");
+        assert_eq!(info(&store, sid).message_count, 2);
+        let backups = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("messages.jsonl.torn-"))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(std::fs::read(&backups[0]).unwrap(), torn);
+    }
+
+    #[test]
+    fn torn_final_line_cut_inside_a_utf8_sequence_still_loads() {
+        let root = test_root();
+        let (mut store, sid) = appended_session(&root, 1);
+        let path = store.get_messages_path(sid);
+        let mut contents = std::fs::read(&path).unwrap();
+        contents.extend_from_slice(b"{\"version\":1,\"stored\":{\"content\":\"\xe7\x95");
+        std::fs::write(&path, &contents).unwrap();
+
+        assert_eq!(store.load_messages_result(sid).unwrap().len(), 1);
+        store
+            .append_chat_message(sid, ChatMessage::user("界"), "Ask", "test-model", 0)
+            .unwrap();
+        let messages = store.load_messages_result(sid).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[1].message.content, "界");
+    }
+
+    #[test]
+    fn unterminated_but_valid_final_line_is_kept() {
+        let root = test_root();
+        let (mut store, sid) = appended_session(&root, 1);
+        let path = store.get_messages_path(sid);
+        let mut contents = std::fs::read(&path).unwrap();
+        assert_eq!(contents.pop(), Some(b'\n'));
+        std::fs::write(&path, &contents).unwrap();
+
+        store
+            .append_chat_message(sid, ChatMessage::user("second"), "Ask", "test-model", 0)
+            .unwrap();
+        let messages = store.load_messages_result(sid).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].message.content, "message 0");
+    }
+
+    #[test]
+    fn invalid_line_before_the_end_still_fails_the_load() {
+        let root = test_root();
+        let (store, sid) = appended_session(&root, 1);
+        let path = store.get_messages_path(sid);
+        let mut contents = b"not json\n".to_vec();
+        contents.extend(std::fs::read(&path).unwrap());
+        std::fs::write(&path, &contents).unwrap();
+
+        let error = store.load_messages_result(sid).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn append_recounts_messages_the_index_missed() {
+        let root = test_root();
+        let (store, sid) = appended_session(&root, 2);
+        // Simulate a crash after a durable append but before the index write.
+        let path = store.get_messages_path(sid);
+        let mut contents = std::fs::read(&path).unwrap();
+        let first_line_end = contents.iter().position(|byte| *byte == b'\n').unwrap();
+        contents.extend(contents[..=first_line_end].to_vec());
+        std::fs::write(&path, &contents).unwrap();
+
+        let mut store = SessionStore::new(&root);
+        assert_eq!(info(&store, sid).message_count, 2);
+        store
+            .append_chat_message(sid, ChatMessage::user("next"), "Ask", "test-model", 0)
+            .unwrap();
+        assert_eq!(info(&store, sid).message_count, 4);
+        assert_eq!(SessionStore::new(&root).sessions[0].message_count, 4);
+    }
+
+    #[test]
+    fn index_write_failure_after_a_durable_append_still_reports_success() {
+        let root = test_root();
+        let (mut store, sid) = appended_session(&root, 1);
+        let sessions_file = store.sessions_file.clone();
+        std::fs::remove_file(&sessions_file).unwrap();
+        std::fs::create_dir(&sessions_file).unwrap();
+
+        store
+            .append_chat_message(sid, ChatMessage::user("durable"), "Ask", "test-model", 0)
+            .unwrap();
+        assert_eq!(info(&store, sid).message_count, 2);
+        assert_eq!(store.load_messages_result(sid).unwrap().len(), 2);
+
+        std::fs::remove_dir(&sessions_file).unwrap();
+        store
+            .append_chat_message(sid, ChatMessage::user("healed"), "Ask", "test-model", 0)
+            .unwrap();
+        assert_eq!(SessionStore::new(&root).sessions[0].message_count, 3);
+    }
 }

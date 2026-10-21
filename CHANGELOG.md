@@ -163,6 +163,13 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **TUI chat messages are appended to the session log** (`apps/tui/src/session/messages.rs`,
+  `apps/tui/src/session/persistence.rs`): each message is one synced append to
+  `messages.jsonl` followed by the `sessions.json` update, instead of re-reading,
+  re-validating, and rewriting the whole log in a transaction. One append to an 884 KB
+  session drops from 10.1 ms to 2.8 ms on an NVMe disk. A torn final line left by a crash
+  no longer blocks every later write: loading skips it, and the next write moves it to
+  `messages.jsonl.torn-<id>` before cutting it off. The file format is unchanged.
 - **A running TUI tool call spins a one-cell braille circle** (`apps/tui/src/model/chat/entry.rs`,
   `apps/tui/src/model/thinking.rs`): the `⠉⠛⠿⠶⠤` fill that bounced up and down is replaced
   by the `⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏` circle the task view already uses, at the same 100 ms cadence.

@@ -290,6 +290,36 @@ fn finish_transaction(transaction_dir: &Path) -> io::Result<()> {
     fs::remove_dir(transaction_dir)
 }
 
+/// Append `contents` to `path` in one write and sync it, creating the file
+/// (and syncing its directory entry) when it does not exist yet.
+pub(super) fn append_synced(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let parent = path.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("path has no parent: {}", path.display()),
+        )
+    })?;
+    fs::create_dir_all(parent)?;
+    let created = !path.exists();
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)?;
+    file.write_all(contents)?;
+    file.sync_all()?;
+    if created {
+        sync_parent(parent)?;
+    }
+    Ok(())
+}
+
+/// Cut `path` back to `len` bytes and sync it.
+pub(super) fn truncate_synced(path: &Path, len: u64) -> io::Result<()> {
+    let file = fs::OpenOptions::new().write(true).open(path)?;
+    file.set_len(len)?;
+    file.sync_all()
+}
+
 fn write_new_synced(path: &Path, contents: &[u8]) -> io::Result<()> {
     let mut file = fs::OpenOptions::new()
         .write(true)
