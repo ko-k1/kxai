@@ -653,11 +653,14 @@ impl Walker {
                 })
                 .collect();
             let height = parts.iter().map(Vec::len).max().unwrap_or(1).max(1);
+            // The stripe runs under the separators between columns too, so a
+            // striped row reads as one band between the outer borders.
+            let separator = Cell::chrome("│", stripe.map_or(border, |stripe| border.bg(stripe)));
             for line in 0..height {
                 let mut out = vec![Cell::chrome("│", border)];
                 for (idx, part) in parts.iter().enumerate() {
                     if idx > 0 {
-                        out.push(Cell::chrome("│", border));
+                        out.push(separator.clone());
                     }
                     // A cell is padded to its column, so a stripe spans the
                     // table between the borders.

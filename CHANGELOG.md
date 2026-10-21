@@ -309,6 +309,9 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **A striped TUI table row is one band** (`apps/tui/src/render/markdown.rs`): the
+  stripe stopped at each `│` between columns, leaving gaps; it now runs under the column
+  separators, and only the outer borders keep the default background.
 - **`tui.toml` keeps what the TUI does not own** (`apps/tui/src/app/config.rs`): saving a
   preference rewrote the file with only `[render]`, dropping every other table; it now
   replaces only its own tables, and leaves a file that does not parse unchanged. A file
