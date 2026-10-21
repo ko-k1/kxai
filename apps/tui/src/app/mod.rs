@@ -2,6 +2,7 @@ mod chat;
 mod chat_runtime;
 mod config;
 mod connection;
+mod git_head;
 mod project_context;
 mod shell;
 mod state;
@@ -61,6 +62,7 @@ impl App {
                 current_dir,
                 terminal_dir,
                 store: SessionStore::from_koteli_dir(&session_koteli_dir),
+                git_head: git_head::GitHead::default(),
             },
             overlay: OverlayState::default(),
             shell: ShellWorkspaceState::default(),

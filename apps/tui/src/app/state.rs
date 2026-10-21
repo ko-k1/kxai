@@ -80,6 +80,8 @@ pub struct SessionState {
     pub current_dir: String,
     pub terminal_dir: String,
     pub store: SessionStore,
+    /// The branch checked out around `terminal_dir`, for the status bar.
+    pub git_head: super::git_head::GitHead,
 }
 
 pub struct SessionCatalogView {

@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- **The TUI status line shows the directory and git branch** (`apps/tui/src/view/status_bar.rs`,
+  `apps/tui/src/app/git_head.rs`): its right side shows the directory the TUI started in,
+  with the home directory as `~`, followed by the checked-out branch (a short commit id
+  when detached) in the theme's link colour inside a git repository. The branch is read
+  from `HEAD`, linked worktrees included, without running git, and is re-read every two
+  seconds. The directory moved there from the info line above, and a narrow pane shows
+  only the directory's name.
 - **Spacing between TUI transcript blocks** (`apps/tui/src/view/chat.rs`,
   `apps/tui/src/view/chat/tool_calls.rs`): one blank row sets apart a prompt, a thought,
   a run of adjacent tool calls (such as one response's parallel calls), and an answer,

@@ -237,9 +237,27 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
             Style::default().fg(theme().muted),
         ));
     }
-    let status = Line::from(status_spans);
     let block = Block::default().style(Style::default().bg(theme().surface).fg(theme().text));
-    f.render_widget(Paragraph::new(status).block(block), area);
+    f.render_widget(block, area);
+
+    let home = std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok();
+    let location = location_spans(
+        &display_dir(&app.session.terminal_dir, home.as_deref()),
+        app.session.git_head.label(),
+        area.width,
+    );
+    let location_width = spans_width(&location).min(area.width);
+    let [hints_area, location_area] = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Min(0), Constraint::Length(location_width)])
+        .areas(area);
+    f.render_widget(Paragraph::new(Line::from(status_spans)), hints_area);
+    f.render_widget(
+        Paragraph::new(Line::from(location).right_aligned()),
+        location_area,
+    );
 }
 
 fn chat_mode_hint(app: &App) -> &'static str {
@@ -278,32 +296,51 @@ fn draw_info_line(f: &mut Frame, area: Rect, app: &App) {
         )
     };
 
-    let dir = &app.session.terminal_dir;
-
-    let left_width = dir.chars().count() as u16;
-    let right_width = spans_width(&right);
-
-    let left = Span::styled(dir.clone(), Style::default().fg(theme().muted));
-    let padding = area.width.saturating_sub(left_width + right_width + 2);
-
-    let mut spans = if padding > 0 {
-        vec![left, Span::raw(" ".repeat(padding as usize))]
-    } else {
-        vec![
-            Span::styled(
-                dir.chars()
-                    .take(area.width.saturating_sub(right_width + 3) as usize)
-                    .collect::<String>(),
-                Style::default().fg(theme().muted),
-            ),
-            Span::raw(" "),
-        ]
-    };
-    spans.extend(right);
-    let line = Line::from(spans);
-
+    let line = Line::from(right).right_aligned();
     let block = Block::default().style(Style::default().bg(theme().surface).fg(theme().text));
     f.render_widget(Paragraph::new(line).block(block), area);
+}
+
+/// Columns the status line keeps for its own hints before the location
+/// shortens to the directory's name.
+const STATUS_MIN_LEFT: u16 = 24;
+
+/// `dir` with the home directory written as `~`.
+fn display_dir(dir: &str, home: Option<&str>) -> String {
+    let Some(home) = home.filter(|home| !home.is_empty()) else {
+        return dir.to_string();
+    };
+    match dir.strip_prefix(home) {
+        Some("") => "~".to_string(),
+        Some(rest) if rest.starts_with(std::path::MAIN_SEPARATOR) => format!("~{rest}"),
+        _ => dir.to_string(),
+    }
+}
+
+/// The working directory, then its git branch in the link colour, drawn at
+/// the status line's right edge; only the directory's name once the full
+/// path would crowd the hints out of `width` columns.
+fn location_spans(dir: &str, branch: Option<&str>, width: u16) -> Vec<Span<'static>> {
+    let spans = |dir: String| {
+        let mut spans = vec![Span::styled(dir, Style::default().fg(theme().muted))];
+        if let Some(branch) = branch {
+            spans.extend([
+                Span::raw("  "),
+                Span::styled(branch.to_string(), Style::default().fg(theme().link)),
+            ]);
+        }
+        spans.push(Span::raw(" "));
+        spans
+    };
+    let full = spans(dir.to_string());
+    if spans_width(&full) + STATUS_MIN_LEFT <= width {
+        return full;
+    }
+    let name = std::path::Path::new(dir).file_name().map_or_else(
+        || dir.to_string(),
+        |name| name.to_string_lossy().into_owned(),
+    );
+    spans(name)
 }
 
 pub fn draw_preferences(f: &mut Frame, area: Rect, app: &App) {
@@ -430,6 +467,42 @@ mod tests {
             state: state.into(),
             created_at: String::new(),
         }
+    }
+
+    #[test]
+    fn the_home_directory_reads_as_a_tilde() {
+        let sep = std::path::MAIN_SEPARATOR;
+        let home = format!("{sep}home{sep}me");
+        let project = format!("{home}{sep}src{sep}kxai");
+        assert_eq!(display_dir(&home, Some(&home)), "~");
+        assert_eq!(
+            display_dir(&project, Some(&home)),
+            format!("~{sep}src{sep}kxai")
+        );
+        // A sibling that merely shares the prefix keeps its full path.
+        let sibling = format!("{home}2{sep}x");
+        assert_eq!(display_dir(&sibling, Some(&home)), sibling);
+        assert_eq!(display_dir(&project, None), project);
+    }
+
+    #[test]
+    fn location_shows_the_branch_in_the_link_colour_and_shortens_when_narrow() {
+        let text = |spans: &[Span<'_>]| {
+            spans
+                .iter()
+                .map(|span| span.content.as_ref())
+                .collect::<String>()
+        };
+        let wide = location_spans("~/src/kxai", Some("main"), 80);
+        assert_eq!(text(&wide), "~/src/kxai  main ");
+        let branch = wide.iter().find(|span| span.content == "main").unwrap();
+        assert_eq!(branch.style.fg, Some(theme().link));
+
+        let narrow = location_spans("~/src/kxai", Some("main"), 30);
+        assert_eq!(text(&narrow), "kxai  main ");
+
+        let outside = location_spans("/tmp/scratch", None, 80);
+        assert_eq!(text(&outside), "/tmp/scratch ");
     }
 
     #[test]
