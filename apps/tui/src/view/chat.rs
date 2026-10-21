@@ -2525,7 +2525,7 @@ mod tests {
                 action: Some(ToolActionState::Running {
                     id: "run".into(),
                     started_at: Instant::now() - Duration::from_secs(3),
-                    animation: ThinkingAnimation::new(ThinkingPattern::ToneCycle),
+                    animation: ThinkingAnimation::new(ThinkingPattern::Spinner),
                 }),
             },
             ChatEntry {
@@ -2561,7 +2561,7 @@ mod tests {
         let running = |id: &str, seconds| ToolActionState::Running {
             id: id.into(),
             started_at: Instant::now() - Duration::from_secs(seconds),
-            animation: ThinkingAnimation::new(ThinkingPattern::ToneCycle),
+            animation: ThinkingAnimation::new(ThinkingPattern::Spinner),
         };
         let write_args = serde_json::json!({
             "path": "src/action.rs",
@@ -2603,9 +2603,9 @@ mod tests {
             })
             .unwrap();
         let first = terminal_text(&terminal, 100, 24);
-        assert!(first.contains("⠉ Running ls · 3s"));
+        assert!(first.contains("⠋ Running ls · 3s"));
         // The duration stays with the title; the `+1` status sits at the right.
-        assert!(first.contains("⠉ Writing src/action.rs · 4s"));
+        assert!(first.contains("⠋ Writing src/action.rs · 4s"));
         // (A notice covers the frame's right side, so read the heading.)
         let write_heading: String = pane_render.entry_caches[1].lines[0]
             .spans
@@ -2651,7 +2651,7 @@ mod tests {
             })
             .unwrap();
         let animated = terminal_text(&terminal, 100, 24);
-        assert!(animated.contains("⠛ Running ls · 3s"));
+        assert!(animated.contains("⠙ Running ls · 3s"));
         assert_ne!(pane_render.entry_caches[0].lines[0], first_heading);
         let write_cache = &pane_render.entry_caches[1];
         let heading_lines = write_cache

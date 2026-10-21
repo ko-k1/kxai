@@ -27,7 +27,7 @@ impl ToolActionState {
         Self::Running {
             id,
             started_at: Instant::now(),
-            animation: ThinkingAnimation::new(ThinkingPattern::ToneCycle),
+            animation: ThinkingAnimation::new(ThinkingPattern::Spinner),
         }
     }
 }

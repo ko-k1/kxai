@@ -1251,13 +1251,13 @@ mod tests {
                 ..
             }) = &mut entry.action
             {
-                assert_eq!(animation.current(), "⠉");
+                assert_eq!(animation.current(), "⠋");
                 *started_at = Instant::now() - Duration::from_secs(3);
             }
         }
         chat.advance_thinking(Duration::from_millis(100));
         assert!(chat.entries.iter().filter_map(|entry| entry.action.as_ref()).all(
-            |action| matches!(action, ToolActionState::Running { animation, .. } if animation.current() == "⠛")
+            |action| matches!(action, ToolActionState::Running { animation, .. } if animation.current() == "⠙")
         ));
         tx.try_send(ChatEvent::ToolSuccess {
             id: "call-b".into(),
