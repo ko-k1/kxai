@@ -112,13 +112,13 @@ fn render_transcript(
         let end = (visible_end - offset).min(lines.len());
         let start = scroll.saturating_sub(offset).min(end);
         for (index, line) in lines.iter().enumerate().take(end).skip(start) {
+            f.buffer_mut().set_line(area.x, y, line, area.width);
+            // A hovered toggle row lifts its background across the row, as a
+            // hovered tab does.
             if Some(y) == hovered_row {
-                let hovered = line
-                    .clone()
-                    .patch_style(Style::default().add_modifier(Modifier::UNDERLINED));
-                f.buffer_mut().set_line(area.x, y, &hovered, area.width);
-            } else {
-                f.buffer_mut().set_line(area.x, y, line, area.width);
+                let row = Rect::new(area.x, y, area.width, 1);
+                f.buffer_mut()
+                    .set_style(row, Style::default().bg(hover_bg(theme().surface)));
             }
             if let Some((style, columns)) = line_fill(&entries[idx], index) {
                 let fill = Rect::new(
@@ -2686,7 +2686,7 @@ mod tests {
     }
 
     #[test]
-    fn hovering_a_toggle_row_underlines_it() {
+    fn hovering_a_toggle_row_highlights_it() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
         use ratatui::layout::Position;
@@ -2698,6 +2698,8 @@ mod tests {
             current_id: None,
         };
         let mut chat = chat();
+        // The welcome notice would cover the transcript's top row.
+        chat.notifications.clear();
         chat.entries.push(ChatEntry {
             kind: ChatEntryKind::ToolCall,
             text: r#"[search_files] {"pattern":"**/*.rs"}"#.into(),
@@ -2736,26 +2738,33 @@ mod tests {
 
         draw(&mut terminal, &mut chat, &mut pane_render);
         let hit = pane_render.detail_toggle_areas[0].area;
-        let underlined = |terminal: &Terminal<TestBackend>, y: u16| {
-            terminal.backend().buffer()[(hit.x, y)]
-                .style()
-                .add_modifier
-                .contains(Modifier::UNDERLINED)
+        let highlighted = |terminal: &Terminal<TestBackend>, y: u16| {
+            let buffer = terminal.backend().buffer();
+            (hit.x..hit.x + hit.width).all(|x| buffer[(x, y)].bg == hover_bg(theme().surface))
         };
         assert!(
-            !underlined(&terminal, hit.y),
-            "resting row is not underlined"
+            !highlighted(&terminal, hit.y),
+            "resting row is not highlighted"
         );
 
         pane_render.hovered_position = Some(Position::new(hit.x + 2, hit.y));
         draw(&mut terminal, &mut chat, &mut pane_render);
-        assert!(underlined(&terminal, hit.y), "hovered row is underlined");
+        assert!(
+            highlighted(&terminal, hit.y),
+            "hovered row is highlighted across"
+        );
+        assert!(
+            !terminal.backend().buffer()[(hit.x, hit.y)]
+                .modifier
+                .contains(Modifier::UNDERLINED),
+            "and not underlined"
+        );
 
         pane_render.hovered_position = Some(Position::new(hit.x + 2, hit.y + 1));
         draw(&mut terminal, &mut chat, &mut pane_render);
         assert!(
-            !underlined(&terminal, hit.y),
-            "hovering another row clears the underline"
+            !highlighted(&terminal, hit.y),
+            "hovering another row clears the highlight"
         );
 
         let _ = std::fs::remove_dir_all(root);
@@ -2829,12 +2838,10 @@ mod tests {
         let hit = pane_render.detail_toggle_areas[0].area;
         pane_render.hovered_position = Some(ratatui::layout::Position::new(hit.x + 2, hit.y));
         draw(&mut terminal, &mut chat, &mut pane_render);
-        assert!(
-            !terminal.backend().buffer()[(hit.x, hit.y)]
-                .style()
-                .add_modifier
-                .contains(ratatui::style::Modifier::UNDERLINED),
-            "hovered thought heading is not underlined"
+        assert_ne!(
+            terminal.backend().buffer()[(hit.x, hit.y)].bg,
+            hover_bg(theme().surface),
+            "a hovered thought heading is not highlighted"
         );
 
         let _ = std::fs::remove_dir_all(root);
