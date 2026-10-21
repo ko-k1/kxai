@@ -298,10 +298,12 @@ fn render_tool_call(
     }
 }
 
-/// Redraw a running call's heading, which starts `lead` rows into `lines`.
+/// Redraw a running call's heading, which starts `lead` rows into `lines`
+/// and `indent` columns in from the left of the `avail` columns.
 pub(super) fn refresh_running_tool_heading(
     lines: &mut Vec<Line<'static>>,
     lead: usize,
+    indent: usize,
     action: Option<&ToolActionState>,
     heading_cache: &mut Option<ToolHeadingRenderCache>,
     avail: usize,
@@ -324,8 +326,21 @@ pub(super) fn refresh_running_tool_heading(
         return false;
     }
 
-    let heading = render_tool_heading(content.clone(), status.as_deref(), Some(action), avail);
+    let heading = render_tool_heading(
+        content.clone(),
+        status.as_deref(),
+        Some(action),
+        avail.saturating_sub(indent),
+    );
     let line_count = heading.len();
+    let heading = heading.into_iter().map(|line| {
+        if indent == 0 {
+            return line;
+        }
+        let mut spans = vec![Span::raw(" ".repeat(indent))];
+        spans.extend(line.spans);
+        Line::from(spans)
+    });
     lines.splice(lead..lead + old_line_count, heading);
     *heading_cache = Some(ToolHeadingRenderCache {
         content,
@@ -2002,6 +2017,7 @@ mod tests {
         assert!(refresh_running_tool_heading(
             &mut lines,
             0,
+            0,
             Some(&action),
             &mut cache.tool_heading,
             28
@@ -2019,6 +2035,7 @@ mod tests {
         let mut missing_heading = None;
         assert!(!refresh_running_tool_heading(
             &mut sentinel,
+            0,
             0,
             Some(&uncached),
             &mut missing_heading,
@@ -2058,11 +2075,26 @@ mod tests {
         assert!(refresh_running_tool_heading(
             &mut lines,
             1,
+            0,
             Some(&action),
             &mut cache.tool_heading,
             60
         ));
         assert_eq!(lines_text(&lines), ["", "⠋ Running cargo test · 3s"]);
+
+        // An indented call's redrawn heading keeps its indent.
+        let mut indented = vec![Line::default(), Line::from(" ⠋ Running cargo test")];
+        let mut heading = cache.tool_heading.take();
+        heading.as_mut().unwrap().line_count = 1;
+        assert!(refresh_running_tool_heading(
+            &mut indented,
+            1,
+            1,
+            Some(&action),
+            &mut heading,
+            60
+        ));
+        assert_eq!(lines_text(&indented), ["", " ⠋ Running cargo test · 3s"]);
     }
 
     #[test]

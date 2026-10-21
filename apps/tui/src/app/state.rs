@@ -371,6 +371,9 @@ pub struct ChatEntryRenderCache {
     /// Blank rows above the entry's own first row, which set it apart from
     /// the entry before; the heading sits right below them.
     pub lead_rows: usize,
+    /// Columns every row is indented by, which set a run of adjacent tool
+    /// calls in from lone entries.
+    pub indent: usize,
 }
 
 pub struct ToolHeadingRenderCache {

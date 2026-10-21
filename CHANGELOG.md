@@ -6,8 +6,8 @@
 - **Spacing between TUI transcript blocks** (`apps/tui/src/view/chat.rs`,
   `apps/tui/src/view/chat/tool_calls.rs`): one blank row sets apart a prompt, a thought,
   a run of adjacent tool calls (such as one response's parallel calls), and an answer,
-  while calls in a run sit flush; and a call that took under a second no longer shows
-  `· 0s`.
+  while calls in a run sit flush, indented a column further than a lone call; and a call
+  that took under a second no longer shows `· 0s`.
 - **A copy button on TUI code block headers** (`apps/tui/src/render/`,
   `apps/tui/src/view/chat.rs`, `apps/tui/src/view/chat/tool_calls.rs`,
   `apps/tui/src/update/chat/selection.rs`): every code header (an answer's code block, a
