@@ -102,10 +102,28 @@ Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
 - a task's graph holds that task's nodes and their descendants, so a
   coordinator's view includes its child workers, which each run as a task of
   their own;
-- nodes are laid out as a top-down tree from `parent_id` and drawn as SVG; a
-  node whose parent is not shown is a root;
-- clicking a node, or Enter or Space on a focused node, opens a details panel
-  with its thinking steps, tool calls, and output;
+- each agent is a card on a canvas with a dotted grid: a header with a
+  collapse arrow, the title, and the node label as a tag; a row with the
+  `parent` and `spawn` ports and the state; and a body with the newest step
+  or output and the step and tool-call counts;
+- cards start in a tree that grows to the right from `parent_id`, and a
+  wire runs from a parent's `spawn` port to the child's `parent` port,
+  coloured by the child's state; a node whose parent is not shown is a root;
+- dragging a card moves it and selects it; dragging empty canvas pans; the
+  wheel zooms around the cursor (0.25–2×); `Fit` shows every card and
+  `Re-layout` puts every card back in the tree. Arrow keys move a focused
+  card (16 px, 64 px with Shift), `+`/`-` zoom, and Escape closes the pane.
+  A new card takes its tree position and never moves a card the user placed;
+- placed cards, collapsed cards, and the view are kept per task (or for the
+  Agents view) in `sessionStorage`, so they last for the browser tab;
+- the selected card gets a toolbar: center, collapse, cancel task, retry
+  task, and open agent;
+- clicking a card, or Enter or Space on a focused card, opens the agent pane
+  on the right: everything the agent did in order (thinking steps, tool
+  calls with arguments and results, output, and its task's end), at most
+  300 entries. The pane only shows; asking, interrupting, and taking
+  control are planned in
+  [the agent canvas plan](../../.agents/plans/2026-10-22-agent-canvas.md);
 - states are `thinking`, `calling tools`, `done`, and `failed`. Besides the
   `AgentNode*` events, the end of a node's task settles it: `TaskFailed`, or
   `TaskCompleted` with an error, marks it failed even after its output, and
@@ -120,7 +138,7 @@ Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
 - the graph retains at most 256 nodes, 100 thinking steps per node, and 100
   tool calls per node, as the TUI does.
 
-There is no zoom or pan, and each browser tab builds its own graph.
+Each browser tab builds its own graph and keeps its own card positions.
 
 ### GUI
 

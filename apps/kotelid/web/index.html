@@ -230,54 +230,159 @@
   .tab:hover { color: var(--text); }
   .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
   .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-  .graph-wrap { display: flex; gap: 12px; min-height: 320px; }
-  .graph-canvas {
+  .graph-wrap { display: flex; gap: 12px; height: max(420px, calc(100vh - 290px)); }
+  .graph-wrap.tall { height: max(420px, calc(100vh - 170px)); }
+  .canvas {
+    position: relative;
     flex: 1;
     min-width: 0;
-    max-height: 60vh;
-    overflow: auto;
-    background: var(--bg);
+    overflow: hidden;
+    background-color: var(--bg);
+    background-image: radial-gradient(circle, #262c34 1px, transparent 1.2px);
+    background-size: 20px 20px;
     border: 1px solid var(--border);
-    border-radius: 6px;
+    border-radius: 8px;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
   }
-  .graph-empty { padding: 16px; color: var(--text-muted); font-size: 13px; }
-  .graph-edge { fill: none; stroke: var(--border); stroke-width: 1.5; }
-  .graph-node { cursor: pointer; outline: none; }
-  .graph-node rect { fill: var(--surface); stroke: var(--state-pending); stroke-width: 1.5; }
-  .graph-node.state-thinking rect { stroke: var(--warning); }
-  .graph-node.state-tool rect { stroke: var(--accent); }
-  .graph-node.state-done rect { stroke: var(--success); }
-  .graph-node.state-failed rect { stroke: var(--danger); }
-  .graph-node:hover rect { fill: var(--border); }
-  .graph-node.selected rect { stroke-width: 3; }
-  .graph-node:focus-visible rect { stroke: var(--text); stroke-width: 3; }
-  .graph-node .graph-label { fill: var(--text); font-size: 12px; }
-  .graph-node .graph-state { fill: var(--text-muted); font-size: 10px; }
-  .graph-details {
-    width: 340px;
-    flex-shrink: 0;
-    max-height: 60vh;
-    overflow-y: auto;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 10px;
+  .canvas.panning { cursor: grabbing; }
+  .canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .canvas-world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .canvas-wires { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+  .wire { fill: none; stroke: #7d8590; stroke-width: 2; }
+  .wire.state-thinking { stroke: var(--warning); }
+  .wire.state-tool { stroke: var(--accent); }
+  .wire.state-done { stroke: var(--success); }
+  .wire.state-failed { stroke: var(--danger); }
+  .wire-mid { fill: var(--text); }
+  .graph-empty {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: var(--text-muted); font-size: 13px; pointer-events: none;
+  }
+  .graph-empty[hidden] { display: none; }
+  .card {
+    position: absolute;
+    left: 0; top: 0;
+    width: 240px;
+    height: 140px;
+    background: #1c2128;
+    border: 1.5px solid #3d444d;
+    border-radius: 10px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.35);
+    cursor: default;
     font-size: 12px;
+    outline: none;
   }
-  .graph-details:empty { display: none; }
-  .graph-details h4 { font-size: 13px; margin-bottom: 6px; word-break: break-word; }
-  .graph-details h5 {
-    font-size: 11px; color: var(--text-muted); text-transform: uppercase;
-    letter-spacing: 0.5px; margin: 10px 0 4px;
+  .card.collapsed { height: 36px; }
+  .card.selected { z-index: 1; }
+  .card.dragging { z-index: 2; cursor: grabbing; box-shadow: 0 10px 28px rgba(0,0,0,0.55); }
+  .card.collapsed .card-ports, .card.collapsed .card-body { display: none; }
+  .card.selected { border-color: var(--text); box-shadow: 0 0 0 1px var(--text), 0 4px 14px rgba(0,0,0,0.45); }
+  .card.state-failed { border-color: var(--danger); }
+  .card.state-failed.selected { box-shadow: 0 0 0 1px var(--danger), 0 4px 14px rgba(0,0,0,0.45); }
+  .card:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+  .card-header {
+    display: flex; align-items: center; gap: 6px;
+    height: 34px; padding: 0 8px 0 4px;
+    border-bottom: 1px solid #2d333b;
+    cursor: grab;
   }
-  .graph-details .muted { color: var(--text-muted); }
-  .graph-details ol { padding-left: 18px; }
-  .graph-details li { margin-bottom: 4px; white-space: pre-wrap; word-break: break-word; }
-  .graph-details pre {
-    white-space: pre-wrap; word-break: break-word; font-size: 11px;
-    max-height: 160px; overflow-y: auto; background: var(--surface);
-    border-radius: 4px; padding: 4px 6px; margin-top: 2px;
+  .card.collapsed .card-header { border-bottom: none; }
+  .card-collapse {
+    width: 22px; height: 22px; flex-shrink: 0;
+    border: none; border-radius: 4px; background: none;
+    color: var(--text-muted); cursor: pointer; font-size: 11px;
+    transition: transform 0.15s;
   }
+  .card-collapse:hover { background: #2d333b; color: var(--text); }
+  .card.collapsed .card-collapse { transform: rotate(-90deg); }
+  .card-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .card-tag {
+    flex-shrink: 0; max-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    padding: 1px 6px; border-radius: 4px; background: #0f2a1a; color: #7ee2a8; font-size: 11px;
+  }
+  .card-ports {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 28px; padding: 0 12px; color: var(--text-muted);
+  }
+  .card-state { padding: 1px 8px; border-radius: 10px; font-size: 10px; font-weight: 600; text-transform: uppercase; color: #000; background: var(--state-pending); }
+  .card.state-thinking .card-state { background: var(--warning); }
+  .card.state-tool .card-state { background: var(--accent); }
+  .card.state-done .card-state { background: var(--success); }
+  .card.state-failed .card-state { background: var(--danger); color: #fff; }
+  .port {
+    position: absolute; top: 45px; width: 10px; height: 10px; border-radius: 50%;
+    background: #7d8590; border: 2px solid #1c2128; pointer-events: none;
+  }
+  .card.collapsed .port { top: 13px; }
+  .port-in { left: -6px; }
+  .port-out { right: -6px; }
+  .card.state-thinking .port-in { background: var(--warning); }
+  .card.state-tool .port-in { background: var(--accent); }
+  .card.state-done .port-in { background: var(--success); }
+  .card.state-failed .port-in { background: var(--danger); }
+  .card-body { padding: 4px 12px 8px; }
+  .card-step {
+    color: var(--text); line-height: 1.35; height: 48px; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; word-break: break-word;
+  }
+  .card-step.muted { color: var(--text-muted); font-style: italic; }
+  .card-meta { margin-top: 6px; color: var(--text-muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .canvas-controls {
+    position: absolute; left: 10px; bottom: 10px; display: flex; gap: 4px;
+    background: #161b22; border: 1px solid var(--border); border-radius: 8px; padding: 4px;
+  }
+  .canvas-toolbar {
+    position: absolute; display: flex; gap: 2px; align-items: center;
+    background: #161b22; border: 1px solid var(--border); border-radius: 8px; padding: 4px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.4); z-index: 2;
+  }
+  .canvas-toolbar[hidden] { display: none; }
+  .tool-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 30px; height: 30px; padding: 0 6px;
+    border: none; border-radius: 6px; background: none; color: var(--text-muted);
+    cursor: pointer; font-size: 12px;
+  }
+  .tool-btn:hover { background: #2d333b; color: var(--text); }
+  .tool-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .tool-btn.primary { background: var(--accent); color: #000; }
+  .tool-btn.danger:hover { color: var(--danger); }
+  .tool-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .toolbar-sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; }
+  .agent-pane {
+    width: 380px; flex-shrink: 0; display: flex; flex-direction: column;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+  }
+  .agent-pane[hidden] { display: none; }
+  .agent-pane-head { padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .agent-pane-title { display: flex; align-items: center; gap: 8px; }
+  .agent-pane-title h4 { flex: 1; min-width: 0; font-size: 14px; word-break: break-word; }
+  .agent-pane-meta { margin-top: 4px; font-size: 11px; color: var(--text-muted); display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .agent-pane-body { flex: 1; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 100%; font-size: 12px; line-height: 1.45; }
+  .msg-label { font-size: 10px; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 3px; }
+  .msg-text {
+    background: #1c2128; border: 1px solid #2d333b; border-radius: 8px; padding: 8px 10px;
+    white-space: pre-wrap; word-break: break-word; max-height: 260px; overflow-y: auto;
+  }
+  .msg-thinking .msg-text { color: var(--text-muted); font-style: italic; }
+  .msg-output .msg-text { border-color: var(--success); }
+  .msg-tool { background: #1c2128; border: 1px solid #2d333b; border-radius: 8px; padding: 6px 10px; }
+  .msg-tool summary { cursor: pointer; font-family: monospace; color: var(--accent); }
+  .msg-tool pre {
+    margin-top: 6px; white-space: pre-wrap; word-break: break-word; font-size: 11px;
+    max-height: 200px; overflow-y: auto; background: var(--bg); border-radius: 4px; padding: 6px;
+  }
+  .msg-state { align-self: center; font-size: 11px; color: var(--text-muted); }
+  .msg-state.failed { color: var(--danger); }
+  .msg-state.done { color: var(--success); }
+  .agent-pane-empty { color: var(--text-muted); font-size: 12px; }
+  .agent-pane .card-state.state-thinking { background: var(--warning); }
+  .agent-pane .card-state.state-tool { background: var(--accent); }
+  .agent-pane .card-state.state-done { background: var(--success); }
+  .agent-pane .card-state.state-failed { background: var(--danger); color: #fff; }
   ::-webkit-scrollbar { width: 8px; }
   ::-webkit-scrollbar-track { background: var(--bg); }
   ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
@@ -459,23 +564,64 @@ async function selectTask(id) {
   fetchEventsForTask(t.id);
 }
 
-// Agent graph: one model for every task, drawn for the selected task or,
-// from the Agents button, for all of them.
+// Agent canvas: one model for every task, drawn for the selected task or,
+// from the Agents button, for all of them. Cards sit on a pannable,
+// zoomable canvas and can be dragged; positions, collapsed cards, and the
+// view are kept per task (or "all") in sessionStorage for this tab.
 const agentGraph = KoteliGraph.createGraph();
 const SVG_NS = 'http://www.w3.org/2000/svg';
-const GRAPH_PADDING = 16;
-const GRAPH_LABEL_CHARS = 22;
+const CARD_TITLE_CHARS = 20;
+const DRAG_THRESHOLD = 4;
 const GRAPH_STATE_TEXT = { thinking: 'thinking', tool: 'calling tools', done: 'done', failed: 'failed' };
+const ICONS = {
+  center: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>',
+  collapse: '<svg viewBox="0 0 24 24"><path d="M7 4l5 5 5-5M7 20l5-5 5 5"/></svg>',
+  agent: '<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+  cancel: '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+  retry: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
+};
 let detailTab = 'events';
 let graphScope = null; // a task id, or null for every task
-let selectedNodeId = null;
+let selectedNodeId = null; // the card selected on the canvas
+let paneNodeId = null; // the agent shown in the pane
 let graphRenderPending = false;
+const canvasState = {
+  element: null, // the canvas element the state below belongs to
+  scope: undefined,
+  moved: {}, // id -> {x, y}, only cards the user placed
+  collapsed: new Set(),
+  view: null, // {x, y, scale}
+  positions: new Map(),
+  layout: { nodes: [], edges: [] },
+  cards: new Map(), // id -> card element
+  gesture: null,
+  paneSignature: '',
+};
 
-function graphPanelHtml() {
+function graphPanelHtml(tall = false) {
   return `
-    <div class="graph-wrap">
-      <div class="graph-canvas" id="graph-canvas"></div>
-      <aside class="graph-details" id="graph-details" aria-live="polite"></aside>
+    <div class="graph-wrap${tall ? ' tall' : ''}">
+      <div class="canvas" id="graph-canvas" tabindex="0" aria-label="Agent canvas. Drag to pan, scroll to zoom.">
+        <div class="canvas-world" id="canvas-world">
+          <svg class="canvas-wires" id="canvas-wires" aria-hidden="true"></svg>
+        </div>
+        <div class="graph-empty" id="graph-empty" hidden>No agents yet. A card appears when a task starts its worker.</div>
+        <div class="canvas-toolbar" id="card-toolbar" role="toolbar" aria-label="Agent actions" hidden>
+          <button class="tool-btn" data-toolbar="center" title="Center" aria-label="Center">${ICONS.center}</button>
+          <button class="tool-btn" data-toolbar="collapse" title="Collapse or expand" aria-label="Collapse or expand">${ICONS.collapse}</button>
+          <span class="toolbar-sep"></span>
+          <button class="tool-btn danger" data-toolbar="cancel" title="Cancel task" aria-label="Cancel task">${ICONS.cancel}</button>
+          <button class="tool-btn" data-toolbar="retry" title="Retry task" aria-label="Retry task">${ICONS.retry}</button>
+          <button class="tool-btn primary" data-toolbar="agent" title="Open agent" aria-label="Open agent">${ICONS.agent}</button>
+        </div>
+        <div class="canvas-controls">
+          <button class="tool-btn" data-canvas="zoom-in" title="Zoom in" aria-label="Zoom in">+</button>
+          <button class="tool-btn" data-canvas="zoom-out" title="Zoom out" aria-label="Zoom out">−</button>
+          <button class="tool-btn" data-canvas="fit" title="Fit every card">Fit</button>
+          <button class="tool-btn" data-canvas="relayout" title="Put every card back in the tree layout">Re-layout</button>
+        </div>
+      </div>
+      <aside class="agent-pane" id="agent-pane" aria-label="Agent" hidden></aside>
     </div>`;
 }
 
@@ -486,9 +632,9 @@ function showAgents() {
   const panel = document.getElementById('detail-panel');
   panel.innerHTML = `
     <div class="detail-header"><h2>Agents</h2>
-      <div class="meta"><span>Every agent node the dashboard has seen, across tasks</span></div>
+      <div class="meta"><span>Every agent the dashboard has seen, across tasks</span></div>
     </div>
-    <div class="detail-section" id="panel-graph">${graphPanelHtml()}</div>
+    <div class="detail-section" id="panel-graph">${graphPanelHtml(true)}</div>
   `;
   renderGraph();
 }
@@ -508,12 +654,7 @@ function showDetailTab(tab) {
 
 document.getElementById('detail-panel').addEventListener('click', (e) => {
   const tab = e.target.closest('button[data-tab]');
-  if (tab) {
-    showDetailTab(tab.dataset.tab);
-    return;
-  }
-  const node = e.target.closest('[data-node-id]');
-  if (node) selectGraphNode(node.dataset.nodeId);
+  if (tab) showDetailTab(tab.dataset.tab);
 });
 
 document.getElementById('detail-panel').addEventListener('keydown', (e) => {
@@ -523,21 +664,8 @@ document.getElementById('detail-panel').addEventListener('keydown', (e) => {
     showDetailTab(next);
     document.getElementById(`tab-${next}`).focus();
     e.preventDefault();
-    return;
-  }
-  const node = e.target.closest('[data-node-id]');
-  if (node && (e.key === 'Enter' || e.key === ' ')) {
-    selectGraphNode(node.dataset.nodeId);
-    e.preventDefault();
   }
 });
-
-function selectGraphNode(id) {
-  selectedNodeId = id;
-  renderGraph();
-  const node = document.querySelector(`[data-node-id="${CSS.escape(id)}"]`);
-  if (node) node.focus();
-}
 
 // Coalesces redraws: a replay of the event history becomes one draw a frame.
 function scheduleGraphRender() {
@@ -549,88 +677,6 @@ function scheduleGraphRender() {
   });
 }
 
-function svgElement(name, attributes) {
-  const element = document.createElementNS(SVG_NS, name);
-  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
-  return element;
-}
-
-function renderGraph() {
-  const canvas = document.getElementById('graph-canvas');
-  const panel = document.getElementById('panel-graph');
-  if (!canvas || !panel || panel.hidden) return;
-  const view = KoteliGraph.layout(agentGraph, graphScope);
-  if (!view.nodes.some(placed => placed.node.id === selectedNodeId)) selectedNodeId = null;
-  // The redraw replaces every node; keep keyboard focus on the same one.
-  const focused = document.activeElement;
-  const focusedId = focused && canvas.contains(focused) ? focused.getAttribute('data-node-id') : null;
-
-  canvas.textContent = '';
-  if (view.nodes.length === 0) {
-    const empty = document.createElement('div');
-    empty.className = 'graph-empty';
-    empty.textContent = 'No agents yet. A node appears when a task starts its worker.';
-    canvas.appendChild(empty);
-    renderGraphDetails(null);
-    return;
-  }
-
-  const width = view.width + GRAPH_PADDING * 2;
-  const height = view.height + GRAPH_PADDING * 2;
-  const svg = svgElement('svg', {
-    width, height, viewBox: `0 0 ${width} ${height}`,
-    role: 'group', 'aria-label': `Agent graph, ${view.nodes.length} agent(s)`,
-  });
-  const centre = new Map(view.nodes.map(placed => [placed.node.id, placed]));
-  for (const edge of view.edges) {
-    const from = centre.get(edge.from);
-    const to = centre.get(edge.to);
-    const x1 = GRAPH_PADDING + from.x + view.nodeWidth / 2;
-    const y1 = GRAPH_PADDING + from.y + view.nodeHeight;
-    const x2 = GRAPH_PADDING + to.x + view.nodeWidth / 2;
-    const y2 = GRAPH_PADDING + to.y;
-    const bend = (y2 - y1) / 2;
-    svg.appendChild(svgElement('path', {
-      class: 'graph-edge',
-      d: `M${x1},${y1} C${x1},${y1 + bend} ${x2},${y2 - bend} ${x2},${y2}`,
-    }));
-  }
-  for (const { node, x, y } of view.nodes) {
-    const label = nodeTitle(node);
-    const state = nodeSubtitle(node);
-    const group = svgElement('g', {
-      class: `graph-node state-${node.state}${node.id === selectedNodeId ? ' selected' : ''}`,
-      transform: `translate(${GRAPH_PADDING + x},${GRAPH_PADDING + y})`,
-      tabindex: '0', role: 'button',
-      'aria-label': `${label}, ${state}`,
-      'aria-pressed': String(node.id === selectedNodeId),
-      'data-node-id': node.id,
-    });
-    const title = svgElement('title', {});
-    title.textContent = `${label} (${state})`;
-    group.appendChild(title);
-    group.appendChild(svgElement('rect', { width: view.nodeWidth, height: view.nodeHeight, rx: 6 }));
-    const labelText = svgElement('text', { class: 'graph-label', x: 10, y: 18 });
-    // Cut from the middle: sibling workers share the parent's description
-    // and differ at the end, where their target is.
-    const keep = GRAPH_LABEL_CHARS - 1;
-    labelText.textContent = label.length > GRAPH_LABEL_CHARS
-      ? label.slice(0, Math.ceil(keep / 2)) + '…' + label.slice(label.length - Math.floor(keep / 2))
-      : label;
-    group.appendChild(labelText);
-    const stateText = svgElement('text', { class: 'graph-state', x: 10, y: 34 });
-    stateText.textContent = state;
-    group.appendChild(stateText);
-    svg.appendChild(group);
-  }
-  canvas.appendChild(svg);
-  if (focusedId) {
-    const again = svg.querySelector(`[data-node-id="${CSS.escape(focusedId)}"]`);
-    if (again) again.focus();
-  }
-  renderGraphDetails(view.nodes.find(placed => placed.node.id === selectedNodeId)?.node || null);
-}
-
 // A node's label is its task kind, the same for every worker of a
 // coordinator; the task description tells them apart.
 function nodeTitle(node) {
@@ -638,74 +684,513 @@ function nodeTitle(node) {
   return (task && task.description) || node.label || node.id;
 }
 
-function nodeSubtitle(node) {
-  const state = GRAPH_STATE_TEXT[node.state] || node.state;
-  return node.label ? `${node.label} · ${state}` : state;
+function nodeState(node) {
+  return GRAPH_STATE_TEXT[node.state] || node.state;
 }
 
-function detailHeading(parent, text) {
-  const heading = document.createElement('h5');
-  heading.textContent = text;
-  parent.appendChild(heading);
+function graphNode(id) {
+  return agentGraph.nodes.find(node => node.id === id) || null;
 }
 
-function detailPre(parent, text) {
-  const pre = document.createElement('pre');
-  pre.textContent = text;
-  parent.appendChild(pre);
+// --- per-scope state in sessionStorage -----------------------------------
+
+function canvasKey(scope) {
+  return 'koteli.canvas.' + (scope == null ? 'all' : KoteliGraph.bareTaskId(scope));
 }
 
-function renderGraphDetails(node) {
-  const aside = document.getElementById('graph-details');
-  if (!aside) return;
-  aside.textContent = '';
+function loadCanvas(scope) {
+  canvasState.scope = scope;
+  canvasState.moved = {};
+  canvasState.collapsed = new Set();
+  canvasState.view = null;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(canvasKey(scope)) || 'null');
+    if (saved && typeof saved === 'object') {
+      if (saved.moved && typeof saved.moved === 'object') canvasState.moved = saved.moved;
+      if (Array.isArray(saved.collapsed)) canvasState.collapsed = new Set(saved.collapsed);
+      const view = saved.view;
+      if (view && [view.x, view.y, view.scale].every(Number.isFinite)) {
+        canvasState.view = { x: view.x, y: view.y, scale: KoteliGraph.clampScale(view.scale) };
+      }
+    }
+  } catch (err) {
+    // storage unavailable or unreadable: start from the layout
+  }
+}
+
+function saveCanvas() {
+  try {
+    sessionStorage.setItem(canvasKey(canvasState.scope), JSON.stringify({
+      moved: canvasState.moved,
+      collapsed: [...canvasState.collapsed],
+      view: canvasState.view,
+    }));
+  } catch (err) {
+    // storage unavailable: positions last until the page reloads
+  }
+}
+
+// --- drawing ---------------------------------------------------------------
+
+function renderGraph() {
+  const canvas = document.getElementById('graph-canvas');
+  const panel = document.getElementById('panel-graph');
+  if (!canvas || !panel || panel.hidden) return;
+  if (canvasState.element !== canvas) bindCanvas(canvas);
+  if (canvasState.scope !== graphScope) loadCanvas(graphScope);
+
+  const layout = KoteliGraph.layout(agentGraph, graphScope);
+  canvasState.layout = layout;
+  canvasState.positions = KoteliGraph.placeCards(layout, canvasState.moved);
+  const shown = new Set(layout.nodes.map(placed => placed.node.id));
+  if (!shown.has(selectedNodeId)) selectedNodeId = null;
+  if (!shown.has(paneNodeId)) paneNodeId = null;
+
+  for (const [id, card] of canvasState.cards) {
+    if (shown.has(id)) continue;
+    card.remove();
+    canvasState.cards.delete(id);
+  }
+  const world = document.getElementById('canvas-world');
+  for (const { node } of layout.nodes) {
+    let card = canvasState.cards.get(node.id);
+    if (!card) {
+      card = createCard(node.id);
+      world.appendChild(card);
+      canvasState.cards.set(node.id, card);
+    }
+    fillCard(card, node);
+    placeCard(card, node.id);
+  }
+  document.getElementById('graph-empty').hidden = layout.nodes.length > 0;
+  if (!canvasState.view && layout.nodes.length > 0) {
+    canvasState.view = KoteliGraph.fitView(canvasState.positions, canvas.clientWidth, canvas.clientHeight);
+  }
+  applyView();
+  drawWires();
+  placeToolbar();
+  renderAgentPane();
+}
+
+function createCard(id) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.tabIndex = 0;
+  card.setAttribute('role', 'group');
+  card.dataset.nodeId = id;
+  card.innerHTML = `
+    <span class="port port-in"></span><span class="port port-out"></span>
+    <div class="card-header">
+      <button class="card-collapse" data-card-action="collapse" aria-label="Collapse">▼</button>
+      <span class="card-title"></span>
+      <span class="card-tag"></span>
+    </div>
+    <div class="card-ports"><span>parent</span><span class="card-state"></span><span>spawn</span></div>
+    <div class="card-body"><div class="card-step"></div><div class="card-meta"></div></div>`;
+  return card;
+}
+
+function fillCard(card, node) {
+  const title = nodeTitle(node);
+  const collapsed = canvasState.collapsed.has(node.id);
+  const gesture = canvasState.gesture;
+  card.className = `card state-${node.state}`
+    + (node.id === selectedNodeId ? ' selected' : '')
+    + (collapsed ? ' collapsed' : '')
+    + (gesture && gesture.kind === 'card' && gesture.id === node.id && gesture.moved ? ' dragging' : '');
+  card.setAttribute('aria-label', `${title}, ${node.label || 'agent'}, ${nodeState(node)}`);
+  card.title = title;
+  const collapse = card.querySelector('.card-collapse');
+  collapse.setAttribute('aria-label', collapsed ? 'Expand' : 'Collapse');
+  collapse.setAttribute('aria-expanded', String(!collapsed));
+  const tag = card.querySelector('.card-tag');
+  tag.textContent = node.label;
+  tag.hidden = !node.label;
+  // After the tag, which takes header width from the title.
+  fitTitle(card.querySelector('.card-title'), title);
+  card.querySelector('.card-state').textContent = nodeState(node);
+  const latest = node.output !== null ? node.output : node.thinkingSteps[node.thinkingSteps.length - 1];
+  const step = card.querySelector('.card-step');
+  const settled = node.state === 'done' || node.state === 'failed';
+  step.textContent = latest || (settled ? 'No steps recorded.' : 'Waiting for the first step…');
+  step.classList.toggle('muted', !latest);
+  const lastTool = node.toolCalls[node.toolCalls.length - 1];
+  card.querySelector('.card-meta').textContent =
+    `${node.thinkingSteps.length} step(s) · ${node.toolCalls.length} tool call(s)`
+    + (lastTool ? ` · last ${lastTool.tool}` : '');
+}
+
+// Cuts a title from the middle until it fits its header, so sibling workers
+// keep the ends that tell them apart. Measures only when the text changes.
+function fitTitle(element, title) {
+  if (element.dataset.full === title && element.textContent) return;
+  element.dataset.full = title;
+  element.textContent = title;
+  let max = Math.min(title.length, CARD_TITLE_CHARS * 2);
+  while (max > 8 && element.scrollWidth > element.clientWidth) {
+    max -= 1;
+    element.textContent = KoteliGraph.middleTruncate(title, max);
+  }
+}
+
+function placeCard(card, id) {
+  const position = canvasState.positions.get(id);
+  if (position) card.style.transform = `translate(${position.x}px, ${position.y}px)`;
+}
+
+function applyView() {
+  const canvas = canvasState.element;
+  const view = canvasState.view || { x: 0, y: 0, scale: 1 };
+  document.getElementById('canvas-world').style.transform =
+    `translate(${view.x}px, ${view.y}px) scale(${view.scale})`;
+  canvas.style.backgroundSize = `${20 * view.scale}px ${20 * view.scale}px`;
+  canvas.style.backgroundPosition = `${view.x}px ${view.y}px`;
+}
+
+function drawWires() {
+  const svg = document.getElementById('canvas-wires');
+  svg.textContent = '';
+  for (const edge of canvasState.layout.edges) {
+    const from = canvasState.positions.get(edge.from);
+    const to = canvasState.positions.get(edge.to);
+    const child = graphNode(edge.to);
+    if (!from || !to || !child) continue;
+    const ends = KoteliGraph.wireEnds(from, to,
+      canvasState.collapsed.has(edge.from), canvasState.collapsed.has(edge.to));
+    const { d, mid } = KoteliGraph.wirePath(ends.from, ends.to);
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('class', `wire state-${child.state}`);
+    path.setAttribute('d', d);
+    svg.appendChild(path);
+    const dot = document.createElementNS(SVG_NS, 'circle');
+    dot.setAttribute('class', 'wire-mid');
+    dot.setAttribute('cx', mid.x);
+    dot.setAttribute('cy', mid.y);
+    dot.setAttribute('r', 3.5);
+    svg.appendChild(dot);
+  }
+}
+
+// The toolbar floats above the selected card at screen scale.
+function placeToolbar() {
+  const toolbar = document.getElementById('card-toolbar');
+  const position = selectedNodeId && canvasState.positions.get(selectedNodeId);
+  if (!position || !canvasState.view) {
+    toolbar.hidden = true;
+    return;
+  }
+  const { x, y, scale } = canvasState.view;
+  toolbar.hidden = false;
+  toolbar.style.left = `${Math.max(4, position.x * scale + x)}px`;
+  toolbar.style.top = `${Math.max(4, position.y * scale + y - 46)}px`;
+}
+
+// --- interaction -------------------------------------------------------------
+
+function selectCard(id, openPane) {
+  selectedNodeId = id;
+  if (openPane) paneNodeId = id;
+  renderGraph();
+  // Opening the pane narrows the canvas; keep the card in sight.
+  const canvas = canvasState.element;
+  const position = canvasState.positions.get(id);
+  if (!openPane || !canvas || !position || !canvasState.view) return;
+  const { x, y, scale } = canvasState.view;
+  const left = position.x * scale + x;
+  const top = position.y * scale + y;
+  if (left < 0 || top < 0
+      || left + KoteliGraph.CARD_WIDTH * scale > canvas.clientWidth
+      || top + KoteliGraph.CARD_HEADER * scale > canvas.clientHeight) {
+    centerOn(id);
+  }
+}
+
+function toggleCollapsed(id) {
+  if (canvasState.collapsed.has(id)) canvasState.collapsed.delete(id);
+  else canvasState.collapsed.add(id);
+  saveCanvas();
+  renderGraph();
+}
+
+function setView(view) {
+  canvasState.view = view;
+  applyView();
+  placeToolbar();
+  saveCanvas();
+}
+
+function zoomBy(factor) {
+  const canvas = canvasState.element;
+  const view = canvasState.view || { x: 0, y: 0, scale: 1 };
+  setView(KoteliGraph.zoomAt(view, factor, canvas.clientWidth / 2, canvas.clientHeight / 2));
+}
+
+function fitCanvas() {
+  const canvas = canvasState.element;
+  setView(KoteliGraph.fitView(canvasState.positions, canvas.clientWidth, canvas.clientHeight));
+}
+
+function centerOn(id) {
+  const canvas = canvasState.element;
+  const position = canvasState.positions.get(id);
+  if (!position) return;
+  const scale = (canvasState.view || { scale: 1 }).scale;
+  setView({
+    x: canvas.clientWidth / 2 - (position.x + KoteliGraph.CARD_WIDTH / 2) * scale,
+    y: canvas.clientHeight / 2 - (position.y + KoteliGraph.CARD_HEIGHT / 2) * scale,
+    scale,
+  });
+}
+
+function moveCard(id, x, y) {
+  canvasState.moved[id] = { x, y };
+  canvasState.positions.set(id, { x, y });
+  const card = canvasState.cards.get(id);
+  if (card) placeCard(card, id);
+  drawWires();
+  placeToolbar();
+}
+
+function runToolbarAction(action) {
+  const node = graphNode(selectedNodeId);
   if (!node) return;
+  const taskId = normalizeTaskId(node.taskId);
+  if (action === 'center') centerOn(node.id);
+  if (action === 'collapse') toggleCollapsed(node.id);
+  if (action === 'agent') selectCard(node.id, true);
+  if (action === 'cancel') cancelTask(taskId);
+  if (action === 'retry') retryTask(taskId);
+}
 
+function runCanvasAction(action) {
+  if (action === 'zoom-in') zoomBy(1.2);
+  if (action === 'zoom-out') zoomBy(1 / 1.2);
+  if (action === 'fit') fitCanvas();
+  if (action === 'relayout') {
+    canvasState.moved = {};
+    canvasState.view = null;
+    saveCanvas();
+    renderGraph();
+  }
+}
+
+function bindCanvas(canvas) {
+  canvasState.element = canvas;
+  canvasState.cards = new Map();
+  canvasState.scope = undefined; // reload this scope's state into the new element
+  canvasState.paneSignature = '';
+
+  canvas.addEventListener('click', (e) => {
+    const toolbarButton = e.target.closest('[data-toolbar]');
+    if (toolbarButton) return runToolbarAction(toolbarButton.dataset.toolbar);
+    const canvasButton = e.target.closest('[data-canvas]');
+    if (canvasButton) return runCanvasAction(canvasButton.dataset.canvas);
+    const collapse = e.target.closest('[data-card-action="collapse"]');
+    if (collapse) toggleCollapsed(collapse.closest('.card').dataset.nodeId);
+  });
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button')) return;
+    const card = e.target.closest('.card');
+    const view = canvasState.view || { x: 0, y: 0, scale: 1 };
+    if (card) {
+      const id = card.dataset.nodeId;
+      const start = canvasState.positions.get(id) || { x: 0, y: 0 };
+      canvasState.gesture = { kind: 'card', id, x: e.clientX, y: e.clientY, origin: start, moved: false };
+    } else {
+      canvasState.gesture = { kind: 'pan', x: e.clientX, y: e.clientY, origin: view, moved: false };
+    }
+    canvas.setPointerCapture(e.pointerId);
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    const gesture = canvasState.gesture;
+    if (!gesture) return;
+    const dx = e.clientX - gesture.x;
+    const dy = e.clientY - gesture.y;
+    if (!gesture.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+    if (!gesture.moved && gesture.kind === 'card') {
+      // Dragging selects the card, which raises it above any it crosses.
+      selectedNodeId = gesture.id;
+      renderGraph();
+      const card = canvasState.cards.get(gesture.id);
+      if (card) card.classList.add('dragging');
+    }
+    gesture.moved = true;
+    if (gesture.kind === 'card') {
+      const scale = (canvasState.view || { scale: 1 }).scale;
+      moveCard(gesture.id, gesture.origin.x + dx / scale, gesture.origin.y + dy / scale);
+    } else {
+      canvas.classList.add('panning');
+      canvasState.view = { ...gesture.origin, x: gesture.origin.x + dx, y: gesture.origin.y + dy };
+      applyView();
+      placeToolbar();
+    }
+  });
+
+  const endGesture = (e) => {
+    const gesture = canvasState.gesture;
+    if (!gesture) return;
+    canvasState.gesture = null;
+    canvas.classList.remove('panning');
+    if (gesture.kind === 'card') {
+      const card = canvasState.cards.get(gesture.id);
+      if (card) card.classList.remove('dragging');
+    }
+    if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
+    if (gesture.moved) {
+      saveCanvas();
+      return;
+    }
+    if (e.type === 'pointercancel') return;
+    if (gesture.kind === 'card') {
+      selectCard(gesture.id, true);
+      const card = canvasState.cards.get(gesture.id);
+      if (card) card.focus({ preventScroll: true });
+    } else if (selectedNodeId) {
+      selectedNodeId = null;
+      renderGraph();
+    }
+  };
+  canvas.addEventListener('pointerup', endGesture);
+  canvas.addEventListener('pointercancel', endGesture);
+
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const view = canvasState.view || { x: 0, y: 0, scale: 1 };
+    setView(KoteliGraph.zoomAt(view, Math.exp(-e.deltaY * 0.0015), e.clientX - rect.left, e.clientY - rect.top));
+  }, { passive: false });
+
+  canvas.addEventListener('keydown', (e) => {
+    const card = e.target.closest('.card');
+    if (card && !e.target.closest('button')) {
+      const id = card.dataset.nodeId;
+      if (e.key === 'Enter' || e.key === ' ') {
+        selectCard(id, true);
+        e.preventDefault();
+        return;
+      }
+      const step = e.shiftKey ? 64 : 16;
+      const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+      if (moves[e.key]) {
+        const position = canvasState.positions.get(id);
+        if (position) {
+          selectedNodeId = id;
+          moveCard(id, position.x + moves[e.key][0], position.y + moves[e.key][1]);
+          saveCanvas();
+        }
+        e.preventDefault();
+        return;
+      }
+    }
+    if (e.key === '+' || e.key === '=') { zoomBy(1.2); e.preventDefault(); }
+    if (e.key === '-') { zoomBy(1 / 1.2); e.preventDefault(); }
+    if (e.key === 'Escape' && paneNodeId) { paneNodeId = null; renderGraph(); }
+  });
+}
+
+// --- agent pane --------------------------------------------------------------
+
+function paneSignature(node) {
+  if (!node) return '';
+  const last = node.timeline[node.timeline.length - 1];
+  return [node.id, node.state, node.timeline.length, last ? last.kind : '', last ? (last.text || last.tool || last.state) : '', nodeTitle(node)].join('|');
+}
+
+function renderAgentPane() {
+  const pane = document.getElementById('agent-pane');
+  if (!pane) return;
+  const node = graphNode(paneNodeId);
+  if (!node) {
+    pane.hidden = true;
+    canvasState.paneSignature = '';
+    return;
+  }
+  pane.hidden = false;
+  const signature = paneSignature(node);
+  if (signature === canvasState.paneSignature) return;
+  canvasState.paneSignature = signature;
+
+  const previousBody = pane.querySelector('.agent-pane-body');
+  const stick = !previousBody
+    || previousBody.dataset.nodeId !== node.id
+    || previousBody.scrollTop + previousBody.clientHeight >= previousBody.scrollHeight - 24;
+
+  pane.textContent = '';
+  const head = document.createElement('div');
+  head.className = 'agent-pane-head';
+  const titleRow = document.createElement('div');
+  titleRow.className = 'agent-pane-title';
   const title = document.createElement('h4');
   title.textContent = nodeTitle(node);
-  aside.appendChild(title);
+  const close = document.createElement('button');
+  close.className = 'tool-btn';
+  close.setAttribute('aria-label', 'Close agent');
+  close.title = 'Close';
+  close.textContent = '✕';
+  close.addEventListener('click', () => {
+    paneNodeId = null;
+    renderGraph();
+  });
+  titleRow.append(title, close);
   const meta = document.createElement('div');
-  meta.className = 'muted';
-  meta.textContent = `${nodeSubtitle(node)} · agent ${shortId(node.id)}`
-    + (node.parentId ? ` · parent ${shortId(node.parentId)}` : '')
-    + (node.taskId ? ` · task ${shortId(node.taskId)}` : '');
-  aside.appendChild(meta);
+  meta.className = 'agent-pane-meta';
+  const state = document.createElement('span');
+  state.className = `card-state state-${node.state}`;
+  state.textContent = nodeState(node);
+  const ids = document.createElement('span');
+  ids.textContent = `${node.label ? node.label + ' · ' : ''}agent ${shortId(node.id)} · task ${shortId(node.taskId || '')}`
+    + (node.parentId ? ` · parent ${shortId(node.parentId)}` : '');
+  meta.append(state, ids);
+  head.append(titleRow, meta);
 
-  if (node.output !== null) {
-    detailHeading(aside, 'Output');
-    detailPre(aside, node.output);
+  const body = document.createElement('div');
+  body.className = 'agent-pane-body';
+  body.dataset.nodeId = node.id;
+  body.setAttribute('aria-live', 'polite');
+  if (node.timeline.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'agent-pane-empty';
+    empty.textContent = 'Nothing yet. Steps appear here as the agent works.';
+    body.appendChild(empty);
   }
+  for (const entry of node.timeline) body.appendChild(timelineEntry(entry));
+  pane.append(head, body);
+  if (stick) body.scrollTop = body.scrollHeight;
+}
 
-  detailHeading(aside, `Thinking (${node.thinkingSteps.length})`);
-  if (node.thinkingSteps.length === 0) {
-    const none = document.createElement('div');
-    none.className = 'muted';
-    none.textContent = 'No steps yet.';
-    aside.appendChild(none);
-  } else {
-    const list = document.createElement('ol');
-    for (const step of node.thinkingSteps) {
-      const item = document.createElement('li');
-      item.textContent = step;
-      list.appendChild(item);
+function timelineEntry(entry) {
+  if (entry.kind === 'tool') {
+    const details = document.createElement('details');
+    details.className = 'msg msg-tool';
+    const summary = document.createElement('summary');
+    summary.textContent = `⚙ ${entry.tool}`;
+    details.appendChild(summary);
+    for (const text of [entry.args, entry.result]) {
+      if (!text) continue;
+      const pre = document.createElement('pre');
+      pre.textContent = text;
+      details.appendChild(pre);
     }
-    aside.appendChild(list);
+    return details;
   }
-
-  detailHeading(aside, `Tool calls (${node.toolCalls.length})`);
-  if (node.toolCalls.length === 0) {
-    const none = document.createElement('div');
-    none.className = 'muted';
-    none.textContent = 'No tool calls yet.';
-    aside.appendChild(none);
+  if (entry.kind === 'state') {
+    const line = document.createElement('div');
+    line.className = `msg msg-state ${entry.state}`;
+    line.textContent = entry.state === 'failed' ? 'Task failed' : 'Task finished';
+    return line;
   }
-  for (const call of node.toolCalls) {
-    const name = document.createElement('div');
-    name.textContent = call.tool;
-    aside.appendChild(name);
-    if (call.args) detailPre(aside, call.args);
-    if (call.result) detailPre(aside, call.result);
-  }
+  const message = document.createElement('div');
+  message.className = `msg msg-${entry.kind}`;
+  const label = document.createElement('div');
+  label.className = 'msg-label';
+  label.textContent = entry.kind === 'output' ? 'Output' : 'Thinking';
+  const text = document.createElement('div');
+  text.className = 'msg-text';
+  text.textContent = entry.text;
+  message.append(label, text);
+  return message;
 }
 
 async function fetchEventsForTask(taskId) {
