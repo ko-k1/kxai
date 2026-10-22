@@ -954,3 +954,348 @@ async fn worker_context_omits_a_code_map_that_would_overflow_it_without_failing(
     assert!(messages[map_at].1.contains("code map omitted"));
     assert!(!messages[map_at].1.contains(&map));
 }
+
+// --- steering ----------------------------------------------------------------
+
+use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState};
+use koteli_shared::message::{AgentSteer, Message as MailboxMessage};
+
+/// Sends the next batch of mailbox messages while each model call runs, so
+/// the worker sees them at the following boundary.
+struct SteeredBackend {
+    inner: ScriptedBackend,
+    sends: Mutex<VecDeque<Vec<MailboxMessage>>>,
+    mailbox: tokio::sync::mpsc::Sender<MailboxMessage>,
+}
+
+#[async_trait]
+impl SamplingBackend for SteeredBackend {
+    async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
+        let batch = self.sends.lock().unwrap().pop_front().unwrap_or_default();
+        for message in batch {
+            self.mailbox.try_send(message).unwrap();
+        }
+        self.inner.think(conversation).await
+    }
+}
+
+fn steer(action: AgentSteer) -> MailboxMessage {
+    MailboxMessage::Steer(action)
+}
+
+struct SteeredRun {
+    result: Result<koteli_core::agent::AgentOutput, koteli_shared::error::SystemError>,
+    events: Vec<Event>,
+    backend: Arc<SteeredBackend>,
+    waited: Duration,
+}
+
+/// Runs a worker on `src/lib.rs` with `before` queued ahead of the run,
+/// `during[k]` sent while model call `k` runs, and `later` sent from another
+/// task after `delay`.
+async fn run_steered(
+    responses: Vec<Response>,
+    before: Vec<MailboxMessage>,
+    during: Vec<Vec<MailboxMessage>>,
+    later: Option<(Duration, Vec<MailboxMessage>)>,
+) -> SteeredRun {
+    let repo = Arc::new(TestRepository::new());
+    repo.write_file(&PathBuf::from("src/lib.rs"), b"pub fn old() {}")
+        .await
+        .unwrap();
+    let agent_id = AgentId::new();
+    let mut mailbox = Mailbox::new(agent_id);
+    let backend = Arc::new(SteeredBackend {
+        inner: ScriptedBackend::new(responses),
+        sends: Mutex::new(during.into()),
+        mailbox: mailbox.sender(),
+    });
+    let agent = build_worker(task("src/lib.rs"), agent_id, backend.clone(), repo)
+        .await
+        .unwrap();
+    for message in before {
+        mailbox.send(message).await.unwrap();
+    }
+    if let Some((delay, messages)) = later {
+        let sender = mailbox.sender();
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            for message in messages {
+                sender.send(message).await.unwrap();
+            }
+        });
+    }
+    let clock = mailbox.wait_clock();
+    let bus = EventBus::new();
+    let result = agent.execute(&mut mailbox, &bus).await;
+    let events = bus
+        .replay(EventCursor::START)
+        .await
+        .unwrap()
+        .records
+        .into_iter()
+        .map(|record| record.event)
+        .collect();
+    SteeredRun {
+        result,
+        events,
+        backend,
+        waited: clock.waited(),
+    }
+}
+
+fn user_texts(backend: &SteeredBackend, call: usize) -> Vec<String> {
+    backend.inner.conversations.lock().unwrap()[call]
+        .messages
+        .iter()
+        .filter(|message| message.role == koteli_core::model::MessageRole::User)
+        .map(|message| message.content.clone())
+        .collect()
+}
+
+fn modes(events: &[Event]) -> Vec<AgentControlMode> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::AgentNodeControl { mode, .. } => Some(*mode),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_conversation_is_published_as_messages() {
+    let run = run_steered(vec![response("all done", 3, vec![])], vec![], vec![], None).await;
+    assert!(run.result.is_ok());
+    let roles: Vec<_> = run
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::AgentNodeMessage { role, content, .. } => Some((*role, content.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        roles.first().map(|(role, _)| *role),
+        Some(AgentMessageRole::Task)
+    );
+    assert_eq!(
+        roles.last(),
+        Some(&(AgentMessageRole::Assistant, "all done".to_string()))
+    );
+    assert!(modes(&run.events).is_empty(), "nobody steered it");
+}
+
+#[tokio::test]
+async fn an_ask_reaches_the_next_model_turn() {
+    let run = run_steered(
+        vec![response("done", 3, vec![])],
+        vec![steer(AgentSteer::Ask {
+            text: "keep it short".into(),
+        })],
+        vec![],
+        None,
+    )
+    .await;
+    assert!(run.result.is_ok());
+    assert_eq!(user_texts(&run.backend, 0).last().unwrap(), "keep it short");
+    assert!(run.events.iter().any(|event| matches!(
+        event,
+        Event::AgentNodeMessage { role: AgentMessageRole::Human, content, .. } if content == "keep it short"
+    )));
+}
+
+#[tokio::test]
+async fn an_ask_sent_while_the_answer_is_written_continues_the_work() {
+    let run = run_steered(
+        vec![response("first", 3, vec![]), response("second", 3, vec![])],
+        vec![],
+        vec![vec![steer(AgentSteer::Ask {
+            text: "one more thing".into(),
+        })]],
+        None,
+    )
+    .await;
+    assert_eq!(run.result.unwrap().reasoning, "second");
+    assert_eq!(
+        user_texts(&run.backend, 1).last().unwrap(),
+        "one more thing"
+    );
+}
+
+#[tokio::test]
+async fn an_interrupt_pauses_until_a_human_asks() {
+    let run = run_steered(
+        vec![
+            response(
+                "looking",
+                3,
+                vec![tool_call("read_file", json!({"path": "src/lib.rs"}))],
+            ),
+            response("done", 3, vec![]),
+        ],
+        vec![],
+        vec![vec![steer(AgentSteer::Interrupt)]],
+        Some((
+            Duration::from_millis(60),
+            vec![steer(AgentSteer::Ask {
+                text: "skip the tests".into(),
+            })],
+        )),
+    )
+    .await;
+    assert!(run.result.is_ok());
+    assert_eq!(
+        modes(&run.events),
+        vec![
+            AgentControlMode::Interrupting,
+            AgentControlMode::Paused,
+            AgentControlMode::Running
+        ]
+    );
+    // It stopped before the tool call, so the call ran after the resume and
+    // the next model turn carries the human's message.
+    assert_eq!(
+        user_texts(&run.backend, 1).last().unwrap(),
+        "skip the tests"
+    );
+    assert!(run.waited >= Duration::from_millis(40), "{:?}", run.waited);
+}
+
+#[tokio::test]
+async fn a_controlled_worker_waits_for_each_tool_decision() {
+    let run = run_steered(
+        vec![
+            response(
+                "reading",
+                3,
+                vec![tool_call("read_file", json!({"path": "src/lib.rs"}))],
+            ),
+            response("done", 3, vec![]),
+        ],
+        vec![steer(AgentSteer::TakeControl)],
+        vec![vec![], vec![steer(AgentSteer::Release)]],
+        Some((
+            Duration::from_millis(60),
+            vec![steer(AgentSteer::Deny {
+                call_id: "call_read_file".into(),
+                reason: Some("not that file".into()),
+            })],
+        )),
+    )
+    .await;
+    assert_eq!(run.result.unwrap().reasoning, "done");
+    let approvals: Vec<_> = run
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::AgentNodeApproval { call_id, state, .. } => Some((call_id.clone(), *state)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        approvals,
+        vec![
+            ("call_read_file".to_string(), ApprovalState::Pending),
+            ("call_read_file".to_string(), ApprovalState::Denied),
+        ]
+    );
+    let tool_result = run.backend.inner.conversations.lock().unwrap()[1]
+        .messages
+        .iter()
+        .find(|message| message.role == koteli_core::model::MessageRole::Tool)
+        .map(|message| message.content.clone())
+        .unwrap();
+    assert!(
+        tool_result.contains("A human denied this tool call: not that file"),
+        "{tool_result}"
+    );
+    assert!(run.waited >= Duration::from_millis(40), "{:?}", run.waited);
+    assert!(!run.events.iter().any(|event| matches!(
+        event,
+        Event::AgentNodeToolCall { result, .. } if result.contains("pub fn old")
+    )));
+}
+
+#[tokio::test]
+async fn an_approved_call_runs() {
+    let run = run_steered(
+        vec![
+            response(
+                "reading",
+                3,
+                vec![tool_call("read_file", json!({"path": "src/lib.rs"}))],
+            ),
+            response("done", 3, vec![]),
+        ],
+        vec![steer(AgentSteer::TakeControl)],
+        // The decision arrives before the call reaches the gate.
+        vec![
+            vec![steer(AgentSteer::Approve {
+                call_id: "call_read_file".into(),
+            })],
+            vec![steer(AgentSteer::Release)],
+        ],
+        None,
+    )
+    .await;
+    assert!(run.result.is_ok());
+    assert!(run.events.iter().any(|event| matches!(
+        event,
+        Event::AgentNodeToolCall { result, .. } if result.contains("pub fn old")
+    )));
+    assert!(run.events.iter().any(|event| matches!(
+        event,
+        Event::AgentNodeApproval {
+            state: ApprovalState::Approved,
+            ..
+        }
+    )));
+}
+
+#[tokio::test]
+async fn a_controlled_answer_waits_for_the_next_instruction() {
+    let run = run_steered(
+        vec![
+            response("draft", 3, vec![]),
+            response("shorter draft", 3, vec![]),
+        ],
+        vec![steer(AgentSteer::TakeControl)],
+        vec![vec![], vec![steer(AgentSteer::Release)]],
+        Some((
+            Duration::from_millis(60),
+            vec![steer(AgentSteer::Ask {
+                text: "make it shorter".into(),
+            })],
+        )),
+    )
+    .await;
+    assert_eq!(run.result.unwrap().reasoning, "shorter draft");
+    assert_eq!(
+        user_texts(&run.backend, 1).last().unwrap(),
+        "make it shorter"
+    );
+    assert_eq!(
+        modes(&run.events),
+        vec![
+            AgentControlMode::Controlled,
+            AgentControlMode::Awaiting,
+            AgentControlMode::Controlled,
+            AgentControlMode::Running
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_shutdown_while_paused_cancels_the_worker() {
+    let run = run_steered(
+        vec![response("never", 3, vec![])],
+        vec![steer(AgentSteer::Interrupt)],
+        vec![],
+        Some((Duration::from_millis(40), vec![MailboxMessage::Shutdown])),
+    )
+    .await;
+    let error = run.result.unwrap_err().to_string();
+    assert!(error.contains("cancelled"), "{error}");
+    assert!(run.backend.inner.conversations.lock().unwrap().is_empty());
+}
