@@ -112,6 +112,21 @@ pub trait ToolLoopObserver: Send {
     }
 
     async fn on_max_turns(&mut self, _message: &str) {}
+
+    /// Messages to add as user messages before the next model turn, such as
+    /// ones a human sent a running worker.
+    async fn take_user_messages(&mut self) -> Vec<String> {
+        Vec::new()
+    }
+
+    /// Called when the model answers without tool calls. Returned messages
+    /// are added as user messages and the loop goes on; none ends it.
+    async fn continue_after_answer(
+        &mut self,
+        _response: &ChatResponse,
+    ) -> Result<Vec<String>, ChatFailure> {
+        Ok(Vec::new())
+    }
 }
 
 pub struct NoopToolLoopObserver;
@@ -139,6 +154,9 @@ pub async fn run_tool_loop(
         // when the conversation has been interrupted by any client.
         conversation.request_context.automatic_continuation = turn > 0;
         observer.before_model_turn(turn).await?;
+        for message in observer.take_user_messages().await {
+            conversation.messages.push(ChatMessage::user(message));
+        }
 
         if let Some(window) = conversation
             .request_context
@@ -232,6 +250,13 @@ pub async fn run_tool_loop(
             message.reasoning_signature = response.reasoning_signature.clone();
             message.provider_state = response.provider_state.clone();
             conversation.messages.push(message);
+            let follow_up = observer.continue_after_answer(&response).await?;
+            if !follow_up.is_empty() {
+                for message in follow_up {
+                    conversation.messages.push(ChatMessage::user(message));
+                }
+                continue;
+            }
             return Ok(ToolLoopOutcome {
                 final_content: response.content,
                 token_usage: accumulated_tokens,
@@ -503,12 +528,15 @@ mod tests {
 
     struct ScriptedBackend {
         responses: Mutex<VecDeque<ChatResponse>>,
+        /// The user messages each request carried, in order.
+        user_messages: Mutex<Vec<Vec<String>>>,
     }
 
     impl ScriptedBackend {
         fn new(responses: Vec<ChatResponse>) -> Self {
             Self {
                 responses: Mutex::new(responses.into()),
+                user_messages: Mutex::new(Vec::new()),
             }
         }
 
@@ -521,10 +549,17 @@ mod tests {
     impl ChatBackend for ScriptedBackend {
         async fn chat(
             &self,
-            _messages: &[ChatMessage],
+            messages: &[ChatMessage],
             _system_prompt: Option<&str>,
             _tools: &[ToolDef],
         ) -> Result<ChatResponse, ChatFailure> {
+            self.user_messages.lock().unwrap().push(
+                messages
+                    .iter()
+                    .filter(|message| message.role == ChatRole::User)
+                    .map(|message| message.content.clone())
+                    .collect(),
+            );
             self.responses
                 .lock()
                 .unwrap()
@@ -872,5 +907,117 @@ mod tests {
 
         assert_eq!(observer.warnings.len(), 1);
         assert_eq!(observer.warnings[0].1, 94);
+    }
+
+    /// Hands out queued messages before turns and follow-ups after answers.
+    #[derive(Default)]
+    struct SteeringObserver {
+        before_turn: VecDeque<Vec<String>>,
+        after_answer: VecDeque<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl ToolLoopObserver for SteeringObserver {
+        async fn take_user_messages(&mut self) -> Vec<String> {
+            self.before_turn.pop_front().unwrap_or_default()
+        }
+
+        async fn continue_after_answer(
+            &mut self,
+            _response: &ChatResponse,
+        ) -> Result<Vec<String>, ChatFailure> {
+            Ok(self.after_answer.pop_front().unwrap_or_default())
+        }
+    }
+
+    #[tokio::test]
+    async fn user_messages_reach_the_next_model_turn() {
+        let backend = ScriptedBackend::new(vec![
+            response("searching", vec![tool_call("call_1")]),
+            response("finished", vec![]),
+        ]);
+        let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(SearchTool)];
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("use tools"));
+        let mut observer = SteeringObserver {
+            before_turn: VecDeque::from([vec![], vec!["also check the docs".to_string()]]),
+            ..SteeringObserver::default()
+        };
+
+        run_tool_loop(
+            &backend,
+            &tools,
+            &mut conversation,
+            ToolLoopConfig::new(5),
+            &mut observer,
+        )
+        .await
+        .unwrap();
+
+        let seen = backend.user_messages.lock().unwrap().clone();
+        assert_eq!(seen[0], vec!["use tools"]);
+        assert_eq!(seen[1], vec!["use tools", "also check the docs"]);
+    }
+
+    #[tokio::test]
+    async fn a_follow_up_after_an_answer_continues_the_loop() {
+        let backend = ScriptedBackend::new(vec![
+            response("first answer", vec![]),
+            response("second answer", vec![]),
+        ]);
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("start"));
+        let mut observer = SteeringObserver {
+            after_answer: VecDeque::from([vec!["now shorter".to_string()]]),
+            ..SteeringObserver::default()
+        };
+
+        let outcome = run_tool_loop(
+            &backend,
+            &[],
+            &mut conversation,
+            ToolLoopConfig::new(5),
+            &mut observer,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome.final_content, "second answer");
+        assert_eq!(outcome.turns, 2);
+        let seen = backend.user_messages.lock().unwrap().clone();
+        assert_eq!(seen[1], vec!["start", "now shorter"]);
+        let roles: Vec<_> = conversation.messages.iter().map(|m| m.role).collect();
+        assert_eq!(
+            roles,
+            vec![
+                ChatRole::User,
+                ChatRole::Assistant,
+                ChatRole::User,
+                ChatRole::Assistant
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_follow_up_the_first_answer_ends_the_loop() {
+        let backend = ScriptedBackend::new(vec![
+            response("only answer", vec![]),
+            response("never asked for", vec![]),
+        ]);
+        let mut conversation = Conversation::new(None);
+        conversation.messages.push(ChatMessage::user("start"));
+
+        let outcome = run_tool_loop(
+            &backend,
+            &[],
+            &mut conversation,
+            ToolLoopConfig::new(5),
+            &mut SteeringObserver::default(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(outcome.final_content, "only answer");
+        assert_eq!(backend.remaining(), 1);
     }
 }

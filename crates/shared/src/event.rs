@@ -41,6 +41,30 @@ pub enum Event {
         task_id: TaskId,
         summary: String,
     },
+    /// One message of a worker's conversation: its task prompt, a model
+    /// turn's content, or a message a human sent it.
+    AgentNodeMessage {
+        id: AgentId,
+        task_id: TaskId,
+        role: AgentMessageRole,
+        content: String,
+    },
+    /// A worker's steering mode changed.
+    AgentNodeControl {
+        id: AgentId,
+        task_id: TaskId,
+        mode: AgentControlMode,
+    },
+    /// A tool call of a controlled worker waits for, or got, a human's
+    /// decision.
+    AgentNodeApproval {
+        id: AgentId,
+        task_id: TaskId,
+        call_id: String,
+        tool: String,
+        args: String,
+        state: ApprovalState,
+    },
 
     AIThinkStarted {
         agent_id: AgentId,
@@ -106,6 +130,9 @@ impl Event {
             | Event::AgentNodeThinking { task_id, .. }
             | Event::AgentNodeToolCall { task_id, .. }
             | Event::AgentNodeOutput { task_id, .. }
+            | Event::AgentNodeMessage { task_id, .. }
+            | Event::AgentNodeControl { task_id, .. }
+            | Event::AgentNodeApproval { task_id, .. }
             | Event::AIThinkStarted { task_id, .. }
             | Event::AIThinkCompleted { task_id, .. }
             | Event::AIThinkToken { task_id, .. }
@@ -123,7 +150,10 @@ impl Event {
             | Event::AgentNodeSpawned { id, .. }
             | Event::AgentNodeThinking { id, .. }
             | Event::AgentNodeToolCall { id, .. }
-            | Event::AgentNodeOutput { id, .. } => Some(*id),
+            | Event::AgentNodeOutput { id, .. }
+            | Event::AgentNodeMessage { id, .. }
+            | Event::AgentNodeControl { id, .. }
+            | Event::AgentNodeApproval { id, .. } => Some(*id),
             Event::AIThinkStarted { agent_id, .. }
             | Event::AIThinkCompleted { agent_id, .. }
             | Event::AIThinkToken { agent_id, .. }
@@ -166,6 +196,15 @@ impl Event {
             Event::AgentNodeOutput { id, summary, .. } => {
                 format!("📄 Agent {id} output: {summary}")
             }
+            Event::AgentNodeMessage {
+                id, role, content, ..
+            } => format!("💬 Agent {id} {}: {content}", role.as_str()),
+            Event::AgentNodeControl { id, mode, .. } => {
+                format!("🎛 Agent {id} is {}", mode.as_str())
+            }
+            Event::AgentNodeApproval {
+                id, tool, state, ..
+            } => format!("🛂 Agent {id} tool {tool}: {}", state.as_str()),
             Event::AIThinkStarted {
                 agent_id,
                 task_id,
@@ -236,6 +275,80 @@ impl Event {
         match reasoning {
             Some(r) if !r.is_empty() => format!("{base}\n   Reasoning: {r}"),
             _ => base,
+        }
+    }
+}
+
+/// Who a worker conversation message came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentMessageRole {
+    /// The task prompt the worker started from.
+    Task,
+    /// A model turn's content.
+    Assistant,
+    /// A message a human sent through steering.
+    Human,
+}
+
+impl AgentMessageRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Task => "task",
+            Self::Assistant => "assistant",
+            Self::Human => "human",
+        }
+    }
+}
+
+/// How a worker is being steered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentControlMode {
+    /// Working on its own.
+    Running,
+    /// Asked to stop; stops at the next model turn or tool call.
+    Interrupting,
+    /// Stopped by an interrupt; waits for a human.
+    Paused,
+    /// A human controls it and it is working on the latest instruction.
+    Controlled,
+    /// A human controls it and it waits for a message or a tool decision.
+    Awaiting,
+}
+
+impl AgentControlMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Interrupting => "interrupting",
+            Self::Paused => "paused",
+            Self::Controlled => "controlled",
+            Self::Awaiting => "awaiting",
+        }
+    }
+
+    /// Whether the worker is waiting for a human.
+    pub fn is_waiting(self) -> bool {
+        matches!(self, Self::Paused | Self::Awaiting)
+    }
+}
+
+/// A controlled worker's tool call, before and after a human decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalState {
+    Pending,
+    Approved,
+    Denied,
+}
+
+impl ApprovalState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::Denied => "denied",
         }
     }
 }
@@ -333,9 +446,9 @@ pub fn event_line_tone(line: &str) -> EventLineTone {
 
 #[cfg(test)]
 mod tests {
-    use super::Event;
+    use super::{AgentControlMode, AgentMessageRole, ApprovalState, Event};
     use crate::error::SystemError;
-    use crate::id::TaskId;
+    use crate::id::{AgentId, TaskId};
 
     #[test]
     fn successful_completion_reads_as_completed() {
@@ -372,5 +485,55 @@ mod tests {
         assert_eq!(event_line_tone("⠋ thinking"), EventLineTone::Thinking);
         assert_eq!(event_line_tone("plain"), EventLineTone::Neutral);
         assert_eq!(event_line_tone(""), EventLineTone::Neutral);
+    }
+
+    /// Pins the wire shape clients read from the event stream.
+    #[test]
+    fn steering_events_keep_their_wire_shape() {
+        let id = AgentId::new();
+        let task_id = TaskId::new();
+        let message = serde_json::to_value(Event::AgentNodeMessage {
+            id,
+            task_id,
+            role: AgentMessageRole::Human,
+            content: "hi".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            message,
+            serde_json::json!({"AgentNodeMessage": {
+                "id": id.0.to_string(),
+                "task_id": task_id.0.to_string(),
+                "role": "human",
+                "content": "hi",
+            }})
+        );
+        let control = serde_json::to_value(Event::AgentNodeControl {
+            id,
+            task_id,
+            mode: AgentControlMode::Awaiting,
+        })
+        .unwrap();
+        assert_eq!(control["AgentNodeControl"]["mode"], "awaiting");
+        let approval = serde_json::to_value(Event::AgentNodeApproval {
+            id,
+            task_id,
+            call_id: "call_1".into(),
+            tool: "write_file".into(),
+            args: "{}".into(),
+            state: ApprovalState::Denied,
+        })
+        .unwrap();
+        assert_eq!(approval["AgentNodeApproval"]["state"], "denied");
+        assert_eq!(approval["AgentNodeApproval"]["call_id"], "call_1");
+
+        let back: Event = serde_json::from_value(control).unwrap();
+        assert!(matches!(
+            back,
+            Event::AgentNodeControl {
+                mode: AgentControlMode::Awaiting,
+                ..
+            }
+        ));
     }
 }

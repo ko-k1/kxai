@@ -196,6 +196,25 @@ mod tests {
                 task_id,
                 summary: "done".into(),
             },
+            Event::AgentNodeMessage {
+                id: agent_id,
+                task_id,
+                role: koteli_shared::event::AgentMessageRole::Human,
+                content: "also check the docs".into(),
+            },
+            Event::AgentNodeControl {
+                id: agent_id,
+                task_id,
+                mode: koteli_shared::event::AgentControlMode::Paused,
+            },
+            Event::AgentNodeApproval {
+                id: agent_id,
+                task_id,
+                call_id: "call_1".into(),
+                tool: "write_file".into(),
+                args: "{}".into(),
+                state: koteli_shared::event::ApprovalState::Pending,
+            },
         ] {
             assert!(filter.matches(&record(agent_id, event)));
         }
