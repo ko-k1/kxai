@@ -26,10 +26,11 @@ use koteli_application::daemon::{
     DaemonApplication, DaemonApplicationError, EventServiceError, EventStream, EventStreamFilter,
 };
 use koteli_protocol::{
-    DaemonStatusResult, EventFrame, EventGap, ProtocolErrorCode, SubmitTaskParams,
-    TaskCancelledResult, TaskCreatedResult, TaskRetriedResult, TaskSummary,
+    AgentSteeredResult, DaemonStatusResult, EventFrame, EventGap, ProtocolErrorCode,
+    SubmitTaskParams, TaskCancelledResult, TaskCreatedResult, TaskRetriedResult, TaskSummary,
 };
-use koteli_shared::id::TaskId;
+use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::message::AgentSteer;
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -137,6 +138,7 @@ fn router(state: HttpState) -> Router {
         .route("/api/tasks/{id}", get(get_task))
         .route("/api/tasks/{id}/cancel", post(cancel_task))
         .route("/api/tasks/{id}/retry", post(retry_task))
+        .route("/api/agents/{id}/steer", post(steer_agent))
         .route("/api/status", get(status_handler))
         .route("/api/events", get(event_stream_handler))
         // WHY this order: the last layer runs first, so a foreign origin is
@@ -400,6 +402,26 @@ async fn retry_task(
                 new_task_id: new_task_id.to_string(),
             })
         })
+        .map_err(ApiError::application)
+}
+
+async fn steer_agent(
+    State(state): State<HttpState>,
+    Path(id): Path<String>,
+    payload: Result<Json<AgentSteer>, JsonRejection>,
+) -> Result<Json<AgentSteeredResult>, ApiError> {
+    let Json(steer) = payload.map_err(ApiError::json)?;
+    let agent_id = id.parse::<AgentId>().map_err(|error| {
+        ApiError::application(DaemonApplicationError::InvalidInput(format!(
+            "invalid agent id: {error}"
+        )))
+    })?;
+    state
+        .application
+        .agents()
+        .steer(agent_id, steer)
+        .await
+        .map(Json)
         .map_err(ApiError::application)
 }
 
@@ -821,6 +843,56 @@ mod tests {
         let mut response = String::new();
         stream.read_to_string(&mut response).await.unwrap();
         response
+    }
+
+    async fn raw_json_post(address: std::net::SocketAddr, path: &str, body: &str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: {address}\r\n{BEARER}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).await.unwrap();
+        response
+    }
+
+    #[tokio::test]
+    async fn steering_refuses_an_agent_that_is_not_running_and_bad_actions() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let (shutdown_tx, shutdown) = watch::channel(false);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve_http(
+            listener,
+            application,
+            test_support::token(),
+            shutdown,
+        ));
+        let path = format!("/api/agents/{}/steer", AgentId::new());
+
+        let absent = raw_json_post(address, &path, r#"{"action":"interrupt"}"#).await;
+        assert!(absent.starts_with("HTTP/1.1 404"), "{absent}");
+        assert!(absent.contains("is not running"), "{absent}");
+
+        let empty_ask = raw_json_post(address, &path, r#"{"action":"ask","text":"  "}"#).await;
+        assert!(empty_ask.starts_with("HTTP/1.1 400"), "{empty_ask}");
+
+        let unknown = raw_json_post(address, &path, r#"{"action":"pause"}"#).await;
+        assert!(unknown.starts_with("HTTP/1.1 4"), "{unknown}");
+        assert!(!unknown.starts_with("HTTP/1.1 404"), "{unknown}");
+
+        let bad_id =
+            raw_json_post(address, "/api/agents/nope/steer", r#"{"action":"release"}"#).await;
+        assert!(bad_id.starts_with("HTTP/1.1 400"), "{bad_id}");
+
+        shutdown_tx.send(true).unwrap();
+        server.await.unwrap().unwrap();
+        runtime.shutdown().await.unwrap();
     }
 
     #[test]

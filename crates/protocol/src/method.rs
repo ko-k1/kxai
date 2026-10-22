@@ -21,6 +21,8 @@ pub enum RpcMethod {
     ListAgents,
     /// Stop an active agent.
     KillAgent,
+    /// Ask, interrupt, or take control of a running worker.
+    AgentSteer,
     /// List configured agent profiles.
     GetAgentProfiles,
     /// Run a non-streaming chat completion.
@@ -72,6 +74,7 @@ impl RpcMethod {
             Self::RetryTask => "retry_task",
             Self::ListAgents => "list_agents",
             Self::KillAgent => "kill_agent",
+            Self::AgentSteer => "agent.steer",
             Self::GetAgentProfiles => "get_agent_profiles",
             Self::ChatCompletion => "chat_completion",
             Self::ChatCompletionStream => "chat_completion_stream",
@@ -118,6 +121,7 @@ impl FromStr for RpcMethod {
             "retry_task" => Ok(Self::RetryTask),
             "list_agents" => Ok(Self::ListAgents),
             "kill_agent" => Ok(Self::KillAgent),
+            "agent.steer" => Ok(Self::AgentSteer),
             "get_agent_profiles" => Ok(Self::GetAgentProfiles),
             "chat_completion" => Ok(Self::ChatCompletion),
             "chat_completion_stream" => Ok(Self::ChatCompletionStream),
@@ -156,6 +160,7 @@ mod tests {
             RpcMethod::RetryTask,
             RpcMethod::ListAgents,
             RpcMethod::KillAgent,
+            RpcMethod::AgentSteer,
             RpcMethod::GetAgentProfiles,
             RpcMethod::ChatCompletion,
             RpcMethod::ChatCompletionStream,

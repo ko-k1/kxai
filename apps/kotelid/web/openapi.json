@@ -196,6 +196,77 @@
         }
       }
     },
+    "/api/agents/{id}/steer": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The agent ID, with or without the `agent-` prefix.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "post": {
+        "operationId": "steerAgent",
+        "summary": "Ask, interrupt, or take control of a running worker",
+        "description": "Puts the action in the worker's mailbox. The worker acts on it at its next model turn, tool call, or answer and reports through `AgentNodeMessage`, `AgentNodeControl`, and `AgentNodeApproval` events. A coordinator does not read steering actions.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "required": ["action", "text"],
+                    "properties": { "action": { "const": "ask" }, "text": { "type": "string", "maxLength": 16384 } }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["action"],
+                    "properties": { "action": { "enum": ["interrupt", "take_control", "release"] } }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["action", "call_id"],
+                    "properties": { "action": { "const": "approve" }, "call_id": { "type": "string" } }
+                  },
+                  {
+                    "type": "object",
+                    "required": ["action", "call_id"],
+                    "properties": {
+                      "action": { "const": "deny" },
+                      "call_id": { "type": "string" },
+                      "reason": { "type": "string" }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The action is in the worker's mailbox.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["agent_id", "task_id"],
+                  "properties": {
+                    "agent_id": { "type": "string" },
+                    "task_id": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/api/tasks/{id}/retry": {
       "parameters": [{ "$ref": "#/components/parameters/TaskId" }],
       "post": {
