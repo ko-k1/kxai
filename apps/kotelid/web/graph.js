@@ -1,6 +1,7 @@
-// Agent node graph for the dashboard: folds AgentNode* events into nodes and
-// lays them out as a top-down tree. Pure functions, no DOM, so `bun test`
-// can load it. Bounds and rules follow the TUI's GraphData
+// Agent node graph for the dashboard: folds agent and task events into
+// nodes, lays them out left to right, and does the canvas geometry (card
+// positions, wires, zoom). Pure functions, no DOM, so `bun test` can load
+// it. Bounds and rules follow the TUI's GraphData
 // (apps/tui/src/model/graph.rs).
 (function (root) {
   'use strict';
@@ -8,11 +9,18 @@
   const MAX_NODES = 256;
   const MAX_THINKING_STEPS = 100;
   const MAX_TOOL_CALLS = 100;
+  const MAX_TIMELINE = 300;
 
-  const NODE_WIDTH = 168;
-  const NODE_HEIGHT = 44;
-  const COLUMN_GAP = 24;
-  const ROW_GAP = 40;
+  // Card geometry, shared with the CSS in index.html.
+  const CARD_WIDTH = 240;
+  const CARD_HEIGHT = 140;
+  const CARD_HEADER = 36;
+  const PORT_ROW = 28;
+  const COLUMN_GAP = 96;
+  const ROW_GAP = 32;
+
+  const MIN_SCALE = 0.25;
+  const MAX_SCALE = 2;
 
   function createGraph() {
     return { nodes: [] };
@@ -51,6 +59,7 @@
     for (const node of graph.nodes) {
       if (node.taskId !== taskId || node.state === 'failed') continue;
       node.state = failed ? 'failed' : 'done';
+      pushBounded(node.timeline, { kind: 'state', state: node.state }, MAX_TIMELINE);
       changed = true;
     }
     return changed;
@@ -78,6 +87,8 @@
         thinkingSteps: [],
         toolCalls: [],
         output: null,
+        // Everything the agent did, in order, for the agent pane.
+        timeline: [],
       });
       return true;
     }
@@ -88,20 +99,25 @@
         if (!isText(payload.step)) return false;
         node.state = 'thinking';
         pushBounded(node.thinkingSteps, payload.step, MAX_THINKING_STEPS);
+        pushBounded(node.timeline, { kind: 'thinking', text: payload.step }, MAX_TIMELINE);
         return true;
-      case 'AgentNodeToolCall':
+      case 'AgentNodeToolCall': {
         if (!isText(payload.tool)) return false;
         node.state = 'tool';
-        pushBounded(node.toolCalls, {
+        const call = {
           tool: payload.tool,
           args: isText(payload.args) ? payload.args : '',
           result: isText(payload.result) ? payload.result : '',
-        }, MAX_TOOL_CALLS);
+        };
+        pushBounded(node.toolCalls, call, MAX_TOOL_CALLS);
+        pushBounded(node.timeline, { kind: 'tool', ...call }, MAX_TIMELINE);
         return true;
+      }
       case 'AgentNodeOutput':
         if (!isText(payload.summary)) return false;
         node.state = 'done';
         node.output = payload.summary;
+        pushBounded(node.timeline, { kind: 'output', text: payload.summary }, MAX_TIMELINE);
         return true;
       default:
         return false;
@@ -126,8 +142,9 @@
   }
 
   // Positions the nodes of one task (or all when `taskId` is null) as a tidy
-  // tree: leaves take one column each in spawn order, a parent is centred
-  // over its children. A node whose parent is not shown is a root.
+  // tree that grows to the right: leaves take one row each in spawn order, a
+  // parent is centred beside its children. A node whose parent is not shown
+  // is a root.
   function layout(graph, taskId) {
     const visible = taskId == null ? graph.nodes.slice() : taskNodes(graph, taskId);
     const byId = new Map(visible.map(node => [node.id, node]));
@@ -144,33 +161,31 @@
     const placed = [];
     const edges = [];
     const seen = new Set();
-    let nextColumn = 0;
-    let maxDepth = -1;
+    let nextRow = 0;
 
-    // Returns the node's column centre; `seen` breaks parent cycles, whose
+    // Returns the node's row centre; `seen` breaks parent cycles, whose
     // members no root reaches and which are laid out as roots below.
     function place(node, depth) {
       seen.add(node.id);
       const kids = children.get(node.id).filter(kid => !seen.has(kid.id));
       kids.forEach(kid => seen.add(kid.id));
-      let column;
+      let row;
       if (kids.length === 0) {
-        column = nextColumn;
-        nextColumn += 1;
+        row = nextRow;
+        nextRow += 1;
       } else {
-        const columns = kids.map(kid => {
+        const rows = kids.map(kid => {
           edges.push({ from: node.id, to: kid.id });
           return place(kid, depth + 1);
         });
-        column = (columns[0] + columns[columns.length - 1]) / 2;
+        row = (rows[0] + rows[rows.length - 1]) / 2;
       }
-      maxDepth = Math.max(maxDepth, depth);
       placed.push({
         node,
-        x: column * (NODE_WIDTH + COLUMN_GAP),
-        y: depth * (NODE_HEIGHT + ROW_GAP),
+        x: depth * (CARD_WIDTH + COLUMN_GAP),
+        y: row * (CARD_HEIGHT + ROW_GAP),
       });
-      return column;
+      return row;
     }
 
     for (const node of roots) place(node, 0);
@@ -180,19 +195,96 @@
 
     const order = new Map(visible.map((node, index) => [node.id, index]));
     placed.sort((a, b) => order.get(a.node.id) - order.get(b.node.id));
+    return { nodes: placed, edges };
+  }
+
+  // Card positions for a layout: a card the user placed keeps its place, a
+  // new card takes its layout position.
+  function placeCards(view, saved) {
+    const positions = new Map();
+    for (const { node, x, y } of view.nodes) {
+      const kept = saved && saved[node.id];
+      positions.set(node.id, kept && Number.isFinite(kept.x) && Number.isFinite(kept.y)
+        ? { x: kept.x, y: kept.y }
+        : { x, y });
+    }
+    return positions;
+  }
+
+  // Where a wire leaves its parent (the `spawn` port, right edge) and enters
+  // the child (the `parent` port, left edge). A collapsed card keeps its
+  // ports on the header.
+  function portY(collapsed) {
+    return collapsed ? CARD_HEADER / 2 : CARD_HEADER + PORT_ROW / 2;
+  }
+
+  function wireEnds(parentPos, childPos, parentCollapsed, childCollapsed) {
     return {
-      nodes: placed,
-      edges,
-      width: nextColumn === 0 ? 0 : nextColumn * (NODE_WIDTH + COLUMN_GAP) - COLUMN_GAP,
-      height: maxDepth < 0 ? 0 : (maxDepth + 1) * (NODE_HEIGHT + ROW_GAP) - ROW_GAP,
-      nodeWidth: NODE_WIDTH,
-      nodeHeight: NODE_HEIGHT,
+      from: { x: parentPos.x + CARD_WIDTH, y: parentPos.y + portY(parentCollapsed) },
+      to: { x: childPos.x, y: childPos.y + portY(childCollapsed) },
     };
   }
 
+  // A cubic curve that leaves and enters horizontally, and its midpoint.
+  function wirePath(from, to) {
+    const reach = Math.max(48, Math.abs(to.x - from.x) / 2);
+    const c1 = { x: from.x + reach, y: from.y };
+    const c2 = { x: to.x - reach, y: to.y };
+    const mid = {
+      x: 0.125 * from.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * to.x,
+      y: 0.125 * from.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * to.y,
+    };
+    return { d: `M${from.x},${from.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${to.x},${to.y}`, mid };
+  }
+
+  function clampScale(scale) {
+    return Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+  }
+
+  // Zooms `view` ({x, y, scale}: screen = world * scale + pan) by `factor`,
+  // keeping the world point under the screen point (px, py) in place.
+  function zoomAt(view, factor, px, py) {
+    const scale = clampScale(view.scale * factor);
+    const worldX = (px - view.x) / view.scale;
+    const worldY = (py - view.y) / view.scale;
+    return { x: px - worldX * scale, y: py - worldY * scale, scale };
+  }
+
+  // The view that shows every card in a viewport, never above 1:1.
+  function fitView(positions, width, height, padding = 32) {
+    if (positions.size === 0 || width <= 0 || height <= 0) return { x: padding, y: padding, scale: 1 };
+    let minX = Infinity; let minY = Infinity; let maxX = -Infinity; let maxY = -Infinity;
+    for (const { x, y } of positions.values()) {
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      maxX = Math.max(maxX, x + CARD_WIDTH);
+      maxY = Math.max(maxY, y + CARD_HEIGHT);
+    }
+    const scale = clampScale(Math.min(
+      1,
+      (width - padding * 2) / (maxX - minX),
+      (height - padding * 2) / (maxY - minY),
+    ));
+    return {
+      x: (width - (maxX - minX) * scale) / 2 - minX * scale,
+      y: (height - (maxY - minY) * scale) / 2 - minY * scale,
+      scale,
+    };
+  }
+
+  // Cuts from the middle: sibling workers share the parent's description and
+  // differ at the end, where their target is.
+  function middleTruncate(text, max) {
+    if (text.length <= max) return text;
+    const keep = max - 1;
+    return text.slice(0, Math.ceil(keep / 2)) + '…' + text.slice(text.length - Math.floor(keep / 2));
+  }
+
   const api = {
-    MAX_NODES, MAX_THINKING_STEPS, MAX_TOOL_CALLS,
+    MAX_NODES, MAX_THINKING_STEPS, MAX_TOOL_CALLS, MAX_TIMELINE,
+    CARD_WIDTH, CARD_HEIGHT, CARD_HEADER, PORT_ROW, MIN_SCALE, MAX_SCALE,
     createGraph, applyEvent, layout, sameTask, bareTaskId,
+    placeCards, wireEnds, wirePath, zoomAt, fitView, clampScale, middleTruncate,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.KoteliGraph = api;

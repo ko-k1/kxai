@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **Agent canvas in the web dashboard** (`apps/kotelid/web/graph.js`,
+  `apps/kotelid/web/index.html`): the agent graph becomes a canvas of cards with `parent` and
+  `spawn` ports and state-coloured wires, laid out left to right. Drag a card to move it,
+  drag empty space to pan, scroll to zoom, and use `Fit` and `Re-layout`; arrow keys move a
+  focused card. Cards collapse, the selected one gets a toolbar (center, collapse, cancel,
+  retry, open agent), and opening a card shows the agent pane with everything the agent did
+  in order. Placed cards, collapsed cards, and the view are kept per task for the browser
+  tab.
 - **Agent graph in the web dashboard** (`apps/kotelid/web/graph.js`,
   `apps/kotelid/web/index.html`, `apps/kotelid/src/http.rs`): a task's detail panel gets
   `Events | Graph` tabs and the sidebar an `Agents` button. Agent nodes are drawn as an SVG

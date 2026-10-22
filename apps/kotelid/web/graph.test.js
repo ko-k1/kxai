@@ -118,7 +118,7 @@ describe('applyEvent', () => {
 });
 
 describe('layout', () => {
-  test('children sit one row below their parent, which is centred over them', () => {
+  test('children sit one column right of their parent, which is centred beside them', () => {
     const graph = createGraph();
     spawn(graph, 'root');
     spawn(graph, 'left', 'root');
@@ -128,10 +128,10 @@ describe('layout', () => {
     const root = position(view, 'root');
     const left = position(view, 'left');
     const right = position(view, 'right');
-    expect(left.y).toBeGreaterThan(root.y);
-    expect(left.y).toBe(right.y);
-    expect(right.x).toBeGreaterThan(left.x);
-    expect(root.x).toBe((left.x + right.x) / 2);
+    expect(left.x).toBeGreaterThan(root.x);
+    expect(left.x).toBe(right.x);
+    expect(right.y).toBeGreaterThan(left.y);
+    expect(root.y).toBe((left.y + right.y) / 2);
     expect(view.edges).toEqual([{ from: 'root', to: 'left' }, { from: 'root', to: 'right' }]);
   });
 
@@ -154,7 +154,7 @@ describe('layout', () => {
     expect(layout(graph, TASK_A).nodes.map(p => p.node.id)).toEqual(['coordinator', 'child', 'grandchild']);
     // The child's own task shows its subtree, not its parent.
     expect(layout(graph, TASK_B).nodes.map(p => p.node.id)).toEqual(['child', 'grandchild', 'stranger']);
-    expect(position(layout(graph, TASK_B), 'child').y).toBe(0);
+    expect(position(layout(graph, TASK_B), 'child').x).toBe(0);
   });
 
   test('a child whose parent was evicted becomes a root', () => {
@@ -165,7 +165,7 @@ describe('layout', () => {
     expect(graph.nodes.some(node => node.id === 'parent')).toBe(false);
 
     const view = layout(graph, null);
-    expect(position(view, 'child').y).toBe(0);
+    expect(position(view, 'child').x).toBe(0);
     expect(view.edges).toEqual([]);
   });
 
@@ -178,8 +178,105 @@ describe('layout', () => {
     expect(view.edges).toHaveLength(1);
   });
 
-  test('an empty graph has no size', () => {
+  test('an empty graph lays out nothing', () => {
     const view = layout(createGraph(), null);
-    expect(view).toMatchObject({ nodes: [], edges: [], width: 0, height: 0 });
+    expect(view).toEqual({ nodes: [], edges: [] });
+  });
+});
+
+describe('timeline', () => {
+  test('keeps what an agent did in order, ending with its task', () => {
+    const graph = createGraph();
+    spawn(graph, 'a');
+    applyEvent(graph, 'AgentNodeThinking', { id: 'a', step: 'plan' });
+    applyEvent(graph, 'AgentNodeToolCall', { id: 'a', tool: 'read_file', args: '{}', result: 'ok' });
+    applyEvent(graph, 'AgentNodeOutput', { id: 'a', summary: 'done it' });
+    applyEvent(graph, 'TaskFailed', [TASK_A, {}]);
+    expect(graph.nodes[0].timeline).toEqual([
+      { kind: 'thinking', text: 'plan' },
+      { kind: 'tool', tool: 'read_file', args: '{}', result: 'ok' },
+      { kind: 'output', text: 'done it' },
+      { kind: 'state', state: 'failed' },
+    ]);
+  });
+
+  test('drops the oldest entry past its limit', () => {
+    const graph = createGraph();
+    spawn(graph, 'a');
+    for (let i = 0; i <= KoteliGraph.MAX_TIMELINE; i += 1) {
+      applyEvent(graph, 'AgentNodeThinking', { id: 'a', step: `s${i}` });
+    }
+    const timeline = graph.nodes[0].timeline;
+    expect(timeline).toHaveLength(KoteliGraph.MAX_TIMELINE);
+    expect(timeline[0].text).toBe('s1');
+  });
+});
+
+describe('canvas geometry', () => {
+  const { placeCards, wireEnds, wirePath, zoomAt, fitView, middleTruncate,
+    CARD_WIDTH, CARD_HEADER, MIN_SCALE, MAX_SCALE } = KoteliGraph;
+
+  test('a placed card keeps its place and a new card takes its layout position', () => {
+    const graph = createGraph();
+    spawn(graph, 'root');
+    spawn(graph, 'moved', 'root');
+    spawn(graph, 'fresh', 'root');
+    const view = layout(graph, null);
+    const positions = placeCards(view, { moved: { x: 900, y: -40 }, gone: { x: 1, y: 1 } });
+    expect(positions.get('moved')).toEqual({ x: 900, y: -40 });
+    expect(positions.get('fresh')).toEqual({ x: position(view, 'fresh').x, y: position(view, 'fresh').y });
+    expect(positions.has('gone')).toBe(false);
+  });
+
+  test('a saved position that is not a number is ignored', () => {
+    const graph = createGraph();
+    spawn(graph, 'a');
+    const positions = placeCards(layout(graph, null), { a: { x: 'left', y: 3 } });
+    expect(positions.get('a')).toEqual({ x: 0, y: 0 });
+  });
+
+  test('a wire runs from the parent right edge to the child left edge and follows moves', () => {
+    const ends = wireEnds({ x: 0, y: 0 }, { x: 400, y: 200 }, false, false);
+    expect(ends.from.x).toBe(CARD_WIDTH);
+    expect(ends.to.x).toBe(400);
+    expect(ends.from.y).toBe(ends.to.y - 200);
+    const collapsed = wireEnds({ x: 0, y: 0 }, { x: 400, y: 200 }, true, true);
+    expect(collapsed.from.y).toBe(CARD_HEADER / 2);
+
+    const { d, mid } = wirePath(ends.from, ends.to);
+    expect(d.startsWith(`M${ends.from.x},${ends.from.y} C`)).toBe(true);
+    expect(d.endsWith(`${ends.to.x},${ends.to.y}`)).toBe(true);
+    expect(mid.x).toBeCloseTo((ends.from.x + ends.to.x) / 2);
+    expect(mid.y).toBeCloseTo((ends.from.y + ends.to.y) / 2);
+  });
+
+  test('zoom keeps the point under the cursor and stays within its bounds', () => {
+    const view = { x: 10, y: 20, scale: 1 };
+    const zoomed = zoomAt(view, 1.5, 110, 220);
+    expect(zoomed.scale).toBe(1.5);
+    expect((110 - zoomed.x) / zoomed.scale).toBeCloseTo((110 - view.x) / view.scale);
+    expect((220 - zoomed.y) / zoomed.scale).toBeCloseTo((220 - view.y) / view.scale);
+    expect(zoomAt(view, 100, 0, 0).scale).toBe(MAX_SCALE);
+    expect(zoomAt(view, 0.001, 0, 0).scale).toBe(MIN_SCALE);
+  });
+
+  test('fit shows every card without enlarging past 1:1', () => {
+    const positions = new Map([['a', { x: 0, y: 0 }], ['b', { x: 2000, y: 1000 }]]);
+    const fitted = fitView(positions, 800, 600);
+    expect(fitted.scale).toBeLessThan(1);
+    const right = 2000 * fitted.scale + fitted.x + CARD_WIDTH * fitted.scale;
+    expect(fitted.x).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(800);
+
+    expect(fitView(new Map([['a', { x: 0, y: 0 }]]), 4000, 4000).scale).toBe(1);
+    expect(fitView(new Map(), 800, 600)).toEqual({ x: 32, y: 32, scale: 1 });
+  });
+
+  test('middle truncation keeps both ends', () => {
+    expect(middleTruncate('short', 10)).toBe('short');
+    const cut = middleTruncate('touch both files — src/lib.rs', 22);
+    expect(cut).toHaveLength(22);
+    expect(cut.startsWith('touch both')).toBe(true);
+    expect(cut.endsWith('src/lib.rs')).toBe(true);
   });
 });

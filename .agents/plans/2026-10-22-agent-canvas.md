@@ -152,3 +152,12 @@ tmux), stopped with SIGTERM.
 
 - 2026-10-22 — plan drafted on `feat/agent-canvas` (stacked on
   `feat/web-graph`, #33). Next: agreement.
+- 2026-10-22 — agreed as drafted. G1 built. Changes from the draft: the
+  pane has no composer until G2; dragging a card selects it and raises it,
+  because a new card can take its tree slot under a placed card; card titles
+  are cut from the middle to the measured header width. Verified: `bun
+  test` 24 pass; headless Chromium over CDP with real mouse and key input
+  against a test daemon: drag (200, 120 px), placed card unmoved by a live
+  task, pan, wheel zoom, select, toolbar collapse, arrow key (16 px), reload
+  restores position and collapse, re-layout, no title clipped, no console
+  errors. Next: G2.
