@@ -5,6 +5,14 @@ use crate::update::reducer::{Action, dispatch};
 pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
     use crossterm::event::{KeyCode, KeyModifiers};
 
+    // The canvas and its pane take their keys first; typing in the pane never
+    // reaches the task menu.
+    if matches!(app.mode, Mode::Graph(_))
+        && let Some(effects) = crate::update::graph::on_key(app, key)
+    {
+        return crate::update::reducer::run_effects(app, effects);
+    }
+
     if matches!(
         app.mode,
         Mode::TaskList | Mode::TaskDetail(_) | Mode::Graph(_)
@@ -33,6 +41,12 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
 
 pub fn on_mouse(app: &mut App, event: &crossterm::event::MouseEvent) {
     use crossterm::event::MouseEventKind;
+
+    if matches!(app.mode, Mode::Graph(_)) {
+        let effects = crate::update::graph::on_mouse(app, event);
+        crate::update::reducer::run_effects(app, effects);
+        return;
+    }
 
     match event.kind {
         MouseEventKind::ScrollUp => {

@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **Agent canvas in the TUI** (`apps/tui/src/model/graph.rs`, `apps/tui/src/model/graph/canvas.rs`,
+  `apps/tui/src/view/tasks/graph.rs`, `apps/tui/src/update/graph.rs`): the graph view (`g`) becomes
+  a canvas of box-drawn agent cards with ports and elbow wires. Drag cards with the mouse, drag
+  empty space or scroll to pan, move the selected card with `H`/`J`/`K`/`L`, collapse it with `z`,
+  and return to the tree with `0`. Enter or a click opens the agent pane: its conversation,
+  steps, tool calls, and approvals, and for a running worker a composer (Enter asks) and Alt+i /
+  Alt+c / Alt+r / Alt+a / Alt+d to interrupt, take control, release, approve, or deny. A card whose
+  worker waits says `needs you`, and a task's end settles its cards as done or failed. This
+  replaces the expand/collapse node list.
 - **Steer a running worker** (`crates/agents/src/worker/steering.rs`, `crates/core/src/tool_loop.rs`,
   `crates/core/src/message.rs`, `crates/application/src/daemon/agents.rs`, `apps/kotelid/web/`): the
   new `agent.steer` RPC and `POST /api/agents/{id}/steer` let a human ask a code worker something,

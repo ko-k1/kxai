@@ -79,21 +79,38 @@ Each consumer builds its own graph model from the event stream. No
 
 ### TUI (koteli)
 
-Current behavior:
+Current behavior (`apps/tui/src/model/graph.rs` and `graph/canvas.rs` for
+the model and geometry, `view/tasks/graph.rs`, `update/graph.rs`):
 
-- up/down or `j`/`k` selects nodes;
-- Enter expands or collapses the selected node;
-- expanded nodes show:
-  - Thinking context panel
-  - Tool call history panel
-  - Output panel
-- Esc returns to the task list;
-- a task-scoped graph filters nodes by task ID;
-- live updates arrive through the daemon TCP event subscription;
-- the graph retains at most 256 nodes, 100 thinking steps per node, and 100
-  tool calls per node;
-- states are `Thinking`, `ToolCalling`, and `Completed`. Failed/waiting graph
-  states are not represented yet.
+- `g` from the task menus opens the canvas: box-drawn cards (title, node
+  label, state, newest step, and step and tool counts on the bottom border)
+  with a `parent` port `●` on the left border and a `spawn` port on the
+  right, and elbow wires from a parent's `spawn` port to its children's
+  `parent` ports, coloured by the child's state; cards start in a tree that
+  grows to the right;
+- the mouse drags a card (which selects it and raises it), drags empty
+  canvas to pan, and scrolls (Shift for sideways); a click opens the agent
+  pane. Keys: `j`/`k` select, Enter opens the pane, `H`/`J`/`K`/`L` move
+  the selected card, `h`/`l`/←/→ and PgUp/PgDn pan, `z` collapses the card,
+  `0` returns to the tree layout, Tab moves between canvas and pane, Esc
+  closes the pane and then returns to chat;
+- placed cards, collapsed cards, and the view are kept per task (or for the
+  whole graph) for the TUI session;
+- the agent pane on the right shows the agent's conversation, thinking,
+  tool calls, approvals, output, and steering, newest at the bottom (PgUp
+  and PgDn scroll it). For a running worker it steers
+  ([steering](../agents/interaction-model.md#steering-a-worker)): typing
+  writes to the composer and Enter sends `ask` (Shift+Enter breaks the
+  line), Alt+i interrupts, Alt+c takes control, Alt+r releases, and Alt+a
+  and Alt+d approve or deny the call that waits (the draft is the reason).
+  The pane says a control was sent until the worker's mode changes. A card
+  whose worker waits for a human gets a heavy border and says `needs you`;
+- a task-scoped canvas holds the task's nodes and their descendants;
+- live updates arrive through the daemon TCP event subscription, and a
+  task's end settles its nodes as done or failed; the TUI does not replay
+  history, so agents of tasks that ran before it started are not shown;
+- the graph retains at most 256 nodes, 100 thinking steps, 100 tool calls,
+  and 300 pane entries per node.
 
 ### Web Dashboard
 

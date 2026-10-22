@@ -63,6 +63,14 @@ impl DaemonHandle {
                 | Event::TaskStarted(_)
                 | Event::TaskCompleted(_, _)
                 | Event::TaskFailed(_, _) => {
+                    // A task's end settles its graph nodes, as the web does.
+                    match &frame.event.event {
+                        Event::TaskCompleted(task_id, result) => {
+                            tasks.graph.settle_task(*task_id, result.is_err());
+                        }
+                        Event::TaskFailed(task_id, _) => tasks.graph.settle_task(*task_id, true),
+                        _ => {}
+                    }
                     self.auto_refresh_now();
                 }
                 Event::AIThinkStarted { .. } => {
@@ -102,6 +110,24 @@ impl DaemonHandle {
                 }
                 Event::AgentNodeOutput { id, summary, .. } => {
                     tasks.graph.set_output(*id, summary);
+                }
+                Event::AgentNodeMessage {
+                    id, role, content, ..
+                } => {
+                    tasks.graph.add_message(*id, *role, content);
+                }
+                Event::AgentNodeControl { id, mode, .. } => {
+                    tasks.graph.set_control(*id, *mode);
+                }
+                Event::AgentNodeApproval {
+                    id,
+                    call_id,
+                    tool,
+                    args,
+                    state,
+                    ..
+                } => {
+                    tasks.graph.set_approval(*id, call_id, tool, args, *state);
                 }
                 _ => {
                     let s = frame

@@ -86,13 +86,13 @@ and is no longer tracked.
 | `AgentNodeThinking` event | 🟢 Done | Published after each AI think turn and carries `task_id` for task filters. |
 | `AgentNodeToolCall` event | 🟢 Done | Published per tool execution and carries `task_id` for task filters. |
 | `AgentNodeOutput` event | 🟢 Done | Published on agent completion and carries `task_id` for task filters. |
-| `Mode::Graph` in koteli | 🟡 Partial | TUI renders live agent nodes with task-scoped navigation. |
-| Web dashboard canvas/SVG graph | 🟢 Done | Draggable agent cards with ports and wires on a pannable, zoomable canvas, per task and across tasks; read-only agent pane; live over SSE, rebuilt from retained history on load. |
-| Agent steering (ask, interrupt, take control) | 🟢 Done | `agent.steer` and `POST /api/agents/{id}/steer`; workers act at tool-loop boundaries; the web agent pane drives it. The TUI and CLI cannot steer yet; coordinators ignore steering. |
+| `Mode::Graph` in koteli | 🟢 Done | Canvas of draggable agent cards with ports and wires, mouse and key panning, and an agent pane that steers workers. It shows only agents seen live; no history replay. |
+| Web dashboard canvas/SVG graph | 🟢 Done | Draggable agent cards with ports and wires on a pannable, zoomable canvas, per task and across tasks; an agent pane that steers workers; live over SSE, rebuilt from retained history on load. |
+| Agent steering (ask, interrupt, take control) | 🟢 Done | `agent.steer` and `POST /api/agents/{id}/steer`; workers act at tool-loop boundaries; the web and TUI agent panes drive it; the CLI cannot steer; coordinators ignore steering. |
 | gpui graph view in koteli-gui | ❌ Not started | The GUI task client builds and is model/gateway tested, but it has no graph renderer. |
 | AgentNodeStore (in-memory graph state) | 🟡 Partial | TUI accumulates graph state locally; shared store/API not implemented. |
-| Expandable detail panels | 🟡 Partial | TUI nodes expand/collapse; web cards collapse and open an agent pane; the GUI has none. |
-| Live arrow-key navigation | 🟡 Partial | TUI supports arrow keys; web cards are reached with Tab, opened with Enter, and moved with arrow keys; the GUI has none. |
+| Expandable detail panels | 🟡 Partial | TUI and web cards collapse and open an agent pane; the GUI has none. |
+| Live arrow-key navigation | 🟡 Partial | TUI selects with j/k and moves cards with H/J/K/L; web cards are reached with Tab, opened with Enter, and moved with arrow keys; the GUI has none. |
 
 ## Workflow Pipeline (aspirational: docs/core/workflow.md)
 

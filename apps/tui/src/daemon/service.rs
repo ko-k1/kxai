@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use koteli_client::{DaemonClient, EventStream};
 use koteli_protocol::{DaemonStatusResult, EventFrame, SubmitTaskParams, TaskSummary};
-use koteli_shared::id::TaskId;
+use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::message::AgentSteer;
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
 
@@ -19,6 +20,10 @@ pub(super) enum DaemonCommand {
         targets: Vec<String>,
     },
     Refresh,
+    Steer {
+        agent_id: AgentId,
+        steer: AgentSteer,
+    },
 }
 
 impl DaemonCommand {
@@ -28,6 +33,7 @@ impl DaemonCommand {
             Self::Retry(_) => "retry task",
             Self::Submit { .. } => "submit task",
             Self::Refresh => "refresh daemon",
+            Self::Steer { .. } => "steer agent",
         }
     }
 }
@@ -168,6 +174,12 @@ impl DaemonService {
         let result = match command {
             DaemonCommand::Cancel(id) => client.lock().await.cancel_task(&id).await.map(|_| None),
             DaemonCommand::Retry(id) => client.lock().await.retry_task(&id).await.map(|_| None),
+            DaemonCommand::Steer { agent_id, steer } => client
+                .lock()
+                .await
+                .steer_agent(&agent_id, steer)
+                .await
+                .map(|_| None),
             DaemonCommand::Submit {
                 description,
                 targets,
