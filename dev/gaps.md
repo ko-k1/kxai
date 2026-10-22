@@ -28,7 +28,7 @@ Future behavior explicitly. This ledger lists the remaining features that are
 | Code worker agent | 🟢 Done | `CodeWorkerAgent` executes validated one-writable-file tasks through an injected `SamplingBackend`, uses the shared tool loop and a capability-scoped repository, and reports deterministic changes. No generic/mock worker alias remains. |
 | Reviewer / Planner / Tester agents | ⚪ Design | Reviewer and Planner role values exist, but no dedicated production behaviors do; Tester is not a role. |
 | Agent lifecycle FSM (9 states) | 🟡 Partial | `AgentState` validates nine transitions in the core model, but runtime execution is governed by `TaskState` and does not drive the full agent FSM. |
-| Suspension mechanism | ⚪ Design | No agent suspension exists. Cancellation sends shutdown message; no resume/pause. |
+| Suspension mechanism | 🟡 Partial | A human can pause a code worker (`agent.steer` interrupt) and resume it; the wait is off the task deadline and bounded at 30 minutes. The runtime never suspends agents itself, and `Suspended` states stay unused. |
 | Spawn conditions (complexity, impact) | ⚪ Design | All tasks are treated equally; no complexity scoring. |
 
 ## Memory (design: docs/semantic/semantic-memory.md)
@@ -88,7 +88,7 @@ and is no longer tracked.
 | `AgentNodeOutput` event | 🟢 Done | Published on agent completion and carries `task_id` for task filters. |
 | `Mode::Graph` in koteli | 🟡 Partial | TUI renders live agent nodes with task-scoped navigation. |
 | Web dashboard canvas/SVG graph | 🟢 Done | Draggable agent cards with ports and wires on a pannable, zoomable canvas, per task and across tasks; read-only agent pane; live over SSE, rebuilt from retained history on load. |
-| Agent steering (ask, interrupt, take control) | ⚪ Design | Planned in `.agents/plans/2026-10-22-agent-canvas.md` (G2); workers drop every mailbox message but `Shutdown` today. |
+| Agent steering (ask, interrupt, take control) | 🟢 Done | `agent.steer` and `POST /api/agents/{id}/steer`; workers act at tool-loop boundaries; the web agent pane drives it. The TUI and CLI cannot steer yet; coordinators ignore steering. |
 | gpui graph view in koteli-gui | ❌ Not started | The GUI task client builds and is model/gateway tested, but it has no graph renderer. |
 | AgentNodeStore (in-memory graph state) | 🟡 Partial | TUI accumulates graph state locally; shared store/API not implemented. |
 | Expandable detail panels | 🟡 Partial | TUI nodes expand/collapse; web cards collapse and open an agent pane; the GUI has none. |

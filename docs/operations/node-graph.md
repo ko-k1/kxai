@@ -59,6 +59,9 @@ Consumers accumulate events into their own graph representation. The event types
 | `AgentNodeThinking` | `id`, `task_id`, `step` | `CodeWorkerAgent` observer | Thinking step added per model turn |
 | `AgentNodeToolCall` | `id`, `task_id`, `tool`, `args`, `result` | `CodeWorkerAgent` observer | Tool call recorded after execution |
 | `AgentNodeOutput` | `id`, `task_id`, `summary` | Runtime | Agent produced final output |
+| `AgentNodeMessage` | `id`, `task_id`, `role`, `content` | `CodeWorkerAgent` | One conversation message: the task prompt (`task`), a turn's content (`assistant`), or a steering message (`human`); at most 16 KiB of text |
+| `AgentNodeControl` | `id`, `task_id`, `mode` | `CodeWorkerAgent` | Steering mode changed ([steering](../agents/interaction-model.md#steering-a-worker)) |
+| `AgentNodeApproval` | `id`, `task_id`, `call_id`, `tool`, `args`, `state` | `CodeWorkerAgent` | A controlled worker's tool call is `pending`, `approved`, or `denied` |
 
 ### Future Event Types (not yet implemented)
 
@@ -120,10 +123,15 @@ Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
   task, and open agent;
 - clicking a card, or Enter or Space on a focused card, opens the agent pane
   on the right: everything the agent did in order (thinking steps, tool
-  calls with arguments and results, output, and its task's end), at most
-  300 entries. The pane only shows; asking, interrupting, and taking
-  control are planned in
-  [the agent canvas plan](../../.agents/plans/2026-10-22-agent-canvas.md);
+  calls with arguments and results, its conversation and steering, output,
+  and its task's end), at most 300 entries;
+- for a running worker the pane steers it
+  ([steering](../agents/interaction-model.md#steering-a-worker)): a composer
+  sends `ask` (Enter sends, Shift+Enter breaks the line), `Interrupt`,
+  `Take control`, and `Release` buttons follow its mode, and a tool call
+  waiting for a decision shows `Approve` and `Deny` with an optional reason.
+  A card whose worker waits for a human says `needs you`. A coordinator
+  takes no messages; its pane says to open one of its workers;
 - states are `thinking`, `calling tools`, `done`, and `failed`. Besides the
   `AgentNode*` events, the end of a node's task settles it: `TaskFailed`, or
   `TaskCompleted` with an error, marks it failed even after its output, and
