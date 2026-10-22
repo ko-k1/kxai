@@ -1,6 +1,6 @@
 # TUI render blocks switch-over (ADR-0011 P1)
 
-Status: in progress — 2026-10-21 (P1a–P1c done; P1d waits on the width probe)
+Status: complete — 2026-10-22 (P1a–P1d done)
 
 ## Goal
 
@@ -126,3 +126,6 @@ thoughts, stream an answer, resize.
   each equal or better than the old renderer. Benches: final large 0.51 ms,
   stream 5.53 ms, restore 32 answers 2.53 ms, resize 32 answers 2.50 ms.
   Next: P1d once the width probe answers are recorded, then P2.
+- 2026-10-22 — P1d done on `feat/tui-width-profile`, with the profile
+  measured at startup instead of inferred; see
+  [`2026-10-22-tui-width-profile.md`](2026-10-22-tui-width-profile.md).

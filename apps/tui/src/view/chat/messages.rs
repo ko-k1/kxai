@@ -78,12 +78,7 @@ pub(super) fn render_assistant_blocks(
     let width = avail
         .saturating_sub(ASSISTANT_PREFIX.chars().count())
         .max(1);
-    let mut layout = parts.layout(
-        text,
-        width,
-        mode,
-        crate::render::TerminalWidthProfile::default(),
-    );
+    let mut layout = parts.layout(text, width, mode, crate::render::active_profile());
     if layout.lines.is_empty() {
         layout.lines.push(crate::render::RenderedLine::default());
     }
@@ -110,12 +105,8 @@ pub(super) fn render_tool_output_block(
 
     // Indented and set apart like a tool call's body (`tool_body_inset`).
     let (indent, width) = super::tool_calls::tool_body_inset(avail.max(4));
-    let output = crate::render::tool_output_layout(
-        text,
-        succeeded,
-        width,
-        crate::render::TerminalWidthProfile::default(),
-    );
+    let output =
+        crate::render::tool_output_layout(text, succeeded, width, crate::render::active_profile());
     let blank = || BlockLayout::chrome(vec![Line::default()]);
     let mut layout = blank();
     layout.append(if indent > 0 {
@@ -130,9 +121,7 @@ pub(super) fn render_tool_output_block(
 /// A prompt on the user Surface (ADR-0011): the `> ` marker and padding are
 /// chrome, the typed text is the projection.
 pub(super) fn render_user_block(text: &str, avail: usize) -> crate::render::BlockLayout {
-    use crate::render::{
-        BlockLayout, Cell, Surface, TerminalWidthProfile, push_grapheme, wrap_graphemes,
-    };
+    use crate::render::{BlockLayout, Cell, Surface, push_grapheme, wrap_graphemes};
     use unicode_segmentation::UnicodeSegmentation;
 
     let styles = user_styles();
@@ -161,7 +150,7 @@ pub(super) fn render_user_block(text: &str, avail: usize) -> crate::render::Bloc
                 grapheme,
                 styles.content,
                 start..projection.len(),
-                TerminalWidthProfile::default(),
+                crate::render::active_profile(),
             );
         }
         projection.push('\n');
@@ -189,7 +178,7 @@ pub(super) fn render_thought_block(
     live: Option<LiveThought>,
     parts: &mut crate::render::MarkdownLayoutCache,
 ) -> crate::render::BlockLayout {
-    use crate::render::{BlockLayout, RenderedLine, TerminalWidthProfile, markdown_projection};
+    use crate::render::{BlockLayout, RenderedLine, markdown_projection};
 
     let mode = if duration.is_none() {
         markdown::MarkdownRenderMode::Streaming
@@ -206,7 +195,7 @@ pub(super) fn render_thought_block(
     let width = avail.saturating_sub(ASSISTANT_RAIL.chars().count()).max(1);
     let rail_style = Style::default().fg(theme().muted);
     let mut body = parts
-        .layout(text, width, mode, TerminalWidthProfile::default())
+        .layout(text, width, mode, crate::render::active_profile())
         .prefixed(|_| Span::styled(ASSISTANT_RAIL, rail_style));
     body.lines.insert(0, heading);
     body
@@ -214,7 +203,7 @@ pub(super) fn render_thought_block(
 
 /// The footer (ADR-0011): its text is selectable, so an error can be copied.
 pub(super) fn render_footer_block(text: &str, avail: usize) -> crate::render::BlockLayout {
-    use crate::render::{BlockLayout, TerminalWidthProfile, push_grapheme, wrap_words};
+    use crate::render::{BlockLayout, push_grapheme, wrap_words};
     use unicode_segmentation::UnicodeSegmentation;
 
     let mut projection = String::new();
@@ -228,7 +217,7 @@ pub(super) fn render_footer_block(text: &str, avail: usize) -> crate::render::Bl
                 grapheme,
                 style,
                 start..projection.len(),
-                TerminalWidthProfile::default(),
+                crate::render::active_profile(),
             );
         }
     }

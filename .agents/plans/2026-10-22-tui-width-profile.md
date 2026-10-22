@@ -1,6 +1,6 @@
 # TUI Terminal Width Profile detection (ADR-0011 P1d)
 
-Status: proposed — 2026-10-22
+Status: complete — 2026-10-22 (other terminals still to be probed by the user)
 
 ## Goal
 
@@ -132,3 +132,18 @@ fallback is rare and fill the ADR's record.
 
 - 2026-10-22 — plan drafted on `feat/tui-width-profile` after the tmux probe
   run above. Next: agreement.
+- 2026-10-22 — agreed ("go ahead") and done. Gate passed (10 steps); 594
+  bin tests (6 new). Real terminal (tmux 3.7c, isolated `HOME`, test daemon
+  on 42237): with `variation-selector-always-wide on` the log read
+  `measured=Some(2) profile=PerCluster` and the prompt drew `go ▶️ next`;
+  with it `off`, `measured=Some(1) profile=PerCodePoint` and the prompt drew
+  a one-cell `go ▶ next` on an aligned row.
+  Deviations from the plan:
+  - The profile is per thread, as `theme()` is, not a `OnceLock`, so tests
+    that set one cannot leak it; the UI draws on the thread that measured.
+    Unset (tests, headless renders) it stays `PerCluster`.
+  - The test fake answers 2 cells unless a test says otherwise, so the
+    existing session tests leave the thread as an unmeasured one.
+  Not covered: the tab title row is outside the transcript and keeps
+  ratatui's widths (the width guard keeps it from corrupting); Windows and
+  the other terminals' probe runs.

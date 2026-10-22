@@ -28,7 +28,8 @@ pub use self::lines::{LineMeta, RenderedLine, Segment};
 pub use self::overlay::{
     Anchor, columns, copy_shown, copy_text, find, line_at, offset_at, paint, word_at,
 };
-pub use self::width::TerminalWidthProfile;
+pub(crate) use self::width::PROBE_GRAPHEME;
+pub use self::width::{TerminalWidthProfile, active_profile, set_active_profile};
 // Building blocks for entry kinds laid out in the view.
 pub(crate) use self::lines::{Cell, push_grapheme};
 pub(crate) use self::markdown::{wrap_graphemes, wrap_words};
