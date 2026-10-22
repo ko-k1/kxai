@@ -94,6 +94,24 @@ and is no longer tracked.
 | Expandable detail panels | 🟡 Partial | TUI and web cards collapse and open an agent pane; the GUI has none. |
 | Live arrow-key navigation | 🟡 Partial | TUI selects with j/k and moves cards with H/J/K/L; web cards are reached with Tab, opened with Enter, and moved with arrow keys; the GUI has none. |
 
+## Sessions and Task Ownership (ADR-0012)
+
+The owner's intent, verbatim in [ADR-0012](../docs/adr/0012-sessions-own-orchestration.md):
+the graph is a session's orchestration, shown and controlled per session; a
+task is a unit of work inside a session; only agents create tasks. Planned in
+`.agents/plans/2026-10-22-session-graph.md` (S1–S3).
+
+| Component | Status | Reality |
+|-----------|--------|---------|
+| Task records its session | ❌ Not started | `Task` and `TaskSummary` have no session field; delegation never sees the turn's conversation id (S1). |
+| Children and retries inherit the session | ❌ Not started | A coordinator's child tasks and `clone_for_retry` copy no session (S1). |
+| Task lists show the session and nest child tasks | ❌ Not started | Web, TUI, GUI, and CLI lists are flat; a split request shows as unrelated rows (S1). |
+| Graph per session | ❌ Not started | Graphs scope by task or show all agents; no session scope (S2). |
+| Chat agent as the root card | ❌ Not started | The chat agent is not a graph node; graphs start at each task's first agent (S2). |
+| Steering the root (interrupt the turn, ask the chat) | ❌ Not started | TUI only; the web root card is to be view-only (S2). |
+| Only agents create tasks | ❌ Not started | Humans still create tasks through eight paths: `submit_task` RPC, `POST /api/tasks`, dashboard `+ New`, client `submit_task`, CLI `task create` (daemon and local), TUI submit form, GUI submit form (S3). |
+| Migration guide for the removal | ❌ Not started | `docs/migrations/` has only the phase-12 guide (S3). |
+
 ## Workflow Pipeline (aspirational: docs/core/workflow.md)
 
 | Component | Status | Reality |

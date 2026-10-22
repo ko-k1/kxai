@@ -1253,6 +1253,24 @@ referenced_by: []
 contains_decisions: true
 ```
 
+### adr/0012-sessions-own-orchestration.md
+```yaml
+title: ADR-0012 Sessions Own the Orchestration; Tasks Come Only from Agents
+task_type: decision
+priority: required
+reading_order: 12
+status: Accepted (behavior Future)
+concepts:
+  - Intent: the owner's words, kept verbatim — the graph is a session's orchestration, a task is a unit of work inside a session, only agents create tasks
+  - Decision: a task records its session; children and retries inherit it
+  - Decision: the graph is per session, rooted at the session's chat agent
+  - Decision: every human task-creation path is removed; cancel and retry stay
+  - Decision: the global task list and all-agents view remain as an overview
+depends_on: [operations/node-graph.md, core/task-system.md, agents/conversational-agent.md, agents/interaction-model.md, adr/0006-chat-delegates-coding-tasks.md]
+referenced_by: []
+contains_decisions: true
+```
+
 ---
 
 ## Reading Paths

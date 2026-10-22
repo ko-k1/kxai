@@ -135,6 +135,12 @@ labels describe product scope, not release promises:
 - [x] Click nodes to expand details panel
 - [x] Same event-driven live updates
 
+### 2.4 Sessions Own the Graph ([ADR-0012](../adr/0012-sessions-own-orchestration.md))
+- [ ] A task records the session whose agent created it; children and retries inherit it
+- [ ] A graph per session, rooted at the session's chat agent, which can be steered there
+- [ ] Only agents create tasks: remove every human task-creation path
+- [ ] Task lists and the all-agents view stay as an overview that names each task's session
+
 ## Phase 3: General-Purpose Tool Ecosystem
 
 Status: **Partial** — the research tools `web_search` and `web_fetch`, the

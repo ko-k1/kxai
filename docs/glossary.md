@@ -77,14 +77,14 @@ session index.
 
 **ChatEvent** — A typed event emitted by the conversational agent during a conversation turn (`crates/core/src/chat.rs`): `Retry`, `Token`, `ThoughtDelta`, `ThoughtCompleted`, `ToolCallMade`, `ToolSuccess`, `ToolError`, `ConfirmRequest`, `TokenUsage`, `LlmCallCompleted`, `ContextWarning`, `Done`, `Error`. Each UI layer renders these according to its visibility settings.
 
-**Chat Session** — An interactive conversation between a user and the ConversationalAgent. State includes conversation history.
+**Chat Session** — An interactive conversation between a user and the ConversationalAgent. State includes conversation history. Under [ADR-0012](adr/0012-sessions-own-orchestration.md) (Future) it is the frame of work: its graph shows and controls the agents orchestrating it, rooted at its chat agent, and the tasks its agents create belong to it.
 
 **Client Token** — A daemon's per-start secret in
 `~/.koteli/auth/<tcp-port>.token`, readable only by the daemon's user. TCP
 clients send it first on every connection; the HTTP API takes it as a bearer
 token or a session cookie set by a `koteli-cli dashboard` link. See ADR-0009.
 
-**CLI** — Command-line interface for interacting with the system (`koteli-cli task create`, `koteli-cli chat`, `koteli-cli status`, etc.).
+**CLI** — Command-line interface for interacting with the system (`koteli-cli chat`, `koteli-cli task list`, `koteli-cli status`, etc.). `koteli-cli task create` exists today and is removed by [ADR-0012](adr/0012-sessions-own-orchestration.md).
 
 **Code Graph** — The daemon's in-memory, syntactic index of a project's Rust
 files (`koteli-semantic`, served by `koteli-application::code_graph`): where
@@ -337,7 +337,7 @@ Future, not dormant production code.
 
 ## T
 
-**Task** — A unit of work in the system. Has a kind, state, priority, dependencies, and budget.
+**Task** — A unit of work in the system. Has a kind, state, priority, dependencies, and budget. Under [ADR-0012](adr/0012-sessions-own-orchestration.md) (Future) a task is a part of a session's work, created only by agents; today humans can also create tasks.
 
 **Task Graph** — The DAG of task dependencies. The scheduler traverses this graph to determine execution order.
 
