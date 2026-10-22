@@ -87,11 +87,11 @@ and is no longer tracked.
 | `AgentNodeToolCall` event | 🟢 Done | Published per tool execution and carries `task_id` for task filters. |
 | `AgentNodeOutput` event | 🟢 Done | Published on agent completion and carries `task_id` for task filters. |
 | `Mode::Graph` in koteli | 🟡 Partial | TUI renders live agent nodes with task-scoped navigation. |
-| Web dashboard canvas/SVG graph | ❌ Not started | SPA dashboard has table view only. |
+| Web dashboard canvas/SVG graph | 🟢 Done | SVG tree per task and across tasks, details panel, live over SSE, rebuilt from retained history on load; no zoom or pan. |
 | gpui graph view in koteli-gui | ❌ Not started | The GUI task client builds and is model/gateway tested, but it has no graph renderer. |
 | AgentNodeStore (in-memory graph state) | 🟡 Partial | TUI accumulates graph state locally; shared store/API not implemented. |
-| Expandable detail panels | 🟡 Partial | TUI nodes can expand/collapse; richer detail panels are not implemented. |
-| Live arrow-key navigation | 🟡 Partial | TUI supports keyboard navigation; web/GUI navigation is not implemented. |
+| Expandable detail panels | 🟡 Partial | TUI nodes expand/collapse; the web dashboard opens a details panel per node; the GUI has none. |
+| Live arrow-key navigation | 🟡 Partial | TUI supports arrow keys; web nodes are reached with Tab and opened with Enter; the GUI has none. |
 
 ## Workflow Pipeline (aspirational: docs/core/workflow.md)
 

@@ -9,8 +9,8 @@ reading_order: 4
 
 # Node graph — live agent orchestration visualization
 
-Status: **Current bounded TUI graph; Web and GUI graph renderers are Future**
-as of 2026-07-26.
+Status: **Current bounded TUI and web dashboard graphs; the GUI graph
+renderer is Future** as of 2026-10-22.
 
 ## Concept
 
@@ -94,9 +94,33 @@ Current behavior:
 
 ### Web Dashboard
 
-Status: **Future**. The current SPA receives the all-events SSE stream but does
-not accumulate or render an agent graph. A future implementation may use
-canvas/SVG and a details panel; those are not current contracts.
+Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
+`index.html` for the view):
+
+- a task's detail panel has `Events | Graph` tabs; the sidebar `Agents`
+  button shows every node across tasks;
+- a task's graph holds that task's nodes and their descendants, so a
+  coordinator's view includes its child workers, which each run as a task of
+  their own;
+- nodes are laid out as a top-down tree from `parent_id` and drawn as SVG; a
+  node whose parent is not shown is a root;
+- clicking a node, or Enter or Space on a focused node, opens a details panel
+  with its thinking steps, tool calls, and output;
+- states are `thinking`, `calling tools`, `done`, and `failed`. Besides the
+  `AgentNode*` events, the end of a node's task settles it: `TaskFailed`, or
+  `TaskCompleted` with an error, marks it failed even after its output, and
+  a successful `TaskCompleted` marks it done. A coordinator gets no output
+  event, so its task's end is what settles it;
+- a node's title is its task's description, cut from the middle so sibling
+  workers stay distinct, and falls back to the node label;
+- the page subscribes from cursor 0 and rebuilds the graph from the daemon's
+  retained history (4096 events); when the journal has dropped older events
+  it replays from the oldest one still kept. Reconnects resume after the
+  last delivered event;
+- the graph retains at most 256 nodes, 100 thinking steps per node, and 100
+  tool calls per node, as the TUI does.
+
+There is no zoom or pan, and each browser tab builds its own graph.
 
 ### GUI
 

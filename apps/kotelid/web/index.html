@@ -217,6 +217,67 @@
     gap: 6px;
     font-size: 12px;
   }
+  .tabs { display: flex; gap: 4px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .tab {
+    padding: 6px 12px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--text-muted);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .tab:hover { color: var(--text); }
+  .tab[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+  .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .graph-wrap { display: flex; gap: 12px; min-height: 320px; }
+  .graph-canvas {
+    flex: 1;
+    min-width: 0;
+    max-height: 60vh;
+    overflow: auto;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+  }
+  .graph-empty { padding: 16px; color: var(--text-muted); font-size: 13px; }
+  .graph-edge { fill: none; stroke: var(--border); stroke-width: 1.5; }
+  .graph-node { cursor: pointer; outline: none; }
+  .graph-node rect { fill: var(--surface); stroke: var(--state-pending); stroke-width: 1.5; }
+  .graph-node.state-thinking rect { stroke: var(--warning); }
+  .graph-node.state-tool rect { stroke: var(--accent); }
+  .graph-node.state-done rect { stroke: var(--success); }
+  .graph-node.state-failed rect { stroke: var(--danger); }
+  .graph-node:hover rect { fill: var(--border); }
+  .graph-node.selected rect { stroke-width: 3; }
+  .graph-node:focus-visible rect { stroke: var(--text); stroke-width: 3; }
+  .graph-node .graph-label { fill: var(--text); font-size: 12px; }
+  .graph-node .graph-state { fill: var(--text-muted); font-size: 10px; }
+  .graph-details {
+    width: 340px;
+    flex-shrink: 0;
+    max-height: 60vh;
+    overflow-y: auto;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 10px;
+    font-size: 12px;
+  }
+  .graph-details:empty { display: none; }
+  .graph-details h4 { font-size: 13px; margin-bottom: 6px; word-break: break-word; }
+  .graph-details h5 {
+    font-size: 11px; color: var(--text-muted); text-transform: uppercase;
+    letter-spacing: 0.5px; margin: 10px 0 4px;
+  }
+  .graph-details .muted { color: var(--text-muted); }
+  .graph-details ol { padding-left: 18px; }
+  .graph-details li { margin-bottom: 4px; white-space: pre-wrap; word-break: break-word; }
+  .graph-details pre {
+    white-space: pre-wrap; word-break: break-word; font-size: 11px;
+    max-height: 160px; overflow-y: auto; background: var(--surface);
+    border-radius: 4px; padding: 4px 6px; margin-top: 2px;
+  }
   ::-webkit-scrollbar { width: 8px; }
   ::-webkit-scrollbar-track { background: var(--bg); }
   ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
@@ -237,6 +298,7 @@
   <div class="sidebar">
     <div class="sidebar-toolbar">
       <input type="text" id="filter-input" placeholder="Filter tasks..." oninput="renderList()">
+      <button class="btn" onclick="showAgents()" title="Every agent node, across tasks">Agents</button>
       <button class="btn btn-primary" onclick="openModal()">+ New</button>
     </div>
     <ul id="task-list"></ul>
@@ -274,6 +336,7 @@
   </div>
 </div>
 
+<script src="/graph.js"></script>
 <script>
 let tasks = [];
 let selectedId = null;
@@ -381,11 +444,268 @@ async function selectTask(id) {
       <button class="btn" data-action="retry">Retry</button>
     </div>
     <div class="detail-section">
-      <h3>Event Log</h3>
-      <div id="event-log">Loading events...</div>
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" id="tab-events" data-tab="events" aria-controls="panel-events">Events</button>
+        <button class="tab" role="tab" id="tab-graph" data-tab="graph" aria-controls="panel-graph">Graph</button>
+      </div>
+      <div id="panel-events" role="tabpanel" aria-labelledby="tab-events">
+        <div id="event-log">Loading events...</div>
+      </div>
+      <div id="panel-graph" role="tabpanel" aria-labelledby="tab-graph">${graphPanelHtml()}</div>
     </div>
   `;
+  graphScope = t.id;
+  showDetailTab(detailTab);
   fetchEventsForTask(t.id);
+}
+
+// Agent graph: one model for every task, drawn for the selected task or,
+// from the Agents button, for all of them.
+const agentGraph = KoteliGraph.createGraph();
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const GRAPH_PADDING = 16;
+const GRAPH_LABEL_CHARS = 22;
+const GRAPH_STATE_TEXT = { thinking: 'thinking', tool: 'calling tools', done: 'done', failed: 'failed' };
+let detailTab = 'events';
+let graphScope = null; // a task id, or null for every task
+let selectedNodeId = null;
+let graphRenderPending = false;
+
+function graphPanelHtml() {
+  return `
+    <div class="graph-wrap">
+      <div class="graph-canvas" id="graph-canvas"></div>
+      <aside class="graph-details" id="graph-details" aria-live="polite"></aside>
+    </div>`;
+}
+
+function showAgents() {
+  selectedId = null;
+  graphScope = null;
+  renderList();
+  const panel = document.getElementById('detail-panel');
+  panel.innerHTML = `
+    <div class="detail-header"><h2>Agents</h2>
+      <div class="meta"><span>Every agent node the dashboard has seen, across tasks</span></div>
+    </div>
+    <div class="detail-section" id="panel-graph">${graphPanelHtml()}</div>
+  `;
+  renderGraph();
+}
+
+function showDetailTab(tab) {
+  detailTab = tab;
+  for (const name of ['events', 'graph']) {
+    const button = document.getElementById(`tab-${name}`);
+    const panel = document.getElementById(`panel-${name}`);
+    if (!button || !panel) continue;
+    button.setAttribute('aria-selected', String(name === tab));
+    button.tabIndex = name === tab ? 0 : -1;
+    panel.hidden = name !== tab;
+  }
+  if (tab === 'graph') renderGraph();
+}
+
+document.getElementById('detail-panel').addEventListener('click', (e) => {
+  const tab = e.target.closest('button[data-tab]');
+  if (tab) {
+    showDetailTab(tab.dataset.tab);
+    return;
+  }
+  const node = e.target.closest('[data-node-id]');
+  if (node) selectGraphNode(node.dataset.nodeId);
+});
+
+document.getElementById('detail-panel').addEventListener('keydown', (e) => {
+  const tab = e.target.closest('button[data-tab]');
+  if (tab && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    const next = tab.dataset.tab === 'events' ? 'graph' : 'events';
+    showDetailTab(next);
+    document.getElementById(`tab-${next}`).focus();
+    e.preventDefault();
+    return;
+  }
+  const node = e.target.closest('[data-node-id]');
+  if (node && (e.key === 'Enter' || e.key === ' ')) {
+    selectGraphNode(node.dataset.nodeId);
+    e.preventDefault();
+  }
+});
+
+function selectGraphNode(id) {
+  selectedNodeId = id;
+  renderGraph();
+  const node = document.querySelector(`[data-node-id="${CSS.escape(id)}"]`);
+  if (node) node.focus();
+}
+
+// Coalesces redraws: a replay of the event history becomes one draw a frame.
+function scheduleGraphRender() {
+  if (graphRenderPending) return;
+  graphRenderPending = true;
+  requestAnimationFrame(() => {
+    graphRenderPending = false;
+    renderGraph();
+  });
+}
+
+function svgElement(name, attributes) {
+  const element = document.createElementNS(SVG_NS, name);
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+  return element;
+}
+
+function renderGraph() {
+  const canvas = document.getElementById('graph-canvas');
+  const panel = document.getElementById('panel-graph');
+  if (!canvas || !panel || panel.hidden) return;
+  const view = KoteliGraph.layout(agentGraph, graphScope);
+  if (!view.nodes.some(placed => placed.node.id === selectedNodeId)) selectedNodeId = null;
+  // The redraw replaces every node; keep keyboard focus on the same one.
+  const focused = document.activeElement;
+  const focusedId = focused && canvas.contains(focused) ? focused.getAttribute('data-node-id') : null;
+
+  canvas.textContent = '';
+  if (view.nodes.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'graph-empty';
+    empty.textContent = 'No agents yet. A node appears when a task starts its worker.';
+    canvas.appendChild(empty);
+    renderGraphDetails(null);
+    return;
+  }
+
+  const width = view.width + GRAPH_PADDING * 2;
+  const height = view.height + GRAPH_PADDING * 2;
+  const svg = svgElement('svg', {
+    width, height, viewBox: `0 0 ${width} ${height}`,
+    role: 'group', 'aria-label': `Agent graph, ${view.nodes.length} agent(s)`,
+  });
+  const centre = new Map(view.nodes.map(placed => [placed.node.id, placed]));
+  for (const edge of view.edges) {
+    const from = centre.get(edge.from);
+    const to = centre.get(edge.to);
+    const x1 = GRAPH_PADDING + from.x + view.nodeWidth / 2;
+    const y1 = GRAPH_PADDING + from.y + view.nodeHeight;
+    const x2 = GRAPH_PADDING + to.x + view.nodeWidth / 2;
+    const y2 = GRAPH_PADDING + to.y;
+    const bend = (y2 - y1) / 2;
+    svg.appendChild(svgElement('path', {
+      class: 'graph-edge',
+      d: `M${x1},${y1} C${x1},${y1 + bend} ${x2},${y2 - bend} ${x2},${y2}`,
+    }));
+  }
+  for (const { node, x, y } of view.nodes) {
+    const label = nodeTitle(node);
+    const state = nodeSubtitle(node);
+    const group = svgElement('g', {
+      class: `graph-node state-${node.state}${node.id === selectedNodeId ? ' selected' : ''}`,
+      transform: `translate(${GRAPH_PADDING + x},${GRAPH_PADDING + y})`,
+      tabindex: '0', role: 'button',
+      'aria-label': `${label}, ${state}`,
+      'aria-pressed': String(node.id === selectedNodeId),
+      'data-node-id': node.id,
+    });
+    const title = svgElement('title', {});
+    title.textContent = `${label} (${state})`;
+    group.appendChild(title);
+    group.appendChild(svgElement('rect', { width: view.nodeWidth, height: view.nodeHeight, rx: 6 }));
+    const labelText = svgElement('text', { class: 'graph-label', x: 10, y: 18 });
+    // Cut from the middle: sibling workers share the parent's description
+    // and differ at the end, where their target is.
+    const keep = GRAPH_LABEL_CHARS - 1;
+    labelText.textContent = label.length > GRAPH_LABEL_CHARS
+      ? label.slice(0, Math.ceil(keep / 2)) + '…' + label.slice(label.length - Math.floor(keep / 2))
+      : label;
+    group.appendChild(labelText);
+    const stateText = svgElement('text', { class: 'graph-state', x: 10, y: 34 });
+    stateText.textContent = state;
+    group.appendChild(stateText);
+    svg.appendChild(group);
+  }
+  canvas.appendChild(svg);
+  if (focusedId) {
+    const again = svg.querySelector(`[data-node-id="${CSS.escape(focusedId)}"]`);
+    if (again) again.focus();
+  }
+  renderGraphDetails(view.nodes.find(placed => placed.node.id === selectedNodeId)?.node || null);
+}
+
+// A node's label is its task kind, the same for every worker of a
+// coordinator; the task description tells them apart.
+function nodeTitle(node) {
+  const task = tasks.find(t => KoteliGraph.sameTask(t.id, node.taskId));
+  return (task && task.description) || node.label || node.id;
+}
+
+function nodeSubtitle(node) {
+  const state = GRAPH_STATE_TEXT[node.state] || node.state;
+  return node.label ? `${node.label} · ${state}` : state;
+}
+
+function detailHeading(parent, text) {
+  const heading = document.createElement('h5');
+  heading.textContent = text;
+  parent.appendChild(heading);
+}
+
+function detailPre(parent, text) {
+  const pre = document.createElement('pre');
+  pre.textContent = text;
+  parent.appendChild(pre);
+}
+
+function renderGraphDetails(node) {
+  const aside = document.getElementById('graph-details');
+  if (!aside) return;
+  aside.textContent = '';
+  if (!node) return;
+
+  const title = document.createElement('h4');
+  title.textContent = nodeTitle(node);
+  aside.appendChild(title);
+  const meta = document.createElement('div');
+  meta.className = 'muted';
+  meta.textContent = `${nodeSubtitle(node)} · agent ${shortId(node.id)}`
+    + (node.parentId ? ` · parent ${shortId(node.parentId)}` : '')
+    + (node.taskId ? ` · task ${shortId(node.taskId)}` : '');
+  aside.appendChild(meta);
+
+  if (node.output !== null) {
+    detailHeading(aside, 'Output');
+    detailPre(aside, node.output);
+  }
+
+  detailHeading(aside, `Thinking (${node.thinkingSteps.length})`);
+  if (node.thinkingSteps.length === 0) {
+    const none = document.createElement('div');
+    none.className = 'muted';
+    none.textContent = 'No steps yet.';
+    aside.appendChild(none);
+  } else {
+    const list = document.createElement('ol');
+    for (const step of node.thinkingSteps) {
+      const item = document.createElement('li');
+      item.textContent = step;
+      list.appendChild(item);
+    }
+    aside.appendChild(list);
+  }
+
+  detailHeading(aside, `Tool calls (${node.toolCalls.length})`);
+  if (node.toolCalls.length === 0) {
+    const none = document.createElement('div');
+    none.className = 'muted';
+    none.textContent = 'No tool calls yet.';
+    aside.appendChild(none);
+  }
+  for (const call of node.toolCalls) {
+    const name = document.createElement('div');
+    name.textContent = call.tool;
+    aside.appendChild(name);
+    if (call.args) detailPre(aside, call.args);
+    if (call.result) detailPre(aside, call.result);
+  }
 }
 
 async function fetchEventsForTask(taskId) {
@@ -409,13 +729,24 @@ function updateTaskMetadata(task) {
   `;
 }
 
-// SSE connection
+// SSE connection. The first connect asks for cursor 0 so the agent graph
+// is rebuilt from the daemon's retained history, not only from live events.
+// WHY reconnects are manual: a `cursor` query outranks `Last-Event-ID`, so
+// the browser's own reconnect would replay from the original cursor again.
 let eventSource = null;
-function connectSSE(cursor = null) {
+let nextCursor = 0;
+let backfilling = true;
+let reconnectTimer = null;
+function connectSSE(cursor) {
   if (eventSource) eventSource.close();
-  const url = cursor === null ? '/api/events' : `/api/events?cursor=${encodeURIComponent(cursor)}`;
-  eventSource = new EventSource(url);
-  eventSource.addEventListener('event', (e) => {
+  clearTimeout(reconnectTimer);
+  nextCursor = cursor;
+  const source = new EventSource(`/api/events?cursor=${encodeURIComponent(cursor)}`);
+  eventSource = source;
+  source.addEventListener('event', (e) => {
+    backfilling = false;
+    const delivered = Number(e.lastEventId);
+    if (Number.isSafeInteger(delivered)) nextCursor = delivered + 1;
     try {
       const frame = JSON.parse(e.data);
       if (frame && frame.event && frame.event.event) {
@@ -425,27 +756,46 @@ function connectSSE(cursor = null) {
       // ignore parse errors
     }
   });
-  eventSource.addEventListener('gap', async (e) => {
+  source.addEventListener('gap', async (e) => {
     try {
       const gap = JSON.parse(e.data);
+      source.close();
+      // History older than the journal is gone: replay what is left once,
+      // and after that skip to the live head as before.
+      const resume = backfilling ? gap.oldest_available_cursor : gap.next_cursor;
+      backfilling = false;
       console.warn('SSE history gap; refreshing snapshot', gap);
       await refreshTasks();
-      eventSource.close();
-      setTimeout(() => connectSSE(gap.next_cursor), 250);
+      reconnectTimer = setTimeout(() => connectSSE(resume), 250);
     } catch (err) {
       console.warn('Invalid SSE gap frame:', e.data);
     }
   });
-  eventSource.onopen = () => {
+  source.onopen = () => {
     document.getElementById('conn-dot').className = 'dot online';
     document.getElementById('conn-label').textContent = 'live';
     document.getElementById('conn-label').style.color = 'var(--success)';
   };
-  eventSource.onerror = () => {
+  source.onerror = () => {
     document.getElementById('conn-dot').className = 'dot offline';
     document.getElementById('conn-label').textContent = 'disconnected';
     document.getElementById('conn-label').style.color = 'var(--danger)';
+    if (source !== eventSource || sessionOver) return;
+    source.close();
+    reconnectTimer = setTimeout(() => {
+      if (!sessionOver) connectSSE(nextCursor);
+    }, 1000);
   };
+}
+
+// A replayed history holds many task events; fetch the list once per burst.
+let refreshTasksTimer = null;
+function scheduleRefreshTasks() {
+  if (refreshTasksTimer) return;
+  refreshTasksTimer = setTimeout(() => {
+    refreshTasksTimer = null;
+    refreshTasks();
+  }, 200);
 }
 
 // Track thinking state per task
@@ -510,7 +860,10 @@ function handleEvent(ev) {
   // Update tasks for task-related events
   if (eventName === 'TaskCreated' || eventName === 'TaskStarted'
       || eventName === 'TaskCompleted' || eventName === 'TaskFailed') {
-    refreshTasks();
+    scheduleRefreshTasks();
+  }
+  if (KoteliGraph.applyEvent(agentGraph, eventName, payload)) {
+    scheduleGraphRender();
   }
   // Track thinking state
   let taskId = extractTaskId(ev);
@@ -698,6 +1051,7 @@ async function refreshTasks() {
     const r = await fetch('/api/tasks');
     tasks = await r.json();
     renderList();
+    scheduleGraphRender();
     if (selectedId) {
       const task = tasks.find(t => t.id === selectedId);
       if (task) {
@@ -828,7 +1182,7 @@ async function submitTask() {
 }
 
 // Init
-connectSSE();
+connectSSE(0);
 refreshTasks();
 refreshStatus();
 setInterval(refreshStatus, 5000);

@@ -130,9 +130,10 @@ labels describe product scope, not release promises:
   behavior
 
 ### 2.3 Web Dashboard Graph
-- [ ] Enhance SPA with canvas/SVG node graph
-- [ ] Click nodes to expand details panel
-- [ ] Same event-driven live updates
+- [x] Enhance SPA with canvas/SVG node graph — SVG tree per task (with the
+  task's descendants) and across tasks, rebuilt from retained history on load
+- [x] Click nodes to expand details panel
+- [x] Same event-driven live updates
 
 ## Phase 3: General-Purpose Tool Ecosystem
 
