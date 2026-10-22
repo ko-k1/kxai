@@ -99,17 +99,39 @@ impl TurnWorkspace {
     /// Seal the tools with the transaction that commits the overlay when the
     /// turn succeeds.
     pub(crate) fn into_runtime(self) -> AgentToolRuntime {
+        self.seal(None)
+    }
+
+    /// [`Self::into_runtime`], keeping what takes the turn back in `undo`
+    /// once it commits.
+    pub(crate) fn into_runtime_with_undo(self, undo: UndoTarget) -> AgentToolRuntime {
+        self.seal(Some(undo))
+    }
+
+    fn seal(self, undo: Option<UndoTarget>) -> AgentToolRuntime {
         let workspace_transaction = Arc::new(WorkspaceTurnTransaction::new(
-            self.overlay,
+            self.overlay.clone(),
             TaskId::new(),
             AgentId::new(),
         ));
         let transaction = Arc::new(ReloadingTransaction {
             policy: self.policy,
             inner: workspace_transaction,
+            overlay: self.overlay,
+            undo,
         });
         AgentToolRuntime::new(self.tools, Some(transaction))
     }
+}
+
+/// Where a committing turn leaves its undo record.
+pub(crate) struct UndoTarget {
+    pub store: crate::chat_undo::UndoStore,
+    pub conversation_id: String,
+    pub turn_id: String,
+    pub root: std::path::PathBuf,
+    /// Whether the turn delegated a coding task, asked at commit.
+    pub delegated: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
 /// One tool a chat turn may be offered, in composition order.
@@ -241,6 +263,8 @@ pub(crate) fn turn_workspace(
 struct ReloadingTransaction {
     policy: Arc<AgentIgnorePolicy>,
     inner: Arc<WorkspaceTurnTransaction>,
+    overlay: Arc<WorkspaceRepository>,
+    undo: Option<UndoTarget>,
 }
 
 #[async_trait]
@@ -251,7 +275,25 @@ impl TurnTransaction for ReloadingTransaction {
     }
 
     async fn commit(&self) -> Result<(), String> {
-        self.inner.commit().await
+        let Some(undo) = &self.undo else {
+            return self.inner.commit().await;
+        };
+        // WHY: before the commit, while the base still holds the bytes the
+        // turn replaces.
+        let inverse = self
+            .overlay
+            .inverse_of_pending()
+            .await
+            .map_err(|error| error.to_string())?;
+        self.inner.commit().await?;
+        undo.store.record(
+            &undo.conversation_id,
+            &undo.turn_id,
+            &undo.root,
+            inverse,
+            (undo.delegated)(),
+        );
+        Ok(())
     }
 
     async fn rollback(&self) -> Result<(), String> {
@@ -624,5 +666,92 @@ mod tests {
         assert!(bash_tool.requires_confirmation(&serde_json::json!({
             "command": "rm -rf src"
         })));
+    }
+
+    /// A project turn over `root` that records into `store` as `turn_id`.
+    fn undoable_turn(
+        root: &tempfile::TempDir,
+        store: &crate::chat_undo::UndoStore,
+        turn_id: &str,
+        delegated: bool,
+    ) -> (Arc<WorkspaceRepository>, AgentToolRuntime) {
+        let workspace = turn_workspace(
+            &root.path().to_string_lossy(),
+            ToolPermissions::default(),
+            AgentShellMode::Disabled,
+            None,
+            ChatWorkspaceStore::Project,
+            None,
+        )
+        .unwrap();
+        let overlay = workspace.overlay().clone();
+        let runtime = workspace.into_runtime_with_undo(UndoTarget {
+            store: store.clone(),
+            conversation_id: "conversation".into(),
+            turn_id: turn_id.into(),
+            root: root.path().to_path_buf(),
+            delegated: Box::new(move || delegated),
+        });
+        (overlay, runtime)
+    }
+
+    #[tokio::test]
+    async fn a_committed_turn_leaves_what_takes_it_back() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("notes.md"), b"before").unwrap();
+        let store = crate::chat_undo::UndoStore::default();
+        let (overlay, runtime) = undoable_turn(&root, &store, "t1", true);
+        let transaction = runtime.transaction().unwrap();
+        transaction.begin().await.unwrap();
+        overlay
+            .write_file(Path::new("notes.md"), b"after")
+            .await
+            .unwrap();
+        overlay
+            .write_file(Path::new("made.md"), b"new")
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
+        assert_eq!(
+            std::fs::read(root.path().join("notes.md")).unwrap(),
+            b"after"
+        );
+
+        let outcome = store.undo("conversation", "t1").await.unwrap();
+        assert_eq!(outcome.reverted, vec!["made.md", "notes.md"]);
+        assert!(outcome.delegated_kept);
+        assert_eq!(
+            std::fs::read(root.path().join("notes.md")).unwrap(),
+            b"before"
+        );
+        assert!(!root.path().join("made.md").exists());
+    }
+
+    #[tokio::test]
+    async fn rolled_back_and_unchanged_turns_leave_no_record() {
+        let root = tempfile::tempdir().unwrap();
+        let store = crate::chat_undo::UndoStore::default();
+        let (overlay, runtime) = undoable_turn(&root, &store, "failed", false);
+        let transaction = runtime.transaction().unwrap();
+        transaction.begin().await.unwrap();
+        overlay
+            .write_file(Path::new("draft.md"), b"draft")
+            .await
+            .unwrap();
+        transaction.rollback().await.unwrap();
+
+        let (_overlay, runtime) = undoable_turn(&root, &store, "quiet", false);
+        let transaction = runtime.transaction().unwrap();
+        transaction.begin().await.unwrap();
+        transaction.commit().await.unwrap();
+
+        // A later record would refuse these as older; none exists.
+        for turn in ["failed", "quiet"] {
+            assert_eq!(
+                store.undo("conversation", turn).await.unwrap(),
+                crate::chat_undo::UndoOutcome::default()
+            );
+        }
+        assert!(!root.path().join("draft.md").exists());
     }
 }

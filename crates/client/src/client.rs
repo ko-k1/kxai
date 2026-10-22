@@ -5,15 +5,16 @@ use std::time::Duration;
 
 use koteli_protocol::{
     AgentIdParams, AgentKilledResult, AgentProfileEntry, AuthenticateParams, AuthenticateResult,
-    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatCompletionDelta,
-    ChatCompletionParams, ChatCompletionResult, ChatConfirmationAction, ChatSessionAttachParams,
-    ChatSessionCancelParams, ChatSessionCancelledResult, ChatSessionDeltaFrame,
-    ChatSessionIdParams, ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult,
-    ChatSessionStartResult, ChatStreamDelta, ClientToken, DaemonEndpoint, DaemonStatusResult,
-    ProtocolErrorCode, RequestEnvelope, RpcMethod, SubmitTaskParams, SubscribeFilter,
-    SubscribeParams, SubscribeResult, TaskCancelledResult, TaskCreatedResult, TaskIdParams,
-    TaskRetriedResult, TaskSummary, WorkspaceCallParams, WorkspaceCallResult,
-    WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
+    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatAgentUndoParams,
+    ChatAgentUndoResult, ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult,
+    ChatConfirmationAction, ChatSessionAttachParams, ChatSessionCancelParams,
+    ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
+    ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
+    ChatStreamDelta, ClientToken, DaemonEndpoint, DaemonStatusResult, ProtocolErrorCode,
+    RequestEnvelope, RpcMethod, SubmitTaskParams, SubscribeFilter, SubscribeParams,
+    SubscribeResult, TaskCancelledResult, TaskCreatedResult, TaskIdParams, TaskRetriedResult,
+    TaskSummary, WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult,
+    WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use serde::Serialize;
@@ -376,6 +377,24 @@ impl DaemonClient {
                 session_id: session_id.into(),
                 confirmation_id: confirmation_id.into(),
                 action,
+            },
+        )
+        .await
+    }
+
+    /// Take back the file changes of `session_id`, the conversation's newest
+    /// turn that left any. A `Conflict` error means a turn is running, a
+    /// later turn must be undone first, or a file changed since the turn.
+    pub async fn chat_agent_undo(
+        &mut self,
+        conversation_id: impl Into<String>,
+        session_id: impl Into<String>,
+    ) -> Result<ChatAgentUndoResult, ClientError> {
+        self.call(
+            RpcMethod::ChatAgentUndo,
+            ChatAgentUndoParams {
+                conversation_id: conversation_id.into(),
+                session_id: session_id.into(),
             },
         )
         .await

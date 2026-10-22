@@ -186,6 +186,26 @@ pub struct ChatAgentConfirmResult {
     pub delivered: bool,
 }
 
+/// Parameters taking back a conversation's last turn's file changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatAgentUndoParams {
+    pub conversation_id: String,
+    /// The turn's session, as `chat_agent.start` returned it.
+    pub session_id: String,
+}
+
+/// What `chat_agent.undo` took back.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatAgentUndoResult {
+    /// Paths restored, relative to the project root. Empty when the turn
+    /// changed nothing or the daemon no longer keeps its changes.
+    #[serde(default)]
+    pub reverted: Vec<String>,
+    /// The turn delegated a coding task; its merged change stays.
+    #[serde(default)]
+    pub delegated_kept: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +238,27 @@ mod tests {
         assert_eq!(wire, encoded(&event));
         // The id is the whole reply address: the sender stays in the daemon.
         assert_eq!(wire["id"], "c1");
+    }
+
+    #[test]
+    fn undo_params_and_result_keep_their_wire_names_and_defaults() {
+        let params = ChatAgentUndoParams {
+            conversation_id: "conv".into(),
+            session_id: "s1".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&params).unwrap(),
+            serde_json::json!({ "conversation_id": "conv", "session_id": "s1" })
+        );
+        let result: ChatAgentUndoResult = serde_json::from_value(serde_json::json!({
+            "reverted": ["a.txt"], "delegated_kept": true
+        }))
+        .unwrap();
+        assert_eq!(result.reverted, vec!["a.txt"]);
+        assert!(result.delegated_kept);
+        // A result that reverted nothing may omit both fields.
+        let empty: ChatAgentUndoResult = serde_json::from_str("{}").unwrap();
+        assert_eq!(empty, ChatAgentUndoResult::default());
     }
 
     #[test]

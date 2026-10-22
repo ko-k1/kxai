@@ -2,9 +2,9 @@
 
 use koteli_application::daemon::{ChatService, ChatSessionError};
 use koteli_protocol::{
-    ChatAgentConfirmParams, ChatAgentStartParams, ChatCompletionParams, ChatSessionAttachParams,
-    ChatSessionCancelParams, ChatSessionDeltaFrame, ChatSessionIdParams, ChatSessionResolveParams,
-    ProtocolErrorCode, RequestEnvelope, ResponseEnvelope,
+    ChatAgentConfirmParams, ChatAgentStartParams, ChatAgentUndoParams, ChatCompletionParams,
+    ChatSessionAttachParams, ChatSessionCancelParams, ChatSessionDeltaFrame, ChatSessionIdParams,
+    ChatSessionResolveParams, ProtocolErrorCode, RequestEnvelope, ResponseEnvelope,
 };
 use tokio::sync::mpsc;
 use tracing::warn;
@@ -93,6 +93,24 @@ pub(super) async fn confirm_agent_tool(
         Err(reply) => return *reply,
     };
     serialized_response(request.id, service.confirm_agent_tool(params).await)
+}
+
+pub(super) async fn undo_agent_turn(
+    request: &RequestEnvelope,
+    service: &ChatService,
+) -> ResponseEnvelope {
+    let params: ChatAgentUndoParams = match parse_params_or_reply(request) {
+        Ok(params) => params,
+        Err(reply) => return *reply,
+    };
+    match service.undo_agent_turn(params).await {
+        Ok(result) => serialized_response(request.id, result),
+        // Every refusal is a state the client can wait out or resolve: a
+        // running turn, a later turn to undo first, or a file edited since.
+        Err(error) => {
+            ResponseEnvelope::coded_err(request.id, ProtocolErrorCode::Conflict, error.to_string())
+        }
+    }
 }
 
 pub(super) async fn get_session(

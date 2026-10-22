@@ -2,6 +2,7 @@
 
 pub mod agent;
 pub mod chat_tools;
+pub mod chat_undo;
 mod code_graph;
 pub mod daemon;
 pub mod project_context;
