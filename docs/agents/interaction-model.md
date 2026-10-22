@@ -292,7 +292,9 @@ failures and backpressure.
 - **Task List** — ID, description, kind, state, created timestamp
 - **Task Detail** — info pane + scrollable 100-event log
 - **Chat Mode** — conversation + input panes + collapsible tool-call sidebar
-- **Node Graph** — event-backed agent graph with expandable thinking/tool/output
+- **Node Graph** (`g`) — agent cards on a canvas with ports and wires; drag
+  cards and the view with the mouse; an agent pane that steers a running
+  worker ([node graph](../operations/node-graph.md#tui-koteli))
 
 Keys: `j/k` navigate, `Enter` detail, `Esc` back, `r` refresh snapshot,
 `c` cancel, `t` retry, `i` chat, `n` submit form, `q` quit. Views track

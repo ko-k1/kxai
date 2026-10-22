@@ -1,6 +1,6 @@
 # Agent canvas: draggable node graph with a steerable agent pane
 
-Status: agreed — 2026-10-22
+Status: complete — 2026-10-22
 
 ## Goal
 
@@ -176,3 +176,16 @@ tmux), stopped with SIGTERM.
   clicks and typing: take control over HTTP, approve, ask after an answer,
   release; then interrupt, take control while paused, ask, deny with a
   reason that reached the model, release; no console errors. Next: G3.
+- 2026-10-22 — G2 opened as #35. G3 built on `feat/tui-agent-canvas`.
+  Changes from the draft: `hjkl` pan conflicted with `j`/`k` selection, so
+  `j`/`k` select, `h`/`l`/←/→ and PgUp/PgDn pan, and `H`/`J`/`K`/`L` move
+  the card; steering keys are Alt-based (Alt+i/c/r/a/d) so plain letters
+  type into the composer, which Tab focuses; `c` stays cancel task. The
+  pane wraps text with the transcript's width-profile wrapping; counts sit
+  on the card's bottom border. The TUI still shows only agents it saw live
+  (no history replay). Verified: koteli 626 tests (model, canvas geometry,
+  renderer on TestBackend buffers, mouse and key input); live in tmux
+  against the fake-model daemon: a real SGR mouse drag moved a card, take
+  control → approve → answer → ask → reply → release → settled, and
+  interrupt → paused → ask → resumed, with the sent note shown at once.
+  Complete.

@@ -1,4 +1,5 @@
 pub mod chat;
+pub mod graph;
 pub mod reducer;
 pub mod submit;
 pub mod tasks;

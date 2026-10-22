@@ -1,4 +1,5 @@
-use koteli_shared::id::TaskId;
+use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::message::AgentSteer;
 
 use super::service::DaemonCommand;
 use super::{DaemonCommandError, DaemonHandle};
@@ -10,6 +11,17 @@ impl DaemonHandle {
 
     pub fn retry_task(&self, id: &TaskId) -> Result<(), DaemonCommandError> {
         self.service.try_send(DaemonCommand::Retry(*id))
+    }
+
+    pub fn steer_agent(
+        &self,
+        agent_id: &AgentId,
+        steer: AgentSteer,
+    ) -> Result<(), DaemonCommandError> {
+        self.service.try_send(DaemonCommand::Steer {
+            agent_id: *agent_id,
+            steer,
+        })
     }
 
     pub fn submit_task(&self, description: &str, targets: &str) -> Result<(), DaemonCommandError> {

@@ -43,6 +43,10 @@ pub enum Effect {
         description: String,
         targets: String,
     },
+    SteerAgent {
+        agent_id: koteli_shared::id::AgentId,
+        steer: koteli_shared::message::AgentSteer,
+    },
 }
 
 pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
@@ -126,6 +130,7 @@ pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
                     .list
                     .graph
                     .select_next(task_id.as_ref().map(ToString::to_string).as_deref());
+                crate::update::graph::reveal_selected(app);
             } else {
                 app.task.list.select_next();
             }
@@ -137,6 +142,7 @@ pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
                     .list
                     .graph
                     .select_prev(task_id.as_ref().map(ToString::to_string).as_deref());
+                crate::update::graph::reveal_selected(app);
             } else {
                 app.task.list.select_prev();
             }
@@ -144,11 +150,12 @@ pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
         }
         Action::ActivateSelection => {
             match app.mode {
-                Mode::Graph(task_id) => app
-                    .task
-                    .list
-                    .graph
-                    .toggle_expand(task_id.as_ref().map(ToString::to_string).as_deref()),
+                Mode::Graph(_) => {
+                    return crate::update::graph::reduce(
+                        app,
+                        crate::update::graph::GraphAction::Open,
+                    );
+                }
                 Mode::TaskList => {
                     if let Some(task_id) = app
                         .task
@@ -208,8 +215,19 @@ pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
 }
 
 pub fn dispatch(app: &mut App, action: Action) -> bool {
-    for effect in reduce(app, action) {
+    let effects = reduce(app, action);
+    run_effects(app, effects)
+}
+
+/// Carries out effects; true when one quits.
+pub fn run_effects(app: &mut App, effects: Vec<Effect>) -> bool {
+    for effect in effects {
         match effect {
+            Effect::SteerAgent { agent_id, steer } => {
+                if let Err(error) = app.connection.daemon.steer_agent(&agent_id, steer) {
+                    app.connection.status_message = format!("Cannot steer agent: {error}");
+                }
+            }
             Effect::Quit => return true,
             Effect::ConnectDefault => app.retry_connect_default(),
             Effect::ConnectPort(port) => app.retry_connect_with_port(port),
