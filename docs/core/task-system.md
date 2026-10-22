@@ -94,6 +94,16 @@ runtime maps or locks.
 The runtime currently has no generalized cost budget, complexity score, or
 distributed quota service.
 
+## Who creates tasks
+
+Current: agents (chat delegation, a coordinator's child tasks) and humans
+(the `submit_task` RPC, `POST /api/tasks`, the dashboard, CLI
+`task create`, the TUI and GUI submit forms). A task records no session.
+
+Future ([ADR-0012](../adr/0012-sessions-own-orchestration.md)): only agents
+create tasks, each task belongs to the session whose agent created it, and
+children and retries inherit that session. Humans keep cancel and retry.
+
 ## Persistence and visibility
 
 Task/runtime state is in memory. Daemon TCP/HTTP APIs expose immutable task

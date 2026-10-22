@@ -48,7 +48,10 @@ The product direction is natural conversation:
 Current CLI and TUI chat use the shared conversational tool loop, and `koteli`
 without a subcommand opens chat. General decomposition into arbitrary
 knowledge-work agents, clickable Web/GUI graphs, and the full sequence above
-are Future. `task create` remains available for scripting.
+are Future. `task create` still exists today, but
+[ADR-0012](../adr/0012-sessions-own-orchestration.md) removes it with every
+other human task-creation path: a session is the frame of work, its graph
+shows and controls the agents orchestrating it, and only agents create tasks.
 
 ## Target system responsibility (deterministic)
 
