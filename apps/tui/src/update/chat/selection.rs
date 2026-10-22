@@ -359,6 +359,43 @@ mod tests {
     }
 
     #[test]
+    fn a_per_code_point_terminal_shows_one_cell_emoji_and_copies_the_source() {
+        use crate::render::{TerminalWidthProfile, set_active_profile};
+
+        set_active_profile(TerminalWidthProfile::PerCodePoint);
+        let (mut app, tab) = app_with(
+            "selection-per-code-point",
+            vec![
+                entry(ChatEntryKind::UserMessage, "first prompt"),
+                entry(
+                    ChatEntryKind::AssistantToken,
+                    "go \u{25B6}\u{FE0F} next end\n",
+                ),
+            ],
+        );
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        let buffer = draw(&mut terminal, &mut app);
+        let (x, y) = cell_of(&buffer, "go");
+        assert_eq!(
+            buffer[(x + 3, y)].symbol(),
+            "\u{25B6}",
+            "drawn without VS16"
+        );
+        assert_eq!(
+            cell_of(&buffer, "next"),
+            (x + 5, y),
+            "the arrow takes one cell"
+        );
+
+        drag(&mut app, (x, y), (x + 8, y));
+        assert_eq!(
+            selected(&mut app, tab).as_deref(),
+            Some("go \u{25B6}\u{FE0F} next")
+        );
+        set_active_profile(TerminalWidthProfile::PerCluster);
+    }
+
+    #[test]
     fn a_click_without_a_drag_selects_and_copies_nothing() {
         let (mut app, tab) = answer_app("selection-plain-click");
         let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();

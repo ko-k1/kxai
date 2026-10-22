@@ -86,7 +86,7 @@ pub(super) fn render_tool_call_block(
     action: Option<&ToolActionState>,
     cache: &mut ChatEntryRenderCache,
 ) -> crate::render::BlockLayout {
-    use crate::render::{BlockLayout, MarkdownLayoutCache, TerminalWidthProfile};
+    use crate::render::{BlockLayout, MarkdownLayoutCache};
 
     let mut rendered = render_tool_call(text, avail, action);
     cache.tool_heading = rendered.heading_cache.take();
@@ -110,7 +110,7 @@ pub(super) fn render_tool_call_block(
             ToolPart::Code { label, text } => crate::render::tool_code_layout(
                 &fenced(&label, &text),
                 width,
-                TerminalWidthProfile::default(),
+                crate::render::active_profile(),
             ),
             ToolPart::GutterCode {
                 label,
@@ -121,7 +121,7 @@ pub(super) fn render_tool_call_block(
                 &text,
                 width,
                 markdown::MarkdownRenderMode::Final,
-                TerminalWidthProfile::default(),
+                crate::render::active_profile(),
             ),
         };
         // Each part is set apart by a blank row, as the indent sets it in.
@@ -149,9 +149,7 @@ fn gutter_code_layout(
     avail: usize,
     start_line: usize,
 ) -> crate::render::BlockLayout {
-    use crate::render::{
-        BlockLayout, Cell, Surface, TerminalWidthProfile, push_grapheme, wrap_graphemes,
-    };
+    use crate::render::{BlockLayout, Cell, Surface, push_grapheme, wrap_graphemes};
     use unicode_segmentation::UnicodeSegmentation;
 
     // Only the exact paging footer `read_file` appends is set apart from the
@@ -193,7 +191,7 @@ fn gutter_code_layout(
                     grapheme,
                     span.style,
                     start..projection.len(),
-                    TerminalWidthProfile::default(),
+                    crate::render::active_profile(),
                 );
             }
         }

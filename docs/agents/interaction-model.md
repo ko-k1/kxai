@@ -185,8 +185,13 @@ renders assistant markdown (headings, lists, code, links, quotes, tables)
 with terminal-native styling. Unknown HTML tags such as the `<String>` in
 `Vec<String>` stay as text, HTML blocks render their contents as markdown,
 and a streaming table header renders as a table before its delimiter row
-arrives. A grapheme of several code points (`▶️`, keycaps, ZWJ
-sequences) is drawn with its trailing cells blanked first, the trailing cells
+arrives. At startup the TUI prints `▶️` and reads the cursor position back
+to learn whether the terminal sizes a grapheme per cluster (2 cells) or per
+code point (1 cell), its Terminal Width Profile; on a per-code-point terminal,
+or one that does not answer, layout drops U+FE0F and U+200D from the drawn
+grapheme, so `▶️` shows as a one-cell `▶`, while copies and search keep the
+original text. A grapheme of several code points (`▶️`, keycaps, ZWJ
+sequences) is also drawn with its trailing cells blanked first, the trailing cells
 ratatui's diff sends after it dropped, and an explicit cursor move past it, so
 terminals that size it differently keep their rows aligned while scrolling.
 Every entry lays out as Render Blocks

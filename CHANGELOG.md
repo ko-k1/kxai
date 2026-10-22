@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **Terminal Width Profile detection in the TUI** (`apps/tui/src/render/width.rs`,
+  `apps/tui/src/runtime.rs`, `apps/tui/src/view/chat.rs`): at startup the TUI prints `▶️`
+  and reads the cursor position back to learn whether the terminal sizes graphemes per
+  cluster or per code point, and lays the transcript out (and maps mouse selections) with
+  that profile ([ADR-0011](docs/adr/0011-tui-render-blocks.md) decision 9, P1d). On a
+  per-code-point terminal, or one that does not answer, emoji drop U+FE0F and U+200D when
+  drawn, so `▶️` shows as one-cell `▶` and rows stop shifting; copies and search keep the
+  original text. Before, every terminal was laid out per cluster.
 - **Keyboard transcript mode in the TUI** (`apps/tui/src/update/chat/transcript_mode.rs`,
   `apps/tui/src/view/chat.rs`, `apps/tui/src/view/chat/overlays.rs`,
   `apps/tui/src/update/chat/search.rs`): `Ctrl+O` swaps the composer for a Transcript bar,

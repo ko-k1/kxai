@@ -12,8 +12,10 @@ use ratatui::layout::{Position, Size};
 ///
 /// WHY: ratatui sizes `▶️` (U+25B6 U+FE0F), keycaps, ZWJ sequences, and flags
 /// with Unicode widths, and terminals disagree with it and with each other:
-/// kitty and ghostty draw `▶️` two cells wide, while tmux, screen, foot,
-/// alacritty, and WezTerm's default draw it one cell wide. A narrower terminal
+/// kitty, ghostty, and tmux 3.7 draw `▶️` two cells wide, while older tmux,
+/// screen, and others draw it one cell wide. The TUI measures the terminal at
+/// startup (`render::TerminalWidthProfile`); this guard covers the graphemes
+/// the measurement does not, and terminals that answer it wrongly. A narrower terminal
 /// never paints the skipped cell, so it keeps the previous frame's glyph; a
 /// wider one shifts the rest of the row (ratatui's diff also prints the
 /// trailing cell of a VS16 grapheme where the cursor happens to be). Such a

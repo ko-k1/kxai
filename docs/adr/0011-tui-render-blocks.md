@@ -19,7 +19,9 @@ until they are deleted. The renderer replaced the line renderer on
 2026-10-21 and the old paths were deleted; selection and copy (decisions 5,
 6, and 8 without `/export`) followed the same day, and search (decision 7)
 on 2026-10-22, its first pass reading entries 8 ms a frame, and `/export`
-and the keyboard transcript mode (P4) the same day. Revised on 2026-10-21:
+and the keyboard transcript mode (P4) the same day. Terminal Width Profile
+detection (P1d) followed on 2026-10-22, revising decision 9: the profile is
+measured, not inferred. Revised on 2026-10-21:
 an answer's code block fits its content, tables keep their box, and blocks
 are inset with tool status at the right. Revised before acceptance on 2026-10-20:
 blocks lay out to ratatui lines instead of a custom cell grid, and
@@ -136,11 +138,15 @@ had none.
    the terminal), `[copy] on_select`, and `[copy] clipboard = "auto" |
    "native" | "osc52"`, also editable from `/preferences`. `/export` writes
    the whole transcript to `$PAGER` or a file for the terminal's own tools.
-9. **The Terminal Width Profile is detected, not assumed.** At startup the
-   TUI picks per-cluster or per-code-point widths from DECRQM `?2027`
-   (grapheme cluster mode), XTVERSION, and `TMUX`, `STY`, and
-   `TERM_PROGRAM`, the signals opentui uses, with a short timeout and a
-   per-code-point default. Under a per-code-point profile layout normalizes
+9. **The Terminal Width Profile is measured, not assumed.** At startup, on
+   the alternate screen, the TUI prints `▶️` and reads the cursor position
+   back: an advance of 2 cells is per-cluster, 1 per-code-point; no answer
+   gives the per-code-point default. *Revised 2026-10-22:* this replaced
+   inferring the profile from DECRQM `?2027`, XTVERSION, and `TMUX`, `STY`,
+   and `TERM_PROGRAM`. tmux 3.7c answers `?2027` as unsupported yet advances
+   `▶️`, keycaps, ZWJ sequences, and flags 2 cells, so the env rule picked
+   the wrong profile, and crossterm parses cursor reports but not the DECRPM
+   or XTVERSION replies. Under a per-code-point profile layout normalizes
    the displayed grapheme (for example, it drops U+FE0F after a text-default
    symbol); projections keep the original text, so copies are exact.
    `WidthGuardBackend` stays as the safety net.

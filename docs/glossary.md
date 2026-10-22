@@ -345,7 +345,7 @@ Future, not dormant production code.
 
 **Task Memory** — *(Superseded design, [ADR-0010](adr/0010-semantic-world-direction.md))* A layer of the withdrawn memory hierarchy. See Context Compiler.
 
-**Terminal Width Profile** — *(Future, accepted in [ADR-0011](adr/0011-tui-render-blocks.md))* Whether the terminal sizes a multi-code-point grapheme such as `▶️` per cluster or per code point; the TUI lays text out with the profile it detects.
+**Terminal Width Profile** — *(Current, [ADR-0011](adr/0011-tui-render-blocks.md))* Whether the terminal sizes a multi-code-point grapheme such as `▶️` per cluster or per code point; the TUI measures it once at startup and lays text out with it.
 
 **Text Projection** — *(Future, accepted in [ADR-0011](adr/0011-tui-render-blocks.md))* A **Render Block**'s width-independent plain text: what the reader sees without padding, borders, or other chrome. TUI selection, copy, and search work on it instead of on screen cells.
 

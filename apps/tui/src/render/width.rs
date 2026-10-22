@@ -1,6 +1,7 @@
 //! How many cells a grapheme takes on the terminal in use.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -11,18 +12,49 @@ const VS16: char = '\u{FE0F}';
 /// U+200D: joins emoji into one cluster.
 const ZWJ: char = '\u{200D}';
 
+/// The grapheme printed at startup to measure the terminal: two cells per
+/// cluster, one per code point.
+pub(crate) const PROBE_GRAPHEME: &str = "\u{25B6}\u{FE0F}";
+
+thread_local! {
+    static ACTIVE_PROFILE: Cell<Option<TerminalWidthProfile>> = const { Cell::new(None) };
+}
+
 /// How the terminal in use sizes a grapheme cluster.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TerminalWidthProfile {
-    /// kitty, ghostty: one width per cluster, as ratatui measures it.
+    /// kitty, ghostty, tmux 3.7: one width per cluster, as ratatui measures it.
     #[default]
     PerCluster,
-    /// tmux, screen, foot, alacritty: code point widths add up, so `▶️` takes
-    /// one cell.
+    /// Code point widths add up, so `▶️` takes one cell. Also the guess for a
+    /// terminal that cannot be measured.
     PerCodePoint,
 }
 
+/// The profile the transcript is laid out with: the one measured at startup,
+/// or `PerCluster` before any measurement (tests, headless renders).
+///
+/// WHY: per thread, as `theme()` is, so tests that set a profile cannot leak
+/// it into each other; the UI draws on the thread that measured.
+pub fn active_profile() -> TerminalWidthProfile {
+    ACTIVE_PROFILE.get().unwrap_or_default()
+}
+
+pub fn set_active_profile(profile: TerminalWidthProfile) {
+    ACTIVE_PROFILE.set(Some(profile));
+}
+
 impl TerminalWidthProfile {
+    /// The profile a terminal has when printing `PROBE_GRAPHEME` moved the
+    /// cursor `cells` columns; `None` for an advance no profile explains.
+    pub fn from_advance(cells: u16) -> Option<Self> {
+        match cells {
+            2 => Some(Self::PerCluster),
+            1 => Some(Self::PerCodePoint),
+            _ => None,
+        }
+    }
+
     /// What to draw for one source grapheme.
     ///
     /// WHY: ratatui sizes a cluster as a whole while a per-code-point terminal
@@ -77,6 +109,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn advance_of_the_probe_picks_the_profile() {
+        assert_eq!(
+            TerminalWidthProfile::from_advance(2),
+            Some(TerminalWidthProfile::PerCluster)
+        );
+        assert_eq!(
+            TerminalWidthProfile::from_advance(1),
+            Some(TerminalWidthProfile::PerCodePoint)
+        );
+        assert_eq!(TerminalWidthProfile::from_advance(0), None);
+        assert_eq!(TerminalWidthProfile::from_advance(3), None);
+        assert_eq!(
+            TerminalWidthProfile::PerCluster.width(PROBE_GRAPHEME),
+            2,
+            "the probe must tell the profiles apart"
+        );
+        assert_eq!(TerminalWidthProfile::PerCodePoint.width(PROBE_GRAPHEME), 1);
+    }
+
+    #[test]
+    fn active_profile_is_per_cluster_until_set() {
+        std::thread::spawn(|| {
+            assert_eq!(active_profile(), TerminalWidthProfile::PerCluster);
+            set_active_profile(TerminalWidthProfile::PerCodePoint);
+            assert_eq!(active_profile(), TerminalWidthProfile::PerCodePoint);
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

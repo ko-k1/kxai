@@ -18,6 +18,7 @@ use ratatui::{
 
 use crate::app::{App, SynchronizedOutputMode};
 use crate::event::{handle_key, handle_mouse, handle_paste};
+use crate::render::TerminalWidthProfile;
 
 mod schedule;
 #[cfg(test)]
@@ -103,6 +104,9 @@ trait TerminalControl {
     fn end_synchronized_output(&mut self) -> io::Result<()>;
     /// Send bytes the app queued for the terminal itself, such as OSC 52.
     fn write_raw(&mut self, bytes: &[u8]) -> io::Result<()>;
+    /// Print `render::PROBE_GRAPHEME` at the top left and return how many
+    /// columns the cursor moved; `None` when the terminal cannot be asked.
+    fn measure_advance(&mut self) -> io::Result<Option<u16>>;
 
     #[cfg(windows)]
     fn console_input_mode(&mut self) -> io::Result<u32> {
@@ -197,6 +201,20 @@ impl TerminalControl for SystemTerminalControl {
         stdout.flush()
     }
 
+    fn measure_advance(&mut self) -> io::Result<Option<u16>> {
+        if !io::stdout().is_terminal()
+            || std::env::var_os("TERM").is_some_and(|term| term == "dumb")
+        {
+            return Ok(None);
+        }
+        self.write_raw(format!("\x1b[H{}", crate::render::PROBE_GRAPHEME).as_bytes())?;
+        // WHY: crossterm reads the reply with its own event reader and keeps
+        // any other input that arrives meanwhile, so keys typed during startup
+        // are not lost. The first frame overwrites the glyph.
+        let (column, _) = crossterm::cursor::position()?;
+        Ok(Some(column))
+    }
+
     #[cfg(windows)]
     fn console_input_mode(&mut self) -> io::Result<u32> {
         windows_console::input_mode()
@@ -275,7 +293,23 @@ impl<C: TerminalControl> TerminalSession<C> {
             next_console_health_check: Instant::now() + CONSOLE_HEALTH_CHECK_INTERVAL,
         };
         session.capture()?;
+        session.detect_width_profile();
         Ok(session)
+    }
+
+    /// Lay the transcript out with the widths this terminal draws (ADR-0011
+    /// decision 9). Measured once: the terminal does not change under the
+    /// process, so `suspend` and recapture keep the answer.
+    fn detect_width_profile(&mut self) {
+        let measured = self.control.measure_advance().unwrap_or_else(|error| {
+            tracing::debug!(%error, "terminal width probe failed; assuming per-code-point widths");
+            None
+        });
+        let profile = measured
+            .and_then(TerminalWidthProfile::from_advance)
+            .unwrap_or(TerminalWidthProfile::PerCodePoint);
+        tracing::debug!(?measured, ?profile, "terminal width profile");
+        crate::render::set_active_profile(profile);
     }
 
     /// Take the terminal for the app: the setup steps `cleanup` undoes.
@@ -1146,6 +1180,11 @@ mod tests {
         operations: Vec<Operation>,
         failures: HashMap<Operation, usize>,
         failure_kinds: HashMap<Operation, io::ErrorKind>,
+        /// What `measure_advance` answers, or `Err` to fail; unset, a
+        /// per-cluster terminal's 2, which leaves the thread's layout as an
+        /// unmeasured one.
+        advance: Option<Result<Option<u16>, io::ErrorKind>>,
+        measurements: usize,
     }
 
     struct RecordingControl {
@@ -1245,6 +1284,16 @@ mod tests {
         fn write_raw(&mut self, _bytes: &[u8]) -> io::Result<()> {
             Ok(())
         }
+
+        fn measure_advance(&mut self) -> io::Result<Option<u16>> {
+            let mut state = self.state.borrow_mut();
+            state.measurements += 1;
+            match state.advance {
+                Some(Ok(advance)) => Ok(advance),
+                Some(Err(kind)) => Err(io::Error::new(kind, "no cursor report")),
+                None => Ok(Some(2)),
+            }
+        }
     }
 
     fn setup_operations() -> Vec<Operation> {
@@ -1279,6 +1328,63 @@ mod tests {
         let mut expected = setup_operations();
         expected.extend(cleanup_operations());
         assert_eq!(state.borrow().operations, expected);
+    }
+
+    fn profile_after_start(
+        advance: Option<Result<Option<u16>, io::ErrorKind>>,
+    ) -> TerminalWidthProfile {
+        let (control, state) = RecordingControl::new();
+        state.borrow_mut().advance = advance;
+        let mut session = TerminalSession::start(control).unwrap();
+        session.cleanup().unwrap();
+        assert_eq!(state.borrow().measurements, 1);
+        crate::render::active_profile()
+    }
+
+    #[test]
+    fn start_lays_out_with_the_measured_width_profile() {
+        assert_eq!(
+            profile_after_start(Some(Ok(Some(2)))),
+            TerminalWidthProfile::PerCluster
+        );
+        assert_eq!(
+            profile_after_start(Some(Ok(Some(1)))),
+            TerminalWidthProfile::PerCodePoint
+        );
+        crate::render::set_active_profile(TerminalWidthProfile::PerCluster);
+    }
+
+    #[test]
+    fn start_assumes_per_code_point_widths_when_the_terminal_cannot_be_measured() {
+        for advance in [
+            Some(Ok(None)),
+            Some(Ok(Some(0))),
+            Some(Ok(Some(5))),
+            Some(Err(io::ErrorKind::TimedOut)),
+        ] {
+            crate::render::set_active_profile(TerminalWidthProfile::PerCluster);
+            assert_eq!(
+                profile_after_start(advance),
+                TerminalWidthProfile::PerCodePoint,
+                "{advance:?}"
+            );
+        }
+        crate::render::set_active_profile(TerminalWidthProfile::PerCluster);
+    }
+
+    #[test]
+    fn suspend_keeps_the_measured_width_profile() {
+        let (control, state) = RecordingControl::new();
+        state.borrow_mut().advance = Some(Ok(Some(2)));
+        let mut session = TerminalSession::start(control).unwrap();
+        state.borrow_mut().advance = Some(Ok(Some(1)));
+        session.suspend(|| ()).unwrap();
+        session.cleanup().unwrap();
+        assert_eq!(state.borrow().measurements, 1);
+        assert_eq!(
+            crate::render::active_profile(),
+            TerminalWidthProfile::PerCluster
+        );
     }
 
     #[test]

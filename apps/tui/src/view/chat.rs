@@ -214,7 +214,7 @@ fn render_transcript(
                     &meta.segments,
                     &entries[idx].projection,
                     &range,
-                    crate::render::TerminalWidthProfile::default(),
+                    crate::render::active_profile(),
                 );
                 crate::render::paint(f.buffer_mut(), area.x, y, &columns, selection_style);
             }
@@ -226,7 +226,7 @@ fn render_transcript(
                         &meta.segments,
                         &entries[idx].projection,
                         &found.range,
-                        crate::render::TerminalWidthProfile::default(),
+                        crate::render::active_profile(),
                     );
                     let style = if current == Some(first + offset) {
                         current_style
@@ -340,7 +340,7 @@ pub(crate) fn transcript_end_at(
     pane: &ChatPaneRenderState,
     position: ratatui::layout::Position,
 ) -> Option<crate::app::SelectionEnd> {
-    use crate::render::{Anchor, TerminalWidthProfile, offset_at};
+    use crate::render::{Anchor, offset_at};
 
     let geometry = &pane.transcript;
     let area = geometry.area;
@@ -373,7 +373,7 @@ pub(crate) fn transcript_end_at(
     let idx = transcript::entries_in(&geometry.entry_starts, row..row + 1).start;
     let cache = pane.entry_caches.get(idx)?;
     let line = row - geometry.entry_starts[idx];
-    let profile = TerminalWidthProfile::default();
+    let profile = crate::render::active_profile();
     if let Some(range) = cache
         .meta
         .get(line)
