@@ -135,6 +135,57 @@ impl WorkspaceRepository {
         Ok(changes)
     }
 
+    /// The changes that take [`Self::pending_changes`] back once committed:
+    /// a create becomes a delete, a modify restores the base bytes, and a
+    /// delete recreates them. Each carries the staged content's hash as its
+    /// `old_hash`, so applying it later conflicts if the file moved on.
+    ///
+    /// WHY: the overlay remembers only the hashes of the originals; the bytes
+    /// are read from the base here, before the commit replaces them, and
+    /// checked against the remembered hash.
+    pub async fn inverse_of_pending(&self) -> Result<Vec<FileChange>, RepoError> {
+        let pending = self.pending_changes()?;
+        let mut inverse = Vec::with_capacity(pending.len());
+        for change in pending {
+            let path = PathBuf::from(&change.path);
+            let staged_hash = || Some(content_hash(&change.new_content));
+            let original = match change.change_type {
+                ChangeType::Create => None,
+                _ => {
+                    let bytes = self.base.read_file(&path).await?;
+                    if change.old_hash.as_deref() != Some(content_hash(&bytes).as_str()) {
+                        return Err(RepoError::MergeConflict {
+                            path,
+                            details: "changed since the turn first touched it".into(),
+                        });
+                    }
+                    Some(bytes)
+                }
+            };
+            inverse.push(match (change.change_type, original) {
+                (ChangeType::Delete, Some(bytes)) => FileChange {
+                    path: change.path,
+                    old_hash: None,
+                    new_content: bytes,
+                    change_type: ChangeType::Create,
+                },
+                (_, Some(bytes)) => FileChange {
+                    old_hash: staged_hash(),
+                    path: change.path,
+                    new_content: bytes,
+                    change_type: ChangeType::Modify,
+                },
+                (_, None) => FileChange {
+                    old_hash: staged_hash(),
+                    path: change.path,
+                    new_content: Vec::new(),
+                    change_type: ChangeType::Delete,
+                },
+            });
+        }
+        Ok(inverse)
+    }
+
     /// Paths this overlay has written or deleted since it was last cleared,
     /// sorted, whether or not their staged content differs from the base.
     ///

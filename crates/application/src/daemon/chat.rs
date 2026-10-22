@@ -18,9 +18,10 @@ use koteli_core::chat::{
 use koteli_infrastructure::model::SamplingChatBackend;
 use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellMode};
 use koteli_protocol::{
-    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatCompletionDelta,
-    ChatCompletionParams, ChatCompletionResult, ChatSessionCancelledResult, ChatSessionDelta,
-    ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult, ChatSessionStatus,
+    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatAgentUndoParams,
+    ChatAgentUndoResult, ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult,
+    ChatSessionCancelledResult, ChatSessionDelta, ChatSessionResolveResult, ChatSessionResult,
+    ChatSessionStartResult, ChatSessionStatus,
 };
 use koteli_shared::error::LLMError;
 use koteli_shared::task::ToolPermissions;
@@ -30,7 +31,8 @@ use uuid::Uuid;
 use session::ChatSession;
 
 use crate::ApplicationBehaviorFactory;
-use crate::chat_tools::{ChatWorkspaceStore, TurnWorkspace, turn_workspace};
+use crate::chat_tools::{ChatWorkspaceStore, TurnWorkspace, UndoTarget, turn_workspace};
+use crate::chat_undo::UndoStore;
 use crate::code_graph::{self, CodeGraphService};
 use crate::protocol_conversion::{
     chat_failure_from_core, chat_message_to_core, chat_request_to_core, chat_response_from_core,
@@ -186,6 +188,17 @@ pub struct ChatService {
     coding_tasks: Option<CodingTaskPipeline>,
     /// The project's code graph, shared by every turn's code-graph tools.
     code_graph: CodeGraphService,
+    /// What takes each committed turn back, for `chat_agent.undo`.
+    undo: UndoStore,
+}
+
+/// Why `chat_agent.undo` took nothing back.
+#[derive(Debug, thiserror::Error)]
+pub enum ChatUndoError {
+    #[error("a turn is running for this conversation; wait for it or interrupt it")]
+    TurnInProgress,
+    #[error(transparent)]
+    Undo(#[from] crate::chat_undo::UndoError),
 }
 
 struct SessionEntry {
@@ -212,6 +225,7 @@ impl ChatService {
             pending_confirmations: Arc::new(Mutex::new(HashMap::new())),
             coding_tasks,
             code_graph,
+            undo: UndoStore::default(),
         }
     }
 
@@ -403,11 +417,21 @@ impl ChatService {
                 progress: progress.clone(),
             })
         });
+        // WHY: generated before the tools are sealed, so the turn's undo
+        // record carries the id the client will name it by.
+        let session_id = Uuid::now_v7().to_string();
+        let delegated_flag = delegated.clone();
         let tools = match delegation {
             Some(tool) => workspace.with_tool(tool),
             None => workspace,
         }
-        .into_runtime();
+        .into_runtime_with_undo(UndoTarget {
+            store: self.undo.clone(),
+            conversation_id: params.conversation_id.clone(),
+            turn_id: session_id.clone(),
+            root: root.clone(),
+            delegated: Box::new(move || delegated_flag.committed()),
+        });
         let config = agent::turn_config(
             &params,
             resolved.prompt,
@@ -441,10 +465,7 @@ impl ChatService {
                 .with_progress_sink(progress);
 
         self.expire_sessions().await;
-        let session = Arc::new(ChatSession::new(
-            Uuid::now_v7().to_string(),
-            agent_turn_request(&params),
-        ));
+        let session = Arc::new(ChatSession::new(session_id, agent_turn_request(&params)));
         {
             // WHY: a client can lose sight of its turn — a dropped connection
             // looks like a failure — while the daemon runs it on. A second
@@ -499,6 +520,32 @@ impl ChatService {
         params: ChatAgentConfirmParams,
     ) -> ChatAgentConfirmResult {
         agent::confirm(&self.pending_confirmations, params).await
+    }
+
+    /// Take back the file changes of the conversation's turn `session_id`,
+    /// which must be its newest turn that left any. Refused while a turn
+    /// runs in the conversation.
+    pub async fn undo_agent_turn(
+        &self,
+        params: ChatAgentUndoParams,
+    ) -> Result<ChatAgentUndoResult, ChatUndoError> {
+        // INVARIANT: held across the undo, so no turn starts in the
+        // conversation while its files are taken back.
+        let bindings = self.conversation_sessions.lock().await;
+        if let Some(current) = bindings.get(&params.conversation_id)
+            && self.agent_turn_running(current).await
+        {
+            return Err(ChatUndoError::TurnInProgress);
+        }
+        let outcome = self
+            .undo
+            .undo(&params.conversation_id, &params.session_id)
+            .await?;
+        drop(bindings);
+        Ok(ChatAgentUndoResult {
+            reverted: outcome.reverted,
+            delegated_kept: outcome.delegated_kept,
+        })
     }
 
     /// Replay deltas from `cursor`, follow live updates, then return the same
@@ -889,6 +936,83 @@ mod tests {
             .await
             .expect("a finished turn frees the conversation");
         assert_ne!(started.session_id, running.id);
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn undo_waits_for_the_conversation_turn_to_finish() {
+        let project = tempfile::tempdir().unwrap();
+        let config = crate::daemon::resolve_daemon_config(
+            crate::daemon::DaemonConfigOverrides::default(),
+            crate::daemon::DaemonFileConfig::default(),
+            project.path().to_path_buf(),
+        )
+        .unwrap();
+        let runtime = crate::daemon::bootstrap_daemon_runtime(&config)
+            .await
+            .unwrap();
+        let application = runtime.application();
+        let chat = application.chat();
+        std::fs::write(project.path().join("a.txt"), b"after").unwrap();
+        chat.undo.record(
+            "conversation",
+            "earlier-turn",
+            project.path(),
+            vec![koteli_shared::event::FileChange {
+                path: "a.txt".into(),
+                old_hash: Some(koteli_core::repository::content_hash(b"after")),
+                new_content: b"before".to_vec(),
+                change_type: koteli_shared::event::ChangeType::Modify,
+            }],
+            false,
+        );
+        let running = Arc::new(ChatSession::new(
+            "running-turn".into(),
+            agent_turn_request(&start_params(project.path())),
+        ));
+        chat.sessions.lock().await.insert(
+            running.id.clone(),
+            SessionEntry {
+                session: running.clone(),
+                last_access: Instant::now(),
+            },
+        );
+        chat.conversation_sessions
+            .lock()
+            .await
+            .insert("conversation".into(), running.id.clone());
+        let undo = || ChatAgentUndoParams {
+            conversation_id: "conversation".into(),
+            session_id: "earlier-turn".into(),
+        };
+
+        let refused = chat.undo_agent_turn(undo()).await;
+        assert!(matches!(refused, Err(ChatUndoError::TurnInProgress)));
+        assert_eq!(
+            std::fs::read(project.path().join("a.txt")).unwrap(),
+            b"after"
+        );
+
+        assert!(
+            running
+                .finish(Ok(ChatCompletionResult {
+                    content: String::new(),
+                    reasoning: String::new(),
+                    reasoning_signature: None,
+                    provider_state: None,
+                    tool_calls: Vec::new(),
+                    token_usage: 0,
+                    telemetry: None,
+                }))
+                .await
+        );
+        let undone = chat.undo_agent_turn(undo()).await.unwrap();
+        assert_eq!(undone.reverted, vec!["a.txt"]);
+        assert_eq!(
+            std::fs::read(project.path().join("a.txt")).unwrap(),
+            b"before"
+        );
 
         runtime.shutdown().await.unwrap();
     }

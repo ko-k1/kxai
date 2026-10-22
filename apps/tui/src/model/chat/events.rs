@@ -484,6 +484,11 @@ impl ChatModel {
         match self.result_rx.try_recv() {
             Ok(updated) => {
                 self.messages = updated.messages;
+                if updated.failed_turn.is_none()
+                    && let Some(session_id) = updated.session_id
+                {
+                    self.remember_undoable_turn(session_id);
+                }
                 // The observer doesn't own retry state: a replayed completion
                 // must not clobber a locally staged retry.
                 if !(was_remote && updated.failed_turn.is_none() && self.failed_turn.is_some()) {
@@ -1091,6 +1096,7 @@ mod tests {
             .await
             .unwrap();
         let _ = result_tx.send(AgentTurnResult {
+            session_id: None,
             messages: vec![
                 ChatMessage::user("question"),
                 ChatMessage::assistant("live answer"),
@@ -1774,6 +1780,7 @@ mod tests {
 
         // The observed turn completes with no failure of its own.
         let _ = result_tx.send(AgentTurnResult {
+            session_id: None,
             messages: vec![
                 ChatMessage::assistant("prior"),
                 ChatMessage::assistant("observed answer"),
@@ -2195,6 +2202,7 @@ mod tests {
             )))
             .unwrap();
         let _ = result_tx.send(AgentTurnResult {
+            session_id: None,
             messages: vec![ChatMessage::user("hi")],
             failed_turn: None,
         });
@@ -2714,6 +2722,7 @@ mod tests {
         }
         event_tx.try_send(ChatEvent::Done).unwrap();
         let _ = result_tx.send(AgentTurnResult {
+            session_id: None,
             messages,
             failed_turn: None,
         });
@@ -2755,6 +2764,7 @@ mod tests {
         event_tx.try_send(ChatEvent::Token("late".into())).unwrap();
         event_tx.try_send(ChatEvent::Done).unwrap();
         let _ = result_tx.send(AgentTurnResult {
+            session_id: None,
             messages: vec![ChatMessage::user("q"), ChatMessage::assistant("late")],
             failed_turn: None,
         });
@@ -2802,6 +2812,7 @@ mod tests {
         chat.poll_events();
         assert!(chat.agent_busy, "waits for the worker result");
         let _ = result_tx.send(AgentTurnResult {
+            session_id: None,
             messages: Vec::new(),
             failed_turn: None,
         });
@@ -2832,6 +2843,7 @@ mod tests {
             )))
             .unwrap();
         let _ = result_tx.send(AgentTurnResult {
+            session_id: None,
             messages: Vec::new(),
             failed_turn: None,
         });

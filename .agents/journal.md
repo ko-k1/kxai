@@ -46,3 +46,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-22 | task | feat(tui): export the transcript to a pager or a file | used: L1, L3, plan-change, rules/git, verify-change | helped: L1, L3 | misled: - | changed: L6
 - 2026-10-22 | task | feat(tui): keyboard transcript mode on ctrl+o | used: L3, L4, plan-change, rules/git, verify-change | helped: L4 | misled: - | changed: L7
 - 2026-10-22 | task | P1d terminal width profile measured at startup; tmux probe disproved the ADR's env rule; gate green, verified in tmux both modes | used: plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-10-22 | task | chat /undo: daemon undo records + chat_agent.undo RPC + TUI /undo; gate green, verified with a test daemon in tmux | used: plan-change, verify-change | helped: - | misled: - | changed: -

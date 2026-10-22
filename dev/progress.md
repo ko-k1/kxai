@@ -139,7 +139,8 @@ See [docs/vision/roadmap.md](../docs/vision/roadmap.md) for the new phased plan.
 1. **No rate limiting** — kotelid TCP/HTTP handlers have no request throttling
 2. **Node graph visualization partial** — the TUI renderer exists; web and GUI
    graph views remain pending
-3. **No undo system** — `/undo` command in chat not yet built
+3. **Undo is TUI-only and volatile** — `/undo` takes back daemon turns, but the
+   CLI and GUI have none, and records do not survive a daemon restart
 4. **General-purpose worker absent** — the implemented `CodeWorkerAgent` is
    intentionally file-scoped; non-code worker behavior remains future product
    work

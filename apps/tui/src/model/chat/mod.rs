@@ -142,11 +142,34 @@ pub struct ChatModel {
     pub(crate) remote_observation: bool,
     pub(crate) live_observation_suppressed_until: Option<Instant>,
     pub(crate) live_observation_stopped: bool,
+    /// Completed daemon turns of this process, oldest first, bounded.
+    pub(crate) undoable_turns: Vec<UndoableTurn>,
 }
 
 pub(crate) struct AgentTurnResult {
     pub(crate) messages: Vec<ChatMessage>,
     pub(crate) failed_turn: Option<FailedTurn>,
+    /// The daemon session that ran the turn, which `/undo` names it by;
+    /// `None` for a turn run in process.
+    pub(crate) session_id: Option<String>,
+}
+
+/// A completed daemon turn `/undo` can ask the daemon to take back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UndoableTurn {
+    pub(crate) session_id: String,
+    /// Index in `messages` of the user request the turn answered. Several
+    /// daemon sessions can answer one request (automatic continuations).
+    pub(crate) prompt_index: usize,
+}
+
+/// The turn `/undo` takes back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UndoPlan {
+    pub(crate) prompt_index: usize,
+    /// Daemon sessions that answered it, newest first; empty when this
+    /// process did not run it.
+    pub(crate) session_ids: Vec<String>,
 }
 
 /// In-memory form of one turn-end footer awaiting session sync.
@@ -528,6 +551,7 @@ impl ChatModel {
             retry_turn_synced: true,
             remote_observation: false,
             live_observation_suppressed_until: None,
+            undoable_turns: Vec::new(),
             live_observation_stopped: false,
         };
         chat.notify_info("koteli chat - type a message and press Enter");

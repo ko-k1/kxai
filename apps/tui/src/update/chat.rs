@@ -35,6 +35,7 @@ pub fn tick(app: &mut App) -> bool {
     let theme_changed = tick_theme_picker(app);
     let copied = app.poll_copy_reports();
     app.poll_chat_compactions();
+    app.poll_chat_undos();
     let notifications_after = app
         .chat_workspace()
         .map(|workspace| {

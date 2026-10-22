@@ -341,6 +341,54 @@ impl SessionStore {
         }
     }
 
+    /// Drop the active history from `keep` on (`/undo`). As turn recovery
+    /// does, the whole active slice is archived and the kept prefix is
+    /// appended as the new one, so the message file stays append-only; the
+    /// footers of the kept prefix move with it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn persist_undo(
+        &mut self,
+        session_id: Uuid,
+        messages: &[ChatMessage],
+        keep: usize,
+        agent: &str,
+        model: &str,
+        cumulative_token_usage: u64,
+        telemetry: Option<LlmCallTelemetry>,
+    ) -> io::Result<()> {
+        if keep >= messages.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "nothing after the kept prefix to undo",
+            ));
+        }
+        let prev_head = self
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .map(|session| session.compact_head)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "session not found"))?;
+        let raw_message_count = self.raw_message_count(session_id);
+        self.persist_compaction(CompactionWrite {
+            session_id,
+            raw_message_count,
+            removed: messages,
+            replacement: &messages[..keep],
+            agent,
+            model,
+            cumulative_token_usage,
+            telemetry,
+            record: CompactionRecord {
+                timestamp: Utc::now(),
+                removed_messages: messages.len() - keep,
+                before_tokens: 0,
+                after_tokens: 0,
+                method: "undo".into(),
+            },
+        })?;
+        self.remap_footers_for_undo(session_id, prev_head, raw_message_count, keep)
+    }
+
     pub fn recover_legacy_orphaned_turn(
         &mut self,
         session_id: Uuid,

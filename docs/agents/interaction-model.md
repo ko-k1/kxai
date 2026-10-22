@@ -99,6 +99,7 @@ decode as loopback schema 0.
 | `chat_session.cancel` | session ID | `cancelled` |
 | `chat_agent.start` | conversation, root, history, profile | opaque session ID; the daemon runs the agent turn |
 | `chat_agent.confirm` | session ID, confirmation ID, action | `delivered` |
+| `chat_agent.undo` | conversation, the turn's session ID | `reverted` paths, `delegated_kept`; `Conflict` while a turn runs, when a later turn must be undone first, or when a file changed since |
 | `workspace.open` / `.call` / `.commit` / `.rollback` | workspace ops | receipts |
 | `daemon_status` | — | scheduler + event bus stats |
 | `subscribe` | `filter`, optional next `cursor` | `subscription_id`, `start_cursor` |
@@ -242,6 +243,17 @@ collapsed. Visible matches are highlighted and the current one stands out.
 `PageUp`/`PageDown` and the mouse still scroll; `Esc` closes the bar. A long
 session's first search reads its entries over a few frames, 8 ms at a time;
 until it is done the count ends in `…`.
+`/undo` takes back the last turn: the daemon restores the files the turn
+changed (`chat_agent.undo`), then the turn leaves the history and the
+transcript and its prompt returns to an empty composer; repeating it walks
+further back. The daemon keeps what takes a turn back in memory only, for the
+last 20 turns of a conversation and 64 MiB in all, so after a daemon restart,
+or for a turn another TUI ran or this one ran before it was reopened, `/undo`
+removes the turn and warns that its files were left as they are. It is
+refused, and changes nothing, while a turn runs, while a failed turn waits
+for `/retry`, and when a file the turn changed was edited since. A delegated
+`run_coding_task` change stays, with a warning. The session file keeps the
+dropped messages in a compaction archive with method `undo`.
 `/export` hands the whole transcript to `$PAGER` (run through the shell, so
 `PAGER="less -R"` works; `less` when unset, `more` on Windows): the TUI
 releases the terminal, waits for the pager, and takes the terminal back.

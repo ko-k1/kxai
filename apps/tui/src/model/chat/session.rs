@@ -592,6 +592,74 @@ impl ChatModel {
         self.mark_session_token_synced();
         self.mark_session_telemetry_synced();
         self.pending_turn_footers.clear();
+        // Prompt indices name the replaced history.
+        self.undoable_turns.clear();
+    }
+
+    /// Remember a completed daemon turn so `/undo` can take its files back.
+    pub(crate) fn remember_undoable_turn(&mut self, session_id: String) {
+        let Some(prompt_index) = self.last_user_request_index() else {
+            return;
+        };
+        self.undoable_turns.push(super::UndoableTurn {
+            session_id,
+            prompt_index,
+        });
+        // The daemon keeps 20 per conversation; older ids could only miss.
+        let excess = self.undoable_turns.len().saturating_sub(20);
+        self.undoable_turns.drain(..excess);
+    }
+
+    fn last_user_request_index(&self) -> Option<usize> {
+        self.messages
+            .iter()
+            .rposition(ChatMessage::is_direct_user_request)
+    }
+
+    /// What `/undo` would take back: the last user request with everything
+    /// after it, and the daemon sessions that answered it, newest first.
+    pub(crate) fn undo_plan(&self) -> Result<super::UndoPlan, &'static str> {
+        if self.agent_busy {
+            return Err("A turn is running. Interrupt or wait before /undo.");
+        }
+        if self.failed_turn.is_some() {
+            return Err("The last turn failed. /retry it, or start a new prompt, before /undo.");
+        }
+        let prompt_index = self.last_user_request_index().ok_or("Nothing to undo.")?;
+        let session_ids = self
+            .undoable_turns
+            .iter()
+            .rev()
+            .filter(|turn| turn.prompt_index == prompt_index)
+            .map(|turn| turn.session_id.clone())
+            .collect();
+        Ok(super::UndoPlan {
+            prompt_index,
+            session_ids,
+        })
+    }
+
+    /// Drop the turn starting at `prompt_index` from history and the
+    /// transcript, and put its prompt back in an empty composer.
+    pub(crate) fn apply_undo(&mut self, prompt_index: usize) {
+        let Some(prompt) = self.messages.get(prompt_index).map(|m| m.content.clone()) else {
+            return;
+        };
+        self.messages.truncate(prompt_index);
+        self.undoable_turns
+            .retain(|turn| turn.prompt_index < prompt_index);
+        self.turn_footers
+            .retain(|footer| footer.after_message_count <= prompt_index);
+        self.pending_turn_footers.clear();
+        self.invalidate_context_token_estimate();
+        self.last_seen_token_usage = 0;
+        if self.input.is_empty() {
+            self.input = prompt;
+            self.cursor = self.input.len();
+        }
+        self.render_transcript();
+        self.scroll_to_end();
+        self.mark_session_messages_synced();
     }
     pub fn clear_session_search(&mut self) {
         self.session_search.clear();
@@ -824,6 +892,55 @@ mod tests {
                 telemetry: None,
             })
         }
+    }
+
+    #[test]
+    fn undo_plans_name_every_session_that_answered_the_last_request() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.messages = vec![ChatMessage::user("first"), ChatMessage::assistant("one")];
+        chat.remember_undoable_turn("s1".into());
+        chat.messages.extend([
+            ChatMessage::user("second"),
+            ChatMessage::untrusted_user("attached", "repository_file:a.rs"),
+            ChatMessage::assistant("two"),
+        ]);
+        chat.remember_undoable_turn("s2".into());
+        chat.remember_undoable_turn("s2-continued".into());
+
+        let plan = chat.undo_plan().unwrap();
+        assert_eq!(plan.prompt_index, 2);
+        assert_eq!(plan.session_ids, vec!["s2-continued", "s2"]);
+
+        chat.apply_undo(plan.prompt_index);
+        assert_eq!(chat.messages.len(), 2);
+        assert_eq!(chat.input, "second");
+        let plan = chat.undo_plan().unwrap();
+        assert_eq!(
+            (plan.prompt_index, plan.session_ids),
+            (0, vec!["s1".into()])
+        );
+
+        chat.input = "a draft".into();
+        chat.apply_undo(0);
+        assert!(chat.messages.is_empty());
+        assert_eq!(chat.input, "a draft", "a draft is never replaced");
+        assert_eq!(chat.undo_plan(), Err("Nothing to undo."));
+    }
+
+    #[test]
+    fn undo_is_refused_while_a_turn_runs_or_waits_for_retry() {
+        let mut chat = ChatModel::new(Arc::new(NoopBackend), Vec::new(), ChatConfig::default());
+        chat.messages = vec![ChatMessage::user("q"), ChatMessage::assistant("a")];
+        chat.agent_busy = true;
+        assert!(chat.undo_plan().unwrap_err().contains("running"));
+        chat.agent_busy = false;
+        chat.failed_turn = Some(koteli_core::chat::FailedTurn {
+            prepared: vec![ChatMessage::user("failed")],
+            turn_start: 2,
+            checkpoint_len: 2,
+            retry_allowed: true,
+        });
+        assert!(chat.undo_plan().unwrap_err().contains("/retry"));
     }
 
     fn stored(timestamp: DateTime<Local>, message: ChatMessage) -> StoredMessage {

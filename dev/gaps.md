@@ -221,7 +221,7 @@ and is no longer tracked.
 | `koteli task list/status/cancel/retry` | 🟢 Done | Typed gateway operations with validated IDs and text/JSON output. |
 | `koteli config/trace/log/metrics` | 🟢 Done | Strict config plus text/JSON or NDJSON contracts. |
 | `koteli agent list/kill` | 🟢 Done | Typed daemon operations. |
-| `/undo` command | ❌ Not started | Not built. |
+| `/undo` command | 🟡 Partial | The TUI takes back the last daemon turn (files through `chat_agent.undo`, then the transcript); the CLI chat has no `/undo`, and undo records live in daemon memory only. |
 | `koteli agent inspect` | ❌ Blocked | No daemon RPC; CLI returns explicit unsupported status rather than placeholder success. |
 
 ## Compaction

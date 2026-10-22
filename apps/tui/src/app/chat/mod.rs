@@ -67,6 +67,16 @@ pub(super) struct PendingCompaction {
     _task: OwnedTask,
 }
 
+/// What the daemon took back for `/undo`; `None` when this process did not
+/// run the turn, so no daemon call was made.
+type UndoReply = Result<Option<koteli_protocol::ChatAgentUndoResult>, String>;
+
+pub(super) struct PendingUndo {
+    prompt_index: usize,
+    rx: tokio::sync::oneshot::Receiver<UndoReply>,
+    _task: OwnedTask,
+}
+
 pub(super) struct PendingLiveObservation {
     rx: tokio::sync::oneshot::Receiver<Result<Option<crate::daemon::LiveChatObservation>, String>>,
     _task: OwnedTask,

@@ -179,3 +179,99 @@ async fn optimistic_conflict_leaves_all_real_files_unchanged() {
     assert!(!root.path().join("b.txt").exists());
     transaction.rollback().await.unwrap();
 }
+
+async fn apply(
+    base: &FilesystemRepository,
+    changes: Vec<koteli_shared::event::FileChange>,
+) -> Result<(), koteli_shared::error::RepoError> {
+    let snapshot = base.snapshot(&[]).await?;
+    let id = koteli_shared::id::ProposalId::new();
+    base.propose_change(koteli_shared::event::ChangeProposal {
+        id,
+        task_id: TaskId::new(),
+        agent_id: AgentId::new(),
+        based_on_snapshot: snapshot.id,
+        changes,
+        reasoning: "undo".into(),
+    })
+    .await?;
+    base.commit(id).await.map(|_| ())
+}
+
+#[tokio::test]
+async fn the_inverse_of_a_committed_turn_restores_every_file() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("kept.txt"), b"before").unwrap();
+    std::fs::write(root.path().join("gone.txt"), b"deleted bytes").unwrap();
+    let (base, workspace, transaction) = workspace(root.path());
+    transaction.begin().await.unwrap();
+    workspace
+        .write_file(Path::new("kept.txt"), b"after")
+        .await
+        .unwrap();
+    workspace
+        .write_file(Path::new("new/made.txt"), b"made")
+        .await
+        .unwrap();
+    workspace.delete_file(Path::new("gone.txt")).await.unwrap();
+
+    let inverse = workspace.inverse_of_pending().await.unwrap();
+    transaction.commit().await.unwrap();
+    assert_eq!(
+        std::fs::read(root.path().join("kept.txt")).unwrap(),
+        b"after"
+    );
+
+    apply(&base, inverse).await.unwrap();
+    assert_eq!(
+        std::fs::read(root.path().join("kept.txt")).unwrap(),
+        b"before"
+    );
+    assert_eq!(
+        std::fs::read(root.path().join("gone.txt")).unwrap(),
+        b"deleted bytes"
+    );
+    assert!(!root.path().join("new/made.txt").exists());
+}
+
+#[tokio::test]
+async fn an_inverse_conflicts_once_a_file_moved_on_and_writes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("a.txt"), b"a0").unwrap();
+    std::fs::write(root.path().join("b.txt"), b"b0").unwrap();
+    let (base, workspace, transaction) = workspace(root.path());
+    transaction.begin().await.unwrap();
+    workspace
+        .write_file(Path::new("a.txt"), b"a1")
+        .await
+        .unwrap();
+    workspace
+        .write_file(Path::new("b.txt"), b"b1")
+        .await
+        .unwrap();
+    let inverse = workspace.inverse_of_pending().await.unwrap();
+    transaction.commit().await.unwrap();
+
+    std::fs::write(root.path().join("b.txt"), b"edited by hand").unwrap();
+    let error = apply(&base, inverse).await.unwrap_err();
+    assert!(error.to_string().contains("b.txt"), "{error}");
+    assert_eq!(std::fs::read(root.path().join("a.txt")).unwrap(), b"a1");
+    assert_eq!(
+        std::fs::read(root.path().join("b.txt")).unwrap(),
+        b"edited by hand"
+    );
+}
+
+#[tokio::test]
+async fn the_inverse_refuses_a_base_that_changed_under_the_overlay() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("a.txt"), b"a0").unwrap();
+    let (_base, workspace, transaction) = workspace(root.path());
+    transaction.begin().await.unwrap();
+    workspace
+        .write_file(Path::new("a.txt"), b"a1")
+        .await
+        .unwrap();
+    std::fs::write(root.path().join("a.txt"), b"someone else").unwrap();
+    assert!(workspace.inverse_of_pending().await.is_err());
+}

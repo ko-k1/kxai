@@ -862,6 +862,59 @@ mod tests {
     }
 
     #[test]
+    fn undo_archives_the_turn_and_keeps_earlier_footers() {
+        let root = test_root();
+        let mut store = SessionStore::new(&root);
+        let sid = store.create_session("Ask", "test-model");
+        let messages = [
+            ChatMessage::user("first request"),
+            ChatMessage::assistant("first answer"),
+            ChatMessage::user("second request"),
+            ChatMessage::assistant("second answer"),
+        ];
+        for message in messages.clone() {
+            store
+                .append_chat_message(sid, message, "Ask", "test-model", 0)
+                .unwrap();
+        }
+        let footer = |after_message_count: usize, elapsed: &str| StoredTurnFooter {
+            after_message_count,
+            agent: "Ask".into(),
+            model: "test-model".into(),
+            elapsed: elapsed.into(),
+            status: None,
+            log: Vec::new(),
+            tool_durations_ms: BTreeMap::new(),
+        };
+        store
+            .append_turn_footers(sid, &[footer(2, "1s"), footer(4, "2s")])
+            .unwrap();
+
+        store
+            .persist_undo(sid, &messages, 2, "Ask", "test-model", 0, None)
+            .unwrap();
+
+        let reopened = SessionStore::new(&root);
+        let visible = reopened.load_messages(sid);
+        assert_eq!(visible.len(), 2);
+        assert_eq!(visible[1].message.content, "first answer");
+        let info = reopened.sessions.iter().find(|s| s.id == sid).unwrap();
+        assert_eq!(info.compact_head, 4);
+        assert_eq!(info.last_compaction.as_ref().unwrap().method, "undo");
+        let footers = reopened.load_turn_footers(sid);
+        assert_eq!(footers.len(), 1, "the undone turn's footer is gone");
+        assert_eq!(footers[0].elapsed, "1s");
+        assert_eq!(footers[0].after_message_count, 4 + 2);
+
+        assert!(
+            store
+                .persist_undo(sid, &messages[..2], 2, "Ask", "test-model", 0, None)
+                .is_err(),
+            "nothing after the prefix"
+        );
+    }
+
+    #[test]
     fn legacy_orphaned_users_are_archived_and_latest_group_is_retryable() {
         let root = test_root();
         let mut store = SessionStore::new(&root);
