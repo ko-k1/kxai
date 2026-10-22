@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **Agent graph in the web dashboard** (`apps/kotelid/web/graph.js`,
+  `apps/kotelid/web/index.html`, `apps/kotelid/src/http.rs`): a task's detail panel gets
+  `Events | Graph` tabs and the sidebar an `Agents` button. Agent nodes are drawn as an SVG
+  tree from `parent_id`, with a task's view including the child workers its coordinator
+  spawned; clicking a node or pressing Enter on it shows its thinking steps, tool calls, and
+  output. Nodes update live, and a task's end settles them as done or failed. The page now
+  subscribes from cursor 0, so a reload rebuilds the graph from the daemon's retained
+  history, and it reconnects after the last delivered event. The model is served at
+  `/graph.js` and tested with `bun test apps/kotelid/web/`.
 - **`/undo` in the TUI** (`crates/application/src/chat_undo.rs`,
   `crates/application/src/chat_tools/mod.rs`, `crates/protocol/src/agent_loop.rs`,
   `apps/tui/src/app/chat/turn.rs`): takes back the last turn. The daemon restores the files

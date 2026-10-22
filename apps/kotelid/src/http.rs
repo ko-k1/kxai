@@ -130,6 +130,7 @@ pub async fn serve_http(
 fn router(state: HttpState) -> Router {
     Router::new()
         .route("/", get(root_handler))
+        .route("/graph.js", get(graph_script_handler))
         .route("/healthz", get(health_handler))
         .route("/api/openapi.json", get(openapi_handler))
         .route("/api/tasks", get(list_tasks).post(submit_task))
@@ -293,6 +294,17 @@ fn is_loopback_authority(authority: &str) -> bool {
 
 async fn root_handler() -> Html<&'static str> {
     Html(include_str!("../web/index.html"))
+}
+
+/// The dashboard's agent graph model, a script of its own so `bun test` can
+/// load it.
+const GRAPH_SCRIPT: &str = include_str!("../web/graph.js");
+
+async fn graph_script_handler() -> impl IntoResponse {
+    (
+        [(axum::http::header::CONTENT_TYPE, "text/javascript")],
+        GRAPH_SCRIPT,
+    )
 }
 
 /// The one route that needs no token.
@@ -963,6 +975,37 @@ mod tests {
             with_token_cookie.starts_with("HTTP/1.1 401"),
             "{with_token_cookie}"
         );
+
+        shutdown_tx.send(true).unwrap();
+        server.await.unwrap().unwrap();
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_graph_script_needs_a_session_like_the_dashboard() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let (shutdown_tx, shutdown) = watch::channel(false);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve_http(
+            listener,
+            application,
+            test_support::token(),
+            shutdown,
+        ));
+
+        let bare = raw_request(address, "GET", "/graph.js", &[]).await;
+        assert!(bare.starts_with("HTTP/1.1 401"), "{bare}");
+
+        let served = raw_request(address, "GET", "/graph.js", &[BEARER]).await;
+        assert!(served.starts_with("HTTP/1.1 200"), "{served}");
+        assert!(
+            served
+                .to_ascii_lowercase()
+                .contains("content-type: text/javascript\r\n"),
+            "{served}"
+        );
+        assert!(served.ends_with(GRAPH_SCRIPT), "{served}");
 
         shutdown_tx.send(true).unwrap();
         server.await.unwrap().unwrap();

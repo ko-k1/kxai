@@ -49,6 +49,23 @@
         }
       }
     },
+    "/graph.js": {
+      "get": {
+        "operationId": "dashboardGraphScript",
+        "summary": "The dashboard's agent graph script",
+        "description": "Needs the session cookie like the dashboard page.",
+        "responses": {
+          "200": {
+            "description": "The script.",
+            "content": { "text/javascript": { "schema": { "type": "string" } } }
+          },
+          "401": {
+            "description": "No valid session.",
+            "content": { "text/html": { "schema": { "type": "string" } } }
+          }
+        }
+      }
+    },
     "/healthz": {
       "get": {
         "operationId": "health",
