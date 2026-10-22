@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **`/undo` in the TUI** (`crates/application/src/chat_undo.rs`,
+  `crates/application/src/chat_tools/mod.rs`, `crates/protocol/src/agent_loop.rs`,
+  `apps/tui/src/app/chat/turn.rs`): takes back the last turn. The daemon restores the files
+  the turn changed through the new `chat_agent.undo` RPC, then the turn leaves the history
+  and transcript and its prompt returns to the composer; repeating it walks further back.
+  An undo is refused, changing nothing, while a turn runs, while a failed turn waits for
+  `/retry`, or when a file was edited since the turn. Undo records live in daemon memory
+  (20 turns per conversation, 64 MiB in all); a delegated coding task's change stays.
 - **Terminal Width Profile detection in the TUI** (`apps/tui/src/render/width.rs`,
   `apps/tui/src/runtime.rs`, `apps/tui/src/view/chat.rs`): at startup the TUI prints `▶️`
   and reads the cursor position back to learn whether the terminal sizes graphemes per

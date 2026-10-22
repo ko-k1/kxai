@@ -62,6 +62,7 @@ impl TurnLauncher for InProcessTurns {
             let _ = done_tx.send(AgentTurnResult {
                 messages: agent.conversation.messages,
                 failed_turn,
+                session_id: None,
             });
         });
         TurnStream {

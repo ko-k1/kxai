@@ -104,7 +104,8 @@ test_command: cargo test --workspace
 2. **Docs partially synced** — still aspirational: `security-model.md`,
    `event-system.md`, `observability.md`, `coding-restriction.md`,
    `future-directions.md`
-3. **No undo system** — `/undo` command in chat not yet built
+3. **Undo is TUI-only and volatile** — `/undo` takes back daemon turns, but the
+   CLI and GUI have none, and records do not survive a daemon restart
 4. **Inspecting agents via CLI** — `koteli agent inspect` has no RPC and returns
    the documented unsupported exit status
 

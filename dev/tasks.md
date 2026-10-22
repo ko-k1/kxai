@@ -444,10 +444,12 @@ last_updated: 2026-10-13
 - **Acceptance**: `cargo run -p koteli-cli -- chat --provider mock` starts interactive session.
 
 ### T-023: Destructive tools + undo
-- **Status**: partial | **Priority**: high | **Area**: infrastructure
+- **Status**: ✅ done | **Priority**: high | **Area**: infrastructure
 - **Depends on**: T-022
 - **Desc**: `write_file` (with is_destructive flag, create_parents support), `run_command` (with timeout).
-  `run_coding_task` deferred (requires chat-to-`CodeWorkerAgent` child submission). Undo system not yet built.
+  `run_coding_task` deferred (requires chat-to-`CodeWorkerAgent` child submission). Undo: daemon turns
+  keep their inverse changes in memory and `chat_agent.undo` applies them; the TUI's `/undo` takes back
+  the last turn's files and transcript (2026-10-22, `.agents/plans/2026-10-22-chat-undo.md`).
 - **Acceptance**: write_file writes content. run_command executes with timeout. Both marked is_destructive.
 
 ### T-024: Full provider tool calling

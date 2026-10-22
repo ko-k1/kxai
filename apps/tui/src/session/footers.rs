@@ -198,6 +198,52 @@ impl SessionStore {
         )?;
         Ok(())
     }
+
+    /// Re-anchor footers after `/undo` re-appended the first `kept_len`
+    /// messages of the slice that began at `prev_head` as a new slice at
+    /// `new_head`. Footers inside the kept prefix move with it; footers of
+    /// the undone turn are dropped, so none renders at the new slice's start.
+    pub(super) fn remap_footers_for_undo(
+        &mut self,
+        session_id: Uuid,
+        prev_head: usize,
+        new_head: usize,
+        kept_len: usize,
+    ) -> io::Result<()> {
+        let footers = self.load_turn_footers_result(session_id)?;
+        let kept_end = prev_head.saturating_add(kept_len);
+        let mut changed = false;
+        let remapped = footers
+            .into_iter()
+            .filter_map(|mut footer| {
+                let at = footer.after_message_count;
+                if at < prev_head {
+                    return Some(footer);
+                }
+                changed = true;
+                (at <= kept_end).then(|| {
+                    footer.after_message_count = at - prev_head + new_head;
+                    footer
+                })
+            })
+            .collect::<Vec<_>>();
+        if !changed {
+            return Ok(());
+        }
+        let mut contents = Vec::new();
+        for footer in &remapped {
+            contents.extend(Self::serialize_stored_footer(footer)?);
+            contents.push(b'\n');
+        }
+        commit_transaction(
+            &self.sessions_dir,
+            vec![Replacement {
+                target: TransactionTarget::Footers { session_id },
+                contents,
+            }],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

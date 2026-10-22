@@ -275,6 +275,7 @@ async fn follow_agent_session(
         result: Some(result),
         follower,
         next_cursor: cursor,
+        session_id: session_id.clone(),
     };
     let confirm =
         |id, answer| forward_confirmation(endpoint.clone(), session_id.clone(), id, answer);
@@ -319,6 +320,7 @@ struct DeltaRelay {
     follower: Follower,
     /// The first cursor not yet relayed: where a re-attach resumes.
     next_cursor: u64,
+    session_id: String,
 }
 
 impl DeltaRelay {
@@ -353,7 +355,12 @@ impl DeltaRelay {
                     // `Done` and before a failure, so the model finds the
                     // result waiting when the turn's end arrives.
                     if let Some(result) = self.result.take() {
-                        let _ = result.send(turn_result(&self.follower, messages, failed_turn));
+                        let _ = result.send(turn_result(
+                            &self.follower,
+                            messages,
+                            failed_turn,
+                            &self.session_id,
+                        ));
                     }
                     continue;
                 }
@@ -407,19 +414,24 @@ fn turn_result(
     follower: &Follower,
     messages: Vec<ChatMessage>,
     failed_turn: Option<FailedTurn>,
+    session_id: &str,
 ) -> AgentTurnResult {
+    let session_id = Some(session_id.to_owned());
     match (follower, failed_turn) {
         (Follower::Owner, failed_turn) => AgentTurnResult {
             messages,
             failed_turn,
+            session_id,
         },
         (Follower::Observer { .. }, None) => AgentTurnResult {
             messages,
             failed_turn: None,
+            session_id,
         },
         (Follower::Observer { messages: shown }, Some(_)) => AgentTurnResult {
             messages: shown.clone(),
             failed_turn: None,
+            session_id,
         },
     }
 }
@@ -777,6 +789,17 @@ mod tests {
     }
 
     #[test]
+    fn a_relayed_result_names_its_session_for_undo() {
+        let observer = Follower::Observer {
+            messages: Vec::new(),
+        };
+        for follower in [Follower::Owner, observer] {
+            let result = turn_result(&follower, Vec::new(), None, "session-7");
+            assert_eq!(result.session_id.as_deref(), Some("session-7"));
+        }
+    }
+
+    #[test]
     fn a_fresh_turn_sends_its_history_apart_from_its_messages() {
         let params = agent_start_params(
             "build".into(),
@@ -849,6 +872,7 @@ mod tests {
             result: Some(result),
             follower,
             next_cursor: 0,
+            session_id: "relayed-session".into(),
         };
         relay.relay(deltas, events, &confirm).await;
     }

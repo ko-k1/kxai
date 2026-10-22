@@ -100,6 +100,7 @@ impl App {
             });
         if let Some(tab_id) = closing_tab_id {
             self.chat.pending_compactions.remove(&tab_id);
+            self.chat.pending_undos.remove(&tab_id);
             self.chat.pending_live_observations.remove(&tab_id);
             self.chat.live_observation_checks.remove(&tab_id);
             self.render.chat_panes.remove(&tab_id);

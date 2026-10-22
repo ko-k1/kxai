@@ -120,6 +120,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/exit", "Exit the app"),
     slash_command("/quit", "Exit the app (alias of /exit)"),
     slash_command("/retry", "Re-send last message"),
+    slash_command("/undo", "Take back the last turn and its file changes"),
     slash_command("/details", "Toggle thoughts and tool details"),
     slash_command("/copy", "Copy the last answer's markdown"),
     slash_command(

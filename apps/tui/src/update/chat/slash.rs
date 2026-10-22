@@ -175,6 +175,14 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
         return false;
     }
 
+    if input == "/undo" {
+        if let Some(chat) = app.chat_model_mut() {
+            chat.clear_input();
+        }
+        app.undo_chat_turn();
+        return false;
+    }
+
     if input == "/context" {
         let compaction = app
             .session
@@ -1220,6 +1228,82 @@ mod tests {
                 .iter()
                 .any(|notice| notice == "Nothing to export yet.")
         );
+    }
+
+    fn undo(app: &mut App) {
+        app.chat_model_mut().unwrap().input = "/undo".into();
+        assert!(!handle_slash_command(app, "/undo"));
+    }
+
+    #[test]
+    fn undo_takes_back_turns_one_at_a_time_and_persists() {
+        let root = test_root("undo-walks-back");
+        let mut app = test_app(&root);
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.messages = vec![
+                ChatMessage::user("first"),
+                ChatMessage::assistant("one"),
+                ChatMessage::user("second"),
+                ChatMessage::assistant("two"),
+            ];
+        }
+
+        undo(&mut app);
+        let chat = app.chat_model().unwrap();
+        assert_eq!(chat.messages.len(), 2);
+        assert_eq!(chat.input, "second");
+        assert!(
+            notices(&app)
+                .last()
+                .unwrap()
+                .contains("this TUI did not run it"),
+            "a turn without a daemon id warns about its files"
+        );
+        let session_id = app
+            .chat_workspace()
+            .unwrap()
+            .focused_tab()
+            .unwrap()
+            .session_id
+            .unwrap();
+        assert_eq!(app.session.store.load_messages(session_id).len(), 2);
+
+        app.chat_model_mut().unwrap().clear_input();
+        undo(&mut app);
+        let chat = app.chat_model().unwrap();
+        assert!(chat.messages.is_empty());
+        assert_eq!(chat.input, "first");
+        assert!(app.session.store.load_messages(session_id).is_empty());
+
+        undo(&mut app);
+        assert_eq!(notices(&app).last().unwrap(), "Nothing to undo.");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn undo_changes_nothing_while_busy_or_without_the_daemon() {
+        let root = test_root("undo-refused");
+        let mut app = test_app(&root);
+        let history = vec![ChatMessage::user("q"), ChatMessage::assistant("a")];
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.messages = history.clone();
+            chat.agent_busy = true;
+        }
+        undo(&mut app);
+        assert!(notices(&app).last().unwrap().contains("running"));
+        assert_eq!(app.chat_model().unwrap().messages, history);
+
+        {
+            let chat = app.chat_model_mut().unwrap();
+            chat.agent_busy = false;
+            chat.remember_undoable_turn("daemon-turn".into());
+        }
+        undo(&mut app);
+        assert!(notices(&app).last().unwrap().contains("Not connected"));
+        assert_eq!(app.chat_model().unwrap().messages, history);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

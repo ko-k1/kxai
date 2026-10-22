@@ -77,9 +77,22 @@ provenance means and where the index stops.
 return third-party content labelled as untrusted data, never instructions. See
 [Web tools](../core/web-tools.md) for backends and network boundaries.
 
-No `ask_llm`, `run_agent_task`, chat undo store, or GUI chat catalog exists,
+No `ask_llm`, `run_agent_task`, or GUI chat catalog exists,
 and the TUI has no `@agent` delegation mention. Old TUI sessions may render
 retired tool names — renderer compatibility never makes those tools available.
+
+## Undo
+
+A daemon turn that commits file changes leaves, in daemon memory, the
+changes that take it back: built from the turn's overlay just before its
+commit, each carrying the hash the turn wrote. `chat_agent.undo` applies
+them as one change proposal on the project store, so a file edited since
+the turn refuses the whole undo before anything is written. Turns are taken
+back newest first, never while a turn runs in the conversation. Records are
+bounded (20 per conversation, 64 MiB in all) and lost on restart. A
+delegated coding task merged through the task pipeline and is not undone
+(ADR-0006); the result says so. The TUI's `/undo` uses this; see the
+[interaction model](interaction-model.md).
 
 ## Non-code writing recipes
 

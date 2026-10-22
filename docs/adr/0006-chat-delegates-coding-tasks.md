@@ -104,6 +104,9 @@ in-process runtime and returns its outcome as the tool result.
   the commit log it loaded. A turn that commits after a delegated task
   therefore records a parent that predates the task's commit. Files are
   unaffected and nothing walks the parent chain yet; a future `/undo` must.
+  *2026-10-22:* `/undo` does not walk it: it applies each turn's own inverse
+  changes, guarded by content hashes, and leaves a delegated change in
+  place, reporting it.
 - A very long task can outlive the journal's retention for its earliest
   records; the report then omits what was lost, never the outcome.
 
