@@ -294,6 +294,8 @@ mod tests {
                 web: true,
             },
             retry_feedback: Vec::new(),
+            session: None,
+            parent: None,
         }
     }
 

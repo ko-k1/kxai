@@ -62,6 +62,27 @@ mod tests {
         assert_eq!(params.description, "untitled");
         assert_eq!(params.kind, "implement");
     }
+
+    #[test]
+    fn a_task_summary_without_session_or_parent_keeps_its_old_shape() {
+        let old = serde_json::json!({
+            "id": "task-1", "description": "work", "kind": "implement",
+            "state": "Running", "created_at": "2026-10-22T00:00:00Z",
+        });
+        let summary: TaskSummary = serde_json::from_value(old.clone()).unwrap();
+        assert_eq!(summary.session, None);
+        assert_eq!(summary.parent_id, None);
+        assert_eq!(serde_json::to_value(&summary).unwrap(), old);
+
+        let owned = TaskSummary {
+            session: Some("conversation-1".into()),
+            parent_id: Some("task-0".into()),
+            ..summary
+        };
+        let value = serde_json::to_value(&owned).unwrap();
+        assert_eq!(value["session"], "conversation-1");
+        assert_eq!(value["parent_id"], "task-0");
+    }
 }
 
 /// Result returned after task creation.
@@ -97,6 +118,12 @@ pub struct TaskSummary {
     pub kind: String,
     pub state: String,
     pub created_at: String,
+    /// The chat session whose agent created the task (ADR-0012).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// The task this one was split from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
 }
 
 impl TaskSummary {

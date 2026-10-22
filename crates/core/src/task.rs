@@ -244,6 +244,8 @@ mod tests {
             agent_profile: None,
             tool_permissions: ToolPermissions::default(),
             retry_feedback: vec![],
+            session: None,
+            parent: None,
         }
     }
 

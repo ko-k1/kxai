@@ -205,6 +205,8 @@ pub fn build_task(params: SubmitTaskParams) -> Result<Task, DaemonApplicationErr
         agent_profile,
         tool_permissions: ToolPermissions::default(),
         retry_feedback: Vec::new(),
+        session: None,
+        parent: None,
     })
 }
 
@@ -243,6 +245,8 @@ fn task_summary(task: &Task) -> TaskSummary {
         kind: task.kind.clone(),
         state: format!("{:?}", task.state),
         created_at: task.created_at.to_rfc3339(),
+        session: task.session.clone(),
+        parent_id: task.parent.map(|parent| parent.to_string()),
     }
 }
 
@@ -262,6 +266,8 @@ fn clone_for_retry(original: Task) -> Task {
         agent_profile: original.agent_profile,
         tool_permissions: original.tool_permissions,
         retry_feedback: Vec::new(),
+        session: original.session,
+        parent: None,
     }
 }
 
@@ -389,5 +395,24 @@ mod tests {
         assert_eq!(submitted[1].description, submitted[0].description);
         assert!(submitted[1].dependencies.is_empty());
         assert!(submitted[1].owner.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_retry_stays_in_its_tasks_session() {
+        let runtime = Arc::new(FakeRuntime::default());
+        let service = TaskService::with_runtime(runtime.clone());
+        let mut original =
+            build_task(SubmitTaskParams::new("work", ["src/lib.rs"], "implement")).unwrap();
+        original.session = Some("conversation-1".into());
+        let original_id = original.id;
+        runtime.tasks.write().await.insert(original_id, original);
+
+        service.retry_task(original_id).await.unwrap();
+
+        let submitted = runtime.submitted.lock().unwrap();
+        assert_eq!(submitted[0].session.as_deref(), Some("conversation-1"));
+        let summary = task_summary(&submitted[0]);
+        assert_eq!(summary.session.as_deref(), Some("conversation-1"));
+        assert_eq!(summary.parent_id, None);
     }
 }

@@ -49,6 +49,17 @@ impl Runtime {
         } else {
             None
         };
+        // WHY: the runtime, not each agent, links a child task to its parent
+        // and to the session the parent belongs to (ADR-0012).
+        if let Some(parent_task) = yielding_task {
+            task.parent = Some(parent_task);
+            task.session = self
+                .tasks
+                .read()
+                .await
+                .get(&parent_task)
+                .and_then(|parent| parent.session.clone());
+        }
 
         let ready = {
             let mut scheduler = self.scheduler.write().await;
