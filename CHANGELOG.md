@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **Steer a running worker** (`crates/agents/src/worker/steering.rs`, `crates/core/src/tool_loop.rs`,
+  `crates/core/src/message.rs`, `crates/application/src/daemon/agents.rs`, `apps/kotelid/web/`): the
+  new `agent.steer` RPC and `POST /api/agents/{id}/steer` let a human ask a code worker something,
+  interrupt it, or take control so every tool call waits for approve or deny and every answer
+  waits for the next instruction. The worker acts at its next model turn, tool call, or answer,
+  and publishes its conversation (`AgentNodeMessage`), steering mode (`AgentNodeControl`), and
+  tool approvals (`AgentNodeApproval`). Time spent waiting for a human no longer counts against
+  the task deadline; one wait gives up after 30 minutes. The dashboard's agent pane gains a
+  composer, Interrupt / Take control / Release buttons, and Approve / Deny on waiting calls, and
+  a card whose worker waits says `needs you`.
 - **Agent canvas in the web dashboard** (`apps/kotelid/web/graph.js`,
   `apps/kotelid/web/index.html`): the agent graph becomes a canvas of cards with `parent` and
   `spawn` ports and state-coloured wires, laid out left to right. Drag a card to move it,

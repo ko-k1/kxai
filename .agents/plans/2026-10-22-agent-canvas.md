@@ -161,3 +161,18 @@ tmux), stopped with SIGTERM.
   task, pan, wheel zoom, select, toolbar collapse, arrow key (16 px), reload
   restores position and collapse, re-layout, no title clipped, no console
   errors. Next: G2.
+- 2026-10-22 — G1 opened as #34. G2 built on `feat/agent-steering`.
+  Changes from the draft: take control waits before every tool call and
+  after every answer, not before every model turn as well (each tool call
+  already needs a decision); a decision that reaches the mailbox before its
+  call reaches the gate is kept (bounded at 32) instead of dropped; an ask
+  sent while the worker writes its answer continues the work; the deadline
+  is paused, not extended, through a wait clock on the mailbox; `release`
+  during an approval runs the call. The pane says a control was sent until
+  the worker's mode changes, because a worker reads steering only between
+  steps. Verified: core 60, agents 73, kotelid 39, shared 33, protocol 26,
+  bun 32 tests; live against a daemon on a slow fake OpenAI-compatible
+  model (no production test code), through headless Chromium with real
+  clicks and typing: take control over HTTP, approve, ask after an answer,
+  release; then interrupt, take control while paused, ask, deny with a
+  reason that reached the model, release; no console errors. Next: G3.

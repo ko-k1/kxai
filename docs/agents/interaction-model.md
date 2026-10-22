@@ -90,6 +90,7 @@ decode as loopback schema 0.
 | `retry_task` | `task_id` | `retried`, `new_task_id` |
 | `list_agents` | — | `Vec<AgentId>` |
 | `kill_agent` | `agent_id` | `killed` |
+| `agent.steer` | `agent_id`, `steer` (`{action: ask, text}`, `interrupt`, `take_control`, `release`, `{action: approve, call_id}`, `{action: deny, call_id, reason?}`) | `agent_id`, `task_id`; `NotFound` when the agent is not running ([steering](#steering-a-worker)) |
 | `get_agent_profiles` | — | `Map<String, AgentProfileEntry>` |
 | `chat_completion` / `chat_completion_stream` | conversation, backend | response / deltas |
 | `chat_session.start` | conversation | opaque session ID |
@@ -353,10 +354,12 @@ connection; `koteli-client` does this itself, reading the token from
 
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/` | SPA dashboard (task list/detail/submit; REST + SSE push) |
+| GET | `/` | SPA dashboard (task list/detail/submit, agent canvas and pane; REST + SSE push) |
+| GET | `/graph.js` | The dashboard's agent graph model |
 | GET/POST | `/api/tasks` | List / submit (`description`, `kind`, `targets`) |
 | GET | `/api/tasks/{id}` | One task summary |
 | POST | `/api/tasks/{id}/cancel`, `/retry` | Cancel / retry |
+| POST | `/api/agents/{id}/steer` | Steer a running worker; the body is the `steer` value of `agent.steer` |
 | GET | `/api/status` | Running/queued tasks, event count, uptime |
 | GET | `/api/events` | SSE event stream |
 | GET | `/api/openapi.json` | This API's OpenAPI 3.1 document |
@@ -367,15 +370,39 @@ The OpenAPI document's source is
 keeps it equal to the served routes.
 
 SSE event IDs are global journal cursors: browsers reconnect from
-`Last-Event-ID` or `?cursor=<next>`; an uncovered cursor yields a terminal
-`gap` event, and the dashboard refreshes its snapshot then reconnects at
-`gap.next_cursor`.
+`Last-Event-ID` or `?cursor=<next>`, and a `cursor` query wins over the
+header. An uncovered cursor yields a terminal `gap` event. The dashboard
+first connects from cursor 0 to rebuild its agent graph from retained
+history; on that first gap it replays from `gap.oldest_available_cursor`,
+on later ones it refreshes its snapshot and reconnects at `gap.next_cursor`.
+It reconnects by itself after the last delivered cursor.
 
 ## Event-Driven Control
 
 Subscribe via TCP (`subscribe`) or SSE (`/api/events`); both carry the same
 cursor-bearing records. `EventGap` always demands snapshot resynchronization
 — never treat a gap as complete history.
+
+### Steering a worker
+
+`agent.steer` (TCP) and `POST /api/agents/{id}/steer` (HTTP) put a steering
+action in a running agent's mailbox. A code worker reads it at the tool
+loop's boundaries — before a model turn, before a tool call, and after an
+answer — never in the middle of a model call or tool:
+
+| Action | Effect |
+|--------|--------|
+| `ask` | The text becomes a user message before the next model turn; sent while the worker writes its answer, it continues the work instead of finishing |
+| `interrupt` | The worker stops at the next boundary and waits; `ask` resumes it with the message, `release` as it was |
+| `take_control` | Every tool call waits for `approve` or `deny` (a denied call returns `A human denied this tool call` to the model), and every answer waits for the next `ask` or a `release` |
+| `release` | The worker goes on alone; a call waiting for a decision runs |
+
+The worker publishes `AgentNodeMessage` (`role`: `task`, `assistant`,
+`human`), `AgentNodeControl` (`mode`: `running`, `interrupting`, `paused`,
+`controlled`, `awaiting`), and `AgentNodeApproval` (`state`: `pending`,
+`approved`, `denied`). Time spent waiting for a human does not count against
+the task deadline; one wait ends the worker after 30 minutes. A coordinator
+does not read steering actions.
 
 ---
 

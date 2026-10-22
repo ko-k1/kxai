@@ -6,20 +6,19 @@ use koteli_core::chat::ChatResponse;
 use koteli_core::event::EventBus;
 use koteli_core::tool::{ToolCall, ToolDef, ToolResult};
 use koteli_core::tool_loop::{ToolDecision, ToolLoopObserver, tool_result_message};
-use koteli_shared::event::Event;
+use koteli_shared::event::{AgentMessageRole, Event};
 use koteli_shared::id::{AgentId, TaskId};
-use koteli_shared::message::Message as MailboxMessage;
-use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use super::changes::ChangeTracker;
+use super::steering::Steering;
 
 pub struct WorkerLoopObserver {
     agent_id: AgentId,
     task_id: TaskId,
     bus: EventBus,
     change_tracker: ChangeTracker,
-    mailbox_rx: Option<mpsc::Receiver<MailboxMessage>>,
+    steering: Steering,
 }
 
 impl WorkerLoopObserver {
@@ -28,37 +27,36 @@ impl WorkerLoopObserver {
         task_id: TaskId,
         bus: EventBus,
         change_tracker: ChangeTracker,
-        mailbox_rx: Option<mpsc::Receiver<MailboxMessage>>,
+        steering: Steering,
     ) -> Self {
         Self {
             agent_id,
             task_id,
             bus,
             change_tracker,
-            mailbox_rx,
+            steering,
         }
     }
 
     pub fn into_change_tracker(self) -> ChangeTracker {
         self.change_tracker
     }
+
+    /// Publishes the task prompt the worker starts from, so a client can
+    /// show the whole conversation.
+    pub async fn publish_task_prompt(&self, prompts: &[String]) {
+        for prompt in prompts {
+            self.steering
+                .publish_message(AgentMessageRole::Task, prompt)
+                .await;
+        }
+    }
 }
 
 #[async_trait]
 impl ToolLoopObserver for WorkerLoopObserver {
     async fn before_model_turn(&mut self, turn: u32) -> Result<(), ChatFailure> {
-        if let Some(rx) = self.mailbox_rx.as_mut() {
-            while let Ok(message) = rx.try_recv() {
-                if matches!(message, MailboxMessage::Shutdown) {
-                    info!(
-                        agent = %self.agent_id,
-                        task = %self.task_id,
-                        "shutdown received, aborting tool loop"
-                    );
-                    return Err(ChatFailure::invalid("agent cancelled via shutdown message"));
-                }
-            }
-        }
+        self.steering.before_model_turn().await?;
         info!(
             agent = %self.agent_id,
             task = %self.task_id,
@@ -82,6 +80,11 @@ impl ToolLoopObserver for WorkerLoopObserver {
                     None,
                     None,
                 )
+                .await;
+        }
+        if !response.content.trim().is_empty() {
+            self.steering
+                .publish_message(AgentMessageRole::Assistant, &response.content)
                 .await;
         }
         let step = if response.reasoning.is_empty() {
@@ -188,6 +191,17 @@ impl ToolLoopObserver for WorkerLoopObserver {
                 .observe_write_target(PathBuf::from(path))
                 .await;
         }
-        ToolDecision::Execute
+        self.steering.before_tool_call(call).await
+    }
+
+    async fn take_user_messages(&mut self) -> Vec<String> {
+        self.steering.take_pending()
+    }
+
+    async fn continue_after_answer(
+        &mut self,
+        _response: &ChatResponse,
+    ) -> Result<Vec<String>, ChatFailure> {
+        self.steering.after_answer().await
     }
 }

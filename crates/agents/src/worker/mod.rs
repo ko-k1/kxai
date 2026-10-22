@@ -3,6 +3,7 @@ use koteli_core::agent::{AgentBehavior, AgentOutput};
 use koteli_core::chat::Conversation;
 use koteli_core::event::EventBus;
 use koteli_core::message::Mailbox;
+use koteli_core::tool::ChatRole;
 use koteli_core::tool_loop::run_tool_loop;
 use koteli_shared::error::{AgentError, BudgetKind, LLMError, SystemError, TaskError};
 use koteli_shared::event::Event;
@@ -15,11 +16,13 @@ mod context;
 mod events;
 mod factory;
 mod prompt;
+mod steering;
 
 use backend::SamplingWorkerBackend;
 use changes::ChangeTracker;
 use context::WorkerContext;
 use events::WorkerLoopObserver;
+use steering::Steering;
 
 pub use clock::{SystemWorkerClock, WorkerClock};
 pub use context::{CodeModelContext, CodeWorkerBuildError, CodeWorkerInput};
@@ -93,9 +96,22 @@ impl AgentBehavior for CodeWorkerAgent {
         let chat_backend =
             SamplingWorkerBackend::new(self.context.backend.clone(), task.budget.max_tokens);
         let tracker = ChangeTracker::new(self.context.repository.clone(), &snapshot);
-        let mailbox_rx = mailbox.receiver();
+        let steering = Steering::new(
+            agent_id,
+            task.id,
+            bus.clone(),
+            mailbox.receiver(),
+            mailbox.wait_clock(),
+        );
         let mut observer =
-            WorkerLoopObserver::new(agent_id, task.id, bus.clone(), tracker, mailbox_rx);
+            WorkerLoopObserver::new(agent_id, task.id, bus.clone(), tracker, steering);
+        let prompts: Vec<String> = conversation
+            .messages
+            .iter()
+            .filter(|message| message.role == ChatRole::User)
+            .map(|message| message.content.clone())
+            .collect();
+        observer.publish_task_prompt(&prompts).await;
 
         info!(agent = %agent_id, task = %task.id, "code worker thinking");
         let outcome = run_tool_loop(

@@ -280,3 +280,97 @@ describe('canvas geometry', () => {
     expect(cut.endsWith('src/lib.rs')).toBe(true);
   });
 });
+
+describe('steering', () => {
+  const { steerActions } = KoteliGraph;
+
+  function worker() {
+    const graph = createGraph();
+    spawn(graph, 'w');
+    applyEvent(graph, 'AgentNodeMessage', { id: 'w', role: 'task', content: 'edit src/lib.rs' });
+    return graph;
+  }
+
+  test('a worker is steerable once it publishes its task, a coordinator never', () => {
+    const graph = worker();
+    spawn(graph, 'coordinator');
+    expect(graph.nodes[0].steerable).toBe(true);
+    expect(steerActions(graph.nodes[0]).actions).toEqual(['ask', 'interrupt', 'take_control']);
+    expect(steerActions(graph.nodes[1])).toMatchObject({ actions: [], reason: 'not-steerable' });
+  });
+
+  test('a finished worker offers nothing', () => {
+    const graph = worker();
+    applyEvent(graph, 'TaskCompleted', [TASK_A, { Ok: null }]);
+    expect(steerActions(graph.nodes[0])).toMatchObject({ actions: [], reason: 'finished' });
+  });
+
+  test('controls follow the steering mode', () => {
+    const graph = worker();
+    const node = graph.nodes[0];
+    applyEvent(graph, 'AgentNodeControl', { id: 'w', mode: 'paused' });
+    expect(node.control).toBe('paused');
+    expect(steerActions(node).actions).toEqual(['ask', 'take_control', 'release']);
+    applyEvent(graph, 'AgentNodeControl', { id: 'w', mode: 'awaiting' });
+    expect(steerActions(node).actions).toEqual(['ask', 'release']);
+    expect(applyEvent(graph, 'AgentNodeControl', { id: 'w', mode: 'asleep' })).toBe(false);
+  });
+
+  test('an approval is pending until decided, then updated in place', () => {
+    const graph = worker();
+    const node = graph.nodes[0];
+    applyEvent(graph, 'AgentNodeApproval', { id: 'w', call_id: 'c1', tool: 'write_file', args: '{}', state: 'pending' });
+    expect(steerActions(node).pending.map(entry => entry.callId)).toEqual(['c1']);
+    applyEvent(graph, 'AgentNodeApproval', { id: 'w', call_id: 'c1', tool: 'write_file', args: '{}', state: 'denied' });
+    expect(steerActions(node).pending).toEqual([]);
+    const approvals = node.timeline.filter(entry => entry.kind === 'approval');
+    expect(approvals).toEqual([{ kind: 'approval', callId: 'c1', tool: 'write_file', args: '{}', state: 'denied' }]);
+  });
+
+  test('a step that repeats the answer just before it is not shown twice', () => {
+    const graph = worker();
+    applyEvent(graph, 'AgentNodeMessage', { id: 'w', role: 'assistant', content: 'done it' });
+    applyEvent(graph, 'AgentNodeThinking', { id: 'w', step: 'done it' });
+    applyEvent(graph, 'AgentNodeThinking', { id: 'w', step: 'a real thought' });
+    const kinds = graph.nodes[0].timeline.map(entry => entry.kind + ':' + (entry.text || ''));
+    expect(kinds).toEqual(['message:edit src/lib.rs', 'message:done it', 'thinking:a real thought']);
+    expect(graph.nodes[0].thinkingSteps).toEqual(['done it', 'a real thought']);
+  });
+
+  test('the pane merges the task prompt and keeps only meaningful mode changes', () => {
+    const graph = worker();
+    for (const [name, payload] of [
+      ['AgentNodeMessage', { role: 'task', content: 'file: src/lib.rs' }],
+      ['AgentNodeControl', { mode: 'controlled' }],
+      ['AgentNodeControl', { mode: 'awaiting' }],
+      ['AgentNodeControl', { mode: 'controlled' }],
+      ['AgentNodeControl', { mode: 'interrupting' }],
+      ['AgentNodeControl', { mode: 'running' }],
+    ]) {
+      applyEvent(graph, name, { id: 'w', ...payload });
+    }
+    const shown = KoteliGraph.paneEntries(graph.nodes[0].timeline);
+    expect(shown[0]).toMatchObject({ kind: 'message', role: 'task', parts: 2, text: 'edit src/lib.rs\n\nfile: src/lib.rs' });
+    expect(shown.slice(1).map(entry => entry.mode)).toEqual(['controlled', 'interrupting', 'running']);
+    // The model keeps everything.
+    expect(graph.nodes[0].timeline).toHaveLength(7);
+  });
+
+  test('taking control while paused still reads as taking control', () => {
+    const graph = worker();
+    for (const mode of ['interrupting', 'paused', 'awaiting', 'controlled']) {
+      applyEvent(graph, 'AgentNodeControl', { id: 'w', mode });
+    }
+    const modes = KoteliGraph.paneEntries(graph.nodes[0].timeline)
+      .filter(entry => entry.kind === 'control')
+      .map(entry => entry.mode);
+    expect(modes).toEqual(['interrupting', 'paused', 'controlled']);
+  });
+
+  test('ignores malformed steering events', () => {
+    const graph = worker();
+    expect(applyEvent(graph, 'AgentNodeMessage', { id: 'w', role: 'robot', content: 'x' })).toBe(false);
+    expect(applyEvent(graph, 'AgentNodeMessage', { id: 'w', role: 'human' })).toBe(false);
+    expect(applyEvent(graph, 'AgentNodeApproval', { id: 'w', call_id: 'c', state: 'maybe' })).toBe(false);
+  });
+});

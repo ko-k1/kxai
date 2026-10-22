@@ -82,15 +82,18 @@ impl Runtime {
                     ))),
                 },
                 Ok(Ok(behavior)) => {
+                    // Time the agent spends waiting for a human (steering)
+                    // does not count against its deadline.
+                    let wait_clock = mailbox.wait_clock();
                     let execution = behavior.execute(&mut mailbox, &event_bus);
-                    match tokio::time::timeout_at(deadline, execution).await {
-                        Ok(Ok(output)) => RuntimeOutcome::AgentCompleted(output),
-                        Ok(Err(error)) => RuntimeOutcome::AgentFailed {
+                    match wait_clock.run_until(deadline, execution).await {
+                        Some(Ok(output)) => RuntimeOutcome::AgentCompleted(output),
+                        Some(Err(error)) => RuntimeOutcome::AgentFailed {
                             task_id,
                             agent_id,
                             error,
                         },
-                        Err(_) => timed_out(),
+                        None => timed_out(),
                     }
                 }
             };

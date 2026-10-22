@@ -22,6 +22,10 @@
   const MIN_SCALE = 0.25;
   const MAX_SCALE = 2;
 
+  const MESSAGE_ROLES = ['task', 'assistant', 'human'];
+  const CONTROL_MODES = ['running', 'interrupting', 'paused', 'controlled', 'awaiting'];
+  const APPROVAL_STATES = ['pending', 'approved', 'denied'];
+
   function createGraph() {
     return { nodes: [] };
   }
@@ -89,18 +93,51 @@
         output: null,
         // Everything the agent did, in order, for the agent pane.
         timeline: [],
+        // Workers publish their task prompt; only they read steering.
+        steerable: false,
+        control: 'running',
       });
       return true;
     }
     const node = findNode(graph, payload.id);
     if (!node) return false;
     switch (eventName) {
-      case 'AgentNodeThinking':
+      case 'AgentNodeThinking': {
         if (!isText(payload.step)) return false;
         node.state = 'thinking';
         pushBounded(node.thinkingSteps, payload.step, MAX_THINKING_STEPS);
-        pushBounded(node.timeline, { kind: 'thinking', text: payload.step }, MAX_TIMELINE);
+        // A turn without reasoning repeats its content as the step.
+        const last = node.timeline[node.timeline.length - 1];
+        const repeat = last && last.kind === 'message' && last.role === 'assistant' && last.text === payload.step;
+        if (!repeat) pushBounded(node.timeline, { kind: 'thinking', text: payload.step }, MAX_TIMELINE);
         return true;
+      }
+      case 'AgentNodeMessage':
+        if (!isText(payload.content) || !MESSAGE_ROLES.includes(payload.role)) return false;
+        if (payload.role === 'task') node.steerable = true;
+        pushBounded(node.timeline, { kind: 'message', role: payload.role, text: payload.content }, MAX_TIMELINE);
+        return true;
+      case 'AgentNodeControl':
+        if (!CONTROL_MODES.includes(payload.mode)) return false;
+        node.control = payload.mode;
+        pushBounded(node.timeline, { kind: 'control', mode: payload.mode }, MAX_TIMELINE);
+        return true;
+      case 'AgentNodeApproval': {
+        if (!isText(payload.call_id) || !APPROVAL_STATES.includes(payload.state)) return false;
+        const entry = node.timeline.find(item => item.kind === 'approval' && item.callId === payload.call_id);
+        if (entry) {
+          entry.state = payload.state;
+        } else {
+          pushBounded(node.timeline, {
+            kind: 'approval',
+            callId: payload.call_id,
+            tool: isText(payload.tool) ? payload.tool : '',
+            args: isText(payload.args) ? payload.args : '',
+            state: payload.state,
+          }, MAX_TIMELINE);
+        }
+        return true;
+      }
       case 'AgentNodeToolCall': {
         if (!isText(payload.tool)) return false;
         node.state = 'tool';
@@ -272,6 +309,51 @@
     };
   }
 
+  // What a human can do with an agent now: the controls to offer, and the
+  // tool calls waiting for a decision. A coordinator never publishes a task
+  // prompt, so it is not steerable; a finished agent reads nothing.
+  function steerActions(node) {
+    if (!node || !node.steerable) return { actions: [], pending: [], reason: 'not-steerable' };
+    if (node.state === 'done' || node.state === 'failed') return { actions: [], pending: [], reason: 'finished' };
+    const byMode = {
+      running: ['ask', 'interrupt', 'take_control'],
+      interrupting: ['ask', 'take_control', 'release'],
+      paused: ['ask', 'take_control', 'release'],
+      controlled: ['ask', 'release'],
+      awaiting: ['ask', 'release'],
+    };
+    const pending = node.timeline.filter(entry => entry.kind === 'approval' && entry.state === 'pending');
+    return { actions: byMode[node.control] || byMode.running, pending, reason: null };
+  }
+
+  // The timeline as the agent pane shows it: the parts of the task prompt
+  // merge into one entry, and switching between working and waiting under
+  // control is left to the pane's footer and approval cards.
+  function paneEntries(timeline) {
+    const entries = [];
+    let control = 'running';
+    const underControl = mode => mode === 'controlled' || mode === 'awaiting';
+    for (const entry of timeline) {
+      const previous = entries[entries.length - 1];
+      const isTask = item => item && item.kind === 'message' && item.role === 'task';
+      if (isTask(entry) && isTask(previous)) {
+        entries[entries.length - 1] = { ...previous, text: previous.text + '\n\n' + entry.text, parts: (previous.parts || 1) + 1 };
+        continue;
+      }
+      if (entry.kind === 'control') {
+        const wasControlled = underControl(control);
+        control = entry.mode;
+        if (underControl(entry.mode)) {
+          // Entering control reads as one line, however it was entered.
+          if (!wasControlled) entries.push({ kind: 'control', mode: 'controlled' });
+          continue;
+        }
+      }
+      entries.push(entry);
+    }
+    return entries;
+  }
+
   // Cuts from the middle: sibling workers share the parent's description and
   // differ at the end, where their target is.
   function middleTruncate(text, max) {
@@ -284,7 +366,8 @@
     MAX_NODES, MAX_THINKING_STEPS, MAX_TOOL_CALLS, MAX_TIMELINE,
     CARD_WIDTH, CARD_HEIGHT, CARD_HEADER, PORT_ROW, MIN_SCALE, MAX_SCALE,
     createGraph, applyEvent, layout, sameTask, bareTaskId,
-    placeCards, wireEnds, wirePath, zoomAt, fitView, clampScale, middleTruncate,
+    placeCards, wireEnds, wirePath, zoomAt, fitView, clampScale, middleTruncate, steerActions,
+    paneEntries,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.KoteliGraph = api;

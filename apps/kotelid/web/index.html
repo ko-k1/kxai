@@ -383,6 +383,49 @@
   .agent-pane .card-state.state-tool { background: var(--accent); }
   .agent-pane .card-state.state-done { background: var(--success); }
   .agent-pane .card-state.state-failed { background: var(--danger); color: #fff; }
+  .control-pill {
+    padding: 1px 8px; border-radius: 10px; font-size: 10px; font-weight: 600; text-transform: uppercase;
+    border: 1px solid var(--accent); color: var(--accent);
+  }
+  .control-pill.control-paused, .control-pill.control-awaiting { border-color: var(--warning); color: var(--warning); }
+  .msg-assistant .msg-text { border-color: #3d444d; }
+  .msg-human { align-self: flex-end; max-width: 85%; }
+  .msg-human .msg-label { text-align: right; }
+  .msg-human .msg-text { background: rgba(88,166,255,0.12); border-color: var(--accent); }
+  .msg-task summary { cursor: pointer; font-size: 11px; color: var(--text-muted); }
+  .msg-task .msg-text { margin-top: 6px; max-height: 200px; }
+  .msg-state.control-paused, .msg-state.control-awaiting { color: var(--warning); }
+  .msg-approval { background: #1c2128; border: 1px solid var(--warning); border-radius: 8px; padding: 8px 10px; }
+  .msg-approval.approval-approved { border-color: var(--success); }
+  .msg-approval.approval-denied { border-color: var(--danger); }
+  .msg-approval pre {
+    margin-top: 6px; white-space: pre-wrap; word-break: break-word; font-size: 11px;
+    max-height: 160px; overflow-y: auto; background: var(--bg); border-radius: 4px; padding: 6px;
+  }
+  .approval-tool { font-family: monospace; color: var(--accent); }
+  .approval-reason {
+    width: 100%; margin-top: 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 5px 8px; color: var(--text); font-size: 12px; outline: none;
+  }
+  .approval-reason:focus { border-color: var(--accent); }
+  .approval-buttons { display: flex; gap: 6px; margin-top: 8px; }
+  .agent-pane-foot { border-top: 1px solid var(--border); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .steer-note { font-size: 12px; color: var(--text-muted); }
+  .steer-note.needs-you { color: var(--warning); font-weight: 600; }
+  .steer-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+  .steer-buttons .btn[hidden] { display: none; }
+  .steer-form { display: flex; gap: 6px; align-items: flex-end; }
+  .steer-form[hidden] { display: none; }
+  .steer-input {
+    flex: 1; resize: vertical; min-height: 38px; max-height: 160px;
+    background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+    padding: 7px 9px; color: var(--text); font: inherit; font-size: 13px; outline: none;
+  }
+  .steer-input:focus { border-color: var(--accent); }
+  .steer-error { font-size: 12px; color: var(--danger); }
+  .steer-error:empty { display: none; }
+  .card.needs-you { border-color: var(--warning); box-shadow: 0 0 0 2px rgba(210,153,34,0.35), 0 4px 14px rgba(0,0,0,0.35); }
+  .card.needs-you .card-state { background: var(--warning); color: #000; }
   ::-webkit-scrollbar { width: 8px; }
   ::-webkit-scrollbar-track { background: var(--bg); }
   ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
@@ -797,7 +840,8 @@ function fillCard(card, node) {
   card.className = `card state-${node.state}`
     + (node.id === selectedNodeId ? ' selected' : '')
     + (collapsed ? ' collapsed' : '')
-    + (gesture && gesture.kind === 'card' && gesture.id === node.id && gesture.moved ? ' dragging' : '');
+    + (gesture && gesture.kind === 'card' && gesture.id === node.id && gesture.moved ? ' dragging' : '')
+    + (isWaitingForHuman(node) ? ' needs-you' : '');
   card.setAttribute('aria-label', `${title}, ${node.label || 'agent'}, ${nodeState(node)}`);
   card.title = title;
   const collapse = card.querySelector('.card-collapse');
@@ -808,7 +852,7 @@ function fillCard(card, node) {
   tag.hidden = !node.label;
   // After the tag, which takes header width from the title.
   fitTitle(card.querySelector('.card-title'), title);
-  card.querySelector('.card-state').textContent = nodeState(node);
+  card.querySelector('.card-state').textContent = isWaitingForHuman(node) ? 'needs you' : nodeState(node);
   const latest = node.output !== null ? node.output : node.thinkingSteps[node.thinkingSteps.length - 1];
   const step = card.querySelector('.card-step');
   const settled = node.state === 'done' || node.state === 'failed';
@@ -1091,11 +1135,42 @@ function bindCanvas(canvas) {
 }
 
 // --- agent pane --------------------------------------------------------------
+// The pane shows what an agent did and, for a running worker, lets a human
+// ask it something, interrupt it, or take control. The head and timeline are
+// redrawn when the agent changes; the footer with the composer persists, so
+// typing survives live updates.
+
+const CONTROL_TEXT = {
+  running: 'Working on its own',
+  interrupting: 'Stopping at its next step…',
+  paused: 'Paused — waiting for you',
+  controlled: 'You are in control',
+  awaiting: 'Waiting for your decision or instruction',
+};
+const SENT_TEXT = {
+  interrupt: 'Interrupt sent — it stops after its current step.',
+  take_control: 'Taking control — it waits for you from its next step.',
+  release: 'Releasing — it goes on alone from its next step.',
+};
+// The last control a human sent, shown until the worker's mode changes.
+let steerSent = null;
+const STEER_BUTTONS = [
+  { action: 'interrupt', label: 'Interrupt', title: 'Stop at the next model turn or tool call and wait' },
+  { action: 'take_control', label: 'Take control', title: 'Approve every tool call and give each next instruction' },
+  { action: 'release', label: 'Release', title: 'Let it work on its own again' },
+];
 
 function paneSignature(node) {
   if (!node) return '';
   const last = node.timeline[node.timeline.length - 1];
-  return [node.id, node.state, node.timeline.length, last ? last.kind : '', last ? (last.text || last.tool || last.state) : '', nodeTitle(node)].join('|');
+  const approvals = node.timeline.filter(entry => entry.kind === 'approval').map(entry => entry.state).join(',');
+  return [node.id, node.state, node.control, node.timeline.length, approvals, nodeTitle(node),
+    last ? last.kind + ':' + String(last.text || last.tool || last.state || last.mode || '').length : ''].join('|');
+}
+
+function isWaitingForHuman(node) {
+  return node.state !== 'done' && node.state !== 'failed'
+    && (node.control === 'paused' || node.control === 'awaiting');
 }
 
 function renderAgentPane() {
@@ -1108,59 +1183,108 @@ function renderAgentPane() {
     return;
   }
   pane.hidden = false;
+  if (!pane.dataset.bound) bindAgentPane(pane);
+  if (pane.dataset.nodeId !== node.id) buildPaneSkeleton(pane, node.id);
   const signature = paneSignature(node);
   if (signature === canvasState.paneSignature) return;
   canvasState.paneSignature = signature;
+  renderPaneHead(pane.querySelector('.agent-pane-head'), node);
+  renderPaneBody(pane.querySelector('.agent-pane-body'), node);
+  renderPaneFoot(pane.querySelector('.agent-pane-foot'), node);
+}
 
-  const previousBody = pane.querySelector('.agent-pane-body');
-  const stick = !previousBody
-    || previousBody.dataset.nodeId !== node.id
-    || previousBody.scrollTop + previousBody.clientHeight >= previousBody.scrollHeight - 24;
+function buildPaneSkeleton(pane, nodeId) {
+  pane.dataset.nodeId = nodeId;
+  pane.innerHTML = `
+    <div class="agent-pane-head"></div>
+    <div class="agent-pane-body" aria-live="polite"></div>
+    <div class="agent-pane-foot">
+      <div class="steer-note"></div>
+      <div class="steer-buttons">${STEER_BUTTONS.map(button =>
+        `<button class="btn steer-btn" data-steer="${button.action}" title="${button.title}">${button.label}</button>`).join('')}</div>
+      <form class="steer-form">
+        <textarea class="steer-input" rows="2" placeholder="Ask the agent… (Enter sends, Shift+Enter for a new line)" aria-label="Message to the agent"></textarea>
+        <button class="btn btn-primary steer-send" type="submit">Send</button>
+      </form>
+      <div class="steer-error" role="alert"></div>
+    </div>`;
+  canvasState.paneSignature = '';
+}
 
-  pane.textContent = '';
-  const head = document.createElement('div');
-  head.className = 'agent-pane-head';
+function renderPaneHead(head, node) {
+  head.textContent = '';
   const titleRow = document.createElement('div');
   titleRow.className = 'agent-pane-title';
   const title = document.createElement('h4');
   title.textContent = nodeTitle(node);
   const close = document.createElement('button');
   close.className = 'tool-btn';
+  close.dataset.paneClose = '';
   close.setAttribute('aria-label', 'Close agent');
   close.title = 'Close';
   close.textContent = '✕';
-  close.addEventListener('click', () => {
-    paneNodeId = null;
-    renderGraph();
-  });
   titleRow.append(title, close);
   const meta = document.createElement('div');
   meta.className = 'agent-pane-meta';
   const state = document.createElement('span');
   state.className = `card-state state-${node.state}`;
   state.textContent = nodeState(node);
+  meta.appendChild(state);
+  if (node.steerable && node.state !== 'done' && node.state !== 'failed' && node.control !== 'running') {
+    const control = document.createElement('span');
+    control.className = `control-pill control-${node.control}`;
+    control.textContent = node.control === 'awaiting' ? 'needs you' : node.control;
+    meta.appendChild(control);
+  }
   const ids = document.createElement('span');
   ids.textContent = `${node.label ? node.label + ' · ' : ''}agent ${shortId(node.id)} · task ${shortId(node.taskId || '')}`
     + (node.parentId ? ` · parent ${shortId(node.parentId)}` : '');
-  meta.append(state, ids);
+  meta.appendChild(ids);
   head.append(titleRow, meta);
+}
 
-  const body = document.createElement('div');
-  body.className = 'agent-pane-body';
+function renderPaneBody(body, node) {
+  const stick = body.dataset.nodeId !== node.id
+    || body.scrollTop + body.clientHeight >= body.scrollHeight - 24;
   body.dataset.nodeId = node.id;
-  body.setAttribute('aria-live', 'polite');
+  body.textContent = '';
   if (node.timeline.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'agent-pane-empty';
     empty.textContent = 'Nothing yet. Steps appear here as the agent works.';
     body.appendChild(empty);
   }
-  for (const entry of node.timeline) body.appendChild(timelineEntry(entry));
-  pane.append(head, body);
+  const live = node.state !== 'done' && node.state !== 'failed';
+  for (const entry of KoteliGraph.paneEntries(node.timeline)) body.appendChild(timelineEntry(entry, live));
   if (stick) body.scrollTop = body.scrollHeight;
 }
 
-function timelineEntry(entry) {
+function renderPaneFoot(foot, node) {
+  const { actions, reason } = KoteliGraph.steerActions(node);
+  const note = foot.querySelector('.steer-note');
+  if (reason === 'not-steerable') {
+    note.textContent = 'This agent coordinates other agents and does not take messages. Open one of its workers to steer it.';
+  } else if (reason === 'finished') {
+    note.textContent = 'This agent has finished.';
+  } else if (steerSent && steerSent.nodeId === node.id && steerSent.control === node.control) {
+    // The worker reads steering only between steps; say so until it does.
+    note.textContent = SENT_TEXT[steerSent.action] || CONTROL_TEXT[node.control] || '';
+  } else {
+    steerSent = null;
+    note.textContent = CONTROL_TEXT[node.control] || '';
+  }
+  note.classList.toggle('needs-you', isWaitingForHuman(node));
+  for (const button of foot.querySelectorAll('[data-steer]')) {
+    button.hidden = !actions.includes(button.dataset.steer);
+  }
+  const form = foot.querySelector('.steer-form');
+  form.hidden = !actions.includes('ask');
+  foot.querySelector('.steer-input').placeholder = node.control === 'paused' || node.control === 'awaiting'
+    ? 'Tell the agent what to do next… (Enter sends)'
+    : 'Ask the agent… it reads this before its next step (Enter sends)';
+}
+
+function timelineEntry(entry, live) {
   if (entry.kind === 'tool') {
     const details = document.createElement('details');
     details.className = 'msg msg-tool';
@@ -1181,16 +1305,148 @@ function timelineEntry(entry) {
     line.textContent = entry.state === 'failed' ? 'Task failed' : 'Task finished';
     return line;
   }
+  if (entry.kind === 'control') {
+    const line = document.createElement('div');
+    line.className = `msg msg-state control-${entry.mode}`;
+    line.textContent = CONTROL_TEXT[entry.mode] || entry.mode;
+    return line;
+  }
+  if (entry.kind === 'approval') return approvalEntry(entry, live);
+  if (entry.kind === 'message' && entry.role === 'task') {
+    const details = document.createElement('details');
+    details.className = 'msg msg-task';
+    const summary = document.createElement('summary');
+    summary.textContent = entry.parts > 1 ? `Task prompt (${entry.parts} parts)` : 'Task prompt';
+    const text = document.createElement('div');
+    text.className = 'msg-text';
+    text.textContent = entry.text;
+    details.append(summary, text);
+    return details;
+  }
   const message = document.createElement('div');
-  message.className = `msg msg-${entry.kind}`;
+  const kind = entry.kind === 'message' ? entry.role : entry.kind;
+  message.className = `msg msg-${kind}`;
   const label = document.createElement('div');
   label.className = 'msg-label';
-  label.textContent = entry.kind === 'output' ? 'Output' : 'Thinking';
+  label.textContent = { output: 'Output', thinking: 'Thinking', assistant: 'Agent', human: 'You' }[kind] || kind;
   const text = document.createElement('div');
   text.className = 'msg-text';
   text.textContent = entry.text;
   message.append(label, text);
   return message;
+}
+
+function approvalEntry(entry, live) {
+  const box = document.createElement('div');
+  box.className = `msg msg-approval approval-${entry.state}`;
+  const label = document.createElement('div');
+  label.className = 'msg-label';
+  label.textContent = { pending: 'Wants to run', approved: 'Approved', denied: 'Denied' }[entry.state];
+  const tool = document.createElement('div');
+  tool.className = 'approval-tool';
+  tool.textContent = `⚙ ${entry.tool}`;
+  box.append(label, tool);
+  if (entry.args) {
+    const args = document.createElement('pre');
+    args.textContent = entry.args;
+    box.appendChild(args);
+  }
+  if (entry.state === 'pending' && live) {
+    const reason = document.createElement('input');
+    reason.className = 'approval-reason';
+    reason.placeholder = 'Reason, if you deny (optional)';
+    reason.setAttribute('aria-label', 'Reason for denying');
+    const buttons = document.createElement('div');
+    buttons.className = 'approval-buttons';
+    const approve = document.createElement('button');
+    approve.className = 'btn btn-primary';
+    approve.dataset.approve = entry.callId;
+    approve.textContent = 'Approve';
+    const deny = document.createElement('button');
+    deny.className = 'btn btn-danger';
+    deny.dataset.deny = entry.callId;
+    deny.textContent = 'Deny';
+    buttons.append(approve, deny);
+    box.append(reason, buttons);
+  }
+  return box;
+}
+
+async function sendSteer(body) {
+  const pane = document.getElementById('agent-pane');
+  const nodeId = pane && pane.dataset.nodeId;
+  const error = pane && pane.querySelector('.steer-error');
+  if (!nodeId) return false;
+  if (error) error.textContent = '';
+  try {
+    const r = await fetch(`/api/agents/${encodeURIComponent(nodeId)}/steer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (r.status === 401) {
+      sessionEnded();
+      return false;
+    }
+    if (!r.ok) {
+      if (error) error.textContent = await parseApiError(r);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    if (error) error.textContent = e.message;
+    return false;
+  }
+}
+
+function bindAgentPane(pane) {
+  pane.dataset.bound = '1';
+  pane.addEventListener('click', async (e) => {
+    if (e.target.closest('[data-pane-close]')) {
+      paneNodeId = null;
+      renderGraph();
+      return;
+    }
+    const steer = e.target.closest('[data-steer]');
+    if (steer) {
+      steer.disabled = true;
+      const node = graphNode(pane.dataset.nodeId);
+      if (await sendSteer({ action: steer.dataset.steer }) && node) {
+        steerSent = { nodeId: node.id, action: steer.dataset.steer, control: node.control };
+        canvasState.paneSignature = '';
+        renderAgentPane();
+      }
+      steer.disabled = false;
+      return;
+    }
+    const decision = e.target.closest('[data-approve], [data-deny]');
+    if (decision) {
+      const box = decision.closest('.msg-approval');
+      const reason = box && box.querySelector('.approval-reason');
+      decision.disabled = true;
+      const body = decision.dataset.approve !== undefined
+        ? { action: 'approve', call_id: decision.dataset.approve }
+        : { action: 'deny', call_id: decision.dataset.deny, ...(reason && reason.value.trim() ? { reason: reason.value.trim() } : {}) };
+      if (!await sendSteer(body)) decision.disabled = false;
+    }
+  });
+  pane.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = pane.querySelector('.steer-input');
+    const send = pane.querySelector('.steer-send');
+    const text = input.value.trim();
+    if (!text) return;
+    send.disabled = true;
+    if (await sendSteer({ action: 'ask', text })) input.value = '';
+    send.disabled = false;
+    input.focus();
+  });
+  pane.addEventListener('keydown', (e) => {
+    if (e.target.classList.contains('steer-input') && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      e.target.form.requestSubmit();
+    }
+  });
 }
 
 async function fetchEventsForTask(taskId) {

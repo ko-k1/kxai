@@ -1,0 +1,453 @@
+//! A human steering a running worker: asking it something, interrupting it,
+//! or taking control so every tool call and every answer waits for them.
+//!
+//! Messages arrive in the worker's mailbox and are read only at the tool
+//! loop's boundaries: before a model turn, before a tool call, and after an
+//! answer. While the worker waits for a human its wait clock runs, which
+//! keeps the wait off the task deadline; each wait is bounded on its own.
+
+use std::time::Duration;
+
+use koteli_core::chat::ChatFailure;
+use koteli_core::event::EventBus;
+use koteli_core::message::HumanWaitClock;
+use koteli_core::tool::{ToolCall, ToolResult};
+use koteli_core::tool_loop::ToolDecision;
+use koteli_shared::context::truncate_chars;
+use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState, Event};
+use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::message::{AgentSteer, Message as MailboxMessage};
+use tokio::sync::mpsc;
+use tracing::info;
+
+/// How long one wait for a human may last before the worker gives up.
+pub(super) const HUMAN_WAIT_LIMIT: Duration = Duration::from_secs(30 * 60);
+
+/// Longest conversation message published as an event.
+pub(super) const MAX_PUBLISHED_MESSAGE_CHARS: usize = 16 * 1024;
+
+/// Tool decisions kept for calls that have not reached the gate yet.
+const MAX_EARLY_DECISIONS: usize = 32;
+
+/// What one mailbox message did.
+enum Applied {
+    Asked,
+    Released,
+    Decision {
+        call_id: String,
+        approved: bool,
+        reason: Option<String>,
+    },
+    Other,
+}
+
+pub(super) struct Steering {
+    agent_id: AgentId,
+    task_id: TaskId,
+    bus: EventBus,
+    rx: Option<mpsc::Receiver<MailboxMessage>>,
+    clock: HumanWaitClock,
+    mode: AgentControlMode,
+    /// Human messages for the next model turn.
+    pending: Vec<String>,
+    /// Tool decisions that arrived before their call reached the gate.
+    early_decisions: Vec<(String, bool, Option<String>)>,
+    /// Set when a shutdown arrives where it cannot end the loop at once.
+    cancelled: bool,
+    wait_limit: Duration,
+}
+
+impl Steering {
+    pub(super) fn new(
+        agent_id: AgentId,
+        task_id: TaskId,
+        bus: EventBus,
+        rx: Option<mpsc::Receiver<MailboxMessage>>,
+        clock: HumanWaitClock,
+    ) -> Self {
+        Self {
+            agent_id,
+            task_id,
+            bus,
+            rx,
+            clock,
+            mode: AgentControlMode::Running,
+            pending: Vec::new(),
+            early_decisions: Vec::new(),
+            cancelled: false,
+            wait_limit: HUMAN_WAIT_LIMIT,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_wait_limit(mut self, limit: Duration) -> Self {
+        self.wait_limit = limit;
+        self
+    }
+
+    pub(super) async fn publish_message(&self, role: AgentMessageRole, content: &str) {
+        let _ = self
+            .bus
+            .publish(
+                Event::AgentNodeMessage {
+                    id: self.agent_id,
+                    task_id: self.task_id,
+                    role,
+                    content: truncate_chars(content, MAX_PUBLISHED_MESSAGE_CHARS),
+                },
+                Some(self.agent_id),
+                None,
+                None,
+            )
+            .await;
+    }
+
+    async fn set_mode(&mut self, mode: AgentControlMode) {
+        if self.mode == mode {
+            return;
+        }
+        self.mode = mode;
+        let _ = self
+            .bus
+            .publish(
+                Event::AgentNodeControl {
+                    id: self.agent_id,
+                    task_id: self.task_id,
+                    mode,
+                },
+                Some(self.agent_id),
+                None,
+                None,
+            )
+            .await;
+    }
+
+    async fn publish_approval(&self, call: &ToolCall, state: ApprovalState) {
+        let _ = self
+            .bus
+            .publish(
+                Event::AgentNodeApproval {
+                    id: self.agent_id,
+                    task_id: self.task_id,
+                    call_id: call.id.clone(),
+                    tool: call.name.clone(),
+                    args: truncate_chars(
+                        &serde_json::to_string(&call.args).unwrap_or_default(),
+                        MAX_PUBLISHED_MESSAGE_CHARS,
+                    ),
+                    state,
+                },
+                Some(self.agent_id),
+                None,
+                None,
+            )
+            .await;
+    }
+
+    fn cancelled_failure() -> ChatFailure {
+        ChatFailure::invalid("agent cancelled via shutdown message")
+    }
+
+    async fn apply(&mut self, message: MailboxMessage) -> Result<Applied, ChatFailure> {
+        let MailboxMessage::Steer(steer) = message else {
+            if matches!(message, MailboxMessage::Shutdown) {
+                info!(agent = %self.agent_id, task = %self.task_id, "shutdown received, aborting tool loop");
+                self.cancelled = true;
+                return Err(Self::cancelled_failure());
+            }
+            return Ok(Applied::Other);
+        };
+        info!(agent = %self.agent_id, task = %self.task_id, ?steer, "steering received");
+        Ok(match steer {
+            AgentSteer::Ask { text } => {
+                self.publish_message(AgentMessageRole::Human, &text).await;
+                self.pending.push(text);
+                Applied::Asked
+            }
+            AgentSteer::Interrupt => {
+                if self.mode == AgentControlMode::Running {
+                    self.set_mode(AgentControlMode::Interrupting).await;
+                }
+                Applied::Other
+            }
+            AgentSteer::TakeControl => {
+                match self.mode {
+                    AgentControlMode::Running | AgentControlMode::Interrupting => {
+                        self.set_mode(AgentControlMode::Controlled).await;
+                    }
+                    AgentControlMode::Paused => self.set_mode(AgentControlMode::Awaiting).await,
+                    AgentControlMode::Controlled | AgentControlMode::Awaiting => {}
+                }
+                Applied::Other
+            }
+            AgentSteer::Release => {
+                self.set_mode(AgentControlMode::Running).await;
+                Applied::Released
+            }
+            AgentSteer::Approve { call_id } => Applied::Decision {
+                call_id,
+                approved: true,
+                reason: None,
+            },
+            AgentSteer::Deny { call_id, reason } => Applied::Decision {
+                call_id,
+                approved: false,
+                reason,
+            },
+        })
+    }
+
+    /// Applies every message already in the mailbox.
+    async fn drain(&mut self) -> Result<(), ChatFailure> {
+        if self.cancelled {
+            return Err(Self::cancelled_failure());
+        }
+        loop {
+            let Some(rx) = self.rx.as_mut() else {
+                return Ok(());
+            };
+            let Ok(message) = rx.try_recv() else {
+                return Ok(());
+            };
+            if let Applied::Decision {
+                call_id,
+                approved,
+                reason,
+            } = self.apply(message).await?
+            {
+                self.stash_decision(call_id, approved, reason);
+            }
+        }
+    }
+
+    fn stash_decision(&mut self, call_id: String, approved: bool, reason: Option<String>) {
+        if self.early_decisions.len() == MAX_EARLY_DECISIONS {
+            self.early_decisions.remove(0);
+        }
+        self.early_decisions.retain(|(id, ..)| *id != call_id);
+        self.early_decisions.push((call_id, approved, reason));
+    }
+
+    /// Waits for messages until `done` returns a value, with the wait clock
+    /// running. Fails on shutdown, a closed mailbox, or the wait limit.
+    async fn wait_for<T>(
+        &mut self,
+        mut done: impl FnMut(Applied) -> Option<T>,
+    ) -> Result<T, ChatFailure> {
+        self.clock.begin();
+        let outcome = self.wait_loop(&mut done).await;
+        self.clock.end();
+        outcome
+    }
+
+    async fn wait_loop<T>(
+        &mut self,
+        done: &mut impl FnMut(Applied) -> Option<T>,
+    ) -> Result<T, ChatFailure> {
+        let limit = tokio::time::Instant::now() + self.wait_limit;
+        loop {
+            let Some(rx) = self.rx.as_mut() else {
+                return Err(ChatFailure::invalid(
+                    "this agent cannot be steered: no mailbox",
+                ));
+            };
+            let message = match tokio::time::timeout_at(limit, rx.recv()).await {
+                Ok(Some(message)) => message,
+                Ok(None) => return Err(Self::cancelled_failure()),
+                Err(_) => {
+                    return Err(ChatFailure::invalid(format!(
+                        "no human answered within {} minutes",
+                        self.wait_limit.as_secs() / 60
+                    )));
+                }
+            };
+            let applied = self.apply(message).await?;
+            if let Some(value) = done(applied) {
+                return Ok(value);
+            }
+        }
+    }
+
+    /// After an interrupt took effect: waits until a human asks something
+    /// (it resumes with the message) or releases it.
+    async fn pause(&mut self) -> Result<(), ChatFailure> {
+        self.set_mode(AgentControlMode::Paused).await;
+        self.wait_for(|applied| match applied {
+            Applied::Asked | Applied::Released => Some(()),
+            _ => None,
+        })
+        .await?;
+        // Asked while paused resumes alone; asked after taking control while
+        // paused resumes controlled.
+        let resumed = match self.mode {
+            AgentControlMode::Awaiting | AgentControlMode::Controlled => {
+                AgentControlMode::Controlled
+            }
+            _ => AgentControlMode::Running,
+        };
+        self.set_mode(resumed).await;
+        Ok(())
+    }
+
+    /// Before a model turn: applies what arrived, and pauses if an
+    /// interrupt is due.
+    pub(super) async fn before_model_turn(&mut self) -> Result<(), ChatFailure> {
+        self.drain().await?;
+        if self.mode == AgentControlMode::Interrupting {
+            self.pause().await?;
+        }
+        Ok(())
+    }
+
+    /// Human messages to add before the model turn about to run.
+    pub(super) fn take_pending(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending)
+    }
+
+    /// Before a tool call: pauses on a due interrupt, and under control waits
+    /// for the human to approve or deny the call.
+    pub(super) async fn before_tool_call(&mut self, call: &ToolCall) -> ToolDecision {
+        if let Err(failure) = self.tool_gate().await {
+            return ToolDecision::Skip(ToolResult::Error(failure.to_string()));
+        }
+        match self.approval(call).await {
+            Ok(None) => ToolDecision::Execute,
+            Ok(Some(reason)) => ToolDecision::Skip(ToolResult::Error(reason)),
+            Err(failure) => ToolDecision::Skip(ToolResult::Error(failure.to_string())),
+        }
+    }
+
+    async fn tool_gate(&mut self) -> Result<(), ChatFailure> {
+        self.drain().await?;
+        if self.mode == AgentControlMode::Interrupting {
+            self.pause().await?;
+        }
+        Ok(())
+    }
+
+    /// `Ok(None)` runs the call; `Ok(Some(reason))` skips it.
+    async fn approval(&mut self, call: &ToolCall) -> Result<Option<String>, ChatFailure> {
+        if self.mode != AgentControlMode::Controlled {
+            return Ok(None);
+        }
+        self.publish_approval(call, ApprovalState::Pending).await;
+        let early = self
+            .early_decisions
+            .iter()
+            .position(|(id, ..)| *id == call.id)
+            .map(|index| self.early_decisions.remove(index));
+        let decision = match early {
+            Some((_, approved, reason)) => Some((approved, reason)),
+            None => {
+                self.set_mode(AgentControlMode::Awaiting).await;
+                let call_id = call.id.clone();
+                self.wait_for(|applied| match applied {
+                    Applied::Decision {
+                        call_id: decided,
+                        approved,
+                        reason,
+                    } if decided == call_id => Some(Some((approved, reason))),
+                    // Released: the call runs and the worker goes on alone.
+                    Applied::Released => Some(None),
+                    _ => None,
+                })
+                .await?
+            }
+        };
+        match decision {
+            None => {
+                self.publish_approval(call, ApprovalState::Approved).await;
+                Ok(None)
+            }
+            Some((true, _)) => {
+                self.publish_approval(call, ApprovalState::Approved).await;
+                self.set_mode(AgentControlMode::Controlled).await;
+                Ok(None)
+            }
+            Some((false, reason)) => {
+                self.publish_approval(call, ApprovalState::Denied).await;
+                self.set_mode(AgentControlMode::Controlled).await;
+                Ok(Some(match reason {
+                    Some(reason) if !reason.trim().is_empty() => {
+                        format!("A human denied this tool call: {}", reason.trim())
+                    }
+                    _ => "A human denied this tool call.".to_string(),
+                }))
+            }
+        }
+    }
+
+    /// After an answer: messages a human sent meanwhile continue the work;
+    /// under control the worker waits for the next instruction or a release.
+    pub(super) async fn after_answer(&mut self) -> Result<Vec<String>, ChatFailure> {
+        self.drain().await?;
+        if !self.pending.is_empty() {
+            return Ok(self.take_pending());
+        }
+        match self.mode {
+            AgentControlMode::Controlled | AgentControlMode::Awaiting => {
+                self.set_mode(AgentControlMode::Awaiting).await;
+                let asked = self
+                    .wait_for(|applied| match applied {
+                        Applied::Asked => Some(true),
+                        Applied::Released => Some(false),
+                        _ => None,
+                    })
+                    .await?;
+                if asked {
+                    self.set_mode(AgentControlMode::Controlled).await;
+                    Ok(self.take_pending())
+                } else {
+                    Ok(Vec::new())
+                }
+            }
+            // An interrupt that arrives with the answer has nothing left to stop.
+            AgentControlMode::Interrupting => {
+                self.set_mode(AgentControlMode::Running).await;
+                Ok(Vec::new())
+            }
+            AgentControlMode::Running | AgentControlMode::Paused => Ok(Vec::new()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_wait_ends_at_its_limit_and_stops_the_clock() {
+        let (tx, rx) = mpsc::channel(4);
+        let clock = HumanWaitClock::default();
+        let mut steering = Steering::new(
+            AgentId::new(),
+            TaskId::new(),
+            EventBus::new(),
+            Some(rx),
+            clock.clone(),
+        )
+        .with_wait_limit(Duration::from_millis(40));
+        tx.send(MailboxMessage::Steer(AgentSteer::Interrupt))
+            .await
+            .unwrap();
+
+        let failure = steering.before_model_turn().await.unwrap_err().to_string();
+
+        assert!(failure.contains("no human answered"), "{failure}");
+        assert!(clock.waited() >= Duration::from_millis(40));
+        assert!(!clock.is_waiting());
+    }
+
+    #[tokio::test]
+    async fn without_a_mailbox_a_worker_cannot_be_paused() {
+        let mut steering = Steering::new(
+            AgentId::new(),
+            TaskId::new(),
+            EventBus::new(),
+            None,
+            HumanWaitClock::default(),
+        );
+        steering.mode = AgentControlMode::Interrupting;
+        assert!(steering.before_model_turn().await.is_err());
+    }
+}

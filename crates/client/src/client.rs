@@ -4,19 +4,20 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use koteli_protocol::{
-    AgentIdParams, AgentKilledResult, AgentProfileEntry, AuthenticateParams, AuthenticateResult,
-    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatAgentUndoParams,
-    ChatAgentUndoResult, ChatCompletionDelta, ChatCompletionParams, ChatCompletionResult,
-    ChatConfirmationAction, ChatSessionAttachParams, ChatSessionCancelParams,
-    ChatSessionCancelledResult, ChatSessionDeltaFrame, ChatSessionIdParams,
-    ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult, ChatSessionStartResult,
-    ChatStreamDelta, ClientToken, DaemonEndpoint, DaemonStatusResult, ProtocolErrorCode,
-    RequestEnvelope, RpcMethod, SubmitTaskParams, SubscribeFilter, SubscribeParams,
-    SubscribeResult, TaskCancelledResult, TaskCreatedResult, TaskIdParams, TaskRetriedResult,
-    TaskSummary, WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult,
-    WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
+    AgentIdParams, AgentKilledResult, AgentProfileEntry, AgentSteerParams, AgentSteeredResult,
+    AuthenticateParams, AuthenticateResult, ChatAgentConfirmParams, ChatAgentConfirmResult,
+    ChatAgentStartParams, ChatAgentUndoParams, ChatAgentUndoResult, ChatCompletionDelta,
+    ChatCompletionParams, ChatCompletionResult, ChatConfirmationAction, ChatSessionAttachParams,
+    ChatSessionCancelParams, ChatSessionCancelledResult, ChatSessionDeltaFrame,
+    ChatSessionIdParams, ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult,
+    ChatSessionStartResult, ChatStreamDelta, ClientToken, DaemonEndpoint, DaemonStatusResult,
+    ProtocolErrorCode, RequestEnvelope, RpcMethod, SubmitTaskParams, SubscribeFilter,
+    SubscribeParams, SubscribeResult, TaskCancelledResult, TaskCreatedResult, TaskIdParams,
+    TaskRetriedResult, TaskSummary, WorkspaceCallParams, WorkspaceCallResult,
+    WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::message::AgentSteer;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::net::TcpStream;
@@ -269,6 +270,23 @@ impl DaemonClient {
             )
             .await?;
         Ok(())
+    }
+
+    /// Asks, interrupts, or takes control of a running worker. The worker
+    /// acts at its next boundary and reports through agent-node events.
+    pub async fn steer_agent(
+        &mut self,
+        agent_id: &AgentId,
+        steer: AgentSteer,
+    ) -> Result<AgentSteeredResult, ClientError> {
+        self.call(
+            RpcMethod::AgentSteer,
+            AgentSteerParams {
+                agent_id: agent_id.to_string(),
+                steer,
+            },
+        )
+        .await
     }
 
     // Daemon operations
