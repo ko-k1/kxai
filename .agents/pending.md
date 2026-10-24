@@ -13,4 +13,5 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - P5: .agents/rules/rust.md: promote L3 into the I/O section as 'Make multi-line source edits with an exact-match edit tool, not perl -0pi. Reason: an escaped pipe delimiter turns into regex alternation and rewrites matches across the whole file.' and remove L3 from AGENTS.md Learned — helped 3x in 7 uses, never misled
 - L6: Drive the TUI from tmux send-keys one key per call about 150 ms apart: text and Enter within 50 ms count as a paste, so Enter inserts a newline instead of sending.
 - L7: Compare render_probe timings by alternating saved base and feature test binaries: back-to-back batches per branch drift by more than the 10% budget.
+- L8: Start a manual test kotelid and TUI with HOME set to a scratch dir whose .koteli/agents.toml names only a fake model (in a launcher script): the daemon reads agent profiles only from HOME/.koteli, so a project agents.toml routes nothing and the user's real profiles answer the turns.
 <!-- pending:end -->
