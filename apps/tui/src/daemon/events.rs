@@ -41,7 +41,12 @@ impl DaemonHandle {
             let frame = match service_event {
                 DaemonServiceEvent::DaemonEvent(frame) => frame,
                 DaemonServiceEvent::TasksRefreshed(new_tasks) => {
-                    tasks.tasks = new_tasks;
+                    // Children follow their parent, so the list's rows and
+                    // its selection index agree with the drawn tree.
+                    tasks.tasks = koteli_protocol::task_tree(&new_tasks)
+                        .into_iter()
+                        .map(|(_, task)| task.clone())
+                        .collect();
                     continue;
                 }
                 DaemonServiceEvent::StatusRefreshed(status) => {

@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- **Tasks belong to their session** (`crates/shared/src/task.rs`, `crates/core/src/runtime/submit.rs`,
+  `crates/application/src/daemon/chat/coding_task.rs`, `crates/protocol/src/task.rs`, task lists in
+  the web dashboard, TUI, GUI, and CLI): a task delegated from a chat turn records that
+  conversation as its session; the runtime links a child task to its parent and gives it the
+  parent's session, and a retry keeps its task's session. `TaskSummary` gains optional `session`
+  and `parent_id`. Every task list orders child tasks under their parent and shows a short
+  session id; `koteli-cli task status` shows both. First part of ADR-0012.
 - **Agent canvas in the TUI** (`apps/tui/src/model/graph.rs`, `apps/tui/src/model/graph/canvas.rs`,
   `apps/tui/src/view/tasks/graph.rs`, `apps/tui/src/update/graph.rs`): the graph view (`g`) becomes
   a canvas of box-drawn agent cards with ports and elbow wires. Drag cards with the mouse, drag

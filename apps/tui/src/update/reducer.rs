@@ -278,6 +278,8 @@ mod tests {
             kind: "test".into(),
             state: "Running".into(),
             created_at: "2026-07-26T00:00:00Z".into(),
+            session: None,
+            parent_id: None,
         }];
 
         assert!(reduce(&mut app, Action::ActivateSelection).is_empty());

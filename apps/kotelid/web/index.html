@@ -101,6 +101,8 @@
   .task-item-id { font-size: 11px; color: var(--text-muted); font-family: monospace; }
   .task-item-desc { font-size: 14px; margin: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .task-item-meta { display: flex; gap: 8px; font-size: 11px; align-items: center; }
+  #task-list li.task-child { border-left: 2px solid var(--border); }
+  .task-session { color: var(--accent); font-family: monospace; }
   .state-badge {
     font-size: 10px;
     font-weight: 600;
@@ -540,13 +542,15 @@ function renderList() {
     ? tasks.filter(t => t.description.toLowerCase().includes(filter) || t.id.includes(filter))
     : tasks;
   const ul = document.getElementById('task-list');
-  ul.innerHTML = filtered.map(t => `
-    <li class="${t.id === selectedId ? 'selected' : ''}" data-task-id="${escHtml(t.id)}">
-      <div class="task-item-id">${shortId(t.id)}</div>
+  // Child tasks follow their parent, indented; each row names its session.
+  ul.innerHTML = KoteliGraph.taskTree(filtered).map(({ depth, task: t }) => `
+    <li class="${t.id === selectedId ? 'selected' : ''}${depth ? ' task-child' : ''}" data-task-id="${escHtml(t.id)}" style="padding-left: ${12 + depth * 16}px">
+      <div class="task-item-id">${depth ? '└ ' : ''}${shortId(t.id)}</div>
       <div class="task-item-desc">${escHtml(t.description)}</div>
       <div class="task-item-meta">
         <span class="state-badge ${stateClass(t.state)}">${escHtml(t.state)}</span>
         <span style="color:var(--text-muted)">${escHtml(t.kind)}</span>
+        ${KoteliGraph.sessionLabel(t) ? `<span class="task-session" title="Session ${escHtml(t.session)}">⧉ ${escHtml(KoteliGraph.sessionLabel(t))}</span>` : ''}
         <span style="color:var(--text-muted)">${escHtml(fmtTime(t.created_at))}</span>
       </div>
     </li>

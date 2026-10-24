@@ -123,3 +123,14 @@ from chat, through the TUI in tmux and the dashboard in headless Chromium.
 - 2026-10-22 — agreed as drafted: S3 approved as an exception to the
   compatibility rule, with the listed file deletions and the new migration
   guide; the web root card is view-only. Next: S1.
+- 2026-10-22 — the owner asked that the docs record their intent and the gap
+  carefully so its meaning is not lost: ADR-0012 keeps their words verbatim,
+  the glossary, vision, task-system, and roadmap name it, and
+  `dev/gaps.md` lists every missing part.
+- 2026-10-24 — S1 built. Changes from the draft: the runtime, not each agent,
+  sets a child task's `parent` and session (overriding any claim), and tasks
+  gain `parent` so lists can nest; one nesting rule, `task_tree` in the
+  protocol crate (mirrored in `graph.js`), serves every list. Verified:
+  core runtime 19, application task and delegation tests, protocol 7 task
+  tests, CLI 71, TUI 626, GUI 26 (checked locally; the gate excludes it),
+  bun 35. Next: S2.

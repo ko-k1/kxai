@@ -281,6 +281,26 @@ describe('canvas geometry', () => {
   });
 });
 
+describe('task list', () => {
+  const task = (id, parent_id, session) => ({ id, parent_id, session, description: id });
+
+  test('children follow their parent with a depth; an orphan is a root', () => {
+    const tree = KoteliGraph.taskTree([
+      task('a'), task('b'), task('a1', 'a'), task('a1x', 'a1'), task('orphan', 'gone'), task('a2', 'a'),
+    ]).map(({ depth, task }) => `${depth}:${task.id}`);
+    expect(tree).toEqual(['0:a', '1:a1', '2:a1x', '1:a2', '0:b', '0:orphan']);
+  });
+
+  test('a parent cycle keeps each task once', () => {
+    expect(KoteliGraph.taskTree([task('p', 'q'), task('q', 'p')])).toHaveLength(2);
+  });
+
+  test('the session label is the first eight characters', () => {
+    expect(KoteliGraph.sessionLabel(task('a', null, '0123456789abcdef'))).toBe('01234567');
+    expect(KoteliGraph.sessionLabel(task('a'))).toBe('');
+  });
+});
+
 describe('steering', () => {
   const { steerActions } = KoteliGraph;
 

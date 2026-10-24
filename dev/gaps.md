@@ -103,9 +103,9 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| Task records its session | ❌ Not started | `Task` and `TaskSummary` have no session field; delegation never sees the turn's conversation id (S1). |
-| Children and retries inherit the session | ❌ Not started | A coordinator's child tasks and `clone_for_retry` copy no session (S1). |
-| Task lists show the session and nest child tasks | ❌ Not started | Web, TUI, GUI, and CLI lists are flat; a split request shows as unrelated rows (S1). |
+| Task records its session | 🟢 Done | A delegated task records its turn's conversation id as `Task.session`; `TaskSummary` carries `session` and `parent_id` (S1). |
+| Children and retries inherit the session | 🟢 Done | The runtime sets a child's `parent` and its parent's session, overriding any claim; a retry keeps its task's session (S1). |
+| Task lists show the session and nest child tasks | 🟢 Done | Web, TUI, GUI, and CLI lists order children after their parent through one rule (`task_tree`) and show a short session id (S1). |
 | Graph per session | ❌ Not started | Graphs scope by task or show all agents; no session scope (S2). |
 | Chat agent as the root card | ❌ Not started | The chat agent is not a graph node; graphs start at each task's first agent (S2). |
 | Steering the root (interrupt the turn, ask the chat) | ❌ Not started | TUI only; the web root card is to be view-only (S2). |

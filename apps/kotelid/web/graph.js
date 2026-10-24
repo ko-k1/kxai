@@ -354,6 +354,47 @@
     return entries;
   }
 
+  // Orders task summaries so each child follows its parent, paired with its
+  // depth; a task whose parent is not listed is a root. Mirrors
+  // `koteli_protocol::task_tree`.
+  function taskTree(tasks) {
+    const ids = new Set(tasks.map(task => task.id));
+    const children = new Map();
+    const roots = [];
+    for (const task of tasks) {
+      const parent = task.parent_id;
+      if (parent && parent !== task.id && ids.has(parent)) {
+        if (!children.has(parent)) children.set(parent, []);
+        children.get(parent).push(task);
+      } else {
+        roots.push(task);
+      }
+    }
+    const ordered = [];
+    const seen = new Set();
+    const stack = roots.slice().reverse().map(task => [0, task]);
+    while (stack.length) {
+      const [depth, task] = stack.pop();
+      if (seen.has(task.id)) continue;
+      seen.add(task.id);
+      ordered.push({ depth, task });
+      const kids = children.get(task.id) || [];
+      for (let i = kids.length - 1; i >= 0; i -= 1) stack.push([depth + 1, kids[i]]);
+    }
+    for (const task of tasks) {
+      if (!seen.has(task.id)) {
+        seen.add(task.id);
+        ordered.push({ depth: 0, task });
+      }
+    }
+    return ordered;
+  }
+
+  // A task's session for a list: its first eight characters, or none.
+  function sessionLabel(task) {
+    return task && typeof task.session === 'string' ? task.session.slice(0, 8) : '';
+  }
+
   // Cuts from the middle: sibling workers share the parent's description and
   // differ at the end, where their target is.
   function middleTruncate(text, max) {
@@ -367,7 +408,7 @@
     CARD_WIDTH, CARD_HEIGHT, CARD_HEADER, PORT_ROW, MIN_SCALE, MAX_SCALE,
     createGraph, applyEvent, layout, sameTask, bareTaskId,
     placeCards, wireEnds, wirePath, zoomAt, fitView, clampScale, middleTruncate, steerActions,
-    paneEntries,
+    paneEntries, taskTree, sessionLabel,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.KoteliGraph = api;

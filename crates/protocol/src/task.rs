@@ -82,6 +82,54 @@ mod tests {
         let value = serde_json::to_value(&owned).unwrap();
         assert_eq!(value["session"], "conversation-1");
         assert_eq!(value["parent_id"], "task-0");
+        assert_eq!(owned.session_label(), "conversa");
+    }
+
+    fn summary(id: &str, parent: Option<&str>) -> TaskSummary {
+        TaskSummary {
+            id: id.into(),
+            description: id.into(),
+            kind: "implement".into(),
+            state: "Running".into(),
+            created_at: String::new(),
+            session: None,
+            parent_id: parent.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn task_tree_nests_children_under_their_parent() {
+        let tasks = vec![
+            summary("a", None),
+            summary("b", None),
+            summary("a1", Some("a")),
+            summary("a1x", Some("a1")),
+            summary("orphan", Some("gone")),
+            summary("a2", Some("a")),
+        ];
+        let tree: Vec<(usize, &str)> = task_tree(&tasks)
+            .into_iter()
+            .map(|(depth, task)| (depth, task.id.as_str()))
+            .collect();
+        assert_eq!(
+            tree,
+            vec![
+                (0, "a"),
+                (1, "a1"),
+                (2, "a1x"),
+                (1, "a2"),
+                (0, "b"),
+                (0, "orphan")
+            ]
+        );
+        assert_eq!(summary("x", None).session_label(), "-");
+    }
+
+    #[test]
+    fn task_tree_keeps_every_task_of_a_parent_cycle_once() {
+        let tasks = vec![summary("p", Some("q")), summary("q", Some("p"))];
+        let tree = task_tree(&tasks);
+        assert_eq!(tree.len(), 2);
     }
 }
 
@@ -131,6 +179,54 @@ impl TaskSummary {
     pub fn state_category(&self) -> TaskStateCategory {
         TaskStateCategory::from_state(&self.state)
     }
+
+    /// The task's session for a list column: its first eight characters,
+    /// or `-` for a task no session owns.
+    pub fn session_label(&self) -> String {
+        self.session
+            .as_deref()
+            .map(|session| session.chars().take(8).collect())
+            .unwrap_or_else(|| "-".into())
+    }
+}
+
+/// Orders tasks so each child follows its parent, paired with its depth.
+/// A task whose parent is not in the list is a root; otherwise the given
+/// order is kept.
+pub fn task_tree(tasks: &[TaskSummary]) -> Vec<(usize, &TaskSummary)> {
+    use std::collections::{HashMap, HashSet};
+
+    let ids: HashSet<&str> = tasks.iter().map(|task| task.id.as_str()).collect();
+    let mut children: HashMap<&str, Vec<&TaskSummary>> = HashMap::new();
+    let mut roots = Vec::new();
+    for task in tasks {
+        match task.parent_id.as_deref() {
+            Some(parent) if parent != task.id && ids.contains(parent) => {
+                children.entry(parent).or_default().push(task);
+            }
+            _ => roots.push(task),
+        }
+    }
+    let mut ordered = Vec::with_capacity(tasks.len());
+    let mut seen = HashSet::new();
+    let mut stack: Vec<(usize, &TaskSummary)> =
+        roots.into_iter().rev().map(|task| (0, task)).collect();
+    while let Some((depth, task)) = stack.pop() {
+        if !seen.insert(task.id.as_str()) {
+            continue;
+        }
+        ordered.push((depth, task));
+        if let Some(kids) = children.get(task.id.as_str()) {
+            stack.extend(kids.iter().rev().map(|kid| (depth + 1, *kid)));
+        }
+    }
+    // Members of a parent cycle are reachable from no root; keep them.
+    for task in tasks {
+        if seen.insert(task.id.as_str()) {
+            ordered.push((0, task));
+        }
+    }
+    ordered
 }
 
 /// Coarse display category of a task state string.
