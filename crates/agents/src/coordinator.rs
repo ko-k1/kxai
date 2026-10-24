@@ -315,6 +315,8 @@ fn decompose(task: &Task, owner: AgentId) -> Result<Vec<Task>, CoordinatorBuildE
                 agent_profile: task.agent_profile.clone(),
                 tool_permissions: task.tool_permissions,
                 retry_feedback: task.retry_feedback.clone(),
+                session: task.session.clone(),
+                parent: None,
             }
         })
         .collect())
@@ -471,6 +473,8 @@ mod tests {
                 web: true,
             },
             retry_feedback: vec!["preserve API".into()],
+            session: None,
+            parent: None,
         }
     }
 

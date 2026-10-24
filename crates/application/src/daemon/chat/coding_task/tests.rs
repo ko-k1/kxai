@@ -138,10 +138,14 @@ fn turn(root: &Path, permissions: ToolPermissions) -> (DelegatingTurn, Delegated
             overlay,
             delegated: delegated.clone(),
             progress: ProgressSink::default(),
+            session: CONVERSATION.into(),
         },
         delegated,
     )
 }
+
+/// The conversation every test turn belongs to.
+const CONVERSATION: &str = "conversation-1";
 
 fn harness_with(
     readings: Vec<TaskReading>,
@@ -249,6 +253,20 @@ async fn eventually<T>(mut probe: impl FnMut() -> Option<T>) -> T {
     })
     .await
     .expect("the condition never held")
+}
+
+#[tokio::test]
+async fn a_delegated_task_belongs_to_the_turns_conversation() {
+    let harness = harness(vec![reading(TaskState::Merged)], |task_id| {
+        vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+    });
+
+    harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    let submitted = harness.runtime.submitted.lock().unwrap();
+    assert_eq!(submitted.len(), 1);
+    assert_eq!(submitted[0].session.as_deref(), Some(CONVERSATION));
+    assert_eq!(submitted[0].parent, None, "a delegated task is a root task");
 }
 
 #[tokio::test]

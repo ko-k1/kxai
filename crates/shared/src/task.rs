@@ -147,6 +147,14 @@ pub struct Task {
     pub tool_permissions: ToolPermissions,
     #[serde(default, skip_serializing)]
     pub retry_feedback: Vec<String>,
+    /// The chat session (conversation id) whose agent created the task;
+    /// a coordinator's children and a retry inherit it (ADR-0012).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+    /// The task whose agent split this one off; set by the runtime when a
+    /// child task is submitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<TaskId>,
 }
 
 impl Task {

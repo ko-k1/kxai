@@ -264,6 +264,9 @@ pub(super) struct DelegatingTurn {
     pub(super) delegated: DelegatedWork,
     /// Where the delegation streams progress while it waits.
     pub(super) progress: ProgressSink,
+    /// The conversation the turn belongs to; its tasks belong to it too
+    /// (ADR-0012).
+    pub(super) session: String,
 }
 
 impl CodingTaskPipeline {
@@ -311,6 +314,7 @@ impl CodingTaskPipeline {
             overlay: turn.overlay,
             delegated: turn.delegated,
             progress: turn.progress,
+            session: turn.session,
             started: AtomicUsize::new(0),
         }))
     }
@@ -507,6 +511,8 @@ struct RunCodingTask {
     delegated: DelegatedWork,
     /// Where progress lines stream while the delegation waits.
     progress: ProgressSink,
+    /// The conversation whose turn delegates.
+    session: String,
     /// Delegations this turn has started.
     started: AtomicUsize,
 }
@@ -636,6 +642,7 @@ impl RunCodingTask {
                 max_duration_secs: TASK_MAX_DURATION.as_secs(),
                 ..task.budget
             },
+            session: Some(self.session.clone()),
             ..task
         })
     }

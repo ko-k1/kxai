@@ -415,6 +415,7 @@ impl ChatService {
                 overlay: workspace.overlay().clone(),
                 delegated: delegated.clone(),
                 progress: progress.clone(),
+                session: params.conversation_id.clone(),
             })
         });
         // WHY: generated before the tools are sealed, so the turn's undo

@@ -20,12 +20,27 @@ fn render_task_list(tasks: Vec<TaskSummary>) -> CliResult<String> {
     if tasks.is_empty() {
         return Ok("No tasks.\n".into());
     }
-    let rows = tasks
+    // Child tasks follow their parent, indented; the session column names
+    // the chat session the task belongs to (ADR-0012).
+    let rows = koteli_protocol::task_tree(&tasks)
         .into_iter()
-        .map(|task| vec![task.id, task.description, task.kind, task.state])
+        .map(|(depth, task)| {
+            let description = if depth == 0 {
+                task.description.clone()
+            } else {
+                format!("{}└ {}", "  ".repeat(depth - 1), task.description)
+            };
+            vec![
+                task.id.clone(),
+                task.session_label(),
+                description,
+                task.kind.clone(),
+                task.state.clone(),
+            ]
+        })
         .collect::<Vec<_>>();
     Ok(format::render_table(
-        &["ID", "Description", "Kind", "State"],
+        &["ID", "Session", "Description", "Kind", "State"],
         &rows,
     ))
 }
@@ -46,6 +61,14 @@ pub(super) async fn task_status(
             vec!["Description".into(), summary.description],
             vec!["Kind".into(), summary.kind],
             vec!["State".into(), summary.state],
+            vec![
+                "Session".into(),
+                summary.session.unwrap_or_else(|| "-".into()),
+            ],
+            vec![
+                "Parent".into(),
+                summary.parent_id.unwrap_or_else(|| "-".into()),
+            ],
         ],
     ))
 }
@@ -158,10 +181,44 @@ mod tests {
                 kind: "refactor".into(),
                 state: "Running".into(),
                 created_at: "2026-07-26T00:00:00Z".into(),
+                session: None,
+                parent_id: None,
             }],
             cancelled: Vec::new(),
             retried: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_list_nests_child_tasks_and_names_their_session() {
+        let task = |id: &str, description: &str, parent: Option<&str>| TaskSummary {
+            id: id.into(),
+            description: description.into(),
+            kind: "implement".into(),
+            state: "Running".into(),
+            created_at: String::new(),
+            session: Some("0123456789abcdef".into()),
+            parent_id: parent.map(Into::into),
+        };
+        let list = render_task_list(vec![
+            task("task-a", "touch both files", None),
+            task("task-b", "touch both files — src/b.rs", Some("task-a")),
+        ])
+        .unwrap();
+        let lines: Vec<&str> = list.lines().collect();
+        let parent = lines
+            .iter()
+            .position(|line| line.contains("task-a"))
+            .unwrap();
+        assert!(
+            lines[parent + 1].contains("└ touch both files — src/b.rs"),
+            "{list}"
+        );
+        assert!(lines[parent].contains("01234567"), "{list}");
+        assert!(
+            lines.iter().any(|line| line.contains("| Session ")),
+            "{list}"
+        );
     }
 
     #[tokio::test]

@@ -674,11 +674,10 @@ impl App {
     }
 
     fn render_task_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = self
-            .model
-            .tasks
-            .iter()
-            .map(|task| render_task_row(task, cx))
+        // Child tasks follow their parent, indented (ADR-0012).
+        let rows = koteli_protocol::task_tree(&self.model.tasks)
+            .into_iter()
+            .map(|(depth, task)| render_task_row(task, depth, cx))
             .collect::<Vec<_>>();
         div()
             .flex()
@@ -1296,27 +1295,34 @@ fn render_block(
     }
 }
 
-fn render_task_row(task: &TaskSummary, cx: &mut Context<App>) -> Stateful<Div> {
+fn render_task_row(task: &TaskSummary, depth: usize, cx: &mut Context<App>) -> Stateful<Div> {
     let task_id = task.id.clone();
+    let description = if depth == 0 {
+        task.description.clone()
+    } else {
+        format!("└ {}", task.description)
+    };
     div()
         .id(SharedString::from(format!("task-{}", task.id)))
         .flex()
         .flex_row()
         .items_center()
         .gap(px(16.))
-        .px(px(20.))
+        .pl(px(20. + 20. * depth as f32))
+        .pr(px(20.))
         .py(px(10.))
         .border_b_1()
         .border_color(theme::BORDER_SUBTLE)
         .cursor_pointer()
         .hover(|style| style.bg(theme::BG_HOVER))
         .child(state_badge(&task.state))
+        .child(div().flex_1().min_w(px(0.)).truncate().child(description))
         .child(
             div()
-                .flex_1()
-                .min_w(px(0.))
-                .truncate()
-                .child(task.description.clone()),
+                .w(px(80.))
+                .text_size(px(12.))
+                .text_color(theme::TEXT_MUTED)
+                .child(task.session_label()),
         )
         .child(
             div()

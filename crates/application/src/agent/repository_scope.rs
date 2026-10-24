@@ -110,6 +110,8 @@ mod tests {
             agent_profile: None,
             tool_permissions: permissions,
             retry_feedback: Vec::new(),
+            session: None,
+            parent: None,
         }
     }
 

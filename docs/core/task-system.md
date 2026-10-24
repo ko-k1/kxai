@@ -98,11 +98,15 @@ distributed quota service.
 
 Current: agents (chat delegation, a coordinator's child tasks) and humans
 (the `submit_task` RPC, `POST /api/tasks`, the dashboard, CLI
-`task create`, the TUI and GUI submit forms). A task records no session.
+`task create`, the TUI and GUI submit forms). A task delegated from a chat
+turn records that conversation as `session`; the runtime sets a child task's
+`parent` and gives it the parent's session, and a retry keeps its task's
+session. Tasks humans submit have no session. Task lists order children
+after their parent and show the session.
 
 Future ([ADR-0012](../adr/0012-sessions-own-orchestration.md)): only agents
-create tasks, each task belongs to the session whose agent created it, and
-children and retries inherit that session. Humans keep cancel and retry.
+create tasks, so every task belongs to a session. Humans keep cancel and
+retry.
 
 ## Persistence and visibility
 

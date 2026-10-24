@@ -475,6 +475,8 @@ mod tests {
             agent_profile: None,
             tool_permissions: ToolPermissions::default(),
             retry_feedback: vec![],
+            session: None,
+            parent: None,
         }
     }
 
@@ -902,6 +904,47 @@ mod tests {
         for task_id in [wrong_owner_id, dependent_child_id, orphan_child_id] {
             assert!(!snapshot.tasks().contains_key(&task_id));
         }
+
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[tokio::test]
+    async fn a_child_task_records_its_parent_and_inherits_its_session() {
+        let event_bus = Arc::new(EventBus::new());
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(2)));
+        let workflow = Arc::new(ScriptedWorkflow::committed());
+        let mut runtime = Runtime::new(event_bus, scheduler, workflow, Arc::new(WaitingFactory));
+        let runtime_api = runtime.handle();
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+
+        let mut parent = task();
+        parent.session = Some("conversation-1".into());
+        let parent_id = parent.id;
+        runtime_api.submit_task(parent).await.unwrap();
+        wait_for_state(&runtime_api, parent_id, TaskState::Running).await;
+        let parent_agent = runtime_api
+            .snapshot()
+            .await
+            .unwrap()
+            .running_agents()
+            .iter()
+            .find_map(|(agent, task)| (*task == parent_id).then_some(*agent))
+            .expect("the parent runs on an agent");
+
+        let mut child = task();
+        child.owner = Some(parent_agent);
+        // An agent's own claim is overridden by the runtime.
+        child.session = Some("somewhere-else".into());
+        let child_id = child.id;
+        runtime_api
+            .submit_child_task(parent_agent, child)
+            .await
+            .unwrap();
+
+        let snapshot = runtime_api.snapshot().await.unwrap();
+        let child = &snapshot.tasks()[&child_id];
+        assert_eq!(child.parent, Some(parent_id));
+        assert_eq!(child.session.as_deref(), Some("conversation-1"));
 
         stop_runtime(&runtime_api, runtime_handle).await;
     }

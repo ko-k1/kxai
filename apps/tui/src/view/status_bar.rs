@@ -479,6 +479,8 @@ mod tests {
             kind: "implement".into(),
             state: state.into(),
             created_at: String::new(),
+            session: None,
+            parent_id: None,
         }
     }
 
