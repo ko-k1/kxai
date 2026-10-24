@@ -1,6 +1,7 @@
 use koteli_shared::id::TaskId;
 
 use crate::app::App;
+use crate::model::graph::GraphScope;
 use crate::model::{ManualConnectField, Mode};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,16 +121,16 @@ pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
                 app.mode,
                 Mode::TaskList | Mode::TaskDetail(_) | Mode::Graph(_)
             ) {
-                app.mode = Mode::Graph(app.current_task_id());
+                app.mode = Mode::Graph(match app.current_task_id() {
+                    Some(task_id) => GraphScope::Task(task_id),
+                    None => GraphScope::All,
+                });
             }
             Vec::new()
         }
         Action::MoveNext => {
-            if let Mode::Graph(task_id) = app.mode {
-                app.task
-                    .list
-                    .graph
-                    .select_next(task_id.as_ref().map(ToString::to_string).as_deref());
+            if let Mode::Graph(scope) = app.mode {
+                app.task.list.graph.select_next(scope);
                 crate::update::graph::reveal_selected(app);
             } else {
                 app.task.list.select_next();
@@ -137,11 +138,8 @@ pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::MovePrevious => {
-            if let Mode::Graph(task_id) = app.mode {
-                app.task
-                    .list
-                    .graph
-                    .select_prev(task_id.as_ref().map(ToString::to_string).as_deref());
+            if let Mode::Graph(scope) = app.mode {
+                app.task.list.graph.select_prev(scope);
                 crate::update::graph::reveal_selected(app);
             } else {
                 app.task.list.select_prev();
@@ -285,7 +283,7 @@ mod tests {
         assert!(reduce(&mut app, Action::ActivateSelection).is_empty());
         assert!(matches!(app.mode, Mode::TaskDetail(_)));
         assert!(reduce(&mut app, Action::ToggleGraph).is_empty());
-        assert!(matches!(app.mode, Mode::Graph(Some(_))));
+        assert!(matches!(app.mode, Mode::Graph(GraphScope::Task(_))));
         assert!(reduce(&mut app, Action::BackToTasks).is_empty());
         assert!(matches!(app.mode, Mode::TaskList));
     }

@@ -1,6 +1,9 @@
 //! The agent canvas: cards with ports and elbow wires on a pannable canvas,
 //! and the agent pane beside it.
 
+use std::collections::HashSet;
+
+use koteli_protocol::TaskSummary;
 use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState};
 use ratatui::{
     Frame,
@@ -15,7 +18,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::app::App;
 use crate::model::Mode;
 use crate::model::graph::canvas::{self, CARD_WIDTH, CanvasLayout, PORT_ROW, PlacedCard};
-use crate::model::graph::{GraphAreas, GraphNode, GraphNodeState, TimelineEntry};
+use crate::model::graph::{
+    GraphAreas, GraphNode, GraphNodeState, GraphScope, SessionRoot, TimelineEntry,
+};
 use crate::render::{RenderedLine, active_profile, push_grapheme, wrap_words};
 use crate::theme::*;
 
@@ -127,16 +132,63 @@ impl Painter<'_> {
     }
 }
 
-fn task_filter(app: &App) -> Option<String> {
-    match &app.mode {
-        Mode::Graph(Some(task_id)) => Some(task_id.to_string()),
-        _ => None,
+fn graph_scope(app: &App) -> GraphScope {
+    match app.mode {
+        Mode::Graph(scope) => scope,
+        _ => GraphScope::All,
     }
 }
 
+/// The chat sessions this client runs, and those whose turn is running.
+/// Another client's chat is known here only through its tasks.
+#[derive(Default)]
+struct LocalChats {
+    open: HashSet<String>,
+    busy: HashSet<String>,
+}
+
+fn local_chats(app: &App) -> LocalChats {
+    let mut chats = LocalChats::default();
+    let Some(workspace) = app.chat.workspace.as_ref() else {
+        return chats;
+    };
+    for tab in workspace.tabs() {
+        if let Some(id) = tab.chat.conversation_id() {
+            chats.open.insert(id.to_string());
+            if tab.chat.agent_busy {
+                chats.busy.insert(id.to_string());
+            }
+        }
+    }
+    chats
+}
+
+/// What a session's chat agent is doing: its turn, when this client runs
+/// the chat, else whether the work it delegated is still open.
+fn root_state(root: &SessionRoot, chats: &LocalChats) -> (&'static str, Color) {
+    if chats.busy.contains(&root.session) {
+        ("turn running", theme().accent)
+    } else if root.open_tasks > 0 {
+        ("working", theme().accent)
+    } else {
+        ("idle", theme().muted)
+    }
+}
+
+fn root_title(root: &SessionRoot) -> String {
+    if root.title.is_empty() {
+        "Chat session".to_string()
+    } else {
+        root.title.clone()
+    }
+}
+
+fn short(id: &str) -> &str {
+    id.get(..8).unwrap_or(id)
+}
+
 pub fn draw_graph(f: &mut Frame, area: Rect, app: &mut App) {
-    let filter = task_filter(app);
-    let filter = filter.as_deref();
+    let scope = graph_scope(app);
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(3), Constraint::Length(1)])
@@ -161,12 +213,29 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &mut App) {
         .pane
         .as_ref()
         .is_some_and(|pane| pane.focused);
-    let title = match filter {
-        Some(task) => format!(
-            " Agents · {} ",
-            task.trim_start_matches("task-").get(..8).unwrap_or(task)
-        ),
-        None => " Agents ".to_string(),
+    let title = match scope {
+        GraphScope::All => " Agents · every session ".to_string(),
+        GraphScope::Task(task_id) => {
+            let task_id = task_id.to_string();
+            format!(
+                " Agents · task {} ",
+                short(task_id.trim_start_matches("task-"))
+            )
+        }
+        GraphScope::Session(session) => {
+            let session = session.to_string();
+            let root = app
+                .task
+                .list
+                .graph
+                .root(&crate::model::graph::session_root_id(&session))
+                .unwrap_or_default();
+            format!(
+                " Session {} · {} ",
+                short(&session),
+                middle_fit(&root_title(&root), 40)
+            )
+        }
     };
     let block = Block::default()
         .borders(Borders::ALL)
@@ -190,22 +259,23 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &mut App) {
         pane: pane_area,
     };
 
-    draw_canvas(f, canvas_area, app, filter);
+    draw_canvas(f, canvas_area, app, scope);
     if let Some(pane_area) = pane_area {
         draw_pane(f, pane_area, app);
     }
     draw_hints(f, rows[1], app);
 }
 
-fn draw_canvas(f: &mut Frame, area: Rect, app: &mut App, filter: Option<&str>) {
+fn draw_canvas(f: &mut Frame, area: Rect, app: &mut App, scope: GraphScope) {
+    let chats = local_chats(app);
     let graph = &mut app.task.list.graph;
-    if !graph.has_nodes(filter) {
+    if !graph.has_nodes(scope) {
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(
-                if filter.is_some() {
+                if scope.task().is_some() {
                     "  No agents yet for this task."
                 } else {
-                    "  No agents yet. Submit a task to see them here."
+                    "  No agents yet. They appear when a chat delegates work."
                 },
                 Style::default().fg(theme().muted),
             ))),
@@ -213,8 +283,8 @@ fn draw_canvas(f: &mut Frame, area: Rect, app: &mut App, filter: Option<&str>) {
         );
         return;
     }
-    let state = graph.canvas_mut(filter).clone();
-    let layout = canvas::arrange(graph, filter, &state);
+    let state = graph.canvas_mut(scope).clone();
+    let layout = canvas::arrange(graph, scope, &state);
     let selected = graph.selected.clone();
     let mut painter = Painter {
         buf: f.buffer_mut(),
@@ -240,18 +310,97 @@ fn draw_canvas(f: &mut Frame, area: Rect, app: &mut App, filter: Option<&str>) {
         _ => None,
     };
     for card in order {
-        if let Some(node) = graph.node(&card.id) {
-            let has_children = layout.edges.iter().any(|(parent, _)| parent == &card.id);
-            let selected = selected.as_deref() == Some(card.id.as_str());
-            draw_card(
-                &mut painter,
-                card,
-                node,
-                selected,
-                dragging == Some(card.id.as_str()),
-                has_children,
-            );
-        }
+        let face = match graph.node(&card.id) {
+            Some(node) => agent_face(node),
+            None => match graph.root(&card.id) {
+                Some(root) => root_face(&root, &chats),
+                None => continue,
+            },
+        };
+        let has_children = layout.edges.iter().any(|(parent, _)| parent == &card.id);
+        let selected = selected.as_deref() == Some(card.id.as_str());
+        draw_card(
+            &mut painter,
+            card,
+            &face,
+            selected,
+            dragging == Some(card.id.as_str()),
+            has_children,
+        );
+    }
+}
+
+/// What a card shows, for an agent or a session's root.
+struct CardFace {
+    title: String,
+    tag: String,
+    tag_color: Color,
+    color: Color,
+    /// Waiting for a human: a heavy border in the state's color.
+    alert: bool,
+    /// The border takes the state's color (waiting or failed).
+    tinted: bool,
+    state: String,
+    /// The steering mode beside the state, when not the default.
+    mode: Option<String>,
+    latest: String,
+    counts: String,
+    /// Root cards hang from nothing and draw no `parent` port.
+    has_parent: bool,
+}
+
+fn agent_face(node: &GraphNode) -> CardFace {
+    let plural = |count: usize, one: &str, many: &str| {
+        format!("{count} {}", if count == 1 { one } else { many })
+    };
+    let settled = node.is_settled();
+    CardFace {
+        title: node_title(node),
+        tag: node.label.clone(),
+        tag_color: theme().success,
+        color: state_color(node),
+        alert: node.waits_for_human(),
+        tinted: node.waits_for_human() || node.state == GraphNodeState::Failed,
+        state: state_text(node).to_string(),
+        mode: (node.steerable && !settled && node.control != AgentControlMode::Running)
+            .then(|| node.control.as_str().to_string()),
+        latest: node
+            .latest_line()
+            .map(|line| line.replace(['\n', '\r', '\t'], " "))
+            .unwrap_or_else(|| {
+                if settled {
+                    "No steps recorded.".into()
+                } else {
+                    "Starting…".into()
+                }
+            }),
+        counts: format!(
+            " {} · {} ",
+            plural(node.thinking_steps.len(), "step", "steps"),
+            plural(node.tool_calls.len(), "tool", "tools")
+        ),
+        has_parent: true,
+    }
+}
+
+fn root_face(root: &SessionRoot, chats: &LocalChats) -> CardFace {
+    let (state, color) = root_state(root, chats);
+    CardFace {
+        title: root_title(root),
+        tag: "chat".into(),
+        tag_color: theme().accent,
+        color,
+        alert: false,
+        tinted: false,
+        state: state.into(),
+        mode: None,
+        latest: if chats.open.contains(&root.session) {
+            "Open to ask or interrupt".into()
+        } else {
+            "Its chat is elsewhere".into()
+        },
+        counts: format!(" {} tasks · {} open ", root.tasks, root.open_tasks),
+        has_parent: false,
     }
 }
 
@@ -276,24 +425,24 @@ fn draw_wires(
 fn draw_card(
     painter: &mut Painter<'_>,
     card: &PlacedCard,
-    node: &GraphNode,
+    face: &CardFace,
     selected: bool,
     dragging: bool,
     has_children: bool,
 ) {
-    let color = state_color(node);
+    let color = face.color;
     let border = if selected || dragging {
         Style::default()
             .fg(theme().text)
             .add_modifier(Modifier::BOLD)
-    } else if node.waits_for_human() || node.state == GraphNodeState::Failed {
+    } else if face.tinted {
         Style::default().fg(color)
     } else {
         Style::default().fg(theme().border)
     };
     let inner = (CARD_WIDTH - 2) as usize;
     let horizontal = "─".repeat(inner);
-    let (top, bottom) = if node.waits_for_human() || selected {
+    let (top, bottom) = if face.alert || selected {
         (
             format!("┏{}┓", "━".repeat(inner)),
             format!("┗{}┛", "━".repeat(inner)),
@@ -301,11 +450,7 @@ fn draw_card(
     } else {
         (format!("╭{horizontal}╮"), format!("╰{horizontal}╯"))
     };
-    let side = if node.waits_for_human() || selected {
-        "┃"
-    } else {
-        "│"
-    };
+    let side = if face.alert || selected { "┃" } else { "│" };
     painter.put((card.x, card.y), &top, border);
     for row in 1..card.height - 1 {
         painter.put((card.x, card.y + row), side, border);
@@ -319,7 +464,9 @@ fn draw_card(
     painter.put((card.x, card.y + card.height - 1), &bottom, border);
 
     // Ports on the border: `parent` on the left, `spawn` on the right.
-    painter.put((card.x, card.y + PORT_ROW), "●", Style::default().fg(color));
+    if face.has_parent {
+        painter.put((card.x, card.y + PORT_ROW), "●", Style::default().fg(color));
+    }
     let spawn = if has_children { color } else { theme().muted };
     painter.put(
         (card.x + CARD_WIDTH - 1, card.y + PORT_ROW),
@@ -329,9 +476,9 @@ fn draw_card(
 
     let collapsed = card.height < canvas::CARD_HEIGHT;
     let chevron = if collapsed { "▸ " } else { "▾ " };
-    let tag = middle_fit(&node.label, 10);
+    let tag = middle_fit(&face.tag, 10);
     let title_width = inner.saturating_sub(2 + 1 + text_width(&tag) + 1);
-    let title = middle_fit(&node_title(node), title_width);
+    let title = middle_fit(&face.title, title_width);
     let title_style = Style::default()
         .fg(theme().text)
         .add_modifier(Modifier::BOLD);
@@ -345,13 +492,13 @@ fn draw_card(
     painter.put(
         (tag_x, card.y + 1),
         &tag,
-        Style::default().fg(theme().success),
+        Style::default().fg(face.tag_color),
     );
     if collapsed {
         return;
     }
 
-    let state = format!(" {} ", state_text(node));
+    let state = format!(" {} ", face.state);
     painter.put(
         (card.x + 2, card.y + 2),
         &state,
@@ -360,44 +507,22 @@ fn draw_card(
             .bg(color)
             .add_modifier(Modifier::BOLD),
     );
-    if node.steerable && !node.is_settled() && node.control != AgentControlMode::Running {
+    if let Some(mode) = &face.mode {
         painter.put(
             (card.x + 3 + text_width(&state) as i32, card.y + 2),
-            &middle_fit(
-                node.control.as_str(),
-                inner.saturating_sub(text_width(&state) + 3),
-            ),
+            &middle_fit(mode, inner.saturating_sub(text_width(&state) + 3)),
             Style::default().fg(theme().warn),
         );
     }
     // Counts sit on the bottom border, where they cost no row.
-    let plural = |count: usize, one: &str, many: &str| {
-        format!("{count} {}", if count == 1 { one } else { many })
-    };
-    let counts = format!(
-        " {} · {} ",
-        plural(node.thinking_steps.len(), "step", "steps"),
-        plural(node.tool_calls.len(), "tool", "tools")
-    );
     painter.put(
         (card.x + 2, card.y + card.height - 1),
-        &middle_fit(&counts, inner.saturating_sub(2)),
+        &middle_fit(&face.counts, inner.saturating_sub(2)),
         Style::default().fg(theme().muted),
     );
-    let settled = node.is_settled();
-    let latest = node
-        .latest_line()
-        .map(|line| line.replace(['\n', '\r', '\t'], " "))
-        .unwrap_or_else(|| {
-            if settled {
-                "No steps recorded.".into()
-            } else {
-                "Starting…".into()
-            }
-        });
     painter.put(
         (card.x + 2, card.y + 3),
-        &middle_fit(&latest, inner - 2),
+        &middle_fit(&face.latest, inner - 2),
         Style::default().fg(theme().muted_light),
     );
 }
@@ -622,6 +747,10 @@ fn draw_pane(f: &mut Frame, area: Rect, app: &mut App) {
                 .fg(theme().accent)
                 .add_modifier(Modifier::BOLD),
         );
+    if let Some(root) = graph.root(&pane.node_id) {
+        draw_root_pane(f, area, app, &root);
+        return;
+    }
     let inner = block.inner(area);
     f.render_widget(block, area);
     let Some(node) = graph.node(&pane.node_id) else {
@@ -794,18 +923,147 @@ fn draw_pane(f: &mut Frame, area: Rect, app: &mut App) {
     }
 }
 
+/// The pane of a session's root card: the work it delegated, and the way to
+/// its chat, where it is asked and interrupted (ADR-0012).
+fn draw_root_pane(f: &mut Frame, area: Rect, app: &App, root: &SessionRoot) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(theme().border))
+        .title(" Chat agent ")
+        .title_style(
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        );
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let width = inner.width as usize;
+    let chats = local_chats(app);
+    let (state, color) = root_state(root, &chats);
+    let local = chats.open.contains(&root.session);
+    let busy = chats.busy.contains(&root.session);
+
+    let note = if busy {
+        "Its turn is running; it waits for the tasks it delegated."
+    } else if local {
+        "Waiting for your next message in its chat."
+    } else {
+        "Its chat is not open in this TUI. Open the session from the session picker to ask or interrupt it."
+    };
+    let mut footer = wrapped(note, width, Style::default().fg(theme().muted), "");
+    if local {
+        let keys = if busy {
+            "Tab ask in chat · Alt+i interrupt the turn"
+        } else {
+            "Tab ask in chat"
+        };
+        footer.extend(wrapped(keys, width, Style::default().fg(theme().muted), ""));
+    }
+    let sections = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(2),
+            Constraint::Min(1),
+            Constraint::Length(footer.len() as u16),
+        ])
+        .split(inner);
+    f.render_widget(
+        Paragraph::new(vec![
+            Line::from(Span::styled(
+                middle_fit(&root_title(root), width),
+                Style::default()
+                    .fg(theme().text)
+                    .add_modifier(Modifier::BOLD),
+            )),
+            Line::from(vec![
+                Span::styled(
+                    format!(" {state} "),
+                    Style::default()
+                        .fg(Color::Black)
+                        .bg(color)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!(" chat session {}", short(&root.session)),
+                    Style::default().fg(theme().muted),
+                ),
+            ]),
+        ]),
+        sections[0],
+    );
+    f.render_widget(
+        Paragraph::new(session_task_lines(&app.task.list.tasks, root, width)),
+        sections[1],
+    );
+    f.render_widget(Paragraph::new(footer), sections[2]);
+}
+
+/// The session's tasks, children under their parent, each with its state.
+fn session_task_lines(
+    tasks: &[TaskSummary],
+    root: &SessionRoot,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let owned: Vec<TaskSummary> = tasks
+        .iter()
+        .filter(|task| task.session.as_deref() == Some(root.session.as_str()))
+        .cloned()
+        .collect();
+    if owned.is_empty() {
+        return vec![Line::from(Span::styled(
+            "No tasks delegated yet.",
+            Style::default().fg(theme().muted),
+        ))];
+    }
+    let mut lines = vec![Line::from(Span::styled(
+        "Delegated",
+        Style::default()
+            .fg(theme().muted)
+            .add_modifier(Modifier::BOLD),
+    ))];
+    for (depth, task) in koteli_protocol::task_tree(&owned) {
+        let indent = if depth == 0 {
+            String::new()
+        } else {
+            format!("{}└ ", "  ".repeat(depth - 1))
+        };
+        let state = format!("{:<9} ", task.state);
+        let room = width.saturating_sub(text_width(&indent) + text_width(&state));
+        lines.push(Line::from(vec![
+            Span::styled(state, Style::default().fg(theme().muted_light)),
+            Span::styled(indent, Style::default().fg(theme().muted)),
+            Span::styled(
+                middle_fit(&task.description, room),
+                Style::default().fg(theme().text),
+            ),
+        ]));
+    }
+    lines
+}
+
 fn draw_hints(f: &mut Frame, area: Rect, app: &App) {
     let graph = &app.task.list.graph;
     let pane = graph.pane.as_ref();
     let can_ask = pane
         .and_then(|pane| graph.node(&pane.node_id))
         .is_some_and(|node| node.steer_actions().ask);
-    let hints = if pane.is_some_and(|pane| pane.focused) && can_ask {
+    let root_pane = pane.and_then(|pane| graph.root(&pane.node_id));
+    let session_view = matches!(app.mode, Mode::Graph(GraphScope::Session(_)));
+    let hints = if let Some(root) = root_pane {
+        if local_chats(app).busy.contains(&root.session) {
+            "Tab ask in chat · Alt+i interrupt the turn · j/k select · ⏎ open · Esc close"
+        } else {
+            "Tab ask in chat · j/k select · ⏎ open · Esc close"
+        }
+    } else if pane.is_some_and(|pane| pane.focused) && can_ask {
         "type to ask · ⏎ send · Alt+i/c/r steer · Alt+a/d decide · PgUp/PgDn scroll · Tab canvas · Esc close"
     } else if pane.is_some_and(|pane| pane.focused) {
         "PgUp/PgDn scroll · Tab canvas · Esc close"
     } else if pane.is_some() {
         "drag cards · j/k select · ⏎ open · H/J/K/L move · ←→/PgUp/PgDn pan · z collapse · 0 re-layout · Tab pane · Esc close"
+    } else if session_view {
+        "drag cards · drag empty space to pan · j/k select · ⏎ open · H/J/K/L move · z collapse · 0 re-layout · g overview · Esc back"
     } else {
         "drag cards · drag empty space to pan · j/k select · ⏎ open agent · H/J/K/L move · z collapse · 0 re-layout · Esc back"
     };
@@ -841,7 +1099,7 @@ mod tests {
     /// A coordinator and one worker that published its task prompt.
     fn graph_app() -> (App, AgentId, AgentId) {
         let mut app = App::new_disconnected();
-        app.mode = Mode::Graph(None);
+        app.mode = Mode::Graph(GraphScope::All);
         let coordinator = AgentId::new();
         let worker = AgentId::new();
         let graph = &mut app.task.list.graph;
@@ -870,6 +1128,46 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn a_session_graph_draws_its_chat_as_the_root_card_and_pane() {
+        let mut app = App::new_disconnected();
+        let session = uuid::Uuid::now_v7();
+        let task = koteli_shared::id::TaskId::new();
+        app.task
+            .list
+            .graph
+            .add_node(AgentId::new(), None, "implement", &task.to_string());
+        app.task.list.tasks = vec![TaskSummary {
+            id: format!("task-{task}"),
+            description: "tidy both files".into(),
+            kind: "implement".into(),
+            state: "Running".into(),
+            created_at: String::new(),
+            session: Some(session.to_string()),
+            parent_id: None,
+        }];
+        let tasks = app.task.list.tasks.clone();
+        app.task.list.graph.set_tasks(&tasks);
+        app.mode = Mode::Graph(GraphScope::Session(session));
+        app.task
+            .list
+            .graph
+            .open_pane(&crate::model::graph::session_root_id(&session.to_string()));
+
+        let text = screen(&draw(&mut app, 160, 30));
+        let short = &session.to_string()[..8];
+        assert!(
+            text.contains(&format!("Session {short} · tidy both files")),
+            "{text}"
+        );
+        assert!(text.contains("tidy both files"), "{text}");
+        assert!(text.contains("chat"), "{text}");
+        assert!(text.contains("working"), "{text}");
+        assert!(text.contains(" Chat agent "), "{text}");
+        assert!(text.contains("Delegated"), "{text}");
+        assert!(text.contains("Its chat is not open in this TUI"), "{text}");
     }
 
     #[test]
@@ -931,7 +1229,7 @@ mod tests {
     #[test]
     fn cards_partly_outside_the_canvas_are_clipped_to_it() {
         let (mut app, _, _) = graph_app();
-        app.task.list.graph.canvas_mut(None).offset = (12, -2);
+        app.task.list.graph.canvas_mut(GraphScope::All).offset = (12, -2);
         let buffer = draw(&mut app, 60, 14);
         let canvas = app.task.list.graph.areas.canvas;
         // The canvas border column stays a border: no card cell spills over.

@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **A graph per session** (`apps/kotelid/web/graph.js`, `apps/kotelid/web/index.html`,
+  `apps/tui/src/model/graph.rs`, `apps/tui/src/view/tasks/graph.rs`, `apps/tui/src/update/graph.rs`,
+  `apps/tui/src/app/chat/live.rs`): a session's graph has its chat agent as the root card, the
+  agents of its delegated tasks under it, and their workers below. In the TUI, `/graph` and
+  Ctrl+G open the chat's session graph and `g` there switches to the overview; the root's pane
+  lists the delegated tasks, Tab goes to the chat to ask it, and Alt+i interrupts its turn. The
+  dashboard sidebar lists sessions and opens their graphs (the root card is view-only there), and
+  the `Agents` button becomes `Overview`, which groups agents under one root per session. Second
+  part of ADR-0012.
 - **Tasks belong to their session** (`crates/shared/src/task.rs`, `crates/core/src/runtime/submit.rs`,
   `crates/application/src/daemon/chat/coding_task.rs`, `crates/protocol/src/task.rs`, task lists in
   the web dashboard, TUI, GUI, and CLI): a task delegated from a chat turn records that

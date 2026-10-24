@@ -6,8 +6,10 @@ pub mod canvas;
 
 use std::collections::{HashMap, HashSet};
 
+use koteli_protocol::{TaskStateCategory, TaskSummary};
 use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState};
 use koteli_shared::id::{AgentId, TaskId};
+use uuid::Uuid;
 
 pub use canvas::{CanvasState, PaneState};
 
@@ -15,6 +17,47 @@ const MAX_GRAPH_NODES: usize = 256;
 const MAX_NODE_THINKING_STEPS: usize = 100;
 const MAX_NODE_TOOL_CALLS: usize = 100;
 const MAX_NODE_TIMELINE: usize = 300;
+
+/// What a graph view shows (ADR-0012): every agent, grouped under one root
+/// card per chat session; one task's agents; or one session's graph, rooted
+/// at its chat agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GraphScope {
+    All,
+    Task(TaskId),
+    Session(Uuid),
+}
+
+impl GraphScope {
+    pub fn task(self) -> Option<TaskId> {
+        match self {
+            Self::Task(task_id) => Some(task_id),
+            Self::All | Self::Session(_) => None,
+        }
+    }
+}
+
+const SESSION_ROOT_PREFIX: &str = "session:";
+
+/// The card id of a session's root.
+pub fn session_root_id(session: &str) -> String {
+    format!("{SESSION_ROOT_PREFIX}{session}")
+}
+
+/// A chat session as the root card of its graph: the session's chat agent.
+/// What it is doing comes from the task list; whether its turn runs is
+/// known only to the client running that chat.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SessionRoot {
+    pub id: String,
+    pub session: String,
+    /// The description of its first delegated task, or empty.
+    pub title: String,
+    pub tasks: usize,
+    /// Its tasks that are not settled yet.
+    pub open_tasks: usize,
+    first_created_at: Option<String>,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphNodeState {
@@ -161,8 +204,12 @@ pub struct GraphData {
     pub nodes: Vec<GraphNode>,
     /// The selected node's id.
     pub selected: Option<String>,
-    /// Canvas state per view: `"all"` or a task id.
+    /// Canvas state per view: `"all"`, a task id, or `"session.<id>"`.
     pub canvases: HashMap<String, CanvasState>,
+    /// The chat sessions the task list names, oldest first.
+    pub sessions: Vec<SessionRoot>,
+    /// Each listed task's session, by bare task id.
+    task_sessions: HashMap<String, String>,
     /// The agent pane, when open.
     pub pane: Option<PaneState>,
     /// Where the last frame drew the canvas and the pane, for mouse input.
@@ -335,16 +382,121 @@ impl GraphData {
         }
     }
 
-    /// The ids shown for a view: a task's nodes and their descendants, which
-    /// a coordinator's children are (each runs as a task of its own), or all.
-    pub fn visible_ids(&self, task_id: Option<&str>) -> Vec<String> {
-        let Some(task_id) = task_id else {
-            return self.nodes.iter().map(|node| node.id.clone()).collect();
-        };
+    /// Learns each task's session from the task list, and the sessions
+    /// themselves: titled by their first delegated task, oldest first.
+    pub fn set_tasks(&mut self, tasks: &[TaskSummary]) {
+        self.task_sessions.clear();
+        let mut sessions: Vec<SessionRoot> = Vec::new();
+        for task in tasks {
+            let Some(session) = task
+                .session
+                .as_deref()
+                .filter(|session| !session.is_empty())
+            else {
+                continue;
+            };
+            self.task_sessions.insert(
+                task.id.trim_start_matches("task-").to_string(),
+                session.to_string(),
+            );
+            let at = match sessions.iter().position(|root| root.session == session) {
+                Some(at) => at,
+                None => {
+                    sessions.push(SessionRoot {
+                        id: session_root_id(session),
+                        session: session.to_string(),
+                        ..SessionRoot::default()
+                    });
+                    sessions.len() - 1
+                }
+            };
+            let root = &mut sessions[at];
+            root.tasks += 1;
+            if matches!(
+                task.state_category(),
+                TaskStateCategory::Waiting | TaskStateCategory::Active
+            ) {
+                root.open_tasks += 1;
+            }
+            let delegated = task.parent_id.is_none();
+            if delegated
+                && root
+                    .first_created_at
+                    .as_ref()
+                    .is_none_or(|first| task.created_at < *first)
+            {
+                root.first_created_at = Some(task.created_at.clone());
+                root.title = task.description.clone();
+            }
+        }
+        sessions.sort_by(|a, b| a.first_created_at.cmp(&b.first_created_at));
+        self.sessions = sessions;
+    }
+
+    fn session_of(&self, task_id: &str) -> Option<&str> {
+        self.task_sessions
+            .get(task_id.trim_start_matches("task-"))
+            .map(String::as_str)
+    }
+
+    /// The root card with this id, known from the task list or not yet.
+    pub fn root(&self, id: &str) -> Option<SessionRoot> {
+        let session = id.strip_prefix(SESSION_ROOT_PREFIX)?;
+        Some(
+            self.sessions
+                .iter()
+                .find(|root| root.session == session)
+                .cloned()
+                .unwrap_or_else(|| SessionRoot {
+                    id: id.to_string(),
+                    session: session.to_string(),
+                    ..SessionRoot::default()
+                }),
+        )
+    }
+
+    /// The ids shown for a view, root cards first. A task view shows its
+    /// nodes and their descendants, which a coordinator's children are (each
+    /// runs as a task of its own); a session view shows its root and the
+    /// agents of its tasks; the overview shows every agent and the root of
+    /// each session that has one.
+    pub fn visible_ids(&self, scope: GraphScope) -> Vec<String> {
+        match scope {
+            GraphScope::All => {
+                let mut ids: Vec<String> = self
+                    .sessions
+                    .iter()
+                    .filter(|root| {
+                        self.nodes.iter().any(|node| {
+                            self.session_of(&node.task_id) == Some(root.session.as_str())
+                        })
+                    })
+                    .map(|root| root.id.clone())
+                    .collect();
+                ids.extend(self.nodes.iter().map(|node| node.id.clone()));
+                ids
+            }
+            GraphScope::Task(task_id) => {
+                let task_id = task_id.to_string();
+                self.with_descendants(|node| same_task(&node.task_id, &task_id))
+            }
+            GraphScope::Session(session) => {
+                let session = session.to_string();
+                let mut ids = vec![session_root_id(&session)];
+                ids.extend(self.with_descendants(|node| {
+                    self.session_of(&node.task_id) == Some(session.as_str())
+                }));
+                ids
+            }
+        }
+    }
+
+    /// The nodes that match, and every node they spawned, in spawn order.
+    fn with_descendants(&self, matches: impl Fn(&GraphNode) -> bool) -> Vec<String> {
         let mut shown: HashSet<&str> = self
             .nodes
             .iter()
-            .filter(|node| same_task(&node.task_id, task_id))
+            .filter(|node| matches(node))
             .map(|node| node.id.as_str())
             .collect();
         loop {
@@ -369,12 +521,28 @@ impl GraphData {
             .collect()
     }
 
-    pub fn has_nodes(&self, task_id: Option<&str>) -> bool {
-        !self.visible_ids(task_id).is_empty()
+    /// The card a card hangs from among those shown: the agent that spawned
+    /// it, else its task's session root. Root cards hang from nothing.
+    pub fn card_parent(&self, id: &str, shown: &HashSet<&str>) -> Option<String> {
+        let node = self.node(id)?;
+        if let Some(parent) = node
+            .parent_id
+            .as_deref()
+            .filter(|parent| *parent != id && shown.contains(parent))
+        {
+            return Some(parent.to_string());
+        }
+        self.session_of(&node.task_id)
+            .map(session_root_id)
+            .filter(|root| shown.contains(root.as_str()))
     }
 
-    fn step_selection(&mut self, task_id: Option<&str>, forward: bool) {
-        let ids = self.visible_ids(task_id);
+    pub fn has_nodes(&self, scope: GraphScope) -> bool {
+        !self.visible_ids(scope).is_empty()
+    }
+
+    fn step_selection(&mut self, scope: GraphScope, forward: bool) {
+        let ids = self.visible_ids(scope);
         if ids.is_empty() {
             return;
         }
@@ -390,31 +558,32 @@ impl GraphData {
         self.selected = Some(ids[next].clone());
     }
 
-    pub fn select_next(&mut self, task_id: Option<&str>) {
-        self.step_selection(task_id, true);
+    pub fn select_next(&mut self, scope: GraphScope) {
+        self.step_selection(scope, true);
     }
 
-    pub fn select_prev(&mut self, task_id: Option<&str>) {
-        self.step_selection(task_id, false);
+    pub fn select_prev(&mut self, scope: GraphScope) {
+        self.step_selection(scope, false);
     }
 
-    pub fn selected_node(&self, task_id: Option<&str>) -> Option<&GraphNode> {
-        let ids = self.visible_ids(task_id);
-        let selected = self
-            .selected
+    /// The selected card's id, or the first card's when the selection is
+    /// not shown.
+    pub fn selected_id(&self, scope: GraphScope) -> Option<String> {
+        let ids = self.visible_ids(scope);
+        self.selected
             .as_ref()
             .filter(|selected| ids.contains(selected))
-            .or_else(|| ids.first())?;
-        self.node(selected)
+            .or_else(|| ids.first())
+            .cloned()
     }
 
     /// The canvas state for a view.
-    pub fn canvas_mut(&mut self, task_id: Option<&str>) -> &mut CanvasState {
-        self.canvases.entry(canvas_key(task_id)).or_default()
+    pub fn canvas_mut(&mut self, scope: GraphScope) -> &mut CanvasState {
+        self.canvases.entry(canvas_key(scope)).or_default()
     }
 
-    pub fn canvas(&self, task_id: Option<&str>) -> Option<&CanvasState> {
-        self.canvases.get(&canvas_key(task_id))
+    pub fn canvas(&self, scope: GraphScope) -> Option<&CanvasState> {
+        self.canvases.get(&canvas_key(scope))
     }
 
     /// Opens the agent pane on a node, keeping a draft for the same node.
@@ -426,11 +595,12 @@ impl GraphData {
     }
 }
 
-fn canvas_key(task_id: Option<&str>) -> String {
-    task_id.map_or_else(
-        || "all".to_string(),
-        |task| task.trim_start_matches("task-").to_string(),
-    )
+fn canvas_key(scope: GraphScope) -> String {
+    match scope {
+        GraphScope::All => "all".to_string(),
+        GraphScope::Task(task_id) => task_id.to_string().trim_start_matches("task-").to_string(),
+        GraphScope::Session(session) => format!("session.{session}"),
+    }
 }
 
 #[cfg(test)]
@@ -444,20 +614,36 @@ mod tests {
         id
     }
 
+    fn summary(task: TaskId, session: Option<Uuid>, parent: Option<TaskId>) -> TaskSummary {
+        TaskSummary {
+            id: format!("task-{task}"),
+            description: format!("work {task}"),
+            kind: "implement".into(),
+            state: "Running".into(),
+            created_at: "2026-10-24T00:00:00Z".into(),
+            session: session.map(|session| session.to_string()),
+            parent_id: parent.map(|parent| format!("task-{parent}")),
+        }
+    }
+
     #[test]
     fn selection_respects_task_filter() {
         let mut graph = GraphData::new();
         let first = AgentId::new();
         let second = AgentId::new();
+        let (task_a, task_b) = (TaskId::new(), TaskId::new());
 
-        graph.add_node(first, None, "first", "task-a");
-        graph.add_node(second, None, "second", "task-b");
-        graph.select_next(Some("task-b"));
+        graph.add_node(first, None, "first", &task_a.to_string());
+        graph.add_node(second, None, "second", &task_b.to_string());
+        graph.select_next(GraphScope::Task(task_b));
 
-        let selected = graph.selected_node(Some("task-b")).unwrap();
-        assert_eq!(selected.id, second.to_string());
-        graph.select_prev(None);
-        assert_eq!(graph.selected_node(None).unwrap().id, first.to_string());
+        let selected = graph.selected_id(GraphScope::Task(task_b)).unwrap();
+        assert_eq!(selected, second.to_string());
+        graph.select_prev(GraphScope::All);
+        assert_eq!(
+            graph.selected_id(GraphScope::All).unwrap(),
+            first.to_string()
+        );
     }
 
     #[test]
@@ -465,16 +651,107 @@ mod tests {
         let mut graph = GraphData::new();
         let coordinator = AgentId::new();
         let child = AgentId::new();
-        graph.add_node(coordinator, None, "implement", "task-a");
-        graph.add_node(child, Some(coordinator), "implement", "task-b");
-        graph.add_node(AgentId::new(), None, "other", "task-c");
+        let (task_a, task_b) = (TaskId::new(), TaskId::new());
+        graph.add_node(coordinator, None, "implement", &task_a.to_string());
+        graph.add_node(
+            child,
+            Some(coordinator),
+            "implement",
+            &format!("task-{task_b}"),
+        );
+        graph.add_node(AgentId::new(), None, "other", &TaskId::new().to_string());
 
         assert_eq!(
-            graph.visible_ids(Some("task-a")),
+            graph.visible_ids(GraphScope::Task(task_a)),
             vec![coordinator.to_string(), child.to_string()]
         );
-        assert_eq!(graph.visible_ids(Some("b")), vec![child.to_string()]);
-        assert_eq!(graph.visible_ids(None).len(), 3);
+        assert_eq!(
+            graph.visible_ids(GraphScope::Task(task_b)),
+            vec![child.to_string()]
+        );
+        assert_eq!(graph.visible_ids(GraphScope::All).len(), 3);
+    }
+
+    #[test]
+    fn a_session_view_roots_its_agents_at_the_chat() {
+        let mut graph = GraphData::new();
+        let (session, other) = (Uuid::now_v7(), Uuid::now_v7());
+        let (delegated, child, foreign) = (TaskId::new(), TaskId::new(), TaskId::new());
+        let coordinator = AgentId::new();
+        let worker = AgentId::new();
+        let stranger = AgentId::new();
+        graph.add_node(coordinator, None, "implement", &delegated.to_string());
+        graph.add_node(worker, Some(coordinator), "implement", &child.to_string());
+        graph.add_node(stranger, None, "implement", &foreign.to_string());
+        graph.set_tasks(&[
+            summary(delegated, Some(session), None),
+            summary(child, Some(session), Some(delegated)),
+            summary(foreign, Some(other), None),
+        ]);
+
+        let root = session_root_id(&session.to_string());
+        let ids = graph.visible_ids(GraphScope::Session(session));
+        assert_eq!(
+            ids,
+            vec![root.clone(), coordinator.to_string(), worker.to_string()]
+        );
+        let shown: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        assert_eq!(
+            graph.card_parent(&coordinator.to_string(), &shown),
+            Some(root.clone())
+        );
+        assert_eq!(
+            graph.card_parent(&worker.to_string(), &shown),
+            Some(coordinator.to_string())
+        );
+        assert_eq!(graph.card_parent(&root, &shown), None);
+        assert_eq!(
+            graph.root(&root).unwrap(),
+            SessionRoot {
+                id: root.clone(),
+                session: session.to_string(),
+                title: format!("work {delegated}"),
+                tasks: 2,
+                open_tasks: 2,
+                first_created_at: Some("2026-10-24T00:00:00Z".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn the_overview_groups_agents_under_their_sessions() {
+        let mut graph = GraphData::new();
+        let (session, quiet) = (Uuid::now_v7(), Uuid::now_v7());
+        let (owned, idle, loose) = (TaskId::new(), TaskId::new(), TaskId::new());
+        let agent = AgentId::new();
+        let alone = AgentId::new();
+        graph.add_node(agent, None, "implement", &owned.to_string());
+        graph.add_node(alone, None, "implement", &loose.to_string());
+        let mut finished = summary(idle, Some(quiet), None);
+        finished.state = "Passed".into();
+        graph.set_tasks(&[summary(owned, Some(session), None), finished]);
+
+        let root = session_root_id(&session.to_string());
+        let ids = graph.visible_ids(GraphScope::All);
+        assert_eq!(
+            ids,
+            vec![root.clone(), agent.to_string(), alone.to_string()]
+        );
+        let shown: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        assert_eq!(graph.card_parent(&agent.to_string(), &shown), Some(root));
+        assert_eq!(graph.card_parent(&alone.to_string(), &shown), None);
+        let quiet_root = graph.root(&session_root_id(&quiet.to_string())).unwrap();
+        assert_eq!((quiet_root.tasks, quiet_root.open_tasks), (1, 0));
+    }
+
+    #[test]
+    fn a_new_session_shows_its_root_alone() {
+        let graph = GraphData::new();
+        let session = Uuid::now_v7();
+        let ids = graph.visible_ids(GraphScope::Session(session));
+        assert_eq!(ids, vec![session_root_id(&session.to_string())]);
+        assert_eq!(graph.root(&ids[0]).unwrap().title, "");
+        assert!(graph.root("not-a-root").is_none());
     }
 
     #[test]

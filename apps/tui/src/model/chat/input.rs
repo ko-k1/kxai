@@ -116,7 +116,7 @@ pub const SLASH_COMMANDS: &[SlashCommand] = &[
     slash_command("/split", "Open session in split"),
     slash_command("/unsplit", "Collapse split panes"),
     slash_command("/tasks", "Show task list"),
-    slash_command("/graph", "Show task graph overview"),
+    slash_command("/graph", "Show this session's agent graph (Ctrl+G)"),
     slash_command("/exit", "Exit the app"),
     slash_command("/quit", "Exit the app (alias of /exit)"),
     slash_command("/retry", "Re-send last message"),

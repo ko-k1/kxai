@@ -75,7 +75,7 @@ mod tests {
         for mode in [
             Mode::TaskList,
             Mode::TaskDetail(koteli_shared::id::TaskId::new()),
-            Mode::Graph(None),
+            Mode::Graph(crate::model::graph::GraphScope::All),
         ] {
             app.mode = mode;
             assert!(!on_key(&mut app, &key(KeyCode::Esc)));
@@ -86,7 +86,7 @@ mod tests {
         // WHY: q quits from task menus; Ctrl+C still quits.
         app.mode = Mode::TaskList;
         assert!(on_key(&mut app, &key(KeyCode::Char('q'))));
-        app.mode = Mode::Graph(None);
+        app.mode = Mode::Graph(crate::model::graph::GraphScope::All);
         assert!(on_key(&mut app, &key(KeyCode::Char('Q'))));
         app.mode = Mode::TaskList;
         assert!(on_key(

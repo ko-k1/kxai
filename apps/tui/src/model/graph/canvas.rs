@@ -4,7 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::GraphData;
+use super::{GraphData, GraphScope};
 
 pub const CARD_WIDTH: i32 = 30;
 /// Border, title, state row, newest step, border.
@@ -113,16 +113,15 @@ impl CanvasLayout {
 
 /// Lays a view's nodes out as a tree growing to the right, then applies the
 /// cards the user placed and the ones collapsed.
-pub fn arrange(graph: &GraphData, task_id: Option<&str>, state: &CanvasState) -> CanvasLayout {
-    let ids = graph.visible_ids(task_id);
+pub fn arrange(graph: &GraphData, scope: GraphScope, state: &CanvasState) -> CanvasLayout {
+    let ids = graph.visible_ids(scope);
     let shown: HashSet<&str> = ids.iter().map(String::as_str).collect();
     let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut roots = Vec::new();
     for id in &ids {
         let parent = graph
-            .node(id)
-            .and_then(|node| node.parent_id.as_deref())
-            .filter(|parent| *parent != id && shown.contains(parent));
+            .card_parent(id, &shown)
+            .and_then(|parent| shown.get(parent.as_str()).copied());
         match parent {
             Some(parent) => children.entry(parent).or_default().push(id),
             None => roots.push(id.as_str()),
@@ -406,7 +405,7 @@ mod tests {
     #[test]
     fn children_sit_one_column_right_and_their_parent_is_centred() {
         let (graph, ids) = graph(&[("root", None), ("a", Some("root")), ("b", Some("root"))]);
-        let layout = arrange(&graph, None, &CanvasState::default());
+        let layout = arrange(&graph, GraphScope::All, &CanvasState::default());
         let root = layout.card(&ids["root"]).unwrap();
         let a = layout.card(&ids["a"]).unwrap();
         let b = layout.card(&ids["b"]).unwrap();
@@ -423,7 +422,7 @@ mod tests {
         let mut state = CanvasState::default();
         state.moved.insert(ids["a"].clone(), (90, -4));
         state.collapsed.insert(ids["root"].clone());
-        let layout = arrange(&graph, None, &state);
+        let layout = arrange(&graph, GraphScope::All, &state);
         assert_eq!(
             layout.card(&ids["a"]).map(|card| (card.x, card.y)),
             Some((90, -4))
@@ -438,7 +437,7 @@ mod tests {
             offset: (-2, -1),
             ..CanvasState::default()
         };
-        let layout = arrange(&graph, None, &state);
+        let layout = arrange(&graph, GraphScope::All, &state);
         // Grab the card three cells into its title row.
         state.press(&layout, (5, 2), None);
         assert!(state.drag_to((5, 2)).is_none(), "no travel, no drag");
@@ -451,7 +450,7 @@ mod tests {
     fn a_press_without_travel_is_a_click() {
         let (graph, ids) = graph(&[("root", None)]);
         let mut state = CanvasState::default();
-        let layout = arrange(&graph, None, &state);
+        let layout = arrange(&graph, GraphScope::All, &state);
         state.press(&layout, (1, 1), None);
         assert_eq!(state.release(), Some(Some(ids["root"].clone())));
         state.press(&layout, (60, 20), None);
@@ -463,7 +462,7 @@ mod tests {
     fn dragging_empty_canvas_pans() {
         let (graph, _) = graph(&[("root", None)]);
         let mut state = CanvasState::default();
-        let layout = arrange(&graph, None, &state);
+        let layout = arrange(&graph, GraphScope::All, &state);
         state.press(&layout, (60, 20), None);
         state.drag_to((50, 17));
         assert_eq!(state.offset, (10, 3));
@@ -475,7 +474,7 @@ mod tests {
         let (graph, ids) = graph(&[("a", None), ("b", None)]);
         let mut state = CanvasState::default();
         state.moved.insert(ids["b"].clone(), (0, 0));
-        let layout = arrange(&graph, None, &state);
+        let layout = arrange(&graph, GraphScope::All, &state);
         assert_eq!(layout.card_at((1, 1), None).unwrap().id, ids["b"]);
         assert_eq!(
             layout.card_at((1, 1), Some(&ids["a"])).unwrap().id,

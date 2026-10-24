@@ -99,6 +99,46 @@ impl App {
         if !should_interrupt {
             return false;
         }
+        let tab_id = tab.id;
+        self.interrupt_chat_tab(tab_id)
+    }
+
+    /// The tab whose conversation is this chat session, when this client
+    /// runs it.
+    pub(crate) fn chat_tab_for_conversation(&self, conversation_id: &str) -> Option<ChatTabId> {
+        self.chat
+            .workspace
+            .as_ref()?
+            .tabs()
+            .iter()
+            .find(|tab| tab.chat.conversation_id() == Some(conversation_id))
+            .map(|tab| tab.id)
+    }
+
+    /// Interrupts a session's running turn from its graph's root card: the
+    /// same as interrupting it in its chat, without arming first.
+    pub(crate) fn interrupt_conversation(&mut self, conversation_id: &str) -> bool {
+        let Some(tab_id) = self.chat_tab_for_conversation(conversation_id) else {
+            return false;
+        };
+        let busy = self
+            .chat
+            .workspace
+            .as_ref()
+            .and_then(|workspace| workspace.tab(tab_id))
+            .is_some_and(|tab| tab.chat.agent_busy);
+        busy && self.interrupt_chat_tab(tab_id)
+    }
+
+    fn interrupt_chat_tab(&mut self, tab_id: ChatTabId) -> bool {
+        let Some(tab) = self
+            .chat
+            .workspace
+            .as_mut()
+            .and_then(|workspace| workspace.tab_mut(tab_id))
+        else {
+            return false;
+        };
         if tab.chat.remote_observation {
             tab.chat.live_observation_stopped = true;
         }

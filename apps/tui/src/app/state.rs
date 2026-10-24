@@ -461,7 +461,7 @@ pub struct ToolHeadingRenderCache {
 pub fn current_task_id(mode: crate::model::Mode, tasks: &TaskListModel) -> Option<TaskId> {
     match mode {
         crate::model::Mode::TaskDetail(id) => Some(id),
-        crate::model::Mode::Graph(task_id) => task_id,
+        crate::model::Mode::Graph(scope) => scope.task(),
         crate::model::Mode::TaskList => tasks.selected_task().and_then(|task| task.id.parse().ok()),
         crate::model::Mode::Submit
         | crate::model::Mode::Chat

@@ -10,7 +10,7 @@ use koteli_shared::id::TaskId;
 pub enum Mode {
     TaskList,
     TaskDetail(TaskId),
-    Graph(Option<TaskId>),
+    Graph(graph::GraphScope),
     Submit,
     Chat,
     ManualConnect,
