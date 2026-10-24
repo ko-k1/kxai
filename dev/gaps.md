@@ -106,9 +106,9 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 | Task records its session | 🟢 Done | A delegated task records its turn's conversation id as `Task.session`; `TaskSummary` carries `session` and `parent_id` (S1). |
 | Children and retries inherit the session | 🟢 Done | The runtime sets a child's `parent` and its parent's session, overriding any claim; a retry keeps its task's session (S1). |
 | Task lists show the session and nest child tasks | 🟢 Done | Web, TUI, GUI, and CLI lists order children after their parent through one rule (`task_tree`) and show a short session id (S1). |
-| Graph per session | ❌ Not started | Graphs scope by task or show all agents; no session scope (S2). |
-| Chat agent as the root card | ❌ Not started | The chat agent is not a graph node; graphs start at each task's first agent (S2). |
-| Steering the root (interrupt the turn, ask the chat) | ❌ Not started | TUI only; the web root card is to be view-only (S2). |
+| Graph per session | 🟢 Done | TUI `/graph` and Ctrl+G open the chat's session graph; the dashboard sidebar lists sessions; the overview groups agents under one root per session (S2). |
+| Chat agent as the root card | 🟢 Done | A synthetic root card per session, built from the task list; no chat-turn event exists, so outside the TUI that runs the chat its state is derived from its tasks (S2). |
+| Steering the root (interrupt the turn, ask the chat) | 🟢 Done | TUI: Alt+i interrupts the turn, Tab goes to the chat's composer, when that TUI runs the chat. The web root card is view-only (S2). |
 | Only agents create tasks | ❌ Not started | Humans still create tasks through eight paths: `submit_task` RPC, `POST /api/tasks`, dashboard `+ New`, client `submit_task`, CLI `task create` (daemon and local), TUI submit form, GUI submit form (S3). |
 | Migration guide for the removal | ❌ Not started | `docs/migrations/` has only the phase-12 guide (S3). |
 

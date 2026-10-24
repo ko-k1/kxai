@@ -408,6 +408,10 @@ fn handle_workspace_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool
                 app.close_focused_chat_tab();
                 return true;
             }
+            KeyCode::Char('g') | KeyCode::Char('G') => {
+                crate::update::graph::open_session_graph(app);
+                return true;
+            }
             KeyCode::Char('h') | KeyCode::Char('H') => {
                 app.focus_chat_pane_direction(SpatialDirection::Left);
                 return true;

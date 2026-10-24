@@ -184,6 +184,74 @@ describe('layout', () => {
   });
 });
 
+describe('sessions', () => {
+  const SESSION = '0193aaaa-0000-7000-8000-000000000001';
+  const OTHER = '0193bbbb-0000-7000-8000-000000000002';
+  const summary = (id, session, extra = {}) => ({
+    id: `task-${id}`, description: `task ${id}`, kind: 'implement', state: 'Running',
+    created_at: '2026-10-24T00:00:00Z', session, parent_id: null, ...extra,
+  });
+  const ROOT = `session:${SESSION}`;
+
+  test('a session is titled by its first delegated task and active while a task runs', () => {
+    const list = KoteliGraph.sessions([
+      summary(TASK_B, SESSION, { description: 'later', created_at: '2026-10-24T00:00:09Z', state: 'Passed' }),
+      summary(TASK_A, SESSION, { description: 'first', created_at: '2026-10-24T00:00:01Z', state: 'Passed' }),
+      summary('child', SESSION, { description: 'child', created_at: '2026-10-24T00:00:00Z', parent_id: `task-${TASK_A}`, state: 'Queued' }),
+      summary('loose', null),
+    ]);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: ROOT, kind: 'session', title: 'first', active: true });
+    expect(KoteliGraph.sessions([summary(TASK_A, SESSION, { state: 'Cancelled' })])[0].active).toBe(false);
+  });
+
+  test('a session graph hangs its delegated agents from the root, and their workers below', () => {
+    const graph = createGraph();
+    spawn(graph, 'coordinator', null, TASK_A);
+    spawn(graph, 'worker', 'coordinator', 'child-task');
+    spawn(graph, 'stranger', null, TASK_B);
+    const tasks = [summary(TASK_A, SESSION), summary(TASK_B, OTHER)];
+    const view = layout(graph, { session: SESSION }, tasks);
+    expect(view.nodes.map(p => p.node.id)).toEqual([ROOT, 'coordinator', 'worker']);
+    expect(view.edges).toEqual([{ from: ROOT, to: 'coordinator' }, { from: 'coordinator', to: 'worker' }]);
+    expect(position(view, ROOT).x).toBe(0);
+    expect(position(view, 'worker').x).toBeGreaterThan(position(view, 'coordinator').x);
+  });
+
+  test('a session with no agents yet still shows its root', () => {
+    const view = layout(createGraph(), { session: SESSION }, []);
+    expect(view.nodes.map(p => p.node.id)).toEqual([ROOT]);
+  });
+
+  test('the overview groups agents under one root per session; agents without one stand alone', () => {
+    const graph = createGraph();
+    spawn(graph, 'a', null, TASK_A);
+    spawn(graph, 'b', null, TASK_B);
+    spawn(graph, 'loose', null, 'no-session-task');
+    const quiet = '0193cccc-0000-7000-8000-000000000003';
+    const tasks = [summary(TASK_A, SESSION), summary(TASK_B, OTHER), summary('idle', quiet)];
+    const view = layout(graph, null, tasks);
+    const ids = view.nodes.map(p => p.node.id);
+    expect(ids).toContain(ROOT);
+    expect(ids).toContain(`session:${OTHER}`);
+    expect(ids).not.toContain(`session:${quiet}`);
+    expect(view.edges).toContainEqual({ from: ROOT, to: 'a' });
+    expect(view.edges).toContainEqual({ from: `session:${OTHER}`, to: 'b' });
+    expect(view.edges.some(edge => edge.to === 'loose')).toBe(false);
+  });
+
+  test('a task view draws no session root', () => {
+    const graph = createGraph();
+    spawn(graph, 'a', null, TASK_A);
+    expect(layout(graph, TASK_A, [summary(TASK_A, SESSION)]).nodes.map(p => p.node.id)).toEqual(['a']);
+  });
+
+  test('a session root is never steerable', () => {
+    const [root] = KoteliGraph.sessions([summary(TASK_A, SESSION)]);
+    expect(KoteliGraph.steerActions(root).reason).toBe('not-steerable');
+  });
+});
+
 describe('timeline', () => {
   test('keeps what an agent did in order, ending with its task', () => {
     const graph = createGraph();

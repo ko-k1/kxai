@@ -9,8 +9,9 @@ reading_order: 4
 
 # Node graph — live agent orchestration visualization
 
-Status: **Current bounded TUI and web dashboard graphs; the GUI graph
-renderer is Future** as of 2026-10-22.
+Status: **Current bounded TUI and web dashboard graphs, per session
+([ADR-0012](../adr/0012-sessions-own-orchestration.md)); the GUI graph
+renderer is Future** as of 2026-10-24.
 
 ## Concept
 
@@ -75,6 +76,25 @@ runtime-validated task owner.
 Each consumer builds its own graph model from the event stream. No
 `AgentNodeStore` crate or canonical accumulated graph state currently exists.
 
+## Sessions
+
+A chat session is the frame of the graph
+([ADR-0012](../adr/0012-sessions-own-orchestration.md)). A session's graph
+has the session's chat agent as its root card; the agents of the tasks it
+delegated hang from the root, and the workers a coordinator spawned hang
+from the coordinator. Clients learn each task's session from the task list
+(`TaskSummary.session` and `parent_id`), so a card hangs from the agent that
+spawned it, else from its task's session root. There is no chat-turn event
+on the bus: the root's state is its turn's state only where the client runs
+that chat (the TUI); elsewhere it is `working` while any of its tasks is
+open and `idle` otherwise. A root is titled by the session's first delegated
+task.
+
+Three scopes exist: a session's graph; one task's agents and their
+descendants (no root); and the overview, which shows every agent with one
+root per session that has agents on the canvas. Agents whose task has no
+session stand alone as roots.
+
 ## UI Implementation
 
 ### TUI (koteli)
@@ -82,7 +102,11 @@ Each consumer builds its own graph model from the event stream. No
 Current behavior (`apps/tui/src/model/graph.rs` and `graph/canvas.rs` for
 the model and geometry, `view/tasks/graph.rs`, `update/graph.rs`):
 
-- `g` from the task menus opens the canvas: box-drawn cards (title, node
+- `/graph` or Ctrl+G in a chat opens that chat's session graph (a chat that
+  has not started a conversation opens the overview); in a session graph `g`
+  switches to the overview, and `g` from the task menus opens the selected
+  task's canvas;
+- the canvas has box-drawn cards (title, node
   label, state, newest step, and step and tool counts on the bottom border)
   with a `parent` port `●` on the left border and a `spawn` port on the
   right, and elbow wires from a parent's `spawn` port to its children's
@@ -94,8 +118,14 @@ the model and geometry, `view/tasks/graph.rs`, `update/graph.rs`):
   the selected card, `h`/`l`/←/→ and PgUp/PgDn pan, `z` collapses the card,
   `0` returns to the tree layout, Tab moves between canvas and pane, Esc
   closes the pane and then returns to chat;
-- placed cards, collapsed cards, and the view are kept per task (or for the
-  whole graph) for the TUI session;
+- placed cards, collapsed cards, and the view are kept per view (session,
+  task, or overview) for the TUI session;
+- the root card is the session's chat agent (tag `chat`; `turn running`,
+  `working`, or `idle`; task counts on its bottom border). Its pane lists the
+  tasks the session delegated, children under their parent. When this TUI
+  runs that chat, Tab goes to the chat's composer to ask it, and Alt+i
+  interrupts the running turn as the chat's own interrupt does (cancelling
+  it in the daemon); otherwise the pane says the chat is not open here;
 - the agent pane on the right shows the agent's conversation, thinking,
   tool calls, approvals, output, and steering, newest at the bottom (PgUp
   and PgDn scroll it). For a running worker it steers
@@ -117,8 +147,14 @@ the model and geometry, `view/tasks/graph.rs`, `update/graph.rs`):
 Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
 `index.html` for the view):
 
-- a task's detail panel has `Events | Graph` tabs; the sidebar `Agents`
-  button shows every node across tasks;
+- the sidebar lists the chat sessions named by the task list, newest first
+  (title, short id, task count, `working` or `idle`); a session opens its
+  graph. A task's detail panel has `Events | Graph` tabs; the sidebar
+  `Overview` button shows every agent under its session's root;
+- the root card is the session's chat agent (tag `chat`). It is view-only:
+  its pane lists the delegated tasks and says to ask or interrupt the chat
+  in the TUI, because chat calls are TCP-only. The toolbar offers no cancel
+  or retry for it;
 - a task's graph holds that task's nodes and their descendants, so a
   coordinator's view includes its child workers, which each run as a task of
   their own;
@@ -134,8 +170,8 @@ Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
   `Re-layout` puts every card back in the tree. Arrow keys move a focused
   card (16 px, 64 px with Shift), `+`/`-` zoom, and Escape closes the pane.
   A new card takes its tree position and never moves a card the user placed;
-- placed cards, collapsed cards, and the view are kept per task (or for the
-  Agents view) in `sessionStorage`, so they last for the browser tab;
+- placed cards, collapsed cards, and the view are kept per view (session,
+  task, or overview) in `sessionStorage`, so they last for the browser tab;
 - the selected card gets a toolbar: center, collapse, cancel task, retry
   task, and open agent;
 - clicking a card, or Enter or Space on a focused card, opens the agent pane

@@ -275,9 +275,10 @@ pub(super) fn handle_slash_command(app: &mut App, input: &str) -> bool {
             false
         }
         "/graph" => {
-            // WHY: from chat there is no current task, so open the overview.
+            // WHY: a chat is a session; its graph is the orchestration
+            // behind it (ADR-0012).
             chat.clear_input();
-            app.mode = Mode::Graph(None);
+            crate::update::graph::open_session_graph(app);
             false
         }
         "/retry" => {
@@ -1084,8 +1085,12 @@ mod tests {
         app.mode = Mode::Chat;
 
         assert!(!run_slash(&mut app, "/graph"));
-        // WHY: invoked from chat there is no current task, so open the overview.
-        assert!(matches!(app.mode, Mode::Graph(None)));
+        // WHY: a chat that has not started a conversation has no session
+        // yet, so it opens the overview.
+        assert!(matches!(
+            app.mode,
+            Mode::Graph(crate::model::graph::GraphScope::All)
+        ));
         assert_eq!(app.chat_model().unwrap().input, "");
         app.mode = Mode::Chat;
 

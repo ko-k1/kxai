@@ -85,6 +85,7 @@
     outline: none;
   }
   .sidebar-toolbar input:focus { border-color: var(--accent); }
+  .sidebar-toolbar .btn { white-space: nowrap; flex-shrink: 0; }
   #task-list {
     flex: 1;
     overflow-y: auto;
@@ -103,6 +104,16 @@
   .task-item-meta { display: flex; gap: 8px; font-size: 11px; align-items: center; }
   #task-list li.task-child { border-left: 2px solid var(--border); }
   .task-session { color: var(--accent); font-family: monospace; }
+  #session-section { border-bottom: 1px solid var(--border); max-height: 35%; display: flex; flex-direction: column; }
+  #session-section[hidden] { display: none; }
+  .list-heading { padding: 6px 12px; font-size: 11px; font-weight: 600; text-transform: uppercase; color: var(--text-muted); }
+  #session-list { list-style: none; overflow-y: auto; }
+  #session-list li { padding: 8px 12px; border-top: 1px solid var(--border); cursor: pointer; transition: background 0.15s; }
+  #session-list li:hover { background: rgba(88,166,255,0.08); }
+  #session-list li.selected { background: rgba(88,166,255,0.15); border-left: 3px solid var(--accent); }
+  .session-title { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .session-meta { display: flex; gap: 8px; font-size: 11px; color: var(--text-muted); align-items: center; }
+  .session-meta .working { color: var(--accent); }
   .state-badge {
     font-size: 10px;
     font-weight: 600;
@@ -313,6 +324,13 @@
   .card.state-tool .card-state { background: var(--accent); }
   .card.state-done .card-state { background: var(--success); }
   .card.state-failed .card-state { background: var(--danger); color: #fff; }
+  .card.root-card { border-color: var(--accent); }
+  .card.root-card .card-tag { background: #10233d; color: var(--accent); }
+  .card.root-card .port-in, .card.root-card .card-ports span:first-child { visibility: hidden; }
+  .card.state-working .card-state { background: var(--accent); }
+  .session-tasks { list-style: none; display: flex; flex-direction: column; gap: 6px; }
+  .session-tasks li { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+  .session-tasks .task-desc { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .port {
     position: absolute; top: 45px; width: 10px; height: 10px; border-radius: 50%;
     background: #7d8590; border: 2px solid #1c2128; pointer-events: none;
@@ -448,8 +466,12 @@
   <div class="sidebar">
     <div class="sidebar-toolbar">
       <input type="text" id="filter-input" placeholder="Filter tasks..." oninput="renderList()">
-      <button class="btn" onclick="showAgents()" title="Every agent node, across tasks">Agents</button>
+      <button class="btn" onclick="showAgents()" title="Every agent, grouped under the chat session it works for">Overview</button>
       <button class="btn btn-primary" onclick="openModal()">+ New</button>
+    </div>
+    <div id="session-section" hidden>
+      <div class="list-heading" id="session-heading">Sessions</div>
+      <ul id="session-list" aria-labelledby="session-heading"></ul>
     </div>
     <ul id="task-list"></ul>
   </div>
@@ -557,6 +579,32 @@ function renderList() {
   `).join('');
 }
 
+// Chat sessions, newest first; each opens its graph, rooted at its chat
+// agent (ADR-0012).
+function renderSessions() {
+  const list = KoteliGraph.sessions(tasks).reverse();
+  document.getElementById('session-section').hidden = list.length === 0;
+  document.getElementById('session-list').innerHTML = list.map(s => `
+    <li class="${s.session === selectedSession ? 'selected' : ''}" data-session="${escHtml(s.session)}">
+      <div class="session-title">${escHtml(sessionTitle(s))}</div>
+      <div class="session-meta">
+        <span class="task-session" title="Session ${escHtml(s.session)}">⧉ ${escHtml(s.session.slice(0, 8))}</span>
+        <span>${s.taskIds.length} task(s)</span>
+        <span class="${s.active ? 'working' : ''}">${s.active ? 'working' : 'idle'}</span>
+      </div>
+    </li>
+  `).join('');
+}
+
+function sessionTitle(root) {
+  return root.title || 'Chat session';
+}
+
+document.getElementById('session-list').addEventListener('click', (e) => {
+  const li = e.target.closest('li[data-session]');
+  if (li) showSession(li.dataset.session);
+});
+
 document.getElementById('task-list').addEventListener('click', (e) => {
   const li = e.target.closest('li[data-task-id]');
   if (li) selectTask(li.dataset.taskId);
@@ -577,7 +625,9 @@ function escHtml(s) {
 
 async function selectTask(id) {
   selectedId = id;
+  selectedSession = null;
   renderList();
+  renderSessions();
   const t = tasks.find(x => x.id === id);
   if (!t) return;
   const panel = document.getElementById('detail-panel');
@@ -628,7 +678,8 @@ const ICONS = {
   retry: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
 };
 let detailTab = 'events';
-let graphScope = null; // a task id, or null for every task
+let graphScope = null; // a task id, `{ session }`, or null for every agent
+let selectedSession = null; // the session whose graph is open
 let selectedNodeId = null; // the card selected on the canvas
 let paneNodeId = null; // the agent shown in the pane
 let graphRenderPending = false;
@@ -652,7 +703,7 @@ function graphPanelHtml(tall = false) {
         <div class="canvas-world" id="canvas-world">
           <svg class="canvas-wires" id="canvas-wires" aria-hidden="true"></svg>
         </div>
-        <div class="graph-empty" id="graph-empty" hidden>No agents yet. A card appears when a task starts its worker.</div>
+        <div class="graph-empty" id="graph-empty" hidden>No agents yet. Cards appear when a chat delegates work.</div>
         <div class="canvas-toolbar" id="card-toolbar" role="toolbar" aria-label="Agent actions" hidden>
           <button class="tool-btn" data-toolbar="center" title="Center" aria-label="Center">${ICONS.center}</button>
           <button class="tool-btn" data-toolbar="collapse" title="Collapse or expand" aria-label="Collapse or expand">${ICONS.collapse}</button>
@@ -674,12 +725,36 @@ function graphPanelHtml(tall = false) {
 
 function showAgents() {
   selectedId = null;
+  selectedSession = null;
   graphScope = null;
   renderList();
+  renderSessions();
   const panel = document.getElementById('detail-panel');
   panel.innerHTML = `
-    <div class="detail-header"><h2>Agents</h2>
-      <div class="meta"><span>Every agent the dashboard has seen, across tasks</span></div>
+    <div class="detail-header"><h2>Overview</h2>
+      <div class="meta"><span>Every agent the dashboard has seen, under the chat session it works for</span></div>
+    </div>
+    <div class="detail-section" id="panel-graph">${graphPanelHtml(true)}</div>
+  `;
+  renderGraph();
+}
+
+// A session's graph: its chat agent as the root card, the agents of the
+// tasks it delegated below it, and their workers below them.
+function showSession(session) {
+  selectedId = null;
+  selectedSession = session;
+  graphScope = { session };
+  renderList();
+  renderSessions();
+  const root = KoteliGraph.sessions(tasks).find(s => s.session === session);
+  const panel = document.getElementById('detail-panel');
+  panel.innerHTML = `
+    <div class="detail-header"><h2>${escHtml(root ? sessionTitle(root) : 'Chat session')}</h2>
+      <div class="meta">
+        <span class="task-session">⧉ ${escHtml(session.slice(0, 8))}</span>
+        <span>The chat agent is the root; the agents it delegated to work below it</span>
+      </div>
     </div>
     <div class="detail-section" id="panel-graph">${graphPanelHtml(true)}</div>
   `;
@@ -739,14 +814,30 @@ function graphNode(id) {
   return agentGraph.nodes.find(node => node.id === id) || null;
 }
 
+// A session root card in the current layout.
+function rootNode(id) {
+  const placed = canvasState.layout.nodes.find(entry => entry.node.id === id && entry.node.kind === 'session');
+  return placed ? placed.node : null;
+}
+
+function sessionTasks(root) {
+  return tasks.filter(task => task.session === root.session);
+}
+
 // --- per-scope state in sessionStorage -----------------------------------
 
-function canvasKey(scope) {
-  return 'koteli.canvas.' + (scope == null ? 'all' : KoteliGraph.bareTaskId(scope));
+function scopeKey(scope) {
+  if (scope == null) return 'all';
+  if (typeof scope === 'object') return 'session.' + scope.session;
+  return KoteliGraph.bareTaskId(scope);
+}
+
+function canvasKey(key) {
+  return 'koteli.canvas.' + key;
 }
 
 function loadCanvas(scope) {
-  canvasState.scope = scope;
+  canvasState.scope = scopeKey(scope);
   canvasState.moved = {};
   canvasState.collapsed = new Set();
   canvasState.view = null;
@@ -784,9 +875,9 @@ function renderGraph() {
   const panel = document.getElementById('panel-graph');
   if (!canvas || !panel || panel.hidden) return;
   if (canvasState.element !== canvas) bindCanvas(canvas);
-  if (canvasState.scope !== graphScope) loadCanvas(graphScope);
+  if (canvasState.scope !== scopeKey(graphScope)) loadCanvas(graphScope);
 
-  const layout = KoteliGraph.layout(agentGraph, graphScope);
+  const layout = KoteliGraph.layout(agentGraph, graphScope, tasks);
   canvasState.layout = layout;
   canvasState.positions = KoteliGraph.placeCards(layout, canvasState.moved);
   const shown = new Set(layout.nodes.map(placed => placed.node.id));
@@ -806,7 +897,8 @@ function renderGraph() {
       world.appendChild(card);
       canvasState.cards.set(node.id, card);
     }
-    fillCard(card, node);
+    if (node.kind === 'session') fillRootCard(card, node);
+    else fillCard(card, node);
     placeCard(card, node.id);
   }
   document.getElementById('graph-empty').hidden = layout.nodes.length > 0;
@@ -866,6 +958,35 @@ function fillCard(card, node) {
   card.querySelector('.card-meta').textContent =
     `${node.thinkingSteps.length} step(s) · ${node.toolCalls.length} tool call(s)`
     + (lastTool ? ` · last ${lastTool.tool}` : '');
+}
+
+// The session's chat agent. The dashboard watches it; asking and
+// interrupting it happen in the chat (chat RPCs are TCP-only).
+function fillRootCard(card, root) {
+  const title = sessionTitle(root);
+  const collapsed = canvasState.collapsed.has(root.id);
+  const gesture = canvasState.gesture;
+  const state = root.active ? 'working' : 'idle';
+  card.className = `card root-card state-${state}`
+    + (root.id === selectedNodeId ? ' selected' : '')
+    + (collapsed ? ' collapsed' : '')
+    + (gesture && gesture.kind === 'card' && gesture.id === root.id && gesture.moved ? ' dragging' : '');
+  card.setAttribute('aria-label', `${title}, chat session, ${state}`);
+  card.title = title;
+  const collapse = card.querySelector('.card-collapse');
+  collapse.setAttribute('aria-label', collapsed ? 'Expand' : 'Collapse');
+  collapse.setAttribute('aria-expanded', String(!collapsed));
+  const tag = card.querySelector('.card-tag');
+  tag.textContent = 'chat';
+  tag.hidden = false;
+  fitTitle(card.querySelector('.card-title'), title);
+  card.querySelector('.card-state').textContent = state;
+  const owned = sessionTasks(root);
+  const open = owned.filter(task => KoteliGraph.ACTIVE_TASK_STATES.includes(task.state)).length;
+  const step = card.querySelector('.card-step');
+  step.textContent = `Chat session ${root.session.slice(0, 8)}: ${owned.length} task(s) delegated, ${open} still open.`;
+  step.classList.remove('muted');
+  card.querySelector('.card-meta').textContent = 'Ask or interrupt it in the chat';
 }
 
 // Cuts a title from the middle until it fits its header, so sibling workers
@@ -928,6 +1049,10 @@ function placeToolbar() {
     return;
   }
   const { x, y, scale } = canvasState.view;
+  const isRoot = Boolean(rootNode(selectedNodeId));
+  for (const button of toolbar.querySelectorAll('[data-toolbar="cancel"], [data-toolbar="retry"], .toolbar-sep')) {
+    button.hidden = isRoot;
+  }
   toolbar.hidden = false;
   toolbar.style.left = `${Math.max(4, position.x * scale + x)}px`;
   toolbar.style.top = `${Math.max(4, position.y * scale + y - 46)}px`;
@@ -1000,6 +1125,13 @@ function moveCard(id, x, y) {
 }
 
 function runToolbarAction(action) {
+  const root = rootNode(selectedNodeId);
+  if (root) {
+    if (action === 'center') centerOn(root.id);
+    if (action === 'collapse') toggleCollapsed(root.id);
+    if (action === 'agent') selectCard(root.id, true);
+    return;
+  }
   const node = graphNode(selectedNodeId);
   if (!node) return;
   const taskId = normalizeTaskId(node.taskId);
@@ -1180,6 +1312,11 @@ function isWaitingForHuman(node) {
 function renderAgentPane() {
   const pane = document.getElementById('agent-pane');
   if (!pane) return;
+  const root = rootNode(paneNodeId);
+  if (root) {
+    renderRootPane(pane, root);
+    return;
+  }
   const node = graphNode(paneNodeId);
   if (!node) {
     pane.hidden = true;
@@ -1195,6 +1332,39 @@ function renderAgentPane() {
   renderPaneHead(pane.querySelector('.agent-pane-head'), node);
   renderPaneBody(pane.querySelector('.agent-pane-body'), node);
   renderPaneFoot(pane.querySelector('.agent-pane-foot'), node);
+}
+
+// The root card's pane: what the session delegated. It is view-only here;
+// the session continues in the chat, where `/graph` opens this graph.
+function renderRootPane(pane, root) {
+  pane.hidden = false;
+  if (!pane.dataset.bound) bindAgentPane(pane);
+  const owned = KoteliGraph.taskTree(sessionTasks(root));
+  const signature = ['root', root.id, sessionTitle(root), root.active,
+    owned.map(({ task }) => task.id + ':' + task.state).join(',')].join('|');
+  if (pane.dataset.nodeId === root.id && signature === canvasState.paneSignature) return;
+  pane.dataset.nodeId = root.id;
+  canvasState.paneSignature = signature;
+  pane.innerHTML = `
+    <div class="agent-pane-head">
+      <div class="agent-pane-title"><h4></h4>
+        <button class="tool-btn" data-pane-close aria-label="Close agent" title="Close">✕</button></div>
+      <div class="agent-pane-meta">
+        <span class="card-state state-${root.active ? 'tool' : 'done'}">${root.active ? 'working' : 'idle'}</span>
+        <span>chat session ⧉ ${escHtml(root.session.slice(0, 8))}</span>
+      </div>
+    </div>
+    <div class="agent-pane-body">
+      <ul class="session-tasks">${owned.map(({ depth, task }) => `
+        <li style="padding-left: ${depth * 14}px">
+          <span class="state-badge ${stateClass(task.state)}">${escHtml(task.state)}</span>
+          <span class="task-desc" title="${escHtml(task.description)}">${depth ? '└ ' : ''}${escHtml(task.description)}</span>
+        </li>`).join('') || '<li class="agent-pane-empty">No tasks delegated yet.</li>'}</ul>
+    </div>
+    <div class="agent-pane-foot">
+      <div class="steer-note">This is the session's chat agent. The dashboard only watches it: ask or interrupt it in the chat, where <code>/graph</code> opens this graph.</div>
+    </div>`;
+  pane.querySelector('.agent-pane-title h4').textContent = sessionTitle(root);
 }
 
 function buildPaneSkeleton(pane, nodeId) {
@@ -1796,6 +1966,7 @@ async function refreshTasks() {
     const r = await fetch('/api/tasks');
     tasks = await r.json();
     renderList();
+    renderSessions();
     scheduleGraphRender();
     if (selectedId) {
       const task = tasks.find(t => t.id === selectedId);

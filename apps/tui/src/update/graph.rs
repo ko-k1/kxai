@@ -5,10 +5,11 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 use koteli_shared::id::AgentId;
 use koteli_shared::message::AgentSteer;
 use ratatui::layout::{Position, Rect};
+use uuid::Uuid;
 
 use crate::app::App;
 use crate::model::Mode;
-use crate::model::graph::canvas;
+use crate::model::graph::{GraphScope, SessionRoot, canvas};
 use crate::update::reducer::Effect;
 
 /// Cells one pan key moves the view.
@@ -39,33 +40,52 @@ pub enum GraphAction {
     Send,
     Steer(SteerKey),
     ScrollPane(i32),
+    /// From a session's root card: continue in that session's chat.
+    AskInChat,
     /// Mouse down, drag, and up on the canvas, in canvas-relative cells.
     Press(u16, u16),
     DragTo(u16, u16),
     Release,
 }
 
-fn filter(app: &App) -> Option<String> {
+fn scope(app: &App) -> GraphScope {
     match app.mode {
-        Mode::Graph(Some(task_id)) => Some(task_id.to_string()),
-        _ => None,
+        Mode::Graph(scope) => scope,
+        _ => GraphScope::All,
     }
+}
+
+/// Opens the focused chat's session graph (ADR-0012), rooted at its chat
+/// agent; a chat that has not started a conversation has no session yet, so
+/// it opens the overview.
+pub fn open_session_graph(app: &mut App) {
+    let session = app
+        .chat_model()
+        .and_then(|chat| chat.conversation_id())
+        .and_then(|id| id.parse::<Uuid>().ok());
+    app.mode = Mode::Graph(session.map_or(GraphScope::All, GraphScope::Session));
+}
+
+/// The root card the pane shows, if it shows one.
+fn pane_root(app: &App) -> Option<SessionRoot> {
+    let graph = &app.task.list.graph;
+    graph.root(&graph.pane.as_ref()?.node_id)
 }
 
 /// Keeps the selected card inside the canvas.
 pub fn reveal_selected(app: &mut App) {
-    let filter = filter(app);
+    let scope = scope(app);
     let graph = &mut app.task.list.graph;
     let Some(selected) = graph.selected.clone() else {
         return;
     };
     let area = graph.areas.canvas;
-    let state = graph.canvas_mut(filter.as_deref()).clone();
-    let layout = canvas::arrange(graph, filter.as_deref(), &state);
+    let state = graph.canvas_mut(scope).clone();
+    let layout = canvas::arrange(graph, scope, &state);
     if let Some(card) = layout.card(&selected) {
         let card = card.clone();
         graph
-            .canvas_mut(filter.as_deref())
+            .canvas_mut(scope)
             .reveal(&card, area.width, area.height);
     }
 }
@@ -86,43 +106,56 @@ fn steer_effect(id: &str, steer: AgentSteer) -> Option<Effect> {
 }
 
 pub fn reduce(app: &mut App, action: GraphAction) -> Vec<Effect> {
-    let filter = filter(app);
-    let filter = filter.as_deref();
+    let scope = scope(app);
     match action {
         GraphAction::Open => {
             let graph = &mut app.task.list.graph;
-            let Some(node) = graph.selected_node(filter).cloned() else {
+            let Some(id) = graph.selected_id(scope) else {
                 return Vec::new();
             };
-            graph.open_pane(&node.id);
+            // Writing to a worker that can be steered is the next step; a
+            // root card's conversation is its chat.
+            let focused = graph.node(&id).is_some_and(|node| node.steer_actions().ask);
+            graph.open_pane(&id);
             if let Some(pane) = graph.pane.as_mut() {
-                // Writing to a worker that can be steered is the next step.
-                pane.focused = node.steer_actions().ask;
+                pane.focused = focused;
             }
             reveal_selected(app);
         }
+        GraphAction::AskInChat => {
+            if let Some(root) = pane_root(app)
+                && let Some(tab_id) = app.chat_tab_for_conversation(&root.session)
+            {
+                app.focus_chat_tab(tab_id);
+                app.mode = Mode::Chat;
+            }
+        }
         GraphAction::Pan(columns, rows) => {
-            app.task.list.graph.canvas_mut(filter).pan((columns, rows))
+            app.task.list.graph.canvas_mut(scope).pan((columns, rows))
         }
         GraphAction::MoveSelected(columns, rows) => {
             let graph = &mut app.task.list.graph;
             let Some(selected) = graph.selected.clone() else {
                 return Vec::new();
             };
-            let state = graph.canvas_mut(filter).clone();
-            let layout = canvas::arrange(graph, filter, &state);
+            let state = graph.canvas_mut(scope).clone();
+            let layout = canvas::arrange(graph, scope, &state);
             if let Some(card) = layout.card(&selected).cloned() {
-                graph.canvas_mut(filter).move_card(&card, (columns, rows));
+                graph.canvas_mut(scope).move_card(&card, (columns, rows));
             }
         }
         GraphAction::ToggleCollapse => {
             let graph = &mut app.task.list.graph;
             if let Some(selected) = graph.selected.clone() {
-                graph.canvas_mut(filter).toggle_collapsed(&selected);
+                graph.canvas_mut(scope).toggle_collapsed(&selected);
             }
         }
-        GraphAction::Relayout => app.task.list.graph.canvas_mut(filter).relayout(),
+        GraphAction::Relayout => app.task.list.graph.canvas_mut(scope).relayout(),
         GraphAction::FocusPane(focused) => {
+            // A root card's pane takes no typing: its composer is the chat.
+            if focused && pane_root(app).is_some() {
+                return Vec::new();
+            }
             if let Some(pane) = app.task.list.graph.pane.as_mut() {
                 pane.focused = focused;
             }
@@ -173,22 +206,22 @@ pub fn reduce(app: &mut App, action: GraphAction) -> Vec<Effect> {
         GraphAction::Press(column, row) => {
             let graph = &mut app.task.list.graph;
             let selected = graph.selected.clone();
-            let state = graph.canvas_mut(filter).clone();
-            let layout = canvas::arrange(graph, filter, &state);
+            let state = graph.canvas_mut(scope).clone();
+            let layout = canvas::arrange(graph, scope, &state);
             graph
-                .canvas_mut(filter)
+                .canvas_mut(scope)
                 .press(&layout, (column, row), selected.as_deref());
         }
         GraphAction::DragTo(column, row) => {
             let graph = &mut app.task.list.graph;
-            if let Some(id) = graph.canvas_mut(filter).drag_to((column, row)) {
+            if let Some(id) = graph.canvas_mut(scope).drag_to((column, row)) {
                 // Dragging a card selects it, which raises it above others.
                 graph.selected = Some(id);
             }
         }
         GraphAction::Release => {
             let graph = &mut app.task.list.graph;
-            match graph.canvas_mut(filter).release() {
+            match graph.canvas_mut(scope).release() {
                 Some(Some(id)) => {
                     graph.open_pane(&id);
                     if let Some(pane) = graph.pane.as_mut() {
@@ -207,6 +240,14 @@ fn steer(app: &mut App, key: SteerKey) -> Vec<Effect> {
     let Some(id) = steer_target(app) else {
         return Vec::new();
     };
+    // A root card is the session's chat agent: interrupting it cancels the
+    // chat's turn, as in the chat itself.
+    if let Some(root) = app.task.list.graph.root(&id) {
+        if key == SteerKey::Interrupt {
+            app.interrupt_conversation(&root.session);
+        }
+        return Vec::new();
+    }
     let Some(node) = app.task.list.graph.node(&id) else {
         return Vec::new();
     };
@@ -306,7 +347,9 @@ pub fn on_key(app: &mut App, key: &KeyEvent) -> Option<Vec<Effect>> {
         };
         return Some(reduce(app, action));
     }
+    let root_pane = pane_open && pane_root(app).is_some();
     let action = match key.code {
+        KeyCode::Tab if root_pane => GraphAction::AskInChat,
         KeyCode::Tab if pane_open => GraphAction::FocusPane(true),
         KeyCode::Esc if pane_open => GraphAction::ClosePane,
         KeyCode::Enter => GraphAction::Open,
@@ -341,7 +384,7 @@ pub fn on_mouse(app: &mut App, event: &MouseEvent) -> Vec<Effect> {
         .task
         .list
         .graph
-        .canvas(filter(app).as_deref())
+        .canvas(scope(app))
         .is_some_and(|state| state.drag.is_some());
     let action = match event.kind {
         MouseEventKind::Down(MouseButton::Left) if in_pane => GraphAction::FocusPane(true),
@@ -389,7 +432,7 @@ mod tests {
     /// canvas whose top-left screen cell is (1, 1).
     fn app() -> (App, AgentId, AgentId) {
         let mut app = App::new_disconnected();
-        app.mode = Mode::Graph(None);
+        app.mode = Mode::Graph(GraphScope::All);
         let coordinator = AgentId::new();
         let worker = AgentId::new();
         let graph = &mut app.task.list.graph;
@@ -431,7 +474,7 @@ mod tests {
         mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 14, 5);
         let graph = &app.task.list.graph;
         assert_eq!(
-            graph.canvas(None).unwrap().moved[&coordinator.to_string()],
+            graph.canvas(GraphScope::All).unwrap().moved[&coordinator.to_string()],
             (10, 3)
         );
         assert_eq!(
@@ -471,10 +514,13 @@ mod tests {
         mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 90, 25);
         mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 80, 20);
         mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 80, 20);
-        assert_eq!(app.task.list.graph.canvas(None).unwrap().offset, (10, 5));
+        assert_eq!(
+            app.task.list.graph.canvas(GraphScope::All).unwrap().offset,
+            (10, 5)
+        );
         mouse(&mut app, MouseEventKind::ScrollDown, 50, 10);
         assert_eq!(
-            app.task.list.graph.canvas(None).unwrap().offset,
+            app.task.list.graph.canvas(GraphScope::All).unwrap().offset,
             (10, 5 + PAN_ROWS)
         );
     }
@@ -581,7 +627,7 @@ mod tests {
         key(&mut app, KeyCode::Char('L'), KeyModifiers::SHIFT);
         key(&mut app, KeyCode::Char('J'), KeyModifiers::SHIFT);
         assert_eq!(
-            app.task.list.graph.canvas(None).unwrap().moved[&coordinator.to_string()],
+            app.task.list.graph.canvas(GraphScope::All).unwrap().moved[&coordinator.to_string()],
             (2, 1)
         );
         key(&mut app, KeyCode::Char('z'), KeyModifiers::NONE);
@@ -589,17 +635,86 @@ mod tests {
             app.task
                 .list
                 .graph
-                .canvas(None)
+                .canvas(GraphScope::All)
                 .unwrap()
                 .collapsed
                 .contains(&coordinator.to_string())
         );
         key(&mut app, KeyCode::Char('0'), KeyModifiers::NONE);
-        assert!(app.task.list.graph.canvas(None).unwrap().moved.is_empty());
+        assert!(
+            app.task
+                .list
+                .graph
+                .canvas(GraphScope::All)
+                .unwrap()
+                .moved
+                .is_empty()
+        );
         assert_eq!(
             key(&mut app, KeyCode::Char('q'), KeyModifiers::NONE),
             None,
             "q still quits from the canvas"
         );
+    }
+
+    /// The focused chat runs a session that delegated one task, whose
+    /// worker is on the canvas.
+    fn session_app() -> (App, Uuid) {
+        let mut app = App::new_disconnected();
+        let session = Uuid::now_v7();
+        app.chat_model_mut()
+            .unwrap()
+            .bind_conversation(Some(session));
+        let task = koteli_shared::id::TaskId::new();
+        let graph = &mut app.task.list.graph;
+        graph.add_node(AgentId::new(), None, "implement", &task.to_string());
+        graph.set_tasks(&[koteli_protocol::TaskSummary {
+            id: format!("task-{task}"),
+            description: "tidy both files".into(),
+            kind: "implement".into(),
+            state: "Running".into(),
+            created_at: String::new(),
+            session: Some(session.to_string()),
+            parent_id: None,
+        }]);
+        (app, session)
+    }
+
+    #[test]
+    fn ctrl_g_in_a_chat_opens_its_session_graph() {
+        let (mut app, session) = session_app();
+        app.mode = Mode::Chat;
+        crate::update::chat::on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL),
+        );
+        assert_eq!(app.mode, Mode::Graph(GraphScope::Session(session)));
+    }
+
+    #[test]
+    fn the_root_pane_interrupts_the_turn_and_leads_to_the_chat() {
+        let (mut app, session) = session_app();
+        app.mode = Mode::Graph(GraphScope::Session(session));
+        // The root is the first card, so it is selected until another is.
+        reduce(&mut app, GraphAction::Open);
+        let pane = app.task.list.graph.pane.as_ref().unwrap();
+        assert_eq!(
+            pane.node_id,
+            crate::model::graph::session_root_id(&session.to_string())
+        );
+        assert!(!pane.focused, "the root's composer is its chat");
+        assert!(reduce(&mut app, GraphAction::FocusPane(true)).is_empty());
+        assert!(!app.task.list.graph.pane.as_ref().unwrap().focused);
+
+        app.chat_model_mut().unwrap().agent_busy = true;
+        let effects = key(&mut app, KeyCode::Char('i'), KeyModifiers::ALT).unwrap();
+        assert!(effects.is_empty(), "no agent is steered: {effects:?}");
+        assert!(!app.chat_model().unwrap().agent_busy, "the turn stopped");
+
+        assert_eq!(
+            key(&mut app, KeyCode::Tab, KeyModifiers::NONE),
+            Some(Vec::new())
+        );
+        assert_eq!(app.mode, Mode::Chat);
     }
 }

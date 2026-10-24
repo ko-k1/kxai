@@ -134,3 +134,17 @@ from chat, through the TUI in tmux and the dashboard in headless Chromium.
   core runtime 19, application task and delegation tests, protocol 7 task
   tests, CLI 71, TUI 626, GUI 26 (checked locally; the gate excludes it),
   bun 35. Next: S2.
+- 2026-10-24 — S2 built. Changes from the draft: there is no chat-turn event
+  on the bus, so the root's state is the turn's only in the TUI that runs
+  the chat and is otherwise derived from its tasks (`working`/`idle`); the
+  TUI has chat tabs, so `/graph` and Ctrl+G open the focused chat's session,
+  and `g` in a session graph opens the overview (`/graph` used to). The root
+  pane's interrupt reuses the chat's own (daemon cancel, then local abort)
+  without arming. Verified: bun 41, TUI graph 47, live against a scratch
+  daemon on the fake model — a TUI chat delegated, Ctrl+G showed root →
+  coordinator → two workers, Enter opened the root pane, Alt+i interrupted
+  a running turn, Tab returned to chat, `g` showed the overview; the
+  dashboard in headless Chromium listed both sessions, drew each session's
+  graph and the overview (2 roots, 8 cards), the root pane had no composer,
+  no page errors. Live checks need a scratch `HOME`: the daemon reads
+  profiles only from `HOME/.koteli`. Next: S3.

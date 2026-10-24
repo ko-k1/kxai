@@ -25,6 +25,8 @@
   const MESSAGE_ROLES = ['task', 'assistant', 'human'];
   const CONTROL_MODES = ['running', 'interrupting', 'paused', 'controlled', 'awaiting'];
   const APPROVAL_STATES = ['pending', 'approved', 'denied'];
+  // Task states (`TaskState` names) that are not settled yet.
+  const ACTIVE_TASK_STATES = ['Pending', 'Queued', 'Running', 'Retry', 'Suspended'];
 
   function createGraph() {
     return { nodes: [] };
@@ -164,7 +166,98 @@
   // The nodes of one task plus their descendants, which a coordinator's
   // children are: each child runs as a task of its own.
   function taskNodes(graph, taskId) {
-    const shown = new Set(graph.nodes.filter(node => sameTask(node.taskId, taskId)).map(node => node.id));
+    return withDescendants(graph, graph.nodes.filter(node => sameTask(node.taskId, taskId)));
+  }
+
+  function sessionRootId(session) {
+    return 'session:' + session;
+  }
+
+  // The chat sessions the task list names, oldest first, each the root card
+  // of its graph (ADR-0012): titled by its first delegated task, active while
+  // any of its tasks is.
+  function sessions(tasks) {
+    const bySession = new Map();
+    for (const task of tasks || []) {
+      if (!task || !isText(task.session) || task.session === '') continue;
+      let entry = bySession.get(task.session);
+      if (!entry) {
+        entry = {
+          id: sessionRootId(task.session),
+          kind: 'session',
+          session: task.session,
+          title: '',
+          firstAt: null,
+          taskIds: [],
+          active: false,
+        };
+        bySession.set(task.session, entry);
+      }
+      entry.taskIds.push(bareTaskId(task.id));
+      if (ACTIVE_TASK_STATES.includes(task.state)) entry.active = true;
+      const delegated = !task.parent_id;
+      const created = isText(task.created_at) ? task.created_at : '';
+      if (delegated && (entry.firstAt === null || created < entry.firstAt)) {
+        entry.firstAt = created;
+        entry.title = isText(task.description) ? task.description : '';
+      }
+    }
+    return Array.from(bySession.values()).sort((a, b) => (a.firstAt || '').localeCompare(b.firstAt || ''));
+  }
+
+  // The nodes a scope shows, each with the parent its card hangs from: the
+  // agent that spawned it, else its task's session root. Scopes: null for
+  // every agent (grouped under one root per session), a task id for that
+  // task's agents, or `{ session }` for one session's graph.
+  function scopeEntries(graph, scope, tasks) {
+    const roots = sessions(tasks);
+    const sessionOfTask = new Map();
+    for (const root of roots) {
+      for (const taskId of root.taskIds) sessionOfTask.set(taskId, root);
+    }
+    let nodes;
+    let shownRoots;
+    if (scope !== null && typeof scope === 'object' && isText(scope.session)) {
+      const own = graph.nodes.filter(node => {
+        const root = sessionOfTask.get(node.taskId);
+        return root && root.session === scope.session;
+      });
+      nodes = withDescendants(graph, own);
+      const root = roots.find(entry => entry.session === scope.session);
+      shownRoots = [root || {
+        id: sessionRootId(scope.session),
+        kind: 'session',
+        session: scope.session,
+        title: '',
+        firstAt: null,
+        taskIds: [],
+        active: false,
+      }];
+    } else if (scope == null) {
+      nodes = graph.nodes.slice();
+      shownRoots = roots.filter(root => nodes.some(node => sessionOfTask.get(node.taskId) === root));
+    } else {
+      nodes = taskNodes(graph, scope);
+      shownRoots = [];
+    }
+    const nodeIds = new Set(nodes.map(node => node.id));
+    const rootIds = new Set(shownRoots.map(root => root.id));
+    const entries = shownRoots.map(root => ({ node: root, parentId: null }));
+    for (const node of nodes) {
+      let parentId = null;
+      if (node.parentId && node.parentId !== node.id && nodeIds.has(node.parentId)) {
+        parentId = node.parentId;
+      } else {
+        const root = sessionOfTask.get(node.taskId);
+        if (root && rootIds.has(root.id)) parentId = root.id;
+      }
+      entries.push({ node, parentId });
+    }
+    return entries;
+  }
+
+  function withDescendants(graph, own) {
+    const shown = new Set(own.map(node => node.id));
     let grew = shown.size > 0;
     while (grew) {
       grew = false;
@@ -178,18 +271,19 @@
     return graph.nodes.filter(node => shown.has(node.id));
   }
 
-  // Positions the nodes of one task (or all when `taskId` is null) as a tidy
-  // tree that grows to the right: leaves take one row each in spawn order, a
-  // parent is centred beside its children. A node whose parent is not shown
-  // is a root.
-  function layout(graph, taskId) {
-    const visible = taskId == null ? graph.nodes.slice() : taskNodes(graph, taskId);
-    const byId = new Map(visible.map(node => [node.id, node]));
+  // Positions a scope's cards (see `scopeEntries`) as a tidy tree that grows
+  // to the right: leaves take one row each in spawn order, a parent is
+  // centred beside its children. A card whose parent is not shown is a root.
+  function layout(graph, scope, tasks) {
+    const entries = scopeEntries(graph, scope === undefined ? null : scope, tasks);
+    const visible = entries.map(entry => entry.node);
+    const parentOf = new Map(entries.map(entry => [entry.node.id, entry.parentId]));
     const children = new Map(visible.map(node => [node.id, []]));
     const roots = [];
     for (const node of visible) {
-      if (node.parentId && node.parentId !== node.id && byId.has(node.parentId)) {
-        children.get(node.parentId).push(node);
+      const parentId = parentOf.get(node.id);
+      if (parentId) {
+        children.get(parentId).push(node);
       } else {
         roots.push(node);
       }
@@ -408,7 +502,7 @@
     CARD_WIDTH, CARD_HEIGHT, CARD_HEADER, PORT_ROW, MIN_SCALE, MAX_SCALE,
     createGraph, applyEvent, layout, sameTask, bareTaskId,
     placeCards, wireEnds, wirePath, zoomAt, fitView, clampScale, middleTruncate, steerActions,
-    paneEntries, taskTree, sessionLabel,
+    paneEntries, taskTree, sessionLabel, sessions, sessionRootId, ACTIVE_TASK_STATES,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.KoteliGraph = api;

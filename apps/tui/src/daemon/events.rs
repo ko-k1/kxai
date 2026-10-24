@@ -47,6 +47,8 @@ impl DaemonHandle {
                         .into_iter()
                         .map(|(_, task)| task.clone())
                         .collect();
+                    // The graph roots each session's agents at its chat.
+                    tasks.graph.set_tasks(&new_tasks);
                     continue;
                 }
                 DaemonServiceEvent::StatusRefreshed(status) => {
