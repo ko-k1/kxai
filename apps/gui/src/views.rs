@@ -34,7 +34,7 @@ impl Render for App {
                 Nav::Chat(_) => self.render_chat(window, cx).into_any_element(),
                 Nav::TaskList => self.render_task_list(cx).into_any_element(),
                 Nav::TaskDetail(task_id) => self.render_task_detail(task_id, cx).into_any_element(),
-                Nav::Graph(scope) => self.render_graph(scope, cx).into_any_element(),
+                Nav::Graph(scope) => self.render_graph(scope, window, cx).into_any_element(),
             }
         };
 
