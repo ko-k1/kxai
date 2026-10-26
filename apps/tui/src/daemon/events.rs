@@ -40,6 +40,12 @@ impl DaemonHandle {
             result.visible_changed = true;
             let frame = match service_event {
                 DaemonServiceEvent::DaemonEvent(frame) => frame,
+                // WHY the graph only: the task list was just fetched, and old
+                // thinking, tokens, and log lines are not this session's.
+                DaemonServiceEvent::History(frame) => {
+                    tasks.graph.apply(&frame.event.event);
+                    continue;
+                }
                 DaemonServiceEvent::TasksRefreshed(new_tasks) => {
                     // Children follow their parent, so the list's rows and
                     // its selection index agree with the drawn tree.
@@ -137,7 +143,92 @@ impl DaemonHandle {
 
 #[cfg(test)]
 mod tests {
+    use koteli_protocol::EventFrame;
+    use koteli_shared::id::{AgentId, TaskId};
+
+    use super::super::service::DaemonService;
     use super::*;
+
+    fn frame(cursor: u64, event: Event) -> EventFrame {
+        EventFrame {
+            subscription_id: 1,
+            cursor,
+            event: koteli_shared::event::EventRecord {
+                id: koteli_shared::id::EventId::new(),
+                timestamp: "2026-10-27T00:00:00Z".parse().unwrap(),
+                agent_id: None,
+                event,
+                reasoning: None,
+                parent_id: None,
+            },
+        }
+    }
+
+    #[test]
+    fn history_rebuilds_the_graph_and_nothing_else() {
+        let task = TaskId::new();
+        let agent = AgentId::new();
+        let history = [
+            Event::TaskCreated(task),
+            Event::AgentNodeSpawned {
+                id: agent,
+                parent_id: None,
+                label: "implement".into(),
+                task_id: task,
+            },
+            Event::AIThinkStarted {
+                agent_id: agent,
+                task_id: task,
+                model: "fake".into(),
+            },
+            Event::AIThinkCompleted {
+                agent_id: agent,
+                task_id: task,
+                token_usage: 50,
+                latency_ms: 10,
+                model: "fake".into(),
+            },
+            Event::TaskCompleted(task, Ok(())),
+        ];
+        let mut daemon = DaemonHandle::disconnected();
+        daemon.service = DaemonService::with_events(
+            history
+                .into_iter()
+                .enumerate()
+                .map(|(cursor, event)| DaemonServiceEvent::History(frame(cursor as u64, event)))
+                .collect(),
+        );
+        let mut tasks = TaskListModel::new();
+        let mut tokens = 0;
+
+        daemon.poll_events(&mut tasks, &mut tokens);
+
+        let node = tasks.graph.node(&agent.to_string()).expect("replayed node");
+        assert!(node.is_settled());
+        assert_eq!(tokens, 0);
+        assert!(!tasks.is_thinking());
+        assert!(tasks.events.is_empty());
+        // No refresh was asked of the (disconnected) service.
+        assert_eq!(daemon.pending_error, None);
+
+        // The same kind of event, live, counts and refreshes.
+        daemon.service = DaemonService::with_events(vec![
+            DaemonServiceEvent::DaemonEvent(frame(
+                5,
+                Event::AIThinkCompleted {
+                    agent_id: agent,
+                    task_id: task,
+                    token_usage: 7,
+                    latency_ms: 10,
+                    model: "fake".into(),
+                },
+            )),
+            DaemonServiceEvent::DaemonEvent(frame(6, Event::TaskCreated(TaskId::new()))),
+        ]);
+        daemon.poll_events(&mut tasks, &mut tokens);
+        assert_eq!(tokens, 7);
+        assert!(daemon.pending_error.unwrap().contains("refresh"));
+    }
 
     #[test]
     fn disconnected_event_stream_and_reconnect_timer_are_reported() {

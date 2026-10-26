@@ -137,9 +137,14 @@ for selection and panes, `graph/canvas.rs` for geometry in cells,
   The pane says a control was sent until the worker's mode changes. A card
   whose worker waits for a human gets a heavy border and says `needs you`;
 - a task-scoped canvas holds the task's nodes and their descendants;
-- live updates arrive through the daemon TCP event subscription, and a
-  task's end settles its nodes as done or failed; the TUI does not replay
-  history, so agents of tasks that ran before it started are not shown;
+- updates arrive through the daemon TCP event subscription, and a task's
+  end settles its nodes as done or failed. On connect the TUI notes where
+  live events begin (a live subscription's `start_cursor`) and subscribes
+  from cursor 0: the daemon's retained history rebuilds the graph, so agents
+  of tasks that ran before the TUI started are shown, and only later events
+  refresh the task list, count tokens, and reach the event log. When older
+  history is gone it resumes once at the oldest kept event. Each connect,
+  reconnects included, starts a fresh graph from that history;
 - the graph retains at most 256 nodes, 100 thinking steps, 100 tool calls,
   and 300 pane entries per node.
 
