@@ -128,29 +128,18 @@
       },
       "post": {
         "operationId": "submitTask",
-        "summary": "Submit a task",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": { "schema": { "$ref": "#/components/schemas/SubmitTask" } }
-          }
-        },
+        "summary": "Removed: only agents create tasks",
+        "description": "Task creation was removed (ADR-0012): ask for the work in a chat, and its agent delegates it as tasks. For one migration release this answers 405 with guidance; see docs/migrations/2026-10-session-owned-tasks.md.",
+        "deprecated": true,
         "responses": {
-          "200": {
-            "description": "The task was queued.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": ["task_id"],
-                  "properties": { "task_id": { "type": "string" } }
-                }
-              }
-            }
-          },
-          "400": { "$ref": "#/components/responses/Error" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
-          "500": { "$ref": "#/components/responses/Error" }
+          "405": {
+            "description": "Task creation was removed; the message says what to do instead.",
+            "headers": { "Allow": { "schema": { "type": "string", "const": "GET" } } },
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Error" } }
+            }
+          }
         }
       }
     },
@@ -382,21 +371,6 @@
           },
           "message": { "type": "string" }
         }
-      },
-      "SubmitTask": {
-        "type": "object",
-        "required": ["targets"],
-        "properties": {
-          "description": { "type": "string", "default": "untitled" },
-          "targets": {
-            "type": "array",
-            "items": { "type": "string" },
-            "description": "Repository-relative files the task may change."
-          },
-          "kind": { "type": "string", "default": "implement" },
-          "retry_limit": { "type": ["integer", "null"], "minimum": 0, "maximum": 255 }
-        },
-        "additionalProperties": true
       },
       "TaskSummary": {
         "type": "object",

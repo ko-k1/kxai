@@ -11,10 +11,10 @@ use koteli_protocol::{
     ChatSessionCancelParams, ChatSessionCancelledResult, ChatSessionDeltaFrame,
     ChatSessionIdParams, ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult,
     ChatSessionStartResult, ChatStreamDelta, ClientToken, DaemonEndpoint, DaemonStatusResult,
-    ProtocolErrorCode, RequestEnvelope, RpcMethod, SubmitTaskParams, SubscribeFilter,
-    SubscribeParams, SubscribeResult, TaskCancelledResult, TaskCreatedResult, TaskIdParams,
-    TaskRetriedResult, TaskSummary, WorkspaceCallParams, WorkspaceCallResult,
-    WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
+    ProtocolErrorCode, RequestEnvelope, RpcMethod, SubscribeFilter, SubscribeParams,
+    SubscribeResult, TaskCancelledResult, TaskIdParams, TaskRetriedResult, TaskSummary,
+    WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams,
+    WorkspaceOpenParams, WorkspaceOpenResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -148,13 +148,6 @@ impl DaemonClient {
     }
 
     // Task operations
-
-    pub async fn submit_task(
-        &mut self,
-        params: SubmitTaskParams,
-    ) -> Result<TaskCreatedResult, ClientError> {
-        self.call(RpcMethod::SubmitTask, params).await
-    }
 
     pub async fn list_tasks(&mut self) -> Result<Vec<TaskSummary>, ClientError> {
         self.call(RpcMethod::ListTasks, ()).await

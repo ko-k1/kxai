@@ -421,8 +421,7 @@ mod tests {
         let runtime = bootstrap_daemon_runtime(&config).await.unwrap();
         let application = runtime.application();
         application
-            .tasks()
-            .submit_task(koteli_protocol::SubmitTaskParams::new(
+            .create_test_task(crate::daemon::TaskRequest::new(
                 "status snapshot",
                 ["src/lib.rs"],
                 "test",
@@ -457,8 +456,7 @@ mod tests {
         let application = runtime.application();
 
         let task_id = application
-            .tasks()
-            .submit_task(koteli_protocol::SubmitTaskParams::new(
+            .create_test_task(crate::daemon::TaskRequest::new(
                 "create a new file",
                 ["notes/new.txt"],
                 "auto",

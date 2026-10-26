@@ -33,7 +33,6 @@ impl Render for App {
                 Nav::Chat(_) => self.render_chat(window, cx).into_any_element(),
                 Nav::TaskList => self.render_task_list(cx).into_any_element(),
                 Nav::TaskDetail(task_id) => self.render_task_detail(task_id, cx).into_any_element(),
-                Nav::SubmitTask => self.render_submit_form(window, cx).into_any_element(),
             }
         };
 
@@ -93,10 +92,7 @@ impl App {
             Nav::Chat(id) => id.clone(),
             _ => None,
         };
-        let on_tasks = matches!(
-            self.model.nav,
-            Nav::TaskList | Nav::TaskDetail(_) | Nav::SubmitTask
-        );
+        let on_tasks = matches!(self.model.nav, Nav::TaskList | Nav::TaskDetail(_));
         let project = self
             .model
             .project_root()
@@ -693,11 +689,6 @@ impl App {
                         .child(button("refresh-tasks", "Refresh", ButtonKind::Secondary).on_click(
                             cx.listener(|this, _: &ClickEvent, _, cx| this.refresh_tasks(cx)),
                         ))
-                        .child(button("new-task", "New task", ButtonKind::Primary).on_click(
-                            cx.listener(|this, _: &ClickEvent, window, cx| {
-                                this.navigate_to(Nav::SubmitTask, window, cx);
-                            }),
-                        ))
                         .into_any_element(),
                 ),
             ))
@@ -714,7 +705,7 @@ impl App {
                             div()
                                 .p(px(24.))
                                 .text_color(theme::TEXT_SECONDARY)
-                                .child("No tasks yet. Threads can delegate work here, or start one with New task."),
+                                .child("No tasks yet. Tasks are created by agents: ask for the work in a thread, and its agent delegates it here."),
                         )
                     })
                     .children(rows),
@@ -834,94 +825,6 @@ impl App {
                     .child(div().font_family(theme::MONO_FONT).child(task.id.clone())),
             )
             .child(log)
-    }
-
-    fn render_submit_form(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let submitting = self.model.submitting;
-        let can_submit = !submitting && !self.task_description.read(cx).is_empty();
-        let notice = self.model.submit_notice.clone();
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(page_header("New background task", None))
-            .child(
-                div()
-                    .id("submit-form")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_y_scroll()
-                    .gap(px(18.))
-                    .px(px(24.))
-                    .py(px(20.))
-                    .max_w(px(680.))
-                    .child(labeled_field(
-                        "Description",
-                        "What the task should accomplish. Enter submits; Shift Enter adds a line.",
-                        &self.task_description,
-                        window,
-                        cx,
-                    ))
-                    .child(labeled_field(
-                        "Target files",
-                        "Optional. One project-relative path per line. Tab switches fields.",
-                        &self.task_targets,
-                        window,
-                        cx,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .gap(px(10.))
-                            .child(
-                                button("submit-cancel", "Cancel", ButtonKind::Secondary).on_click(
-                                    cx.listener(|this, _: &ClickEvent, window, cx| {
-                                        this.navigate_to(Nav::TaskList, window, cx);
-                                    }),
-                                ),
-                            )
-                            .child(
-                                button(
-                                    "submit-task",
-                                    if submitting {
-                                        "Submitting…"
-                                    } else {
-                                        "Submit task"
-                                    },
-                                    if can_submit {
-                                        ButtonKind::Primary
-                                    } else {
-                                        ButtonKind::Disabled
-                                    },
-                                )
-                                .on_click(cx.listener(
-                                    |this, _: &ClickEvent, _, cx| {
-                                        this.submit_task(cx);
-                                    },
-                                )),
-                            ),
-                    )
-                    .when_some(notice, |form, notice| {
-                        let (color, tint) = if notice.is_error {
-                            (theme::ACCENT_RED, theme::TINT_RED)
-                        } else {
-                            (theme::ACCENT_GREEN, theme::TINT_BLUE)
-                        };
-                        form.child(
-                            div()
-                                .px(px(12.))
-                                .py(px(8.))
-                                .rounded(px(8.))
-                                .bg(tint)
-                                .text_color(color)
-                                .text_size(px(13.))
-                                .child(notice.message),
-                        )
-                    }),
-            )
     }
 
     fn render_disconnected(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1505,47 +1408,6 @@ fn page_header(title: &'static str, actions: Option<AnyElement>) -> impl IntoEle
         .border_color(theme::BORDER_SUBTLE)
         .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
         .children(actions)
-}
-
-fn labeled_field(
-    label: &'static str,
-    help: &'static str,
-    input: &Entity<crate::input::TextInput>,
-    window: &Window,
-    cx: &gpui::App,
-) -> impl IntoElement {
-    let focused = input.focus_handle(cx).is_focused(window);
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(
-            div()
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(label),
-        )
-        .child(
-            div()
-                .px(px(12.))
-                .py(px(9.))
-                .min_h(px(64.))
-                .rounded(px(8.))
-                .bg(theme::BG_SURFACE)
-                .border_1()
-                .border_color(if focused {
-                    theme::FOCUS_RING
-                } else {
-                    theme::BORDER
-                })
-                .child(input.clone()),
-        )
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(theme::TEXT_MUTED)
-                .child(help),
-        )
 }
 
 fn input_box(label: &'static str, input: &Entity<crate::input::TextInput>) -> impl IntoElement {

@@ -15,7 +15,6 @@ pub enum Action {
     ManualBackspace,
     ManualInsert(char),
     OpenChat,
-    OpenSubmit,
     BackToTasks,
     ToggleGraph,
     MoveNext,
@@ -24,10 +23,6 @@ pub enum Action {
     RefreshTasks,
     CancelCurrentTask,
     RetryCurrentTask,
-    SubmitCurrent,
-    ToggleSubmitField,
-    SubmitBackspace,
-    SubmitInsert(char),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,10 +35,6 @@ pub enum Effect {
     RefreshTasks,
     CancelTask(TaskId),
     RetryTask(TaskId),
-    SubmitTask {
-        description: String,
-        targets: String,
-    },
     SteerAgent {
         agent_id: koteli_shared::id::AgentId,
         steer: koteli_shared::message::AgentSteer,
@@ -104,15 +95,7 @@ pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::OpenChat => vec![Effect::OpenChat],
-        Action::OpenSubmit => {
-            app.task.submit.reset();
-            app.mode = Mode::Submit;
-            Vec::new()
-        }
         Action::BackToTasks => {
-            if app.mode == Mode::Submit {
-                app.task.submit.reset();
-            }
             app.mode = Mode::TaskList;
             Vec::new()
         }
@@ -179,36 +162,6 @@ pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
             .map(Effect::RetryTask)
             .into_iter()
             .collect(),
-        Action::SubmitCurrent => {
-            // Trimmed like the CLI and GUI, so whitespace is not a description.
-            let description = app.task.submit.description.trim().to_owned();
-            let effect = if description.is_empty() {
-                app.connection.status_message = "Cannot submit: description is empty".into();
-                None
-            } else {
-                let targets = app.task.submit.targets.clone();
-                app.connection.status_message = format!("Submitting task: {description}");
-                Some(Effect::SubmitTask {
-                    description,
-                    targets,
-                })
-            };
-            app.task.submit.reset();
-            app.mode = Mode::TaskList;
-            effect.into_iter().collect()
-        }
-        Action::ToggleSubmitField => {
-            app.task.submit.toggle_focus();
-            Vec::new()
-        }
-        Action::SubmitBackspace => {
-            app.task.submit.pop_char();
-            Vec::new()
-        }
-        Action::SubmitInsert(character) => {
-            app.task.submit.push_char(character);
-            Vec::new()
-        }
     }
 }
 
@@ -246,14 +199,6 @@ pub fn run_effects(app: &mut App, effects: Vec<Effect>) -> bool {
                     app.connection.status_message = format!("Cannot retry task: {error}");
                 }
             }
-            Effect::SubmitTask {
-                description,
-                targets,
-            } => {
-                if let Err(error) = app.connection.daemon.submit_task(&description, &targets) {
-                    app.connection.status_message = format!("Cannot submit task: {error}");
-                }
-            }
         }
     }
     false
@@ -289,27 +234,7 @@ mod tests {
     }
 
     #[test]
-    fn reducer_describes_submit_effect_without_executing_it() {
-        let mut app = App::new_disconnected();
-        app.task.submit.description = "Refactor reducer".into();
-        app.task.submit.targets = "apps/tui/src/update/reducer.rs".into();
-        app.mode = Mode::Submit;
-
-        let effects = reduce(&mut app, Action::SubmitCurrent);
-
-        assert_eq!(
-            effects,
-            [Effect::SubmitTask {
-                description: "Refactor reducer".into(),
-                targets: "apps/tui/src/update/reducer.rs".into(),
-            }]
-        );
-        assert!(matches!(app.mode, Mode::TaskList));
-        assert!(app.task.submit.description.is_empty());
-    }
-
-    #[test]
-    fn reducer_validates_manual_connection_and_submit_input_purely() {
+    fn reducer_validates_manual_connection_input_purely() {
         let mut app = App::new_disconnected();
         app.connection.manual_port = "42137".into();
         app.connection.manual_path = " daemon.json ".into();
@@ -322,29 +247,6 @@ mod tests {
             reduce(&mut app, Action::ConnectManualPath),
             [Effect::ConnectPath("daemon.json".into())]
         );
-
-        app.mode = Mode::Submit;
-        assert!(reduce(&mut app, Action::SubmitCurrent).is_empty());
-        assert_eq!(
-            app.connection.status_message,
-            "Cannot submit: description is empty"
-        );
-    }
-
-    #[test]
-    fn submit_trims_the_description_and_rejects_whitespace() {
-        let mut app = App::new_disconnected();
-        app.task.submit.description = "  Refactor reducer \n".into();
-        app.mode = Mode::Submit;
-        let effects = reduce(&mut app, Action::SubmitCurrent);
-        assert!(matches!(
-            effects.as_slice(),
-            [Effect::SubmitTask { description, .. }] if description == "Refactor reducer"
-        ));
-
-        app.task.submit.description = "   ".into();
-        app.mode = Mode::Submit;
-        assert!(reduce(&mut app, Action::SubmitCurrent).is_empty());
     }
 
     #[test]

@@ -21,7 +21,6 @@ use koteli_core::chat::ChatEvent;
 use koteli_core::repository::WorkspaceRepository;
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
 use koteli_core::tool::{Tool, ToolDef, ToolResult};
-use koteli_protocol::SubmitTaskParams;
 use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::task::{Task, TaskBudget, TaskState, ToolPermissions};
@@ -32,7 +31,7 @@ use tracing::{info, warn};
 
 use crate::chat_tools::coding_task::{self, CodingTaskArgs, without_covered};
 use crate::chat_tools::paths::{root_prefix, to_inner, to_outer};
-use crate::daemon::{EventService, EventStreamFilter, build_task};
+use crate::daemon::{EventService, EventStreamFilter, TaskRequest, build_task};
 use report::{Settled, TaskStory, render};
 
 /// Delegations one turn may start.
@@ -626,9 +625,9 @@ impl RunCodingTask {
     }
 
     fn task_for(&self, args: &CodingTaskArgs, targets: &[String]) -> Result<Task, String> {
-        let params = SubmitTaskParams {
-            llm_provider: self.profile.clone(),
-            ..SubmitTaskParams::new(
+        let params = TaskRequest {
+            profile: self.profile.clone(),
+            ..TaskRequest::new(
                 args.description.as_str(),
                 targets.iter().map(|target| to_outer(&self.prefix, target)),
                 args.kind.as_str(),

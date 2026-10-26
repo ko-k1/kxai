@@ -187,43 +187,6 @@
   #event-log .ev.ev-warn { color: var(--warning); }
   #event-log .ev.ev-default { color: var(--text); }
   #event-log .ev-time { color: var(--text-muted); white-space: nowrap; }
-  .modal-overlay {
-    display: none;
-    position: fixed;
-    inset: 0;
-    background: rgba(0,0,0,0.6);
-    align-items: center;
-    justify-content: center;
-    z-index: 100;
-  }
-  .modal-overlay.open { display: flex; }
-  .modal {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 24px;
-    width: 480px;
-    max-width: 90vw;
-    max-height: 85vh;
-    overflow-y: auto;
-  }
-  .modal h2 { font-size: 18px; margin-bottom: 16px; }
-  .form-group { margin-bottom: 14px; }
-  .form-group label { display: block; font-size: 13px; color: var(--text-muted); margin-bottom: 4px; }
-  .form-group input, .form-group select, .form-group textarea {
-    width: 100%;
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 8px 10px;
-    color: var(--text);
-    font-size: 14px;
-    outline: none;
-    font-family: inherit;
-  }
-  .form-group input:focus, .form-group select:focus, .form-group textarea:focus { border-color: var(--accent); }
-  .form-group textarea { resize: vertical; min-height: 60px; }
-  .form-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
   .conn-indicator {
     display: flex;
     align-items: center;
@@ -467,7 +430,6 @@
     <div class="sidebar-toolbar">
       <input type="text" id="filter-input" placeholder="Filter tasks..." oninput="renderList()">
       <button class="btn" onclick="showAgents()" title="Every agent, grouped under the chat session it works for">Overview</button>
-      <button class="btn btn-primary" onclick="openModal()">+ New</button>
     </div>
     <div id="session-section" hidden>
       <div class="list-heading" id="session-heading">Sessions</div>
@@ -476,35 +438,7 @@
     <ul id="task-list"></ul>
   </div>
   <div class="detail" id="detail-panel">
-    <div class="detail-empty">Select a task to view details</div>
-  </div>
-</div>
-
-<div class="modal-overlay" id="modal-overlay">
-  <div class="modal">
-    <h2>New Task</h2>
-    <div class="form-group">
-      <label>Description</label>
-      <input type="text" id="form-desc" placeholder="e.g. Add login feature">
-    </div>
-    <div class="form-group">
-      <label>Kind</label>
-      <select id="form-kind">
-        <option value="implement">Implement</option>
-        <option value="fix">Fix</option>
-        <option value="refactor">Refactor</option>
-        <option value="review">Review</option>
-        <option value="test">Test</option>
-      </select>
-    </div>
-    <div class="form-group">
-      <label>Targets (one per line)</label>
-      <textarea id="form-targets" placeholder="src/main.rs&#10;src/lib.rs"></textarea>
-    </div>
-    <div class="form-actions">
-      <button class="btn" onclick="closeModal()">Cancel</button>
-      <button class="btn btn-primary" onclick="submitTask()">Submit</button>
-    </div>
+    <div class="detail-empty">Select a session or a task. Tasks are created by agents: ask for the work in a chat (the <code>koteli</code> TUI), and its agent delegates it.</div>
   </div>
 </div>
 
@@ -512,23 +446,11 @@
 <script>
 let tasks = [];
 let selectedId = null;
-const modalOverlay = document.getElementById('modal-overlay');
-const modalElement = modalOverlay.querySelector('.modal');
-let lastFocusedElement = null;
-let modalKeydownHandler = null;
 
 function normalizeTaskId(id) {
   if (id === null || id === undefined) return null;
   const value = typeof id === 'string' ? id : String(id);
   return value.startsWith('task-') ? value : `task-${value}`;
-}
-
-function getFocusableModalElements() {
-  return Array.from(
-    modalElement.querySelectorAll(
-      'a[href], area[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), iframe, object, embed, [tabindex]:not([tabindex="-1"]), [contenteditable]'
-    )
-  ).filter(el => el.offsetParent !== null);
 }
 
 function fmtTime(iso) {
@@ -2017,83 +1939,6 @@ async function parseApiError(r) {
     return payload.error || payload.message || text || r.statusText || 'unknown error';
   } catch {
     return text || r.statusText || 'unknown error';
-  }
-}
-
-function openModal() {
-  lastFocusedElement = document.activeElement;
-  modalOverlay.classList.add('open');
-
-  const focusable = getFocusableModalElements();
-  if (focusable.length > 0) {
-    focusable[0].focus();
-  }
-
-  modalKeydownHandler = (e) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      closeModal();
-      return;
-    }
-    if (e.key !== 'Tab') return;
-    const focusableElements = getFocusableModalElements();
-    if (!focusableElements.length) return;
-    const currentIndex = focusableElements.indexOf(document.activeElement);
-    if (e.shiftKey) {
-      if (currentIndex === 0 || currentIndex === -1) {
-        e.preventDefault();
-        focusableElements[focusableElements.length - 1].focus();
-      }
-    } else {
-      if (currentIndex === focusableElements.length - 1) {
-        e.preventDefault();
-        focusableElements[0].focus();
-      }
-    }
-  };
-
-  document.addEventListener('keydown', modalKeydownHandler);
-}
-
-function closeModal() {
-  modalOverlay.classList.remove('open');
-  if (modalKeydownHandler) {
-    document.removeEventListener('keydown', modalKeydownHandler);
-    modalKeydownHandler = null;
-  }
-  if (lastFocusedElement && lastFocusedElement.focus) {
-    lastFocusedElement.focus();
-  }
-  lastFocusedElement = null;
-}
-
-async function submitTask() {
-  const desc = document.getElementById('form-desc').value.trim();
-  const kind = document.getElementById('form-kind').value;
-  const targetsStr = document.getElementById('form-targets').value.trim();
-  const targets = targetsStr ? targetsStr.split('\n').map(s => s.trim()).filter(Boolean) : [];
-
-  if (!desc) { alert('Description is required'); return; }
-  if (targets.length === 0) { alert('At least one target is required'); return; }
-
-  try {
-    const r = await fetch('/api/tasks', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ description: desc, kind, targets }),
-    });
-    if (r.ok) {
-      const data = await r.json();
-      closeModal();
-      document.getElementById('form-desc').value = '';
-      document.getElementById('form-targets').value = '';
-      refreshTasks();
-    } else {
-      const err = await parseApiError(r);
-      alert('Submit failed: ' + err);
-    }
-  } catch (e) {
-    alert('Submit failed: ' + e.message);
   }
 }
 

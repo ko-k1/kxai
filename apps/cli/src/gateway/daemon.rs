@@ -2,16 +2,12 @@ use std::path::Path;
 
 use async_trait::async_trait;
 use koteli_client::{ClientError, DaemonClient};
-use koteli_protocol::{
-    DaemonStatusResult, ProtocolErrorCode, SubmitTaskParams, SubscribeFilter, TaskSummary,
-};
+use koteli_protocol::{DaemonStatusResult, ProtocolErrorCode, SubscribeFilter, TaskSummary};
 use koteli_shared::id::{AgentId, TaskId};
 
 use crate::error::{CliError, CliResult};
 
-use super::{
-    AgentGateway, EventGateway, EventSubscription, StatusGateway, SubmittedTask, TaskGateway,
-};
+use super::{AgentGateway, EventGateway, EventSubscription, StatusGateway, TaskGateway};
 
 /// Daemon-backed implementation used by non-self-contained commands.
 pub struct DaemonGateway {
@@ -39,31 +35,6 @@ impl DaemonGateway {
 
 #[async_trait]
 impl TaskGateway for DaemonGateway {
-    async fn submit_task(&mut self, params: SubmitTaskParams) -> CliResult<SubmittedTask> {
-        // Subscribe before submission so a fast task cannot complete between
-        // the submit response and event-stream handshake.
-        let events = self
-            .client
-            .subscribe_events(SubscribeFilter::all())
-            .await
-            .map_err(map_request_error)?;
-        let result = self
-            .client
-            .submit_task(params)
-            .await
-            .map_err(map_request_error)?;
-        let task_id = result.task_id.parse().map_err(|error| {
-            CliError::internal(anyhow::anyhow!(
-                "daemon returned invalid task id {}: {error}",
-                result.task_id
-            ))
-        })?;
-        Ok(SubmittedTask {
-            task_id,
-            events: Box::new(DaemonEventSubscription(events)),
-        })
-    }
-
     async fn list_tasks(&mut self) -> CliResult<Vec<TaskSummary>> {
         self.client.list_tasks().await.map_err(map_request_error)
     }

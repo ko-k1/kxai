@@ -106,10 +106,8 @@ pub(super) async fn retry_task(
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
-    use koteli_protocol::SubmitTaskParams;
 
     use crate::error::CliError;
-    use crate::gateway::SubmittedTask;
 
     use super::*;
 
@@ -123,10 +121,6 @@ mod tests {
 
     #[async_trait]
     impl TaskGateway for FakeTaskGateway {
-        async fn submit_task(&mut self, _params: SubmitTaskParams) -> CliResult<SubmittedTask> {
-            Err(CliError::Unavailable("daemon offline".into()))
-        }
-
         async fn list_tasks(&mut self) -> CliResult<Vec<TaskSummary>> {
             Ok(self.tasks.clone())
         }
@@ -152,10 +146,6 @@ mod tests {
 
     #[async_trait]
     impl TaskGateway for FailingTaskGateway {
-        async fn submit_task(&mut self, _params: SubmitTaskParams) -> CliResult<SubmittedTask> {
-            Err(CliError::Unavailable("daemon offline".into()))
-        }
-
         async fn list_tasks(&mut self) -> CliResult<Vec<TaskSummary>> {
             Err(CliError::Unavailable("daemon offline".into()))
         }

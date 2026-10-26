@@ -23,17 +23,4 @@ impl DaemonHandle {
             steer,
         })
     }
-
-    pub fn submit_task(&self, description: &str, targets: &str) -> Result<(), DaemonCommandError> {
-        let targets = targets
-            .lines()
-            .map(str::trim)
-            .filter(|target| !target.is_empty())
-            .map(str::to_owned)
-            .collect();
-        self.service.try_send(DaemonCommand::Submit {
-            description: description.to_owned(),
-            targets,
-        })
-    }
 }

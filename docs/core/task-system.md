@@ -96,16 +96,14 @@ distributed quota service.
 
 ## Who creates tasks
 
-Current: agents (chat delegation, a coordinator's child tasks) and humans
-(the `submit_task` RPC, `POST /api/tasks`, the dashboard, CLI
-`task create`, the TUI and GUI submit forms). A task delegated from a chat
-turn records that conversation as `session`; the runtime sets a child task's
-`parent` and gives it the parent's session, and a retry keeps its task's
-session. Tasks humans submit have no session. Task lists order children
-after their parent and show the session.
-
-Future ([ADR-0012](../adr/0012-sessions-own-orchestration.md)): only agents
-create tasks, so every task belongs to a session. Humans keep cancel and
+Current ([ADR-0012](../adr/0012-sessions-own-orchestration.md)): only
+agents create tasks: a chat turn delegates work (`run_coding_task`), and a
+coordinator splits a task into child tasks. No transport, CLI command, or UI
+form creates one ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
+A task delegated from a chat turn records that conversation as `session`; the
+runtime sets a child task's `parent` and gives it the parent's session, and a
+retry keeps its task's session. Task lists order children after their parent
+and show the session. Humans keep cancel and
 retry.
 
 ## Persistence and visibility

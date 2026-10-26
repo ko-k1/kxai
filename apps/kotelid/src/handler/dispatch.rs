@@ -3,8 +3,7 @@
 use koteli_application::daemon::{DaemonApplication, DaemonApplicationError, parse_task_id};
 use koteli_protocol::{
     AgentIdParams, AgentKilledResult, AgentSteerParams, AuthenticateResult, RequestEnvelope,
-    ResponseEnvelope, RpcMethod, SubmitTaskParams, TaskCancelledResult, TaskCreatedResult,
-    TaskIdParams, TaskRetriedResult,
+    ResponseEnvelope, RpcMethod, TaskCancelledResult, TaskIdParams, TaskRetriedResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 
@@ -28,7 +27,6 @@ pub(super) async fn dispatch(
                 authenticated: true,
             },
         ),
-        Ok(RpcMethod::SubmitTask) => submit_task(request, state).await,
         Ok(RpcMethod::ListTasks) => list_tasks(request, state).await,
         Ok(RpcMethod::GetTask) => get_task(request, state).await,
         Ok(RpcMethod::CancelTask) => cancel_task(request, state).await,
@@ -66,22 +64,6 @@ pub(super) async fn dispatch(
             "connection-scoped method reached regular dispatch",
         ),
         Err(_) => method_not_found_response(request),
-    }
-}
-
-async fn submit_task(request: &RequestEnvelope, state: &DaemonApplication) -> ResponseEnvelope {
-    let params: SubmitTaskParams = match parse_params(request) {
-        Ok(params) => params,
-        Err(error) => return params_error_response(request, error),
-    };
-    match state.tasks().submit_task(params).await {
-        Ok(task_id) => serialized_response(
-            request.id,
-            TaskCreatedResult {
-                task_id: task_id.to_string(),
-            },
-        ),
-        Err(error) => service_error_response(request.id, error),
     }
 }
 

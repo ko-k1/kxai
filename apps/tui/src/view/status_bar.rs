@@ -194,11 +194,10 @@ fn draw_status_line(f: &mut Frame, area: Rect, app: &App) {
     } else {
         match app.mode {
             Mode::TaskList => {
-                "[j/k] nav  [Enter] detail  [n] new  [g] graph  [c] cancel  [r] refresh  [q] quit  [Esc] chat"
+                "[j/k] nav  [Enter] detail  [g] graph  [c] cancel  [r] refresh  [q] quit  [Esc] chat"
             }
             Mode::TaskDetail(_) => "[Esc] chat  [g] graph  [c] cancel  [t] retry  [q] quit",
             Mode::Graph(_) => "[j/k] nav  [Enter] expand  [Esc] chat  [q] quit",
-            Mode::Submit => "[Tab] switch  [Enter] submit  [Esc] back",
             Mode::Chat => chat_mode_hint(app),
             Mode::ManualConnect => "[Tab] switch  [Enter] port  [p] path  [Esc] back",
         }

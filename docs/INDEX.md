@@ -996,6 +996,22 @@ contains_decisions: false
 generated_by: scripts/generate_dependency_graph.py
 ```
 
+### migrations/2026-10-session-owned-tasks.md
+```yaml
+title: Session-Owned Tasks Migration
+task_type: migration
+priority: required
+reading_order: 10
+concepts:
+  - Removal of every human task-creation path (ADR-0012)
+  - Guidance errors old callers see for one release
+  - Removed Rust API and its replacements
+  - Rewritten Windows ConPTY scenarios
+depends_on: [adr/0012-sessions-own-orchestration.md]
+referenced_by: [adr/0012-sessions-own-orchestration.md, agents/interaction-model.md, core/task-system.md]
+contains_decisions: false
+```
+
 ### migrations/phase-12-compatibility-release.md
 ```yaml
 title: Phase 12 Compatibility Release Migration

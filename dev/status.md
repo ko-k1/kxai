@@ -42,7 +42,7 @@ test_command: cargo test --workspace
 | App | Status | Usage | Notes |
 |-----|--------|-------|-------|
 | **kotelid** (daemon) | ✅ working | `kotelid` (TCP 42137, HTTP 42138) | TCP IPC + HTTP dashboard; runs every chat turn (CLI and TUI) with its tools; warms the project's code index at start. Clients authenticate with a per-start token (`koteli-cli dashboard` for the browser) |
-| **koteli** (CLI) | ✅ working | `koteli task create "fix" --targets src/main.rs` | Gateway-backed self-contained/connected tasks, chat, task/agent/status/config/trace/log/metrics, text/JSON output |
+| **koteli** (CLI) | ✅ working | `koteli task list` | Chat, task list/status/cancel/retry (agents create tasks), agent/status/config/trace/log/metrics, text/JSON output |
 | **koteli** (TUI) | ✅ working | `koteli` | Opens on chat; turns run in the daemon and re-attach after a dropped stream. Reducer/effect input, bounded services, versioned recoverable sessions, signed-off ConPTY scenarios |
 | **koteli-gui** | ✅ isolated/tested task client | `koteli-gui` | Pure reducer/model tests, active-endpoint gateway, bounded event memory, and visible failures; runs on Windows and Linux (Wayland/X11) |
 
@@ -118,8 +118,8 @@ cargo check --workspace --all-targets
 # Run daemon with HTTP dashboard
 cargo run -p kotelid -- --http-port 8080
 
-# Submit task via CLI (self-contained)
-cargo run -p koteli-cli -- task create "test task" --targets src/main.rs
+# List the tasks agents created
+cargo run -p koteli-cli -- task list
 
 # Open TUI dashboard
 cargo run -p koteli

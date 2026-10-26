@@ -2,18 +2,15 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use koteli_application::daemon::{
-    ChatSessionError, DaemonApplication, DaemonApplicationError, DaemonRuntime, EventServiceError,
-    EventStreamFilter,
+    ChatSessionError, DaemonApplication, DaemonApplicationError, DaemonRuntime,
 };
 use koteli_core::chat::ChatBackend;
-use koteli_protocol::{DaemonStatusResult, SubmitTaskParams, TaskSummary};
+use koteli_protocol::{DaemonStatusResult, TaskSummary};
 use koteli_shared::id::TaskId;
 
 use crate::error::{CliError, CliResult};
 
-use super::{
-    ChatAgentGateway, ChatGateway, EventSubscription, StatusGateway, SubmittedTask, TaskGateway,
-};
+use super::{ChatAgentGateway, ChatGateway, StatusGateway, TaskGateway};
 
 /// In-process implementation backed by the same application services as
 /// `kotelid`; it owns runtime shutdown as part of the adapter lifecycle.
@@ -41,40 +38,8 @@ impl LocalGateway {
     }
 }
 
-struct LocalEventSubscription(koteli_application::daemon::EventStream);
-
-#[async_trait]
-impl EventSubscription for LocalEventSubscription {
-    async fn recv(&mut self) -> CliResult<Option<koteli_shared::event::EventRecord>> {
-        self.0
-            .recv()
-            .await
-            .map(|event| event.map(|event| event.record))
-            .map_err(map_event_error)
-    }
-}
-
 #[async_trait]
 impl TaskGateway for LocalGateway {
-    async fn submit_task(&mut self, params: SubmitTaskParams) -> CliResult<SubmittedTask> {
-        let events = self
-            .application
-            .events()
-            .subscribe(EventStreamFilter::All, None)
-            .await
-            .map_err(map_event_error)?;
-        let task_id = self
-            .application
-            .tasks()
-            .submit_task(params)
-            .await
-            .map_err(map_application_error)?;
-        Ok(SubmittedTask {
-            task_id,
-            events: Box::new(LocalEventSubscription(events)),
-        })
-    }
-
     async fn list_tasks(&mut self) -> CliResult<Vec<TaskSummary>> {
         self.application
             .tasks()
@@ -185,46 +150,5 @@ fn map_application_error(error: DaemonApplicationError) -> CliError {
         DaemonApplicationError::InvalidInput(message)
         | DaemonApplicationError::NotFound(message) => CliError::InvalidInput(message),
         DaemonApplicationError::Internal(message) => CliError::internal(anyhow::anyhow!(message)),
-    }
-}
-
-fn map_event_error(error: EventServiceError) -> CliError {
-    match error {
-        EventServiceError::Gap(gap) => CliError::Unavailable(format!(
-            "local event history has a gap and requires resynchronization: {gap:?}"
-        )),
-        EventServiceError::Internal(message) => {
-            CliError::internal(anyhow::anyhow!("local event stream failed: {message}"))
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use koteli_protocol::{EventGap, EventGapReason};
-
-    use super::*;
-
-    fn gap() -> EventGap {
-        EventGap {
-            reason: EventGapReason::HistoryUnavailable,
-            requested_cursor: 1,
-            last_delivered_cursor: Some(2),
-            oldest_available_cursor: 4,
-            next_cursor: 8,
-            resync_required: true,
-        }
-    }
-
-    #[test]
-    fn local_event_gaps_require_resynchronization_without_claiming_an_internal_bug() {
-        assert!(matches!(
-            map_event_error(EventServiceError::Gap(gap())),
-            CliError::Unavailable(_)
-        ));
-        assert!(matches!(
-            map_event_error(EventServiceError::Internal("broken bus".into())),
-            CliError::Internal(_)
-        ));
     }
 }

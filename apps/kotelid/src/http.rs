@@ -27,7 +27,7 @@ use koteli_application::daemon::{
 };
 use koteli_protocol::{
     AgentSteeredResult, DaemonStatusResult, EventFrame, EventGap, ProtocolErrorCode,
-    SubmitTaskParams, TaskCancelledResult, TaskCreatedResult, TaskRetriedResult, TaskSummary,
+    TASKS_COME_FROM_AGENTS, TaskCancelledResult, TaskRetriedResult, TaskSummary,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -134,7 +134,7 @@ fn router(state: HttpState) -> Router {
         .route("/graph.js", get(graph_script_handler))
         .route("/healthz", get(health_handler))
         .route("/api/openapi.json", get(openapi_handler))
-        .route("/api/tasks", get(list_tasks).post(submit_task))
+        .route("/api/tasks", get(list_tasks).post(task_creation_removed))
         .route("/api/tasks/{id}", get(get_task))
         .route("/api/tasks/{id}/cancel", post(cancel_task))
         .route("/api/tasks/{id}/retry", post(retry_task))
@@ -336,22 +336,19 @@ async fn list_tasks(State(state): State<HttpState>) -> Result<Json<Vec<TaskSumma
         .map_err(ApiError::application)
 }
 
-async fn submit_task(
-    State(state): State<HttpState>,
-    payload: Result<Json<SubmitTaskParams>, JsonRejection>,
-) -> Result<Json<TaskCreatedResult>, ApiError> {
-    let Json(params) = payload.map_err(ApiError::json)?;
-    state
-        .application
-        .tasks()
-        .submit_task(params)
-        .await
-        .map(|task_id| {
-            Json(TaskCreatedResult {
-                task_id: task_id.to_string(),
-            })
-        })
-        .map_err(ApiError::application)
+/// `POST /api/tasks` was removed: only agents create tasks (ADR-0012). Old
+/// callers learn what to do instead for one migration release; after that
+/// the route answers like any other unsupported method.
+async fn task_creation_removed() -> Response {
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [(axum::http::header::ALLOW, "GET")],
+        Json(ApiErrorBody {
+            code: ProtocolErrorCode::MethodNotFound,
+            message: format!("POST /api/tasks was removed: {TASKS_COME_FROM_AGENTS}"),
+        }),
+    )
+        .into_response()
 }
 
 async fn get_task(
@@ -653,16 +650,21 @@ mod tests {
         http_status.uptime_secs = 0;
         assert_eq!(tcp_status, http_status);
 
-        let params = SubmitTaskParams::new("controller conformance", ["README.md"], "test");
-        let Json(created) = submit_task(State(state.clone()), Ok(Json(params)))
+        let created = application
+            .create_test_task(koteli_application::daemon::TaskRequest::new(
+                "controller conformance",
+                ["README.md"],
+                "test",
+            ))
             .await
-            .unwrap();
+            .unwrap()
+            .to_string();
         let tcp_task = dispatch_request(
             &RequestEnvelope::new(
                 2,
                 RpcMethod::GetTask.to_string(),
                 serde_json::to_value(TaskIdParams {
-                    task_id: created.task_id.clone(),
+                    task_id: created.clone(),
                 })
                 .unwrap(),
             ),
@@ -670,9 +672,7 @@ mod tests {
         )
         .await;
         let tcp_task: TaskSummary = decode_result(tcp_task);
-        let Json(http_task) = get_task(State(state), Path(created.task_id.clone()))
-            .await
-            .unwrap();
+        let Json(http_task) = get_task(State(state), Path(created.clone())).await.unwrap();
         assert_eq!(tcp_task.id, http_task.id);
         assert_eq!(tcp_task.description, http_task.description);
         assert_eq!(tcp_task.kind, http_task.kind);
@@ -859,6 +859,34 @@ mod tests {
         let mut response = String::new();
         stream.read_to_string(&mut response).await.unwrap();
         response
+    }
+
+    #[tokio::test]
+    async fn creating_a_task_is_refused_with_guidance() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let (shutdown_tx, shutdown) = watch::channel(false);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve_http(
+            listener,
+            application.clone(),
+            test_support::token(),
+            shutdown,
+        ));
+
+        let body = r#"{"description":"work","targets":["src/lib.rs"],"kind":"implement"}"#;
+        let refused = raw_json_post(address, "/api/tasks", body).await;
+        assert!(refused.starts_with("HTTP/1.1 405"), "{refused}");
+        assert!(
+            refused.to_ascii_lowercase().contains("allow: get"),
+            "{refused}"
+        );
+        assert!(refused.contains("tasks are created by agents"), "{refused}");
+        assert!(application.tasks().list_tasks().await.unwrap().is_empty());
+
+        shutdown_tx.send(true).unwrap();
+        server.await.unwrap().unwrap();
+        runtime.shutdown().await.unwrap();
     }
 
     #[tokio::test]
@@ -1123,6 +1151,18 @@ mod tests {
             .collect()
     }
 
+    /// Operations the document marks deprecated: removed routes that answer
+    /// 405 with guidance for one migration release.
+    fn removed_routes() -> std::collections::BTreeSet<(String, String)> {
+        let spec: serde_json::Value = serde_json::from_str(OPENAPI).unwrap();
+        documented_routes()
+            .into_iter()
+            .filter(|(method, path)| {
+                spec["paths"][path][method.to_lowercase()]["deprecated"] == serde_json::json!(true)
+            })
+            .collect()
+    }
+
     #[test]
     fn the_openapi_document_lists_exactly_the_served_routes() {
         let declared = declared_routes();
@@ -1168,13 +1208,20 @@ mod tests {
             shutdown,
         ));
 
+        let removed = removed_routes();
+        assert!(removed.contains(&("POST".into(), "/api/tasks".into())));
         for (method, path) in documented_routes() {
+            let is_removed = removed.contains(&(method.clone(), path.clone()));
             let path = path.replace("{id}", "not-a-task-id");
             let status = raw_status(address, &method, &path, &[BEARER]).await;
             assert!(
                 status.starts_with("HTTP/1.1 "),
                 "{method} {path}: {status:?}"
             );
+            if is_removed {
+                assert!(status.contains(" 405 "), "{method} {path}: {status}");
+                continue;
+            }
             assert!(
                 !status.contains(" 404 ") && !status.contains(" 405 "),
                 "{method} {path}: {status}"

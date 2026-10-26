@@ -26,7 +26,7 @@ pub struct Cli {
 
 #[derive(clap::Subcommand)]
 pub enum Command {
-    /// Manage tasks (create, list, status, cancel, retry)
+    /// Watch and control agent-created tasks (list, status, cancel, retry)
     Task(commands::task::TaskCommand),
 
     /// Manage agents (list, inspect, kill)

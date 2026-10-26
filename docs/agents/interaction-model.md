@@ -48,11 +48,11 @@ then N bytes of UTF-8 JSON decoded as `RequestEnvelope`/`ResponseEnvelope`.
 
 ```json
 // Request
-{ "id": 1, "method": "submit_task",
-  "params": { "description": "...", "targets": ["..."], "kind": "implement" },
+{ "id": 1, "method": "get_task",
+  "params": { "task_id": "task-0193..." },
   "protocol_version": 1 }
 // Response
-{ "id": 1, "result": { "task_id": "task_abc123" }, "protocol_version": 1 }
+{ "id": 1, "result": { "id": "task-0193...", "state": "Running", ... }, "protocol_version": 1 }
 ```
 
 Errors carry `error` instead of `result` plus an optional stable
@@ -80,10 +80,14 @@ decode as loopback schema 0.
 
 ### Supported Methods
 
+Only agents create tasks ([ADR-0012](../adr/0012-sessions-own-orchestration.md)),
+so no method creates one: a chat turn delegates work as tasks. The removed
+`submit_task` answers `method_not_found` with guidance for one migration
+release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
+
 | Method | Params | Returns |
 |--------|--------|---------|
 | `authenticate` | `token`; first request on every connection | `authenticated` |
-| `submit_task` | `description`, `targets`, `kind` | `task_id` |
 | `list_tasks` | — | `Vec<TaskSummary>` |
 | `get_task` | `task_id` | `TaskSummary` |
 | `cancel_task` | `task_id` | `cancelled` |
@@ -138,8 +142,7 @@ an incomplete history as complete — then resume from exactly
 Scripted and interactive use:
 
 ```
-Task Management:
-  koteli-cli task create <description> --targets <targets> [--kind] [--connect]
+Task Management (tasks come from agents; `task create` was removed):
   koteli-cli task list | koteli-cli task status <task-id>
   koteli-cli task cancel <task-id> | koteli-cli task retry <task-id>
 
@@ -297,7 +300,7 @@ failures and backpressure.
   worker ([node graph](../operations/node-graph.md#tui-koteli))
 
 Keys: `j/k` navigate, `Enter` detail, `Esc` back, `r` refresh snapshot,
-`c` cancel, `t` retry, `i` chat, `n` submit form, `q` quit. Views track
+`c` cancel, `t` retry, `i` chat, `q` quit. Views track
 daemon snapshots over the supervised connection (reconnect on drop); chat
 sessions persist as versioned transactional index/message/archive records
 with startup recovery (see the [0.1.0 compatibility migration
@@ -356,9 +359,9 @@ connection; `koteli-client` does this itself, reading the token from
 
 | Method | Route | Description |
 |--------|-------|-------------|
-| GET | `/` | SPA dashboard (task list/detail/submit, agent canvas and pane; REST + SSE push) |
+| GET | `/` | SPA dashboard (sessions, task list/detail, agent canvas and pane; REST + SSE push) |
 | GET | `/graph.js` | The dashboard's agent graph model |
-| GET/POST | `/api/tasks` | List / submit (`description`, `kind`, `targets`) |
+| GET | `/api/tasks` | List task summaries (`POST` answers 405 with guidance: only agents create tasks) |
 | GET | `/api/tasks/{id}` | One task summary |
 | POST | `/api/tasks/{id}/cancel`, `/retry` | Cancel / retry |
 | POST | `/api/agents/{id}/steer` | Steer a running worker; the body is the `steer` value of `agent.steer` |

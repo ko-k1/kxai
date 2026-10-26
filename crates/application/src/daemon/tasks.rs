@@ -6,7 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use koteli_core::repository::validate_workspace_path;
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
-use koteli_protocol::{SubmitTaskParams, TaskSummary};
+use koteli_protocol::TaskSummary;
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{
     ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
@@ -14,6 +14,36 @@ use koteli_shared::task::{
 use tracing::info;
 
 use super::DaemonApplicationError;
+
+/// A task an agent asks for: what delegation validates into a [`Task`].
+/// Only agents create tasks (ADR-0012), so no transport accepts one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaskRequest {
+    pub description: String,
+    pub targets: Vec<String>,
+    pub kind: String,
+    /// The agent profile the task's worker runs with.
+    pub profile: Option<String>,
+    pub retry_limit: Option<u8>,
+}
+
+impl TaskRequest {
+    pub fn new<D, T, K, I>(description: D, targets: I, kind: K) -> Self
+    where
+        D: Into<String>,
+        T: Into<String>,
+        K: Into<String>,
+        I: IntoIterator<Item = T>,
+    {
+        Self {
+            description: description.into(),
+            targets: targets.into_iter().map(Into::into).collect(),
+            kind: kind.into(),
+            profile: None,
+            retry_limit: None,
+        }
+    }
+}
 
 #[async_trait]
 pub trait RuntimeTaskApi: Send + Sync {
@@ -54,19 +84,6 @@ impl TaskService {
 
     pub fn with_runtime(runtime: Arc<dyn RuntimeTaskApi>) -> Self {
         Self { runtime }
-    }
-
-    pub async fn submit_task(
-        &self,
-        params: SubmitTaskParams,
-    ) -> Result<TaskId, DaemonApplicationError> {
-        let task = build_task(params)?;
-        let task_id = task.id;
-        info!("daemon application submitting task: {task_id}");
-        self.runtime
-            .submit_task(task)
-            .await
-            .map_err(|error| map_runtime_error("submit task", error))
     }
 
     pub async fn list_tasks(&self) -> Result<Vec<TaskSummary>, DaemonApplicationError> {
@@ -132,7 +149,7 @@ impl TaskService {
     }
 }
 
-pub fn build_task(params: SubmitTaskParams) -> Result<Task, DaemonApplicationError> {
+pub fn build_task(params: TaskRequest) -> Result<Task, DaemonApplicationError> {
     let description = params.description.trim().to_owned();
     if description.is_empty() {
         return Err(DaemonApplicationError::InvalidInput(
@@ -179,7 +196,7 @@ pub fn build_task(params: SubmitTaskParams) -> Result<Task, DaemonApplicationErr
         budget.max_retries = retry_limit;
     }
     let agent_profile = params
-        .llm_provider
+        .profile
         .map(|profile| profile.trim().to_owned())
         .filter(|profile| !profile.is_empty());
 
@@ -333,19 +350,14 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn typed_submission_constructs_expected_task() {
-        let runtime = Arc::new(FakeRuntime::default());
-        let service = TaskService::with_runtime(runtime.clone());
-        let mut params = SubmitTaskParams::new(" Fix bug ", ["src/lib.rs"], "FIX");
-        params.llm_provider = Some("build".into());
+    #[test]
+    fn a_request_builds_the_expected_task() {
+        let mut params = TaskRequest::new(" Fix bug ", ["src/lib.rs"], "FIX");
+        params.profile = Some("build".into());
         params.retry_limit = Some(5);
 
-        let task_id = service.submit_task(params).await.unwrap();
-        let submitted = runtime.submitted.lock().unwrap();
-        let task = submitted.first().unwrap();
+        let task = build_task(params).unwrap();
 
-        assert_eq!(task.id, task_id);
         assert_eq!(task.description, "Fix bug");
         assert_eq!(task.kind, "fix");
         assert_eq!(task.agent_profile.as_deref(), Some("build"));
@@ -363,7 +375,7 @@ mod tests {
             ".KOTELI/Store/blob",
             "./.koteli/store/blob",
         ] {
-            let error = build_task(SubmitTaskParams::new("work", [target], "fix")).unwrap_err();
+            let error = build_task(TaskRequest::new("work", [target], "fix")).unwrap_err();
             assert!(matches!(error, DaemonApplicationError::InvalidInput(_)));
         }
     }
@@ -372,7 +384,7 @@ mod tests {
     fn typed_submission_accepts_ordinary_repository_targets() {
         for target in ["src/lib.rs", "./src/lib.rs", ".koteli/koteli.toml", "docs/"] {
             assert!(
-                build_task(SubmitTaskParams::new("work", [target], "fix")).is_ok(),
+                build_task(TaskRequest::new("work", [target], "fix")).is_ok(),
                 "{target} must be accepted"
             );
         }
@@ -382,8 +394,8 @@ mod tests {
     async fn retry_preserves_execution_contract_with_fresh_identity() {
         let runtime = Arc::new(FakeRuntime::default());
         let service = TaskService::with_runtime(runtime.clone());
-        let original_id = service
-            .submit_task(SubmitTaskParams::new("work", ["src/lib.rs"], "implement"))
+        let original_id = runtime
+            .submit_task(build_task(TaskRequest::new("work", ["src/lib.rs"], "implement")).unwrap())
             .await
             .unwrap();
 
@@ -402,7 +414,7 @@ mod tests {
         let runtime = Arc::new(FakeRuntime::default());
         let service = TaskService::with_runtime(runtime.clone());
         let mut original =
-            build_task(SubmitTaskParams::new("work", ["src/lib.rs"], "implement")).unwrap();
+            build_task(TaskRequest::new("work", ["src/lib.rs"], "implement")).unwrap();
         original.session = Some("conversation-1".into());
         let original_id = original.id;
         runtime.tasks.write().await.insert(original_id, original);

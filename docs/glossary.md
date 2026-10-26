@@ -84,7 +84,7 @@ session index.
 clients send it first on every connection; the HTTP API takes it as a bearer
 token or a session cookie set by a `koteli-cli dashboard` link. See ADR-0009.
 
-**CLI** — Command-line interface for interacting with the system (`koteli-cli chat`, `koteli-cli task list`, `koteli-cli status`, etc.). `koteli-cli task create` exists today and is removed by [ADR-0012](adr/0012-sessions-own-orchestration.md).
+**CLI** — Command-line interface for interacting with the system (`koteli-cli chat`, `koteli-cli task list`, `koteli-cli status`, etc.). `koteli-cli task create` was removed by [ADR-0012](adr/0012-sessions-own-orchestration.md): only agents create tasks.
 
 **Code Graph** — The daemon's in-memory, syntactic index of a project's Rust
 files (`koteli-semantic`, served by `koteli-application::code_graph`): where

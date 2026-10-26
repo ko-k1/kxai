@@ -9,13 +9,16 @@ reading_order: 12
 
 # ADR-0012: Sessions Own the Orchestration; Tasks Come Only from Agents
 
-Status: **Accepted decision; Partial behavior** as of 2026-10-24. Decisions
-1, 2, and 4 are built. S1: tasks record their session, children and retries
+Status: **Accepted decision; Current behavior** as of 2026-10-26. All four
+decisions are built. S1: tasks record their session, children and retries
 inherit it, and task lists name it and nest children. S2: the TUI and the
 dashboard draw a graph per session rooted at its chat agent (interruptible
 and askable from the TUI, view-only on the web), and the all-agents view
-groups agents under their sessions. Decision 3 is Future: humans still
-create tasks directly. The work is planned in
+groups agents under their sessions. S3: every human task-creation path is
+removed, with guidance for old callers for one release
+([migration guide](../migrations/2026-10-session-owned-tasks.md)). Open:
+scripts have no non-interactive way to ask the daemon's chat. The work was
+planned in
 [`.agents/plans/2026-10-22-session-graph.md`](../../.agents/plans/2026-10-22-session-graph.md)
 (S1–S3), and [`dev/gaps.md`](../../dev/gaps.md#sessions-and-task-ownership-adr-0012)
 tracks each part until it ships.

@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use koteli_core::chat::ChatBackend;
 use koteli_protocol::{
     ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatSessionDelta,
-    ChatSessionStartResult, DaemonStatusResult, SubmitTaskParams, TaskSummary,
+    ChatSessionStartResult, DaemonStatusResult, TaskSummary,
 };
 use koteli_shared::event::EventRecord;
 use koteli_shared::id::{AgentId, TaskId};
@@ -17,14 +17,8 @@ mod local;
 pub use daemon::DaemonGateway;
 pub use local::LocalGateway;
 
-pub struct SubmittedTask {
-    pub task_id: TaskId,
-    pub events: Box<dyn EventSubscription + Send>,
-}
-
 #[async_trait]
 pub trait TaskGateway: Send {
-    async fn submit_task(&mut self, params: SubmitTaskParams) -> CliResult<SubmittedTask>;
     async fn list_tasks(&mut self) -> CliResult<Vec<TaskSummary>>;
     async fn get_task(&mut self, task_id: &TaskId) -> CliResult<TaskSummary>;
     async fn cancel_task(&mut self, task_id: &TaskId) -> CliResult<()>;

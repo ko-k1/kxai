@@ -31,7 +31,6 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         KeyCode::Char('j') | KeyCode::Down => dispatch(app, Action::MoveNext),
         KeyCode::Char('k') | KeyCode::Up => dispatch(app, Action::MovePrevious),
         KeyCode::Enter => dispatch(app, Action::ActivateSelection),
-        KeyCode::Char('n') => dispatch(app, Action::OpenSubmit),
         KeyCode::Char('r') => dispatch(app, Action::RefreshTasks),
         KeyCode::Char('c') | KeyCode::Delete => dispatch(app, Action::CancelCurrentTask),
         KeyCode::Char('t') => dispatch(app, Action::RetryCurrentTask),

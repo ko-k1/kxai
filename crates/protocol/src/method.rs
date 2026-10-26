@@ -7,8 +7,6 @@ pub enum RpcMethod {
     /// Prove the caller may use this daemon; the first request on every
     /// connection.
     Authenticate,
-    /// Submit a new task.
-    SubmitTask,
     /// List task summaries.
     ListTasks,
     /// Fetch one task summary.
@@ -67,7 +65,6 @@ impl RpcMethod {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Authenticate => "authenticate",
-            Self::SubmitTask => "submit_task",
             Self::ListTasks => "list_tasks",
             Self::GetTask => "get_task",
             Self::CancelTask => "cancel_task",
@@ -103,6 +100,21 @@ impl fmt::Display for RpcMethod {
     }
 }
 
+/// What to do instead of creating a task directly: only agents create tasks
+/// (ADR-0012). Old callers of every removed creation path are told this.
+pub const TASKS_COME_FROM_AGENTS: &str = "tasks are created by agents: ask for the work in a \
+     chat (the `koteli` TUI), and its agent delegates it as tasks";
+
+/// Guidance for a method an earlier protocol had and this one removed. The
+/// daemon answers such a call with it for one migration release; after that
+/// the method is simply unknown.
+pub fn removed_method_guidance(method: &str) -> Option<String> {
+    match method {
+        "submit_task" => Some(format!("submit_task was removed: {TASKS_COME_FROM_AGENTS}")),
+        _ => None,
+    }
+}
+
 /// The request envelope contained an RPC method unknown to this protocol build.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("unknown RPC method {0:?}")]
@@ -114,7 +126,6 @@ impl FromStr for RpcMethod {
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value {
             "authenticate" => Ok(Self::Authenticate),
-            "submit_task" => Ok(Self::SubmitTask),
             "list_tasks" => Ok(Self::ListTasks),
             "get_task" => Ok(Self::GetTask),
             "cancel_task" => Ok(Self::CancelTask),
@@ -153,7 +164,6 @@ mod tests {
     fn method_names_preserve_existing_wire_spellings() {
         for method in [
             RpcMethod::Authenticate,
-            RpcMethod::SubmitTask,
             RpcMethod::ListTasks,
             RpcMethod::GetTask,
             RpcMethod::CancelTask,
@@ -182,5 +192,16 @@ mod tests {
         ] {
             assert_eq!(method.as_str().parse::<RpcMethod>().unwrap(), method);
         }
+    }
+
+    #[test]
+    fn task_submission_is_removed_with_guidance() {
+        assert!("submit_task".parse::<RpcMethod>().is_err());
+        let guidance = super::removed_method_guidance("submit_task").unwrap();
+        assert!(
+            guidance.contains("tasks are created by agents"),
+            "{guidance}"
+        );
+        assert!(super::removed_method_guidance("list_tasks").is_none());
     }
 }

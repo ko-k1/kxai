@@ -22,5 +22,10 @@ toml.workspace = true
 dotenvy.workspace = true
 uuid.workspace = true
 
+[features]
+# Lets other crates' tests start a task as a delegating agent would
+# (`DaemonApplication::create_test_task`); no production build enables it.
+test-support = []
+
 [dev-dependencies]
 tempfile.workspace = true

@@ -109,8 +109,10 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 | Graph per session | 🟢 Done | TUI `/graph` and Ctrl+G open the chat's session graph; the dashboard sidebar lists sessions; the overview groups agents under one root per session (S2). |
 | Chat agent as the root card | 🟢 Done | A synthetic root card per session, built from the task list; no chat-turn event exists, so outside the TUI that runs the chat its state is derived from its tasks (S2). |
 | Steering the root (interrupt the turn, ask the chat) | 🟢 Done | TUI: Alt+i interrupts the turn, Tab goes to the chat's composer, when that TUI runs the chat. The web root card is view-only (S2). |
-| Only agents create tasks | ❌ Not started | Humans still create tasks through eight paths: `submit_task` RPC, `POST /api/tasks`, dashboard `+ New`, client `submit_task`, CLI `task create` (daemon and local), TUI submit form, GUI submit form (S3). |
-| Migration guide for the removal | ❌ Not started | `docs/migrations/` has only the phase-12 guide (S3). |
+| Only agents create tasks | 🟢 Done | All eight human paths are removed (`submit_task` RPC, `POST /api/tasks`, dashboard `+ New`, client `submit_task`, CLI `task create`, TUI and GUI forms); old callers get guidance for one release, and `scripts/check_dependency_boundaries.py` keeps task creation out of `apps/` and `crates/client` (S3). |
+| Migration guide for the removal | 🟢 Done | `docs/migrations/2026-10-session-owned-tasks.md` (S3). |
+| Asking for work without a terminal | ❌ Not started | `koteli-cli chat` is interactive and self-contained, so scripts cannot ask the daemon's chat for work; the only way in is a chat in the TUI. |
+| Removed-path guidance | 🟡 Partial | The guidance errors are meant to last one migration release; nothing yet marks when to drop them. |
 
 ## Workflow Pipeline (aspirational: docs/core/workflow.md)
 
@@ -175,7 +177,7 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 | Component | Status | Reality |
 |-----------|--------|---------|
 | `tracing` spans + structured logging | 🟢 Done | INFO/ERROR spans at key lifecycle points. |
-| Daemon HTTP dashboard | 🟢 Done | SPA with task list + detail + submit form. |
+| Daemon HTTP dashboard | 🟢 Done | SPA with session list, task list + detail, and the agent canvas; no task creation (ADR-0012). |
 | Agent tree visualization | 🟡 Partial | The TUI renders a task-scoped live node graph; web and GUI renderers and a canonical shared graph store remain Future. |
 | Per-agent metrics (tokens, latency, etc.) | 🟡 Partial | `AIThinkCompleted` carries token_usage + latency_ms. No aggregation or query API. |
 | Reasoning log viewer | 🟡 Partial | CLI trace/log and TUI task/graph surfaces expose selected event reasoning; there is no dedicated queryable reasoning-log product. |
@@ -233,8 +235,7 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 | Component | Status | Reality |
 |-----------|--------|---------|
 | `koteli` (default — chat) | 🟢 Done | Opens interactive chat with mock provider. |
-| `koteli task create` (self-contained) | 🟢 Done | Shared local gateway flow with subscribe-before-submit, timeout, filtering, and owned shutdown. |
-| `koteli task create --connect` | 🟢 Done | Same use case through the typed daemon gateway. |
+| `koteli task create` | ⛔ Removed | Removed by ADR-0012; old invocations print guidance and exit 2 for one release. |
 | `koteli chat` (explicit) | 🟢 Done | Interactive readline session. |
 | `koteli start` (daemon mode) | 🟢 Done | Loop with heartbeat + ctrl-c. |
 | `koteli task list/status/cancel/retry` | 🟢 Done | Typed gateway operations with validated IDs and text/JSON output. |

@@ -22,11 +22,9 @@ cargo run -p koteli-cli
 
 # Or explicitly: cargo run -p koteli-cli -- chat
 
-# Submit a task via CLI (power users / scripting)
-cargo run -p koteli-cli -- task create "test task" --targets src/main.rs
-
-# Submit to an already running daemon
-cargo run -p koteli-cli -- task create "test task" --targets src/main.rs --connect
+# Tasks come from agents: ask a chat in the TUI (`cargo run -p koteli`),
+# and its agent delegates the work. Watch and control them from the CLI:
+cargo run -p koteli-cli -- task list
 
 # Machine-readable output (trace and log use NDJSON; chat/start are text-only)
 cargo run -p koteli-cli -- --output json status

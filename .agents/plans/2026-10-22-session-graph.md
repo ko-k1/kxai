@@ -148,3 +148,21 @@ from chat, through the TUI in tmux and the dashboard in headless Chromium.
   graph and the overview (2 roots, 8 cards), the root pane had no composer,
   no page errors. Live checks need a scratch `HOME`: the daemon reads
   profiles only from `HOME/.koteli`. Next: S3.
+- 2026-10-26 — S3 built. Changes from the draft:
+  - The removed RPC answers with the existing `method_not_found` code plus
+    guidance, not a new code: old clients cannot parse an unknown code.
+  - `SubmitTaskParams` became the application's `TaskRequest` (no serde,
+    only the fields `build_task` reads). Tests start tasks through
+    `DaemonApplication::create_test_task` behind a `test-support` feature.
+  - `task create` parses any old invocation (hidden), so old flags still
+    reach the guidance. `commands/task/args.rs`, which only mapped those
+    flags, was deleted with it; it was not on the approved list.
+  - The draft's "scripts use `koteli-cli chat` with a prompt" was wrong:
+    that command takes no prompt and runs self-contained. The guide and the
+    gaps say scripts have no replacement yet.
+  - The ConPTY scenarios' `[n] new` waits were already stale (that hint
+    shows only in developer mode) and now wait for the list's title.
+  Verified: protocol, application, kotelid, client, CLI (unit and binary),
+  TUI 630, GUI 24 (project flake), bun 41. Both rewritten acceptance
+  scenarios pass on Linux through portable-pty with the harness's isolated
+  `HOME` (not run on Windows ConPTY).
