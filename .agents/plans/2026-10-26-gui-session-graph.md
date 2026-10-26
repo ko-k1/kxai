@@ -90,3 +90,4 @@ format changes.
 ## Progress log
 
 - 2026-10-26 — drafted on `feat/gui-session-graph`. Next: agreement.
+- 2026-10-26 — agreed: three PRs, G1 first. G1 built: `koteli-graph` holds the store, `apply`, and `tree_slots`; the TUI wraps it (`Deref`) and clears its selection when the store drops a node. Verified: TUI 630 tests before, 622 after with 9 moved out and 1 added; `koteli-graph` 11; gate passed. Next: G2.
