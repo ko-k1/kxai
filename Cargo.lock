@@ -3531,6 +3531,7 @@ dependencies = [
  "koteli-application",
  "koteli-client",
  "koteli-core",
+ "koteli-graph",
  "koteli-protocol",
  "koteli-shared",
  "portable-pty",
@@ -3649,6 +3650,15 @@ dependencies = [
  "thiserror 2.0.19",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "koteli-graph"
+version = "0.1.0"
+dependencies = [
+ "koteli-protocol",
+ "koteli-shared",
+ "uuid",
 ]
 
 [[package]]

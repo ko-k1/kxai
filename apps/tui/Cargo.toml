@@ -11,6 +11,7 @@ phase0-baseline = []
 koteli-shared = { path = "../../crates/shared" }
 koteli-protocol = { path = "../../crates/protocol" }
 koteli-client = { path = "../../crates/client" }
+koteli-graph = { path = "../../crates/graph" }
 koteli-application = { path = "../../crates/application" }
 koteli-core = { path = "../../crates/core" }
 ratatui = "0.30"

@@ -278,6 +278,9 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **One agent graph model for the Rust clients** (`crates/graph`, `apps/tui/src/model/graph.rs`):
+  the TUI's agent nodes, session roots, event handling, and tree placement move into the pure
+  `koteli-graph` crate, for the GUI's graph to share. The TUI behaves as before.
 - **The TUI status bar is one row unless developer mode is on** (`apps/tui/src/view/status_bar.rs`,
   `apps/tui/src/app/config.rs`, `apps/tui/src/update/chat.rs`): the directory and git branch
   moved to the left end of the context-meter row, and the row below with the daemon

@@ -65,19 +65,14 @@ impl DaemonHandle {
                     continue;
                 }
             };
+            // Agent events build the graph, and a task's end settles its
+            // nodes, as the web does.
+            tasks.graph.apply(&frame.event.event);
             match &frame.event.event {
                 Event::TaskCreated(_)
                 | Event::TaskStarted(_)
                 | Event::TaskCompleted(_, _)
                 | Event::TaskFailed(_, _) => {
-                    // A task's end settles its graph nodes, as the web does.
-                    match &frame.event.event {
-                        Event::TaskCompleted(task_id, result) => {
-                            tasks.graph.settle_task(*task_id, result.is_err());
-                        }
-                        Event::TaskFailed(task_id, _) => tasks.graph.settle_task(*task_id, true),
-                        _ => {}
-                    }
                     self.auto_refresh_now();
                 }
                 Event::AIThinkStarted { .. } => {
@@ -93,49 +88,13 @@ impl DaemonHandle {
                     let reasoning = frame.event.reasoning.as_deref().unwrap_or("").to_string();
                     tasks.finish_thinking(reasoning);
                 }
-                Event::AgentNodeSpawned {
-                    id,
-                    parent_id,
-                    label,
-                    task_id,
-                } => {
-                    tasks
-                        .graph
-                        .add_node(*id, *parent_id, label, &task_id.to_string());
-                }
-                Event::AgentNodeThinking { id, step, .. } => {
-                    tasks.graph.add_thinking_step(*id, step);
-                }
-                Event::AgentNodeToolCall {
-                    id,
-                    tool,
-                    args,
-                    result,
-                    ..
-                } => {
-                    tasks.graph.add_tool_call(*id, tool, args, result);
-                }
-                Event::AgentNodeOutput { id, summary, .. } => {
-                    tasks.graph.set_output(*id, summary);
-                }
-                Event::AgentNodeMessage {
-                    id, role, content, ..
-                } => {
-                    tasks.graph.add_message(*id, *role, content);
-                }
-                Event::AgentNodeControl { id, mode, .. } => {
-                    tasks.graph.set_control(*id, *mode);
-                }
-                Event::AgentNodeApproval {
-                    id,
-                    call_id,
-                    tool,
-                    args,
-                    state,
-                    ..
-                } => {
-                    tasks.graph.set_approval(*id, call_id, tool, args, *state);
-                }
+                Event::AgentNodeSpawned { .. }
+                | Event::AgentNodeThinking { .. }
+                | Event::AgentNodeToolCall { .. }
+                | Event::AgentNodeOutput { .. }
+                | Event::AgentNodeMessage { .. }
+                | Event::AgentNodeControl { .. }
+                | Event::AgentNodeApproval { .. } => {}
                 _ => {
                     let s = frame
                         .event

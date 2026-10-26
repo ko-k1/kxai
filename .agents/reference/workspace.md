@@ -8,6 +8,7 @@
 | `crates/core/` | `koteli-core` | deterministic domain and ports |
 | `crates/protocol/` | `koteli-protocol` | RPC method IDs, frame codec, wire DTOs |
 | `crates/client/` | `koteli-client` | typed `DaemonClient` and endpoint discovery |
+| `crates/graph/` | `koteli-graph` | pure agent graph model shared by the TUI and GUI |
 | `crates/infrastructure/` | `koteli-infrastructure` | concrete adapters: model, repository, tools, process, validation, workflow |
 | `crates/agents/` | `koteli-agents` | worker and coordinator behavior |
 | `crates/application/` | `koteli-application` | cross-layer composition: profiles, backends, daemon services |

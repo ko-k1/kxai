@@ -10,12 +10,13 @@ solely in that package's tests.
 
 | Package | Production | Dev-only |
 |---|---|---|
-| `koteli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-protocol`, `koteli-shared` | _(none)_ |
+| `koteli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-graph`, `koteli-protocol`, `koteli-shared` | _(none)_ |
 | `koteli-agents` | `koteli-core`, `koteli-shared` | _(none)_ |
 | `koteli-application` | `koteli-agents`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-semantic`, `koteli-shared` | _(none)_ |
 | `koteli-cli` | `koteli-application`, `koteli-client`, `koteli-core`, `koteli-infrastructure`, `koteli-protocol`, `koteli-shared` | _(none)_ |
 | `koteli-client` | `koteli-protocol`, `koteli-shared` | _(none)_ |
 | `koteli-core` | `koteli-shared` | _(none)_ |
+| `koteli-graph` | `koteli-protocol`, `koteli-shared` | _(none)_ |
 | `koteli-gui` | `koteli-client`, `koteli-protocol`, `koteli-shared` | _(none)_ |
 | `koteli-infrastructure` | `koteli-core`, `koteli-shared` | _(none)_ |
 | `koteli-protocol` | `koteli-shared` | _(none)_ |
@@ -31,6 +32,7 @@ graph TD
     koteli_cli["koteli-cli"]
     koteli_client["koteli-client"]
     koteli_core["koteli-core"]
+    koteli_graph["koteli-graph"]
     koteli_gui["koteli-gui"]
     koteli_infrastructure["koteli-infrastructure"]
     koteli_protocol["koteli-protocol"]
@@ -40,6 +42,7 @@ graph TD
     koteli_application --> koteli
     koteli_client --> koteli
     koteli_core --> koteli
+    koteli_graph --> koteli
     koteli_protocol --> koteli
     koteli_shared --> koteli
     koteli_core --> koteli_agents
@@ -59,6 +62,8 @@ graph TD
     koteli_protocol --> koteli_client
     koteli_shared --> koteli_client
     koteli_shared --> koteli_core
+    koteli_protocol --> koteli_graph
+    koteli_shared --> koteli_graph
     koteli_client --> koteli_gui
     koteli_protocol --> koteli_gui
     koteli_shared --> koteli_gui

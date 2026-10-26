@@ -1,0 +1,9 @@
+[package]
+name = "koteli-graph"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+koteli-shared = { path = "../shared" }
+koteli-protocol = { path = "../protocol" }
+uuid.workspace = true

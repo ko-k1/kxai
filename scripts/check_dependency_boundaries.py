@@ -19,6 +19,9 @@ ALLOWED_INTERNAL_DEPENDENCIES: dict[str, set[str]] = {
     "koteli-protocol": {"koteli-shared"},
     "koteli-client": {"koteli-shared", "koteli-protocol"},
     "koteli-semantic": set(),
+    # WHY: the agent graph is client-side state that the TUI and the GUI
+    # share; it reads task summaries and events and nothing else.
+    "koteli-graph": {"koteli-shared", "koteli-protocol"},
     "koteli-infrastructure": {"koteli-shared", "koteli-core"},
     "koteli-agents": {"koteli-shared", "koteli-core"},
     "koteli-application": {
@@ -47,6 +50,7 @@ ALLOWED_INTERNAL_DEPENDENCIES: dict[str, set[str]] = {
         "koteli-core",
         "koteli-protocol",
         "koteli-client",
+        "koteli-graph",
         "koteli-application",
     },
     "koteli-gui": {"koteli-shared", "koteli-protocol", "koteli-client"},
@@ -124,6 +128,11 @@ RAW_RPC_METHOD_EXEMPTIONS = {
     ("crates/infrastructure/src/tools/web/readable.rs", '"subscribe"'),
 }
 SEMANTIC_IMPURE_API = re.compile(r"\b(?:std::fs|std::net|std::process|tokio)\b")
+# The graph model also stays free of any client's toolkit, so each client
+# renders it its own way.
+GRAPH_IMPURE_API = re.compile(
+    r"\b(?:std::fs|std::net|std::process|std::env|tokio|gpui|ratatui|crossterm)\b"
+)
 HUMAN_TASK_CREATION = re.compile(
     r"\b(?:submit_task|create_test_task|build_task|TaskRequest)\b"
 )
@@ -670,21 +679,40 @@ def semantic_boundary_errors() -> list[str]:
     parsing off the async runtime; the crate stays testable from strings.
     Its empty workspace-dependency set is enforced by the map above.
     """
+    return pure_crate_errors(
+        "semantic", SEMANTIC_IMPURE_API, "stays free of I/O and async runtimes"
+    )
+
+
+def graph_boundary_errors() -> list[str]:
+    """Keep the agent graph model pure: events and task summaries in,
+    nodes, views, and tree slots out; each client draws it.
+    """
+    return pure_crate_errors(
+        "graph",
+        GRAPH_IMPURE_API,
+        "stays free of I/O, async runtimes, and UI toolkits",
+    )
+
+
+def pure_crate_errors(
+    crate: str, impure_api: re.Pattern[str], promise: str
+) -> list[str]:
     errors: list[str] = []
-    semantic_root = ROOT / "crates" / "semantic" / "src"
-    for path in sorted(semantic_root.rglob("*.rs")):
+    crate_root = ROOT / "crates" / crate / "src"
+    for path in sorted(crate_root.rglob("*.rs")):
         if path.name == "tests.rs":
             continue
         source = path.read_text(encoding="utf-8")
         # WHY without comments: docs may name `tokio::test` or `std::fs`
         # while describing what the code recognizes or avoids.
         production_source = without_comments(production_part(source))
-        for match in SEMANTIC_IMPURE_API.finditer(production_source):
+        for match in impure_api.finditer(production_source):
             line = production_source.count("\n", 0, match.start()) + 1
             display_path = path.relative_to(ROOT).as_posix()
             errors.append(
-                f"{display_path}:{line} uses {match.group(0)}; koteli-semantic "
-                "stays free of I/O and async runtimes"
+                f"{display_path}:{line} uses {match.group(0)}; koteli-{crate} "
+                f"{promise}"
             )
     return errors
 
@@ -705,6 +733,7 @@ def main() -> int:
     errors.extend(gui_boundary_errors())
     errors.extend(port_implementation_errors())
     errors.extend(semantic_boundary_errors())
+    errors.extend(graph_boundary_errors())
 
     if errors:
         print("Dependency boundary violations:", file=sys.stderr)
