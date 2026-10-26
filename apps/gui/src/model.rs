@@ -4,9 +4,10 @@
 //! whole interaction model — threads, agent turns, approvals, tasks — is
 //! testable without GPUI, a runtime, or a daemon.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 
+use koteli_graph::{AgentGraph, GraphScope};
 use koteli_protocol::{
     ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction, ChatFailedTurn, ChatMessage,
     DaemonEndpoint, EventFrame, TaskSummary,
@@ -14,6 +15,9 @@ use koteli_protocol::{
 use koteli_shared::context::ContextManifest;
 use koteli_shared::event::Event;
 use koteli_shared::id::TaskId;
+use uuid::Uuid;
+
+use crate::graph::{CanvasLayout, CanvasState, Click, Point, arrange};
 
 pub const EVENT_HISTORY_CAPACITY: usize = 200;
 const THINKING_BUFFER_CAPACITY: usize = 800;
@@ -36,6 +40,13 @@ pub enum Nav {
     Chat(Option<ThreadId>),
     TaskList,
     TaskDetail(TaskId),
+    /// The agent graph: every session, one task, or one chat session.
+    Graph(GraphScope),
+}
+
+/// The graph view of a chat session, when its id is one a graph can name.
+pub fn session_scope(session: &str) -> Option<GraphScope> {
+    Uuid::parse_str(session).ok().map(GraphScope::Session)
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -454,6 +465,8 @@ pub enum Action {
     RetryTurn,
     /// Cancel the current thread's turn.
     StopTurn,
+    /// Cancel a thread's turn from wherever it shows, such as its graph.
+    StopThreadTurn(ThreadId),
     TurnStarted {
         thread_id: ThreadId,
         session_id: String,
@@ -478,6 +491,16 @@ pub enum Action {
     CancelTurnFinished(Result<(), String>),
     /// Expand or collapse one transcript item of the current thread.
     ToggleItem(usize),
+    /// The pointer went down on the graph canvas, in canvas coordinates.
+    GraphPress(Point),
+    /// The pointer moved with its button held.
+    GraphDrag(Point),
+    GraphRelease,
+    /// A wheel or touchpad delta over the graph canvas.
+    GraphScroll(Point),
+    /// Put every card of the current graph back where the layout places it.
+    GraphRelayout,
+    CloseGraphPane,
 }
 
 /// Not `PartialEq`: `ChatAgentStartParams` carries free-form JSON.
@@ -502,6 +525,20 @@ pub enum Effect {
     },
 }
 
+/// Where the task list's refresh stands.
+///
+/// WHY: task events arrive in bursts, and a replay from the start of the
+/// daemon's history sends hundreds; at most one refresh runs at a time, and
+/// events during it ask for one more.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum TaskRefresh {
+    #[default]
+    Idle,
+    Running,
+    /// Running, and the result will already be out of date.
+    Stale,
+}
+
 pub struct GuiModel {
     pub nav: Nav,
     pub connection: ConnectionStatus,
@@ -516,6 +553,13 @@ pub struct GuiModel {
     thinking_buffer: Option<String>,
     think_event_index: Option<usize>,
     pub showing_manual_dialog: bool,
+    /// Agents and sessions, rebuilt from the daemon's retained events.
+    pub graph: AgentGraph,
+    /// Per graph view, by [`canvas_key`].
+    canvases: HashMap<String, CanvasState>,
+    /// The card whose pane is open.
+    pub graph_pane: Option<String>,
+    task_refresh: TaskRefresh,
 }
 
 impl GuiModel {
@@ -533,6 +577,10 @@ impl GuiModel {
             thinking_buffer: None,
             think_event_index: None,
             showing_manual_dialog: false,
+            graph: AgentGraph::new(),
+            canvases: HashMap::new(),
+            graph_pane: None,
+            task_refresh: TaskRefresh::Idle,
         }
     }
 
@@ -550,7 +598,62 @@ impl GuiModel {
                 let id = task_id.to_string();
                 self.tasks.iter().find(|task| task.id == id)
             }
-            Nav::Chat(_) | Nav::TaskList => None,
+            Nav::Chat(_) | Nav::TaskList | Nav::Graph(_) => None,
+        }
+    }
+
+    /// A graph view's canvas, as the user left it.
+    pub fn canvas(&self, scope: GraphScope) -> Option<&CanvasState> {
+        self.canvases.get(&canvas_key(scope))
+    }
+
+    fn canvas_mut(&mut self, scope: GraphScope) -> &mut CanvasState {
+        self.canvases.entry(canvas_key(scope)).or_default()
+    }
+
+    /// Where a graph view's cards sit.
+    pub fn graph_layout(&self, scope: GraphScope) -> CanvasLayout {
+        match self.canvas(scope) {
+            Some(state) => arrange(&self.graph, scope, state),
+            None => arrange(&self.graph, scope, &CanvasState::default()),
+        }
+    }
+
+    /// Refresh the task list now, or once the running refresh ends.
+    fn refresh_tasks(&mut self) -> Vec<Effect> {
+        match self.task_refresh {
+            TaskRefresh::Idle => {
+                self.task_refresh = TaskRefresh::Running;
+                vec![Effect::RefreshTasks]
+            }
+            TaskRefresh::Running | TaskRefresh::Stale => {
+                self.task_refresh = TaskRefresh::Stale;
+                Vec::new()
+            }
+        }
+    }
+
+    /// Feed the graph; task changes refresh the task list, which names each
+    /// task's session.
+    fn apply_graph_event(&mut self, event: &Event) -> Vec<Effect> {
+        if let Some(evicted) = self.graph.apply(event) {
+            if self.graph_pane.as_deref() == Some(evicted.as_str()) {
+                self.graph_pane = None;
+            }
+            for canvas in self.canvases.values_mut() {
+                canvas.moved.remove(&evicted);
+            }
+        }
+        match event {
+            Event::TaskCreated(_)
+            | Event::TaskStarted(_)
+            | Event::TaskCompleted(_, _)
+            | Event::TaskFailed(_, _)
+                if self.is_connected() =>
+            {
+                self.refresh_tasks()
+            }
+            _ => Vec::new(),
         }
     }
 
@@ -685,24 +788,32 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             model.connection = ConnectionStatus::Connected;
             model.active_endpoint = Some(endpoint);
             model.connection_error = None;
+            // WHY a fresh graph: the subscription replays the daemon's
+            // retained events from the start, which would add every step
+            // again. Moved cards stay; agent ids do not change.
+            model.graph = AgentGraph::new();
+            model.graph.set_tasks(&tasks);
+            model.task_refresh = TaskRefresh::Idle;
             model.tasks = tasks;
             model.showing_manual_dialog = false;
             Vec::new()
         }
         Action::ConnectionFailed(error) | Action::EventStreamClosed(error) => {
             model.connection = ConnectionStatus::Disconnected;
+            model.task_refresh = TaskRefresh::Idle;
             model.active_endpoint = None;
             model.connection_error = Some(error);
             Vec::new()
         }
         Action::EventReceived(frame) => {
+            let effects = model.apply_graph_event(&frame.event.event);
             model.apply_event(frame);
-            Vec::new()
+            effects
         }
         Action::RequestRefresh => {
             if model.is_connected() {
                 model.operation_error = None;
-                vec![Effect::RefreshTasks]
+                model.refresh_tasks()
             } else {
                 model.operation_error = Some("Cannot refresh tasks while disconnected.".into());
                 Vec::new()
@@ -711,12 +822,19 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
         Action::TasksLoaded(result) => {
             match result {
                 Ok(tasks) => {
+                    model.graph.set_tasks(&tasks);
                     model.tasks = tasks;
                     model.operation_error = None;
                 }
                 Err(error) => model.operation_error = Some(format!("Refresh failed: {error}")),
             }
-            Vec::new()
+            let stale = model.task_refresh == TaskRefresh::Stale;
+            model.task_refresh = TaskRefresh::Idle;
+            if stale && model.is_connected() {
+                model.refresh_tasks()
+            } else {
+                Vec::new()
+            }
         }
         Action::RequestCancel(task_id) => {
             if model.is_connected() {
@@ -731,7 +849,7 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             match result {
                 Ok(()) => {
                     model.nav = Nav::TaskList;
-                    return vec![Effect::RefreshTasks];
+                    return model.refresh_tasks();
                 }
                 Err(error) => model.operation_error = Some(format!("Cancel failed: {error}")),
             }
@@ -750,13 +868,16 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             match result {
                 Ok(()) => {
                     model.nav = Nav::TaskList;
-                    return vec![Effect::RefreshTasks];
+                    return model.refresh_tasks();
                 }
                 Err(error) => model.operation_error = Some(format!("Retry failed: {error}")),
             }
             Vec::new()
         }
         Action::Navigate(nav) => {
+            if model.nav != nav {
+                model.graph_pane = None;
+            }
             model.nav = nav;
             model.operation_error = None;
             Vec::new()
@@ -822,20 +943,11 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             thread.push_notice(NoticeTone::Info, "Retrying the failed turn");
             vec![thread.start_params(Vec::new(), failed)]
         }
-        Action::StopTurn => {
-            let Some(thread) = model.current_thread_mut() else {
-                return Vec::new();
-            };
-            let session_id = match &thread.turn {
-                TurnPhase::Starting => None,
-                TurnPhase::Running { session_id } => Some(session_id.clone()),
-                TurnPhase::Idle | TurnPhase::Stopping { .. } => return Vec::new(),
-            };
-            thread.turn = TurnPhase::Stopping { session_id };
-            vec![Effect::CancelTurn {
-                conversation_id: thread.id.clone(),
-            }]
-        }
+        Action::StopTurn => match model.current_thread().map(|thread| thread.id.clone()) {
+            Some(thread_id) => stop_turn(model, &thread_id),
+            None => Vec::new(),
+        },
+        Action::StopThreadTurn(thread_id) => stop_turn(model, &thread_id),
         Action::TurnStarted {
             thread_id,
             session_id,
@@ -933,6 +1045,70 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             }
             Vec::new()
         }
+        Action::GraphPress(at) => {
+            if let Nav::Graph(scope) = model.nav {
+                let layout = model.graph_layout(scope);
+                let selected = model.graph_pane.clone();
+                model
+                    .canvas_mut(scope)
+                    .press(&layout, at, selected.as_deref());
+            }
+            Vec::new()
+        }
+        Action::GraphDrag(at) => {
+            if let Nav::Graph(scope) = model.nav {
+                model.canvas_mut(scope).drag_to(at);
+            }
+            Vec::new()
+        }
+        Action::GraphRelease => {
+            if let Nav::Graph(scope) = model.nav
+                && let Some(Click::Card(id)) = model.canvas_mut(scope).release()
+            {
+                model.graph_pane = Some(id);
+            }
+            Vec::new()
+        }
+        Action::GraphScroll(delta) => {
+            if let Nav::Graph(scope) = model.nav {
+                model.canvas_mut(scope).scroll(delta);
+            }
+            Vec::new()
+        }
+        Action::GraphRelayout => {
+            if let Nav::Graph(scope) = model.nav {
+                model.canvas_mut(scope).relayout();
+            }
+            Vec::new()
+        }
+        Action::CloseGraphPane => {
+            model.graph_pane = None;
+            Vec::new()
+        }
+    }
+}
+
+fn stop_turn(model: &mut GuiModel, thread_id: &str) -> Vec<Effect> {
+    let Some(thread) = model.thread_mut(thread_id) else {
+        return Vec::new();
+    };
+    let session_id = match &thread.turn {
+        TurnPhase::Starting => None,
+        TurnPhase::Running { session_id } => Some(session_id.clone()),
+        TurnPhase::Idle | TurnPhase::Stopping { .. } => return Vec::new(),
+    };
+    thread.turn = TurnPhase::Stopping { session_id };
+    vec![Effect::CancelTurn {
+        conversation_id: thread.id.clone(),
+    }]
+}
+
+/// One canvas per view, so each keeps its own placement and pan.
+fn canvas_key(scope: GraphScope) -> String {
+    match scope {
+        GraphScope::All => "all".into(),
+        GraphScope::Task(task_id) => format!("task.{task_id}"),
+        GraphScope::Session(session) => format!("session.{session}"),
     }
 }
 
@@ -1750,5 +1926,194 @@ mod tests {
             ]
         );
         assert!(split_text_blocks("").is_empty());
+    }
+
+    fn frame(event: Event) -> Action {
+        Action::EventReceived(EventFrame {
+            subscription_id: 1,
+            cursor: 0,
+            event: koteli_shared::event::EventRecord {
+                id: koteli_shared::id::EventId::new(),
+                timestamp: "2026-10-26T01:02:03Z".parse().unwrap(),
+                agent_id: None,
+                event,
+                reasoning: None,
+                parent_id: None,
+            },
+        })
+    }
+
+    fn spawned(task: TaskId) -> (koteli_shared::id::AgentId, Action) {
+        let id = koteli_shared::id::AgentId::new();
+        let action = frame(Event::AgentNodeSpawned {
+            id,
+            parent_id: None,
+            label: "implement".into(),
+            task_id: task,
+        });
+        (id, action)
+    }
+
+    fn task_in(task: TaskId, session: &str) -> TaskSummary {
+        TaskSummary {
+            id: format!("task-{task}"),
+            description: "tidy both files".into(),
+            kind: "implement".into(),
+            state: "Running".into(),
+            created_at: "2026-10-26T01:00:00Z".into(),
+            session: Some(session.into()),
+            parent_id: None,
+        }
+    }
+
+    #[test]
+    fn events_build_the_graph_even_without_the_event_log() {
+        let mut model = connected();
+        assert!(!model.show_terminal);
+        let task = TaskId::new();
+        let (id, action) = spawned(task);
+
+        reduce(&mut model, action);
+        reduce(
+            &mut model,
+            frame(Event::AgentNodeThinking {
+                id,
+                task_id: task,
+                step: "reading the tests".into(),
+            }),
+        );
+
+        let node = model.graph.node(&id.to_string()).unwrap();
+        assert_eq!(node.latest_line(), Some("reading the tests"));
+        assert!(model.recent_events(10).is_empty());
+    }
+
+    #[test]
+    fn task_events_refresh_the_task_list_one_at_a_time() {
+        let mut model = connected();
+        let task = TaskId::new();
+
+        let first = reduce(&mut model, frame(Event::TaskCreated(task)));
+        assert!(matches!(first.as_slice(), [Effect::RefreshTasks]));
+        // A burst while the refresh runs asks for one more, once.
+        assert!(reduce(&mut model, frame(Event::TaskStarted(task))).is_empty());
+        assert!(reduce(&mut model, frame(Event::TaskStarted(task))).is_empty());
+
+        let session = Uuid::now_v7().to_string();
+        let again = reduce(
+            &mut model,
+            Action::TasksLoaded(Ok(vec![task_in(task, &session)])),
+        );
+        assert!(matches!(again.as_slice(), [Effect::RefreshTasks]));
+        assert_eq!(model.graph.sessions[0].session, session);
+        assert!(reduce(&mut model, Action::TasksLoaded(Ok(Vec::new()))).is_empty());
+
+        // A disconnect forgets the refresh it was waiting for.
+        reduce(&mut model, frame(Event::TaskCreated(task)));
+        reduce(&mut model, Action::EventStreamClosed("closed".into()));
+        model.connection = ConnectionStatus::Connected;
+        let after = reduce(&mut model, frame(Event::TaskCreated(task)));
+        assert!(matches!(after.as_slice(), [Effect::RefreshTasks]));
+    }
+
+    #[test]
+    fn connecting_again_rebuilds_the_graph_from_the_replay() {
+        let mut model = connected();
+        let task = TaskId::new();
+        let (_, action) = spawned(task);
+        reduce(&mut model, action);
+        let session = Uuid::now_v7().to_string();
+
+        reduce(
+            &mut model,
+            Action::Connected {
+                endpoint: DaemonEndpoint::loopback(42137),
+                tasks: vec![task_in(task, &session)],
+            },
+        );
+
+        assert!(model.graph.nodes.is_empty());
+        assert_eq!(model.graph.sessions.len(), 1);
+    }
+
+    #[test]
+    fn the_graph_canvas_opens_panes_moves_cards_and_relayouts() {
+        let mut model = connected();
+        let task = TaskId::new();
+        let (id, action) = spawned(task);
+        reduce(&mut model, action);
+        let id = id.to_string();
+        reduce(&mut model, Action::Navigate(Nav::Graph(GraphScope::All)));
+        let card = model
+            .graph_layout(GraphScope::All)
+            .card(&id)
+            .unwrap()
+            .clone();
+
+        reduce(&mut model, Action::GraphPress((card.x + 5., card.y + 5.)));
+        reduce(&mut model, Action::GraphRelease);
+        assert_eq!(model.graph_pane.as_deref(), Some(id.as_str()));
+
+        reduce(&mut model, Action::GraphPress((card.x + 5., card.y + 5.)));
+        reduce(&mut model, Action::GraphDrag((card.x + 105., card.y + 5.)));
+        reduce(&mut model, Action::GraphRelease);
+        let moved = model.graph_layout(GraphScope::All);
+        assert_eq!(moved.card(&id).unwrap().x, card.x + 100.);
+        // Each view keeps its own canvas.
+        let task_view = GraphScope::Task(task);
+        assert_eq!(model.graph_layout(task_view).card(&id).unwrap().x, card.x);
+
+        reduce(&mut model, Action::GraphScroll((0., -40.)));
+        assert_eq!(model.canvas(GraphScope::All).unwrap().offset, (0., 40.));
+        reduce(&mut model, Action::GraphRelayout);
+        assert_eq!(
+            model.graph_layout(GraphScope::All).card(&id).unwrap().x,
+            card.x
+        );
+
+        reduce(&mut model, Action::CloseGraphPane);
+        assert_eq!(model.graph_pane, None);
+        reduce(&mut model, Action::GraphPress((card.x + 5., card.y + 5.)));
+        reduce(&mut model, Action::GraphRelease);
+        reduce(&mut model, Action::Navigate(Nav::TaskList));
+        assert_eq!(model.graph_pane, None);
+    }
+
+    #[test]
+    fn a_pane_closes_when_its_agent_leaves_the_graph() {
+        let mut model = connected();
+        let task = TaskId::new();
+        let (first, action) = spawned(task);
+        reduce(&mut model, action);
+        model.graph_pane = Some(first.to_string());
+
+        for _ in 0..koteli_graph::MAX_GRAPH_NODES {
+            reduce(&mut model, spawned(task).1);
+        }
+
+        assert!(model.graph.node(&first.to_string()).is_none());
+        assert_eq!(model.graph_pane, None);
+    }
+
+    #[test]
+    fn a_thread_turn_stops_from_its_graph_and_threads_name_their_session() {
+        let mut model = running_thread();
+        reduce(&mut model, Action::Navigate(Nav::Graph(GraphScope::All)));
+        // The current-thread stop does nothing off the thread.
+        assert!(reduce(&mut model, Action::StopTurn).is_empty());
+
+        let effects = reduce(&mut model, Action::StopThreadTurn("t1".into()));
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::CancelTurn { conversation_id }] if conversation_id == "t1"
+        ));
+        assert!(matches!(thread(&model).turn, TurnPhase::Stopping { .. }));
+
+        let session = Uuid::now_v7();
+        assert_eq!(
+            session_scope(&session.to_string()),
+            Some(GraphScope::Session(session))
+        );
+        assert_eq!(session_scope("gui-1-2-3"), None);
     }
 }

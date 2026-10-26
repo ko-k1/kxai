@@ -175,14 +175,6 @@ fn root_state(root: &SessionRoot, chats: &LocalChats) -> (&'static str, Color) {
     }
 }
 
-fn root_title(root: &SessionRoot) -> String {
-    if root.title.is_empty() {
-        "Chat session".to_string()
-    } else {
-        root.title.clone()
-    }
-}
-
 fn short(id: &str) -> &str {
     id.get(..8).unwrap_or(id)
 }
@@ -233,7 +225,7 @@ pub fn draw_graph(f: &mut Frame, area: Rect, app: &mut App) {
             format!(
                 " Session {} · {} ",
                 short(&session),
-                middle_fit(&root_title(&root), 40)
+                middle_fit(&root.display_title(), 40)
             )
         }
     };
@@ -355,7 +347,7 @@ fn agent_face(node: &GraphNode) -> CardFace {
     };
     let settled = node.is_settled();
     CardFace {
-        title: node_title(node),
+        title: node.title(),
         tag: node.label.clone(),
         tag_color: theme().success,
         color: state_color(node),
@@ -386,7 +378,7 @@ fn agent_face(node: &GraphNode) -> CardFace {
 fn root_face(root: &SessionRoot, chats: &LocalChats) -> CardFace {
     let (state, color) = root_state(root, chats);
     CardFace {
-        title: root_title(root),
+        title: root.display_title(),
         tag: "chat".into(),
         tag_color: theme().accent,
         color,
@@ -525,25 +517,6 @@ fn draw_card(
         &middle_fit(&face.latest, inner - 2),
         Style::default().fg(theme().muted_light),
     );
-}
-
-/// A worker's title: its task's description is not in the graph, so the
-/// first line of its task prompt stands in, then the node label.
-fn node_title(node: &GraphNode) -> String {
-    node.timeline
-        .iter()
-        .find_map(|entry| match entry {
-            TimelineEntry::Message {
-                role: AgentMessageRole::Task,
-                text,
-            } => text
-                .lines()
-                .next()
-                .map(|line| line.trim_start_matches("task:").trim().to_string()),
-            _ => None,
-        })
-        .filter(|title| !title.is_empty())
-        .unwrap_or_else(|| node.label.clone())
 }
 
 // --- pane ------------------------------------------------------------------------
@@ -849,7 +822,7 @@ fn draw_pane(f: &mut Frame, area: Rect, app: &mut App) {
     f.render_widget(
         Paragraph::new(vec![
             Line::from(Span::styled(
-                middle_fit(&node_title(node), width),
+                middle_fit(&node.title(), width),
                 Style::default()
                     .fg(theme().text)
                     .add_modifier(Modifier::BOLD),
@@ -971,7 +944,7 @@ fn draw_root_pane(f: &mut Frame, area: Rect, app: &App, root: &SessionRoot) {
     f.render_widget(
         Paragraph::new(vec![
             Line::from(Span::styled(
-                middle_fit(&root_title(root), width),
+                middle_fit(&root.display_title(), width),
                 Style::default()
                     .fg(theme().text)
                     .add_modifier(Modifier::BOLD),

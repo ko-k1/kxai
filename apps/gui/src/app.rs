@@ -1,6 +1,7 @@
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::*;
 use koteli_protocol::ChatConfirmationAction;
@@ -39,7 +40,9 @@ pub struct App {
     pub(crate) manual_port: Entity<TextInput>,
     pub(crate) manual_path: Entity<TextInput>,
     pub(crate) transcript_scroll: ScrollHandle,
-    next_thread: u64,
+    /// Where the graph canvas was last painted, so pointer positions in the
+    /// window become canvas coordinates.
+    pub(crate) graph_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -91,7 +94,7 @@ impl App {
             manual_port,
             manual_path,
             transcript_scroll: ScrollHandle::new(),
-            next_thread: 0,
+            graph_bounds: Rc::new(Cell::new(None)),
             _subscriptions: subscriptions,
         }
     }
@@ -134,7 +137,7 @@ impl App {
     pub fn navigate_to(&mut self, target: Nav, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match &target {
             Nav::Chat(_) => Some(self.composer.focus_handle(cx)),
-            Nav::TaskList | Nav::TaskDetail(_) => None,
+            Nav::TaskList | Nav::TaskDetail(_) | Nav::Graph(_) => None,
         };
         let entering_thread = matches!(&target, Nav::Chat(_)) && target != self.model.nav;
         self.dispatch(Action::Navigate(target), cx);
@@ -228,15 +231,21 @@ impl App {
         }
     }
 
-    /// A conversation id unique to this process and unlikely to collide with
-    /// another client's.
+    /// A conversation id no other client uses.
+    ///
+    /// WHY a UUID: the daemon names a delegated task's session by its
+    /// conversation id, and a graph view names a session by UUID.
     fn fresh_thread_id(&mut self) -> ThreadId {
-        self.next_thread += 1;
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_millis())
-            .unwrap_or_default();
-        format!("gui-{millis}-{}-{}", std::process::id(), self.next_thread)
+        uuid::Uuid::now_v7().to_string()
+    }
+
+    /// A window position in graph canvas coordinates.
+    pub(crate) fn canvas_point(&self, position: Point<Pixels>) -> Option<(f32, f32)> {
+        let bounds = self.graph_bounds.get()?;
+        Some((
+            f32::from(position.x - bounds.origin.x),
+            f32::from(position.y - bounds.origin.y),
+        ))
     }
 
     /// Whether the transcript shows its newest output.
@@ -247,7 +256,7 @@ impl App {
     }
 
     /// Reduce `action` and run its effects; `true` when it produced any.
-    fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn dispatch(&mut self, action: Action, cx: &mut Context<Self>) -> bool {
         let disconnected = matches!(
             action,
             Action::ConnectionFailed(_) | Action::EventStreamClosed(_)

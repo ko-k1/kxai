@@ -2,6 +2,7 @@
 #![recursion_limit = "512"]
 
 mod app;
+mod graph_view;
 mod input;
 mod theme;
 mod views;

@@ -61,6 +61,17 @@ pub struct SessionRoot {
     first_created_at: Option<String>,
 }
 
+impl SessionRoot {
+    /// Its title, or a generic name before its first task is known.
+    pub fn display_title(&self) -> String {
+        if self.title.is_empty() {
+            "Chat session".to_string()
+        } else {
+            self.title.clone()
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GraphNodeState {
     Thinking,
@@ -184,6 +195,25 @@ impl GraphNode {
                 release: true,
             },
         }
+    }
+
+    /// A worker's title: its task's description is not in the graph, so the
+    /// first line of its task prompt stands in, then the node label.
+    pub fn title(&self) -> String {
+        self.timeline
+            .iter()
+            .find_map(|entry| match entry {
+                TimelineEntry::Message {
+                    role: AgentMessageRole::Task,
+                    text,
+                } => text
+                    .lines()
+                    .next()
+                    .map(|line| line.trim_start_matches("task:").trim().to_string()),
+                _ => None,
+            })
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| self.label.clone())
     }
 
     /// The newest step or the output, for the card body.

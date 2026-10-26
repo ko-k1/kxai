@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
+use koteli_graph::GraphScope;
 use koteli_gui::model::{
     ConfirmState, Nav, NoticeTone, TextBlock, Thread, ThreadStatus, ToolState, TranscriptItem,
-    TurnPhase, split_text_blocks,
+    TurnPhase, session_scope, split_text_blocks,
 };
 use koteli_protocol::{ChatConfirmationAction, TaskStateCategory, TaskSummary};
 use koteli_shared::event::{EventLineTone, event_line_tone};
@@ -33,6 +34,7 @@ impl Render for App {
                 Nav::Chat(_) => self.render_chat(window, cx).into_any_element(),
                 Nav::TaskList => self.render_task_list(cx).into_any_element(),
                 Nav::TaskDetail(task_id) => self.render_task_detail(task_id, cx).into_any_element(),
+                Nav::Graph(scope) => self.render_graph(scope, cx).into_any_element(),
             }
         };
 
@@ -93,6 +95,7 @@ impl App {
             _ => None,
         };
         let on_tasks = matches!(self.model.nav, Nav::TaskList | Nav::TaskDetail(_));
+        let on_graph = self.model.nav == Nav::Graph(GraphScope::All);
         let project = self
             .model
             .project_root()
@@ -247,6 +250,25 @@ impl App {
                     )
                     .child(
                         div()
+                            .id("nav-graph")
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .px(px(10.))
+                            .py(px(7.))
+                            .rounded(px(6.))
+                            .cursor_pointer()
+                            .when(on_graph, |row| row.bg(theme::BG_ACTIVE))
+                            .hover(|style| style.bg(theme::BG_HOVER))
+                            .child(div().text_size(px(13.)).child("Agent graph"))
+                            .child(count_badge(self.model.graph.nodes.len()))
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.navigate_to(Nav::Graph(GraphScope::All), window, cx);
+                            })),
+                    )
+                    .child(
+                        div()
                             .id("connection-status")
                             .flex()
                             .flex_row()
@@ -327,7 +349,16 @@ impl App {
                         .when(thread.tokens > 0, |row| {
                             row.child(format!("{} tokens", compact_count(thread.tokens)))
                         })
-                        .child(status_chip(thread.status())),
+                        .child(status_chip(thread.status()))
+                        .when_some(session_scope(&thread.id), |row, scope| {
+                            row.child(
+                                button("thread-graph", "Graph", ButtonKind::Secondary).on_click(
+                                    cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                        this.navigate_to(Nav::Graph(scope), window, cx);
+                                    }),
+                                ),
+                            )
+                        }),
                 )
             });
 
@@ -800,6 +831,13 @@ impl App {
                     )
                     .child(state_badge(&task.state))
                     .child(
+                        button("task-graph", "Graph", ButtonKind::Secondary).on_click(cx.listener(
+                            move |this, _: &ClickEvent, window, cx| {
+                                this.navigate_to(Nav::Graph(GraphScope::Task(task_id)), window, cx);
+                            },
+                        )),
+                    )
+                    .child(
                         button("task-retry", "Retry", ButtonKind::Secondary).on_click(cx.listener(
                             move |this, _: &ClickEvent, _, cx| this.retry_task(task_id, cx),
                         )),
@@ -1250,14 +1288,14 @@ fn render_task_row(task: &TaskSummary, depth: usize, cx: &mut Context<App>) -> S
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ButtonKind {
+pub(crate) enum ButtonKind {
     Primary,
     Secondary,
     Danger,
     Disabled,
 }
 
-fn button(
+pub(crate) fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     kind: ButtonKind,
@@ -1295,7 +1333,7 @@ fn button(
     }
 }
 
-fn text_button(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
+pub(crate) fn text_button(id: impl Into<ElementId>, label: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .px(px(4.))
@@ -1325,7 +1363,7 @@ fn status_dot(status: ThreadStatus) -> impl IntoElement {
     div().flex_shrink_0().size(px(7.)).rounded_full().bg(color)
 }
 
-fn status_chip(status: ThreadStatus) -> impl IntoElement {
+pub(crate) fn status_chip(status: ThreadStatus) -> impl IntoElement {
     let (label, color) = match status {
         ThreadStatus::Idle => ("Idle", theme::TEXT_MUTED),
         ThreadStatus::Running => ("Running", theme::ACCENT_BLUE),
