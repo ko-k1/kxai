@@ -53,7 +53,7 @@ ALLOWED_INTERNAL_DEPENDENCIES: dict[str, set[str]] = {
         "koteli-graph",
         "koteli-application",
     },
-    "koteli-gui": {"koteli-shared", "koteli-protocol", "koteli-client"},
+    "koteli-gui": {"koteli-shared", "koteli-protocol", "koteli-client", "koteli-graph"},
     "koteli-cli": {
         "koteli-shared",
         "koteli-protocol",
@@ -606,14 +606,16 @@ def gui_boundary_errors() -> list[str]:
     """Keep Phase 11 GUI state pure and event forwarding bounded."""
     errors: list[str] = []
     gui_root = ROOT / "apps" / "gui" / "src"
-    model_path = gui_root / "model.rs"
-    model_source = model_path.read_text(encoding="utf-8") if model_path.exists() else ""
-    for forbidden in GUI_PURE_MODEL_FORBIDDEN:
-        if forbidden in model_source:
-            errors.append(
-                "apps/gui/src/model.rs imports effect/runtime boundary "
-                f"{forbidden}; keep the reducer GPUI- and client-independent"
-            )
+    # WHY graph.rs too: the reducer computes canvas layout and drags with it.
+    for pure in ("model.rs", "graph.rs"):
+        pure_path = gui_root / pure
+        pure_source = pure_path.read_text(encoding="utf-8") if pure_path.exists() else ""
+        for forbidden in GUI_PURE_MODEL_FORBIDDEN:
+            if forbidden in pure_source:
+                errors.append(
+                    f"apps/gui/src/{pure} imports effect/runtime boundary "
+                    f"{forbidden}; keep the reducer GPUI- and client-independent"
+                )
 
     app_path = gui_root / "app.rs"
     app_source = app_path.read_text(encoding="utf-8") if app_path.exists() else ""

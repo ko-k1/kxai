@@ -7,9 +7,12 @@ edition.workspace = true
 koteli-shared = { path = "../../crates/shared" }
 koteli-protocol = { path = "../../crates/protocol" }
 koteli-client = { path = "../../crates/client" }
+koteli-graph = { path = "../../crates/graph" }
 gpui = { version = "0.2", default-features = false }
 tokio.workspace = true
 async-trait.workspace = true
+# WHY: chat thread ids are UUIDs, so a thread names its session's graph.
+uuid.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 clap = { version = "4", features = ["derive"] }

@@ -3669,12 +3669,14 @@ dependencies = [
  "clap",
  "gpui",
  "koteli-client",
+ "koteli-graph",
  "koteli-protocol",
  "koteli-shared",
  "serde_json",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

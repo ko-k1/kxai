@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use koteli_client::{ClientError, DaemonClient, DaemonEndpoint, EventStream};
 use koteli_protocol::{
     ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction, ChatSessionDelta,
-    ChatSessionStartResult, EventFrame, SubscribeFilter, TaskSummary,
+    ChatSessionStartResult, EventFrame, EventGapReason, SubscribeFilter, TaskSummary,
 };
 use koteli_shared::id::TaskId;
 use tokio::sync::{Mutex, mpsc, watch};
@@ -35,6 +35,11 @@ pub enum GatewayEvent {
 pub trait DaemonGateway: Send + Sync {
     fn endpoint(&self) -> &DaemonEndpoint;
 
+    /// Every event, from the oldest the daemon still keeps.
+    ///
+    /// WHY from the start: the agent graph is rebuilt from the retained
+    /// history, as the web dashboard does, so it shows work that began
+    /// before this window connected.
     async fn subscribe_events(&self) -> Result<EventStream, ClientError>;
 
     async fn list_tasks(&self) -> Result<Vec<TaskSummary>, ClientError>;
@@ -103,7 +108,9 @@ impl DaemonGateway for ClientDaemonGateway {
 
     async fn subscribe_events(&self) -> Result<EventStream, ClientError> {
         let client = self.client.lock().await;
-        client.subscribe_events(SubscribeFilter::all()).await
+        client
+            .subscribe_events_from(SubscribeFilter::all(), Some(0))
+            .await
     }
 
     async fn list_tasks(&self) -> Result<Vec<TaskSummary>, ClientError> {
@@ -230,17 +237,40 @@ fn is_lost_attachment(error: &ClientError) -> bool {
     )
 }
 
+/// Relay a subscription's events until it ends or `cancel` fires.
+///
+/// A stream that asked for history older than the daemon keeps gets a gap
+/// before its first event; it resumes once at the oldest event left, as the
+/// web dashboard does. Any later gap closes the stream.
 pub async fn forward_events(
     mut stream: EventStream,
     tx: mpsc::Sender<GatewayEvent>,
     mut cancel: watch::Receiver<()>,
 ) {
+    let mut backfilling = true;
     loop {
         tokio::select! {
             _ = cancel.changed() => break,
             result = stream.recv() => {
                 let event = match result {
-                    Ok(Some(frame)) => GatewayEvent::Frame(Box::new(frame)),
+                    Err(ClientError::EventGap(gap))
+                        if backfilling && gap.reason == EventGapReason::HistoryUnavailable =>
+                    {
+                        backfilling = false;
+                        match resume_at(stream.endpoint(), gap.oldest_available_cursor).await {
+                            Ok(resumed) => {
+                                stream = resumed;
+                                continue;
+                            }
+                            Err(error) => GatewayEvent::Closed(format!(
+                                "Daemon event stream failed: {error}"
+                            )),
+                        }
+                    }
+                    Ok(Some(frame)) => {
+                        backfilling = false;
+                        GatewayEvent::Frame(Box::new(frame))
+                    }
                     Ok(None) => GatewayEvent::Closed("Daemon event stream closed.".into()),
                     Err(error) => GatewayEvent::Closed(
                         format!("Daemon event stream failed: {error}")
@@ -253,6 +283,13 @@ pub async fn forward_events(
             }
         }
     }
+}
+
+async fn resume_at(endpoint: &DaemonEndpoint, cursor: u64) -> Result<EventStream, ClientError> {
+    DaemonClient::connect_endpoint(endpoint.clone())
+        .await?
+        .subscribe_events_from(SubscribeFilter::all(), Some(cursor))
+        .await
 }
 
 #[cfg(test)]
@@ -452,6 +489,86 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert!(matches!(&events[0], ChatAgentEvent::Token { text } if text == "hi"));
         assert!(matches!(events[1], ChatAgentEvent::Done));
+    }
+
+    /// Serve status and subscriptions; history before cursor 5 is gone.
+    async fn fake_event_daemon(listener: TcpListener) {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                while let Ok(Some(value)) = recv_frame(&mut stream).await {
+                    let request: RequestEnvelope = serde_json::from_value(value).unwrap();
+                    if request.method == RpcMethod::DaemonStatus.as_str() {
+                        let status = serde_json::json!({
+                            "running_tasks": 0,
+                            "queued_tasks": 0,
+                            "total_events": 0,
+                            "uptime_secs": 0
+                        });
+                        send_frame(&mut stream, &ResponseEnvelope::ok(request.id, status))
+                            .await
+                            .unwrap();
+                        continue;
+                    }
+                    assert_eq!(request.method, RpcMethod::Subscribe.as_str());
+                    let params: koteli_protocol::SubscribeParams =
+                        serde_json::from_value(request.params).unwrap();
+                    let cursor = params.cursor.unwrap();
+                    let accepted = serde_json::json!({"subscription_id": 1, "start_cursor": cursor});
+                    send_frame(&mut stream, &ResponseEnvelope::ok(request.id, accepted))
+                        .await
+                        .unwrap();
+                    if cursor < 5 {
+                        let gap = koteli_protocol::EventGapFrame {
+                            subscription_id: 1,
+                            gap: koteli_protocol::EventGap {
+                                reason: EventGapReason::HistoryUnavailable,
+                                requested_cursor: cursor,
+                                last_delivered_cursor: None,
+                                oldest_available_cursor: 5,
+                                next_cursor: 9,
+                                resync_required: true,
+                            },
+                        };
+                        send_frame(&mut stream, &gap).await.unwrap();
+                    } else {
+                        let frame = EventFrame {
+                            subscription_id: 1,
+                            cursor,
+                            event: koteli_shared::event::EventRecord {
+                                id: koteli_shared::id::EventId::new(),
+                                timestamp: "2026-10-26T00:00:00Z".parse().unwrap(),
+                                agent_id: None,
+                                event: koteli_shared::event::Event::Tick,
+                                reasoning: None,
+                                parent_id: None,
+                            },
+                        };
+                        send_frame(&mut stream, &frame).await.unwrap();
+                    }
+                }
+            });
+        }
+    }
+
+    #[tokio::test]
+    async fn events_replay_from_the_oldest_event_the_daemon_still_keeps() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        tokio::spawn(fake_event_daemon(listener));
+        let gateway = ClientDaemonGateway::connect(&ConnectionTarget::Endpoint(endpoint))
+            .await
+            .unwrap();
+
+        let stream = gateway.subscribe_events().await.unwrap();
+        assert_eq!(stream.start_cursor, 0);
+        let (tx, mut rx) = mpsc::channel(EVENT_FORWARD_CAPACITY);
+        let (_cancel, cancel_rx) = watch::channel(());
+        tokio::spawn(forward_events(stream, tx, cancel_rx));
+
+        let Some(GatewayEvent::Frame(frame)) = rx.recv().await else {
+            panic!("expected the oldest kept event, not a closed stream");
+        };
+        assert_eq!(frame.cursor, 5);
     }
 
     #[tokio::test]
