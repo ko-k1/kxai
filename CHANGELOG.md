@@ -14,6 +14,13 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Agent graph in the GUI** (`apps/gui/src/graph.rs`, `graph_view.rs`, `model.rs`): an
+  `Agent graph` overview in the sidebar, a `Graph` button on each thread (its session) and on a
+  task's detail (the task and its descendants). Cards follow the shared `koteli-graph` layout with
+  curved wires; drag a card, drag the canvas or use the wheel to pan, `Re-layout` to reset; a click
+  opens a read-only agent pane, and a thread's root card offers `Open thread` and `Stop`. The GUI
+  now subscribes from the oldest retained event, so the graph shows work started before the window
+  opened, and new thread ids are UUIDs.
 - **`koteli-cli ask`** (`apps/cli/src/commands/ask.rs`, `apps/cli/src/gateway/daemon.rs`): scripts
   ask the running daemon's chat for work in one turn. The turn runs in a new chat session, so the
   tasks it delegates appear under that session in every client; the command exits when the turn

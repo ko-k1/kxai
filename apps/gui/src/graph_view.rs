@@ -17,7 +17,11 @@ const PANE_WIDTH: Pixels = px(380.);
 const ENTRY_CHARS: usize = 2_000;
 
 impl App {
-    pub(crate) fn render_graph(&self, scope: GraphScope, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(crate) fn render_graph(
+        &self,
+        scope: GraphScope,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let thread = match scope {
             GraphScope::Session(session) => self.model.thread(&session.to_string()),
             GraphScope::All | GraphScope::Task(_) => None,
@@ -52,19 +56,23 @@ impl App {
 
         let mut actions = div().flex().flex_row().gap(px(8.));
         if let GraphScope::Task(task_id) = scope {
-            actions = actions.child(button("graph-task", "Task", ButtonKind::Secondary).on_click(
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.navigate_to(Nav::TaskDetail(task_id), window, cx);
-                }),
-            ));
+            actions = actions.child(
+                button("graph-task", "Task", ButtonKind::Secondary).on_click(cx.listener(
+                    move |this, _: &ClickEvent, window, cx| {
+                        this.navigate_to(Nav::TaskDetail(task_id), window, cx);
+                    },
+                )),
+            );
         }
         if let Some(thread) = thread {
             let id = thread.id.clone();
-            actions = actions.child(button("graph-thread", "Thread", ButtonKind::Secondary).on_click(
-                cx.listener(move |this, _: &ClickEvent, window, cx| {
-                    this.navigate_to(Nav::Chat(Some(id.clone())), window, cx);
-                }),
-            ));
+            actions = actions.child(
+                button("graph-thread", "Thread", ButtonKind::Secondary).on_click(cx.listener(
+                    move |this, _: &ClickEvent, window, cx| {
+                        this.navigate_to(Nav::Chat(Some(id.clone())), window, cx);
+                    },
+                )),
+            );
         }
         actions = actions.child(
             button("graph-relayout", "Re-layout", ButtonKind::Secondary).on_click(cx.listener(
@@ -95,22 +103,17 @@ impl App {
             )
             .child(actions);
 
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .child(header)
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .child(self.render_canvas(scope, cx))
-                    .when_some(self.model.graph_pane.clone(), |row, id| {
-                        row.child(self.render_graph_pane(scope, &id, cx))
-                    }),
-            )
+        div().flex().flex_col().size_full().child(header).child(
+            div()
+                .flex()
+                .flex_row()
+                .flex_1()
+                .min_h(px(0.))
+                .child(self.render_canvas(scope, cx))
+                .when_some(self.model.graph_pane.clone(), |row, id| {
+                    row.child(self.render_graph_pane(scope, &id, cx))
+                }),
+        )
     }
 
     fn render_canvas(&self, scope: GraphScope, cx: &mut Context<Self>) -> impl IntoElement {
@@ -131,7 +134,11 @@ impl App {
             .filter_map(|(parent, child)| {
                 let from = layout.card(parent)?;
                 let to = layout.card(child)?;
-                let color = self.model.graph.node(child).map_or(theme::BORDER, node_color);
+                let color = self
+                    .model
+                    .graph
+                    .node(child)
+                    .map_or(theme::BORDER, node_color);
                 Some((wire(from, to), color))
             })
             .collect();
@@ -263,6 +270,15 @@ impl App {
             })
     }
 
+    /// A session's title: its first delegated task, else the title of the
+    /// thread when this window runs it.
+    fn root_title(&self, root: &SessionRoot) -> String {
+        match self.model.thread(&root.session) {
+            Some(thread) if root.title.is_empty() => thread.title.clone(),
+            _ => root.display_title(),
+        }
+    }
+
     /// What a session's chat agent is doing: its turn, when this window runs
     /// the chat, else whether the work it delegated is still open.
     fn root_face(&self, root: &SessionRoot) -> CardFace {
@@ -274,7 +290,7 @@ impl App {
             _ => ("idle", theme::TEXT_MUTED),
         };
         CardFace {
-            title: root.display_title(),
+            title: self.root_title(root),
             tag: "chat".into(),
             tag_color: theme::ACCENT_BLUE,
             state: state.into(),
@@ -439,7 +455,7 @@ impl App {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(root.display_title()),
+                    .child(self.root_title(root)),
             )
             .child(
                 div()
@@ -557,7 +573,10 @@ fn render_card(face: &CardFace, highlighted: bool) -> Div {
         )
         .child(state_line(face.state.clone(), face.color))
         .child(
+            // WHY no shrink: a truncated line has no minimum height, so the
+            // column would squash it first.
             div()
+                .flex_shrink_0()
                 .truncate()
                 .text_size(px(12.))
                 .text_color(theme::TEXT_SECONDARY)

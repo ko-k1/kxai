@@ -89,9 +89,9 @@ and is no longer tracked.
 | `Mode::Graph` in koteli | 🟢 Done | Canvas of draggable agent cards with ports and wires, mouse and key panning, and an agent pane that steers workers. It shows only agents seen live; no history replay. |
 | Web dashboard canvas/SVG graph | 🟢 Done | Draggable agent cards with ports and wires on a pannable, zoomable canvas, per task and across tasks; an agent pane that steers workers; live over SSE, rebuilt from retained history on load. |
 | Agent steering (ask, interrupt, take control) | 🟢 Done | `agent.steer` and `POST /api/agents/{id}/steer`; workers act at tool-loop boundaries; the web and TUI agent panes drive it; the CLI cannot steer; coordinators ignore steering. |
-| gpui graph view in koteli-gui | ❌ Not started | The GUI task client builds and is model/gateway tested, but it has no graph renderer. |
-| AgentNodeStore (in-memory graph state) | 🟡 Partial | `koteli-graph` is one Rust model of agent nodes, sessions, and tree placement; the TUI uses it, the GUI does not yet, and the web keeps its own JS model. Each client builds its graph from the event stream; there is no daemon-side store or graph API. |
-| Expandable detail panels | 🟡 Partial | TUI and web cards collapse and open an agent pane; the GUI has none. |
+| gpui graph view in koteli-gui | 🟡 Partial | The GUI draws the overview, session, and task graphs from `koteli-graph` with movable cards, pan, and a read-only agent pane (G2); steering from the pane and the keyboard are Future (G3). |
+| AgentNodeStore (in-memory graph state) | 🟡 Partial | `koteli-graph` is one Rust model of agent nodes, sessions, and tree placement; the TUI and the GUI use it, and the web keeps its own JS model. Each client builds its graph from the event stream; there is no daemon-side store or graph API. |
+| Expandable detail panels | 🟡 Partial | TUI and web cards collapse and open an agent pane; GUI cards open a read-only agent pane but do not collapse. |
 | Live arrow-key navigation | 🟡 Partial | TUI selects with j/k and moves cards with H/J/K/L; web cards are reached with Tab, opened with Enter, and moved with arrow keys; the GUI has none. |
 
 ## Sessions and Task Ownership (ADR-0012)
@@ -179,7 +179,7 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 |-----------|--------|---------|
 | `tracing` spans + structured logging | 🟢 Done | INFO/ERROR spans at key lifecycle points. |
 | Daemon HTTP dashboard | 🟢 Done | SPA with session list, task list + detail, and the agent canvas; no task creation (ADR-0012). |
-| Agent tree visualization | 🟡 Partial | The TUI renders a task-scoped live node graph; web and GUI renderers and a canonical shared graph store remain Future. |
+| Agent tree visualization | 🟡 Partial | The TUI, web, and GUI render live per-session and per-task node graphs; a canonical daemon-side graph store remains Future. |
 | Per-agent metrics (tokens, latency, etc.) | 🟡 Partial | `AIThinkCompleted` carries token_usage + latency_ms. No aggregation or query API. |
 | Reasoning log viewer | 🟡 Partial | CLI trace/log and TUI task/graph surfaces expose selected event reasoning; there is no dedicated queryable reasoning-log product. |
 | Distributed tracing (OpenTelemetry) | ⚪ Design | Not implemented. |
@@ -287,7 +287,7 @@ unverifiable percentages.
 | `docs/agents/memory-model.md` | Persistent memory layers, retrieval, context assembly, cache strategy |
 | `docs/operations/semantic-indexing.md` | Parser-backed symbols, call/ownership graphs, impact analysis, production integration |
 | `docs/operations/model-router.md` | Tiering, complexity scoring, cost-aware fallback and escalation |
-| `docs/operations/node-graph.md` | Shared graph service plus web and GUI graph renderers |
+| `docs/operations/node-graph.md` | Shared daemon-side graph service; steering and keyboard in the GUI graph |
 | `docs/operations/observability.md` | Aggregated metrics, reasoning viewer, OpenTelemetry, Prometheus |
 | `docs/operations/knowledge-compression.md` | Semantic/memory-backed knowledge compression |
 | `docs/operations/project-manager.md` | Conventions for future specialized agent hierarchy |
