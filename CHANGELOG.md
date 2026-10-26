@@ -466,6 +466,12 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **A finished agent stays finished in every graph** (`crates/graph/src/lib.rs`,
+  `apps/kotelid/web/graph.js`): a step, tool call, or output a worker reported after its task
+  ended (a sibling's failure ends the task mid-turn) turned its card from `failed` back to
+  `thinking`, `awaiting`, or `done`, and the TUI, GUI, and web panes offered steering that the
+  daemon refused as `not running`. The step now joins the timeline without changing the state,
+  and a settled node has no pending approval.
 - **A striped TUI table row is one band** (`apps/tui/src/render/markdown.rs`): the
   stripe stopped at each `│` between columns, leaving gaps; it now runs under the column
   separators, and only the outer borders keep the default background.
