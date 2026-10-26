@@ -75,6 +75,15 @@ pub trait ChatAgentGateway: Send + Sync {
     async fn cancel_turn(&self, conversation_id: &str) -> CliResult<()>;
 }
 
+/// Reads the tasks a turn delegated.
+///
+/// WHY `&self`, unlike [`TaskGateway`]: `ask` shares one gateway with the
+/// turn it is streaming.
+#[async_trait]
+pub trait SessionTaskGateway: Send + Sync {
+    async fn list_tasks(&self) -> CliResult<Vec<TaskSummary>>;
+}
+
 #[async_trait]
 pub trait EventSubscription: Send {
     async fn recv(&mut self) -> CliResult<Option<EventRecord>>;
