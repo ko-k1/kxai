@@ -14,6 +14,13 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **`koteli-cli ask`** (`apps/cli/src/commands/ask.rs`, `apps/cli/src/gateway/daemon.rs`): scripts
+  ask the running daemon's chat for work in one turn. The turn runs in a new chat session, so the
+  tasks it delegates appear under that session in every client; the command exits when the turn
+  ends (after any delegated work). The reply goes to stdout and steps to stderr, or one JSON object
+  with `--output json`; `--yes` allows delegation and destructive tools, otherwise each is denied
+  and listed; `--profile` (default `build`), `--root`, and `--timeout` (which cancels the turn).
+  The removed-path guidance now names it for scripts.
 - **A graph per session** (`apps/kotelid/web/graph.js`, `apps/kotelid/web/index.html`,
   `apps/tui/src/model/graph.rs`, `apps/tui/src/view/tasks/graph.rs`, `apps/tui/src/update/graph.rs`,
   `apps/tui/src/app/chat/live.rs`): a session's graph has its chat agent as the root card, the

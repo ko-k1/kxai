@@ -259,6 +259,10 @@ mod tests {
                 delivered: self.delivered,
             })
         }
+
+        async fn cancel_turn(&self, _conversation_id: &str) -> CliResult<()> {
+            Ok(())
+        }
     }
 
     fn delta(cursor: u64, event: ChatAgentEvent) -> ChatSessionDelta {

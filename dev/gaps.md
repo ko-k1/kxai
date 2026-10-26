@@ -111,7 +111,8 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 | Steering the root (interrupt the turn, ask the chat) | 🟢 Done | TUI: Alt+i interrupts the turn, Tab goes to the chat's composer, when that TUI runs the chat. The web root card is view-only (S2). |
 | Only agents create tasks | 🟢 Done | All eight human paths are removed (`submit_task` RPC, `POST /api/tasks`, dashboard `+ New`, client `submit_task`, CLI `task create`, TUI and GUI forms); old callers get guidance for one release, and `scripts/check_dependency_boundaries.py` keeps task creation out of `apps/` and `crates/client` (S3). |
 | Migration guide for the removal | 🟢 Done | `docs/migrations/2026-10-session-owned-tasks.md` (S3). |
-| Asking for work without a terminal | ❌ Not started | `koteli-cli chat` is interactive and self-contained, so scripts cannot ask the daemon's chat for work; the only way in is a chat in the TUI. |
+| Asking for work without a terminal | 🟢 Done | `koteli-cli ask "<prompt>"` runs one turn in the daemon's chat, in a new session, and exits when it ends; `--yes` allows delegation. |
+| Cancelling an asked turn's tasks | ❌ Not started | `ask --timeout` and Ctrl+C cancel the chat turn, but tasks it already delegated run on (as after a TUI interrupt); `ask` exits 0 even when its delegated tasks fail. |
 | Removed-path guidance | 🟡 Partial | The guidance errors are meant to last one migration release; nothing yet marks when to drop them. |
 
 ## Workflow Pipeline (aspirational: docs/core/workflow.md)
