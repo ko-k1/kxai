@@ -56,3 +56,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-24 | curate | curation: L3 promotion is already pending as P5; no other suggestions | used: - | helped: - | misled: - | changed: -
 - 2026-10-26 | task | feat!: only agents create tasks (ADR-0012 S3) | used: L1, L3, plan-change, rules/compatibility, rules/docs, rules/rust, run-terminal-acceptance, update-docs, verify-change | helped: rules/compatibility, verify-change | misled: - | changed: P6
 - 2026-10-26 | task | feat(cli): koteli-cli ask runs one daemon chat turn for scripts | used: L1, plan-change, rules/compatibility, rules/docs, rules/rust, update-docs, verify-change | helped: verify-change | misled: - | changed: -
+- 2026-10-26 | task | feat(cli): ask reports its turn's tasks and exits 5 when one failed | used: L1, L3, plan-change, rules/compatibility, rules/docs, rules/rust, update-docs, verify-change | helped: L1, verify-change | misled: - | changed: L9

@@ -172,16 +172,21 @@ Output:
 `koteli-cli ask` runs one chat turn in the daemon, in a new chat session
 (its id is printed to stderr and is the `session` of every task the turn
 delegates), and exits when the turn ends; a turn that delegates ends after
-the delegated work. The reply goes to stdout and tool steps to stderr;
-`--output json` prints one object (`session`, `reply`, `status`, `denied`,
-and `error` when the turn failed). The turn runs with `--profile` (default
-`build`), which must grant write and bash for the turn to delegate.
-Without `--yes` every confirmation, delegation included, is denied and
-listed. `--timeout` and Ctrl+C cancel the turn in the daemon; tasks it
-already delegated keep running (cancel them with `task cancel`). Exit
-status: 0 when the turn completed (whatever its tasks' outcome), 2 for an
-empty prompt or bad root, 3 when no daemon answers or the timeout passes,
-5 when the turn failed.
+the delegated work. The reply goes to stdout and tool steps to stderr,
+then one stderr line per task the turn delegated (`task <id> <state>:
+<description>`, split children indented); `--output json` prints one
+object (`session`, `reply`, `status`, `denied`, `tasks` — the session's
+task summaries — and `error` when the turn failed). The turn runs with
+`--profile` (default `build`), which must grant write and bash for the turn
+to delegate. Without `--yes` every confirmation, delegation included, is
+denied and listed. `--timeout` and Ctrl+C cancel the turn in the daemon,
+which cancels the task the turn was waiting on (and its split children), as
+an interrupt in the TUI does. Exit status: 0 when the turn
+completed and none of its tasks failed, 2 for an empty prompt or bad root,
+3 when no daemon answers or the timeout passes, 5 when the turn failed or
+one of its tasks did. Only tasks whose parent is not in the session count,
+since a coordinator folds its children's outcomes into its own; a task the
+agent re-delegated after a failure still counts as failed.
 
 
 JSON list/status/config/result commands emit one document; `trace`/`log`

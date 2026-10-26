@@ -3,7 +3,10 @@
 //! The turn runs in a new chat session, so whatever its agent delegates
 //! belongs to that session (ADR-0012) and shows up in every client's task
 //! lists and graphs. The command exits when the turn ends; a turn that
-//! delegates ends after the delegated work does.
+//! delegates ends after the delegated work does, and the command reports
+//! those tasks and fails when one of them failed. Stopping the command
+//! (timeout, Ctrl+C) cancels the turn, and the daemon cancels the task the
+//! turn was waiting on.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -12,13 +15,13 @@ use std::time::Duration;
 use clap::Args;
 use koteli_protocol::{
     ChatAgentConfirmParams, ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction,
-    ChatMessage,
+    ChatMessage, TaskStateCategory, TaskSummary, task_tree,
 };
 use serde::Serialize;
 use tokio::sync::mpsc;
 
 use crate::error::{CliError, CliResult};
-use crate::gateway::{ChatAgentGateway, DaemonGateway};
+use crate::gateway::{ChatAgentGateway, DaemonGateway, SessionTaskGateway};
 use crate::output::format::{self, OutputFormat};
 
 /// Deltas buffered between the daemon's turn and the terminal.
@@ -62,6 +65,22 @@ pub(crate) struct AskReport {
     /// Why the turn failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// The tasks the turn delegated, split children included.
+    pub tasks: Vec<TaskSummary>,
+}
+
+impl AskReport {
+    /// Delegated tasks that ended Failed, leaving out split children: their
+    /// coordinator folds a child's outcome into its parent.
+    fn failed_tasks(&self) -> Vec<&TaskSummary> {
+        task_tree(&self.tasks)
+            .into_iter()
+            .filter(|(depth, task)| {
+                *depth == 0 && task.state_category() == TaskStateCategory::Failed
+            })
+            .map(|(_, task)| task)
+            .collect()
+    }
 }
 
 pub(crate) struct AskRequest {
@@ -120,12 +139,25 @@ pub async fn handle_ask(command: AskCommand, output: OutputFormat) -> CliResult<
     if output == OutputFormat::Json {
         print!("{}", format::render_json(&report)?);
     }
-    match report.error {
-        Some(error) => Err(CliError::OperationFailed(format!(
+    outcome(&report)
+}
+
+/// The command's result: the turn's failure first, then its tasks'.
+fn outcome(report: &AskReport) -> CliResult<()> {
+    if let Some(error) = &report.error {
+        return Err(CliError::OperationFailed(format!(
             "the turn failed: {error}"
-        ))),
-        None => Ok(()),
+        )));
     }
+    let failed = report.failed_tasks();
+    if failed.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<&str> = failed.iter().map(|task| task.id.as_str()).collect();
+    Err(CliError::OperationFailed(format!(
+        "the turn's work failed: {}",
+        ids.join(", ")
+    )))
 }
 
 /// A new conversation id in the TUI's form, a UUID v7, so the turn's tasks
@@ -137,7 +169,7 @@ fn new_conversation_id() -> String {
 
 /// Run one turn: start it, stream it, answer its confirmations, and report.
 pub(crate) async fn run_ask(
-    gateway: &impl ChatAgentGateway,
+    gateway: &(impl ChatAgentGateway + SessionTaskGateway),
     request: AskRequest,
     out: &mut (impl Write + Send),
     err: &mut (impl Write + Send),
@@ -198,7 +230,36 @@ pub(crate) async fn run_ask(
     if request.stream && !report.reply.is_empty() && !report.reply.ends_with('\n') {
         writeln!(out).map_err(CliError::internal)?;
     }
+    match session_tasks(gateway, &request.conversation_id).await {
+        Ok(tasks) => report.tasks = tasks,
+        // A failed turn's own reason is the better message.
+        Err(_) if report.error.is_some() => {}
+        Err(error) => return Err(error),
+    }
+    if request.stream {
+        for (depth, task) in task_tree(&report.tasks) {
+            writeln!(
+                err,
+                "{}task {} {}: {}",
+                "  ".repeat(depth),
+                task.id,
+                task.state,
+                task.description.lines().next().unwrap_or_default()
+            )
+            .map_err(CliError::internal)?;
+        }
+    }
     Ok(report)
+}
+
+/// The daemon's tasks that the turn of `conversation_id` delegated.
+async fn session_tasks(
+    gateway: &impl SessionTaskGateway,
+    conversation_id: &str,
+) -> CliResult<Vec<TaskSummary>> {
+    let mut tasks = gateway.list_tasks().await?;
+    tasks.retain(|task| task.session.as_deref() == Some(conversation_id));
+    Ok(tasks)
 }
 
 /// Write the turn's text to `out` and its steps to `err`, and answer each
@@ -314,6 +375,8 @@ mod tests {
         started: Mutex<Vec<ChatAgentStartParams>>,
         confirmations: Mutex<Vec<ChatAgentConfirmParams>>,
         cancelled: Mutex<Vec<String>>,
+        /// The daemon's tasks, of every session.
+        tasks: Vec<TaskSummary>,
         /// Never finish the stream, as a turn that outlives the timeout.
         hang: bool,
     }
@@ -325,6 +388,7 @@ mod tests {
                 started: Mutex::default(),
                 confirmations: Mutex::default(),
                 cancelled: Mutex::default(),
+                tasks: Vec::new(),
                 hang: false,
             }
         }
@@ -378,6 +442,27 @@ mod tests {
         async fn cancel_turn(&self, conversation_id: &str) -> CliResult<()> {
             self.cancelled.lock().unwrap().push(conversation_id.into());
             Ok(())
+        }
+    }
+
+    #[async_trait]
+    impl SessionTaskGateway for ScriptedDaemon {
+        async fn list_tasks(&self) -> CliResult<Vec<TaskSummary>> {
+            Ok(self.tasks.clone())
+        }
+    }
+
+    /// A task of `session` in `state`; `id` is a UUID's last digit.
+    fn task(id: u8, state: &str, session: &str, parent: Option<u8>) -> TaskSummary {
+        let id_of = |n: u8| format!("task-00000000-0000-7000-8000-00000000000{n}");
+        TaskSummary {
+            id: id_of(id),
+            description: format!("step {id}\nmore detail"),
+            kind: "code".into(),
+            state: state.into(),
+            created_at: "2026-10-26T00:00:00Z".into(),
+            session: Some(session.into()),
+            parent_id: parent.map(id_of),
         }
     }
 
@@ -483,7 +568,55 @@ mod tests {
         assert_eq!(json["reply"], "I will delegate this.\n Done.");
         assert_eq!(json["status"], "completed");
         assert_eq!(json["denied"], serde_json::json!(["run_coding_task"]));
+        assert_eq!(json["tasks"], serde_json::json!([]));
         assert!(json.get("error").is_none());
+    }
+
+    #[tokio::test]
+    async fn the_turns_tasks_are_reported_and_a_failed_one_fails_the_command() {
+        let mut daemon = ScriptedDaemon::new(delegation());
+        daemon.tasks = vec![
+            task(1, "Failed", "0193-session", None),
+            task(2, "Running", "another-session", None),
+            task(3, "Passed", "0193-session", Some(1)),
+        ];
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+
+        let report = run_ask(&daemon, request(true, true), &mut out, &mut err)
+            .await
+            .unwrap();
+
+        let ids: Vec<&str> = report.tasks.iter().map(|task| task.id.as_str()).collect();
+        assert_eq!(ids, [task(1, "", "", None).id, task(3, "", "", None).id]);
+        let err = String::from_utf8(err).unwrap();
+        assert!(
+            err.contains(&format!("task {} Failed: step 1\n", ids[0])),
+            "{err}"
+        );
+        assert!(
+            err.contains(&format!("  task {} Passed: step 3\n", ids[1])),
+            "{err}"
+        );
+        let error = outcome(&report).unwrap_err();
+        assert_eq!(error.exit_status(), 5);
+        assert!(error.to_string().contains(ids[0]), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_child_under_a_passed_task_does_not_fail_the_command() {
+        let mut daemon = ScriptedDaemon::new(delegation());
+        daemon.tasks = vec![
+            task(1, "Passed", "0193-session", None),
+            task(2, "Failed", "0193-session", Some(1)),
+        ];
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+
+        let report = run_ask(&daemon, request(true, false), &mut out, &mut err)
+            .await
+            .unwrap();
+
+        assert_eq!(report.tasks.len(), 2);
+        assert!(outcome(&report).is_ok());
     }
 
     #[tokio::test]
