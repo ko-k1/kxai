@@ -27,6 +27,9 @@ impl App {
             tasks,
             ..TaskListModel::new()
         };
+        // The replayed history fills the graph; the task list roots each
+        // session's agents at its chat, before the first refresh.
+        self.task.list.graph.set_tasks(&self.task.list.tasks);
         self.rebind_session_store_to_daemon();
         self.refresh_chat_runtime();
         self.connection.connected = true;
@@ -161,6 +164,29 @@ mod tests {
         // No override on this tab, so these are the daemon's defaults.
         assert!(!chat.effective_auto_compact());
         assert_eq!(chat.effective_auto_compact_threshold(), 60);
+    }
+
+    #[tokio::test]
+    async fn connecting_gives_the_graph_each_tasks_session() {
+        // WHY: replayed history arrives before any refresh, and without the
+        // sessions its agents would have no chat root to hang from.
+        let mut app = App::new_disconnected();
+        let session = uuid::Uuid::now_v7().to_string();
+        let task = TaskSummary {
+            id: format!("task-{}", koteli_shared::id::TaskId::new()),
+            description: "tidy both files".into(),
+            kind: "implement".into(),
+            state: "Running".into(),
+            created_at: "2026-10-27T01:00:00Z".into(),
+            session: Some(session.clone()),
+            parent_id: None,
+        };
+
+        app.apply_daemon_connection(DaemonHandle::disconnected(), vec![task]);
+
+        let sessions = &app.task.list.graph.sessions;
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].session, session);
     }
 
     #[tokio::test]

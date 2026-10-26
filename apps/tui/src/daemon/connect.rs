@@ -30,13 +30,22 @@ impl DaemonHandle {
 
     async fn finish_connect(client: DaemonClient) -> Result<(Self, Vec<TaskSummary>), ClientError> {
         let endpoint = client.endpoint().clone();
-        let sub = client.subscribe_events(SubscribeFilter::all()).await?;
+        // WHY a probe: a live subscription starts where new events begin, so
+        // the replay's frames before that cursor are history, which only
+        // rebuilds the graph, as the web and GUI do.
+        let live_from = client
+            .subscribe_events(SubscribeFilter::all())
+            .await?
+            .start_cursor;
+        let sub = client
+            .subscribe_events_from(SubscribeFilter::all(), Some(0))
+            .await?;
         let mut client = client;
         let tasks = client.list_tasks().await?;
         let status = client.daemon_status().await?;
         let agent_profiles = client.get_agent_profiles().await?;
         let client = Arc::new(Mutex::new(client));
-        let service = DaemonService::spawn(client.clone(), sub);
+        let service = DaemonService::spawn(client.clone(), sub, live_from);
 
         Ok((
             Self {

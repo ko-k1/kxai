@@ -86,7 +86,7 @@ and is no longer tracked.
 | `AgentNodeThinking` event | 🟢 Done | Published after each AI think turn and carries `task_id` for task filters. |
 | `AgentNodeToolCall` event | 🟢 Done | Published per tool execution and carries `task_id` for task filters. |
 | `AgentNodeOutput` event | 🟢 Done | Published on agent completion and carries `task_id` for task filters. |
-| `Mode::Graph` in koteli | 🟢 Done | Canvas of draggable agent cards with ports and wires, mouse and key panning, and an agent pane that steers workers. It shows only agents seen live; no history replay. |
+| `Mode::Graph` in koteli | 🟢 Done | Canvas of draggable agent cards with ports and wires, mouse and key panning, and an agent pane that steers workers. Rebuilt from the daemon's retained history on each connect. |
 | Web dashboard canvas/SVG graph | 🟢 Done | Draggable agent cards with ports and wires on a pannable, zoomable canvas, per task and across tasks; an agent pane that steers workers; live over SSE, rebuilt from retained history on load. |
 | Agent steering (ask, interrupt, take control) | 🟢 Done | `agent.steer` and `POST /api/agents/{id}/steer`; workers act at tool-loop boundaries; the web, TUI, and GUI agent panes drive it; the CLI cannot steer; coordinators ignore steering. |
 | gpui graph view in koteli-gui | 🟢 Done | The GUI draws the overview, session, and task graphs from `koteli-graph` with movable, collapsible cards, pan, keys, and an agent pane that steers workers; no zoom. |
@@ -262,7 +262,7 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 | Task list view | 🟢 Done | Table with ID/desc/kind/state/created. |
 | Task detail view | 🟢 Done | Info pane + 100-event log. |
 | Chat mode | 🟢 Done | Conversation pane + collapsible tool log. |
-| Node graph view (`Mode::Graph`) | 🟡 Partial | Renders live agent nodes with task-scoped navigation. |
+| Node graph view (`Mode::Graph`) | 🟢 Done | Per-session, per-task, and overview graphs rebuilt from the daemon's retained history, with an agent pane that steers workers. |
 | Submit form | 🟢 Done | Description/target editing produces a typed submit effect and surfaces queue errors. |
 | Session persistence | 🟢 Done | Versioned dual-read migration, multi-file transactions, Windows atomic replacement, and startup recovery fixtures. |
 | Shell ownership | 🟢 Done | Bounded input queue and retained/joined PTY workers. |

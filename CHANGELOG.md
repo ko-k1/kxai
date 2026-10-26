@@ -14,6 +14,10 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **The TUI graph shows work from before it started** (`apps/tui/src/daemon/`): on connect the
+  TUI replays the daemon's retained events from cursor 0 into its agent graph, as the web and GUI
+  do, resuming once at the oldest kept event when older ones are gone. Replayed events only build
+  the graph: they do not refresh the task list, count tokens, or fill the event log.
 - **Agent graph in the GUI** (`apps/gui/src/graph.rs`, `graph_view.rs`, `model.rs`): an
   `Agent graph` overview in the sidebar, a `Graph` button on each thread (its session) and on a
   task's detail (the task and its descendants). Cards follow the shared `koteli-graph` layout with
