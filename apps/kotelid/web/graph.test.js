@@ -81,6 +81,24 @@ describe('applyEvent', () => {
     expect(graph.nodes[0].state).toBe('failed');
   });
 
+  test('steps after a task ends are history and do not reopen the node', () => {
+    const graph = createGraph();
+    spawn(graph, 'worker');
+    applyEvent(graph, 'AgentNodeMessage', { id: 'worker', role: 'task', content: 'task: tidy' });
+    applyEvent(graph, 'TaskFailed', [TASK_A, { Task: { ValidationFailed: {} } }]);
+
+    applyEvent(graph, 'AgentNodeToolCall', { id: 'worker', tool: 'read_file', args: '{}', result: 'error' });
+    applyEvent(graph, 'AgentNodeThinking', { id: 'worker', step: 'I read it. Done.' });
+    applyEvent(graph, 'AgentNodeOutput', { id: 'worker', summary: 'done' });
+
+    const node = graph.nodes[0];
+    expect(node.state).toBe('failed');
+    expect(KoteliGraph.steerActions(node).reason).toBe('finished');
+    // The late steps are still shown.
+    expect(node.toolCalls.length).toBe(1);
+    expect(node.output).toBe('done');
+  });
+
   test('a completion carrying an error is a failure', () => {
     const graph = createGraph();
     spawn(graph, 'worker');

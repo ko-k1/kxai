@@ -154,13 +154,28 @@ impl GraphNode {
         )
     }
 
+    /// Move to the state an agent event reports, unless the node settled.
+    ///
+    /// WHY: a worker can report a step after its task ended (a sibling's
+    /// failure ends the task while it is mid-turn); that step is history, not
+    /// a sign it runs again, and only a task's end may settle a node anew.
+    fn advance(&mut self, state: GraphNodeState) {
+        if !self.is_settled() {
+            self.state = state;
+        }
+    }
+
     /// Whether the agent is stopped until a human answers it.
     pub fn waits_for_human(&self) -> bool {
         !self.is_settled() && self.control.is_waiting()
     }
 
-    /// The oldest tool call waiting for a decision.
+    /// The oldest tool call waiting for a decision; none once the node has
+    /// settled, since nothing is left to run it.
     pub fn pending_approval(&self) -> Option<&str> {
+        if self.is_settled() {
+            return None;
+        }
         self.timeline.iter().find_map(|entry| match entry {
             TimelineEntry::Approval {
                 call_id,
@@ -335,7 +350,7 @@ impl AgentGraph {
 
     pub fn add_thinking_step(&mut self, id: AgentId, step: &str) {
         if let Some(node) = self.node_mut(id) {
-            node.state = GraphNodeState::Thinking;
+            node.advance(GraphNodeState::Thinking);
             if node.thinking_steps.len() == MAX_NODE_THINKING_STEPS {
                 node.thinking_steps.remove(0);
             }
@@ -353,7 +368,7 @@ impl AgentGraph {
 
     pub fn add_tool_call(&mut self, id: AgentId, tool: &str, args: &str, result: &str) {
         if let Some(node) = self.node_mut(id) {
-            node.state = GraphNodeState::ToolCalling;
+            node.advance(GraphNodeState::ToolCalling);
             if node.tool_calls.len() == MAX_NODE_TOOL_CALLS {
                 node.tool_calls.remove(0);
             }
@@ -369,7 +384,7 @@ impl AgentGraph {
 
     pub fn set_output(&mut self, id: AgentId, summary: &str) {
         if let Some(node) = self.node_mut(id) {
-            node.state = GraphNodeState::Completed;
+            node.advance(GraphNodeState::Completed);
             node.output = Some(summary.to_string());
             node.push_timeline(TimelineEntry::Output(summary.to_string()));
         }
@@ -776,6 +791,34 @@ mod tests {
             graph.nodes[0].timeline.last(),
             Some(&TimelineEntry::Settled { failed: true })
         );
+    }
+
+    #[test]
+    fn steps_after_a_task_ends_are_history_and_do_not_reopen_the_node() {
+        let mut graph = AgentGraph::new();
+        let task = TaskId::new();
+        let id = AgentId::new();
+        graph.add_node(id, None, "implement", &task.to_string());
+        graph.add_message(id, AgentMessageRole::Task, "task: tidy");
+        graph.set_control(id, AgentControlMode::Controlled);
+        graph.set_approval(id, "call-1", "read_file", "{}", ApprovalState::Pending);
+        assert_eq!(graph.nodes[0].pending_approval(), Some("call-1"));
+
+        // A sibling's failure ends the task while this worker is mid-turn.
+        graph.settle_task(task, true);
+        graph.add_tool_call(id, "read_file", "{}", "error: cancelled");
+        graph.add_thinking_step(id, "I read it. Done.");
+        graph.set_control(id, AgentControlMode::Awaiting);
+        graph.set_output(id, "done");
+
+        let node = &graph.nodes[0];
+        assert_eq!(node.state, GraphNodeState::Failed);
+        assert!(!node.waits_for_human());
+        assert_eq!(node.pending_approval(), None);
+        assert_eq!(node.steer_actions(), SteerActions::default());
+        // The late steps are still shown.
+        assert_eq!(node.tool_calls.len(), 1);
+        assert_eq!(node.output.as_deref(), Some("done"));
     }
 
     #[test]

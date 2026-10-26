@@ -138,7 +138,8 @@ for selection and panes, `graph/canvas.rs` for geometry in cells,
   whose worker waits for a human gets a heavy border and says `needs you`;
 - a task-scoped canvas holds the task's nodes and their descendants;
 - live updates arrive through the daemon TCP event subscription, and a
-  task's end settles its nodes as done or failed; the TUI does not replay
+  task's end settles its nodes as done or failed, and a step a worker
+  reports after that joins its timeline without reopening it; the TUI does not replay
   history, so agents of tasks that ran before it started are not shown;
 - the graph retains at most 256 nodes, 100 thinking steps, 100 tool calls,
   and 300 pane entries per node.
@@ -190,7 +191,10 @@ Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
   `AgentNode*` events, the end of a node's task settles it: `TaskFailed`, or
   `TaskCompleted` with an error, marks it failed even after its output, and
   a successful `TaskCompleted` marks it done. A coordinator gets no output
-  event, so its task's end is what settles it;
+  event, so its task's end is what settles it. A settled node keeps its
+  state: a worker can still report a step after its task ended (a sibling's
+  failure ends the task mid-turn), and that step joins its timeline without
+  reopening it or offering steering;
 - a node's title is its task's description, cut from the middle so sibling
   workers stay distinct, and falls back to the node label;
 - the page subscribes from cursor 0 and rebuilds the graph from the daemon's
