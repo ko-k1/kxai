@@ -140,18 +140,35 @@ fn self_contained_config_validation_uses_invalid_input_exit() {
     let directory = tempfile::tempdir().unwrap();
     let output = binary()
         .current_dir(directory.path())
+        .args(["chat", "--provider", "mock", "--workers", "0"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(normalized(&output.stderr).contains("workers"));
+}
+
+#[test]
+fn task_create_is_removed_with_guidance_and_invalid_input_exit() {
+    // Old scripts keep their flags; every invocation learns what to do
+    // instead (ADR-0012), for one migration release.
+    let directory = tempfile::tempdir().unwrap();
+    let output = binary()
+        .current_dir(directory.path())
         .args([
             "task",
             "create",
             "test",
             "--targets",
             "src/lib.rs",
-            "--workers",
-            "0",
+            "--connect",
         ])
         .output()
         .unwrap();
 
     assert_eq!(output.status.code(), Some(2));
-    assert!(normalized(&output.stderr).contains("workers"));
+    let stderr = normalized(&output.stderr);
+    assert!(stderr.contains("was removed"), "{stderr}");
+    assert!(stderr.contains("tasks are created by agents"), "{stderr}");
 }

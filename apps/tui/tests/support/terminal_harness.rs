@@ -10,12 +10,6 @@ use std::time::{Duration, Instant};
 
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
-/// Longest a task may take to be validated and merged.
-///
-/// WHY: project-mode validation builds, lints, and tests the change with
-/// `cargo`, which takes well over the few seconds a screen update does.
-const VALIDATION_WAIT: Duration = Duration::from_secs(120);
-
 /// Most turns the automatic-compaction step sends before giving up.
 ///
 /// WHY 10: history crossed 51% of the fixture's window before turn 7 when
@@ -108,7 +102,7 @@ impl TestProject {
              [agent.build]\n\
              [agent.planner]\n\
              [agent.architect]\n\
-             tools = {{ write = true, read = true, bash = false }}\n\
+             tools = {{ write = true, read = true, bash = true }}\n\
              [agent.code-reviewer]\n\
              [agent.compactor]\n\
              tools = {{ write = false, read = false, bash = false }}\n"
@@ -316,12 +310,25 @@ fn serve_provider_request(mut stream: TcpStream, stop: Arc<AtomicBool>) {
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
     let request_text = request.to_string();
+    // WHY the newest message: a conversation keeps earlier tool results, so
+    // only the last one says this request answers a tool call.
     let has_tool_result = request
         .get("messages")
         .and_then(serde_json::Value::as_array)
-        .is_some_and(|messages| {
-            messages.iter().any(|message| {
-                message.get("role").and_then(serde_json::Value::as_str) == Some("tool")
+        .and_then(|messages| messages.last())
+        .is_some_and(|message| {
+            message.get("role").and_then(serde_json::Value::as_str) == Some("tool")
+        });
+    // WHY: only a chat turn is offered `run_coding_task`; the worker of the
+    // task it delegated gets the same description without it.
+    let offers_delegation = request
+        .get("tools")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|tools| {
+            tools.iter().any(|tool| {
+                tool.pointer("/function/name")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("run_coding_task")
             })
         });
 
@@ -346,6 +353,49 @@ fn serve_provider_request(mut stream: TcpStream, stop: Arc<AtomicBool>) {
                     "choices": [{
                         "delta": {"content": "CONFIRM_DENIED_DONE"},
                         "finish_reason": "stop"
+                    }],
+                    "usage": {"total_tokens": 10}
+                })],
+            );
+        } else if offers_delegation
+            && has_tool_result
+            && request_text.contains("PHASE10_CANCEL_TASK")
+        {
+            write_sse(
+                &mut stream,
+                &[serde_json::json!({
+                    "choices": [{
+                        "delta": {"content": "DELEGATION_DONE"},
+                        "finish_reason": "stop"
+                    }],
+                    "usage": {"total_tokens": 10}
+                })],
+            );
+        } else if offers_delegation && request_text.contains("PHASE10_CANCEL_TASK") {
+            // Only agents create tasks (ADR-0012): the chat delegates one,
+            // whose worker then waits in the fallback below until cancelled.
+            let arguments = serde_json::json!({
+                "description": "PHASE10_CANCEL_TASK",
+                "targets": ["phase10.txt"],
+                "kind": "auto"
+            })
+            .to_string();
+            write_sse(
+                &mut stream,
+                &[serde_json::json!({
+                    "choices": [{
+                        "delta": {
+                            "tool_calls": [{
+                                "index": 0,
+                                "id": "phase10-delegate-call",
+                                "type": "function",
+                                "function": {
+                                    "name": "run_coding_task",
+                                    "arguments": arguments
+                                }
+                            }]
+                        },
+                        "finish_reason": "tool_calls"
                     }],
                     "usage": {"total_tokens": 10}
                 })],
@@ -893,40 +943,12 @@ pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
     let mut daemon = DaemonHarness::spawn(&project.root, port, http_port);
     let mut terminal = TerminalHarness::spawn(&project.root);
 
+    // WHY no task here: only agents create tasks (ADR-0012), and the offline
+    // mock provider never delegates. The controlled-provider scenario
+    // delegates one and cancels and retries it.
     terminal.wait_for("Ask (");
     terminal.open_tasks();
-    terminal.wait_for("[n] new");
-
-    terminal.send(b"n");
-    terminal.wait_for("Description");
-    terminal.send(b"Phase 10 terminal task");
-    terminal.send(b"\t");
-    terminal.send(b"phase10.txt");
-    terminal.send(b"\r");
-    terminal.wait_for("Phase 10 terminal task");
-    terminal.wait_for_within("Merged", VALIDATION_WAIT);
-
-    terminal.send(b"\r");
-    terminal.wait_for("Task Detail");
-    terminal.send(b"g");
-    terminal.wait_for("Output:");
-    terminal.send(b"\r");
-    terminal.wait_until_absent("Output:");
-    terminal.send(b"\r");
-    terminal.wait_for("Output:");
-    terminal.back_to_chat();
-    terminal.open_tasks();
-    terminal.wait_for("[n] new");
-
-    terminal.send(b"\r");
-    terminal.wait_for("Task Detail");
-    terminal.send(b"c");
-    terminal.wait_for("Failed to");
-    terminal.send(b"t");
-    terminal.back_to_chat();
-    terminal.open_tasks();
-    terminal.wait_for_count("Phase 10 terminal task", 2);
-
+    terminal.wait_for("┌ Tasks ");
     terminal.back_to_chat();
     // WHY six turns: `/compact` cuts to half the window, so the history must
     // outgrow that first; prompts stay short enough to show whole in the
@@ -1036,13 +1058,13 @@ pub(super) fn daemon_tasks_chat_sessions_compaction_shell_and_reconnect() {
     terminal.send(b"\x18");
     terminal.wait_for("Ask (");
     terminal.open_tasks();
-    terminal.wait_for("[n] new");
+    terminal.wait_for("┌ Tasks ");
 
     daemon.stop();
     terminal.wait_for("Looking for daemon");
     let _restarted_daemon = DaemonHarness::spawn(&project.root, port, http_port);
     terminal.send(b"r");
-    terminal.wait_for("[n] new");
+    terminal.wait_for("┌ Tasks ");
 
     terminal.quit_from_tasks();
 }
@@ -1062,18 +1084,18 @@ pub(super) fn controlled_provider_cancellation_confirmation_and_interrupt() {
     let mut terminal = TerminalHarness::spawn(&project.root);
 
     terminal.wait_for("Ask (");
-    terminal.open_tasks();
-    terminal.wait_for("[n] new");
-    terminal.send(b"n");
-    terminal.wait_for("Description");
-    terminal.send(b"PHASE10_CANCEL_TASK");
-    terminal.send(b"\t");
-    terminal.send(b"phase10.txt");
+    // Only agents create tasks (ADR-0012): the chat delegates this one.
+    terminal.send_line("PHASE10_CANCEL_TASK");
+    terminal.wait_for("Allow destructive tool?");
     terminal.send(b"\r");
+    terminal.open_tasks();
     terminal.wait_for("PHASE10_CANCEL_TASK");
-    terminal.wait_for("auto     Running");
+    terminal.wait_for("Running");
     terminal.send(b"c");
     terminal.wait_for("Cancelled");
+    terminal.back_to_chat();
+    terminal.wait_for("DELEGATION_DONE");
+    terminal.open_tasks();
 
     terminal.send(b"\r");
     terminal.wait_for("Task Detail");
@@ -1101,7 +1123,7 @@ pub(super) fn controlled_provider_cancellation_confirmation_and_interrupt() {
     terminal.send_line("PHASE10_AFTER_INTERRUPT");
     terminal.wait_for("NORMAL_DONE");
     terminal.open_tasks();
-    terminal.wait_for("[n] new");
+    terminal.wait_for("┌ Tasks ");
     terminal.wait_for_count("Cancelled", 2);
 
     terminal.quit_from_tasks();

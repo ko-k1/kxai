@@ -66,6 +66,20 @@ impl DaemonApplication {
         &self.tasks
     }
 
+    /// Tests only: start a task as a delegating agent would. Only agents
+    /// create tasks (ADR-0012), so no transport or service offers this.
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn create_test_task(
+        &self,
+        request: super::TaskRequest,
+    ) -> Result<koteli_shared::id::TaskId, DaemonApplicationError> {
+        let task = super::build_task(request)?;
+        self.runtime
+            .submit_task(task)
+            .await
+            .map_err(|error| map_runtime_error("create test task", error))
+    }
+
     pub fn agents(&self) -> &AgentService {
         &self.agents
     }

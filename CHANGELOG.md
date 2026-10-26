@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Removed
+- **Human task creation** (ADR-0012; [migration guide](docs/migrations/2026-10-session-owned-tasks.md)):
+  only agents create tasks, so the `submit_task` RPC, `POST /api/tasks`, the dashboard's `+ New`,
+  `DaemonClient::submit_task`, `koteli-cli task create`, the TUI submit form and its `n` key, the
+  GUI's New task form, and `TaskService::submit_task` are gone. For one release old callers get
+  guidance: `submit_task` answers `method_not_found` with it, `POST /api/tasks` answers 405, and
+  `task create` prints it and exits 2. `SubmitTaskParams` and `TaskCreatedResult` leave the protocol
+  crate; delegation validates a `koteli_application::daemon::TaskRequest`. Ask a chat for the
+  work instead; humans keep list, status, cancel, and retry. A boundary check keeps task creation
+  out of `apps/` and `crates/client`.
+
 ### Added
 - **A graph per session** (`apps/kotelid/web/graph.js`, `apps/kotelid/web/index.html`,
   `apps/tui/src/model/graph.rs`, `apps/tui/src/view/tasks/graph.rs`, `apps/tui/src/update/graph.rs`,

@@ -124,6 +124,9 @@ RAW_RPC_METHOD_EXEMPTIONS = {
     ("crates/infrastructure/src/tools/web/readable.rs", '"subscribe"'),
 }
 SEMANTIC_IMPURE_API = re.compile(r"\b(?:std::fs|std::net|std::process|tokio)\b")
+HUMAN_TASK_CREATION = re.compile(
+    r"\b(?:submit_task|create_test_task|build_task|TaskRequest)\b"
+)
 PRODUCTION_MOCK_TYPE = re.compile(
     r"\b(?:struct|enum|union|trait|type)\s+(Mock[A-Za-z0-9_]*)\b"
 )
@@ -350,6 +353,29 @@ def raw_rpc_method_errors() -> list[str]:
                 errors.append(
                     f"{display_path}:{line} contains raw RPC method {match.group(0)}; "
                     "use koteli_protocol::RpcMethod"
+                )
+    return errors
+
+
+def human_task_creation_errors() -> list[str]:
+    """Only agents create tasks (ADR-0012): no human-facing surface may.
+
+    The executables and the client library are where humans reach the daemon,
+    so their production code must not submit, build, or request a task.
+    """
+    errors: list[str] = []
+    for source_root in (ROOT / "apps", ROOT / "crates" / "client"):
+        for path in source_root.rglob("*.rs"):
+            if "tests" in path.relative_to(source_root).parts:
+                continue
+            source = path.read_text(encoding="utf-8")
+            production_source = without_comments(production_part(source))
+            for match in HUMAN_TASK_CREATION.finditer(production_source):
+                line = production_source.count("\n", 0, match.start()) + 1
+                display_path = path.relative_to(ROOT).as_posix()
+                errors.append(
+                    f"{display_path}:{line} names {match.group(0)}; only agents create "
+                    "tasks (ADR-0012), so humans ask a chat instead"
                 )
     return errors
 
@@ -670,6 +696,7 @@ def main() -> int:
     errors.extend(source_import_errors())
     errors.extend(raw_rpc_method_errors())
     errors.extend(production_mock_type_errors())
+    errors.extend(human_task_creation_errors())
     errors.extend(removed_infrastructure_path_errors())
     errors.extend(agent_composition_errors())
     errors.extend(client_endpoint_errors())

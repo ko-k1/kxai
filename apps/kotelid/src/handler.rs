@@ -442,8 +442,7 @@ mod tests {
         assert_eq!(result.start_cursor, 0);
 
         application
-            .tasks()
-            .submit_task(koteli_protocol::SubmitTaskParams::new(
+            .create_test_task(koteli_application::daemon::TaskRequest::new(
                 "test event",
                 ["src/lib.rs"],
                 "test",

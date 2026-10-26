@@ -3,7 +3,7 @@ Koteli AI orchestration CLI — chat is the default
 Usage: koteli-cli [OPTIONS] [COMMAND]
 
 Commands:
-  task       Manage tasks (create, list, status, cancel, retry)
+  task       Watch and control agent-created tasks (list, status, cancel, retry)
   agent      Manage agents (list, inspect, kill)
   chat       Interactive chat with conversational agent (default)
   start      Run runtime in daemon mode

@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use koteli_client::{ClientError, DaemonClient, DaemonEndpoint, EventStream};
 use koteli_protocol::{
     ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction, ChatSessionDelta,
-    ChatSessionStartResult, EventFrame, SubmitTaskParams, SubscribeFilter, TaskSummary,
+    ChatSessionStartResult, EventFrame, SubscribeFilter, TaskSummary,
 };
 use koteli_shared::id::TaskId;
 use tokio::sync::{Mutex, mpsc, watch};
@@ -38,8 +38,6 @@ pub trait DaemonGateway: Send + Sync {
     async fn subscribe_events(&self) -> Result<EventStream, ClientError>;
 
     async fn list_tasks(&self) -> Result<Vec<TaskSummary>, ClientError>;
-
-    async fn submit_task(&self, description: &str, targets: &[String]) -> Result<(), ClientError>;
 
     async fn cancel_task(&self, task_id: &TaskId) -> Result<(), ClientError>;
 
@@ -110,19 +108,6 @@ impl DaemonGateway for ClientDaemonGateway {
 
     async fn list_tasks(&self) -> Result<Vec<TaskSummary>, ClientError> {
         self.client.lock().await.list_tasks().await
-    }
-
-    async fn submit_task(&self, description: &str, targets: &[String]) -> Result<(), ClientError> {
-        self.client
-            .lock()
-            .await
-            .submit_task(SubmitTaskParams::new(
-                description,
-                targets.iter().map(String::as_str),
-                "auto",
-            ))
-            .await?;
-        Ok(())
     }
 
     async fn cancel_task(&self, task_id: &TaskId) -> Result<(), ClientError> {
@@ -273,7 +258,7 @@ pub async fn forward_events(
 #[cfg(test)]
 mod tests {
     use koteli_protocol::frame::{recv_frame, send_frame};
-    use koteli_protocol::{RequestEnvelope, ResponseEnvelope, RpcMethod, SubmitTaskParams};
+    use koteli_protocol::{RequestEnvelope, ResponseEnvelope, RpcMethod};
     use tokio::net::{TcpListener, TcpStream};
 
     use super::*;
@@ -303,7 +288,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn explicit_endpoint_gateway_submits_on_the_active_connection() {
+    async fn explicit_endpoint_gateway_requests_on_the_active_connection() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
         let server = tokio::spawn(async move {
@@ -325,18 +310,11 @@ mod tests {
             .await
             .unwrap();
 
-            let submit = receive_request(&mut stream).await;
-            assert_eq!(submit.method, RpcMethod::SubmitTask.as_str());
-            let params: SubmitTaskParams = serde_json::from_value(submit.params).unwrap();
-            assert_eq!(params.description, "manual endpoint task");
+            let list = receive_request(&mut stream).await;
+            assert_eq!(list.method, RpcMethod::ListTasks.as_str());
             send_frame(
                 &mut stream,
-                &ResponseEnvelope::ok(
-                    submit.id,
-                    serde_json::json!({
-                        "task_id": "0198f440-0f2b-7000-8000-000000000001"
-                    }),
-                ),
+                &ResponseEnvelope::ok(list.id, serde_json::json!([])),
             )
             .await
             .unwrap();
@@ -345,10 +323,7 @@ mod tests {
         let gateway = ClientDaemonGateway::connect(&ConnectionTarget::Endpoint(endpoint.clone()))
             .await
             .unwrap();
-        gateway
-            .submit_task("manual endpoint task", &[])
-            .await
-            .unwrap();
+        assert!(gateway.list_tasks().await.unwrap().is_empty());
 
         assert_eq!(gateway.endpoint(), &endpoint);
         server.await.unwrap();

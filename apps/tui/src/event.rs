@@ -20,7 +20,6 @@ pub fn handle_key(key: KeyEvent, app: &mut App) -> bool {
     }
 
     match app.mode {
-        Mode::Submit => update::submit::on_key(app, &key),
         Mode::Chat => update::chat::on_key(app, &key),
         Mode::Graph(_) => update::tasks::on_key(app, &key),
         _ => update::tasks::on_key(app, &key),
@@ -75,43 +74,38 @@ pub fn handle_mouse(ev: MouseEvent, app: &mut App) {
 
 /// Handle a paste event (bracketed paste).
 pub fn handle_paste(text: &str, app: &mut App) {
-    match app.mode {
-        Mode::Chat => {
-            let mut refresh_mentions = false;
-            if app.overlay.preferences_open {
-                // The preference overlay owns input while open.
-            } else if app.shell_input_active() {
-                app.send_shell_paste(text);
-            } else if let Some(chat) = app.chat_model_mut() {
-                if let Some(pc) = chat.pending_confirmation.as_mut() {
-                    if pc.ask_mode {
-                        pc.ask_text.push_str(text);
-                    }
-                } else if chat.show_session_picker {
-                    if chat.pending_session_delete.is_none() {
-                        if let Some(rename) = chat.session_rename.as_mut() {
-                            rename.insert_text(text);
-                        } else {
-                            chat.session_search.push_str(
-                                &text.chars().filter(|c| !c.is_control()).collect::<String>(),
-                            );
-                            chat.session_picker_selection = 0;
-                        }
-                    }
-                } else if chat.show_agent_picker || chat.show_theme_picker || chat.show_help {
-                    // Focused overlays consume paste rather than writing into hidden chat input.
+    // Only chat takes pasted text.
+    if app.mode != Mode::Chat {
+        return;
+    }
+    let mut refresh_mentions = false;
+    if app.overlay.preferences_open {
+        // The preference overlay owns input while open.
+    } else if app.shell_input_active() {
+        app.send_shell_paste(text);
+    } else if let Some(chat) = app.chat_model_mut() {
+        if let Some(pc) = chat.pending_confirmation.as_mut() {
+            if pc.ask_mode {
+                pc.ask_text.push_str(text);
+            }
+        } else if chat.show_session_picker {
+            if chat.pending_session_delete.is_none() {
+                if let Some(rename) = chat.session_rename.as_mut() {
+                    rename.insert_text(text);
                 } else {
-                    refresh_mentions = chat.insert_str_at_cursor(text);
+                    chat.session_search
+                        .push_str(&text.chars().filter(|c| !c.is_control()).collect::<String>());
+                    chat.session_picker_selection = 0;
                 }
             }
-            if refresh_mentions {
-                app.refresh_chat_mention_candidates();
-            }
+        } else if chat.show_agent_picker || chat.show_theme_picker || chat.show_help {
+            // Focused overlays consume paste rather than writing into hidden chat input.
+        } else {
+            refresh_mentions = chat.insert_str_at_cursor(text);
         }
-        Mode::Submit => {
-            app.task.submit.push_str(text);
-        }
-        _ => {}
+    }
+    if refresh_mentions {
+        app.refresh_chat_mention_candidates();
     }
 }
 

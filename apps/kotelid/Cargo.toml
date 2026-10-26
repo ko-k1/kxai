@@ -23,3 +23,6 @@ getrandom.workspace = true
 # WHY: the daemon is tested against the real client, but never depends on it
 # in production -- the server must not be built on a consumer-side adapter.
 koteli-client = { path = "../../crates/client" }
+# WHY: only agents create tasks (ADR-0012); tests that need one start it the
+# way delegation does.
+koteli-application = { path = "../../crates/application", features = ["test-support"] }

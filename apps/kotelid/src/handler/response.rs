@@ -97,18 +97,33 @@ pub(super) fn service_error_response(
     ResponseEnvelope::coded_err(request_id, error.protocol_code(), error.to_string())
 }
 
+/// An unknown method, or one this protocol removed: a removed method's
+/// caller learns what to do instead (for one migration release).
 pub(super) fn method_not_found_response(request: &RequestEnvelope) -> ResponseEnvelope {
-    ResponseEnvelope::coded_err(
-        request.id,
-        ProtocolErrorCode::MethodNotFound,
-        format!("unknown method: {}", request.method),
-    )
+    let message = koteli_protocol::removed_method_guidance(&request.method)
+        .unwrap_or_else(|| format!("unknown method: {}", request.method));
+    ResponseEnvelope::coded_err(request.id, ProtocolErrorCode::MethodNotFound, message)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use koteli_protocol::RpcMethod;
+
+    #[test]
+    fn a_removed_method_answers_with_guidance() {
+        let removed = RequestEnvelope::new(3, "submit_task", serde_json::json!({}));
+        let response = method_not_found_response(&removed);
+        assert_eq!(response.error_code, Some(ProtocolErrorCode::MethodNotFound));
+        let message = response.error.as_deref().unwrap();
+        assert!(message.contains("tasks are created by agents"), "{message}");
+
+        let unknown = RequestEnvelope::new(4, "nope", serde_json::Value::Null);
+        assert_eq!(
+            method_not_found_response(&unknown).error.as_deref(),
+            Some("unknown method: nope")
+        );
+    }
 
     #[test]
     fn accepts_legacy_and_current_versions_but_rejects_unknown_versions() {

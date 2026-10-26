@@ -1,7 +1,6 @@
 pub mod chat;
 mod connection;
 pub mod status_bar;
-pub mod submit;
 pub mod tasks;
 
 use ratatui::{
@@ -61,7 +60,6 @@ fn draw_body(f: &mut Frame, area: Rect, app: &mut App) {
         Mode::TaskList => self::tasks::draw_task_list(f, area, app),
         Mode::TaskDetail(_) => self::tasks::draw_task_detail(f, area, app),
         Mode::Graph(_) => self::tasks::draw_graph(f, area, app),
-        Mode::Submit => self::submit::draw(f, area, app),
         Mode::Chat => self::chat::draw(f, area, app),
         Mode::ManualConnect => self::connection::draw_manual_connect(f, area, app),
     }

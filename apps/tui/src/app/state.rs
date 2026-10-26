@@ -12,7 +12,6 @@ use crate::daemon::{DaemonHandle, SharedDaemonEndpoint};
 use crate::model::{
     ManualConnectField,
     chat::{ChatTabId, ChatWorkspace},
-    submit::SubmitForm,
     tasks::TaskListModel,
 };
 use crate::session::SessionStore;
@@ -56,7 +55,6 @@ impl ConnectionState {
 
 pub struct TaskWorkspaceState {
     pub list: TaskListModel,
-    pub submit: SubmitForm,
     pub token_usage: u64,
 }
 
@@ -64,7 +62,6 @@ impl Default for TaskWorkspaceState {
     fn default() -> Self {
         Self {
             list: TaskListModel::new(),
-            submit: SubmitForm::new(),
             token_usage: 0,
         }
     }
@@ -463,8 +460,6 @@ pub fn current_task_id(mode: crate::model::Mode, tasks: &TaskListModel) -> Optio
         crate::model::Mode::TaskDetail(id) => Some(id),
         crate::model::Mode::Graph(scope) => scope.task(),
         crate::model::Mode::TaskList => tasks.selected_task().and_then(|task| task.id.parse().ok()),
-        crate::model::Mode::Submit
-        | crate::model::Mode::Chat
-        | crate::model::Mode::ManualConnect => None,
+        crate::model::Mode::Chat | crate::model::Mode::ManualConnect => None,
     }
 }

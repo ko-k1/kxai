@@ -36,7 +36,6 @@ pub enum Nav {
     Chat(Option<ThreadId>),
     TaskList,
     TaskDetail(TaskId),
-    SubmitTask,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -51,12 +50,6 @@ pub enum ConnectionTarget {
     DiscoverFrom(PathBuf),
     Endpoint(DaemonEndpoint),
     EndpointFile(PathBuf),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SubmitNotice {
-    pub is_error: bool,
-    pub message: String,
 }
 
 /// Where a thread's current agent turn stands.
@@ -440,11 +433,6 @@ pub enum Action {
     EventReceived(EventFrame),
     RequestRefresh,
     TasksLoaded(Result<Vec<TaskSummary>, String>),
-    RequestSubmit {
-        description: String,
-        targets: String,
-    },
-    SubmitFinished(Result<(), String>),
     RequestCancel(TaskId),
     CancelFinished(Result<(), String>),
     RequestRetry(TaskId),
@@ -456,7 +444,6 @@ pub enum Action {
         port: String,
         path: String,
     },
-    ClearSubmitNotice,
     /// Send a prompt on the current thread. `new_thread_id` names the thread
     /// to create when the draft thread is current.
     SendPrompt {
@@ -498,13 +485,8 @@ pub enum Action {
 pub enum Effect {
     Connect(ConnectionTarget),
     RefreshTasks,
-    SubmitTask {
-        description: String,
-        targets: Vec<String>,
-    },
     CancelTask(TaskId),
     RetryTask(TaskId),
-    ScheduleSubmitNoticeClear,
     StartAgentTurn {
         thread_id: ThreadId,
         params: Box<ChatAgentStartParams>,
@@ -531,8 +513,6 @@ pub struct GuiModel {
     pub threads: Vec<Thread>,
     events: VecDeque<String>,
     pub show_terminal: bool,
-    pub submitting: bool,
-    pub submit_notice: Option<SubmitNotice>,
     thinking_buffer: Option<String>,
     think_event_index: Option<usize>,
     pub showing_manual_dialog: bool,
@@ -550,8 +530,6 @@ impl GuiModel {
             threads: Vec::new(),
             events: VecDeque::with_capacity(EVENT_HISTORY_CAPACITY),
             show_terminal,
-            submitting: false,
-            submit_notice: None,
             thinking_buffer: None,
             think_event_index: None,
             showing_manual_dialog: false,
@@ -572,7 +550,7 @@ impl GuiModel {
                 let id = task_id.to_string();
                 self.tasks.iter().find(|task| task.id == id)
             }
-            Nav::Chat(_) | Nav::TaskList | Nav::SubmitTask => None,
+            Nav::Chat(_) | Nav::TaskList => None,
         }
     }
 
@@ -740,61 +718,6 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             }
             Vec::new()
         }
-        Action::RequestSubmit {
-            description,
-            targets,
-        } => {
-            if model.submitting {
-                return Vec::new();
-            }
-            if !model.is_connected() {
-                model.submit_notice = Some(SubmitNotice {
-                    is_error: true,
-                    message: "Submit failed: daemon is disconnected".into(),
-                });
-                return Vec::new();
-            }
-            let description = description.trim().to_string();
-            if description.is_empty() {
-                model.submit_notice = Some(SubmitNotice {
-                    is_error: true,
-                    message: "Description is required.".into(),
-                });
-                return Vec::new();
-            }
-            let targets = targets
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(str::to_owned)
-                .collect();
-            model.submitting = true;
-            model.submit_notice = None;
-            model.operation_error = None;
-            vec![Effect::SubmitTask {
-                description,
-                targets,
-            }]
-        }
-        Action::SubmitFinished(result) => {
-            model.submitting = false;
-            match result {
-                Ok(()) => {
-                    model.submit_notice = Some(SubmitNotice {
-                        is_error: false,
-                        message: "Task submitted successfully".into(),
-                    });
-                    vec![Effect::RefreshTasks, Effect::ScheduleSubmitNoticeClear]
-                }
-                Err(error) => {
-                    model.submit_notice = Some(SubmitNotice {
-                        is_error: true,
-                        message: format!("Submit failed: {error}"),
-                    });
-                    Vec::new()
-                }
-            }
-        }
         Action::RequestCancel(task_id) => {
             if model.is_connected() {
                 model.operation_error = None;
@@ -878,10 +801,6 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
                     Action::RequestConnect(ConnectionTarget::EndpointFile(path.into())),
                 )
             }
-        }
-        Action::ClearSubmitNotice => {
-            model.submit_notice = None;
-            Vec::new()
         }
         Action::SendPrompt {
             text,
@@ -1270,52 +1189,8 @@ mod tests {
     }
 
     #[test]
-    fn submit_uses_trimmed_input_and_requires_the_active_connection() {
+    fn a_stream_disconnect_is_model_state() {
         let mut model = connected();
-
-        let effects = reduce(
-            &mut model,
-            Action::RequestSubmit {
-                description: "  refactor GUI  ".into(),
-                targets: " app.rs \n\n views.rs\n".into(),
-            },
-        );
-        assert!(matches!(
-            effects.as_slice(),
-            [Effect::SubmitTask { description, targets }]
-                if description == "refactor GUI" && targets == &["app.rs", "views.rs"]
-        ));
-        assert!(model.submitting);
-
-        let mut offline = GuiModel::default();
-        assert!(
-            reduce(
-                &mut offline,
-                Action::RequestSubmit {
-                    description: "task".into(),
-                    targets: String::new(),
-                },
-            )
-            .is_empty()
-        );
-        assert!(offline.submit_notice.unwrap().is_error);
-    }
-
-    #[test]
-    fn submit_failure_and_stream_disconnect_are_model_state() {
-        let mut model = GuiModel {
-            submitting: true,
-            ..connected()
-        };
-
-        reduce(
-            &mut model,
-            Action::SubmitFinished(Err("daemon rejected task".into())),
-        );
-        assert_eq!(
-            model.submit_notice.as_ref().unwrap().message,
-            "Submit failed: daemon rejected task"
-        );
 
         reduce(
             &mut model,
@@ -1325,24 +1200,6 @@ mod tests {
         assert_eq!(
             model.connection_error.as_deref(),
             Some("event stream closed")
-        );
-    }
-
-    #[test]
-    fn successful_submit_refreshes_and_schedules_the_notice_clear() {
-        let mut model = GuiModel {
-            submitting: true,
-            ..connected()
-        };
-
-        let effects = reduce(&mut model, Action::SubmitFinished(Ok(())));
-        assert!(matches!(
-            effects.as_slice(),
-            [Effect::RefreshTasks, Effect::ScheduleSubmitNoticeClear]
-        ));
-        assert_eq!(
-            model.submit_notice.as_ref().unwrap().message,
-            "Task submitted successfully"
         );
     }
 

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui::*;
 use koteli_protocol::ChatConfirmationAction;
@@ -36,8 +36,6 @@ pub struct App {
     connection_generation: u64,
     pub(crate) focus_handle: FocusHandle,
     pub(crate) composer: Entity<TextInput>,
-    pub(crate) task_description: Entity<TextInput>,
-    pub(crate) task_targets: Entity<TextInput>,
     pub(crate) manual_port: Entity<TextInput>,
     pub(crate) manual_path: Entity<TextInput>,
     pub(crate) transcript_scroll: ScrollHandle,
@@ -49,9 +47,6 @@ impl App {
     pub fn new(show_terminal: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer =
             cx.new(|cx| TextInput::new(cx, "Ask koteli to build, fix, or explain…", true));
-        let task_description =
-            cx.new(|cx| TextInput::new(cx, "Describe what you want to accomplish…", true));
-        let task_targets = cx.new(|cx| TextInput::new(cx, "src/lib.rs (one path per line)", true));
         let manual_port = cx.new(|cx| TextInput::new(cx, "42137", false));
         let manual_path = cx.new(|cx| TextInput::new(cx, ".koteli/daemon.json", false));
 
@@ -63,26 +58,6 @@ impl App {
                     TextInputEvent::Submit => this.send_prompt(window, cx),
                     TextInputEvent::Cancel => this.stop_turn(cx),
                     TextInputEvent::FocusNext => {}
-                },
-            ),
-            cx.subscribe_in(
-                &task_description,
-                window,
-                |this, _, event, window, cx| match event {
-                    TextInputEvent::Submit => this.submit_task(cx),
-                    TextInputEvent::Cancel => this.navigate_to(Nav::TaskList, window, cx),
-                    TextInputEvent::FocusNext => this.task_targets.focus_handle(cx).focus(window),
-                },
-            ),
-            cx.subscribe_in(
-                &task_targets,
-                window,
-                |this, _, event, window, cx| match event {
-                    TextInputEvent::Submit => this.submit_task(cx),
-                    TextInputEvent::Cancel => this.navigate_to(Nav::TaskList, window, cx),
-                    TextInputEvent::FocusNext => {
-                        this.task_description.focus_handle(cx).focus(window)
-                    }
                 },
             ),
             cx.subscribe_in(
@@ -113,8 +88,6 @@ impl App {
             connection_generation: 0,
             focus_handle: cx.focus_handle(),
             composer,
-            task_description,
-            task_targets,
             manual_port,
             manual_path,
             transcript_scroll: ScrollHandle::new(),
@@ -146,18 +119,6 @@ impl App {
         self.dispatch(Action::RequestManualConnect { port, path }, cx);
     }
 
-    pub fn submit_task(&mut self, cx: &mut Context<Self>) {
-        let description = self.task_description.read(cx).text().to_string();
-        let targets = self.task_targets.read(cx).text().to_string();
-        self.dispatch(
-            Action::RequestSubmit {
-                description,
-                targets,
-            },
-            cx,
-        );
-    }
-
     pub fn cancel_task(&mut self, task_id: TaskId, cx: &mut Context<Self>) {
         self.dispatch(Action::RequestCancel(task_id), cx);
     }
@@ -173,7 +134,6 @@ impl App {
     pub fn navigate_to(&mut self, target: Nav, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match &target {
             Nav::Chat(_) => Some(self.composer.focus_handle(cx)),
-            Nav::SubmitTask => Some(self.task_description.focus_handle(cx)),
             Nav::TaskList | Nav::TaskDetail(_) => None,
         };
         let entering_thread = matches!(&target, Nav::Chat(_)) && target != self.model.nav;
@@ -319,22 +279,12 @@ impl App {
             self.start_connection(target, cx);
             return;
         }
-        if let Effect::ScheduleSubmitNoticeClear = effect {
-            cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                tokio::time::sleep(Duration::from_secs(3)).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.dispatch(Action::ClearSubmitNotice, cx);
-                });
-            })
-            .detach();
-            return;
-        }
         let Some(gateway) = self.gateway.clone() else {
             self.dispatch(lost_connection(effect), cx);
             return;
         };
         match effect {
-            Effect::Connect(_) | Effect::ScheduleSubmitNoticeClear => {}
+            Effect::Connect(_) => {}
             Effect::RefreshTasks => {
                 cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                     let result = gateway
@@ -343,26 +293,6 @@ impl App {
                         .map_err(|error| error.to_string());
                     let _ = this.update(cx, |this, cx| {
                         this.dispatch(Action::TasksLoaded(result), cx);
-                    });
-                })
-                .detach();
-            }
-            Effect::SubmitTask {
-                description,
-                targets,
-            } => {
-                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
-                    let result = gateway
-                        .submit_task(&description, &targets)
-                        .await
-                        .map_err(|error| error.to_string());
-                    let _ = this.update(cx, |this, cx| {
-                        if result.is_ok() {
-                            this.task_description
-                                .update(cx, |input, cx| input.clear(cx));
-                            this.task_targets.update(cx, |input, cx| input.clear(cx));
-                        }
-                        this.dispatch(Action::SubmitFinished(result), cx);
                     });
                 })
                 .detach();
@@ -529,7 +459,6 @@ impl App {
 fn lost_connection(effect: Effect) -> Action {
     const LOST: &str = "active daemon connection was lost";
     match effect {
-        Effect::SubmitTask { .. } => Action::SubmitFinished(Err(LOST.into())),
         Effect::CancelTask(_) => Action::CancelFinished(Err(LOST.into())),
         Effect::RetryTask(_) => Action::RetryFinished(Err(LOST.into())),
         Effect::StartAgentTurn { thread_id, .. } => Action::TurnFinished {
@@ -546,7 +475,7 @@ fn lost_connection(effect: Effect) -> Action {
             result: Err(LOST.into()),
         },
         Effect::CancelTurn { .. } => Action::CancelTurnFinished(Err(LOST.into())),
-        Effect::RefreshTasks | Effect::Connect(_) | Effect::ScheduleSubmitNoticeClear => {
+        Effect::RefreshTasks | Effect::Connect(_) => {
             Action::EventStreamClosed("Active daemon connection was lost.".into())
         }
     }

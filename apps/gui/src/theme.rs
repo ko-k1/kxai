@@ -39,7 +39,6 @@ pub const SELECTION: Rgba = with_alpha(hex(0x60a5fa), 0.35);
 
 pub const TINT_RED: Rgba = with_alpha(hex(0xef4444), 0.12);
 pub const TINT_ORANGE: Rgba = with_alpha(hex(0xf59e0b), 0.12);
-pub const TINT_BLUE: Rgba = with_alpha(hex(0x60a5fa), 0.12);
 
 /// Font family for code, tool output, and identifiers.
 ///

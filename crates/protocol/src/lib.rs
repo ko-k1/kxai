@@ -25,7 +25,7 @@ pub use auth::*;
 pub use chat::*;
 pub use envelope::*;
 pub use error::ProtocolError;
-pub use method::{RpcMethod, UnknownRpcMethod};
+pub use method::{RpcMethod, TASKS_COME_FROM_AGENTS, UnknownRpcMethod, removed_method_guidance};
 pub use profile::*;
 pub use provider::*;
 pub use status::*;
