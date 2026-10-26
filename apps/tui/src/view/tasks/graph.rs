@@ -335,6 +335,8 @@ struct CardFace {
     state: String,
     /// The steering mode beside the state, when not the default.
     mode: Option<String>,
+    /// Tokens and run time, right of the state when they fit.
+    metrics: Option<String>,
     latest: String,
     counts: String,
     /// Root cards hang from nothing and draw no `parent` port.
@@ -356,6 +358,7 @@ fn agent_face(node: &GraphNode) -> CardFace {
         state: state_text(node).to_string(),
         mode: (node.steerable && !settled && node.control != AgentControlMode::Running)
             .then(|| node.control.as_str().to_string()),
+        metrics: node.metrics.summary(),
         latest: node
             .latest_line()
             .map(|line| line.replace(['\n', '\r', '\t'], " "))
@@ -386,6 +389,7 @@ fn root_face(root: &SessionRoot, chats: &LocalChats) -> CardFace {
         tinted: false,
         state: state.into(),
         mode: None,
+        metrics: None,
         latest: if chats.open.contains(&root.session) {
             "Open to ask or interrupt".into()
         } else {
@@ -499,12 +503,22 @@ fn draw_card(
             .bg(color)
             .add_modifier(Modifier::BOLD),
     );
+    // Where the row's text ends, from the card's left edge.
+    let mut used = 2 + text_width(&state) as i32;
     if let Some(mode) = &face.mode {
+        let mode = middle_fit(mode, inner.saturating_sub(text_width(&state) + 3));
         painter.put(
             (card.x + 3 + text_width(&state) as i32, card.y + 2),
-            &middle_fit(mode, inner.saturating_sub(text_width(&state) + 3)),
+            &mode,
             Style::default().fg(theme().warn),
         );
+        used += 1 + text_width(&mode) as i32;
+    }
+    if let Some(metrics) = &face.metrics {
+        let x = card.x + CARD_WIDTH - 2 - text_width(metrics) as i32;
+        if x > card.x + used {
+            painter.put((x, card.y + 2), metrics, Style::default().fg(theme().muted));
+        }
     }
     // Counts sit on the bottom border, where they cost no row.
     painter.put(
@@ -784,10 +798,11 @@ fn draw_pane(f: &mut Frame, area: Rect, app: &mut App) {
         ));
     }
 
+    let metrics = node.metrics.detail();
     let sections = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(2),
+            Constraint::Length(2 + u16::from(metrics.is_some())),
             Constraint::Min(1),
             Constraint::Length(footer.len() as u16),
             Constraint::Length(composer_rows),
@@ -819,18 +834,22 @@ fn draw_pane(f: &mut Frame, area: Rect, app: &mut App) {
         ),
         Style::default().fg(theme().muted),
     ));
-    f.render_widget(
-        Paragraph::new(vec![
-            Line::from(Span::styled(
-                middle_fit(&node.title(), width),
-                Style::default()
-                    .fg(theme().text)
-                    .add_modifier(Modifier::BOLD),
-            )),
-            Line::from(meta),
-        ]),
-        sections[0],
-    );
+    let mut head = vec![
+        Line::from(Span::styled(
+            middle_fit(&node.title(), width),
+            Style::default()
+                .fg(theme().text)
+                .add_modifier(Modifier::BOLD),
+        )),
+        Line::from(meta),
+    ];
+    head.extend(metrics.map(|metrics| {
+        Line::from(Span::styled(
+            middle_fit(&metrics, width),
+            Style::default().fg(theme().muted),
+        ))
+    }));
+    f.render_widget(Paragraph::new(head), sections[0]);
 
     // Timeline, kept at its newest entry unless scrolled back.
     let lines = pane_lines(node, width);
@@ -1166,6 +1185,41 @@ mod tests {
         assert!(text.contains("Alt+i interrupt"), "{text}");
         assert!(text.contains("Tab to write to the agent"), "{text}");
         assert!(app.task.list.graph.areas.pane.is_some());
+    }
+
+    #[test]
+    fn a_worker_shows_its_tokens_on_the_card_and_its_calls_in_the_pane() {
+        let (mut app, _, worker) = graph_app();
+        let usage = koteli_shared::context::LlmUsage {
+            status: koteli_shared::context::LlmUsageStatus::Exact,
+            total_tokens: Some(1_250),
+            ..Default::default()
+        };
+        let graph = &mut app.task.list.graph;
+        graph.add_model_call(worker, &usage);
+        graph.finish_run(worker, 1_250, 4_120, "gpt-x");
+
+        let text = screen(&draw(&mut app, 100, 20));
+        // Only the worker called a model; the coordinator's card has none.
+        assert_eq!(text.matches("1.2k tok · 4.1s").count(), 1, "{text}");
+        assert_eq!(text.matches(" tok").count(), 1, "{text}");
+
+        app.task.list.graph.open_pane(&worker.to_string());
+        let text = screen(&draw(&mut app, 120, 30));
+        assert!(
+            text.contains("1 model call · 1.2k tokens · gpt-x · 4.1s"),
+            "{text}"
+        );
+
+        // A steering mode keeps the row; the tokens give way.
+        app.task.list.graph.pane = None;
+        app.task
+            .list
+            .graph
+            .set_control(worker, AgentControlMode::Interrupting);
+        let text = screen(&draw(&mut app, 100, 20));
+        assert!(text.contains("interrupting"), "{text}");
+        assert!(!text.contains(" tok"), "{text}");
     }
 
     #[test]

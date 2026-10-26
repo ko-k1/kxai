@@ -877,8 +877,11 @@ function fillCard(card, node) {
   step.textContent = latest || (settled ? 'No steps recorded.' : 'Waiting for the first step…');
   step.classList.toggle('muted', !latest);
   const lastTool = node.toolCalls[node.toolCalls.length - 1];
+  const metrics = KoteliGraph.metricsSummary(node);
+  // Before the last tool, which the ellipsis cuts first.
   card.querySelector('.card-meta').textContent =
     `${node.thinkingSteps.length} step(s) · ${node.toolCalls.length} tool call(s)`
+    + (metrics ? ` · ${metrics}` : '')
     + (lastTool ? ` · last ${lastTool.tool}` : '');
 }
 
@@ -1337,6 +1340,13 @@ function renderPaneHead(head, node) {
     + (node.parentId ? ` · parent ${shortId(node.parentId)}` : '');
   meta.appendChild(ids);
   head.append(titleRow, meta);
+  const metrics = KoteliGraph.metricsDetail(node);
+  if (metrics) {
+    const line = document.createElement('div');
+    line.className = 'agent-pane-meta';
+    line.textContent = metrics;
+    head.appendChild(line);
+  }
 }
 
 function renderPaneBody(body, node) {

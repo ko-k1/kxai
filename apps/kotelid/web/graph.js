@@ -80,7 +80,38 @@
 
   // Applies one event; returns whether the graph changed. Malformed payloads
   // and events for unknown nodes are ignored.
+  // A model call's tokens, as `LlmUsage::legacy_total` counts them.
+  function usageTotal(usage) {
+    if (!usage || typeof usage !== 'object') return 0;
+    if (Number.isFinite(usage.total_tokens)) return usage.total_tokens;
+    return ['input_tokens', 'output_tokens', 'reasoning_tokens']
+      .reduce((sum, key) => sum + (Number.isFinite(usage[key]) ? usage[key] : 0), 0);
+  }
+
+  // What an agent's model calls cost: the worker reports each call and its
+  // finished run.
+  function applyMetrics(graph, eventName, payload) {
+    const node = payload && isText(payload.agent_id) ? findNode(graph, payload.agent_id) : null;
+    if (!node) return false;
+    const metrics = node.metrics;
+    if (eventName === 'LLMCallCompleted') {
+      const usage = payload.telemetry && payload.telemetry.usage;
+      metrics.modelCalls += 1;
+      metrics.tokens += usageTotal(usage);
+      if (usage && usage.status === 'estimated') metrics.estimated = true;
+      return true;
+    }
+    // Set, not added: the worker and then the runtime report the same run.
+    if (Number.isFinite(payload.token_usage)) metrics.tokens = Math.max(metrics.tokens, payload.token_usage);
+    if (Number.isFinite(payload.latency_ms)) metrics.runMs = payload.latency_ms;
+    metrics.model = isText(payload.model) && payload.model ? payload.model : null;
+    return true;
+  }
+
   function applyEvent(graph, eventName, payload) {
+    if (eventName === 'LLMCallCompleted' || eventName === 'AIThinkCompleted') {
+      return applyMetrics(graph, eventName, payload);
+    }
     if (eventName === 'TaskFailed') return settleTask(graph, payload, true);
     if (eventName === 'TaskCompleted') {
       const result = Array.isArray(payload) ? payload[1] : null;
@@ -105,6 +136,7 @@
         // Workers publish their task prompt; only they read steering.
         steerable: false,
         control: 'running',
+        metrics: { modelCalls: 0, tokens: 0, estimated: false, model: null, runMs: null },
       });
       return true;
     }
@@ -504,12 +536,61 @@
     return text.slice(0, Math.ceil(keep / 2)) + '…' + text.slice(text.length - Math.floor(keep / 2));
   }
 
+  // A token count in at most four characters: 830, 1.2k, 45k, 1.2M.
+  function formatTokens(tokens) {
+    const scaled = (unit, suffix) => {
+      if (tokens >= unit * 10) return `${Math.floor(tokens / unit)}${suffix}`;
+      const tenths = Math.floor(tokens * 10 / unit);
+      return tenths % 10 === 0 ? `${tenths / 10}${suffix}` : `${Math.floor(tenths / 10)}.${tenths % 10}${suffix}`;
+    };
+    if (tokens < 1000) return String(tokens);
+    if (tokens < 1000000) return scaled(1000, 'k');
+    return scaled(1000000, 'M');
+  }
+
+  // A run's wall time: 850ms, 4.1s, 2m 05s.
+  function formatDuration(ms) {
+    if (ms < 1000) return `${ms}ms`;
+    if (ms < 60000) return `${Math.floor(ms / 1000)}.${Math.floor(ms % 1000 / 100)}s`;
+    return `${Math.floor(ms / 60000)}m ${String(Math.floor(ms % 60000 / 1000)).padStart(2, '0')}s`;
+  }
+
+  function metricsTokens(metrics) {
+    return (metrics.estimated ? '~' : '') + formatTokens(metrics.tokens);
+  }
+
+  function hasUsage(node) {
+    return Boolean(node && node.metrics && (node.metrics.modelCalls > 0 || node.metrics.tokens > 0));
+  }
+
+  // The card's line, `1.2k tok · 4.1s`; null for an agent that called no
+  // model, as a coordinator does.
+  function metricsSummary(node) {
+    if (!hasUsage(node)) return null;
+    const metrics = node.metrics;
+    return `${metricsTokens(metrics)} tok` + (metrics.runMs !== null ? ` · ${formatDuration(metrics.runMs)}` : '');
+  }
+
+  // The pane's line, `2 model calls · 1.2k tokens · gpt-x · 4.1s`.
+  function metricsDetail(node) {
+    if (!hasUsage(node)) return null;
+    const metrics = node.metrics;
+    const parts = [
+      `${metrics.modelCalls} model ${metrics.modelCalls === 1 ? 'call' : 'calls'}`,
+      `${metricsTokens(metrics)} tokens`,
+    ];
+    if (metrics.model) parts.push(metrics.model);
+    if (metrics.runMs !== null) parts.push(formatDuration(metrics.runMs));
+    return parts.join(' · ');
+  }
+
   const api = {
     MAX_NODES, MAX_THINKING_STEPS, MAX_TOOL_CALLS, MAX_TIMELINE,
     CARD_WIDTH, CARD_HEIGHT, CARD_HEADER, PORT_ROW, MIN_SCALE, MAX_SCALE,
     createGraph, applyEvent, layout, sameTask, bareTaskId,
     placeCards, wireEnds, wirePath, zoomAt, fitView, clampScale, middleTruncate, steerActions,
     paneEntries, taskTree, sessionLabel, sessions, sessionRootId, ACTIVE_TASK_STATES,
+    formatTokens, formatDuration, metricsSummary, metricsDetail,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.KoteliGraph = api;

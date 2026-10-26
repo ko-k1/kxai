@@ -524,6 +524,14 @@ impl App {
                             .child(tag(face.tag, face.tag_color))
                             .child(state_line(face.state, face.color)),
                     )
+                    .when_some(node.metrics.detail(), |summary, metrics| {
+                        summary.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(theme::TEXT_MUTED)
+                                .child(metrics),
+                        )
+                    })
                     .when(node.steerable && !node.is_settled(), |summary| {
                         summary.child(
                             div()
@@ -833,11 +841,14 @@ fn agent_face(node: &GraphNode) -> CardFace {
                     "Starting…".into()
                 }
             }),
-        counts: format!(
-            "{} · {}",
+        counts: [
             plural(node.thinking_steps.len(), "step", "steps"),
-            plural(node.tool_calls.len(), "tool", "tools")
-        ),
+            plural(node.tool_calls.len(), "tool", "tools"),
+        ]
+        .into_iter()
+        .chain(node.metrics.summary())
+        .collect::<Vec<_>>()
+        .join(" · "),
     }
 }
 
@@ -927,6 +938,8 @@ fn render_card(face: &CardFace, highlighted: bool, collapsed: bool) -> Div {
         )
         .child(
             div()
+                .flex_shrink_0()
+                .truncate()
                 .text_size(px(11.))
                 .text_color(theme::TEXT_MUTED)
                 .child(face.counts.clone()),

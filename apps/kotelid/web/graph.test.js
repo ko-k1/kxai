@@ -480,3 +480,63 @@ describe('steering', () => {
     expect(applyEvent(graph, 'AgentNodeApproval', { id: 'w', call_id: 'c', state: 'maybe' })).toBe(false);
   });
 });
+
+describe('agent metrics', () => {
+  const { formatTokens, formatDuration, metricsSummary, metricsDetail } = KoteliGraph;
+  const call = (agentId, total, status = 'exact') => ({
+    agent_id: agentId, task_id: TASK_A, telemetry: { manifest: {}, usage: { status, total_tokens: total } },
+  });
+  const run = (agentId, tokens, latency) => ({
+    agent_id: agentId, task_id: TASK_A, token_usage: tokens, latency_ms: latency, model: 'gpt-x',
+  });
+
+  test('model calls add up and a run reported twice counts once', () => {
+    const graph = createGraph();
+    spawn(graph, 'w');
+    expect(applyEvent(graph, 'LLMCallCompleted', call('w', 1000))).toBe(true);
+    expect(metricsSummary(graph.nodes[0])).toBe('1k tok');
+
+    applyEvent(graph, 'LLMCallCompleted', call('w', 250));
+    // The worker and then the runtime report the same finished run.
+    applyEvent(graph, 'AIThinkCompleted', run('w', 1250, 4120));
+    applyEvent(graph, 'AIThinkCompleted', run('w', 1250, 4120));
+
+    const node = graph.nodes[0];
+    expect(node.metrics.modelCalls).toBe(2);
+    expect(node.metrics.tokens).toBe(1250);
+    expect(metricsSummary(node)).toBe('1.2k tok · 4.1s');
+    expect(metricsDetail(node)).toBe('2 model calls · 1.2k tokens · gpt-x · 4.1s');
+  });
+
+  test('estimated usage is marked and a run total fills in missing calls', () => {
+    const graph = createGraph();
+    spawn(graph, 'e');
+    spawn(graph, 'u');
+    applyEvent(graph, 'LLMCallCompleted', {
+      agent_id: 'e', task_id: TASK_A, telemetry: { usage: { status: 'estimated', input_tokens: 800, output_tokens: 30 } },
+    });
+    applyEvent(graph, 'AIThinkCompleted', run('u', 2400, 850));
+
+    expect(metricsSummary(graph.nodes[0])).toBe('~830 tok');
+    expect(metricsDetail(graph.nodes[0])).toBe('1 model call · ~830 tokens');
+    expect(metricsSummary(graph.nodes[1])).toBe('2.4k tok · 850ms');
+  });
+
+  test('an agent without model calls has no metrics line, and unknown agents are ignored', () => {
+    const graph = createGraph();
+    spawn(graph, 'c');
+    applyEvent(graph, 'AIThinkCompleted', run('c', 0, 3000));
+    expect(applyEvent(graph, 'LLMCallCompleted', call('nobody', 40))).toBe(false);
+    expect(applyEvent(graph, 'AIThinkCompleted', {})).toBe(false);
+
+    expect(metricsSummary(graph.nodes[0])).toBe(null);
+    expect(metricsDetail(graph.nodes[0])).toBe(null);
+    expect(graph.nodes.length).toBe(1);
+  });
+
+  test('token counts and run times stay short, as the Rust clients print them', () => {
+    expect([0, 830, 1000, 1250, 9990, 45600, 1250000, 12000000].map(formatTokens))
+      .toEqual(['0', '830', '1k', '1.2k', '9.9k', '45k', '1.2M', '12M']);
+    expect([850, 4120, 59999, 125000].map(formatDuration)).toEqual(['850ms', '4.1s', '59.9s', '2m 05s']);
+  });
+});

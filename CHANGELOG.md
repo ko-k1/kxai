@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Agent cards show what each agent's model calls cost** (`crates/graph/src/lib.rs`,
+  `apps/kotelid/web/graph.js`, the TUI, GUI, and web graph views): a worker's card shows its
+  tokens and, once it finishes, its run time (`1.2k tok · 4.1s`); its pane adds the model call
+  count and the model. Tokens add up per `LLMCallCompleted`, so a running agent's count grows;
+  `~` marks a count a provider estimated.
 - **The TUI graph shows work from before it started** (`apps/tui/src/daemon/`): on connect the
   TUI replays the daemon's retained events from cursor 0 into its agent graph, as the web and GUI
   do, resuming once at the oldest kept event when older ones are gone. Replayed events only build
