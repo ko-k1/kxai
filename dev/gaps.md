@@ -180,7 +180,7 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 | `tracing` spans + structured logging | 🟢 Done | INFO/ERROR spans at key lifecycle points. |
 | Daemon HTTP dashboard | 🟢 Done | SPA with session list, task list + detail, and the agent canvas; no task creation (ADR-0012). |
 | Agent tree visualization | 🟡 Partial | The TUI, web, and GUI render live per-session and per-task node graphs; a canonical daemon-side graph store remains Future. |
-| Per-agent metrics (tokens, latency, etc.) | 🟡 Partial | `AIThinkCompleted` carries token_usage + latency_ms. No aggregation or query API. |
+| Per-agent metrics (tokens, latency, etc.) | 🟡 Partial | The TUI, web, and GUI graphs show each agent's model calls, tokens, model, and run time from `LLMCallCompleted` and `AIThinkCompleted` ([node graph](../docs/operations/node-graph.md#agent-metrics)). No aggregation across agents or query API. |
 | Reasoning log viewer | 🟡 Partial | CLI trace/log and TUI task/graph surfaces expose selected event reasoning; there is no dedicated queryable reasoning-log product. |
 | Distributed tracing (OpenTelemetry) | ⚪ Design | Not implemented. |
 | Prometheus/metrics endpoint | ⚪ Design | Not implemented. |

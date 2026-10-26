@@ -64,6 +64,24 @@ Consumers accumulate events into their own graph representation. The event types
 | `AgentNodeControl` | `id`, `task_id`, `mode` | `CodeWorkerAgent` | Steering mode changed ([steering](../agents/interaction-model.md#steering-a-worker)) |
 | `AgentNodeApproval` | `id`, `task_id`, `call_id`, `tool`, `args`, `state` | `CodeWorkerAgent` | A controlled worker's tool call is `pending`, `approved`, or `denied` |
 
+### Agent metrics
+
+Every graph also reads two events keyed by `agent_id`, which is the node's
+id (each attempt at a task is a new agent):
+
+- `LLMCallCompleted`, which a worker publishes once per model call: its
+  usage tokens add to the node's token count and call count, so a running
+  agent's count grows. A call whose usage the provider estimated marks the
+  count with `~`.
+- `AIThinkCompleted`, once the run finishes: its model and wall time, and
+  its token total when that is larger than the summed calls. The values are
+  set, not added, because the worker and then the runtime each publish it
+  for the same run.
+
+Cards show `1.2k tok · 4.1s`; an agent's pane shows `2 model calls ·
+1.2k tokens · <model> · 4.1s`. Agents that call no model (coordinators) and
+session roots show neither. Nothing aggregates metrics beyond one agent.
+
 ### Future Event Types (not yet implemented)
 
 | Event | Description |
@@ -107,8 +125,9 @@ for selection and panes, `graph/canvas.rs` for geometry in cells,
   has not started a conversation opens the overview); in a session graph `g`
   switches to the overview, and `g` from the task menus opens the selected
   task's canvas;
-- the canvas has box-drawn cards (title, node
-  label, state, newest step, and step and tool counts on the bottom border)
+- the canvas has box-drawn cards (title, node label, state, then tokens and
+  run time right of the state when the row has room, newest step, and step
+  and tool counts on the bottom border)
   with a `parent` port `●` on the left border and a `spawn` port on the
   right, and elbow wires from a parent's `spawn` port to its children's
   `parent` ports, coloured by the child's state; cards start in a tree that
@@ -169,7 +188,7 @@ Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
 - each agent is a card on a canvas with a dotted grid: a header with a
   collapse arrow, the title, and the node label as a tag; a row with the
   `parent` and `spawn` ports and the state; and a body with the newest step
-  or output and the step and tool-call counts;
+  or output, the step and tool-call counts, and tokens and run time;
 - cards start in a tree that grows to the right from `parent_id`, and a
   wire runs from a parent's `spawn` port to the child's `parent` port,
   coloured by the child's state; a node whose parent is not shown is a root;
@@ -225,7 +244,8 @@ view):
   growing to the right, a curved wire from a parent's right edge to the
   child's left edge, coloured by the child's state. A card shows the title,
   the node label as a tag, the state (`needs you` when the worker waits for
-  a human), the newest step or output, and the step and tool counts;
+  a human), the newest step or output, and the step and tool counts with
+  tokens and run time;
 - the root card is the session's chat agent (tag `chat`). For a thread of
   this window it shows the turn (`turn running`, `needs approval`), else
   `working` while delegated tasks are open, else `idle`;

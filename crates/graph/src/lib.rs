@@ -9,6 +9,7 @@ pub mod layout;
 use std::collections::{HashMap, HashSet};
 
 use koteli_protocol::{TaskStateCategory, TaskSummary};
+use koteli_shared::context::{LlmUsage, LlmUsageStatus};
 use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState, Event};
 use koteli_shared::id::{AgentId, TaskId};
 use uuid::Uuid;
@@ -130,6 +131,92 @@ pub struct SteerActions {
     pub release: bool,
 }
 
+/// What an agent's model calls cost: the worker reports each call
+/// (`LLMCallCompleted`) and its finished run (`AIThinkCompleted`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgentMetrics {
+    pub model_calls: u32,
+    pub tokens: u64,
+    /// Whether a provider estimated a call's usage instead of reporting it.
+    pub estimated: bool,
+    /// The model, once the run finished.
+    pub model: Option<String>,
+    /// The run's wall time, once it finished.
+    pub run_ms: Option<u64>,
+}
+
+impl AgentMetrics {
+    fn has_usage(&self) -> bool {
+        self.model_calls > 0 || self.tokens > 0
+    }
+
+    fn tokens_text(&self) -> String {
+        let approx = if self.estimated { "~" } else { "" };
+        format!("{approx}{}", format_tokens(self.tokens))
+    }
+
+    /// The card's line, `1.2k tok · 4.1s`; none for an agent that called
+    /// no model, as a coordinator does.
+    pub fn summary(&self) -> Option<String> {
+        if !self.has_usage() {
+            return None;
+        }
+        let mut text = format!("{} tok", self.tokens_text());
+        if let Some(ms) = self.run_ms {
+            text.push_str(&format!(" · {}", format_duration_ms(ms)));
+        }
+        Some(text)
+    }
+
+    /// The pane's line, `2 model calls · 1.2k tokens · gpt-x · 4.1s`.
+    pub fn detail(&self) -> Option<String> {
+        if !self.has_usage() {
+            return None;
+        }
+        let calls = if self.model_calls == 1 {
+            "call"
+        } else {
+            "calls"
+        };
+        let mut parts = vec![
+            format!("{} model {calls}", self.model_calls),
+            format!("{} tokens", self.tokens_text()),
+        ];
+        parts.extend(self.model.clone());
+        parts.extend(self.run_ms.map(format_duration_ms));
+        Some(parts.join(" · "))
+    }
+}
+
+/// A token count in at most four characters: `830`, `1.2k`, `45k`, `1.2M`.
+pub fn format_tokens(tokens: u64) -> String {
+    let scaled = |unit: u64, suffix: &str| {
+        if tokens < unit * 10 {
+            let tenths = tokens * 10 / unit;
+            match tenths % 10 {
+                0 => format!("{}{suffix}", tenths / 10),
+                rest => format!("{}.{rest}{suffix}", tenths / 10),
+            }
+        } else {
+            format!("{}{suffix}", tokens / unit)
+        }
+    };
+    match tokens {
+        0..1_000 => tokens.to_string(),
+        1_000..1_000_000 => scaled(1_000, "k"),
+        _ => scaled(1_000_000, "M"),
+    }
+}
+
+/// A run's wall time: `850ms`, `4.1s`, `2m 05s`.
+pub fn format_duration_ms(ms: u64) -> String {
+    match ms {
+        0..1_000 => format!("{ms}ms"),
+        1_000..60_000 => format!("{}.{}s", ms / 1_000, ms % 1_000 / 100),
+        _ => format!("{}m {:02}s", ms / 60_000, ms % 60_000 / 1_000),
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct GraphNode {
     pub id: String,
@@ -144,6 +231,7 @@ pub struct GraphNode {
     /// Workers publish their task prompt; only they read steering.
     pub steerable: bool,
     pub control: AgentControlMode,
+    pub metrics: AgentMetrics,
 }
 
 impl GraphNode {
@@ -298,6 +386,18 @@ impl AgentGraph {
                 state,
                 ..
             } => self.set_approval(*id, call_id, tool, args, *state),
+            Event::LLMCallCompleted {
+                agent_id,
+                telemetry,
+                ..
+            } => self.add_model_call(*agent_id, &telemetry.usage),
+            Event::AIThinkCompleted {
+                agent_id,
+                token_usage,
+                latency_ms,
+                model,
+                ..
+            } => self.finish_run(*agent_id, *token_usage, *latency_ms, model),
             Event::TaskCompleted(task_id, result) => self.settle_task(*task_id, result.is_err()),
             Event::TaskFailed(task_id, _) => self.settle_task(*task_id, true),
             _ => {}
@@ -344,6 +444,7 @@ impl AgentGraph {
             timeline: Vec::new(),
             steerable: false,
             control: AgentControlMode::Running,
+            metrics: AgentMetrics::default(),
         });
         evicted
     }
@@ -436,6 +537,26 @@ impl AgentGraph {
                 args: args.to_string(),
                 state,
             }),
+        }
+    }
+
+    pub fn add_model_call(&mut self, id: AgentId, usage: &LlmUsage) {
+        if let Some(node) = self.node_mut(id) {
+            let metrics = &mut node.metrics;
+            metrics.model_calls = metrics.model_calls.saturating_add(1);
+            metrics.tokens = metrics.tokens.saturating_add(usage.legacy_total());
+            metrics.estimated |= usage.status == LlmUsageStatus::Estimated;
+        }
+    }
+
+    /// A finished run's model, wall time, and token total. WHY set, not
+    /// added: the worker and then the runtime each report the same run.
+    pub fn finish_run(&mut self, id: AgentId, tokens: u64, latency_ms: u64, model: &str) {
+        if let Some(node) = self.node_mut(id) {
+            let metrics = &mut node.metrics;
+            metrics.tokens = metrics.tokens.max(tokens);
+            metrics.run_ms = Some(latency_ms);
+            metrics.model = Some(model.to_string()).filter(|model| !model.is_empty());
         }
     }
 
@@ -899,5 +1020,106 @@ mod tests {
         assert_eq!(node.task_id, task_id.to_string());
         assert_eq!(node.thinking_steps, vec!["read src/lib.rs"]);
         assert_eq!(node.state, GraphNodeState::Completed);
+    }
+
+    fn model_call(agent_id: AgentId, status: LlmUsageStatus, total: u64) -> Event {
+        Event::LLMCallCompleted {
+            agent_id,
+            task_id: TaskId::new(),
+            telemetry: koteli_shared::context::LlmCallTelemetry {
+                usage: LlmUsage {
+                    status,
+                    total_tokens: Some(total),
+                    ..LlmUsage::default()
+                },
+                ..Default::default()
+            },
+        }
+    }
+
+    fn run_finished(agent_id: AgentId, tokens: u64, latency_ms: u64) -> Event {
+        Event::AIThinkCompleted {
+            agent_id,
+            task_id: TaskId::new(),
+            token_usage: tokens,
+            latency_ms,
+            model: "gpt-x".into(),
+        }
+    }
+
+    #[test]
+    fn model_calls_add_up_and_a_run_reported_twice_counts_once() {
+        let mut graph = AgentGraph::new();
+        let id = worker(&mut graph, "t1");
+
+        graph.apply(&model_call(id, LlmUsageStatus::Exact, 1_000));
+        let node = graph.node(&id.to_string()).unwrap();
+        assert_eq!(node.metrics.summary().as_deref(), Some("1k tok"));
+
+        graph.apply(&model_call(id, LlmUsageStatus::Exact, 250));
+        // The worker and then the runtime report the same finished run.
+        graph.apply(&run_finished(id, 1_250, 4_120));
+        graph.apply(&run_finished(id, 1_250, 4_120));
+
+        let metrics = &graph.node(&id.to_string()).unwrap().metrics;
+        assert_eq!(metrics.model_calls, 2);
+        assert_eq!(metrics.tokens, 1_250);
+        assert_eq!(metrics.summary().as_deref(), Some("1.2k tok · 4.1s"));
+        assert_eq!(
+            metrics.detail().as_deref(),
+            Some("2 model calls · 1.2k tokens · gpt-x · 4.1s")
+        );
+    }
+
+    #[test]
+    fn estimated_usage_is_marked_and_a_run_total_fills_in_missing_calls() {
+        let mut graph = AgentGraph::new();
+        let (estimated, unreported) = (worker(&mut graph, "t1"), worker(&mut graph, "t2"));
+
+        graph.apply(&model_call(estimated, LlmUsageStatus::Estimated, 830));
+        graph.apply(&run_finished(unreported, 2_400, 850));
+
+        let metrics = |id: AgentId| graph.node(&id.to_string()).unwrap().metrics.clone();
+        assert_eq!(metrics(estimated).summary().as_deref(), Some("~830 tok"));
+        assert_eq!(
+            metrics(estimated).detail().as_deref(),
+            Some("1 model call · ~830 tokens")
+        );
+        assert_eq!(
+            metrics(unreported).summary().as_deref(),
+            Some("2.4k tok · 850ms")
+        );
+    }
+
+    #[test]
+    fn an_agent_without_model_calls_has_no_metrics_line() {
+        let mut graph = AgentGraph::new();
+        let coordinator = worker(&mut graph, "t1");
+
+        graph.apply(&run_finished(coordinator, 0, 3_000));
+        // Calls of an agent the graph does not hold are dropped.
+        graph.apply(&model_call(AgentId::new(), LlmUsageStatus::Exact, 40));
+
+        let metrics = &graph.node(&coordinator.to_string()).unwrap().metrics;
+        assert_eq!(metrics.summary(), None);
+        assert_eq!(metrics.detail(), None);
+        assert_eq!(graph.nodes.len(), 1);
+    }
+
+    #[test]
+    fn token_counts_and_run_times_stay_short() {
+        let tokens: Vec<String> = [0, 830, 1_000, 1_250, 9_990, 45_600, 1_250_000, 12_000_000]
+            .into_iter()
+            .map(format_tokens)
+            .collect();
+        assert_eq!(
+            tokens,
+            ["0", "830", "1k", "1.2k", "9.9k", "45k", "1.2M", "12M"]
+        );
+        let times: Vec<String> = [850, 4_120, 59_999, 125_000]
+            .into_iter()
+            .map(format_duration_ms)
+            .collect();
+        assert_eq!(times, ["850ms", "4.1s", "59.9s", "2m 05s"]);
     }
 }
