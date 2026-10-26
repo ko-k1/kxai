@@ -56,6 +56,13 @@
     list.push(item);
   }
 
+  // An agent event moves a node to the state it reports, unless the node
+  // settled: a worker can report a step after its task ended (a sibling's
+  // failure ends the task mid-turn), and that step is history, not a restart.
+  function advance(node, state) {
+    if (node.state !== 'done' && node.state !== 'failed') node.state = state;
+  }
+
   // A task's end settles its nodes: a coordinator never gets an output event,
   // and a worker's output does not say whether its task then failed.
   function settleTask(graph, payload, failed) {
@@ -106,7 +113,7 @@
     switch (eventName) {
       case 'AgentNodeThinking': {
         if (!isText(payload.step)) return false;
-        node.state = 'thinking';
+        advance(node, 'thinking');
         pushBounded(node.thinkingSteps, payload.step, MAX_THINKING_STEPS);
         // A turn without reasoning repeats its content as the step.
         const last = node.timeline[node.timeline.length - 1];
@@ -142,7 +149,7 @@
       }
       case 'AgentNodeToolCall': {
         if (!isText(payload.tool)) return false;
-        node.state = 'tool';
+        advance(node, 'tool');
         const call = {
           tool: payload.tool,
           args: isText(payload.args) ? payload.args : '',
@@ -154,7 +161,7 @@
       }
       case 'AgentNodeOutput':
         if (!isText(payload.summary)) return false;
-        node.state = 'done';
+        advance(node, 'done');
         node.output = payload.summary;
         pushBounded(node.timeline, { kind: 'output', text: payload.summary }, MAX_TIMELINE);
         return true;
