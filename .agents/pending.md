@@ -14,4 +14,5 @@ Instruction changes agents proposed through [improve-agents](skills/improve-agen
 - L6: Drive the TUI from tmux send-keys one key per call about 150 ms apart: text and Enter within 50 ms count as a paste, so Enter inserts a newline instead of sending.
 - L7: Compare render_probe timings by alternating saved base and feature test binaries: back-to-back batches per branch drift by more than the 10% budget.
 - L8: Start a manual test kotelid and TUI with HOME set to a scratch dir whose .koteli/agents.toml names only a fake model (in a launcher script): the daemon reads agent profiles only from HOME/.koteli, so a project agents.toml routes nothing and the user's real profiles answer the turns.
+- P6: run-terminal-acceptance: add a step for when no Windows host is available: the harness also runs on Linux through portable-pty from a temporary test target that includes support/terminal_harness.rs without cfg(windows), with KOTELI_TEST_DAEMON_EXE=target/debug/kotelid; delete the target afterwards. Both scenarios except Windows-only shell paths passed this way, and it caught waits for a hint that only developer mode draws.
 <!-- pending:end -->
