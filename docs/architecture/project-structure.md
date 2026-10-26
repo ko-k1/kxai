@@ -24,6 +24,7 @@ koteli/
 │   ├── core/            deterministic runtime domain and ports
 │   ├── protocol/        RPC method IDs and neutral frame codec
 │   ├── client/          daemon client and endpoint discovery
+│   ├── graph/           pure agent graph model shared by the TUI and GUI
 │   ├── infrastructure/  filesystem, model, process, validation adapters
 │   ├── agents/          worker and coordinator behavior
 │   ├── application/     provider/agent/tool composition
@@ -80,7 +81,10 @@ also checks the symbol-level boundaries that manifests cannot express:
   `koteli-client` in `app.rs`;
 - `koteli-semantic` has no workspace dependency, only `koteli-application`
   depends on it, and its sources use no `std::fs`, `std::net`,
-  `std::process`, or `tokio`.
+  `std::process`, or `tokio`;
+- `koteli-graph` depends only on `koteli-shared` and `koteli-protocol`, and
+  its sources use no I/O, async runtime, or UI toolkit (`gpui`, `ratatui`,
+  `crossterm`).
 
 ## Package responsibilities
 
@@ -267,6 +271,16 @@ fallback.
 - `apps/gui` is a client-facing GPUI executable with a pure model/reducer and
   an active-client daemon gateway. Agent turns run in the daemon
   (`chat_agent.start`); the GUI composes no agent or provider.
+
+## Graph package
+
+`crates/graph` is the agent graph the Rust clients draw
+([ADR-0012](../adr/0012-sessions-own-orchestration.md)): agent nodes built
+from the daemon's `AgentNode*` and task-end events (`AgentGraph::apply`),
+the chat sessions the task list names, which cards a view shows and where
+each hangs, and the tree placement in abstract slots (`tree_slots`). It is
+pure; each client keeps its own selection, canvas geometry, and panes. The
+TUI is its consumer today. See [Node graph](../operations/node-graph.md).
 
 ## Semantic package
 

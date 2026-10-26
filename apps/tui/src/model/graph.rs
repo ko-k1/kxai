@@ -1,215 +1,27 @@
-//! Agent nodes accumulated from the daemon's event stream, for the graph
-//! canvas and the agent pane. Bounds and rules match the web dashboard's
-//! model (`apps/kotelid/web/graph.js`).
+//! The TUI's agent graph: the shared model (`koteli-graph`) plus what only
+//! the terminal has — the selection, each view's canvas in cells, the agent
+//! pane, and where the last frame drew them.
 
 pub mod canvas;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
 
-use koteli_protocol::{TaskStateCategory, TaskSummary};
-use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState};
-use koteli_shared::id::{AgentId, TaskId};
-use uuid::Uuid;
+use koteli_shared::event::Event;
 
 pub use canvas::{CanvasState, PaneState};
-
-const MAX_GRAPH_NODES: usize = 256;
-const MAX_NODE_THINKING_STEPS: usize = 100;
-const MAX_NODE_TOOL_CALLS: usize = 100;
-const MAX_NODE_TIMELINE: usize = 300;
-
-/// What a graph view shows (ADR-0012): every agent, grouped under one root
-/// card per chat session; one task's agents; or one session's graph, rooted
-/// at its chat agent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GraphScope {
-    All,
-    Task(TaskId),
-    Session(Uuid),
-}
-
-impl GraphScope {
-    pub fn task(self) -> Option<TaskId> {
-        match self {
-            Self::Task(task_id) => Some(task_id),
-            Self::All | Self::Session(_) => None,
-        }
-    }
-}
-
-const SESSION_ROOT_PREFIX: &str = "session:";
-
-/// The card id of a session's root.
-pub fn session_root_id(session: &str) -> String {
-    format!("{SESSION_ROOT_PREFIX}{session}")
-}
-
-/// A chat session as the root card of its graph: the session's chat agent.
-/// What it is doing comes from the task list; whether its turn runs is
-/// known only to the client running that chat.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SessionRoot {
-    pub id: String,
-    pub session: String,
-    /// The description of its first delegated task, or empty.
-    pub title: String,
-    pub tasks: usize,
-    /// Its tasks that are not settled yet.
-    pub open_tasks: usize,
-    first_created_at: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GraphNodeState {
-    Thinking,
-    ToolCalling,
-    Completed,
-    Failed,
-}
-
-impl GraphNodeState {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Thinking => "thinking",
-            Self::ToolCalling => "calling tools",
-            Self::Completed => "done",
-            Self::Failed => "failed",
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ToolCallEntry {
-    pub tool: String,
-    pub args: String,
-    pub result: String,
-}
-
-/// One thing an agent did, in order, for the agent pane.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TimelineEntry {
-    Thinking(String),
-    Tool(ToolCallEntry),
-    Output(String),
-    Message {
-        role: AgentMessageRole,
-        text: String,
-    },
-    Control(AgentControlMode),
-    Approval {
-        call_id: String,
-        tool: String,
-        args: String,
-        state: ApprovalState,
-    },
-    /// The agent's task ended.
-    Settled {
-        failed: bool,
-    },
-}
-
-/// What a human can do with an agent now.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SteerActions {
-    pub ask: bool,
-    pub interrupt: bool,
-    pub take_control: bool,
-    pub release: bool,
-}
-
-#[derive(Clone, Debug)]
-pub struct GraphNode {
-    pub id: String,
-    pub label: String,
-    pub parent_id: Option<String>,
-    pub task_id: String,
-    pub state: GraphNodeState,
-    pub thinking_steps: Vec<String>,
-    pub tool_calls: Vec<ToolCallEntry>,
-    pub output: Option<String>,
-    pub timeline: Vec<TimelineEntry>,
-    /// Workers publish their task prompt; only they read steering.
-    pub steerable: bool,
-    pub control: AgentControlMode,
-}
-
-impl GraphNode {
-    pub fn is_settled(&self) -> bool {
-        matches!(
-            self.state,
-            GraphNodeState::Completed | GraphNodeState::Failed
-        )
-    }
-
-    /// Whether the agent is stopped until a human answers it.
-    pub fn waits_for_human(&self) -> bool {
-        !self.is_settled() && self.control.is_waiting()
-    }
-
-    /// The oldest tool call waiting for a decision.
-    pub fn pending_approval(&self) -> Option<&str> {
-        self.timeline.iter().find_map(|entry| match entry {
-            TimelineEntry::Approval {
-                call_id,
-                state: ApprovalState::Pending,
-                ..
-            } => Some(call_id.as_str()),
-            _ => None,
-        })
-    }
-
-    pub fn steer_actions(&self) -> SteerActions {
-        if !self.steerable || self.is_settled() {
-            return SteerActions::default();
-        }
-        match self.control {
-            AgentControlMode::Running => SteerActions {
-                ask: true,
-                interrupt: true,
-                take_control: true,
-                release: false,
-            },
-            AgentControlMode::Interrupting | AgentControlMode::Paused => SteerActions {
-                ask: true,
-                interrupt: false,
-                take_control: true,
-                release: true,
-            },
-            AgentControlMode::Controlled | AgentControlMode::Awaiting => SteerActions {
-                ask: true,
-                interrupt: false,
-                take_control: false,
-                release: true,
-            },
-        }
-    }
-
-    /// The newest step or the output, for the card body.
-    pub fn latest_line(&self) -> Option<&str> {
-        self.output
-            .as_deref()
-            .or_else(|| self.thinking_steps.last().map(String::as_str))
-    }
-
-    fn push_timeline(&mut self, entry: TimelineEntry) {
-        if self.timeline.len() == MAX_NODE_TIMELINE {
-            self.timeline.remove(0);
-        }
-        self.timeline.push(entry);
-    }
-}
+pub use koteli_graph::{
+    AgentGraph, GraphNode, GraphNodeState, GraphScope, SessionRoot, TimelineEntry, session_root_id,
+};
 
 #[derive(Clone, Debug, Default)]
 pub struct GraphData {
-    pub nodes: Vec<GraphNode>,
+    /// The agents and sessions, shared with the GUI.
+    store: AgentGraph,
     /// The selected node's id.
     pub selected: Option<String>,
     /// Canvas state per view: `"all"`, a task id, or `"session.<id>"`.
     pub canvases: HashMap<String, CanvasState>,
-    /// The chat sessions the task list names, oldest first.
-    pub sessions: Vec<SessionRoot>,
-    /// Each listed task's session, by bare task id.
-    task_sessions: HashMap<String, String>,
     /// The agent pane, when open.
     pub pane: Option<PaneState>,
     /// Where the last frame drew the canvas and the pane, for mouse input.
@@ -223,9 +35,19 @@ pub struct GraphAreas {
     pub pane: Option<ratatui::layout::Rect>,
 }
 
-/// Event task ids are displayed with a `task-` prefix; both forms compare.
-fn same_task(a: &str, b: &str) -> bool {
-    a.trim_start_matches("task-") == b.trim_start_matches("task-")
+/// The model's reads and updates go to the shared store.
+impl Deref for GraphData {
+    type Target = AgentGraph;
+
+    fn deref(&self) -> &AgentGraph {
+        &self.store
+    }
+}
+
+impl DerefMut for GraphData {
+    fn deref_mut(&mut self) -> &mut AgentGraph {
+        &mut self.store
+    }
 }
 
 impl GraphData {
@@ -233,312 +55,30 @@ impl GraphData {
         Self::default()
     }
 
-    fn node_mut(&mut self, id: AgentId) -> Option<&mut GraphNode> {
-        let id = id.to_string();
-        self.nodes.iter_mut().find(|node| node.id == id)
-    }
-
-    pub fn node(&self, id: &str) -> Option<&GraphNode> {
-        self.nodes.iter().find(|node| node.id == id)
-    }
-
+    /// Events add nodes through [`Self::apply`]; tests add them directly.
+    #[cfg(test)]
     pub fn add_node(
         &mut self,
-        id: AgentId,
-        parent_id: Option<AgentId>,
+        id: koteli_shared::id::AgentId,
+        parent_id: Option<koteli_shared::id::AgentId>,
         label: &str,
         task_id: &str,
     ) {
-        let id_str = id.to_string();
-        if self.nodes.iter().any(|n| n.id == id_str) {
-            return;
+        let evicted = self.store.add_node(id, parent_id, label, task_id);
+        self.forget(evicted);
+    }
+
+    /// Applies one daemon event to the graph.
+    pub fn apply(&mut self, event: &Event) {
+        let evicted = self.store.apply(event);
+        self.forget(evicted);
+    }
+
+    /// A node dropped to stay within bounds is no longer selected.
+    fn forget(&mut self, evicted: Option<String>) {
+        if evicted.is_some() && self.selected == evicted {
+            self.selected = None;
         }
-        if self.nodes.len() == MAX_GRAPH_NODES {
-            let removed = self.nodes.remove(0);
-            if self.selected.as_deref() == Some(removed.id.as_str()) {
-                self.selected = None;
-            }
-        }
-        self.nodes.push(GraphNode {
-            id: id_str,
-            label: label.to_string(),
-            parent_id: parent_id.map(|p| p.to_string()),
-            task_id: task_id.to_string(),
-            state: GraphNodeState::Thinking,
-            thinking_steps: Vec::new(),
-            tool_calls: Vec::new(),
-            output: None,
-            timeline: Vec::new(),
-            steerable: false,
-            control: AgentControlMode::Running,
-        });
-    }
-
-    pub fn add_thinking_step(&mut self, id: AgentId, step: &str) {
-        if let Some(node) = self.node_mut(id) {
-            node.state = GraphNodeState::Thinking;
-            if node.thinking_steps.len() == MAX_NODE_THINKING_STEPS {
-                node.thinking_steps.remove(0);
-            }
-            node.thinking_steps.push(step.to_string());
-            // A turn without reasoning repeats its content as the step.
-            let repeat = matches!(
-                node.timeline.last(),
-                Some(TimelineEntry::Message { role: AgentMessageRole::Assistant, text }) if text == step
-            );
-            if !repeat {
-                node.push_timeline(TimelineEntry::Thinking(step.to_string()));
-            }
-        }
-    }
-
-    pub fn add_tool_call(&mut self, id: AgentId, tool: &str, args: &str, result: &str) {
-        if let Some(node) = self.node_mut(id) {
-            node.state = GraphNodeState::ToolCalling;
-            if node.tool_calls.len() == MAX_NODE_TOOL_CALLS {
-                node.tool_calls.remove(0);
-            }
-            let entry = ToolCallEntry {
-                tool: tool.to_string(),
-                args: args.to_string(),
-                result: result.to_string(),
-            };
-            node.tool_calls.push(entry.clone());
-            node.push_timeline(TimelineEntry::Tool(entry));
-        }
-    }
-
-    pub fn set_output(&mut self, id: AgentId, summary: &str) {
-        if let Some(node) = self.node_mut(id) {
-            node.state = GraphNodeState::Completed;
-            node.output = Some(summary.to_string());
-            node.push_timeline(TimelineEntry::Output(summary.to_string()));
-        }
-    }
-
-    pub fn add_message(&mut self, id: AgentId, role: AgentMessageRole, text: &str) {
-        if let Some(node) = self.node_mut(id) {
-            if role == AgentMessageRole::Task {
-                node.steerable = true;
-            }
-            node.push_timeline(TimelineEntry::Message {
-                role,
-                text: text.to_string(),
-            });
-        }
-    }
-
-    pub fn set_control(&mut self, id: AgentId, mode: AgentControlMode) {
-        if let Some(node) = self.node_mut(id) {
-            node.control = mode;
-            node.push_timeline(TimelineEntry::Control(mode));
-        }
-    }
-
-    pub fn set_approval(
-        &mut self,
-        id: AgentId,
-        call_id: &str,
-        tool: &str,
-        args: &str,
-        state: ApprovalState,
-    ) {
-        let Some(node) = self.node_mut(id) else {
-            return;
-        };
-        let existing = node.timeline.iter_mut().find_map(|entry| match entry {
-            TimelineEntry::Approval {
-                call_id: known,
-                state,
-                ..
-            } if known == call_id => Some(state),
-            _ => None,
-        });
-        match existing {
-            Some(known) => *known = state,
-            None => node.push_timeline(TimelineEntry::Approval {
-                call_id: call_id.to_string(),
-                tool: tool.to_string(),
-                args: args.to_string(),
-                state,
-            }),
-        }
-    }
-
-    /// A task's end settles its nodes: a coordinator never gets an output
-    /// event, and a worker's output does not say whether its task failed.
-    pub fn settle_task(&mut self, task_id: TaskId, failed: bool) {
-        let task_id = task_id.to_string();
-        for node in &mut self.nodes {
-            if !same_task(&node.task_id, &task_id) || node.state == GraphNodeState::Failed {
-                continue;
-            }
-            node.state = if failed {
-                GraphNodeState::Failed
-            } else {
-                GraphNodeState::Completed
-            };
-            node.push_timeline(TimelineEntry::Settled { failed });
-        }
-    }
-
-    /// Learns each task's session from the task list, and the sessions
-    /// themselves: titled by their first delegated task, oldest first.
-    pub fn set_tasks(&mut self, tasks: &[TaskSummary]) {
-        self.task_sessions.clear();
-        let mut sessions: Vec<SessionRoot> = Vec::new();
-        for task in tasks {
-            let Some(session) = task
-                .session
-                .as_deref()
-                .filter(|session| !session.is_empty())
-            else {
-                continue;
-            };
-            self.task_sessions.insert(
-                task.id.trim_start_matches("task-").to_string(),
-                session.to_string(),
-            );
-            let at = match sessions.iter().position(|root| root.session == session) {
-                Some(at) => at,
-                None => {
-                    sessions.push(SessionRoot {
-                        id: session_root_id(session),
-                        session: session.to_string(),
-                        ..SessionRoot::default()
-                    });
-                    sessions.len() - 1
-                }
-            };
-            let root = &mut sessions[at];
-            root.tasks += 1;
-            if matches!(
-                task.state_category(),
-                TaskStateCategory::Waiting | TaskStateCategory::Active
-            ) {
-                root.open_tasks += 1;
-            }
-            let delegated = task.parent_id.is_none();
-            if delegated
-                && root
-                    .first_created_at
-                    .as_ref()
-                    .is_none_or(|first| task.created_at < *first)
-            {
-                root.first_created_at = Some(task.created_at.clone());
-                root.title = task.description.clone();
-            }
-        }
-        sessions.sort_by(|a, b| a.first_created_at.cmp(&b.first_created_at));
-        self.sessions = sessions;
-    }
-
-    fn session_of(&self, task_id: &str) -> Option<&str> {
-        self.task_sessions
-            .get(task_id.trim_start_matches("task-"))
-            .map(String::as_str)
-    }
-
-    /// The root card with this id, known from the task list or not yet.
-    pub fn root(&self, id: &str) -> Option<SessionRoot> {
-        let session = id.strip_prefix(SESSION_ROOT_PREFIX)?;
-        Some(
-            self.sessions
-                .iter()
-                .find(|root| root.session == session)
-                .cloned()
-                .unwrap_or_else(|| SessionRoot {
-                    id: id.to_string(),
-                    session: session.to_string(),
-                    ..SessionRoot::default()
-                }),
-        )
-    }
-
-    /// The ids shown for a view, root cards first. A task view shows its
-    /// nodes and their descendants, which a coordinator's children are (each
-    /// runs as a task of its own); a session view shows its root and the
-    /// agents of its tasks; the overview shows every agent and the root of
-    /// each session that has one.
-    pub fn visible_ids(&self, scope: GraphScope) -> Vec<String> {
-        match scope {
-            GraphScope::All => {
-                let mut ids: Vec<String> = self
-                    .sessions
-                    .iter()
-                    .filter(|root| {
-                        self.nodes.iter().any(|node| {
-                            self.session_of(&node.task_id) == Some(root.session.as_str())
-                        })
-                    })
-                    .map(|root| root.id.clone())
-                    .collect();
-                ids.extend(self.nodes.iter().map(|node| node.id.clone()));
-                ids
-            }
-            GraphScope::Task(task_id) => {
-                let task_id = task_id.to_string();
-                self.with_descendants(|node| same_task(&node.task_id, &task_id))
-            }
-            GraphScope::Session(session) => {
-                let session = session.to_string();
-                let mut ids = vec![session_root_id(&session)];
-                ids.extend(self.with_descendants(|node| {
-                    self.session_of(&node.task_id) == Some(session.as_str())
-                }));
-                ids
-            }
-        }
-    }
-
-    /// The nodes that match, and every node they spawned, in spawn order.
-    fn with_descendants(&self, matches: impl Fn(&GraphNode) -> bool) -> Vec<String> {
-        let mut shown: HashSet<&str> = self
-            .nodes
-            .iter()
-            .filter(|node| matches(node))
-            .map(|node| node.id.as_str())
-            .collect();
-        loop {
-            let before = shown.len();
-            for node in &self.nodes {
-                if node
-                    .parent_id
-                    .as_deref()
-                    .is_some_and(|parent| shown.contains(parent))
-                {
-                    shown.insert(node.id.as_str());
-                }
-            }
-            if shown.len() == before {
-                break;
-            }
-        }
-        self.nodes
-            .iter()
-            .filter(|node| shown.contains(node.id.as_str()))
-            .map(|node| node.id.clone())
-            .collect()
-    }
-
-    /// The card a card hangs from among those shown: the agent that spawned
-    /// it, else its task's session root. Root cards hang from nothing.
-    pub fn card_parent(&self, id: &str, shown: &HashSet<&str>) -> Option<String> {
-        let node = self.node(id)?;
-        if let Some(parent) = node
-            .parent_id
-            .as_deref()
-            .filter(|parent| *parent != id && shown.contains(parent))
-        {
-            return Some(parent.to_string());
-        }
-        self.session_of(&node.task_id)
-            .map(session_root_id)
-            .filter(|root| shown.contains(root.as_str()))
-    }
-
-    pub fn has_nodes(&self, scope: GraphScope) -> bool {
-        !self.visible_ids(scope).is_empty()
     }
 
     fn step_selection(&mut self, scope: GraphScope, forward: bool) {
@@ -605,26 +145,9 @@ fn canvas_key(scope: GraphScope) -> String {
 
 #[cfg(test)]
 mod tests {
+    use koteli_shared::id::{AgentId, TaskId};
+
     use super::*;
-
-    fn worker(graph: &mut GraphData, task: &str) -> AgentId {
-        let id = AgentId::new();
-        graph.add_node(id, None, "implement", task);
-        graph.add_message(id, AgentMessageRole::Task, "edit src/lib.rs");
-        id
-    }
-
-    fn summary(task: TaskId, session: Option<Uuid>, parent: Option<TaskId>) -> TaskSummary {
-        TaskSummary {
-            id: format!("task-{task}"),
-            description: format!("work {task}"),
-            kind: "implement".into(),
-            state: "Running".into(),
-            created_at: "2026-10-24T00:00:00Z".into(),
-            session: session.map(|session| session.to_string()),
-            parent_id: parent.map(|parent| format!("task-{parent}")),
-        }
-    }
 
     #[test]
     fn selection_respects_task_filter() {
@@ -647,210 +170,14 @@ mod tests {
     }
 
     #[test]
-    fn a_task_view_includes_the_children_its_nodes_spawned() {
+    fn dropping_the_selected_node_clears_the_selection() {
         let mut graph = GraphData::new();
-        let coordinator = AgentId::new();
-        let child = AgentId::new();
-        let (task_a, task_b) = (TaskId::new(), TaskId::new());
-        graph.add_node(coordinator, None, "implement", &task_a.to_string());
-        graph.add_node(
-            child,
-            Some(coordinator),
-            "implement",
-            &format!("task-{task_b}"),
-        );
-        graph.add_node(AgentId::new(), None, "other", &TaskId::new().to_string());
-
-        assert_eq!(
-            graph.visible_ids(GraphScope::Task(task_a)),
-            vec![coordinator.to_string(), child.to_string()]
-        );
-        assert_eq!(
-            graph.visible_ids(GraphScope::Task(task_b)),
-            vec![child.to_string()]
-        );
-        assert_eq!(graph.visible_ids(GraphScope::All).len(), 3);
-    }
-
-    #[test]
-    fn a_session_view_roots_its_agents_at_the_chat() {
-        let mut graph = GraphData::new();
-        let (session, other) = (Uuid::now_v7(), Uuid::now_v7());
-        let (delegated, child, foreign) = (TaskId::new(), TaskId::new(), TaskId::new());
-        let coordinator = AgentId::new();
-        let worker = AgentId::new();
-        let stranger = AgentId::new();
-        graph.add_node(coordinator, None, "implement", &delegated.to_string());
-        graph.add_node(worker, Some(coordinator), "implement", &child.to_string());
-        graph.add_node(stranger, None, "implement", &foreign.to_string());
-        graph.set_tasks(&[
-            summary(delegated, Some(session), None),
-            summary(child, Some(session), Some(delegated)),
-            summary(foreign, Some(other), None),
-        ]);
-
-        let root = session_root_id(&session.to_string());
-        let ids = graph.visible_ids(GraphScope::Session(session));
-        assert_eq!(
-            ids,
-            vec![root.clone(), coordinator.to_string(), worker.to_string()]
-        );
-        let shown: HashSet<&str> = ids.iter().map(String::as_str).collect();
-        assert_eq!(
-            graph.card_parent(&coordinator.to_string(), &shown),
-            Some(root.clone())
-        );
-        assert_eq!(
-            graph.card_parent(&worker.to_string(), &shown),
-            Some(coordinator.to_string())
-        );
-        assert_eq!(graph.card_parent(&root, &shown), None);
-        assert_eq!(
-            graph.root(&root).unwrap(),
-            SessionRoot {
-                id: root.clone(),
-                session: session.to_string(),
-                title: format!("work {delegated}"),
-                tasks: 2,
-                open_tasks: 2,
-                first_created_at: Some("2026-10-24T00:00:00Z".into()),
-            }
-        );
-    }
-
-    #[test]
-    fn the_overview_groups_agents_under_their_sessions() {
-        let mut graph = GraphData::new();
-        let (session, quiet) = (Uuid::now_v7(), Uuid::now_v7());
-        let (owned, idle, loose) = (TaskId::new(), TaskId::new(), TaskId::new());
-        let agent = AgentId::new();
-        let alone = AgentId::new();
-        graph.add_node(agent, None, "implement", &owned.to_string());
-        graph.add_node(alone, None, "implement", &loose.to_string());
-        let mut finished = summary(idle, Some(quiet), None);
-        finished.state = "Passed".into();
-        graph.set_tasks(&[summary(owned, Some(session), None), finished]);
-
-        let root = session_root_id(&session.to_string());
-        let ids = graph.visible_ids(GraphScope::All);
-        assert_eq!(
-            ids,
-            vec![root.clone(), agent.to_string(), alone.to_string()]
-        );
-        let shown: HashSet<&str> = ids.iter().map(String::as_str).collect();
-        assert_eq!(graph.card_parent(&agent.to_string(), &shown), Some(root));
-        assert_eq!(graph.card_parent(&alone.to_string(), &shown), None);
-        let quiet_root = graph.root(&session_root_id(&quiet.to_string())).unwrap();
-        assert_eq!((quiet_root.tasks, quiet_root.open_tasks), (1, 0));
-    }
-
-    #[test]
-    fn a_new_session_shows_its_root_alone() {
-        let graph = GraphData::new();
-        let session = Uuid::now_v7();
-        let ids = graph.visible_ids(GraphScope::Session(session));
-        assert_eq!(ids, vec![session_root_id(&session.to_string())]);
-        assert_eq!(graph.root(&ids[0]).unwrap().title, "");
-        assert!(graph.root("not-a-root").is_none());
-    }
-
-    #[test]
-    fn graph_and_per_node_histories_are_bounded() {
-        let mut graph = GraphData::new();
-        for index in 0..MAX_GRAPH_NODES + 5 {
-            graph.add_node(AgentId::new(), None, &format!("node-{index}"), "task");
+        let first = AgentId::new();
+        graph.add_node(first, None, "first", "task-a");
+        graph.selected = Some(first.to_string());
+        for _ in 0..koteli_graph::MAX_GRAPH_NODES {
+            graph.add_node(AgentId::new(), None, "later", "task-a");
         }
-        assert_eq!(graph.nodes.len(), MAX_GRAPH_NODES);
-        assert_eq!(graph.nodes.first().unwrap().label, "node-5");
-
-        let node_id: AgentId = graph.nodes[0].id.parse().unwrap();
-        for index in 0..MAX_NODE_THINKING_STEPS + 5 {
-            graph.add_thinking_step(node_id, &format!("step-{index}"));
-            graph.add_tool_call(node_id, "tool", &index.to_string(), "result");
-        }
-        assert_eq!(graph.nodes[0].thinking_steps.len(), MAX_NODE_THINKING_STEPS);
-        assert_eq!(graph.nodes[0].thinking_steps[0], "step-5");
-        assert_eq!(graph.nodes[0].tool_calls.len(), MAX_NODE_TOOL_CALLS);
-        assert_eq!(graph.nodes[0].tool_calls[0].args, "5");
-        for index in 0..MAX_NODE_TIMELINE {
-            graph.set_output(node_id, &format!("output-{index}"));
-        }
-        assert_eq!(graph.nodes[0].timeline.len(), MAX_NODE_TIMELINE);
-        assert_eq!(
-            graph.nodes[0].timeline[0],
-            TimelineEntry::Output("output-0".into())
-        );
-    }
-
-    #[test]
-    fn a_task_end_settles_its_nodes_and_a_failure_sticks() {
-        let mut graph = GraphData::new();
-        let task = TaskId::new();
-        let id = AgentId::new();
-        graph.add_node(id, None, "implement", &task.to_string());
-        graph.set_output(id, "wrote it");
-
-        graph.settle_task(task, true);
-        assert_eq!(graph.nodes[0].state, GraphNodeState::Failed);
-        graph.settle_task(task, false);
-        assert_eq!(graph.nodes[0].state, GraphNodeState::Failed);
-        assert_eq!(
-            graph.nodes[0].timeline.last(),
-            Some(&TimelineEntry::Settled { failed: true })
-        );
-    }
-
-    #[test]
-    fn steering_actions_follow_the_mode_and_need_a_worker() {
-        let mut graph = GraphData::new();
-        let id = worker(&mut graph, "task-a");
-        let coordinator = AgentId::new();
-        graph.add_node(coordinator, None, "implement", "task-a");
-
-        let node = graph.node(&id.to_string()).unwrap();
-        assert!(node.steer_actions().interrupt && node.steer_actions().ask);
-        assert_eq!(
-            graph
-                .node(&coordinator.to_string())
-                .unwrap()
-                .steer_actions(),
-            SteerActions::default()
-        );
-
-        graph.set_control(id, AgentControlMode::Awaiting);
-        let node = graph.node(&id.to_string()).unwrap();
-        assert!(node.waits_for_human());
-        assert!(node.steer_actions().release && !node.steer_actions().interrupt);
-    }
-
-    #[test]
-    fn an_approval_is_updated_in_place() {
-        let mut graph = GraphData::new();
-        let id = worker(&mut graph, "task-a");
-        graph.set_approval(id, "c1", "write_file", "{}", ApprovalState::Pending);
-        assert_eq!(
-            graph.node(&id.to_string()).unwrap().pending_approval(),
-            Some("c1")
-        );
-        graph.set_approval(id, "c1", "write_file", "{}", ApprovalState::Denied);
-        let node = graph.node(&id.to_string()).unwrap();
-        assert_eq!(node.pending_approval(), None);
-        let approvals = node
-            .timeline
-            .iter()
-            .filter(|entry| matches!(entry, TimelineEntry::Approval { .. }))
-            .count();
-        assert_eq!(approvals, 1);
-    }
-
-    #[test]
-    fn a_step_that_repeats_the_answer_is_not_shown_twice() {
-        let mut graph = GraphData::new();
-        let id = worker(&mut graph, "task-a");
-        graph.add_message(id, AgentMessageRole::Assistant, "done it");
-        graph.add_thinking_step(id, "done it");
-        let node = graph.node(&id.to_string()).unwrap();
-        assert_eq!(node.timeline.len(), 2);
-        assert_eq!(node.thinking_steps, vec!["done it"]);
+        assert_eq!(graph.selected, None);
     }
 }

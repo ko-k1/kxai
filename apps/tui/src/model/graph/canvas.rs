@@ -4,6 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use koteli_graph::{TreeSlots, tree_slots};
+
 use super::{GraphData, GraphScope};
 
 pub const CARD_WIDTH: i32 = 30;
@@ -114,96 +116,11 @@ impl CanvasLayout {
 /// Lays a view's nodes out as a tree growing to the right, then applies the
 /// cards the user placed and the ones collapsed.
 pub fn arrange(graph: &GraphData, scope: GraphScope, state: &CanvasState) -> CanvasLayout {
-    let ids = graph.visible_ids(scope);
-    let shown: HashSet<&str> = ids.iter().map(String::as_str).collect();
-    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
-    let mut roots = Vec::new();
-    for id in &ids {
-        let parent = graph
-            .card_parent(id, &shown)
-            .and_then(|parent| shown.get(parent.as_str()).copied());
-        match parent {
-            Some(parent) => children.entry(parent).or_default().push(id),
-            None => roots.push(id.as_str()),
-        }
-    }
-
-    let mut rows: HashMap<&str, (i32, f32)> = HashMap::new();
-    let mut edges = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut next_row = 0i32;
-
-    // Depth-first; `seen` breaks parent cycles, whose members are laid out
-    // as roots after everything a root reaches.
-    fn place<'a>(
-        id: &'a str,
-        depth: i32,
-        children: &HashMap<&'a str, Vec<&'a str>>,
-        seen: &mut HashSet<&'a str>,
-        rows: &mut HashMap<&'a str, (i32, f32)>,
-        edges: &mut Vec<(String, String)>,
-        next_row: &mut i32,
-    ) -> f32 {
-        seen.insert(id);
-        let kids: Vec<&str> = children
-            .get(id)
-            .map(|kids| {
-                kids.iter()
-                    .copied()
-                    .filter(|kid| !seen.contains(kid))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for kid in &kids {
-            seen.insert(kid);
-        }
-        let row = if kids.is_empty() {
-            let row = *next_row as f32;
-            *next_row += 1;
-            row
-        } else {
-            let placed: Vec<f32> = kids
-                .iter()
-                .map(|kid| {
-                    edges.push((id.to_string(), kid.to_string()));
-                    place(kid, depth + 1, children, seen, rows, edges, next_row)
-                })
-                .collect();
-            (placed[0] + placed[placed.len() - 1]) / 2.0
-        };
-        rows.insert(id, (depth, row));
-        row
-    }
-
-    for root in &roots {
-        place(
-            root,
-            0,
-            &children,
-            &mut seen,
-            &mut rows,
-            &mut edges,
-            &mut next_row,
-        );
-    }
-    for id in &ids {
-        if !seen.contains(id.as_str()) {
-            place(
-                id,
-                0,
-                &children,
-                &mut seen,
-                &mut rows,
-                &mut edges,
-                &mut next_row,
-            );
-        }
-    }
-
+    let TreeSlots { ids, slots, edges } = tree_slots(graph, scope);
     let cards = ids
         .iter()
         .map(|id| {
-            let (depth, row) = rows.get(id.as_str()).copied().unwrap_or((0, 0.0));
+            let (depth, row) = slots.get(id.as_str()).copied().unwrap_or((0, 0.0));
             let (x, y) = state.moved.get(id).copied().unwrap_or((
                 depth * (CARD_WIDTH + COLUMN_GAP),
                 (row * (CARD_HEIGHT + ROW_GAP) as f32).round() as i32,

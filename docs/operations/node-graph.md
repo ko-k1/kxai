@@ -99,8 +99,9 @@ session stand alone as roots.
 
 ### TUI (koteli)
 
-Current behavior (`apps/tui/src/model/graph.rs` and `graph/canvas.rs` for
-the model and geometry, `view/tasks/graph.rs`, `update/graph.rs`):
+Current behavior (the shared model in `crates/graph`; `apps/tui/src/model/graph.rs`
+for selection and panes, `graph/canvas.rs` for geometry in cells,
+`view/tasks/graph.rs`, `update/graph.rs`):
 
 - `/graph` or Ctrl+G in a chat opens that chat's session graph (a chat that
   has not started a conversation opens the overview); in a session graph `g`
