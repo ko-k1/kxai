@@ -12,7 +12,8 @@ use koteli_shared::id::{AgentId, TaskId};
 use crate::error::{CliError, CliResult};
 
 use super::{
-    AgentGateway, ChatAgentGateway, EventGateway, EventSubscription, StatusGateway, TaskGateway,
+    AgentGateway, ChatAgentGateway, EventGateway, EventSubscription, SessionTaskGateway,
+    StatusGateway, TaskGateway,
 };
 
 /// Daemon-backed implementation used by non-self-contained commands.
@@ -107,6 +108,18 @@ impl ChatAgentGateway for DaemonChatGateway {
             .chat_session_cancel(conversation_id)
             .await
             .map(|_| ())
+            .map_err(map_request_error)
+    }
+}
+
+#[async_trait]
+impl SessionTaskGateway for DaemonChatGateway {
+    async fn list_tasks(&self) -> CliResult<Vec<TaskSummary>> {
+        self.client
+            .lock()
+            .await
+            .list_tasks()
+            .await
             .map_err(map_request_error)
     }
 }
@@ -285,7 +298,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn chat_turns_start_confirm_and_cancel_on_the_control_connection() {
+    async fn chat_turns_and_their_tasks_go_over_the_control_connection() {
         use koteli_protocol::frame::{recv_frame, send_frame};
         use koteli_protocol::{
             ChatConfirmationAction, ChatSessionCancelledResult, ChatSessionStatus, RequestEnvelope,
@@ -297,7 +310,7 @@ mod tests {
         let daemon = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut seen = Vec::new();
-            for _ in 0..4 {
+            for _ in 0..5 {
                 let request: RequestEnvelope =
                     serde_json::from_value(recv_frame(&mut stream).await.unwrap().unwrap())
                         .unwrap();
@@ -319,6 +332,10 @@ mod tests {
                         serde_json::to_value(ChatSessionCancelledResult { cancelled: true })
                             .unwrap()
                     }
+                    RpcMethod::ListTasks => serde_json::json!([{
+                        "id": "task-1", "description": "tidy", "kind": "code",
+                        "state": "Running", "created_at": "now", "session": "conversation-1"
+                    }]),
                     other => panic!("unexpected {other}"),
                 };
                 seen.push((request.method.clone(), request.params));
@@ -358,6 +375,8 @@ mod tests {
             .unwrap();
         assert!(confirmed.delivered);
         gateway.cancel_turn("conversation-1").await.unwrap();
+        let tasks = gateway.list_tasks().await.unwrap();
+        assert_eq!(tasks[0].session.as_deref(), Some("conversation-1"));
 
         let seen = daemon.await.unwrap();
         assert_eq!(seen[1].0, RpcMethod::ChatAgentStart.as_str());
@@ -365,5 +384,6 @@ mod tests {
         assert_eq!(seen[1].1["allow_destructive"], true);
         assert_eq!(seen[2].1["confirmation_id"], "confirm-1");
         assert_eq!(seen[3].1["conversation_id"], "conversation-1");
+        assert_eq!(seen[4].0, RpcMethod::ListTasks.as_str());
     }
 }
