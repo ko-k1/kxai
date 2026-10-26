@@ -9,9 +9,9 @@ reading_order: 4
 
 # Node graph — live agent orchestration visualization
 
-Status: **Current bounded TUI and web dashboard graphs, per session
-([ADR-0012](../adr/0012-sessions-own-orchestration.md)); the GUI graph
-renderer is Future** as of 2026-10-24.
+Status: **Current bounded TUI, web dashboard, and GUI graphs, per session
+([ADR-0012](../adr/0012-sessions-own-orchestration.md)); steering and the
+keyboard in the GUI graph are Future** as of 2026-10-27.
 
 ## Concept
 
@@ -204,8 +204,36 @@ Each browser tab builds its own graph and keeps its own card positions.
 
 ### GUI
 
-Status: **Future**. The current GPUI client shows task state and
-events but has no graph model or renderer.
+Current behavior (`crates/graph` for the model, `apps/gui/src/graph.rs` for
+the canvas in pixels, `model.rs` for the reducer, `graph_view.rs` for the
+view):
+
+- three ways in: `Agent graph` in the sidebar shows every agent under its
+  session's root; a thread's `Graph` button shows that chat's session; a
+  task's `Graph` button shows the task and its descendants;
+- cards and wires follow the TUI's rules (the shared `tree_slots`): a tree
+  growing to the right, a curved wire from a parent's right edge to the
+  child's left edge, coloured by the child's state. A card shows the title,
+  the node label as a tag, the state (`needs you` when the worker waits for
+  a human), the newest step or output, and the step and tool counts;
+- the root card is the session's chat agent (tag `chat`). For a thread of
+  this window it shows the turn (`turn running`, `needs approval`), else
+  `working` while delegated tasks are open, else `idle`;
+- dragging a card moves it, dragging empty canvas or the wheel pans, and
+  `Re-layout` puts every card back. Placement and pan are kept per view for
+  the window's lifetime;
+- clicking a card opens a read-only pane: an agent's timeline (task,
+  thinking, tool calls with results, its conversation, steering, approvals,
+  output, and its task's end), or for a root card the session's task counts
+  with `Open thread`, `Stop` while the thread's turn runs, and `Session
+  graph` from the overview;
+- the window subscribes from cursor 0 and rebuilds the graph from the
+  daemon's retained history, resuming once at the oldest kept event when
+  older ones are gone; a reconnect rebuilds it again. Task events refresh
+  the task list (one refresh at a time), which names each task's session;
+- GUI thread ids are UUIDs, so each thread's session has a graph view;
+- steering a worker from the pane and keyboard navigation are Future (G3
+  of the [plan](../../.agents/plans/2026-10-26-gui-session-graph.md)).
 
 ## Related documents
 

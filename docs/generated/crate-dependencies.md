@@ -17,7 +17,7 @@ solely in that package's tests.
 | `koteli-client` | `koteli-protocol`, `koteli-shared` | _(none)_ |
 | `koteli-core` | `koteli-shared` | _(none)_ |
 | `koteli-graph` | `koteli-protocol`, `koteli-shared` | _(none)_ |
-| `koteli-gui` | `koteli-client`, `koteli-protocol`, `koteli-shared` | _(none)_ |
+| `koteli-gui` | `koteli-client`, `koteli-graph`, `koteli-protocol`, `koteli-shared` | _(none)_ |
 | `koteli-infrastructure` | `koteli-core`, `koteli-shared` | _(none)_ |
 | `koteli-protocol` | `koteli-shared` | _(none)_ |
 | `koteli-semantic` | _(none)_ | _(none)_ |
@@ -65,6 +65,7 @@ graph TD
     koteli_protocol --> koteli_graph
     koteli_shared --> koteli_graph
     koteli_client --> koteli_gui
+    koteli_graph --> koteli_gui
     koteli_protocol --> koteli_gui
     koteli_shared --> koteli_gui
     koteli_core --> koteli_infrastructure

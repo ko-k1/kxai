@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use koteli_graph::{AgentGraph, GraphScope, TreeSlots, tree_slots};
 
 pub const CARD_WIDTH: f32 = 240.;
-pub const CARD_HEIGHT: f32 = 100.;
+pub const CARD_HEIGHT: f32 = 112.;
 pub const COLUMN_GAP: f32 = 64.;
 pub const ROW_GAP: f32 = 16.;
 /// Space between the canvas edge and the laid-out tree.
@@ -189,7 +189,11 @@ pub fn arrange(graph: &AgentGraph, scope: GraphScope, state: &CanvasState) -> Ca
                 MARGIN + depth as f32 * (CARD_WIDTH + COLUMN_GAP),
                 MARGIN + row * (CARD_HEIGHT + ROW_GAP),
             ));
-            PlacedCard { id: id.clone(), x, y }
+            PlacedCard {
+                id: id.clone(),
+                x,
+                y,
+            }
         })
         .collect();
     CanvasLayout { cards, edges }
@@ -226,7 +230,12 @@ mod tests {
         graph.add_node(lead, None, "coordinate", &task);
         graph.add_node(first, Some(lead), "implement", &task);
         graph.add_node(second, Some(lead), "review", &task);
-        (graph, lead.to_string(), first.to_string(), second.to_string())
+        (
+            graph,
+            lead.to_string(),
+            first.to_string(),
+            second.to_string(),
+        )
     }
 
     #[test]

@@ -513,7 +513,8 @@ mod tests {
                     let params: koteli_protocol::SubscribeParams =
                         serde_json::from_value(request.params).unwrap();
                     let cursor = params.cursor.unwrap();
-                    let accepted = serde_json::json!({"subscription_id": 1, "start_cursor": cursor});
+                    let accepted =
+                        serde_json::json!({"subscription_id": 1, "start_cursor": cursor});
                     send_frame(&mut stream, &ResponseEnvelope::ok(request.id, accepted))
                         .await
                         .unwrap();
