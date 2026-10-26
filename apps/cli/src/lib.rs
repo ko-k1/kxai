@@ -35,6 +35,9 @@ pub enum Command {
     /// Interactive chat with conversational agent (default)
     Chat(commands::chat::ChatCommand),
 
+    /// Ask the running daemon's chat for work in one turn, for scripts
+    Ask(commands::ask::AskCommand),
+
     /// Run runtime in daemon mode
     Start(commands::start::StartCommand),
 
@@ -62,6 +65,7 @@ pub async fn run(cli: Cli) -> CliResult<()> {
     match cli.command {
         Some(Command::Task(command)) => commands::task::handle_task(command, output).await,
         Some(Command::Agent(command)) => commands::agent::handle_agent(command, output).await,
+        Some(Command::Ask(command)) => commands::ask::handle_ask(command, output).await,
         Some(Command::Chat(command)) => {
             output.require_text("chat")?;
             commands::chat::handle_chat(command).await
@@ -115,6 +119,7 @@ mod tests {
                 "task",
                 "agent",
                 "chat",
+                "ask",
                 "start",
                 "status",
                 "dashboard",

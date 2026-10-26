@@ -2,12 +2,18 @@ use std::path::Path;
 
 use async_trait::async_trait;
 use koteli_client::{ClientError, DaemonClient};
-use koteli_protocol::{DaemonStatusResult, ProtocolErrorCode, SubscribeFilter, TaskSummary};
+use koteli_protocol::{
+    ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatSessionDelta,
+    ChatSessionStartResult, DaemonEndpoint, DaemonStatusResult, ProtocolErrorCode, SubscribeFilter,
+    TaskSummary,
+};
 use koteli_shared::id::{AgentId, TaskId};
 
 use crate::error::{CliError, CliResult};
 
-use super::{AgentGateway, EventGateway, EventSubscription, StatusGateway, TaskGateway};
+use super::{
+    AgentGateway, ChatAgentGateway, EventGateway, EventSubscription, StatusGateway, TaskGateway,
+};
 
 /// Daemon-backed implementation used by non-self-contained commands.
 pub struct DaemonGateway {
@@ -30,6 +36,78 @@ impl DaemonGateway {
     /// The endpoint this gateway reached.
     pub fn endpoint(&self) -> &koteli_protocol::DaemonEndpoint {
         self.client.endpoint()
+    }
+
+    /// The same connection, for running chat turns in the daemon.
+    pub fn into_chat(self) -> DaemonChatGateway {
+        let endpoint = self.client.endpoint().clone();
+        DaemonChatGateway {
+            client: tokio::sync::Mutex::new(self.client),
+            endpoint,
+        }
+    }
+}
+
+/// Chat turns run by the daemon, for `koteli-cli ask`.
+///
+/// WHY a lock and a second connection: a turn is answered (confirmations)
+/// while it streams, so requests share the control connection under a lock
+/// while the stream reads on a connection of its own.
+pub struct DaemonChatGateway {
+    client: tokio::sync::Mutex<DaemonClient>,
+    endpoint: DaemonEndpoint,
+}
+
+#[async_trait]
+impl ChatAgentGateway for DaemonChatGateway {
+    async fn start_agent_turn(
+        &self,
+        params: ChatAgentStartParams,
+    ) -> CliResult<ChatSessionStartResult> {
+        self.client
+            .lock()
+            .await
+            .chat_agent_start(params)
+            .await
+            .map_err(map_request_error)
+    }
+
+    async fn attach_session(
+        &self,
+        session_id: &str,
+        cursor: u64,
+        deltas: tokio::sync::mpsc::Sender<ChatSessionDelta>,
+    ) -> CliResult<()> {
+        let stream = DaemonClient::connect_endpoint(self.endpoint.clone())
+            .await
+            .map_err(map_connection_error)?;
+        stream
+            .chat_session_attach_sequenced(session_id, cursor, deltas)
+            .await
+            .map(|_| ())
+            .map_err(map_request_error)
+    }
+
+    async fn confirm_agent_tool(
+        &self,
+        params: ChatAgentConfirmParams,
+    ) -> CliResult<ChatAgentConfirmResult> {
+        self.client
+            .lock()
+            .await
+            .chat_agent_confirm(params.session_id, params.confirmation_id, params.action)
+            .await
+            .map_err(map_request_error)
+    }
+
+    async fn cancel_turn(&self, conversation_id: &str) -> CliResult<()> {
+        self.client
+            .lock()
+            .await
+            .chat_session_cancel(conversation_id)
+            .await
+            .map(|_| ())
+            .map_err(map_request_error)
     }
 }
 
@@ -204,5 +282,88 @@ mod tests {
             }),
             CliError::OperationFailed(_)
         ));
+    }
+
+    #[tokio::test]
+    async fn chat_turns_start_confirm_and_cancel_on_the_control_connection() {
+        use koteli_protocol::frame::{recv_frame, send_frame};
+        use koteli_protocol::{
+            ChatConfirmationAction, ChatSessionCancelledResult, ChatSessionStatus, RequestEnvelope,
+            ResponseEnvelope, RpcMethod,
+        };
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let daemon = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut seen = Vec::new();
+            for _ in 0..4 {
+                let request: RequestEnvelope =
+                    serde_json::from_value(recv_frame(&mut stream).await.unwrap().unwrap())
+                        .unwrap();
+                let result = match request.method.parse::<RpcMethod>().unwrap() {
+                    RpcMethod::DaemonStatus => serde_json::json!({
+                        "running_tasks": 0, "queued_tasks": 0,
+                        "total_events": 0, "uptime_secs": 0
+                    }),
+                    RpcMethod::ChatAgentStart => serde_json::to_value(ChatSessionStartResult {
+                        session_id: "turn-1".into(),
+                        next_cursor: 0,
+                        status: ChatSessionStatus::Running,
+                    })
+                    .unwrap(),
+                    RpcMethod::ChatAgentConfirm => {
+                        serde_json::to_value(ChatAgentConfirmResult { delivered: true }).unwrap()
+                    }
+                    RpcMethod::ChatSessionCancel => {
+                        serde_json::to_value(ChatSessionCancelledResult { cancelled: true })
+                            .unwrap()
+                    }
+                    other => panic!("unexpected {other}"),
+                };
+                seen.push((request.method.clone(), request.params));
+                send_frame(&mut stream, &ResponseEnvelope::ok(request.id, result))
+                    .await
+                    .unwrap();
+            }
+            seen
+        });
+
+        let gateway = DaemonGateway {
+            client: DaemonClient::connect_endpoint(endpoint).await.unwrap(),
+        }
+        .into_chat();
+        let started = gateway
+            .start_agent_turn(ChatAgentStartParams {
+                conversation_id: "conversation-1".into(),
+                root: "/project".into(),
+                history: Vec::new(),
+                messages: vec![koteli_protocol::ChatMessage::user("tidy")],
+                retry: None,
+                previous_manifest: None,
+                profile: Some("build".into()),
+                system_prompt: None,
+                allow_destructive: true,
+            })
+            .await
+            .unwrap();
+        assert_eq!(started.session_id, "turn-1");
+        let confirmed = gateway
+            .confirm_agent_tool(ChatAgentConfirmParams {
+                session_id: "turn-1".into(),
+                confirmation_id: "confirm-1".into(),
+                action: ChatConfirmationAction::Deny,
+            })
+            .await
+            .unwrap();
+        assert!(confirmed.delivered);
+        gateway.cancel_turn("conversation-1").await.unwrap();
+
+        let seen = daemon.await.unwrap();
+        assert_eq!(seen[1].0, RpcMethod::ChatAgentStart.as_str());
+        assert_eq!(seen[1].1["profile"], "build");
+        assert_eq!(seen[1].1["allow_destructive"], true);
+        assert_eq!(seen[2].1["confirmation_id"], "confirm-1");
+        assert_eq!(seen[3].1["conversation_id"], "conversation-1");
     }
 }

@@ -172,3 +172,31 @@ fn task_create_is_removed_with_guidance_and_invalid_input_exit() {
     assert!(stderr.contains("was removed"), "{stderr}");
     assert!(stderr.contains("tasks are created by agents"), "{stderr}");
 }
+
+#[test]
+fn ask_refuses_an_empty_prompt_before_reaching_a_daemon() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = binary()
+        .current_dir(workspace_dir(directory.path()))
+        .envs(isolated_home(directory.path()))
+        .args(["ask", "   "])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(normalized(&output.stderr).contains("the prompt is empty"));
+}
+
+#[test]
+fn ask_refuses_a_missing_root_before_reaching_a_daemon() {
+    let directory = tempfile::tempdir().unwrap();
+    let output = binary()
+        .current_dir(workspace_dir(directory.path()))
+        .envs(isolated_home(directory.path()))
+        .args(["ask", "tidy", "--root", "no-such-directory"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(normalized(&output.stderr).contains("invalid root"));
+}

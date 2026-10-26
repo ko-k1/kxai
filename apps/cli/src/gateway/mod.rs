@@ -14,7 +14,7 @@ use crate::error::{CliError, CliResult};
 mod daemon;
 mod local;
 
-pub use daemon::DaemonGateway;
+pub use daemon::{DaemonChatGateway, DaemonGateway};
 pub use local::LocalGateway;
 
 #[async_trait]
@@ -69,6 +69,10 @@ pub trait ChatAgentGateway: Send + Sync {
         &self,
         params: ChatAgentConfirmParams,
     ) -> CliResult<ChatAgentConfirmResult>;
+
+    /// Cancel the running turn of `conversation_id`; a conversation with no
+    /// running turn is left alone.
+    async fn cancel_turn(&self, conversation_id: &str) -> CliResult<()>;
 }
 
 #[async_trait]

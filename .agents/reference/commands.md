@@ -41,6 +41,7 @@ cargo run -p kotelid -- --http-port 8080    # override; defaults are TCP 42137, 
 cargo run -p koteli-cli                      # chat, the default command
 cargo run -p koteli-cli -- chat
 cargo run -p koteli-cli -- task list            # tasks come from agents (ADR-0012)
+cargo run -p koteli-cli -- ask --yes "<prompt>"  # one daemon chat turn; it may delegate tasks
 cargo run -p koteli-cli -- dashboard         # login link for the daemon's web dashboard
 cargo run -p koteli                          # TUI
 ```

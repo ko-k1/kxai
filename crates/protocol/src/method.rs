@@ -103,7 +103,8 @@ impl fmt::Display for RpcMethod {
 /// What to do instead of creating a task directly: only agents create tasks
 /// (ADR-0012). Old callers of every removed creation path are told this.
 pub const TASKS_COME_FROM_AGENTS: &str = "tasks are created by agents: ask for the work in a \
-     chat (the `koteli` TUI), and its agent delegates it as tasks";
+     chat (the `koteli` TUI, or `koteli-cli ask \"...\"` from a script), and its agent \
+     delegates it as tasks";
 
 /// Guidance for a method an earlier protocol had and this one removed. The
 /// daemon answers such a call with it for one migration release; after that

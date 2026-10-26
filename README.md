@@ -26,6 +26,9 @@ cargo run -p koteli-cli
 # and its agent delegates the work. Watch and control them from the CLI:
 cargo run -p koteli-cli -- task list
 
+# From a script: one chat turn in the running daemon (--yes allows delegation)
+cargo run -p koteli-cli -- ask --yes "add input validation to src/parse.rs"
+
 # Machine-readable output (trace and log use NDJSON; chat/start are text-only)
 cargo run -p koteli-cli -- --output json status
 

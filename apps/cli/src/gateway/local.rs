@@ -128,6 +128,15 @@ impl ChatAgentGateway for LocalGateway {
     ) -> CliResult<koteli_protocol::ChatAgentConfirmResult> {
         Ok(self.application.chat().confirm_agent_tool(params).await)
     }
+
+    async fn cancel_turn(&self, conversation_id: &str) -> CliResult<()> {
+        self.application
+            .chat()
+            .cancel_session(conversation_id)
+            .await
+            .map(|_| ())
+            .map_err(map_chat_session_error)
+    }
 }
 
 /// A turn's own failure is reported through its event stream, so the errors
