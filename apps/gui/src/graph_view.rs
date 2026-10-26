@@ -1,25 +1,95 @@
 //! The agent graph (ADR-0012): cards on a pannable canvas with wires from
-//! each agent to the ones it spawned, and a read-only pane for one card.
+//! each agent to the ones it spawned, and a pane that shows one card's agent
+//! and steers it.
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use koteli_graph::{GraphNode, GraphNodeState, GraphScope, SessionRoot, TimelineEntry};
-use koteli_gui::graph::{CARD_HEIGHT, CARD_WIDTH, Drag, Point as CanvasPoint, wire};
-use koteli_gui::model::{Action, Nav, ThreadStatus, session_scope, truncate};
-use koteli_shared::event::{AgentControlMode, AgentMessageRole};
+use koteli_gui::graph::{
+    CARD_HEIGHT, CARD_WIDTH, COLLAPSED_HEIGHT, Drag, Point as CanvasPoint, TOGGLE_INSET,
+    TOGGLE_SIZE, wire,
+};
+use koteli_gui::model::{Action, Nav, SteerRequest, ThreadStatus, session_scope, truncate};
+use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState};
 
-use crate::app::App;
+use crate::app::{
+    App, Approve, CANVAS_CONTEXT, CloseCard, Deny, GRAPH_CONTEXT, Interrupt, MoveCardDown,
+    MoveCardFarDown, MoveCardFarLeft, MoveCardFarRight, MoveCardFarUp, MoveCardLeft, MoveCardRight,
+    MoveCardUp, NextCard, OpenCard, PreviousCard, Release, TakeControl, ToggleCard,
+};
 use crate::theme;
 use crate::views::{ButtonKind, button, status_chip, text_button};
 
 const PANE_WIDTH: Pixels = px(380.);
 /// Characters of one timeline entry the pane shows.
 const ENTRY_CHARS: usize = 2_000;
+/// How far an arrow key moves the selected card; with Shift, `FAR_STEP`.
+const KEY_STEP: f32 = 16.;
+const FAR_STEP: f32 = 64.;
 
 impl App {
+    /// The canvas's size when last painted.
+    fn graph_viewport(&self) -> CanvasPoint {
+        self.graph_bounds.get().map_or((0., 0.), |bounds| {
+            (f32::from(bounds.size.width), f32::from(bounds.size.height))
+        })
+    }
+
+    /// Select the next or previous card and pan to it.
+    fn step_card(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let viewport = self.graph_viewport();
+        self.dispatch(Action::GraphStep { forward, viewport }, cx);
+    }
+
+    /// Open the selected card; a worker that takes messages gets the typing.
+    fn open_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (mut width, height) = self.graph_viewport();
+        // A pane about to open takes its width from the canvas.
+        if self.model.graph_pane.is_none() {
+            width = (width - f32::from(PANE_WIDTH)).max(0.);
+        }
+        self.dispatch(
+            Action::GraphOpenSelected {
+                viewport: (width, height),
+            },
+            cx,
+        );
+        let asks = self
+            .model
+            .graph_pane
+            .as_ref()
+            .and_then(|id| self.model.graph.node(id))
+            .is_some_and(|node| node.steer_actions().ask);
+        if asks {
+            self.steer_input.focus_handle(cx).focus(window);
+        }
+    }
+
+    /// Send the draft to the open pane's worker.
+    pub(crate) fn ask_worker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.steer_input.read(cx).text().to_string();
+        if self.dispatch(Action::Steer(SteerRequest::Ask(text)), cx) {
+            self.steer_input.update(cx, |input, cx| input.clear(cx));
+        }
+        self.steer_input.focus_handle(cx).focus(window);
+    }
+
+    /// Skip the waiting tool call; the draft, if any, tells the model why.
+    fn deny_call(&mut self, cx: &mut Context<Self>) {
+        let reason = Some(self.steer_input.read(cx).text().to_string());
+        if self.dispatch(Action::Steer(SteerRequest::Deny(reason)), cx) {
+            self.steer_input.update(cx, |input, cx| input.clear(cx));
+        }
+    }
+
+    fn move_card(&mut self, by: CanvasPoint, cx: &mut Context<Self>) {
+        self.dispatch(Action::GraphMoveSelected(by), cx);
+    }
+
     pub(crate) fn render_graph(
         &self,
         scope: GraphScope,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let thread = match scope {
@@ -103,24 +173,79 @@ impl App {
             )
             .child(actions);
 
-        div().flex().flex_col().size_full().child(header).child(
-            div()
-                .flex()
-                .flex_row()
-                .flex_1()
-                .min_h(px(0.))
-                .child(self.render_canvas(scope, cx))
-                .when_some(self.model.graph_pane.clone(), |row, id| {
-                    row.child(self.render_graph_pane(scope, &id, cx))
+        div()
+            .key_context(GRAPH_CONTEXT)
+            .on_action(cx.listener(|this, _: &NextCard, _, cx| this.step_card(true, cx)))
+            .on_action(cx.listener(|this, _: &PreviousCard, _, cx| this.step_card(false, cx)))
+            .on_action(cx.listener(|this, _: &OpenCard, window, cx| this.open_card(window, cx)))
+            .on_action(cx.listener(|this, _: &CloseCard, _, cx| {
+                this.dispatch(Action::GraphEscape, cx);
+            }))
+            .on_action(
+                cx.listener(|this, _: &MoveCardLeft, _, cx| this.move_card((-KEY_STEP, 0.), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &MoveCardRight, _, cx| this.move_card((KEY_STEP, 0.), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &MoveCardUp, _, cx| this.move_card((0., -KEY_STEP), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &MoveCardDown, _, cx| this.move_card((0., KEY_STEP), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &MoveCardFarLeft, _, cx| this.move_card((-FAR_STEP, 0.), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &MoveCardFarRight, _, cx| this.move_card((FAR_STEP, 0.), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &MoveCardFarUp, _, cx| this.move_card((0., -FAR_STEP), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &MoveCardFarDown, _, cx| this.move_card((0., FAR_STEP), cx)),
+            )
+            .on_action(cx.listener(|this, _: &ToggleCard, _, cx| {
+                this.dispatch(Action::GraphToggleCollapse, cx);
+            }))
+            .on_action(steer_on::<Interrupt>(SteerRequest::Interrupt, cx))
+            .on_action(steer_on::<TakeControl>(SteerRequest::TakeControl, cx))
+            .on_action(steer_on::<Release>(SteerRequest::Release, cx))
+            .on_action(steer_on::<Approve>(SteerRequest::Approve, cx))
+            .on_action(cx.listener(|this, _: &Deny, _, cx| this.deny_call(cx)))
+            // WHY: a click on a button or the pane takes focus from the
+            // canvas, and its keys stop working; the composer keeps its own.
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, window, cx| {
+                    let typing = this.steer_input.focus_handle(cx).is_focused(window);
+                    if matches!(this.model.nav, Nav::Graph(_)) && !typing {
+                        this.graph_focus.focus(window);
+                    }
                 }),
-        )
+            )
+            .flex()
+            .flex_col()
+            .size_full()
+            .child(header)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(self.render_canvas(scope, cx))
+                    .when_some(self.model.graph_pane.clone(), |row, id| {
+                        row.child(self.render_graph_pane(scope, &id, window, cx))
+                    }),
+            )
     }
 
     fn render_canvas(&self, scope: GraphScope, cx: &mut Context<Self>) -> impl IntoElement {
         let layout = self.model.graph_layout(scope);
         let state = self.model.canvas(scope).cloned().unwrap_or_default();
         let offset = state.offset;
-        let selected = self.model.graph_pane.clone();
+        let selected = self.model.graph_selected.clone();
         let dragging = match &state.drag {
             Some(Drag::Card {
                 id, moved: true, ..
@@ -186,8 +311,9 @@ impl App {
                 Some(node) => agent_face(node),
                 None => self.root_face(&self.model.graph.root(&card.id)?),
             };
+            let collapsed = state.collapsed.contains(&card.id);
             Some(
-                render_card(&face, highlighted)
+                render_card(&face, highlighted, collapsed)
                     .absolute()
                     .left(px(card.x - offset.0))
                     .top(px(card.y - offset.1)),
@@ -197,6 +323,8 @@ impl App {
         let empty = layout.cards.is_empty();
         div()
             .id("graph-canvas")
+            .key_context(CANVAS_CONTEXT)
+            .track_focus(&self.graph_focus)
             .relative()
             .flex_1()
             .min_w(px(0.))
@@ -205,7 +333,8 @@ impl App {
             .bg(theme::BG_BASE)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.graph_focus.focus(window);
                     if let Some(at) = this.canvas_point(event.position) {
                         this.dispatch(Action::GraphPress(at), cx);
                     }
@@ -268,6 +397,20 @@ impl App {
                         }),
                 )
             })
+            .when(!empty, |canvas| {
+                canvas.child(
+                    div()
+                        .absolute()
+                        .bottom(px(8.))
+                        .left(px(12.))
+                        .text_size(px(11.))
+                        .text_color(theme::TEXT_MUTED)
+                        .child(
+                            "Tab select · Enter open · arrows move · Z collapse · Esc close · \
+                             drag to pan",
+                        ),
+                )
+            })
     }
 
     /// A session's title: its first delegated task, else the title of the
@@ -305,7 +448,13 @@ impl App {
         }
     }
 
-    fn render_graph_pane(&self, scope: GraphScope, id: &str, cx: &mut Context<Self>) -> Div {
+    fn render_graph_pane(
+        &self,
+        scope: GraphScope,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let close = text_button("graph-pane-close", "Close").on_click(cx.listener(
             |this, _: &ClickEvent, _, cx| {
                 this.dispatch(Action::CloseGraphPane, cx);
@@ -382,6 +531,9 @@ impl App {
                                 .text_color(theme::TEXT_SECONDARY)
                                 .child(control_text(node.control)),
                         )
+                    })
+                    .when_some(self.render_steering(node, cx), |summary, steering| {
+                        summary.child(steering)
                     }),
             )
             .child(
@@ -404,6 +556,158 @@ impl App {
                         )
                     })
                     .children(entries),
+            )
+            .when(node.steer_actions().ask, |pane| {
+                pane.child(self.render_steer_composer(window, cx))
+            })
+    }
+
+    /// The pane's steering buttons, or why there are none.
+    fn render_steering(&self, node: &GraphNode, cx: &mut Context<Self>) -> Option<Div> {
+        if node.is_settled() {
+            return None;
+        }
+        if !node.steerable {
+            return Some(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme::TEXT_MUTED)
+                    .child("Coordinates other agents; open one of its workers to steer it."),
+            );
+        }
+        let actions = node.steer_actions();
+        let waiting = node.timeline.iter().find_map(|entry| match entry {
+            TimelineEntry::Approval {
+                tool,
+                args,
+                state: ApprovalState::Pending,
+                ..
+            } => Some(format!("{tool}({args})")),
+            _ => None,
+        });
+        let steer_button =
+            |id: &'static str, label: &'static str, kind: ButtonKind, request: SteerRequest| {
+                button(id, label, kind).on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.dispatch(Action::Steer(request.clone()), cx);
+                }))
+            };
+        let mut buttons = div().flex().flex_row().flex_wrap().gap(px(8.));
+        if waiting.is_some() {
+            buttons = buttons
+                .child(steer_button(
+                    "graph-steer-approve",
+                    "Approve",
+                    ButtonKind::Primary,
+                    SteerRequest::Approve,
+                ))
+                .child(
+                    button("graph-steer-deny", "Deny", ButtonKind::Danger)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.deny_call(cx))),
+                );
+        }
+        if actions.interrupt {
+            buttons = buttons.child(steer_button(
+                "graph-steer-interrupt",
+                "Interrupt",
+                ButtonKind::Secondary,
+                SteerRequest::Interrupt,
+            ));
+        }
+        if actions.take_control {
+            buttons = buttons.child(steer_button(
+                "graph-steer-control",
+                "Take control",
+                ButtonKind::Secondary,
+                SteerRequest::TakeControl,
+            ));
+        }
+        if actions.release {
+            buttons = buttons.child(steer_button(
+                "graph-steer-release",
+                "Release",
+                ButtonKind::Secondary,
+                SteerRequest::Release,
+            ));
+        }
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .pt(px(4.))
+                .when_some(waiting, |column, call| {
+                    column.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme::ACCENT_ORANGE)
+                            .font_family(theme::MONO_FONT)
+                            .child(format!("Waits to run {}", truncate(&call, 200))),
+                    )
+                })
+                .when_some(self.model.sent_steer(), |column, sent| {
+                    column.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(theme::ACCENT_ORANGE)
+                            .child(sent),
+                    )
+                })
+                .child(buttons),
+        )
+    }
+
+    /// Writing to the worker: Enter sends, Deny sends the draft as its
+    /// reason.
+    fn render_steer_composer(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let focused = self.steer_input.focus_handle(cx).is_focused(window);
+        div()
+            .flex_shrink_0()
+            .p(px(12.))
+            .border_t_1()
+            .border_color(theme::BORDER_SUBTLE)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .px(px(10.))
+                    .py(px(8.))
+                    .rounded(px(10.))
+                    .bg(theme::BG_SURFACE)
+                    .border_1()
+                    .border_color(if focused {
+                        theme::FOCUS_RING
+                    } else {
+                        theme::BORDER
+                    })
+                    .child(
+                        div()
+                            .id("graph-steer-input")
+                            .max_h(px(140.))
+                            .overflow_y_scroll()
+                            .child(self.steer_input.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(theme::TEXT_MUTED)
+                                    .child("Enter sends · Alt I/C/R/A/D steer · Esc back"),
+                            )
+                            .child(
+                                button("graph-steer-send", "Send", ButtonKind::Primary).on_click(
+                                    cx.listener(|this, _: &ClickEvent, window, cx| {
+                                        this.ask_worker(window, cx)
+                                    }),
+                                ),
+                            ),
+                    ),
             )
     }
 
@@ -480,6 +784,16 @@ impl App {
     }
 }
 
+/// A key action that steers the open pane's worker.
+fn steer_on<A: gpui::Action>(
+    request: SteerRequest,
+    cx: &mut Context<App>,
+) -> impl Fn(&A, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(move |this: &mut App, _: &A, _, cx| {
+        this.dispatch(Action::Steer(request.clone()), cx);
+    })
+}
+
 /// What a card shows.
 struct CardFace {
     title: String,
@@ -527,7 +841,7 @@ fn agent_face(node: &GraphNode) -> CardFace {
     }
 }
 
-fn render_card(face: &CardFace, highlighted: bool) -> Div {
+fn render_card(face: &CardFace, highlighted: bool, collapsed: bool) -> Div {
     let (border, width) = if face.alert {
         (face.color, px(2.))
     } else if highlighted {
@@ -537,12 +851,53 @@ fn render_card(face: &CardFace, highlighted: bool) -> Div {
     } else {
         (theme::BORDER, px(1.))
     };
-    div()
+    // WHY drawn here but not clickable: the canvas hit-tests the toggle
+    // (`PlacedCard::toggle_contains`), so a press on it can still drag.
+    let toggle = div()
+        .absolute()
+        .top(px(TOGGLE_INSET))
+        .left(px(CARD_WIDTH - TOGGLE_INSET - TOGGLE_SIZE))
+        .size(px(TOGGLE_SIZE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .text_size(px(12.))
+        .text_color(theme::TEXT_SECONDARY)
+        .hover(|toggle| toggle.bg(theme::BG_ACTIVE))
+        .child(if collapsed { "▸" } else { "▾" });
+    let title = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.))
+        // Room for the toggle.
+        .pr(px(TOGGLE_SIZE + TOGGLE_INSET - 8.))
+        .when(collapsed, |row| {
+            // A collapsed card keeps its state as the dot's color.
+            row.child(div().size(px(7.)).rounded_full().bg(face.color))
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .truncate()
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(face.title.clone()),
+        )
+        .child(tag(face.tag.clone(), face.tag_color));
+    let card = div()
+        .relative()
         .flex()
         .flex_col()
         .gap(px(4.))
         .w(px(CARD_WIDTH))
-        .h(px(CARD_HEIGHT))
+        .h(px(if collapsed {
+            COLLAPSED_HEIGHT
+        } else {
+            CARD_HEIGHT
+        }))
         .px(px(12.))
         .py(px(10.))
         .overflow_hidden()
@@ -554,24 +909,12 @@ fn render_card(face: &CardFace, highlighted: bool) -> Div {
         })
         .border(width)
         .border_color(border)
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .truncate()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(face.title.clone()),
-                )
-                .child(tag(face.tag.clone(), face.tag_color)),
-        )
-        .child(state_line(face.state.clone(), face.color))
+        .child(title)
+        .child(toggle);
+    if collapsed {
+        return card;
+    }
+    card.child(state_line(face.state.clone(), face.color))
         .child(
             // WHY no shrink: a truncated line has no minimum height, so the
             // column would squash it first.

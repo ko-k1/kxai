@@ -1,6 +1,6 @@
 # GUI session graph
 
-Status: proposed — 2026-10-26
+Status: complete — 2026-10-27 (G1–G3; Windows still to be run by the user)
 
 ## Goal
 
@@ -92,3 +92,4 @@ format changes.
 - 2026-10-26 — drafted on `feat/gui-session-graph`. Next: agreement.
 - 2026-10-26 — agreed: three PRs, G1 first. G1 built: `koteli-graph` holds the store, `apply`, and `tree_slots`; the TUI wraps it (`Deref`) and clears its selection when the store drops a node. Verified: TUI 630 tests before, 622 after with 9 moved out and 1 added; `koteli-graph` 11; gate passed. Next: G2.
 - 2026-10-27 — G2 built on `feat/gui-graph-view`: `Nav::Graph`, the pixel canvas (`apps/gui/src/graph.rs`), the view and read-only pane, the subscription from cursor 0 with a one-time resume past a history gap, coalesced task refreshes, and UUID thread ids (a session graph is named by UUID). Live on Linux in a headless sway with the GUI on its Xwayland (xdotool for input, grim for screenshots): the overview rebuilt a CLI session's three agents from history; a card click opened its timeline; card drag, canvas drag, wheel pan, and Re-layout worked; a thread's session graph and root pane worked; the live check found and fixed a squashed card row. Not live-checked: a running GUI turn's root card and Stop, because the scratch daemon answers GUI turns with the mock provider (reducer-tested instead). Next: G3.
+- 2026-10-27 — G3 built on `feat/gui-graph-steer`: the pane steers workers (`Effect::SteerAgent` → `DaemonGateway::steer_agent`), checked against `steer_actions` and the waiting approval, with a sent-mode note; a selection separate from the pane; `Tab`/`Shift+Tab`/`Enter`/`Escape`/arrows/`Z` in an `AgentCanvas` key context and `Alt+I/C/R/A/D` in `AgentGraph`; collapse through a corner toggle hit-tested in `graph.rs`. Live on Linux (headless sway, fake model at 12 s per call): keys selected, opened, and interrupted a worker; Take control by button and `Alt+C` reached `controlled`/`awaiting`; Approve ran the waiting call; Ask showed as `You`; a refused steer showed the daemon's `not running`; collapse, arrow moves, and `Z` worked. Found and fixed live: `Enter` now pans the card beside the pane, and a click on a pane button gives the keys back to the canvas. Not live: a successful `Release` (the fake task ended first; reducer-tested). Found, out of scope: in `koteli-graph` a step that arrives after a node's task ended flips it from failed back to thinking, so panes offer steering to a gone worker.

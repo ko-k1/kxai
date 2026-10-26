@@ -88,11 +88,11 @@ and is no longer tracked.
 | `AgentNodeOutput` event | 🟢 Done | Published on agent completion and carries `task_id` for task filters. |
 | `Mode::Graph` in koteli | 🟢 Done | Canvas of draggable agent cards with ports and wires, mouse and key panning, and an agent pane that steers workers. It shows only agents seen live; no history replay. |
 | Web dashboard canvas/SVG graph | 🟢 Done | Draggable agent cards with ports and wires on a pannable, zoomable canvas, per task and across tasks; an agent pane that steers workers; live over SSE, rebuilt from retained history on load. |
-| Agent steering (ask, interrupt, take control) | 🟢 Done | `agent.steer` and `POST /api/agents/{id}/steer`; workers act at tool-loop boundaries; the web and TUI agent panes drive it; the CLI cannot steer; coordinators ignore steering. |
-| gpui graph view in koteli-gui | 🟡 Partial | The GUI draws the overview, session, and task graphs from `koteli-graph` with movable cards, pan, and a read-only agent pane (G2); steering from the pane and the keyboard are Future (G3). |
+| Agent steering (ask, interrupt, take control) | 🟢 Done | `agent.steer` and `POST /api/agents/{id}/steer`; workers act at tool-loop boundaries; the web, TUI, and GUI agent panes drive it; the CLI cannot steer; coordinators ignore steering. |
+| gpui graph view in koteli-gui | 🟢 Done | The GUI draws the overview, session, and task graphs from `koteli-graph` with movable, collapsible cards, pan, keys, and an agent pane that steers workers; no zoom. |
 | AgentNodeStore (in-memory graph state) | 🟡 Partial | `koteli-graph` is one Rust model of agent nodes, sessions, and tree placement; the TUI and the GUI use it, and the web keeps its own JS model. Each client builds its graph from the event stream; there is no daemon-side store or graph API. |
-| Expandable detail panels | 🟡 Partial | TUI and web cards collapse and open an agent pane; GUI cards open a read-only agent pane but do not collapse. |
-| Live arrow-key navigation | 🟡 Partial | TUI selects with j/k and moves cards with H/J/K/L; web cards are reached with Tab, opened with Enter, and moved with arrow keys; the GUI has none. |
+| Expandable detail panels | 🟢 Done | TUI, web, and GUI cards collapse and open an agent pane. |
+| Live arrow-key navigation | 🟢 Done | TUI selects with j/k and moves cards with H/J/K/L; web and GUI cards are reached with Tab, opened with Enter, and moved with arrow keys. |
 
 ## Sessions and Task Ownership (ADR-0012)
 
@@ -287,7 +287,7 @@ unverifiable percentages.
 | `docs/agents/memory-model.md` | Persistent memory layers, retrieval, context assembly, cache strategy |
 | `docs/operations/semantic-indexing.md` | Parser-backed symbols, call/ownership graphs, impact analysis, production integration |
 | `docs/operations/model-router.md` | Tiering, complexity scoring, cost-aware fallback and escalation |
-| `docs/operations/node-graph.md` | Shared daemon-side graph service; steering and keyboard in the GUI graph |
+| `docs/operations/node-graph.md` | Shared daemon-side graph service |
 | `docs/operations/observability.md` | Aggregated metrics, reasoning viewer, OpenTelemetry, Prometheus |
 | `docs/operations/knowledge-compression.md` | Semantic/memory-backed knowledge compression |
 | `docs/operations/project-manager.md` | Conventions for future specialized agent hierarchy |

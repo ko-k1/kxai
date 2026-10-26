@@ -21,6 +21,11 @@
   opens a read-only agent pane, and a thread's root card offers `Open thread` and `Stop`. The GUI
   now subscribes from the oldest retained event, so the graph shows work started before the window
   opened, and new thread ids are UUIDs.
+- **Steering and keys in the GUI agent graph** (`apps/gui/src/graph_view.rs`, `model.rs`,
+  `gateway.rs`): the agent pane steers a running worker through `agent.steer` (`Interrupt`,
+  `Take control`, `Release`, `Approve`, `Deny`, and a composer that asks it), also with
+  `Alt+I/C/R/A/D`. On the canvas, `Tab`/`Shift+Tab` select cards, `Enter` opens one, arrow keys
+  move it, `Escape` closes the pane, and `Z` or a card's corner toggle collapses it to its title.
 - **`koteli-cli ask`** (`apps/cli/src/commands/ask.rs`, `apps/cli/src/gateway/daemon.rs`): scripts
   ask the running daemon's chat for work in one turn. The turn runs in a new chat session, so the
   tasks it delegates appear under that session in every client; the command exits when the turn

@@ -8,7 +8,8 @@ use koteli_protocol::{
     ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction, ChatSessionDelta,
     ChatSessionStartResult, EventFrame, EventGapReason, SubscribeFilter, TaskSummary,
 };
-use koteli_shared::id::TaskId;
+use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::message::AgentSteer;
 use tokio::sync::{Mutex, mpsc, watch};
 
 use crate::model::ConnectionTarget;
@@ -72,6 +73,10 @@ pub trait DaemonGateway: Send + Sync {
 
     /// Cancel the running turn of a conversation.
     async fn cancel_conversation(&self, conversation_id: &str) -> Result<(), ClientError>;
+
+    /// Ask, interrupt, or take control of a running worker; it acts at its
+    /// next step and reports through agent-node events.
+    async fn steer_agent(&self, agent_id: &AgentId, steer: AgentSteer) -> Result<(), ClientError>;
 }
 
 pub struct ClientDaemonGateway {
@@ -201,6 +206,15 @@ impl DaemonGateway for ClientDaemonGateway {
             .lock()
             .await
             .chat_session_cancel(conversation_id)
+            .await?;
+        Ok(())
+    }
+
+    async fn steer_agent(&self, agent_id: &AgentId, steer: AgentSteer) -> Result<(), ClientError> {
+        self.client
+            .lock()
+            .await
+            .steer_agent(agent_id, steer)
             .await?;
         Ok(())
     }
@@ -355,12 +369,38 @@ mod tests {
             )
             .await
             .unwrap();
+
+            let steer = receive_request(&mut stream).await;
+            assert_eq!(steer.method, RpcMethod::AgentSteer.as_str());
+            assert_eq!(steer.params["steer"]["action"], "ask");
+            assert_eq!(steer.params["steer"]["text"], "use the cache");
+            send_frame(
+                &mut stream,
+                &ResponseEnvelope::ok(
+                    steer.id,
+                    serde_json::json!({
+                        "agent_id": steer.params["agent_id"],
+                        "task_id": "task-1"
+                    }),
+                ),
+            )
+            .await
+            .unwrap();
         });
 
         let gateway = ClientDaemonGateway::connect(&ConnectionTarget::Endpoint(endpoint.clone()))
             .await
             .unwrap();
         assert!(gateway.list_tasks().await.unwrap().is_empty());
+        gateway
+            .steer_agent(
+                &AgentId::new(),
+                AgentSteer::Ask {
+                    text: "use the cache".into(),
+                },
+            )
+            .await
+            .unwrap();
 
         assert_eq!(gateway.endpoint(), &endpoint);
         server.await.unwrap();

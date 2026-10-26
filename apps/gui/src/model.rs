@@ -13,11 +13,12 @@ use koteli_protocol::{
     DaemonEndpoint, EventFrame, TaskSummary,
 };
 use koteli_shared::context::ContextManifest;
-use koteli_shared::event::Event;
-use koteli_shared::id::TaskId;
+use koteli_shared::event::{AgentControlMode, Event};
+use koteli_shared::id::{AgentId, TaskId};
+use koteli_shared::message::AgentSteer;
 use uuid::Uuid;
 
-use crate::graph::{CanvasLayout, CanvasState, Click, Point, arrange};
+use crate::graph::{CanvasLayout, CanvasState, Click, Drag, Point, arrange};
 
 pub const EVENT_HISTORY_CAPACITY: usize = 200;
 const THINKING_BUFFER_CAPACITY: usize = 800;
@@ -501,6 +502,52 @@ pub enum Action {
     /// Put every card of the current graph back where the layout places it.
     GraphRelayout,
     CloseGraphPane,
+    /// Select the next or previous card and pan it into a canvas of
+    /// `viewport` size.
+    GraphStep {
+        forward: bool,
+        viewport: Point,
+    },
+    /// Open the pane on the selected card and pan the card into what is
+    /// left of the canvas, `viewport` in size.
+    GraphOpenSelected {
+        viewport: Point,
+    },
+    /// Close the pane, or else drop the selection.
+    GraphEscape,
+    /// Move the selected card by a pixel offset.
+    GraphMoveSelected(Point),
+    /// Collapse or expand the selected card.
+    GraphToggleCollapse,
+    /// Steer the agent whose pane is open.
+    Steer(SteerRequest),
+    SteerFinished(Result<(), String>),
+}
+
+/// What the agent pane asks of its worker; the reducer checks it against
+/// what the worker accepts now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SteerRequest {
+    Ask(String),
+    Interrupt,
+    TakeControl,
+    Release,
+    Approve,
+    /// Skip the waiting tool call, with an optional reason for the model.
+    Deny(Option<String>),
+}
+
+/// A mode change sent to a worker, shown in its pane until the worker
+/// reports a different mode.
+///
+/// WHY: a worker acts on steering only between steps, so without it the
+/// pane would look as if nothing happened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SentSteer {
+    pub node_id: String,
+    pub text: &'static str,
+    /// The worker's mode when it was sent.
+    pub control: AgentControlMode,
 }
 
 /// Not `PartialEq`: `ChatAgentStartParams` carries free-form JSON.
@@ -522,6 +569,10 @@ pub enum Effect {
     },
     CancelTurn {
         conversation_id: ThreadId,
+    },
+    SteerAgent {
+        agent_id: AgentId,
+        steer: AgentSteer,
     },
 }
 
@@ -559,6 +610,9 @@ pub struct GuiModel {
     canvases: HashMap<String, CanvasState>,
     /// The card whose pane is open.
     pub graph_pane: Option<String>,
+    /// The card keys act on, drawn highlighted and on top.
+    pub graph_selected: Option<String>,
+    pub graph_sent: Option<SentSteer>,
     task_refresh: TaskRefresh,
 }
 
@@ -580,6 +634,8 @@ impl GuiModel {
             graph: AgentGraph::new(),
             canvases: HashMap::new(),
             graph_pane: None,
+            graph_selected: None,
+            graph_sent: None,
             task_refresh: TaskRefresh::Idle,
         }
     }
@@ -619,6 +675,42 @@ impl GuiModel {
         }
     }
 
+    /// The selected card, when the current graph view shows it.
+    fn selected_card(&self) -> Option<String> {
+        let Nav::Graph(scope) = self.nav else {
+            return None;
+        };
+        let selected = self.graph_selected.as_ref()?;
+        self.graph_layout(scope)
+            .card(selected)
+            .map(|card| card.id.clone())
+    }
+
+    /// Open the pane on a card, which also selects it.
+    fn open_graph_pane(&mut self, id: String) {
+        if self.graph_pane.as_ref() != Some(&id) {
+            self.graph_sent = None;
+        }
+        self.graph_selected = Some(id.clone());
+        self.graph_pane = Some(id);
+    }
+
+    fn close_graph_pane(&mut self) {
+        self.graph_pane = None;
+        self.graph_sent = None;
+    }
+
+    /// The note for a mode change sent to the open pane's worker, while the
+    /// worker still reports the mode it had.
+    pub fn sent_steer(&self) -> Option<&'static str> {
+        let sent = self.graph_sent.as_ref()?;
+        let node = self.graph.node(&sent.node_id)?;
+        (self.graph_pane.as_ref() == Some(&sent.node_id)
+            && node.control == sent.control
+            && !node.is_settled())
+        .then_some(sent.text)
+    }
+
     /// Refresh the task list now, or once the running refresh ends.
     fn refresh_tasks(&mut self) -> Vec<Effect> {
         match self.task_refresh {
@@ -638,10 +730,14 @@ impl GuiModel {
     fn apply_graph_event(&mut self, event: &Event) -> Vec<Effect> {
         if let Some(evicted) = self.graph.apply(event) {
             if self.graph_pane.as_deref() == Some(evicted.as_str()) {
-                self.graph_pane = None;
+                self.close_graph_pane();
+            }
+            if self.graph_selected.as_deref() == Some(evicted.as_str()) {
+                self.graph_selected = None;
             }
             for canvas in self.canvases.values_mut() {
                 canvas.moved.remove(&evicted);
+                canvas.collapsed.remove(&evicted);
             }
         }
         match event {
@@ -876,7 +972,8 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
         }
         Action::Navigate(nav) => {
             if model.nav != nav {
-                model.graph_pane = None;
+                model.close_graph_pane();
+                model.graph_selected = None;
             }
             model.nav = nav;
             model.operation_error = None;
@@ -1048,7 +1145,7 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
         Action::GraphPress(at) => {
             if let Nav::Graph(scope) = model.nav {
                 let layout = model.graph_layout(scope);
-                let selected = model.graph_pane.clone();
+                let selected = model.graph_selected.clone();
                 model
                     .canvas_mut(scope)
                     .press(&layout, at, selected.as_deref());
@@ -1057,15 +1154,27 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
         }
         Action::GraphDrag(at) => {
             if let Nav::Graph(scope) = model.nav {
-                model.canvas_mut(scope).drag_to(at);
+                let canvas = model.canvas_mut(scope);
+                if canvas.drag_to(at)
+                    && let Some(Drag::Card { id, .. }) = &canvas.drag
+                {
+                    // A dragged card is selected, which raises it.
+                    model.graph_selected = Some(id.clone());
+                }
             }
             Vec::new()
         }
         Action::GraphRelease => {
-            if let Nav::Graph(scope) = model.nav
-                && let Some(Click::Card(id)) = model.canvas_mut(scope).release()
-            {
-                model.graph_pane = Some(id);
+            if let Nav::Graph(scope) = model.nav {
+                match model.canvas_mut(scope).release() {
+                    Some(Click::Card(id)) => model.open_graph_pane(id),
+                    Some(Click::Toggle(id)) => {
+                        model.canvas_mut(scope).toggle_collapsed(&id);
+                        model.graph_selected = Some(id);
+                    }
+                    Some(Click::Empty) => model.graph_selected = None,
+                    None => {}
+                }
             }
             Vec::new()
         }
@@ -1082,10 +1191,129 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             Vec::new()
         }
         Action::CloseGraphPane => {
-            model.graph_pane = None;
+            model.close_graph_pane();
+            Vec::new()
+        }
+        Action::GraphStep { forward, viewport } => {
+            if let Nav::Graph(scope) = model.nav {
+                let layout = model.graph_layout(scope);
+                let ids: Vec<&str> = layout.cards.iter().map(|card| card.id.as_str()).collect();
+                let at = model
+                    .graph_selected
+                    .as_deref()
+                    .and_then(|selected| ids.iter().position(|id| *id == selected));
+                // WHY wrap: Tab cycles, as focus does elsewhere.
+                let next = match (at, forward) {
+                    _ if ids.is_empty() => None,
+                    (None, true) => Some(0),
+                    (None, false) => Some(ids.len() - 1),
+                    (Some(at), true) => Some((at + 1) % ids.len()),
+                    (Some(at), false) => Some((at + ids.len() - 1) % ids.len()),
+                };
+                if let Some(card) = next.map(|next| layout.cards[next].clone()) {
+                    model.canvas_mut(scope).reveal(&card, viewport);
+                    model.graph_selected = Some(card.id);
+                }
+            }
+            Vec::new()
+        }
+        Action::GraphOpenSelected { viewport } => {
+            if let Nav::Graph(scope) = model.nav
+                && let Some(id) = model.selected_card()
+            {
+                if let Some(card) = model.graph_layout(scope).card(&id).cloned() {
+                    model.canvas_mut(scope).reveal(&card, viewport);
+                }
+                model.open_graph_pane(id);
+            }
+            Vec::new()
+        }
+        Action::GraphEscape => {
+            if model.graph_pane.is_some() {
+                model.close_graph_pane();
+            } else {
+                model.graph_selected = None;
+            }
+            Vec::new()
+        }
+        Action::GraphMoveSelected(by) => {
+            if let Nav::Graph(scope) = model.nav
+                && let Some(id) = model.selected_card()
+                && let Some(card) = model.graph_layout(scope).card(&id).cloned()
+            {
+                model.canvas_mut(scope).move_card(&card, by);
+            }
+            Vec::new()
+        }
+        Action::GraphToggleCollapse => {
+            if let Nav::Graph(scope) = model.nav
+                && let Some(id) = model.selected_card()
+            {
+                model.canvas_mut(scope).toggle_collapsed(&id);
+            }
+            Vec::new()
+        }
+        Action::Steer(request) => steer(model, request),
+        Action::SteerFinished(result) => {
+            if let Err(error) = result {
+                model.graph_sent = None;
+                model.operation_error = Some(format!("Steering failed: {error}"));
+            }
             Vec::new()
         }
     }
+}
+
+/// Send a pane's request to its worker when the worker accepts it now.
+fn steer(model: &mut GuiModel, request: SteerRequest) -> Vec<Effect> {
+    let Some(id) = model.graph_pane.clone() else {
+        return Vec::new();
+    };
+    let Some(node) = model.graph.node(&id).filter(|node| !node.is_settled()) else {
+        return Vec::new();
+    };
+    let actions = node.steer_actions();
+    let pending = node.pending_approval().map(str::to_string);
+    let control = node.control;
+    let steer = match request {
+        SteerRequest::Ask(text) if actions.ask && !text.trim().is_empty() => AgentSteer::Ask {
+            text: text.trim().to_string(),
+        },
+        SteerRequest::Interrupt if actions.interrupt => AgentSteer::Interrupt,
+        SteerRequest::TakeControl if actions.take_control => AgentSteer::TakeControl,
+        SteerRequest::Release if actions.release => AgentSteer::Release,
+        SteerRequest::Approve => match pending {
+            Some(call_id) => AgentSteer::Approve { call_id },
+            None => return Vec::new(),
+        },
+        SteerRequest::Deny(reason) => match pending {
+            Some(call_id) => AgentSteer::Deny {
+                call_id,
+                reason: reason
+                    .map(|reason| reason.trim().to_string())
+                    .filter(|reason| !reason.is_empty()),
+            },
+            None => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
+    let Ok(agent_id) = id.parse::<AgentId>() else {
+        return Vec::new();
+    };
+    let sent = match steer {
+        AgentSteer::Interrupt => Some("Interrupt sent — it stops after its current step."),
+        AgentSteer::TakeControl => Some("Taking control — it waits for you from its next step."),
+        AgentSteer::Release => Some("Releasing — it goes on alone from its next step."),
+        _ => None,
+    };
+    if let Some(text) = sent {
+        model.graph_sent = Some(SentSteer {
+            node_id: id,
+            text,
+            control,
+        });
+    }
+    vec![Effect::SteerAgent { agent_id, steer }]
 }
 
 fn stop_turn(model: &mut GuiModel, thread_id: &str) -> Vec<Effect> {
@@ -2115,5 +2343,186 @@ mod tests {
             Some(GraphScope::Session(session))
         );
         assert_eq!(session_scope("gui-1-2-3"), None);
+    }
+
+    #[test]
+    fn keys_select_open_move_and_collapse_cards() {
+        let mut model = connected();
+        let task = TaskId::new();
+        let (first, action) = spawned(task);
+        reduce(&mut model, action);
+        let (second, action) = spawned(task);
+        reduce(&mut model, action);
+        let (first, second) = (first.to_string(), second.to_string());
+        reduce(&mut model, Action::Navigate(Nav::Graph(GraphScope::All)));
+        let viewport = (2000., 2000.);
+        let step = |model: &mut GuiModel, forward| {
+            reduce(model, Action::GraphStep { forward, viewport });
+            model.graph_selected.clone()
+        };
+
+        // Tab walks the cards in layout order and wraps; nothing opens.
+        assert_eq!(step(&mut model, true).as_ref(), Some(&first));
+        assert_eq!(step(&mut model, true).as_ref(), Some(&second));
+        assert_eq!(step(&mut model, true).as_ref(), Some(&first));
+        assert_eq!(step(&mut model, false).as_ref(), Some(&second));
+        assert_eq!(model.graph_pane, None);
+
+        // Enter opens it; Escape closes the pane, then drops the selection.
+        reduce(&mut model, Action::GraphOpenSelected { viewport });
+        assert_eq!(model.graph_pane.as_ref(), Some(&second));
+        reduce(&mut model, Action::GraphEscape);
+        assert_eq!(model.graph_pane, None);
+        assert_eq!(model.graph_selected.as_ref(), Some(&second));
+
+        let before = model.graph_layout(GraphScope::All).card(&second).cloned();
+        let before = before.unwrap();
+        reduce(&mut model, Action::GraphMoveSelected((16., -64.)));
+        reduce(&mut model, Action::GraphToggleCollapse);
+        let after = model.graph_layout(GraphScope::All).card(&second).cloned();
+        let after = after.unwrap();
+        assert_eq!((after.x, after.y), (before.x + 16., before.y - 64.));
+        assert_eq!(after.height, crate::graph::COLLAPSED_HEIGHT);
+
+        // A click on a card's toggle collapses it without opening it.
+        let card = model.graph_layout(GraphScope::All).card(&first).cloned();
+        let card = card.unwrap();
+        let toggle = (card.x + crate::graph::CARD_WIDTH - 20., card.y + 20.);
+        reduce(&mut model, Action::GraphPress(toggle));
+        reduce(&mut model, Action::GraphRelease);
+        assert_eq!(model.graph_pane, None);
+        assert_eq!(model.graph_selected.as_ref(), Some(&first));
+        let short = model.graph_layout(GraphScope::All).card(&first).cloned();
+        assert_eq!(short.unwrap().height, crate::graph::COLLAPSED_HEIGHT);
+
+        reduce(&mut model, Action::GraphEscape);
+        assert_eq!(model.graph_selected, None);
+        // Keys need a selection.
+        reduce(&mut model, Action::GraphOpenSelected { viewport });
+        assert_eq!(model.graph_pane, None);
+    }
+
+    #[test]
+    fn the_pane_steers_its_worker_only_as_the_worker_allows() {
+        use koteli_shared::event::{AgentMessageRole, ApprovalState};
+
+        let mut model = connected();
+        let task = TaskId::new();
+        let (id, action) = spawned(task);
+        reduce(&mut model, action);
+        let steer_of = |effects: Vec<Effect>| match effects.as_slice() {
+            [Effect::SteerAgent { agent_id, steer }] if *agent_id == id => Some(steer.clone()),
+            [] => None,
+            other => panic!("unexpected effects: {other:?}"),
+        };
+        // No pane, no steering.
+        assert_eq!(
+            steer_of(reduce(&mut model, Action::Steer(SteerRequest::Interrupt))),
+            None
+        );
+
+        model.graph_pane = Some(id.to_string());
+        // A coordinator (no task message yet) cannot be steered.
+        assert_eq!(
+            steer_of(reduce(&mut model, Action::Steer(SteerRequest::Interrupt))),
+            None
+        );
+        reduce(
+            &mut model,
+            frame(Event::AgentNodeMessage {
+                id,
+                task_id: task,
+                role: AgentMessageRole::Task,
+                content: "task: tidy".into(),
+            }),
+        );
+
+        assert_eq!(
+            steer_of(reduce(&mut model, Action::Steer(SteerRequest::Interrupt))),
+            Some(AgentSteer::Interrupt)
+        );
+        assert!(model.sent_steer().is_some());
+        // Release is for a worker that waits; it is running.
+        assert_eq!(
+            steer_of(reduce(&mut model, Action::Steer(SteerRequest::Release))),
+            None
+        );
+        reduce(
+            &mut model,
+            frame(Event::AgentNodeControl {
+                id,
+                task_id: task,
+                mode: AgentControlMode::Paused,
+            }),
+        );
+        // The worker reported its new mode, so the note goes.
+        assert_eq!(model.sent_steer(), None);
+        assert_eq!(
+            steer_of(reduce(&mut model, Action::Steer(SteerRequest::Interrupt))),
+            None
+        );
+        assert_eq!(
+            steer_of(reduce(
+                &mut model,
+                Action::Steer(SteerRequest::Ask(" ".into()))
+            )),
+            None
+        );
+        assert_eq!(
+            steer_of(reduce(
+                &mut model,
+                Action::Steer(SteerRequest::Ask(" go on \n".into()))
+            )),
+            Some(AgentSteer::Ask {
+                text: "go on".into()
+            })
+        );
+
+        // Decisions need a waiting call, and a blank reason is none.
+        assert_eq!(
+            steer_of(reduce(&mut model, Action::Steer(SteerRequest::Approve))),
+            None
+        );
+        reduce(
+            &mut model,
+            frame(Event::AgentNodeApproval {
+                id,
+                task_id: task,
+                call_id: "call-1".into(),
+                tool: "write_file".into(),
+                args: "{}".into(),
+                state: ApprovalState::Pending,
+            }),
+        );
+        assert_eq!(
+            steer_of(reduce(&mut model, Action::Steer(SteerRequest::Approve))),
+            Some(AgentSteer::Approve {
+                call_id: "call-1".into()
+            })
+        );
+        assert_eq!(
+            steer_of(reduce(
+                &mut model,
+                Action::Steer(SteerRequest::Deny(Some("  ".into())))
+            )),
+            Some(AgentSteer::Deny {
+                call_id: "call-1".into(),
+                reason: None
+            })
+        );
+
+        // A failed send says so and drops the note.
+        reduce(&mut model, Action::Steer(SteerRequest::TakeControl));
+        assert!(model.graph_sent.is_some());
+        reduce(&mut model, Action::SteerFinished(Err("gone".into())));
+        assert_eq!(model.graph_sent, None);
+        assert!(model.operation_error.as_deref().unwrap().contains("gone"));
+
+        // A finished worker takes nothing.
+        reduce(&mut model, frame(Event::TaskCompleted(task, Ok(()))));
+        assert_eq!(
+            steer_of(reduce(&mut model, Action::Steer(SteerRequest::Approve))),
+            None
+        );
     }
 }

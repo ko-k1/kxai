@@ -18,12 +18,62 @@ use koteli_gui::model::{Action, ConnectionTarget, Effect, GuiModel, Nav, ThreadI
 
 actions!(koteli, [NewThread, ShowTasks, FocusComposer]);
 
+actions!(
+    agent_graph,
+    [
+        NextCard,
+        PreviousCard,
+        OpenCard,
+        CloseCard,
+        MoveCardLeft,
+        MoveCardRight,
+        MoveCardUp,
+        MoveCardDown,
+        MoveCardFarLeft,
+        MoveCardFarRight,
+        MoveCardFarUp,
+        MoveCardFarDown,
+        ToggleCard,
+        Interrupt,
+        TakeControl,
+        Release,
+        Approve,
+        Deny,
+    ]
+);
+
+/// While the graph canvas has focus.
+pub(crate) const CANVAS_CONTEXT: &str = "AgentCanvas";
+/// Anywhere in the graph view, the pane's composer included.
+pub(crate) const GRAPH_CONTEXT: &str = "AgentGraph";
+
 /// Register the window-wide shortcuts.
 pub fn bind_keys(cx: &mut gpui::App) {
+    let canvas = Some(CANVAS_CONTEXT);
+    let graph = Some(GRAPH_CONTEXT);
     cx.bind_keys([
         KeyBinding::new("secondary-n", NewThread, None),
         KeyBinding::new("secondary-t", ShowTasks, None),
         KeyBinding::new("secondary-l", FocusComposer, None),
+        KeyBinding::new("tab", NextCard, canvas),
+        KeyBinding::new("shift-tab", PreviousCard, canvas),
+        KeyBinding::new("enter", OpenCard, canvas),
+        KeyBinding::new("escape", CloseCard, canvas),
+        KeyBinding::new("left", MoveCardLeft, canvas),
+        KeyBinding::new("right", MoveCardRight, canvas),
+        KeyBinding::new("up", MoveCardUp, canvas),
+        KeyBinding::new("down", MoveCardDown, canvas),
+        KeyBinding::new("shift-left", MoveCardFarLeft, canvas),
+        KeyBinding::new("shift-right", MoveCardFarRight, canvas),
+        KeyBinding::new("shift-up", MoveCardFarUp, canvas),
+        KeyBinding::new("shift-down", MoveCardFarDown, canvas),
+        KeyBinding::new("z", ToggleCard, canvas),
+        // The TUI's steering keys; they also work while typing to a worker.
+        KeyBinding::new("alt-i", Interrupt, graph),
+        KeyBinding::new("alt-c", TakeControl, graph),
+        KeyBinding::new("alt-r", Release, graph),
+        KeyBinding::new("alt-a", Approve, graph),
+        KeyBinding::new("alt-d", Deny, graph),
     ]);
 }
 
@@ -43,6 +93,10 @@ pub struct App {
     /// Where the graph canvas was last painted, so pointer positions in the
     /// window become canvas coordinates.
     pub(crate) graph_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The graph canvas, which takes the card keys.
+    pub(crate) graph_focus: FocusHandle,
+    /// What the user writes to the worker whose pane is open.
+    pub(crate) steer_input: Entity<TextInput>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -52,6 +106,7 @@ impl App {
             cx.new(|cx| TextInput::new(cx, "Ask koteli to build, fix, or explain…", true));
         let manual_port = cx.new(|cx| TextInput::new(cx, "42137", false));
         let manual_path = cx.new(|cx| TextInput::new(cx, ".koteli/daemon.json", false));
+        let steer_input = cx.new(|cx| TextInput::new(cx, "Ask this worker…", true));
 
         let subscriptions = vec![
             cx.subscribe_in(
@@ -81,6 +136,16 @@ impl App {
                     TextInputEvent::FocusNext => this.manual_port.focus_handle(cx).focus(window),
                 },
             ),
+            cx.subscribe_in(
+                &steer_input,
+                window,
+                |this, _, event, window, cx| match event {
+                    TextInputEvent::Submit => this.ask_worker(window, cx),
+                    TextInputEvent::Cancel | TextInputEvent::FocusNext => {
+                        this.graph_focus.focus(window)
+                    }
+                },
+            ),
         ];
 
         composer.focus_handle(cx).focus(window);
@@ -95,6 +160,8 @@ impl App {
             manual_path,
             transcript_scroll: ScrollHandle::new(),
             graph_bounds: Rc::new(Cell::new(None)),
+            graph_focus: cx.focus_handle(),
+            steer_input,
             _subscriptions: subscriptions,
         }
     }
@@ -137,7 +204,8 @@ impl App {
     pub fn navigate_to(&mut self, target: Nav, window: &mut Window, cx: &mut Context<Self>) {
         let focus = match &target {
             Nav::Chat(_) => Some(self.composer.focus_handle(cx)),
-            Nav::TaskList | Nav::TaskDetail(_) | Nav::Graph(_) => None,
+            Nav::Graph(_) => Some(self.graph_focus.clone()),
+            Nav::TaskList | Nav::TaskDetail(_) => None,
         };
         let entering_thread = matches!(&target, Nav::Chat(_)) && target != self.model.nav;
         self.dispatch(Action::Navigate(target), cx);
@@ -267,7 +335,12 @@ impl App {
             }
             _ => false,
         };
+        let pane = self.model.graph_pane.clone();
         let effects = reduce(&mut self.model, action);
+        // WHY: a draft is for the worker it was written to.
+        if self.model.graph_pane != pane {
+            self.steer_input.update(cx, |input, cx| input.clear(cx));
+        }
         if disconnected {
             self.gateway = None;
             self.connection_cancel = None;
@@ -368,6 +441,18 @@ impl App {
                         .map_err(|error| error.to_string());
                     let _ = this.update(cx, |this, cx| {
                         this.dispatch(Action::CancelTurnFinished(result), cx);
+                    });
+                })
+                .detach();
+            }
+            Effect::SteerAgent { agent_id, steer } => {
+                cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+                    let result = gateway
+                        .steer_agent(&agent_id, steer)
+                        .await
+                        .map_err(|error| error.to_string());
+                    let _ = this.update(cx, |this, cx| {
+                        this.dispatch(Action::SteerFinished(result), cx);
                     });
                 })
                 .detach();
@@ -484,6 +569,7 @@ fn lost_connection(effect: Effect) -> Action {
             result: Err(LOST.into()),
         },
         Effect::CancelTurn { .. } => Action::CancelTurnFinished(Err(LOST.into())),
+        Effect::SteerAgent { .. } => Action::SteerFinished(Err(LOST.into())),
         Effect::RefreshTasks | Effect::Connect(_) => {
             Action::EventStreamClosed("Active daemon connection was lost.".into())
         }
