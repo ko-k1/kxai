@@ -1,6 +1,6 @@
 # Large graphs keep live agents; the dashboard graph works by keyboard and screen reader
 
-Status: in progress — 2026-10-27
+Status: complete — 2026-10-27
 
 ## Goal
 
@@ -124,3 +124,23 @@ box open for it.
   application graph tests, full gate (10 steps). Not live: filling a
   daemon to 256 agents; the daemon folds through the same `add_node`.
   Next: G2.
+- 2026-10-27 — G1 merged (#61). G2 built on `feat/graph-canvas-a11y`.
+  Changes from the draft: `layout` lists cards in scope order (all
+  session roots first in the overview), so the Tab order needs a new
+  `treeOrder` walk, not the layout's order; the pan on focus is for
+  keyboard focus only (`:focus-visible`), so a press on a card at the edge
+  does not move the view under a drag; no announcements while the page
+  rebuilds from the event history. The live check found a D3 bug, fixed
+  here: cards name agents `agent-<uuid>` and events the bare uuid, so no
+  live event reached an agent from the snapshot (its control, steps, and
+  approvals froze, and its new workers became roots); the D3 tests used
+  the prefixed id on both sides. Verified: `bun test` 58 (4 new), full
+  gate. Live in headless Chromium on the scratch daemon, two sessions in
+  the overview: before, DOM and Tab order were both roots first, Tab to an
+  off-screen card left it out of view, no status region, transitions on
+  under reduced motion; after, the Tab walk equals the tree walk, Tab pans
+  to the off-screen card (canvas scroll 0,0), a press at the edge keeps
+  the view, reduced motion gives `0s`; taking control of a worker (fake
+  model with 6 s worker calls) announced "… — notes/a.md needs you." and
+  the card said `needs you`; a page opened while that worker waited
+  announced nothing. The plan is complete.
