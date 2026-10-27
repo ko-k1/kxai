@@ -10,7 +10,9 @@ use std::collections::{HashMap, HashSet};
 
 use koteli_protocol::{TaskStateCategory, TaskSummary};
 use koteli_shared::context::{LlmUsage, LlmUsageStatus};
-use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState, Event};
+use koteli_shared::event::{
+    AgentControlMode, AgentMessageRole, ApprovalState, ChatTurnOutcome, Event,
+};
 use koteli_shared::id::{AgentId, TaskId};
 use uuid::Uuid;
 
@@ -20,6 +22,8 @@ pub const MAX_GRAPH_NODES: usize = 256;
 pub const MAX_NODE_THINKING_STEPS: usize = 100;
 pub const MAX_NODE_TOOL_CALLS: usize = 100;
 pub const MAX_NODE_TIMELINE: usize = 300;
+/// Sessions whose turns the graph remembers; the oldest is forgotten first.
+pub const MAX_SESSION_TURNS: usize = 256;
 
 /// What a graph view shows (ADR-0012): every agent, grouped under one root
 /// card per chat session; one task's agents; or one session's graph, rooted
@@ -48,8 +52,8 @@ pub fn session_root_id(session: &str) -> String {
 }
 
 /// A chat session as the root card of its graph: the session's chat agent.
-/// What it is doing comes from the task list; whether its turn runs is
-/// known only to the client running that chat.
+/// Its turns come from the daemon's `ChatTurn*` events and its work from the
+/// task list.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionRoot {
     pub id: String,
@@ -59,7 +63,39 @@ pub struct SessionRoot {
     pub tasks: usize,
     /// Its tasks that are not settled yet.
     pub open_tasks: usize,
+    /// Whether one of its chat turns is running.
+    pub turn_running: bool,
+    /// How its latest finished turn ended.
+    pub last_turn: Option<ChatTurnOutcome>,
     first_created_at: Option<String>,
+}
+
+/// What a session's chat agent is doing, as its root card says it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RootState {
+    TurnRunning,
+    /// No turn runs, but work it delegated is still open.
+    Working,
+    TurnFailed,
+    Interrupted,
+    Idle,
+}
+
+impl RootState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TurnRunning => "turn running",
+            Self::Working => "working",
+            Self::TurnFailed => "turn failed",
+            Self::Interrupted => "interrupted",
+            Self::Idle => "idle",
+        }
+    }
+
+    /// Whether the session is doing something right now.
+    pub fn is_busy(self) -> bool {
+        matches!(self, Self::TurnRunning | Self::Working)
+    }
 }
 
 impl SessionRoot {
@@ -71,6 +107,30 @@ impl SessionRoot {
             self.title.clone()
         }
     }
+
+    /// A running turn first, then open work, then how the last turn ended.
+    /// Mirrored by `rootState` in the web dashboard's `graph.js`.
+    pub fn state(&self) -> RootState {
+        if self.turn_running {
+            RootState::TurnRunning
+        } else if self.open_tasks > 0 {
+            RootState::Working
+        } else {
+            match self.last_turn {
+                Some(ChatTurnOutcome::Failed) => RootState::TurnFailed,
+                Some(ChatTurnOutcome::Interrupted) => RootState::Interrupted,
+                Some(ChatTurnOutcome::Completed) | None => RootState::Idle,
+            }
+        }
+    }
+}
+
+/// What the event stream said about one session's turns.
+#[derive(Clone, Debug, Default)]
+struct SessionTurns {
+    /// The turn that started and has not ended.
+    running: Option<String>,
+    last: Option<ChatTurnOutcome>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -338,10 +398,15 @@ impl GraphNode {
 #[derive(Clone, Debug, Default)]
 pub struct AgentGraph {
     pub nodes: Vec<GraphNode>,
-    /// The chat sessions the task list names, oldest first.
+    /// The chat sessions the task list or a turn names: those with tasks
+    /// oldest first, then those known only from their turns, as first seen.
     pub sessions: Vec<SessionRoot>,
     /// Each listed task's session, by bare task id.
     task_sessions: HashMap<String, String>,
+    /// The sessions the task list names, before turns are merged in.
+    task_roots: Vec<SessionRoot>,
+    /// Each session's turns, by session, in the order first seen.
+    turns: Vec<(String, SessionTurns)>,
 }
 
 /// Event task ids are displayed with a `task-` prefix; both forms compare.
@@ -400,9 +465,68 @@ impl AgentGraph {
             } => self.finish_run(*agent_id, *token_usage, *latency_ms, model),
             Event::TaskCompleted(task_id, result) => self.settle_task(*task_id, result.is_err()),
             Event::TaskFailed(task_id, _) => self.settle_task(*task_id, true),
+            Event::ChatTurnStarted { session, turn_id } => {
+                self.session_turns(session).running = Some(turn_id.clone());
+                self.merge_sessions();
+            }
+            Event::ChatTurnEnded {
+                session,
+                turn_id,
+                outcome,
+            } => {
+                let turns = self.session_turns(session);
+                // WHY: an end for an older turn must not clear a newer one;
+                // a replay that starts after a turn began still records how
+                // it ended.
+                if turns.running.as_deref() == Some(turn_id.as_str()) {
+                    turns.running = None;
+                }
+                turns.last = Some(*outcome);
+                self.merge_sessions();
+            }
             _ => {}
         }
         None
+    }
+
+    /// The turn record of `session`, created on first sight. Only the
+    /// newest [`MAX_SESSION_TURNS`] sessions are remembered.
+    fn session_turns(&mut self, session: &str) -> &mut SessionTurns {
+        let at = match self.turns.iter().position(|(known, _)| known == session) {
+            Some(at) => at,
+            None => {
+                if self.turns.len() == MAX_SESSION_TURNS {
+                    self.turns.remove(0);
+                }
+                self.turns
+                    .push((session.to_string(), SessionTurns::default()));
+                self.turns.len() - 1
+            }
+        };
+        &mut self.turns[at].1
+    }
+
+    /// Rebuilds [`Self::sessions`] from the task list's sessions and the
+    /// turns seen: each root gets its turn state, and a session known only
+    /// from its turns is listed after those with tasks.
+    fn merge_sessions(&mut self) {
+        let mut sessions = self.task_roots.clone();
+        for (session, turns) in &self.turns {
+            let at = match sessions.iter().position(|root| &root.session == session) {
+                Some(at) => at,
+                None => {
+                    sessions.push(SessionRoot {
+                        id: session_root_id(session),
+                        session: session.clone(),
+                        ..SessionRoot::default()
+                    });
+                    sessions.len() - 1
+                }
+            };
+            sessions[at].turn_running = turns.running.is_some();
+            sessions[at].last_turn = turns.last;
+        }
+        self.sessions = sessions;
     }
 
     fn node_mut(&mut self, id: AgentId) -> Option<&mut GraphNode> {
@@ -626,7 +750,8 @@ impl AgentGraph {
             }
         }
         sessions.sort_by(|a, b| a.first_created_at.cmp(&b.first_created_at));
-        self.sessions = sessions;
+        self.task_roots = sessions;
+        self.merge_sessions();
     }
 
     fn session_of(&self, task_id: &str) -> Option<&str> {
@@ -828,9 +953,116 @@ mod tests {
                 title: format!("work {delegated}"),
                 tasks: 2,
                 open_tasks: 2,
+                turn_running: false,
+                last_turn: None,
                 first_created_at: Some("2026-10-24T00:00:00Z".into()),
             }
         );
+    }
+
+    fn started(session: &str, turn: &str) -> Event {
+        Event::ChatTurnStarted {
+            session: session.into(),
+            turn_id: turn.into(),
+        }
+    }
+
+    fn ended(session: &str, turn: &str, outcome: ChatTurnOutcome) -> Event {
+        Event::ChatTurnEnded {
+            session: session.into(),
+            turn_id: turn.into(),
+            outcome,
+        }
+    }
+
+    fn root_state(graph: &AgentGraph, session: &str) -> RootState {
+        graph.root(&session_root_id(session)).unwrap().state()
+    }
+
+    #[test]
+    fn a_root_follows_its_turns_and_open_work() {
+        let session = Uuid::now_v7().to_string();
+        let mut graph = AgentGraph::new();
+        assert_eq!(root_state(&graph, &session), RootState::Idle);
+
+        graph.apply(&started(&session, "t1"));
+        assert_eq!(root_state(&graph, &session), RootState::TurnRunning);
+
+        graph.apply(&ended(&session, "t1", ChatTurnOutcome::Failed));
+        assert_eq!(root_state(&graph, &session), RootState::TurnFailed);
+
+        // Open delegated work outranks how the last turn ended.
+        let mut open = summary(TaskId::new(), Some(session.parse().unwrap()), None);
+        graph.set_tasks(std::slice::from_ref(&open));
+        assert_eq!(root_state(&graph, &session), RootState::Working);
+        open.state = "Passed".into();
+        graph.set_tasks(&[open]);
+        assert_eq!(root_state(&graph, &session), RootState::TurnFailed);
+
+        graph.apply(&started(&session, "t2"));
+        graph.apply(&ended(&session, "t2", ChatTurnOutcome::Interrupted));
+        assert_eq!(root_state(&graph, &session), RootState::Interrupted);
+        graph.apply(&started(&session, "t3"));
+        graph.apply(&ended(&session, "t3", ChatTurnOutcome::Completed));
+        assert_eq!(root_state(&graph, &session), RootState::Idle);
+    }
+
+    #[test]
+    fn an_old_turns_end_leaves_a_newer_turn_running() {
+        let mut graph = AgentGraph::new();
+        graph.apply(&started("s", "new"));
+        graph.apply(&ended("s", "old", ChatTurnOutcome::Completed));
+        assert_eq!(root_state(&graph, "s"), RootState::TurnRunning);
+    }
+
+    #[test]
+    fn a_session_is_listed_from_its_first_turn() {
+        let (tasked, chatting) = (Uuid::now_v7(), Uuid::now_v7().to_string());
+        let mut graph = AgentGraph::new();
+        graph.apply(&started(&chatting, "turn"));
+        graph.set_tasks(&[summary(TaskId::new(), Some(tasked), None)]);
+
+        let listed: Vec<(String, String)> = graph
+            .sessions
+            .iter()
+            .map(|root| (root.session.clone(), root.display_title()))
+            .collect();
+        assert_eq!(listed[0].0, tasked.to_string());
+        assert_eq!(listed[1], (chatting.clone(), "Chat session".to_string()));
+        assert!(graph.sessions[1].turn_running);
+
+        // A refreshed task list keeps what the turns said.
+        graph.set_tasks(&[]);
+        assert_eq!(graph.sessions.len(), 1);
+        assert_eq!(root_state(&graph, &chatting), RootState::TurnRunning);
+    }
+
+    #[test]
+    fn replaying_turns_twice_gives_the_same_roots() {
+        let events = [
+            started("a", "1"),
+            ended("a", "1", ChatTurnOutcome::Failed),
+            started("b", "2"),
+        ];
+        let mut graph = AgentGraph::new();
+        for event in events.iter().chain(events.iter()) {
+            graph.apply(event);
+        }
+        let mut once = AgentGraph::new();
+        for event in &events {
+            once.apply(event);
+        }
+        assert_eq!(graph.sessions, once.sessions);
+    }
+
+    #[test]
+    fn remembered_sessions_are_bounded() {
+        let mut graph = AgentGraph::new();
+        for index in 0..MAX_SESSION_TURNS + 3 {
+            graph.apply(&started(&format!("s{index}"), "turn"));
+        }
+        assert_eq!(graph.sessions.len(), MAX_SESSION_TURNS);
+        assert_eq!(graph.sessions[0].session, "s3");
     }
 
     #[test]

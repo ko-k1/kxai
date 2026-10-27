@@ -19,7 +19,7 @@ use crate::app::App;
 use crate::model::Mode;
 use crate::model::graph::canvas::{self, CARD_WIDTH, CanvasLayout, PORT_ROW, PlacedCard};
 use crate::model::graph::{
-    GraphAreas, GraphNode, GraphNodeState, GraphScope, SessionRoot, TimelineEntry,
+    GraphAreas, GraphNode, GraphNodeState, GraphScope, RootState, SessionRoot, TimelineEntry,
 };
 use crate::render::{RenderedLine, active_profile, push_grapheme, wrap_words};
 use crate::theme::*;
@@ -163,16 +163,23 @@ fn local_chats(app: &App) -> LocalChats {
     chats
 }
 
-/// What a session's chat agent is doing: its turn, when this client runs
-/// the chat, else whether the work it delegated is still open.
+/// What a session's chat agent is doing, from the daemon's turn events and
+/// its open work.
 fn root_state(root: &SessionRoot, chats: &LocalChats) -> (&'static str, Color) {
-    if chats.busy.contains(&root.session) {
-        ("turn running", theme().accent)
-    } else if root.open_tasks > 0 {
-        ("working", theme().accent)
+    // WHY: a chat this client runs is busy the moment it sends, a beat
+    // before the daemon's start event arrives.
+    let state = if chats.busy.contains(&root.session) {
+        RootState::TurnRunning
     } else {
-        ("idle", theme().muted)
-    }
+        root.state()
+    };
+    let color = match state {
+        RootState::TurnRunning | RootState::Working => theme().accent,
+        RootState::TurnFailed => theme().error,
+        RootState::Interrupted => theme().warn,
+        RootState::Idle => theme().muted,
+    };
+    (state.label(), color)
 }
 
 fn short(id: &str) -> &str {
@@ -1160,6 +1167,35 @@ mod tests {
         assert!(text.contains(" Chat agent "), "{text}");
         assert!(text.contains("Delegated"), "{text}");
         assert!(text.contains("Its chat is not open in this TUI"), "{text}");
+    }
+
+    /// A chat this TUI does not run shows its turn from the daemon's events,
+    /// before it has delegated anything.
+    #[test]
+    fn a_root_card_shows_a_turn_running_elsewhere() {
+        use koteli_shared::event::{ChatTurnOutcome, Event};
+
+        let mut app = App::new_disconnected();
+        let session = uuid::Uuid::now_v7();
+        app.mode = Mode::Graph(GraphScope::Session(session));
+        let graph = &mut app.task.list.graph;
+        graph.apply(&Event::ChatTurnStarted {
+            session: session.to_string(),
+            turn_id: "turn".into(),
+        });
+
+        let text = screen(&draw(&mut app, 120, 20));
+        assert!(text.contains("turn running"), "{text}");
+        assert!(text.contains("Chat session"), "{text}");
+
+        app.task.list.graph.apply(&Event::ChatTurnEnded {
+            session: session.to_string(),
+            turn_id: "turn".into(),
+            outcome: ChatTurnOutcome::Interrupted,
+        });
+        let text = screen(&draw(&mut app, 120, 20));
+        assert!(!text.contains("turn running"), "{text}");
+        assert!(text.contains("interrupted"), "{text}");
     }
 
     #[test]

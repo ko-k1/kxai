@@ -4,7 +4,7 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::*;
-use koteli_graph::{GraphNode, GraphNodeState, GraphScope, SessionRoot, TimelineEntry};
+use koteli_graph::{GraphNode, GraphNodeState, GraphScope, RootState, SessionRoot, TimelineEntry};
 use koteli_gui::graph::{
     CARD_HEIGHT, CARD_WIDTH, COLLAPSED_HEIGHT, Drag, Point as CanvasPoint, TOGGLE_INSET,
     TOGGLE_SIZE, wire,
@@ -422,15 +422,26 @@ impl App {
         }
     }
 
-    /// What a session's chat agent is doing: its turn, when this window runs
-    /// the chat, else whether the work it delegated is still open.
+    /// What a session's chat agent is doing: from the daemon's turn events
+    /// and its open work, and from this window when it runs the chat.
     fn root_face(&self, root: &SessionRoot) -> CardFace {
         let thread = self.model.thread(&root.session);
         let (state, color) = match thread.map(|thread| thread.status()) {
-            Some(ThreadStatus::Running) => ("turn running", theme::ACCENT_BLUE),
+            // WHY: only the window running the chat knows it waits for an
+            // approval, and it knows a turn runs a beat before the daemon's
+            // start event arrives.
             Some(ThreadStatus::NeedsApproval) => ("needs approval", theme::ACCENT_ORANGE),
-            _ if root.open_tasks > 0 => ("working", theme::ACCENT_BLUE),
-            _ => ("idle", theme::TEXT_MUTED),
+            Some(ThreadStatus::Running) => ("turn running", theme::ACCENT_BLUE),
+            _ => {
+                let state = root.state();
+                let color = match state {
+                    RootState::TurnRunning | RootState::Working => theme::ACCENT_BLUE,
+                    RootState::TurnFailed => theme::ACCENT_RED,
+                    RootState::Interrupted => theme::ACCENT_ORANGE,
+                    RootState::Idle => theme::TEXT_MUTED,
+                };
+                (state.label(), color)
+            }
         };
         CardFace {
             title: self.root_title(root),
@@ -785,7 +796,10 @@ impl App {
                 None => div()
                     .text_size(px(12.))
                     .text_color(theme::TEXT_MUTED)
-                    .child("This chat runs in another client.")
+                    .child(format!(
+                        "This chat runs in another client · {}",
+                        root.state().label()
+                    ))
                     .into_any_element(),
             })
             .child(buttons)

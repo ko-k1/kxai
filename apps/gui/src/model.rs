@@ -2244,6 +2244,41 @@ mod tests {
         assert!(matches!(after.as_slice(), [Effect::RefreshTasks]));
     }
 
+    /// A chat another client runs is listed, and its root follows its turn,
+    /// from the daemon's turn events alone.
+    #[test]
+    fn turn_events_list_a_session_and_drive_its_root() {
+        let mut model = connected();
+        let session = Uuid::now_v7().to_string();
+
+        let effects = reduce(
+            &mut model,
+            frame(Event::ChatTurnStarted {
+                session: session.clone(),
+                turn_id: "turn".into(),
+            }),
+        );
+        assert!(effects.is_empty(), "a turn does not refresh the task list");
+        assert_eq!(model.graph.sessions[0].session, session);
+        assert_eq!(
+            model.graph.sessions[0].state(),
+            koteli_graph::RootState::TurnRunning
+        );
+
+        reduce(
+            &mut model,
+            frame(Event::ChatTurnEnded {
+                session: session.clone(),
+                turn_id: "turn".into(),
+                outcome: koteli_shared::event::ChatTurnOutcome::Failed,
+            }),
+        );
+        assert_eq!(
+            model.graph.sessions[0].state(),
+            koteli_graph::RootState::TurnFailed
+        );
+    }
+
     #[test]
     fn connecting_again_rebuilds_the_graph_from_the_replay() {
         let mut model = connected();
