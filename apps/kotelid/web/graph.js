@@ -76,6 +76,13 @@
     return value.startsWith('task-') ? value.slice('task-'.length) : value;
   }
 
+  // A card names an agent as `agent-<uuid>`, an event by the bare uuid; the
+  // graph keys agents by the bare one.
+  function bareAgentId(id) {
+    const value = String(id);
+    return value.startsWith('agent-') ? value.slice('agent-'.length) : value;
+  }
+
   function sameTask(a, b) {
     return bareTaskId(a) === bareTaskId(b);
   }
@@ -716,8 +723,8 @@
       .slice(-MAX_NODES)
       .map(card => {
         const node = {
-          id: card.id,
-          parentId: isText(card.parent_id) ? card.parent_id : null,
+          id: bareAgentId(card.id),
+          parentId: isText(card.parent_id) ? bareAgentId(card.parent_id) : null,
           label: isText(card.label) ? card.label : '',
           taskId: bareTaskId(card.task_id),
           thinkingSteps: [],
@@ -804,7 +811,7 @@
   // in it. Returns whether the graph has the node.
   function loadDetail(graph, detail, later = []) {
     if (!detail || !detail.card || !isText(detail.card.id)) return false;
-    const node = findNode(graph, detail.card.id);
+    const node = findNode(graph, bareAgentId(detail.card.id));
     if (!node) return false;
     const card = detail.card;
     cardFields(node, card);

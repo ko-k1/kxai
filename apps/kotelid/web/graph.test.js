@@ -626,9 +626,9 @@ describe('agent metrics', () => {
 
 describe("the daemon's graph", () => {
   const { loadSnapshot, applyEventAt, loadDetail, latestLine, stepCount, toolCount, steerActions } = KoteliGraph;
-  const WORKER = 'agent-w';
+  const WORKER = 'w';
   const card = {
-    id: WORKER, label: 'implement', title: 'edit src/lib.rs', parent_id: 'agent-c',
+    id: `agent-${WORKER}`, label: 'implement', title: 'edit src/lib.rs', parent_id: 'agent-c',
     task_id: `task-${TASK_A}`, session: 's1', state: 'tool_calling', control: 'awaiting',
     steerable: true, latest_line: 'reading', pending_approval: 'c1', steps: 2, tool_calls: 1,
     metrics: { model_calls: 2, tokens: 1200, estimated: false, model: 'fake', run_ms: 600 },
@@ -639,6 +639,26 @@ describe("the daemon's graph", () => {
     nodes: [card],
   };
   const thought = step => ({ id: WORKER, task_id: TASK_A, step });
+
+  // Cards name an agent as AgentId displays it (`agent-<uuid>`); events
+  // carry the bare uuid it serializes to.
+  test('live events reach an agent from the snapshot by its bare id', () => {
+    const UUID = '0193cccc-0000-7000-8000-000000000003';
+    const PARENT = '0193dddd-0000-7000-8000-000000000004';
+    const graph = createGraph();
+    loadSnapshot(graph, { ...snapshot, nodes: [{ ...card, id: `agent-${UUID}`, parent_id: `agent-${PARENT}` }] });
+    expect(graph.nodes[0].id).toBe(UUID);
+    expect(graph.nodes[0].parentId).toBe(PARENT);
+
+    expect(applyEventAt(graph, 'AgentNodeControl', { id: UUID, task_id: TASK_A, mode: 'running' }, 11)).toBe(true);
+    expect(graph.nodes[0].control).toBe('running');
+    spawn(graph, 'child', UUID);
+    expect(layout(graph, TASK_A).edges).toEqual([{ from: UUID, to: 'child' }]);
+
+    const detail = { next_cursor: 12, card: { ...card, id: `agent-${UUID}`, control: 'paused' }, timeline: [] };
+    expect(loadDetail(graph, detail)).toBe(true);
+    expect(graph.nodes[0].control).toBe('paused');
+  });
 
   test('a snapshot seeds the cards and turns', () => {
     const graph = createGraph();
