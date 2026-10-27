@@ -14,6 +14,13 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **The TUI and GUI start from the daemon's graph** (`apps/tui/src/daemon/`,
+  `apps/gui/src/gateway.rs`, `crates/graph/src/snapshot.rs`): on connect they take
+  `graph.snapshot` and subscribe from its `next_cursor`, so every agent the daemon kept is shown,
+  even one whose events the journal dropped. Opening an agent's pane loads its history through
+  `graph.node`, which gains `min_cursor` (the daemon waits up to 2 s for its graph to reach it)
+  and returns `next_cursor`; cards gain `steps` and `tool_calls`. Against a daemon without the
+  graph API both rebuild from the retained journal as before.
 - **The daemon keeps the agent graph** (`crates/application/src/daemon/graph.rs`,
   `crates/graph/src/snapshot.rs`, `crates/protocol/src/graph.rs`): the daemon folds every event
   into one agent graph for its whole life, so an agent stays in it after the event journal

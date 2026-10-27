@@ -86,11 +86,11 @@ and is no longer tracked.
 | `AgentNodeThinking` event | 🟢 Done | Published after each AI think turn and carries `task_id` for task filters. |
 | `AgentNodeToolCall` event | 🟢 Done | Published per tool execution and carries `task_id` for task filters. |
 | `AgentNodeOutput` event | 🟢 Done | Published on agent completion and carries `task_id` for task filters. |
-| `Mode::Graph` in koteli | 🟢 Done | Canvas of draggable agent cards with ports and wires, mouse and key panning, and an agent pane that steers workers. Rebuilt from the daemon's retained history on each connect. |
+| `Mode::Graph` in koteli | 🟢 Done | Canvas of draggable agent cards with ports and wires, mouse and key panning, and an agent pane that steers workers. Starts from the daemon's graph snapshot on each connect and loads an agent's history when its pane opens; rebuilt from the retained history against an older daemon. |
 | Web dashboard canvas/SVG graph | 🟢 Done | Draggable agent cards with ports and wires on a pannable, zoomable canvas, per task and across tasks; an agent pane that steers workers; live over SSE, rebuilt from retained history on load. |
 | Agent steering (ask, interrupt, take control) | 🟢 Done | `agent.steer` and `POST /api/agents/{id}/steer`; workers act at tool-loop boundaries; the web, TUI, and GUI agent panes drive it; the CLI cannot steer; coordinators ignore steering. |
 | gpui graph view in koteli-gui | 🟢 Done | The GUI draws the overview, session, and task graphs from `koteli-graph` with movable, collapsible cards, pan, keys, and an agent pane that steers workers; no zoom. |
-| AgentNodeStore (in-memory graph state) | 🟡 Partial | `koteli-graph` is one Rust model of agent nodes, sessions, and tree placement; the daemon keeps one for its whole life and serves it (`graph.snapshot`, `graph.node`, `GET /api/graph`, `/api/graph/nodes/{id}`), and the TUI and the GUI use it too, while the web keeps its own JS model. The clients still rebuild their graphs from the retained journal instead of starting from the daemon's snapshot, and the web model does not bound pane text. Not persisted across daemon restarts. |
+| AgentNodeStore (in-memory graph state) | 🟡 Partial | `koteli-graph` is one Rust model of agent nodes, sessions, and tree placement; the daemon keeps one for its whole life and serves it (`graph.snapshot`, `graph.node`, `GET /api/graph`, `/api/graph/nodes/{id}`), and the TUI and the GUI start from its snapshot. The web keeps its own JS model, still rebuilds it from the retained journal, and does not bound pane text. Not persisted across daemon restarts. |
 | Expandable detail panels | 🟢 Done | TUI, web, and GUI cards collapse and open an agent pane. |
 | Live arrow-key navigation | 🟢 Done | TUI selects with j/k and moves cards with H/J/K/L; web and GUI cards are reached with Tab, opened with Enter, and moved with arrow keys. |
 
@@ -179,7 +179,7 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 |-----------|--------|---------|
 | `tracing` spans + structured logging | 🟢 Done | INFO/ERROR spans at key lifecycle points. |
 | Daemon HTTP dashboard | 🟢 Done | SPA with session list, task list + detail, and the agent canvas; no task creation (ADR-0012). |
-| Agent tree visualization | 🟡 Partial | The TUI, web, and GUI render live per-session and per-task node graphs; the daemon keeps the canonical graph, but the clients do not start from it yet. |
+| Agent tree visualization | 🟡 Partial | The TUI, web, and GUI render live per-session and per-task node graphs; the daemon keeps the canonical graph, which the TUI and GUI start from; the web does not yet. |
 | Per-agent metrics (tokens, latency, etc.) | 🟡 Partial | The TUI, web, and GUI graphs show each agent's model calls, tokens, model, and run time from `LLMCallCompleted` and `AIThinkCompleted` ([node graph](../docs/operations/node-graph.md#agent-metrics)). No aggregation across agents or query API. |
 | Reasoning log viewer | 🟡 Partial | CLI trace/log and TUI task/graph surfaces expose selected event reasoning; there is no dedicated queryable reasoning-log product. |
 | Distributed tracing (OpenTelemetry) | ⚪ Design | Not implemented. |
@@ -262,7 +262,7 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 | Task list view | 🟢 Done | Table with ID/desc/kind/state/created. |
 | Task detail view | 🟢 Done | Info pane + 100-event log. |
 | Chat mode | 🟢 Done | Conversation pane + collapsible tool log. |
-| Node graph view (`Mode::Graph`) | 🟢 Done | Per-session, per-task, and overview graphs rebuilt from the daemon's retained history, with an agent pane that steers workers. |
+| Node graph view (`Mode::Graph`) | 🟢 Done | Per-session, per-task, and overview graphs started from the daemon's graph snapshot, with an agent pane that loads the agent's history and steers workers. |
 | Submit form | 🟢 Done | Description/target editing produces a typed submit effect and surfaces queue errors. |
 | Session persistence | 🟢 Done | Versioned dual-read migration, multi-file transactions, Windows atomic replacement, and startup recovery fixtures. |
 | Shell ownership | 🟢 Done | Bounded input queue and retained/joined PTY workers. |

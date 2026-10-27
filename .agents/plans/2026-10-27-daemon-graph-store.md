@@ -140,3 +140,22 @@ including the agents whose spawn left the journal.
   `completed`; 404 and 400 as above; `subscriber_count` 0; SIGTERM removed
   `daemon.json`. Not seen live: agent cards and journal rollover, which need
   a delegating fake model (covered by the application tests). Next: D2.
+- 2026-10-27 — D1 merged (#57). D2 built on `feat/graph-clients-snapshot`.
+  Changes from the draft: a pane's history and the live events would race,
+  so the client's event relay (the TUI service task, the GUI's
+  `forward_events`) asks `graph.node` with a new `min_cursor` at the first
+  event it has not relayed, the daemon waits up to 2 s for its fold to
+  reach it, and the detail carries `next_cursor`; `load_detail` swaps the
+  node in and `apply_at` skips its older events. Snapshot nodes seed their
+  title, latest line, pending approval, and step and tool counts (cards
+  gain `steps` and `tool_calls`) until their history loads. Verified:
+  `koteli-graph` 29, protocol 40, application 172, `kotelid` 43, TUI 634
+  (6 new), GUI 42 (1 new). Live, on a scratch-`HOME` daemon with a fake
+  OpenAI-compatible model that delegates two notes: `/api/graph` had the
+  root, coordinator, and two workers; the TUI in tmux drew them from the
+  snapshot, a worker's pane loaded its whole history, and a second
+  delegation arrived live. The live check found and fixed two things: cards
+  said `0 steps` (counts now ride on the card) and a loaded node lost a
+  step the timeline leaves out (the card's count and latest line win). Not
+  live: the GUI (reducer and gateway tests instead) and the older-daemon
+  fallback (fake-daemon tests). Next: D3.

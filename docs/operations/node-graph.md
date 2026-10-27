@@ -11,7 +11,7 @@ reading_order: 4
 
 Status: **Current bounded TUI, web dashboard, and GUI graphs with steering,
 per session ([ADR-0012](../adr/0012-sessions-own-orchestration.md)), and a
-daemon-owned graph served as snapshots that clients do not read yet** as of
+daemon-owned graph served as snapshots that the TUI and GUI start from** as of
 2026-10-27.
 
 ## Concept
@@ -116,14 +116,18 @@ announced it. It lives in daemon memory and is not persisted.
   reflect; `complete`; `sessions`, each with its title, task counts, running
   turn, and last turn outcome; and `nodes`, one card per agent with its
   title, parent, task, session, state, control mode, whether it can be
-  steered, latest line, pending approval, and metrics. To keep a view
+  steered, latest line, pending approval, step and tool call counts, and
+  metrics. To keep a view
   current, subscribe to events from `next_cursor`: nothing is missed or
   applied twice.
-- `graph.node { id }` and `GET /api/graph/nodes/{id}` return one agent's card
-  and its timeline (each entry tagged by `kind`: `thinking`, `tool`,
-  `output`, `message`, `control`, `approval`, `settled`). The id is an agent
-  id with or without its `agent-` prefix; an unknown agent is `NotFound`
-  (404), a malformed id invalid input (400).
+- `graph.node { id, min_cursor? }` and `GET /api/graph/nodes/{id}?min_cursor=`
+  return one agent's card, its timeline (each entry tagged by `kind`:
+  `thinking`, `tool`, `output`, `message`, `control`, `approval`,
+  `settled`), and `next_cursor`, the first event the detail does not
+  reflect. With `min_cursor` the daemon first waits, up to 2 s, until its
+  graph has folded every event before it. The id is an agent id with or
+  without its `agent-` prefix; an unknown agent is `NotFound` (404), a
+  malformed id invalid input (400).
 - Cards and timelines come apart because a whole graph can hold more text
   than one frame (16 MiB) carries.
 - `complete` is false when the fold missed events (the journal no longer
@@ -134,8 +138,17 @@ announced it. It lives in daemon memory and is not persisted.
   most 300 entries and 256 KiB of text, the oldest dropped first except the
   task prompt, which names the worker.
 
-The TUI, GUI, and dashboard do not read it yet: each still rebuilds its graph
-from the retained journal on connect (below).
+The TUI and GUI start from it (`AgentGraph::from_snapshot`) and subscribe
+from its `next_cursor`. Their cards are whole from the start, but a node's
+pane holds only what happened after the snapshot until the client loads its
+history: opening the pane asks `graph.node` with `min_cursor` at the first
+event the client's relay has not passed on yet. The relay asks, so the
+detail arrives right after those events and covers every one of them;
+`load_detail` swaps it in, and `apply_at` skips the node's events before the
+detail's `next_cursor` that arrive afterwards. A detail behind the relay is
+refused (open the pane again). The pane says it is loading until then.
+Against a daemon without the graph API, both rebuild their graph from the
+retained journal as before. The dashboard still does that (below).
 
 ## Sessions
 
@@ -207,14 +220,15 @@ for selection and panes, `graph/canvas.rs` for geometry in cells,
 - a task-scoped canvas holds the task's nodes and their descendants;
 - updates arrive through the daemon TCP event subscription, and a task's
   end settles its nodes as done or failed; a step a worker reports after
-  that joins its timeline without reopening it. On connect the TUI notes
-  where live events begin (a live subscription's `start_cursor`) and
-  subscribes from cursor 0: the daemon's retained history rebuilds the
-  graph, so agents of tasks that ran before the TUI started are shown, and
-  only later events refresh the task list, count tokens, and reach the
-  event log. When older history is gone it resumes once at the oldest kept
-  event. Each connect, reconnects included, starts a fresh graph from that
-  history;
+  that joins its timeline without reopening it. Each connect, reconnects
+  included, starts a fresh graph from the daemon's snapshot
+  ([the daemon's graph](#the-daemons-graph)), so agents of tasks that ran
+  before the TUI started are shown, and subscribes from its `next_cursor`.
+  Against a daemon without the graph API, the TUI notes where live events
+  begin (a live subscription's `start_cursor`) and subscribes from cursor 0
+  instead: the retained history rebuilds the graph, and only later events
+  refresh the task list, count tokens, and reach the event log. When older
+  history is gone it resumes once at the oldest kept event;
 - the graph retains at most 256 nodes, 100 thinking steps, 100 tool calls,
   and 300 pane entries holding at most 256 KiB of text per node.
 
@@ -325,10 +339,13 @@ view):
   next mode, and a refused one shows the daemon's error. A coordinator's
   pane says to open one of its workers; a finished worker has no controls.
   A draft belongs to its worker and is cleared when the pane changes cards;
-- the window subscribes from cursor 0 and rebuilds the graph from the
-  daemon's retained history, resuming once at the oldest kept event when
-  older ones are gone; a reconnect rebuilds it again. Task events refresh
-  the task list (one refresh at a time), which names each task's session;
+- the window starts from the daemon's snapshot and subscribes from its
+  `next_cursor`, loading an agent's history when its pane opens
+  ([the daemon's graph](#the-daemons-graph)); against a daemon without the
+  graph API it subscribes from cursor 0 and rebuilds the graph from the
+  retained history, resuming once at the oldest kept event when older ones
+  are gone. A reconnect starts again. Task events refresh the task list
+  (one refresh at a time), which names each task's session;
 - GUI thread ids are UUIDs, so each thread's session has a graph view.
 
 ## Related documents
