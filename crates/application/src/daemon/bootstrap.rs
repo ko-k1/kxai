@@ -111,11 +111,25 @@ pub enum DaemonBootstrapError {
     AgentSandbox(String),
     #[error("failed to install the runtime: {0}")]
     RuntimeInstall(#[from] RuntimeInstallError),
+    #[error("failed to set up image generation: {0}")]
+    ImageGeneration(String),
 }
 
 pub async fn bootstrap_daemon_runtime(
     config: &ResolvedDaemonConfig,
 ) -> Result<DaemonRuntime, DaemonBootstrapError> {
+    // WHY first: a missing key or model in `[image]` stops the daemon with
+    // the reason before anything is spawned, rather than surfacing on a
+    // turn's first image.
+    let image_generation = config
+        .image
+        .as_ref()
+        .map(|image| {
+            koteli_infrastructure::model::image::image_generator(image)
+                .map(crate::chat_tools::image::ImageGeneration)
+                .map_err(DaemonBootstrapError::ImageGeneration)
+        })
+        .transpose()?;
     let event_bus = Arc::new(EventBus::new());
     let scheduler = Arc::new(RwLock::new(Scheduler::new(config.workers)));
 
@@ -266,6 +280,7 @@ pub async fn bootstrap_daemon_runtime(
             sandbox: config.agent_sandbox.clone(),
             task_repository_root: config.repo_path.clone(),
             auto_compact_threshold: config.auto_compact_threshold,
+            image_generation,
         },
         coding_tasks,
         code_graph,
@@ -436,6 +451,35 @@ mod tests {
         let serialized = serde_json::to_string(&status).unwrap();
         assert!(!serialized.contains("status-must-not-leak-this-secret"));
 
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_unusable_image_section_stops_startup_and_a_mock_one_starts() {
+        let project_root = tempfile::tempdir().unwrap();
+        let config = |image: &str| {
+            resolve_daemon_config(
+                DaemonConfigOverrides::default(),
+                toml::from_str(&format!("[image]\n{image}")).unwrap(),
+                project_root.path().to_path_buf(),
+            )
+            .unwrap()
+        };
+
+        let refused = bootstrap_daemon_runtime(&config(
+            "provider = \"openai_compat\"\nmodel = \"m\"\napi_key = \"sk-literal\"",
+        ))
+        .await
+        .err()
+        .expect("a literal key is refused");
+        assert!(
+            matches!(&refused, DaemonBootstrapError::ImageGeneration(reason) if reason.contains("$env:NAME")),
+            "{refused}"
+        );
+
+        let runtime = bootstrap_daemon_runtime(&config("provider = \"mock\""))
+            .await
+            .unwrap();
         runtime.shutdown().await.unwrap();
     }
 

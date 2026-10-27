@@ -6,6 +6,7 @@ use koteli_shared::error::{LLMError, ProviderErrorKind};
 use serde::{Deserialize, Serialize};
 
 pub mod context;
+pub mod image;
 
 /// Definition of a tool available to a model conversation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

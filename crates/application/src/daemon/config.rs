@@ -2,6 +2,7 @@ use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+pub use koteli_infrastructure::model::image::ImageGenerationConfig;
 use koteli_infrastructure::model::provider;
 pub use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellConfig};
 use koteli_infrastructure::repository::RepositoryStoreConfig;
@@ -42,6 +43,8 @@ pub struct DaemonFileConfig {
     pub sandbox: Option<RepositoryStoreConfig>,
     pub agent_sandbox: Option<AgentSandboxConfig>,
     pub agent_shell: Option<AgentShellConfig>,
+    /// Where `create_image` generates; without it the tool is not offered.
+    pub image: Option<ImageGenerationConfig>,
     /// Run destructive tool calls without asking for confirmation first.
     pub allow_destructive: Option<bool>,
 }
@@ -69,6 +72,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("sandbox", &self.sandbox)
             .field("agent_sandbox", &self.agent_sandbox)
             .field("agent_shell", &self.agent_shell)
+            .field("image", &self.image)
             .finish()
     }
 }
@@ -131,6 +135,7 @@ pub struct ResolvedDaemonConfig {
     pub sandbox: Option<RepositoryStoreConfig>,
     pub agent_sandbox: Option<AgentSandboxConfig>,
     pub agent_shell: Option<AgentShellConfig>,
+    pub image: Option<ImageGenerationConfig>,
 }
 
 impl fmt::Debug for ResolvedDaemonConfig {
@@ -157,6 +162,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("sandbox", &self.sandbox)
             .field("agent_sandbox", &self.agent_sandbox)
             .field("agent_shell", &self.agent_shell)
+            .field("image", &self.image)
             .finish()
     }
 }
@@ -396,6 +402,7 @@ pub fn resolve_daemon_config(
         sandbox: file.sandbox,
         agent_sandbox: file.agent_sandbox,
         agent_shell: file.agent_shell,
+        image: file.image,
     })
 }
 
@@ -523,6 +530,31 @@ mod tests {
 
         assert!(matches!(error, DaemonConfigError::Parse { .. }));
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_image_section_reaches_the_resolved_config_and_rejects_unknown_keys() {
+        let file: DaemonFileConfig = toml::from_str(
+            "[image]\nprovider = \"openai_compat\"\nmodel = \"gpt-image-1\"\napi_key = \"$env:OPENAI_API_KEY\"",
+        )
+        .unwrap();
+        let resolved =
+            resolve_daemon_config(DaemonConfigOverrides::default(), file, PathBuf::from("/p"))
+                .unwrap();
+        assert!(!format!("{resolved:?}").contains("OPENAI_API_KEY"));
+        let image = resolved.image.expect("[image] is kept");
+        assert_eq!(image.model.as_deref(), Some("gpt-image-1"));
+
+        let unset = resolve_daemon_config(
+            DaemonConfigOverrides::default(),
+            DaemonFileConfig::default(),
+            PathBuf::from("/p"),
+        )
+        .unwrap();
+        assert!(unset.image.is_none());
+        assert!(
+            toml::from_str::<DaemonFileConfig>("[image]\nprovider = \"mock\"\nsize = 1").is_err()
+        );
     }
 
     #[test]

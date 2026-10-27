@@ -347,6 +347,14 @@ auto_compact_threshold = 80
 # [agent_sandbox]
 # runtime = "auto"
 # image = "project-selected-local-image"
+
+# Image generation for the create_image chat tool; without it the tool is not
+# offered. The key must be an environment reference; each call costs money.
+# [image]
+# provider = "openai_compat" # or "mock"
+# base_url = "https://api.openai.com/v1"
+# model = "gpt-image-1"
+# api_key = "$env:OPENAI_API_KEY"
 "#;
         match std::fs::write(&template_path, contents) {
             Ok(_) => tracing::info!(

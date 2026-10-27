@@ -1,7 +1,7 @@
 //! Application-owned composition of interactive chat tools.
 
 pub(crate) mod coding_task;
-pub(crate) mod image;
+pub mod image;
 pub(crate) mod paths;
 
 use std::path::Path;
@@ -310,7 +310,8 @@ impl TurnTransaction for ReloadingTransaction {
 /// store only to read definitions would be waste. A daemon adds more tools
 /// to its turns, so they are counted too: the code-graph tools and
 /// `describe_image` under `read`, and `run_coding_task` for a grant that
-/// allows delegation.
+/// allows delegation. `create_image` is not counted: only the daemon knows
+/// whether its `[image]` endpoint is set.
 pub fn tool_definitions(
     root_dir: &str,
     permissions: ToolPermissions,
