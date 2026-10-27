@@ -64,6 +64,8 @@ pub struct ChatModel {
     pub mention_selection: usize,
     pub(crate) mention_trigger: Option<usize>,
     pub show_help: bool,
+    /// The About pane the new-session page's version label opens.
+    pub show_about: bool,
     pub show_agent_picker: bool,
     pub current_agent: AgentType,
     pub agent_picker_selection: usize,
@@ -488,6 +490,7 @@ impl ChatModel {
             mention_selection: 0,
             mention_trigger: None,
             show_help: false,
+            show_about: false,
             show_agent_picker: false,
             current_agent: AgentType::Ask,
             agent_picker_selection: 0,

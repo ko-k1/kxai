@@ -244,6 +244,8 @@ pub struct ChatPaneRenderState {
     pub input_width: usize,
     pub entry_caches: Vec<ChatEntryRenderCache>,
     pub help_area: Rect,
+    /// The new-session page's version label, which opens the About pane.
+    pub version_area: Option<Rect>,
     pub agent_picker_area: Rect,
     pub session_picker_area: Rect,
     pub scrollbar_area: Rect,
@@ -401,6 +403,7 @@ impl Default for ChatPaneRenderState {
             input_width: 80,
             entry_caches: Vec::new(),
             help_area: Rect::default(),
+            version_area: None,
             agent_picker_area: Rect::default(),
             session_picker_area: Rect::default(),
             scrollbar_area: Rect::default(),

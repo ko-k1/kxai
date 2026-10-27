@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **The TUI's new-session page shows the version** (`apps/tui/src/view/chat/new_session.rs`,
+  `apps/tui/src/view/chat/overlays.rs`): a muted `v<version>` sits one cell in from the
+  bottom-right corner when it fits beside the page's content, brightens under the pointer, and
+  opens a centred About pane with the version, license, and support links on click; Esc, Enter,
+  `q`, or any click closes it, and F1 switches to Help.
 - **The dashboard's agent canvas works by keyboard and screen reader**
   (`apps/kotelid/web/index.html`, `apps/kotelid/web/graph.js`): Tab walks the cards in tree order
   and pans a card it reaches out of sight into view; a visually hidden status region announces

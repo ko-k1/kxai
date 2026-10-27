@@ -1364,6 +1364,7 @@ fn draw_chat_pane(
         is_focused,
     } = input;
     pane_render.detail_toggle_areas.clear();
+    pane_render.version_area = None;
 
     if should_show_new_session_page(chat, shell_visible) {
         let show_slash = is_focused && should_show_slash_pane(chat, shell_visible);
@@ -2015,6 +2016,26 @@ fn render_new_session_page(
                 .centered()
                 .wrap(Wrap { trim: false }),
             tips_area,
+        );
+    }
+
+    pane_render.version_area = new_session::version_area(area, &layout);
+    if let Some(version_area) = pane_render.version_area {
+        // Muted at rest, brightened under the pointer, since a click opens
+        // the About pane.
+        let hovered = pane_render
+            .hovered_position
+            .is_some_and(|pos| version_area.contains(pos));
+        let style = if hovered {
+            Style::default()
+                .fg(theme().text)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(theme().muted)
+        };
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled(new_session::VERSION_LABEL, style))),
+            version_area,
         );
     }
 

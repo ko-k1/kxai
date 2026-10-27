@@ -186,6 +186,10 @@ pub(super) fn render_chat_overlays(
         render_help_overlay(f, &mut pane_render.help_area, area);
     }
 
+    if chat.show_about {
+        render_about_overlay(f, area);
+    }
+
     if chat.show_agent_picker {
         render_agent_picker(f, chat, &mut pane_render.agent_picker_area, area);
     }
@@ -291,6 +295,81 @@ fn render_help_overlay(f: &mut Frame, help_area: &mut Rect, area: Rect) {
         .border_type(BorderType::Plain)
         .border_style(Style::default().fg(theme().accent))
         .title(" Help ")
+        .title_style(
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        );
+
+    clear(f, popup_area);
+    f.render_widget(
+        Paragraph::new(Text::from(content))
+            .block(block)
+            .wrap(Wrap { trim: false }),
+        popup_area,
+    );
+}
+
+const REPOSITORY_URL: &str = "https://github.com/ko-k1/kxai";
+/// The workspace license; this crate's manifest does not inherit it.
+const LICENSE: &str = "MIT";
+
+/// The About pane: what Koteli is, which build is running, and where to get
+/// help, centred in the pane.
+fn render_about_overlay(f: &mut Frame, area: Rect) {
+    fn row(label: &str, value: &str) -> Line<'static> {
+        Line::from(vec![
+            Span::styled(format!("  {label:<10}"), Style::default().fg(theme().muted)),
+            Span::styled(value.to_string(), Style::default().fg(theme().text)),
+        ])
+    }
+
+    let content = vec![
+        Line::from(""),
+        Line::from(Span::styled(
+            "  Koteli",
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(
+            "  AI orchestration runtime",
+            Style::default().fg(theme().muted_light),
+        )),
+        Line::from(""),
+        row("Version", env!("CARGO_PKG_VERSION")),
+        row("License", LICENSE),
+        Line::from(""),
+        Line::from(Span::styled(
+            "  Support",
+            Style::default()
+                .fg(theme().accent)
+                .add_modifier(Modifier::BOLD),
+        )),
+        row("Source", REPOSITORY_URL),
+        row("Issues", &format!("{REPOSITORY_URL}/issues")),
+        row("Help", "Press F1 for shortcuts"),
+        Line::from(""),
+        Line::from(Span::styled(
+            "  Click anywhere or press esc to close",
+            Style::default().fg(theme().muted),
+        )),
+    ];
+
+    let width = 60.min(area.width);
+    let height = (content.len() as u16 + 2).min(area.height);
+    let popup_area = Rect {
+        x: area.x + area.width.saturating_sub(width) / 2,
+        y: area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    };
+
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(theme().accent))
+        .title(" About ")
         .title_style(
             Style::default()
                 .fg(theme().accent)

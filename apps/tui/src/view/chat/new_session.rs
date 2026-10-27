@@ -24,6 +24,8 @@ pub(super) const MINI_LOGO: &[&str] = &[
 ];
 pub(super) const TEXT_LOGO: &str = "Koteli";
 const TEXT_LOGO_LINES: &[&str] = &[TEXT_LOGO];
+/// The version label in the page's bottom-right corner.
+pub(super) const VERSION_LABEL: &str = concat!("v", env!("CARGO_PKG_VERSION"));
 pub(super) const TIPS: &[&str] = &[
     "Start with the outcome; mention files, commands, or constraints when they matter.",
     "Use /agent to switch Build, Plan, Ask, or Refactor before sending.",
@@ -175,6 +177,27 @@ pub(super) fn layout(area: Rect, input_height: u16) -> Layout {
         tips_area,
         logo,
     }
+}
+
+/// Where the version label sits: one row up from the page's bottom and two
+/// columns in from its right edge, or `None` when it would touch the logo,
+/// input, or tips.
+pub(super) fn version_area(area: Rect, layout: &Layout) -> Option<Rect> {
+    let width = VERSION_LABEL.chars().count() as u16;
+    if area.height < 3 || area.width < width.saturating_add(3) {
+        return None;
+    }
+    let label = Rect {
+        x: area.x + area.width - width - 2,
+        y: area.y + area.height - 2,
+        width,
+        height: 1,
+    };
+    let overlaps = [Some(layout.input_area), layout.logo_area, layout.tips_area]
+        .into_iter()
+        .flatten()
+        .any(|taken| taken.intersects(label));
+    (!overlaps).then_some(label)
 }
 
 #[cfg(test)]
@@ -335,5 +358,63 @@ mod tests {
         assert_eq!(layout.logo, None);
         assert!(layout.logo_area.is_none());
         assert!(layout.tips_area.is_none());
+    }
+
+    #[test]
+    fn version_area_sits_in_the_bottom_right_corner_when_there_is_room() {
+        let area = Rect {
+            x: 2,
+            y: 1,
+            width: 100,
+            height: 30,
+        };
+        let layout = layout(area, 3);
+
+        let label = version_area(area, &layout).expect("room for the version");
+
+        assert_eq!(label.width, VERSION_LABEL.chars().count() as u16);
+        assert_eq!(label.y, area.y + area.height - 2);
+        assert_eq!(label.x + label.width, area.x + area.width - 2);
+    }
+
+    #[test]
+    fn version_area_hides_when_it_would_touch_the_page_content() {
+        // The input fills the whole pane height.
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: 20,
+            height: 3,
+        };
+        assert_eq!(version_area(area, &layout(area, 3)), None);
+
+        // Too narrow for the label and its margin.
+        let area = Rect {
+            x: 0,
+            y: 0,
+            width: VERSION_LABEL.chars().count() as u16 + 2,
+            height: 12,
+        };
+        assert_eq!(version_area(area, &layout(area, 3)), None);
+    }
+
+    #[test]
+    fn version_area_never_overlaps_the_layout() {
+        for width in 10..120 {
+            for height in 1..40 {
+                let area = Rect {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                };
+                let layout = layout(area, 3);
+                if let Some(label) = version_area(area, &layout) {
+                    assert!(!label.intersects(layout.input_area));
+                    assert!(layout.logo_area.is_none_or(|logo| !logo.intersects(label)));
+                    assert!(layout.tips_area.is_none_or(|tips| !tips.intersects(label)));
+                }
+            }
+        }
     }
 }

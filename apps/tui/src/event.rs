@@ -98,7 +98,11 @@ pub fn handle_paste(text: &str, app: &mut App) {
                     chat.session_picker_selection = 0;
                 }
             }
-        } else if chat.show_agent_picker || chat.show_theme_picker || chat.show_help {
+        } else if chat.show_agent_picker
+            || chat.show_theme_picker
+            || chat.show_help
+            || chat.show_about
+        {
             // Focused overlays consume paste rather than writing into hidden chat input.
         } else {
             refresh_mentions = chat.insert_str_at_cursor(text);
