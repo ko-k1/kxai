@@ -1,6 +1,6 @@
 # Large graphs keep live agents; the dashboard graph works by keyboard and screen reader
 
-Status: draft — 2026-10-27
+Status: in progress — 2026-10-27
 
 ## Goal
 
@@ -116,3 +116,11 @@ box open for it.
 
 - 2026-10-27 — drafted on `feat/graph-large-accessible` from origin/master
   694d990 (after #59). Next: agreement.
+- 2026-10-27 — agreed ("next implementation"); the roadmap question was
+  not answered, so G2 takes the plan's default (tick the box, the GUI's
+  screen-reader support stays open in `dev/gaps.md`). G1 built: `add_node`
+  and `graph.js` drop the oldest settled node first. Verified:
+  `koteli-graph` 30 (1 new), `bun test` 54 (1 new), the TUI, GUI, and
+  application graph tests, full gate (10 steps). Not live: filling a
+  daemon to 256 agents; the daemon folds through the same `add_node`.
+  Next: G2.
