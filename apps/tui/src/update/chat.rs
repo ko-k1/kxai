@@ -473,6 +473,31 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         return;
     }
 
+    // A scrollbar drag keeps hold of its pane until release, so the pointer
+    // may leave the one-column track sideways.
+    let scrollbar_drag = app
+        .render
+        .chat_panes
+        .iter()
+        .find_map(|(tab_id, render)| render.scrollbar_dragging.then_some(*tab_id));
+    if matches!(ev.kind, MouseEventKind::Down(_))
+        || matches!(ev.kind, MouseEventKind::Up(MouseButton::Left))
+    {
+        for render in app.render.chat_panes.values_mut() {
+            render.scrollbar_dragging = false;
+        }
+    }
+    if let Some(tab_id) = scrollbar_drag {
+        match ev.kind {
+            MouseEventKind::Drag(MouseButton::Left) => {
+                scroll_to_scrollbar_row(app, tab_id, ev.row);
+                return;
+            }
+            MouseEventKind::Up(MouseButton::Left) => return,
+            _ => {}
+        }
+    }
+
     if matches!(ev.kind, MouseEventKind::Moved) {
         app.render.chat_workspace.hovered_tab = app.render.chat_workspace.tab_at(pos);
         for render in app.render.chat_panes.values_mut() {
@@ -614,6 +639,18 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         return;
     }
 
+    if matches!(ev.kind, MouseEventKind::Down(_) | MouseEventKind::Drag(_))
+        && scrollbar_area.contains(pos)
+        && scroll_to_scrollbar_row(app, target_tab, ev.row)
+    {
+        if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left))
+            && let Some(render) = app.render.chat_panes.get_mut(&target_tab)
+        {
+            render.scrollbar_dragging = true;
+        }
+        return;
+    }
+
     let Some(chat) = app
         .chat_workspace_mut()
         .and_then(|workspace| workspace.tab_mut(target_tab))
@@ -622,32 +659,43 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         return;
     };
 
-    if matches!(ev.kind, MouseEventKind::Down(_) | MouseEventKind::Drag(_))
-        && scrollbar_area.contains(pos)
-        && chat.max_scroll > 0
-    {
-        let row = ev.row.saturating_sub(scrollbar_area.y) as usize;
-        let track_h = scrollbar_area.height as usize;
-        let track_end = track_h.saturating_sub(1);
-        let new_scroll = if track_end == 0 {
-            Some(chat.max_scroll)
-        } else {
-            row.min(track_end)
-                .saturating_mul(chat.max_scroll)
-                .checked_div(track_end)
-        };
-        if let Some(new_scroll) = new_scroll {
-            chat.scroll = new_scroll.min(chat.max_scroll);
-            chat.auto_scroll = chat.scroll >= chat.max_scroll;
-        }
-        return;
-    }
-
     match ev.kind {
         MouseEventKind::ScrollUp => chat.scroll_up(),
         MouseEventKind::ScrollDown => chat.scroll_down(),
         _ => {}
     }
+}
+
+/// Scrolls `tab` to where screen `row` falls on its scrollbar track, clamped
+/// to the track's ends. False when the pane has nothing to scroll.
+fn scroll_to_scrollbar_row(app: &mut App, tab: crate::model::chat::ChatTabId, row: u16) -> bool {
+    let track = app
+        .render
+        .chat_panes
+        .get(&tab)
+        .map(|render| render.scrollbar_area)
+        .unwrap_or_default();
+    let Some(chat) = app
+        .chat_workspace_mut()
+        .and_then(|workspace| workspace.tab_mut(tab))
+        .map(|tab| &mut tab.chat)
+    else {
+        return false;
+    };
+    if chat.max_scroll == 0 || track.height == 0 {
+        return false;
+    }
+    let row = row.saturating_sub(track.y) as usize;
+    let track_end = track.height as usize - 1;
+    // A one-row track has nowhere to travel and pins to the bottom.
+    let new_scroll = row
+        .min(track_end)
+        .saturating_mul(chat.max_scroll)
+        .checked_div(track_end)
+        .unwrap_or(chat.max_scroll);
+    chat.scroll = new_scroll.min(chat.max_scroll);
+    chat.auto_scroll = chat.scroll >= chat.max_scroll;
+    true
 }
 
 #[cfg(test)]
@@ -2731,6 +2779,32 @@ mod tests {
         let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
         assert_eq!(second.chat.scroll, 100);
         assert!(second.chat.auto_scroll);
+
+        // A drag that starts on the track keeps scrolling off its column,
+        // clamped to the track's ends, until release.
+        fn mouse(app: &mut App, kind: MouseEventKind, column: u16, row: u16) {
+            on_mouse(
+                app,
+                &MouseEvent {
+                    kind,
+                    column,
+                    row,
+                    modifiers: KeyModifiers::NONE,
+                },
+            );
+        }
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 79, 1);
+        mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 50, 11);
+        let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
+        assert_eq!(second.chat.scroll, 52);
+        mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 10, 40);
+        let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
+        assert_eq!(second.chat.scroll, 100);
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 10, 40);
+        mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 50, 1);
+        let second = app.chat_workspace().unwrap().tab(second_id).unwrap();
+        assert_eq!(second.chat.scroll, 100, "a drag after release is free");
+        assert!(!app.render.chat_panes[&second_id].scrollbar_dragging);
 
         {
             let second = app
