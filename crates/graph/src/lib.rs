@@ -303,6 +303,9 @@ pub struct GraphNode {
     seed_title: Option<String>,
     seed_line: Option<String>,
     seed_approval: Option<String>,
+    /// Its thinking steps and tool calls before the snapshot.
+    seed_steps: usize,
+    seed_tools: usize,
     /// Whether its timeline lacks what happened before a daemon snapshot.
     partial_history: bool,
     /// Events before this cursor are already in it ([`AgentGraph::apply_at`]).
@@ -432,6 +435,18 @@ impl GraphNode {
             .as_deref()
             .or_else(|| self.thinking_steps.last().map(String::as_str))
             .or(self.seed_line.as_deref())
+    }
+
+    /// Its thinking steps, counted up to [`MAX_NODE_THINKING_STEPS`],
+    /// including those before a daemon snapshot.
+    pub fn step_count(&self) -> usize {
+        (self.seed_steps + self.thinking_steps.len()).min(MAX_NODE_THINKING_STEPS)
+    }
+
+    /// Its tool calls, counted up to [`MAX_NODE_TOOL_CALLS`], including
+    /// those before a daemon snapshot.
+    pub fn tool_count(&self) -> usize {
+        (self.seed_tools + self.tool_calls.len()).min(MAX_NODE_TOOL_CALLS)
     }
 
     /// Whether its pane lacks what it did before this client took the
@@ -684,6 +699,8 @@ impl AgentGraph {
             seed_title: None,
             seed_line: None,
             seed_approval: None,
+            seed_steps: 0,
+            seed_tools: 0,
             partial_history: false,
             fresh_from: 0,
         });

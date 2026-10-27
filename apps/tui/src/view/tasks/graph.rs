@@ -378,8 +378,8 @@ fn agent_face(node: &GraphNode) -> CardFace {
             }),
         counts: format!(
             " {} · {} ",
-            plural(node.thinking_steps.len(), "step", "steps"),
-            plural(node.tool_calls.len(), "tool", "tools")
+            plural(node.step_count(), "step", "steps"),
+            plural(node.tool_count(), "tool", "tools")
         ),
         has_parent: true,
     }

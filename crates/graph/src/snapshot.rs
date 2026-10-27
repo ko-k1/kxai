@@ -63,6 +63,8 @@ impl AgentGraph {
                 seed_title: Some(card.title.clone()),
                 seed_line: card.latest_line.clone(),
                 seed_approval: card.pending_approval.clone(),
+                seed_steps: card.steps,
+                seed_tools: card.tool_calls,
                 partial_history: true,
                 fresh_from: snapshot.next_cursor,
             });
@@ -127,12 +129,22 @@ impl AgentGraph {
             }
             node.push_timeline(entry);
         }
+        // WHY: a step that repeats the turn's content is left out of the
+        // timeline, so the newest step and the counts come from the card.
+        if node.output.is_none()
+            && let Some(line) = &card.latest_line
+            && node.thinking_steps.last() != Some(line)
+        {
+            node.thinking_steps.push(line.clone());
+        }
         let steps = node.thinking_steps.len();
         node.thinking_steps
             .drain(..steps.saturating_sub(MAX_NODE_THINKING_STEPS));
         let calls = node.tool_calls.len();
         node.tool_calls
             .drain(..calls.saturating_sub(MAX_NODE_TOOL_CALLS));
+        node.seed_steps = card.steps.saturating_sub(node.thinking_steps.len());
+        node.seed_tools = card.tool_calls.saturating_sub(node.tool_calls.len());
         node.partial_history = false;
         node.fresh_from = detail.next_cursor;
         true
@@ -172,6 +184,8 @@ impl AgentGraph {
             steerable: node.steerable,
             latest_line: node.latest_line().map(str::to_string),
             pending_approval: node.pending_approval().map(str::to_string),
+            steps: node.step_count(),
+            tool_calls: node.tool_count(),
             metrics: wire_metrics(&node.metrics),
         }
     }
@@ -456,6 +470,27 @@ mod tests {
     }
 
     #[test]
+    fn a_loaded_detail_keeps_a_step_the_timeline_left_out() {
+        let (mut daemon, _, worker, _, _) = daemon_graph();
+        // A turn without reasoning repeats its content as the step, which
+        // the timeline does not show twice.
+        daemon.add_message(worker, AgentMessageRole::Assistant, "writing it now");
+        daemon.add_thinking_step(worker, "writing it now");
+        let mut client = AgentGraph::from_snapshot(&daemon.snapshot(10, true));
+
+        client.load_detail(&daemon.node_detail(&worker.to_string(), 10).unwrap());
+
+        let (ours, theirs) = (
+            client.node(&worker.to_string()).unwrap(),
+            daemon.node(&worker.to_string()).unwrap(),
+        );
+        assert_eq!(ours.step_count(), theirs.step_count());
+        assert_eq!(ours.step_count(), 2);
+        assert_eq!(ours.latest_line(), Some("writing it now"));
+        assert_eq!(ours.timeline, theirs.timeline);
+    }
+
+    #[test]
     fn a_loaded_detail_fills_in_the_history_and_skips_the_events_it_holds() {
         let (mut daemon, _, worker, child, _) = daemon_graph();
         let mut client = AgentGraph::from_snapshot(&daemon.snapshot(10, true));
@@ -467,13 +502,13 @@ mod tests {
         };
         daemon.apply(&thought);
         client.apply_at(&thought, 10);
-        daemon.apply(&Event::TaskCompleted(child, Ok(Default::default())));
+        daemon.apply(&Event::TaskCompleted(child, Ok(())));
         let detail = daemon.node_detail(&worker.to_string(), 12).unwrap();
 
         assert!(client.load_detail(&detail));
         // Events 10 and 11 reach the client again after the detail.
         client.apply_at(&thought, 10);
-        client.apply_at(&Event::TaskCompleted(child, Ok(Default::default())), 11);
+        client.apply_at(&Event::TaskCompleted(child, Ok(())), 11);
         client.apply_at(
             &Event::AgentNodeOutput {
                 id: worker,

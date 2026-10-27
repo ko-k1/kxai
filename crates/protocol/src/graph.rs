@@ -90,6 +90,11 @@ pub struct GraphCard {
     /// The oldest tool call waiting for a human's decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_approval: Option<String>,
+    /// Its thinking steps and tool calls, each counted up to 100.
+    #[serde(default)]
+    pub steps: usize,
+    #[serde(default)]
+    pub tool_calls: usize,
     pub metrics: GraphMetrics,
 }
 
@@ -170,6 +175,8 @@ mod tests {
             steerable: true,
             latest_line: None,
             pending_approval: Some("call-1".into()),
+            steps: 3,
+            tool_calls: 1,
             metrics: GraphMetrics {
                 model_calls: 2,
                 tokens: 1200,
@@ -217,6 +224,8 @@ mod tests {
                     "control": "awaiting",
                     "steerable": true,
                     "pending_approval": "call-1",
+                    "steps": 3,
+                    "tool_calls": 1,
                     "metrics": {"model_calls": 2, "tokens": 1200, "estimated": false}
                 }]
             })

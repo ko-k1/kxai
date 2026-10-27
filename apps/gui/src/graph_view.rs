@@ -566,14 +566,25 @@ impl App {
                     .px(px(16.))
                     .py(px(12.))
                     .overflow_y_scroll()
-                    .when(node.timeline.is_empty(), |list| {
+                    .when(node.history_partial(), |list| {
                         list.child(
                             div()
                                 .text_size(px(12.))
                                 .text_color(theme::TEXT_MUTED)
-                                .child("No steps yet."),
+                                .child("Loading what it did before this window connected…"),
                         )
                     })
+                    .when(
+                        node.timeline.is_empty() && !node.history_partial(),
+                        |list| {
+                            list.child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(theme::TEXT_MUTED)
+                                    .child("No steps yet."),
+                            )
+                        },
+                    )
                     .children(entries),
             )
             .when(node.steer_actions().ask, |pane| {
@@ -856,8 +867,8 @@ fn agent_face(node: &GraphNode) -> CardFace {
                 }
             }),
         counts: [
-            plural(node.thinking_steps.len(), "step", "steps"),
-            plural(node.tool_calls.len(), "tool", "tools"),
+            plural(node.step_count(), "step", "steps"),
+            plural(node.tool_count(), "tool", "tools"),
         ]
         .into_iter()
         .chain(node.metrics.summary())
