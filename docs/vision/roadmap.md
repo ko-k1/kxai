@@ -167,12 +167,14 @@ are Future.
 
 ### 3.2 Creative & Writing Tools
 
-Status: **Partial as recipes** — rewriting and document production run over
+Status: **Partial** — rewriting and document production run as recipes over
 `read_file`/`write_file` (see the non-code writing recipes in the
-conversational-agent docs); no dedicated tools.
+conversational-agent docs); `describe_image` asks the turn's model about a
+workspace image; generating images is Future.
 
 - [x] `generate_document` — Produce structured markdown/text documents (recipe over `write_file`)
-- [ ] `create_image` — Generate or describe images
+- [ ] `create_image` — Generate or describe images: describing ships as
+  `describe_image` (daemon turns, read-gated); generating is Future
 - [x] `transform_content` — Rewrite, translate, summarize (recipe over `read_file`/`write_file`)
 
 ### 3.3 Integration Tools

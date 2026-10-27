@@ -14,6 +14,13 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Chat turns can ask what an image shows** (`crates/application/src/chat_tools/image.rs`):
+  daemon turns that may read get `describe_image { path, question? }`, which sends one PNG, JPEG,
+  GIF, or WebP file (at most 5 MiB, typed by its bytes) to the turn's own model in a request of its
+  own and returns the text answer. Model messages can carry images (`Message::with_images`), and
+  the Anthropic, OpenAI-compatible, and Gemini adapters send them as image parts; messages without
+  images are sent as before, and history stays text. The `mock` provider names the image it was
+  given.
 - **The TUI's new-session page shows the version** (`apps/tui/src/view/chat/new_session.rs`,
   `apps/tui/src/view/chat/overlays.rs`): a muted `v<version>` sits one cell in from the
   bottom-right corner when it fits beside the page's content, brightens under the pointer, and
