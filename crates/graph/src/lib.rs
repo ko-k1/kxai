@@ -664,8 +664,10 @@ impl AgentGraph {
         self.nodes.iter().find(|node| node.id == id)
     }
 
-    /// Adds an agent; returns the id of the oldest node, dropped to stay
-    /// within bounds, so a client can let go of what it held for it.
+    /// Adds an agent; returns the id of the node dropped to stay within
+    /// bounds, so a client can let go of what it held for it. The oldest
+    /// settled node goes first, so a running agent or one that waits for a
+    /// human stays; only a graph of live agents drops the oldest.
     pub fn add_node(
         &mut self,
         id: AgentId,
@@ -678,7 +680,12 @@ impl AgentGraph {
             return None;
         }
         let evicted = if self.nodes.len() == MAX_GRAPH_NODES {
-            Some(self.nodes.remove(0).id)
+            let index = self
+                .nodes
+                .iter()
+                .position(GraphNode::is_settled)
+                .unwrap_or(0);
+            Some(self.nodes.remove(index).id)
         } else {
             None
         };
@@ -1273,6 +1280,36 @@ mod tests {
             graph.nodes[0].timeline[0],
             TimelineEntry::Output("output-0".into())
         );
+    }
+
+    #[test]
+    fn a_full_graph_drops_the_oldest_settled_node_before_a_live_one() {
+        let mut graph = AgentGraph::new();
+        let (live, succeeded, broke) = (TaskId::new(), TaskId::new(), TaskId::new());
+        let waiting = AgentId::new();
+        graph.add_node(waiting, None, "implement", &live.to_string());
+        graph.set_control(waiting, AgentControlMode::Awaiting);
+        let done = AgentId::new();
+        graph.add_node(done, None, "implement", &succeeded.to_string());
+        let failed = AgentId::new();
+        graph.add_node(failed, None, "implement", &broke.to_string());
+        graph.settle_task(succeeded, false);
+        graph.settle_task(broke, true);
+        while graph.nodes.len() < MAX_GRAPH_NODES {
+            graph.add_node(AgentId::new(), None, "implement", &live.to_string());
+        }
+
+        let first = graph.add_node(AgentId::new(), None, "implement", &live.to_string());
+        let second = graph.add_node(AgentId::new(), None, "implement", &live.to_string());
+
+        assert_eq!(first, Some(done.to_string()));
+        assert_eq!(second, Some(failed.to_string()));
+        assert_eq!(graph.nodes.len(), MAX_GRAPH_NODES);
+        assert_eq!(graph.nodes[0].id, waiting.to_string());
+
+        // Every node is live now: the oldest goes.
+        let third = graph.add_node(AgentId::new(), None, "implement", &live.to_string());
+        assert_eq!(third, Some(waiting.to_string()));
     }
 
     #[test]

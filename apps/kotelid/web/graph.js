@@ -182,7 +182,11 @@
     if (!payload || typeof payload !== 'object' || !isText(payload.id)) return false;
     if (eventName === 'AgentNodeSpawned') {
       if (findNode(graph, payload.id)) return false;
-      if (graph.nodes.length === MAX_NODES) graph.nodes.shift();
+      if (graph.nodes.length === MAX_NODES) {
+        // The oldest settled node goes first, so a live agent stays.
+        const settled = graph.nodes.findIndex(node => node.state === 'done' || node.state === 'failed');
+        graph.nodes.splice(Math.max(settled, 0), 1);
+      }
       graph.nodes.push({
         id: payload.id,
         parentId: isText(payload.parent_id) ? payload.parent_id : null,

@@ -123,6 +123,31 @@ describe('applyEvent', () => {
     expect(graph.nodes[MAX_NODES - 1].id).toBe(`n${MAX_NODES}`);
   });
 
+  test('a full graph drops the oldest settled node before a live one', () => {
+    const TASK_B = '22222222-2222-2222-2222-222222222222';
+    const TASK_C = '33333333-3333-3333-3333-333333333333';
+    const graph = createGraph();
+    spawn(graph, 'waiting');
+    applyEvent(graph, 'AgentNodeControl', { id: 'waiting', mode: 'awaiting' });
+    spawn(graph, 'done', null, TASK_B);
+    spawn(graph, 'failed', null, TASK_C);
+    applyEvent(graph, 'TaskCompleted', [TASK_B, { Ok: null }]);
+    applyEvent(graph, 'TaskFailed', [TASK_C, 'broke']);
+    expect(graph.nodes.map(node => node.state)).toEqual(['thinking', 'done', 'failed']);
+    for (let i = graph.nodes.length; i < MAX_NODES; i += 1) spawn(graph, `live${i}`);
+
+    spawn(graph, 'next1');
+    expect(graph.nodes.map(node => node.id)).not.toContain('done');
+    spawn(graph, 'next2');
+    expect(graph.nodes.map(node => node.id)).not.toContain('failed');
+    expect(graph.nodes).toHaveLength(MAX_NODES);
+    expect(graph.nodes[0].id).toBe('waiting');
+
+    // Every node is live now: the oldest goes.
+    spawn(graph, 'next3');
+    expect(graph.nodes[0].id).not.toBe('waiting');
+  });
+
   test('the step after the limit drops the oldest step', () => {
     const graph = createGraph();
     spawn(graph, 'a');
