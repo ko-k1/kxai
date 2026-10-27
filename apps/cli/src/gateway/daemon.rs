@@ -144,9 +144,9 @@ impl TaskGateway for DaemonGateway {
             .map_err(map_request_error)
     }
 
-    async fn retry_task(&mut self, task_id: &TaskId) -> CliResult<()> {
+    async fn retry_task(&mut self, task_id: &TaskId) -> CliResult<TaskId> {
         self.client
-            .retry_task(task_id)
+            .retry_task_as_new(task_id)
             .await
             .map_err(map_request_error)
     }

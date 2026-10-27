@@ -238,7 +238,7 @@ mod tests {
             unreachable!("trace cancels nothing")
         }
 
-        async fn retry_task(&mut self, _task_id: &TaskId) -> CliResult<()> {
+        async fn retry_task(&mut self, _task_id: &TaskId) -> CliResult<TaskId> {
             unreachable!("trace retries nothing")
         }
     }

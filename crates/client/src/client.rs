@@ -176,7 +176,13 @@ impl DaemonClient {
     }
 
     pub async fn retry_task(&mut self, task_id: &TaskId) -> Result<(), ClientError> {
-        let _: TaskRetriedResult = self
+        self.retry_task_as_new(task_id).await.map(|_| ())
+    }
+
+    /// Retries a terminal task and returns the id of the new task that runs
+    /// it again; the old task stays as it ended.
+    pub async fn retry_task_as_new(&mut self, task_id: &TaskId) -> Result<TaskId, ClientError> {
+        let result: TaskRetriedResult = self
             .call(
                 RpcMethod::RetryTask,
                 TaskIdParams {
@@ -184,7 +190,13 @@ impl DaemonClient {
                 },
             )
             .await?;
-        Ok(())
+        result.new_task_id.parse().map_err(|error| {
+            ProtocolViolation::InvalidResult {
+                method: RpcMethod::RetryTask.to_string(),
+                message: format!("new_task_id {:?}: {error}", result.new_task_id),
+            }
+            .into()
+        })
     }
 
     pub async fn workspace_open(
@@ -1024,6 +1036,40 @@ mod tests {
             .unwrap();
 
         assert!(result.cancelled);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_retry_returns_the_new_task_and_refuses_an_unreadable_id() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let old = TaskId::new();
+        let new = TaskId::new();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            send_status(&mut stream).await;
+            for new_task_id in [new.to_string(), "not-a-task".to_string()] {
+                let request = receive_request(&mut stream).await;
+                assert_eq!(request.method, RpcMethod::RetryTask.as_str());
+                assert_eq!(request.params["task_id"], old.to_string());
+                let result = serde_json::json!({
+                    "retried": old.to_string(),
+                    "new_task_id": new_task_id,
+                });
+                connection::send_frame(&mut stream, &ResponseEnvelope::ok(request.id, result))
+                    .await
+                    .unwrap();
+            }
+        });
+        let mut client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+
+        assert_eq!(client.retry_task_as_new(&old).await.unwrap(), new);
+        assert!(matches!(
+            client.retry_task_as_new(&old).await,
+            Err(ClientError::ProtocolViolation(
+                ProtocolViolation::InvalidResult { .. }
+            ))
+        ));
         server.await.unwrap();
     }
 }

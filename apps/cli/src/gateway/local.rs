@@ -64,12 +64,11 @@ impl TaskGateway for LocalGateway {
             .map_err(map_application_error)
     }
 
-    async fn retry_task(&mut self, task_id: &TaskId) -> CliResult<()> {
+    async fn retry_task(&mut self, task_id: &TaskId) -> CliResult<TaskId> {
         self.application
             .tasks()
             .retry_task(*task_id)
             .await
-            .map(|_| ())
             .map_err(map_application_error)
     }
 }

@@ -22,7 +22,7 @@ pub trait TaskGateway: Send {
     async fn list_tasks(&mut self) -> CliResult<Vec<TaskSummary>>;
     async fn get_task(&mut self, task_id: &TaskId) -> CliResult<TaskSummary>;
     async fn cancel_task(&mut self, task_id: &TaskId) -> CliResult<()>;
-    async fn retry_task(&mut self, task_id: &TaskId) -> CliResult<()>;
+    async fn retry_task(&mut self, task_id: &TaskId) -> CliResult<TaskId>;
 }
 
 #[async_trait]
