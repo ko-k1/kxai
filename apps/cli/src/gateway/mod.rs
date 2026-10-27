@@ -102,5 +102,6 @@ pub trait EventSubscription: Send {
 
 #[async_trait]
 pub trait EventGateway: Send {
-    async fn subscribe_task(&self, task_id: &str) -> CliResult<Box<dyn EventSubscription + Send>>;
+    async fn subscribe_task(&self, task_id: TaskId)
+    -> CliResult<Box<dyn EventSubscription + Send>>;
 }

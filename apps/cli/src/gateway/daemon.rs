@@ -195,10 +195,15 @@ impl EventSubscription for DaemonEventSubscription {
 
 #[async_trait]
 impl EventGateway for DaemonGateway {
-    async fn subscribe_task(&self, task_id: &str) -> CliResult<Box<dyn EventSubscription + Send>> {
+    async fn subscribe_task(
+        &self,
+        task_id: TaskId,
+    ) -> CliResult<Box<dyn EventSubscription + Send>> {
+        // WHY typed: the daemon reads the filter as a bare UUID, and a
+        // `TaskId` printed for `task_str` carries the `task-` prefix.
         let stream = self
             .client
-            .subscribe_events(SubscribeFilter::task_str(task_id))
+            .subscribe_events(SubscribeFilter::task(task_id))
             .await
             .map_err(map_request_error)?;
         Ok(Box::new(DaemonEventSubscription(stream)))
@@ -385,5 +390,55 @@ mod tests {
         assert_eq!(seen[2].1["confirmation_id"], "confirm-1");
         assert_eq!(seen[3].1["conversation_id"], "conversation-1");
         assert_eq!(seen[4].0, RpcMethod::ListTasks.as_str());
+    }
+
+    #[tokio::test]
+    async fn a_task_subscription_sends_a_filter_the_daemon_accepts() {
+        use koteli_protocol::frame::{recv_frame, send_frame};
+        use koteli_protocol::{
+            RequestEnvelope, ResponseEnvelope, RpcMethod, SubscribeParams, SubscribeResult,
+        };
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let daemon = tokio::spawn(async move {
+            let (mut control, _) = listener.accept().await.unwrap();
+            let status: RequestEnvelope =
+                serde_json::from_value(recv_frame(&mut control).await.unwrap().unwrap()).unwrap();
+            let result = serde_json::json!({
+                "running_tasks": 0, "queued_tasks": 0, "total_events": 0, "uptime_secs": 0
+            });
+            send_frame(&mut control, &ResponseEnvelope::ok(status.id, result))
+                .await
+                .unwrap();
+
+            let (mut events, _) = listener.accept().await.unwrap();
+            let request: RequestEnvelope =
+                serde_json::from_value(recv_frame(&mut events).await.unwrap().unwrap()).unwrap();
+            assert_eq!(request.method, RpcMethod::Subscribe.as_str());
+            let params: SubscribeParams = serde_json::from_value(request.params).unwrap();
+            // As the daemon does: an unreadable filter refuses the subscription.
+            let response = match params.filter.validate() {
+                Ok(()) => ResponseEnvelope::ok(
+                    request.id,
+                    serde_json::to_value(SubscribeResult {
+                        subscription_id: 1,
+                        start_cursor: 0,
+                    })
+                    .unwrap(),
+                ),
+                Err(error) => ResponseEnvelope::err(request.id, error),
+            };
+            send_frame(&mut events, &response).await.unwrap();
+            (control, events)
+        });
+
+        let gateway = DaemonGateway {
+            client: DaemonClient::connect_endpoint(endpoint).await.unwrap(),
+        };
+        let subscribed = gateway.subscribe_task(TaskId::new()).await;
+
+        assert!(subscribed.is_ok(), "{:?}", subscribed.err());
+        daemon.await.unwrap();
     }
 }

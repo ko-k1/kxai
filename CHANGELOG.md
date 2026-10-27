@@ -471,6 +471,10 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **`koteli-cli trace` and `log` accept task ids again** (`apps/cli/src/gateway/daemon.rs`): the
+  CLI parsed the id, printed it back as `task-<uuid>`, and subscribed with that string, which the
+  daemon refused as `invalid task subscription filter: UUID parsing failed`, whichever form was
+  typed. The event gateway now takes a `TaskId` and subscribes with `SubscribeFilter::task`.
 - **A finished agent stays finished in every graph** (`crates/graph/src/lib.rs`,
   `apps/kotelid/web/graph.js`): a step, tool call, or output a worker reported after its task
   ended (a sibling's failure ends the task mid-turn) turned its card from `failed` back to
