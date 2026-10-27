@@ -22,6 +22,7 @@ thiserror.workspace = true
 toml.workspace = true
 dotenvy.workspace = true
 uuid.workspace = true
+base64 = "0.22"
 
 [features]
 # Lets other crates' tests start a task as a delegating agent would

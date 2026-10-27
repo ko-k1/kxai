@@ -33,6 +33,7 @@ use session::{ChatSession, TurnAnnouncer};
 use tracing::warn;
 
 use crate::ApplicationBehaviorFactory;
+use crate::chat_tools::image;
 use crate::chat_tools::{ChatWorkspaceStore, TurnWorkspace, UndoTarget, turn_workspace};
 use crate::chat_undo::UndoStore;
 use crate::code_graph::{self, CodeGraphService};
@@ -413,6 +414,16 @@ impl ChatService {
         } else {
             workspace
         };
+        // WHY the turn's own backend: the profile that answers the turn is
+        // the one asked about the image, so a vision model needs no new key.
+        let image_tool = image::turn_tool(
+            permissions,
+            workspace.overlay().clone(),
+            resolved.backend.clone(),
+        );
+        let workspace = image_tool
+            .into_iter()
+            .fold(workspace, TurnWorkspace::with_tool);
         let delegated = coding_task::DelegatedWork::default();
         let progress = coding_task::ProgressSink::default();
         let delegation = self.coding_tasks.as_ref().and_then(|pipeline| {

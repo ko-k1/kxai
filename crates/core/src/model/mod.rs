@@ -80,6 +80,21 @@ pub struct Message {
     /// Stable source label used for trust wrapping and telemetry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    /// Images sent with a user message to a model that reads them.
+    ///
+    /// WHY: only a one-off request carries images (`describe_image`); chat
+    /// history stays text, so nothing persisted or on the wire grows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ImageInput>,
+}
+
+/// One image a user message carries to the model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageInput {
+    /// IANA media type, such as `image/png`.
+    pub media_type: String,
+    /// The image bytes, base64-encoded (standard alphabet, padded).
+    pub data: String,
 }
 
 impl Message {
@@ -100,6 +115,7 @@ impl Message {
             tool_calls: Vec::new(),
             trust: ContextTrust::UserInstruction,
             source: Some(source.into()),
+            images: Vec::new(),
         }
     }
 
@@ -123,6 +139,7 @@ impl Message {
             tool_calls,
             trust: ContextTrust::AssistantOutput,
             source: Some("assistant_response".into()),
+            images: Vec::new(),
         }
     }
 
@@ -138,6 +155,7 @@ impl Message {
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
             source: Some("tool_result".into()),
+            images: Vec::new(),
         }
     }
 
@@ -153,6 +171,7 @@ impl Message {
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
             source: Some(source.into()),
+            images: Vec::new(),
         }
     }
 
@@ -168,7 +187,14 @@ impl Message {
             tool_calls: Vec::new(),
             trust: ContextTrust::UntrustedData,
             source: Some("compacted_history".into()),
+            images: Vec::new(),
         }
+    }
+
+    /// This message with `images` attached; adapters send them only on user
+    /// messages.
+    pub fn with_images(self, images: Vec<ImageInput>) -> Self {
+        Self { images, ..self }
     }
 
     /// Return whether this message is a direct request from the user.
@@ -410,7 +436,7 @@ pub trait SamplingBackend: Send + Sync {
 
 #[cfg(test)]
 mod tests {
-    use super::{Message, MessageRole};
+    use super::{ImageInput, Message, MessageRole};
     use koteli_shared::context::ContextTrust;
 
     #[test]
@@ -429,5 +455,24 @@ mod tests {
         assert!(encoded.get("source").is_none());
         assert!(encoded.get("reasoning").is_none());
         assert!(encoded.get("tool_calls").is_none());
+        assert!(encoded.get("images").is_none());
+    }
+
+    #[test]
+    fn images_round_trip_only_when_present() {
+        let image = ImageInput {
+            media_type: "image/png".into(),
+            data: "iVBORw==".into(),
+        };
+        let message = Message::user("what is this?").with_images(vec![image.clone()]);
+        assert!(message.is_direct_user_request());
+
+        let encoded = serde_json::to_value(&message).unwrap();
+        assert_eq!(encoded["images"][0]["media_type"], "image/png");
+        let decoded: Message = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded.images, vec![image]);
+
+        let text_only = serde_json::to_value(Message::user("hi")).unwrap();
+        assert!(text_only.get("images").is_none(), "{text_only}");
     }
 }

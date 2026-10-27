@@ -353,6 +353,8 @@ pub fn chat_message_to_core(message: wire::ChatMessage) -> ChatMessage {
             .collect(),
         trust: message.trust,
         source: message.source,
+        // WHY: the wire carries text history only; images never cross it.
+        images: Vec::new(),
     }
 }
 

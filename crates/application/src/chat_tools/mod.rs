@@ -1,6 +1,7 @@
 //! Application-owned composition of interactive chat tools.
 
 pub(crate) mod coding_task;
+pub(crate) mod image;
 pub(crate) mod paths;
 
 use std::path::Path;
@@ -307,8 +308,9 @@ impl TurnTransaction for ReloadingTransaction {
 /// daemon runs them. They are built over the working tree with a host shell:
 /// neither choice changes a definition, and probing a sandbox or creating a
 /// store only to read definitions would be waste. A daemon adds more tools
-/// to its turns, so they are counted too: the code-graph tools under `read`,
-/// and `run_coding_task` for a grant that allows delegation.
+/// to its turns, so they are counted too: the code-graph tools and
+/// `describe_image` under `read`, and `run_coding_task` for a grant that
+/// allows delegation.
 pub fn tool_definitions(
     root_dir: &str,
     permissions: ToolPermissions,
@@ -332,6 +334,7 @@ pub fn tool_definitions(
                 .into_iter()
                 .flatten(),
         )
+        .chain(permissions.read.then(image::definition))
         .chain(coding_task::delegation_granted(permissions).then(coding_task::definition))
         .collect())
 }
@@ -585,6 +588,27 @@ mod tests {
 
         assert_eq!(graph_tools(true), 3);
         assert_eq!(graph_tools(false), 0, "the index reads the project");
+    }
+
+    #[test]
+    fn definitions_count_describe_image_under_read() {
+        let root = tempfile::tempdir().unwrap();
+        let root_text = root.path().to_string_lossy();
+        let offered = |read| {
+            let grant = ToolPermissions {
+                read,
+                write: true,
+                bash: false,
+                web: false,
+            };
+            tool_definitions(&root_text, grant)
+                .unwrap()
+                .iter()
+                .any(|def| def.name == "describe_image")
+        };
+
+        assert!(offered(true));
+        assert!(!offered(false), "looking at an image reads it");
     }
 
     #[test]

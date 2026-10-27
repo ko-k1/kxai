@@ -79,3 +79,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-27 | task | G2: dashboard canvas by keyboard and screen reader; fixed snapshot agents ignoring live events (D3 id mismatch); Phase 2 complete | used: L1, debug-issue, plan-change, verify-change | helped: L1 | misled: - | changed: L12
 - 2026-10-28 | task | TUI new-session page shows a muted bottom-right version label that brightens on hover and opens a centered About/support pane; gate passed | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-10-28 | task | Version label inset to one row up and two columns in from the new-session page's bottom-right corner; gate passed | used: verify-change | helped: - | misled: - | changed: -
+- 2026-10-28 | task | I1 describe_image built and verified live on a stub OpenAI-compatible model; plan drafted for I1+I2 | used: plan-change, verify-change | helped: - | misled: - | changed: -
