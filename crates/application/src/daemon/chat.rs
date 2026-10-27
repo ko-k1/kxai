@@ -136,6 +136,9 @@ pub struct AgentWorkspaceSettings {
     /// The configured `auto_compact_threshold`: the context-window fill
     /// percentage at which a turn warns its client.
     pub auto_compact_threshold: u8,
+    /// The configured `[image]` endpoint, or `None` when `create_image` is
+    /// not offered.
+    pub image_generation: Option<image::ImageGeneration>,
 }
 
 /// Resolve the workspace an agent turn asked for, refusing anything outside
@@ -421,8 +424,14 @@ impl ChatService {
             workspace.overlay().clone(),
             resolved.backend.clone(),
         );
+        let create_tool = image::create_turn_tool(
+            permissions,
+            workspace.overlay().clone(),
+            self.workspace.image_generation.as_ref(),
+        );
         let workspace = image_tool
             .into_iter()
+            .chain(create_tool)
             .fold(workspace, TurnWorkspace::with_tool);
         let delegated = coding_task::DelegatedWork::default();
         let progress = coding_task::ProgressSink::default();

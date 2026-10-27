@@ -4,6 +4,7 @@ mod anthropic;
 mod chat;
 mod gemini;
 mod http;
+pub mod image;
 mod offline;
 mod openai_compat;
 pub mod provider;

@@ -60,6 +60,8 @@ Turn and worker tool composition omits tools that are not authorized:
 - no `write`: no file-write or edit tool;
 - no `bash`: no `bash` shell tool;
 - `write` and `bash` together are required for `run_coding_task`;
+- `write` and `web` together, and a daemon `[image]` section, are required
+  for `create_image`;
 - no `web`: no `web_search` or `web_fetch`.
 
 Confirmation is not authorization. A user can confirm only a destructive tool
@@ -238,6 +240,13 @@ the checked addresses against DNS rebinding, bound redirects, and cap response
 size and time. Their output is third-party data and is labelled untrusted; it
 carries the same prompt-injection exposure described above. See
 [Web tools](web-tools.md).
+
+`create_image` sends its prompt to the `[image]` endpoint only, never to a
+host the model names. Its key comes only from an environment reference, and
+the daemon refuses a literal key in `koteli.toml`. An endpoint that answers
+with a URL is fetched without the key, and the answer is bounded (20 MiB) and
+must be a PNG. The tool is destructive, so every call, which costs money,
+goes through the same confirmation as other destructive calls.
 
 Review provider, endpoint, retention, and environment policy before using
 remote models with sensitive code.

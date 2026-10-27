@@ -170,11 +170,13 @@ are Future.
 Status: **Partial** — rewriting and document production run as recipes over
 `read_file`/`write_file` (see the non-code writing recipes in the
 conversational-agent docs); `describe_image` asks the turn's model about a
-workspace image; generating images is Future.
+workspace image, and `create_image` generates one through a configured
+`[image]` endpoint.
 
 - [x] `generate_document` — Produce structured markdown/text documents (recipe over `write_file`)
-- [ ] `create_image` — Generate or describe images: describing ships as
-  `describe_image` (daemon turns, read-gated); generating is Future
+- [x] `create_image` — Generate or describe images: `describe_image`
+  (read-gated) and `create_image` (write and web, with a daemon `[image]`
+  endpoint), both in daemon turns
 - [x] `transform_content` — Rewrite, translate, summarize (recipe over `read_file`/`write_file`)
 
 ### 3.3 Integration Tools

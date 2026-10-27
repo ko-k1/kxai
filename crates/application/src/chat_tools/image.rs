@@ -1,6 +1,8 @@
-//! `describe_image`: a chat turn asks its model what a workspace image shows.
+//! Image tools for chat turns: `describe_image` asks the turn's model what a
+//! workspace image shows, and `create_image` generates one into the
+//! workspace through the daemon's configured `[image]` endpoint.
 //!
-//! WHY a separate request: the image goes to the model once, in a request of
+//! WHY `describe_image` makes a separate request: the image goes to the model once, in a request of
 //! its own, and only the description returns to the turn. Chat history,
 //! the wire, and stored sessions stay text, and a long conversation never
 //! resends the image.
@@ -10,6 +12,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use base64::Engine as _;
+use koteli_core::model::image::{ImageGenerator, ImageRequest};
 use koteli_core::model::{Conversation, ImageInput, Message, SamplingBackend};
 use koteli_core::repository::{Repository, WorkspaceRepository};
 use koteli_core::tool::{Tool, ToolDef, ToolResult};
@@ -148,11 +151,125 @@ fn sniff_media_type(bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
+/// The daemon's configured image generator, shared by its turns.
+#[derive(Clone)]
+pub struct ImageGeneration(pub Arc<dyn ImageGenerator>);
+
+impl std::fmt::Debug for ImageGeneration {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ImageGeneration(..)")
+    }
+}
+
+/// The longest prompt `create_image` sends.
+const MAX_PROMPT_CHARS: usize = 4000;
+
+/// Generates one PNG into the turn's workspace.
+pub(crate) struct CreateImage {
+    repo: Arc<dyn Repository>,
+    generator: Arc<dyn ImageGenerator>,
+}
+
+impl CreateImage {
+    /// Write through `repo` (the turn's overlay, so the turn's commit and
+    /// `/undo` cover the file) with images from `generator`.
+    pub(crate) fn new(repo: Arc<dyn Repository>, generator: Arc<dyn ImageGenerator>) -> Self {
+        Self { repo, generator }
+    }
+}
+
+#[async_trait]
+impl Tool for CreateImage {
+    fn def(&self) -> ToolDef {
+        ToolDef {
+            name: "create_image".into(),
+            description: "Generate an image from a text prompt and save it as a PNG file in the workspace. Each call costs money and is confirmed by the user first. Overwrites an existing file at that path.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "prompt": { "type": "string", "description": format!("What the image should show (at most {MAX_PROMPT_CHARS} characters)") },
+                    "path": { "type": "string", "description": "Relative path of the PNG to write; must end in .png" },
+                    "size": { "type": "string", "description": "WIDTHxHEIGHT such as 1024x1024, or auto (default: the endpoint's default)" }
+                },
+                "required": ["prompt", "path"]
+            }),
+            // WHY destructive: it writes a file and spends money per call, so
+            // the human approves each one like any other destructive call.
+            is_destructive: true,
+        }
+    }
+
+    async fn call(&self, args: Value) -> ToolResult {
+        let prompt = args
+            .get("prompt")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        if prompt.is_empty() {
+            return ToolResult::Error("missing 'prompt' argument".into());
+        }
+        if prompt.chars().count() > MAX_PROMPT_CHARS {
+            return ToolResult::Error(format!(
+                "create_image error: the prompt is over {MAX_PROMPT_CHARS} characters"
+            ));
+        }
+        let Some(path) = args.get("path").and_then(Value::as_str) else {
+            return ToolResult::Error("missing 'path' argument".into());
+        };
+        if !path.to_ascii_lowercase().ends_with(".png") {
+            return ToolResult::Error(format!(
+                "create_image error: {path} must end in .png, the format generated"
+            ));
+        }
+        let size = args.get("size").and_then(Value::as_str).map(str::trim);
+        if let Some(size) = size.filter(|size| !is_valid_size(size)) {
+            return ToolResult::Error(format!(
+                "create_image error: size '{size}' is not WIDTHxHEIGHT or auto"
+            ));
+        }
+        let request = ImageRequest {
+            prompt: prompt.to_owned(),
+            size: size.map(str::to_owned),
+        };
+        let image = match self.generator.generate(request).await {
+            Ok(image) => image,
+            Err(error) => return ToolResult::Error(format!("create_image error: {error}")),
+        };
+        match self.repo.write_file(&PathBuf::from(path), &image).await {
+            Ok(()) => ToolResult::Text(format!("Created {path} ({} bytes, PNG).", image.len())),
+            Err(error) => ToolResult::Error(format!("create_image error: {error}")),
+        }
+    }
+}
+
+/// Whether `size` is `auto` or `WIDTHxHEIGHT` with 2–5 digit sides.
+fn is_valid_size(size: &str) -> bool {
+    let side =
+        |side: &str| (2..=5).contains(&side.len()) && side.bytes().all(|b| b.is_ascii_digit());
+    size == "auto"
+        || size
+            .split_once('x')
+            .is_some_and(|(w, h)| side(w) && side(h))
+}
+
+/// `create_image` for a turn, offered when the daemon has an `[image]`
+/// endpoint and the turn may both write (it saves a file) and use the web
+/// (it calls a remote service).
+pub(crate) fn create_turn_tool(
+    permissions: ToolPermissions,
+    overlay: Arc<WorkspaceRepository>,
+    generation: Option<&ImageGeneration>,
+) -> Option<Arc<dyn Tool>> {
+    let generation = generation.filter(|_| permissions.write && permissions.web)?;
+    Some(Arc::new(CreateImage::new(overlay, generation.0.clone())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use koteli_core::model::Response;
     use koteli_infrastructure::model::OfflineBackend;
+    use koteli_infrastructure::model::image::OfflineImageGenerator;
     use koteli_infrastructure::repository::WorkingTreeRepository;
     use koteli_shared::context::LlmUsage;
     use koteli_shared::error::{LLMError, ProviderErrorKind};
@@ -329,5 +446,149 @@ mod tests {
         for (bytes, expected) in cases {
             assert_eq!(sniff_media_type(bytes), expected, "{bytes:?}");
         }
+    }
+
+    /// Fails every generation, as an endpoint with a bad key does.
+    struct FailingGenerator;
+
+    #[async_trait]
+    impl ImageGenerator for FailingGenerator {
+        async fn generate(&self, _request: ImageRequest) -> Result<Vec<u8>, LLMError> {
+            Err(LLMError::provider_error(
+                "image",
+                ProviderErrorKind::Auth,
+                Some(401),
+                None,
+                "bad key",
+            ))
+        }
+    }
+
+    /// Records the request it was asked and returns the offline PNG.
+    struct RecordingGenerator(Mutex<Option<ImageRequest>>);
+
+    #[async_trait]
+    impl ImageGenerator for RecordingGenerator {
+        async fn generate(&self, request: ImageRequest) -> Result<Vec<u8>, LLMError> {
+            *self.0.lock().unwrap() = Some(request);
+            OfflineImageGenerator
+                .generate(ImageRequest {
+                    prompt: String::new(),
+                    size: None,
+                })
+                .await
+        }
+    }
+
+    #[tokio::test]
+    async fn create_image_writes_the_generated_png() {
+        let (root, repo) = workspace(&[]);
+        std::fs::create_dir(root.path().join("art")).unwrap();
+        let generator = Arc::new(RecordingGenerator(Mutex::new(None)));
+        let tool = CreateImage::new(repo, generator.clone());
+        assert!(tool.def().is_destructive);
+
+        let created = text(
+            tool.call(
+                json!({ "prompt": " a blue pixel ", "path": "art/pixel.png", "size": "1024x1024" }),
+            )
+            .await,
+        );
+
+        assert!(created.starts_with("Created art/pixel.png"), "{created}");
+        let written = std::fs::read(root.path().join("art/pixel.png")).unwrap();
+        assert!(written.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_eq!(
+            generator.0.lock().unwrap().take(),
+            Some(ImageRequest {
+                prompt: "a blue pixel".into(),
+                size: Some("1024x1024".into()),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn create_image_refuses_bad_arguments_before_spending() {
+        let (root, repo) = workspace(&[]);
+        let generator = Arc::new(RecordingGenerator(Mutex::new(None)));
+        let tool = CreateImage::new(repo, generator.clone());
+        let long = "x".repeat(MAX_PROMPT_CHARS + 1);
+        let cases = [
+            (json!({ "path": "a.png" }), "missing 'prompt'"),
+            (
+                json!({ "prompt": "  ", "path": "a.png" }),
+                "missing 'prompt'",
+            ),
+            (json!({ "prompt": long, "path": "a.png" }), "over 4000"),
+            (json!({ "prompt": "p" }), "missing 'path'"),
+            (
+                json!({ "prompt": "p", "path": "a.jpg" }),
+                "must end in .png",
+            ),
+            (
+                json!({ "prompt": "p", "path": "a.png", "size": "huge" }),
+                "not WIDTHxHEIGHT",
+            ),
+            (
+                json!({ "prompt": "p", "path": "a.png", "size": "1x1" }),
+                "not WIDTHxHEIGHT",
+            ),
+        ];
+        for (args, expected) in cases {
+            let message = error(tool.call(args).await);
+            assert!(message.contains(expected), "{expected}: {message}");
+        }
+        assert!(
+            generator.0.lock().unwrap().is_none(),
+            "nothing was generated"
+        );
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn create_image_writes_nothing_when_generation_fails_or_the_path_escapes() {
+        let (root, repo) = workspace(&[]);
+        let failing = CreateImage::new(repo.clone(), Arc::new(FailingGenerator));
+        let message = error(
+            failing
+                .call(json!({ "prompt": "p", "path": "a.png" }))
+                .await,
+        );
+        assert!(message.contains("bad key"), "{message}");
+        assert!(!root.path().join("a.png").exists());
+
+        let escaping = CreateImage::new(repo, Arc::new(OfflineImageGenerator));
+        let message = error(
+            escaping
+                .call(json!({ "prompt": "p", "path": "../outside.png" }))
+                .await,
+        );
+        assert!(message.starts_with("create_image error"), "{message}");
+        assert!(!root.path().parent().unwrap().join("outside.png").exists());
+    }
+
+    #[test]
+    fn a_turn_gets_create_image_only_with_write_web_and_an_endpoint() {
+        let (_root, repo) = workspace(&[]);
+        let overlay = Arc::new(WorkspaceRepository::new(repo));
+        let generation = ImageGeneration(Arc::new(OfflineImageGenerator));
+        let offered = |write, web, configured: bool| {
+            let permissions = ToolPermissions {
+                read: true,
+                write,
+                bash: false,
+                web,
+            };
+            create_turn_tool(
+                permissions,
+                overlay.clone(),
+                configured.then_some(&generation),
+            )
+            .map(|tool| tool.def().name)
+        };
+        assert_eq!(offered(true, true, true).as_deref(), Some("create_image"));
+        assert_eq!(offered(false, true, true), None);
+        assert_eq!(offered(true, false, true), None);
+        assert_eq!(offered(true, true, false), None);
     }
 }

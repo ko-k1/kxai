@@ -80,3 +80,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-28 | task | TUI new-session page shows a muted bottom-right version label that brightens on hover and opens a centered About/support pane; gate passed | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-10-28 | task | Version label inset to one row up and two columns in from the new-session page's bottom-right corner; gate passed | used: verify-change | helped: - | misled: - | changed: -
 - 2026-10-28 | task | I1 describe_image built and verified live on a stub OpenAI-compatible model; plan drafted for I1+I2 | used: plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-10-28 | task | I2 create_image built with [image] config; verified live on a stub images endpoint; images plan complete | used: plan-change, verify-change | helped: - | misled: - | changed: -
