@@ -11,7 +11,7 @@ reading_order: 4
 
 Status: **Current bounded TUI, web dashboard, and GUI graphs with steering,
 per session ([ADR-0012](../adr/0012-sessions-own-orchestration.md)), and a
-daemon-owned graph served as snapshots that the TUI and GUI start from** as of
+daemon-owned graph served as snapshots that every client starts from** as of
 2026-10-27.
 
 ## Concept
@@ -148,7 +148,13 @@ detail arrives right after those events and covers every one of them;
 detail's `next_cursor` that arrive afterwards. A detail behind the relay is
 refused (open the pane again). The pane says it is loading until then.
 Against a daemon without the graph API, both rebuild their graph from the
-retained journal as before. The dashboard still does that (below).
+retained journal as before.
+
+The dashboard does the same in JavaScript (`loadSnapshot`, `applyEventAt`,
+`loadDetail` in `graph.js`), with one difference: its history request and
+its SSE stream are separate connections, so the page keeps the events that
+arrive while a history loads and applies them to that agent afterwards,
+past those the history already holds.
 
 ## Sessions
 
@@ -286,13 +292,16 @@ Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
   reopening it or offering steering;
 - a node's title is its task's description, cut from the middle so sibling
   workers stay distinct, and falls back to the node label;
-- the page subscribes from cursor 0 and rebuilds the graph from the daemon's
-  retained history (4096 events); when the journal has dropped older events
-  it replays from the oldest one still kept. Reconnects resume after the
-  last delivered event;
-- the graph retains at most 256 nodes, 100 thinking steps per node, and 100
-  tool calls per node, as the TUI does, but does not yet bound the text of a
-  node's pane.
+- the page starts from the daemon's graph (`GET /api/graph`) and subscribes
+  from its `next_cursor`; an agent's pane loads its history when it opens
+  ([the daemon's graph](#the-daemons-graph)). Reconnects resume after the
+  last delivered event; a history gap starts over from a fresh snapshot.
+  Should the snapshot fail, the page subscribes from cursor 0 and rebuilds
+  the graph from the retained history (4096 events), replaying once from the
+  oldest event still kept;
+- the graph retains at most 256 nodes, 100 thinking steps and 100 tool calls
+  per node, and per node a timeline of at most 300 entries and 256 KiB of
+  text, as the TUI does.
 
 Each browser tab builds its own graph and keeps its own card positions.
 

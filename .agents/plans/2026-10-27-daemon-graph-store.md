@@ -1,6 +1,6 @@
 # The daemon keeps the agent graph
 
-Status: in progress — 2026-10-27
+Status: complete — 2026-10-27
 
 ## Goal
 
@@ -159,3 +159,16 @@ including the agents whose spawn left the journal.
   step the timeline leaves out (the card's count and latest line win). Not
   live: the GUI (reducer and gateway tests instead) and the older-daemon
   fallback (fake-daemon tests). Next: D3.
+- 2026-10-27 — D2 merged (#58). D3 built on `feat/web-graph-snapshot`:
+  `graph.js` gains `loadSnapshot`, `applyEventAt`, `loadDetail`, and the
+  card helpers, and bounds a timeline's text as the Rust graph does. Change
+  from the draft: the page's history request and SSE stream are separate
+  connections, so it keeps the events seen while a history loads and
+  applies them to that agent alone afterwards; a gap starts over from a
+  fresh snapshot instead of skipping ahead. Verified: bun 53 (3 new), full
+  gate. Live, on the scratch daemon with the delegating fake model, in
+  headless Chromium: the session listed, four cards from the snapshot with
+  step and tool counts, a worker's pane said it was loading and then showed
+  its whole history; the only page error was the existing
+  `/favicon.ico` 404. Not live: the gap restart and the snapshot-failure
+  fallback. The plan is complete.

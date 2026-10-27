@@ -14,6 +14,12 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **The dashboard starts from the daemon's graph** (`apps/kotelid/web/graph.js`,
+  `apps/kotelid/web/index.html`): the page loads `GET /api/graph` and connects SSE at its
+  `next_cursor`; opening an agent's pane loads its history from `GET /api/graph/nodes/{id}`, and
+  the events that arrive meanwhile are applied to it afterwards. A history gap starts over from a
+  fresh snapshot instead of skipping ahead. The page's graph now also bounds a node's timeline to
+  256 KiB of text, keeping the task prompt.
 - **The TUI and GUI start from the daemon's graph** (`apps/tui/src/daemon/`,
   `apps/gui/src/gateway.rs`, `crates/graph/src/snapshot.rs`): on connect they take
   `graph.snapshot` and subscribe from its `next_cursor`, so every agent the daemon kept is shown,
