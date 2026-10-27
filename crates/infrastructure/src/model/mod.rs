@@ -13,7 +13,9 @@ mod usage;
 
 pub use self::chat::SamplingChatBackend;
 pub use self::offline::OfflineBackend;
-pub use koteli_core::model::{Conversation, Message, MessageRole, Response, SamplingBackend};
+pub use koteli_core::model::{
+    Conversation, ImageInput, Message, MessageRole, Response, SamplingBackend,
+};
 use serde::Deserialize;
 
 /// Deserialize a `Default` value tolerantly: missing **or explicit `null`** yields

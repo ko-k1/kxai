@@ -90,7 +90,7 @@ impl OpenAiCompatibleBackend {
         if let Some(system) = &conversation.system_prompt {
             messages.push(Message {
                 role: "system".into(),
-                content: system.clone(),
+                content: system.clone().into(),
                 reasoning_content: None,
                 reasoning_details: None,
                 tool_call_id: None,
@@ -121,7 +121,7 @@ impl OpenAiCompatibleBackend {
             };
             messages.push(Message {
                 role: role.to_string(),
-                content: msg.content.clone(),
+                content: openai_content(msg),
                 reasoning_content: (is_assistant
                     && !msg.tool_calls.is_empty()
                     && !msg.reasoning.is_empty())
@@ -209,10 +209,30 @@ struct OpenAiFunctionDef {
     parameters: serde_json::Value,
 }
 
+/// A message's `content`: a plain string, or text and image parts when the
+/// message carries images.
+///
+/// WHY: a text-only message keeps the plain string, so every request without
+/// images is byte-identical to before and providers without vision never see
+/// the array form.
+fn openai_content(message: &super::Message) -> serde_json::Value {
+    if message.images.is_empty() {
+        return message.content.clone().into();
+    }
+    let mut parts = vec![serde_json::json!({ "type": "text", "text": message.content })];
+    parts.extend(message.images.iter().map(|image| {
+        serde_json::json!({
+            "type": "image_url",
+            "image_url": { "url": format!("data:{};base64,{}", image.media_type, image.data) },
+        })
+    }));
+    serde_json::Value::Array(parts)
+}
+
 #[derive(Serialize)]
 struct Message {
     role: String,
-    content: String,
+    content: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     reasoning_content: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1227,6 +1247,35 @@ mod usage_tests {
         assert!(body["messages"][0].get("tool_call_id").is_none(), "{body}");
         assert_eq!(body["messages"][1]["tool_call_id"], "call_1");
         assert!(body.get("stream").is_none(), "{body}");
+    }
+
+    #[test]
+    fn user_images_become_data_url_parts_and_text_stays_a_string() {
+        let backend = zen_backend(&"127.0.0.1:1".parse().unwrap(), "openai");
+        let image = crate::model::ImageInput {
+            media_type: "image/png".into(),
+            data: "AAAA".into(),
+        };
+        let conversation = Conversation::new(
+            Some("system".into()),
+            vec![
+                crate::model::Message::user("what is this?").with_images(vec![image]),
+                crate::model::Message::user("plain"),
+            ],
+            0,
+        );
+
+        let body = serde_json::to_value(backend.chat_request(&conversation, false)).unwrap();
+
+        assert_eq!(body["messages"][0]["content"], "system");
+        let parts = &body["messages"][1]["content"];
+        assert_eq!(
+            parts[0],
+            serde_json::json!({"type": "text", "text": "what is this?"})
+        );
+        assert_eq!(parts[1]["type"], "image_url");
+        assert_eq!(parts[1]["image_url"]["url"], "data:image/png;base64,AAAA");
+        assert_eq!(body["messages"][2]["content"], "plain");
     }
 
     #[test]

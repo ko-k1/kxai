@@ -423,12 +423,29 @@ fn convert_messages(msgs: &[super::Message]) -> Vec<AnthropicMessage> {
     for m in msgs {
         match m.role {
             MessageRole::User => {
+                // WHY: Anthropic reads an image best when it comes before
+                // the question about it.
+                let mut content: Vec<serde_json::Value> = m
+                    .images
+                    .iter()
+                    .map(|image| {
+                        serde_json::json!({
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": image.media_type,
+                                "data": image.data,
+                            },
+                        })
+                    })
+                    .collect();
+                content.push(serde_json::json!({
+                    "type": "text",
+                    "text": m.content,
+                }));
                 result.push(AnthropicMessage {
                     role: "user".into(),
-                    content: vec![serde_json::json!({
-                        "type": "text",
-                        "text": m.content,
-                    })],
+                    content,
                 });
             }
             MessageRole::Assistant => {
@@ -789,6 +806,30 @@ mod usage_tests {
         });
         let replay = serde_json::to_value(convert_messages(&[message])).unwrap();
         assert_eq!(replay[0]["content"][0], redacted);
+    }
+
+    #[test]
+    fn user_images_come_before_the_text_as_base64_blocks() {
+        let image = crate::model::ImageInput {
+            media_type: "image/png".into(),
+            data: "AAAA".into(),
+        };
+        let messages = serde_json::to_value(convert_messages(&[
+            crate::model::Message::user("what is this?").with_images(vec![image]),
+            crate::model::Message::user("plain"),
+        ]))
+        .unwrap();
+
+        let content = &messages[0]["content"];
+        assert_eq!(
+            content[0],
+            serde_json::json!({
+                "type": "image",
+                "source": {"type": "base64", "media_type": "image/png", "data": "AAAA"}
+            })
+        );
+        assert_eq!(content[1]["text"], "what is this?");
+        assert_eq!(messages[1]["content"].as_array().unwrap().len(), 1);
     }
 
     #[test]

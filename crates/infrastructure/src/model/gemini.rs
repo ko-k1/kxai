@@ -69,7 +69,15 @@ impl GeminiBackend {
         let mut call_names = HashMap::new();
         for message in conversation.messages {
             let (role, parts) = match message.role {
-                MessageRole::User => ("user", vec![serde_json::json!({ "text": message.content })]),
+                MessageRole::User => {
+                    let mut parts = vec![serde_json::json!({ "text": message.content })];
+                    parts.extend(message.images.iter().map(|image| {
+                        serde_json::json!({
+                            "inlineData": { "mimeType": image.media_type, "data": image.data },
+                        })
+                    }));
+                    ("user", parts)
+                }
                 MessageRole::Assistant => {
                     for call in &message.tool_calls {
                         call_names.insert(call.id.clone(), call.name.clone());
@@ -672,6 +680,40 @@ mod usage_tests {
         assert_eq!(body["systemInstruction"]["parts"][0]["text"], "system");
         assert_eq!(body["contents"][0]["role"], "user");
         assert!(body.get("generation_config").is_none());
+    }
+
+    #[test]
+    fn user_images_follow_the_text_as_inline_data() {
+        let backend = GeminiBackend::new(GeminiConfig {
+            base_url: "http://localhost".into(),
+            api_key: "test".into(),
+            model: "gemini-2.5-flash".into(),
+            max_tokens: 4000,
+            temperature: None,
+        })
+        .unwrap();
+        let image = crate::model::ImageInput {
+            media_type: "image/png".into(),
+            data: "AAAA".into(),
+        };
+        let body = serde_json::to_value(
+            backend
+                .request(Conversation::new(
+                    None,
+                    vec![crate::model::Message::user("what is this?").with_images(vec![image])],
+                    0,
+                ))
+                .unwrap(),
+        )
+        .unwrap();
+
+        let parts = &body["contents"][0]["parts"];
+        assert_eq!(parts[0]["text"], "what is this?");
+        assert_eq!(
+            parts[1],
+            serde_json::json!({"inlineData": {"mimeType": "image/png", "data": "AAAA"}})
+        );
+        assert_eq!(parts.as_array().unwrap().len(), 2);
     }
 
     #[test]
