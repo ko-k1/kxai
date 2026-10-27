@@ -133,7 +133,9 @@ announced it. It lives in daemon memory and is not persisted.
 - `complete` is false when the fold missed events (the journal no longer
   held them when it got there), so some agents may lack steps or be absent.
 - Sessions and their titles come from the task list, read per request.
-- The bounds are the clients': 256 nodes (the oldest dropped first), 100
+- The bounds are the clients': 256 nodes (the oldest done or failed node
+  dropped first, so running agents and those waiting for a human stay; the
+  oldest of all only when every node is live), 100
   thinking steps and 100 tool calls per node, and per node a timeline of at
   most 300 entries and 256 KiB of text, the oldest dropped first except the
   task prompt, which names the worker.
@@ -235,8 +237,9 @@ for selection and panes, `graph/canvas.rs` for geometry in cells,
   instead: the retained history rebuilds the graph, and only later events
   refresh the task list, count tokens, and reach the event log. When older
   history is gone it resumes once at the oldest kept event;
-- the graph retains at most 256 nodes, 100 thinking steps, 100 tool calls,
-  and 300 pane entries holding at most 256 KiB of text per node.
+- the graph retains at most 256 nodes (finished ones dropped first), 100
+  thinking steps, 100 tool calls, and 300 pane entries holding at most
+  256 KiB of text per node.
 
 ### Web Dashboard
 
@@ -299,8 +302,8 @@ Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
   Should the snapshot fail, the page subscribes from cursor 0 and rebuilds
   the graph from the retained history (4096 events), replaying once from the
   oldest event still kept;
-- the graph retains at most 256 nodes, 100 thinking steps and 100 tool calls
-  per node, and per node a timeline of at most 300 entries and 256 KiB of
+- the graph retains at most 256 nodes (finished ones dropped first), 100
+  thinking steps and 100 tool calls per node, and per node a timeline of at most 300 entries and 256 KiB of
   text, as the TUI does.
 
 Each browser tab builds its own graph and keeps its own card positions.

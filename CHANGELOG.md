@@ -332,6 +332,10 @@
   gains the daemon's `http_port` for it.
 
 ### Changed
+- **A full agent graph keeps its live agents** (`crates/graph/src/lib.rs`,
+  `apps/kotelid/web/graph.js`): at 256 nodes the daemon's graph and every client's drop the oldest
+  done or failed agent instead of the oldest one, so a long-lived daemon keeps running agents and
+  those waiting for a human. Only a graph of live agents still drops its oldest.
 - **One agent graph model for the Rust clients** (`crates/graph`, `apps/tui/src/model/graph.rs`):
   the TUI's agent nodes, session roots, event handling, and tree placement move into the pure
   `koteli-graph` crate, for the GUI's graph to share. The TUI behaves as before.
