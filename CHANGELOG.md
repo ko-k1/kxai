@@ -471,6 +471,10 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **`koteli-cli trace` and `log` refuse an unknown task** (`apps/cli/src/commands/trace.rs`): a
+  task id the daemon doesn't know (a typo, or another daemon's task) never sends an event, so the
+  command waited forever. They now ask the daemon for the task first and fail with
+  `task … not found` (exit 2), as `task status` does.
 - **`koteli-cli trace` and `log` show a finished task** (`apps/cli/src/gateway/daemon.rs`,
   `apps/cli/src/commands/trace.rs`, `apps/cli/src/output/events.rs`): they subscribed at the
   live tail, so a task that had already ended printed nothing and the command waited forever. They

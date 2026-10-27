@@ -6,7 +6,7 @@ use koteli_shared::id::TaskId;
 
 use crate::commands::ids::parse_task_id;
 use crate::error::{CliError, CliResult};
-use crate::gateway::{DaemonGateway, EventGateway};
+use crate::gateway::{DaemonGateway, EventGateway, TaskGateway};
 use crate::output::events::{format_event_message as display_event, is_terminal_event};
 use crate::output::format::OutputFormat;
 
@@ -22,16 +22,36 @@ pub struct LogCommand {
 
 pub async fn handle_trace(args: TraceCommand, output: OutputFormat) -> CliResult<()> {
     let task_id = parse_task_id(&args.task_id)?;
-    let gateway = DaemonGateway::connect_current_dir().await?;
+    let mut gateway = DaemonGateway::connect_current_dir().await?;
     let mut stdout = std::io::stdout().lock();
-    stream_task_events(&gateway, task_id, StreamMode::Trace, output, &mut stdout).await
+    follow_task(
+        &mut gateway,
+        task_id,
+        StreamMode::Trace,
+        output,
+        &mut stdout,
+    )
+    .await
 }
 
 pub async fn handle_log(args: LogCommand, output: OutputFormat) -> CliResult<()> {
     let task_id = parse_task_id(&args.task_id)?;
-    let gateway = DaemonGateway::connect_current_dir().await?;
+    let mut gateway = DaemonGateway::connect_current_dir().await?;
     let mut stdout = std::io::stdout().lock();
-    stream_task_events(&gateway, task_id, StreamMode::Log, output, &mut stdout).await
+    follow_task(&mut gateway, task_id, StreamMode::Log, output, &mut stdout).await
+}
+
+/// Streams a task the daemon knows. WHY ask first: an unknown task never
+/// sends an event, so its subscription would wait forever.
+async fn follow_task(
+    gateway: &mut (impl TaskGateway + EventGateway),
+    task_id: TaskId,
+    mode: StreamMode,
+    output_format: OutputFormat,
+    output: &mut impl Write,
+) -> CliResult<()> {
+    gateway.get_task(&task_id).await?;
+    stream_task_events(gateway, task_id, mode, output_format, output).await
 }
 
 #[derive(Clone, Copy)]
@@ -184,6 +204,99 @@ mod tests {
             reasoning: None,
             parent_id: None,
         }
+    }
+
+    /// A daemon that knows at most one task; subscribing to another is a
+    /// test failure, since that subscription would never end.
+    struct OneTaskDaemon {
+        known: Option<TaskId>,
+        records: Vec<EventRecord>,
+    }
+
+    #[async_trait]
+    impl TaskGateway for OneTaskDaemon {
+        async fn list_tasks(&mut self) -> CliResult<Vec<koteli_protocol::TaskSummary>> {
+            unreachable!("trace lists no tasks")
+        }
+
+        async fn get_task(&mut self, task_id: &TaskId) -> CliResult<koteli_protocol::TaskSummary> {
+            if self.known != Some(*task_id) {
+                return Err(CliError::InvalidInput(format!("task {task_id} not found")));
+            }
+            Ok(koteli_protocol::TaskSummary {
+                id: task_id.to_string(),
+                description: "tidy".into(),
+                kind: "implement".into(),
+                state: "Running".into(),
+                created_at: "now".into(),
+                session: None,
+                parent_id: None,
+            })
+        }
+
+        async fn cancel_task(&mut self, _task_id: &TaskId) -> CliResult<()> {
+            unreachable!("trace cancels nothing")
+        }
+
+        async fn retry_task(&mut self, _task_id: &TaskId) -> CliResult<()> {
+            unreachable!("trace retries nothing")
+        }
+    }
+
+    #[async_trait]
+    impl EventGateway for OneTaskDaemon {
+        async fn subscribe_task(
+            &self,
+            task_id: TaskId,
+        ) -> CliResult<Box<dyn EventSubscription + Send>> {
+            assert_eq!(self.known, Some(task_id), "subscribed to an unknown task");
+            Ok(Box::new(FakeSubscription {
+                records: self.records.clone().into(),
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_task_fails_at_once_instead_of_waiting_for_events() {
+        for mode in [StreamMode::Trace, StreamMode::Log] {
+            let mut daemon = OneTaskDaemon {
+                known: None,
+                records: Vec::new(),
+            };
+            let mut output = Vec::new();
+
+            let result = follow_task(
+                &mut daemon,
+                TaskId::new(),
+                mode,
+                OutputFormat::Text,
+                &mut output,
+            )
+            .await;
+
+            assert!(
+                matches!(&result, Err(CliError::InvalidInput(message)) if message.contains("not found")),
+                "{result:?}"
+            );
+            assert!(output.is_empty());
+        }
+
+        let task_id = TaskId::new();
+        let mut daemon = OneTaskDaemon {
+            known: Some(task_id),
+            records: vec![record(Event::TaskCompleted(task_id, Ok(())))],
+        };
+        let mut output = Vec::new();
+        follow_task(
+            &mut daemon,
+            task_id,
+            StreamMode::Trace,
+            OutputFormat::Text,
+            &mut output,
+        )
+        .await
+        .unwrap();
+        assert!(String::from_utf8(output).unwrap().contains("completed"));
     }
 
     #[tokio::test]
