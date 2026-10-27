@@ -98,6 +98,20 @@ pub fn on_key(app: &mut App, key: &crossterm::event::KeyEvent) -> bool {
         .map_or(80, |render| render.input_width);
     let chat = app.chat_model_mut().unwrap();
 
+    if chat.show_about {
+        // The About pane is modal: it closes on Esc, Enter, or q, gives way
+        // to Help on F1, and swallows everything else.
+        match key.code {
+            KeyCode::F(1) => {
+                chat.show_about = false;
+                chat.show_help = true;
+            }
+            KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => chat.show_about = false,
+            _ => {}
+        }
+        return false;
+    }
+
     if chat.pending_confirmation.is_some() {
         return handle_confirmation_key(chat, key);
     }
@@ -555,6 +569,32 @@ pub fn on_mouse(app: &mut App, ev: &crossterm::event::MouseEvent) {
         return;
     }
 
+    // Any click closes the About pane, like the help hint says.
+    if let Some(chat) = app.chat_model_mut()
+        && matches!(ev.kind, MouseEventKind::Down(_))
+        && chat.show_about
+    {
+        chat.show_about = false;
+        return;
+    }
+
+    let on_version = focused_tab_id
+        .and_then(|tab_id| app.render.chat_panes.get(&tab_id))
+        .and_then(|render| render.version_area)
+        .is_some_and(|area| area.contains(pos));
+    if matches!(ev.kind, MouseEventKind::Down(MouseButton::Left))
+        && on_version
+        && let Some(chat) = app.chat_model_mut()
+    {
+        chat.show_about = true;
+        chat.show_help = false;
+        chat.show_session_picker = false;
+        chat.show_agent_picker = false;
+        chat.show_theme_picker = false;
+        chat.theme_picker_items.clear();
+        return;
+    }
+
     let target_tab = match ev.kind {
         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => pane_id,
         MouseEventKind::Down(_) | MouseEventKind::Drag(_) => app
@@ -798,6 +838,96 @@ mod tests {
         for row in 2..7 {
             assert!(!changed_preference(off, row).ui.developer_mode, "row {row}");
         }
+    }
+
+    #[test]
+    fn the_new_session_version_label_brightens_on_hover_and_opens_about() {
+        use crate::theme::theme;
+        use crossterm::event::{
+            KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+        };
+        use ratatui::{
+            Terminal, backend::TestBackend, buffer::Buffer, layout::Position, style::Modifier,
+        };
+
+        fn draw(app: &mut App) -> Buffer {
+            let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+            terminal
+                .draw(|f| crate::view::draw(f, app))
+                .unwrap()
+                .buffer
+                .clone()
+        }
+        fn text(buffer: &Buffer) -> String {
+            (0..buffer.area.height)
+                .map(|y| {
+                    (0..buffer.area.width)
+                        .map(|x| buffer[(x, y)].symbol())
+                        .collect::<String>()
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        }
+        fn mouse(app: &mut App, kind: MouseEventKind, pos: Position) {
+            on_mouse(
+                app,
+                &MouseEvent {
+                    kind,
+                    column: pos.x,
+                    row: pos.y,
+                    modifiers: KeyModifiers::NONE,
+                },
+            );
+        }
+
+        let root = test_root("version-label");
+        let mut app = test_app(&root);
+        let label = concat!("v", env!("CARGO_PKG_VERSION"));
+
+        let buffer = draw(&mut app);
+        let tab = app.chat_workspace().unwrap().focused_tab_id();
+        let area = app.render.chat_panes[&tab]
+            .version_area
+            .expect("a new session page with room shows the version");
+        let at = Position::new(area.x, area.y);
+        let row: String = (area.x..area.x + area.width)
+            .map(|x| buffer[(x, area.y)].symbol())
+            .collect();
+        assert_eq!(row, label);
+        assert_eq!(buffer[(at.x, at.y)].fg, theme().muted);
+
+        mouse(&mut app, MouseEventKind::Moved, at);
+        let buffer = draw(&mut app);
+        assert_eq!(buffer[(at.x, at.y)].fg, theme().text);
+        assert!(buffer[(at.x, at.y)].modifier.contains(Modifier::BOLD));
+
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), at);
+        assert!(app.chat_model().unwrap().show_about);
+        let screen = text(&draw(&mut app));
+        assert!(screen.contains(" About "), "{screen}");
+        assert!(screen.contains("https://github.com/ko-k1/kxai/issues"));
+
+        // Typing goes nowhere while the pane is open; Esc closes it.
+        on_key(
+            &mut app,
+            &KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE),
+        );
+        assert!(app.chat_model().unwrap().input.is_empty());
+        on_key(&mut app, &KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(!app.chat_model().unwrap().show_about);
+
+        // A click anywhere closes it too.
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), at);
+        assert!(app.chat_model().unwrap().show_about);
+        mouse(
+            &mut app,
+            MouseEventKind::Down(MouseButton::Left),
+            Position::new(1, 1),
+        );
+        assert!(!app.chat_model().unwrap().show_about);
+        assert!(!text(&draw(&mut app)).contains(" About "));
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     fn status_rows(app: &mut App) -> Vec<String> {
