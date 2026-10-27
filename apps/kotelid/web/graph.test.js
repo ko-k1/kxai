@@ -729,3 +729,53 @@ describe("the daemon's graph", () => {
     expect(node.timeline[0]).toEqual({ kind: 'message', role: 'task', text: 'task: tidy' });
   });
 });
+
+describe('accessibility', () => {
+  const SESSION = '0193aaaa-0000-7000-8000-000000000001';
+  const OTHER = '0193bbbb-0000-7000-8000-000000000002';
+  const TASK_B = '22222222-2222-2222-2222-222222222222';
+  const task = (id, session) => ({
+    id: `task-${id}`, description: `task ${id}`, kind: 'implement', state: 'Running',
+    created_at: '2026-10-24T00:00:00Z', session, parent_id: null,
+  });
+
+  test('tree order walks each root and then its subtrees, not arrival order', () => {
+    const graph = createGraph();
+    spawn(graph, 'coordinator');
+    spawn(graph, 'w1', 'coordinator');
+    spawn(graph, 'other', null, TASK_B);
+    spawn(graph, 'w2', 'coordinator');
+    const tasks = [task(TASK_A, SESSION), task(TASK_B, OTHER)];
+    const view = layout(graph, null, tasks);
+    expect(view.nodes.map(p => p.node.id)).toEqual(
+      [`session:${SESSION}`, `session:${OTHER}`, 'coordinator', 'w1', 'other', 'w2']);
+    expect(KoteliGraph.treeOrder(view)).toEqual(
+      [`session:${SESSION}`, 'coordinator', 'w1', 'w2', `session:${OTHER}`, 'other']);
+  });
+
+  test('tree order keeps every card once, cycles included', () => {
+    const view = {
+      nodes: ['a', 'b', 'c'].map(id => ({ node: { id } })),
+      edges: [{ from: 'a', to: 'b' }, { from: 'b', to: 'a' }, { from: 'c', to: 'gone' }],
+    };
+    expect(KoteliGraph.treeOrder(view)).toEqual(['c', 'a', 'b']);
+  });
+
+  test('a wait for a human is reported once, and again after it ends', () => {
+    const graph = createGraph();
+    spawn(graph, 'w');
+    const waiting = new Set();
+    expect(KoteliGraph.newWaits(graph, waiting)).toEqual([]);
+    applyEvent(graph, 'AgentNodeControl', { id: 'w', mode: 'awaiting' });
+    expect(KoteliGraph.newWaits(graph, waiting).map(node => node.id)).toEqual(['w']);
+    applyEvent(graph, 'AgentNodeControl', { id: 'w', mode: 'paused' });
+    expect(KoteliGraph.newWaits(graph, waiting)).toEqual([]);
+    applyEvent(graph, 'AgentNodeControl', { id: 'w', mode: 'running' });
+    expect(KoteliGraph.newWaits(graph, waiting)).toEqual([]);
+    applyEvent(graph, 'AgentNodeControl', { id: 'w', mode: 'awaiting' });
+    expect(KoteliGraph.newWaits(graph, waiting).map(node => node.id)).toEqual(['w']);
+    applyEvent(graph, 'TaskFailed', [TASK_A, 'broke']);
+    expect(KoteliGraph.newWaits(graph, waiting)).toEqual([]);
+    expect(waiting.size).toBe(0);
+  });
+});
