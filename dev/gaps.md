@@ -87,10 +87,10 @@ and is no longer tracked.
 | `AgentNodeToolCall` event | 🟢 Done | Published per tool execution and carries `task_id` for task filters. |
 | `AgentNodeOutput` event | 🟢 Done | Published on agent completion and carries `task_id` for task filters. |
 | `Mode::Graph` in koteli | 🟢 Done | Canvas of draggable agent cards with ports and wires, mouse and key panning, and an agent pane that steers workers. Starts from the daemon's graph snapshot on each connect and loads an agent's history when its pane opens; rebuilt from the retained history against an older daemon. |
-| Web dashboard canvas/SVG graph | 🟢 Done | Draggable agent cards with ports and wires on a pannable, zoomable canvas, per task and across tasks; an agent pane that steers workers; live over SSE, rebuilt from retained history on load. |
+| Web dashboard canvas/SVG graph | 🟢 Done | Draggable agent cards with ports and wires on a pannable, zoomable canvas, per task and across tasks; an agent pane that loads the agent's history and steers workers; starts from the daemon's graph snapshot and goes on live over SSE. |
 | Agent steering (ask, interrupt, take control) | 🟢 Done | `agent.steer` and `POST /api/agents/{id}/steer`; workers act at tool-loop boundaries; the web, TUI, and GUI agent panes drive it; the CLI cannot steer; coordinators ignore steering. |
 | gpui graph view in koteli-gui | 🟢 Done | The GUI draws the overview, session, and task graphs from `koteli-graph` with movable, collapsible cards, pan, keys, and an agent pane that steers workers; no zoom. |
-| AgentNodeStore (in-memory graph state) | 🟡 Partial | `koteli-graph` is one Rust model of agent nodes, sessions, and tree placement; the daemon keeps one for its whole life and serves it (`graph.snapshot`, `graph.node`, `GET /api/graph`, `/api/graph/nodes/{id}`), and the TUI and the GUI start from its snapshot. The web keeps its own JS model, still rebuilds it from the retained journal, and does not bound pane text. Not persisted across daemon restarts. |
+| AgentNodeStore (in-memory graph state) | 🟡 Partial | `koteli-graph` is one Rust model of agent nodes, sessions, and tree placement; the daemon keeps one for its whole life and serves it (`graph.snapshot`, `graph.node`, `GET /api/graph`, `/api/graph/nodes/{id}`), and the TUI, the GUI, and the dashboard start from its snapshot. The dashboard keeps its own JS fold of live events (`graph.js`), mirroring the Rust rules by hand. Not persisted across daemon restarts. |
 | Expandable detail panels | 🟢 Done | TUI, web, and GUI cards collapse and open an agent pane. |
 | Live arrow-key navigation | 🟢 Done | TUI selects with j/k and moves cards with H/J/K/L; web and GUI cards are reached with Tab, opened with Enter, and moved with arrow keys. |
 
@@ -179,7 +179,7 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 |-----------|--------|---------|
 | `tracing` spans + structured logging | 🟢 Done | INFO/ERROR spans at key lifecycle points. |
 | Daemon HTTP dashboard | 🟢 Done | SPA with session list, task list + detail, and the agent canvas; no task creation (ADR-0012). |
-| Agent tree visualization | 🟡 Partial | The TUI, web, and GUI render live per-session and per-task node graphs; the daemon keeps the canonical graph, which the TUI and GUI start from; the web does not yet. |
+| Agent tree visualization | 🟡 Partial | The TUI, web, and GUI render live per-session and per-task node graphs; every client starts from the daemon's canonical graph; accessibility and large-graph behavior remain. |
 | Per-agent metrics (tokens, latency, etc.) | 🟡 Partial | The TUI, web, and GUI graphs show each agent's model calls, tokens, model, and run time from `LLMCallCompleted` and `AIThinkCompleted` ([node graph](../docs/operations/node-graph.md#agent-metrics)). No aggregation across agents or query API. |
 | Reasoning log viewer | 🟡 Partial | CLI trace/log and TUI task/graph surfaces expose selected event reasoning; there is no dedicated queryable reasoning-log product. |
 | Distributed tracing (OpenTelemetry) | ⚪ Design | Not implemented. |

@@ -598,3 +598,89 @@ describe('agent metrics', () => {
     expect([850, 4120, 59999, 125000].map(formatDuration)).toEqual(['850ms', '4.1s', '59.9s', '2m 05s']);
   });
 });
+
+describe("the daemon's graph", () => {
+  const { loadSnapshot, applyEventAt, loadDetail, latestLine, stepCount, toolCount, steerActions } = KoteliGraph;
+  const WORKER = 'agent-w';
+  const card = {
+    id: WORKER, label: 'implement', title: 'edit src/lib.rs', parent_id: 'agent-c',
+    task_id: `task-${TASK_A}`, session: 's1', state: 'tool_calling', control: 'awaiting',
+    steerable: true, latest_line: 'reading', pending_approval: 'c1', steps: 2, tool_calls: 1,
+    metrics: { model_calls: 2, tokens: 1200, estimated: false, model: 'fake', run_ms: 600 },
+  };
+  const snapshot = {
+    next_cursor: 10, complete: true,
+    sessions: [{ session: 's1', title: 'fix', tasks: 1, open_tasks: 1, running_turn: 't1' }],
+    nodes: [card],
+  };
+  const thought = step => ({ id: WORKER, task_id: TASK_A, step });
+
+  test('a snapshot seeds the cards and turns', () => {
+    const graph = createGraph();
+    spawn(graph, 'stale');
+    loadSnapshot(graph, snapshot);
+    expect(graph.nodes.map(node => node.id)).toEqual([WORKER]);
+    const node = graph.nodes[0];
+    expect(node.partial).toBe(true);
+    expect(node.state).toBe('tool');
+    expect(node.taskId).toBe(TASK_A);
+    expect(latestLine(node)).toBe('reading');
+    expect([stepCount(node), toolCount(node)]).toEqual([2, 1]);
+    expect(node.metrics).toEqual({ modelCalls: 2, tokens: 1200, estimated: false, model: 'fake', runMs: 600 });
+    expect(steerActions(node).pending.map(entry => entry.callId)).toEqual(['c1']);
+    expect(graph.turns).toEqual([{ session: 's1', running: 't1', last: null }]);
+    // An answered approval no longer waits.
+    applyEventAt(graph, 'AgentNodeApproval', { id: WORKER, call_id: 'c1', tool: 'bash', args: 'ls', state: 'approved' }, 10);
+    expect(steerActions(node).pending).toEqual([]);
+  });
+
+  test('a detail fills in the history; events it holds are skipped and later ones applied', () => {
+    const graph = createGraph();
+    loadSnapshot(graph, snapshot);
+    spawn(graph, 'agent-other');
+    const detail = {
+      next_cursor: 12,
+      card: { ...card, latest_line: 'editing', steps: 2 },
+      timeline: [
+        { kind: 'message', role: 'task', text: 'edit src/lib.rs' },
+        { kind: 'thinking', text: 'reading' },
+        { kind: 'thinking', text: 'editing' },
+        { kind: 'tool', tool: 'read_file', args: '{}', result: 'ok' },
+        { kind: 'approval', call_id: 'c1', tool: 'bash', args: 'ls', state: 'pending' },
+      ],
+    };
+    // Seen while the detail was on its way: 11 is in it, 12 is not.
+    const later = [
+      { cursor: 11, name: 'AgentNodeThinking', payload: thought('editing') },
+      { cursor: 12, name: 'AgentNodeThinking', payload: thought('testing') },
+      { cursor: 12, name: 'AgentNodeThinking', payload: { id: 'agent-other', task_id: TASK_A, step: 'x' } },
+    ];
+
+    expect(loadDetail(graph, detail, later)).toBe(true);
+
+    const node = graph.nodes.find(n => n.id === WORKER);
+    expect(node.partial).toBe(false);
+    expect(node.thinkingSteps).toEqual(['reading', 'editing', 'testing']);
+    expect(node.timeline.map(entry => entry.kind))
+      .toEqual(['message', 'thinking', 'thinking', 'tool', 'approval', 'thinking']);
+    expect(stepCount(node)).toBe(3);
+    expect(graph.nodes.find(n => n.id === 'agent-other').thinkingSteps).toEqual([]);
+    // The same event again over SSE is skipped; a task end after it settles.
+    expect(applyEventAt(graph, 'AgentNodeThinking', thought('editing'), 11)).toBe(false);
+    applyEventAt(graph, 'TaskCompleted', [`task-${TASK_A}`, { Ok: null }], 13);
+    expect(node.state).toBe('done');
+    expect(loadDetail(graph, { ...detail, card: { ...card, id: 'agent-gone' } })).toBe(false);
+  });
+
+  test('a timeline keeps its text within the budget and its task prompt', () => {
+    const graph = createGraph();
+    spawn(graph, 'w');
+    applyEvent(graph, 'AgentNodeMessage', { id: 'w', role: 'task', content: 'task: tidy' });
+    const result = 'x'.repeat(16 * 1024);
+    for (let i = 0; i < 40; i++) applyEvent(graph, 'AgentNodeToolCall', { id: 'w', tool: 'read_file', args: '{}', result });
+    const node = graph.nodes[0];
+    expect(node.timelineBytes).toBeLessThanOrEqual(KoteliGraph.MAX_TIMELINE_BYTES);
+    expect(node.timeline.length).toBeLessThan(41);
+    expect(node.timeline[0]).toEqual({ kind: 'message', role: 'task', text: 'task: tidy' });
+  });
+});

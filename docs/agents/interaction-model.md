@@ -405,10 +405,12 @@ keeps it equal to the served routes.
 SSE event IDs are global journal cursors: browsers reconnect from
 `Last-Event-ID` or `?cursor=<next>`, and a `cursor` query wins over the
 header. An uncovered cursor yields a terminal `gap` event. The dashboard
-first connects from cursor 0 to rebuild its agent graph from retained
-history; on that first gap it replays from `gap.oldest_available_cursor`,
-on later ones it refreshes its snapshot and reconnects at `gap.next_cursor`.
-It reconnects by itself after the last delivered cursor.
+starts its agent graph from `GET /api/graph` and connects at the snapshot's
+`next_cursor`; on a gap it refreshes its task list and starts over from a
+fresh snapshot. Should the snapshot fail, it connects from cursor 0 to
+rebuild the graph from retained history, replays once from
+`gap.oldest_available_cursor`, and on later gaps reconnects at
+`gap.next_cursor`. It reconnects by itself after the last delivered cursor.
 
 ## Event-Driven Control
 
