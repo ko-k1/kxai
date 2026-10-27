@@ -11,7 +11,8 @@ use koteli_shared::event::Event;
 
 pub use canvas::{CanvasState, PaneState};
 pub use koteli_graph::{
-    AgentGraph, GraphNode, GraphNodeState, GraphScope, SessionRoot, TimelineEntry, session_root_id,
+    AgentGraph, GraphNode, GraphNodeState, GraphScope, RootState, SessionRoot, TimelineEntry,
+    session_root_id,
 };
 
 #[derive(Clone, Debug, Default)]

@@ -100,7 +100,9 @@ impl DaemonHandle {
                 | Event::AgentNodeOutput { .. }
                 | Event::AgentNodeMessage { .. }
                 | Event::AgentNodeControl { .. }
-                | Event::AgentNodeApproval { .. } => {}
+                | Event::AgentNodeApproval { .. }
+                | Event::ChatTurnStarted { .. }
+                | Event::ChatTurnEnded { .. } => {}
                 _ => {
                     let s = frame
                         .event

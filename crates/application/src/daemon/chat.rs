@@ -28,12 +28,15 @@ use koteli_shared::task::ToolPermissions;
 use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
-use session::ChatSession;
+use koteli_shared::event::Event;
+use session::{ChatSession, TurnAnnouncer};
+use tracing::warn;
 
 use crate::ApplicationBehaviorFactory;
 use crate::chat_tools::{ChatWorkspaceStore, TurnWorkspace, UndoTarget, turn_workspace};
 use crate::chat_undo::UndoStore;
 use crate::code_graph::{self, CodeGraphService};
+use crate::daemon::EventService;
 use crate::protocol_conversion::{
     chat_failure_from_core, chat_message_to_core, chat_request_to_core, chat_response_from_core,
     chat_stream_delta_from_core, failed_turn_to_core,
@@ -190,6 +193,8 @@ pub struct ChatService {
     code_graph: CodeGraphService,
     /// What takes each committed turn back, for `chat_agent.undo`.
     undo: UndoStore,
+    /// Where agent turns announce that they start and end (ADR-0012).
+    events: EventService,
 }
 
 /// Why `chat_agent.undo` took nothing back.
@@ -209,12 +214,14 @@ struct SessionEntry {
 impl ChatService {
     /// `coding_tasks` is where turns that may write and execute delegate
     /// coding work; `None` withholds `run_coding_task` from every turn.
-    /// `code_graph` must index `workspace.project_root`.
+    /// `code_graph` must index `workspace.project_root`. Agent turns
+    /// announce their start and end on `events`.
     pub fn new(
         behaviors: Arc<ApplicationBehaviorFactory>,
         workspace: AgentWorkspaceSettings,
         coding_tasks: Option<CodingTaskPipeline>,
         code_graph: CodeGraphService,
+        events: EventService,
     ) -> Self {
         Self {
             behaviors,
@@ -226,6 +233,7 @@ impl ChatService {
             coding_tasks,
             code_graph,
             undo: UndoStore::default(),
+            events,
         }
     }
 
@@ -466,7 +474,12 @@ impl ChatService {
                 .with_progress_sink(progress);
 
         self.expire_sessions().await;
-        let session = Arc::new(ChatSession::new(session_id, agent_turn_request(&params)));
+        let session = Arc::new(
+            ChatSession::new(session_id, agent_turn_request(&params)).announcing(TurnAnnouncer {
+                events: self.events.clone(),
+                session: params.conversation_id.clone(),
+            }),
+        );
         {
             // WHY: a client can lose sight of its turn — a dropped connection
             // looks like a failure — while the daemon runs it on. A second
@@ -488,6 +501,15 @@ impl ChatService {
                 },
             );
             bindings.insert(params.conversation_id.clone(), session.id.clone());
+        }
+        // WHY: published before the turn's task is spawned, so its end can
+        // never precede its start on the bus.
+        let started = Event::ChatTurnStarted {
+            session: params.conversation_id.clone(),
+            turn_id: session.id.clone(),
+        };
+        if let Err(error) = self.events.publish(started).await {
+            warn!(turn = %session.id, %error, "could not announce the chat turn's start");
         }
         self.conversation_interrupted
             .lock()
@@ -937,6 +959,78 @@ mod tests {
             .await
             .expect("a finished turn frees the conversation");
         assert_ne!(started.session_id, running.id);
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    /// An agent turn announces its start and its end on the bus; a plain
+    /// completion, which is not an agent turn, announces nothing.
+    #[tokio::test]
+    async fn an_agent_turn_announces_its_start_and_end() {
+        let project = tempfile::tempdir().unwrap();
+        let config = crate::daemon::resolve_daemon_config(
+            crate::daemon::DaemonConfigOverrides::default(),
+            crate::daemon::DaemonFileConfig::default(),
+            project.path().to_path_buf(),
+        )
+        .unwrap();
+        let runtime = crate::daemon::bootstrap_daemon_runtime(&config)
+            .await
+            .unwrap();
+        let application = runtime.application();
+        let chat = application.chat();
+        let mut events = application
+            .events()
+            .subscribe(crate::daemon::EventStreamFilter::All, Some(0))
+            .await
+            .unwrap();
+
+        let plain = chat
+            .start_session(agent_turn_request(&start_params(project.path())))
+            .await
+            .unwrap();
+        let (output, _deltas) = mpsc::channel(64);
+        chat.attach_session(&plain.session_id, 0, output)
+            .await
+            .expect("the plain completion ends");
+        let turn = chat
+            .start_agent_turn(start_params(project.path()))
+            .await
+            .unwrap();
+
+        let mut seen = Vec::new();
+        while !matches!(seen.last(), Some(Event::ChatTurnEnded { .. })) {
+            let next = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the turn ends")
+                .unwrap()
+                .expect("the stream stays open");
+            if matches!(
+                next.record.event,
+                Event::ChatTurnStarted { .. } | Event::ChatTurnEnded { .. }
+            ) {
+                seen.push(next.record.event);
+            }
+        }
+        let [
+            Event::ChatTurnStarted {
+                session: started_session,
+                turn_id: started_turn,
+            },
+            Event::ChatTurnEnded {
+                session: ended_session,
+                turn_id: ended_turn,
+                outcome,
+            },
+        ] = seen.as_slice()
+        else {
+            panic!("expected one start then one end, got {seen:?}");
+        };
+        assert_eq!(started_session, "conversation");
+        assert_eq!(ended_session, "conversation");
+        assert_eq!(started_turn, &turn.session_id);
+        assert_eq!(ended_turn, &turn.session_id);
+        assert_eq!(*outcome, koteli_shared::event::ChatTurnOutcome::Completed);
 
         runtime.shutdown().await.unwrap();
     }

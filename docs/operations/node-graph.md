@@ -63,6 +63,13 @@ Consumers accumulate events into their own graph representation. The event types
 | `AgentNodeMessage` | `id`, `task_id`, `role`, `content` | `CodeWorkerAgent` | One conversation message: the task prompt (`task`), a turn's content (`assistant`), or a steering message (`human`); at most 16 KiB of text |
 | `AgentNodeControl` | `id`, `task_id`, `mode` | `CodeWorkerAgent` | Steering mode changed ([steering](../agents/interaction-model.md#steering-a-worker)) |
 | `AgentNodeApproval` | `id`, `task_id`, `call_id`, `tool`, `args`, `state` | `CodeWorkerAgent` | A controlled worker's tool call is `pending`, `approved`, or `denied` |
+| `ChatTurnStarted` | `session`, `turn_id` | Daemon `ChatService` | A daemon agent turn of chat session `session` (the conversation id) started; `turn_id` is its chat session id. Ids only, no chat content |
+| `ChatTurnEnded` | `session`, `turn_id`, `outcome` | Daemon `ChatSession` | That turn ended, exactly once, `completed`, `failed`, or `interrupted` |
+
+The two `ChatTurn*` events carry no task or agent id, so task- and
+agent-filtered subscriptions (`koteli-cli trace`, `log`) never receive them.
+Plain completions (`chat.session.start`) are not agent turns and publish
+neither.
 
 ### Agent metrics
 
@@ -102,11 +109,17 @@ has the session's chat agent as its root card; the agents of the tasks it
 delegated hang from the root, and the workers a coordinator spawned hang
 from the coordinator. Clients learn each task's session from the task list
 (`TaskSummary.session` and `parent_id`), so a card hangs from the agent that
-spawned it, else from its task's session root. There is no chat-turn event
-on the bus: the root's state is its turn's state only where the client runs
-that chat (the TUI); elsewhere it is `working` while any of its tasks is
-open and `idle` otherwise. A root is titled by the session's first delegated
-task.
+spawned it, else from its task's session root. A root is titled by the
+session's first delegated task, or `Chat session` before it has one.
+
+Clients also learn sessions from the `ChatTurn*` events, so a chat is listed
+from its first turn, after the sessions that have tasks. Every client gives a
+root the same state (`SessionRoot::state` in `crates/graph`, `rootState` in
+`graph.js`): `turn running` while a turn runs, else `working` while any of
+its tasks is open, else `turn failed` or `interrupted` when its last turn
+ended so, else `idle`. A client that runs the chat itself shows its own turn
+as running a moment before the start event arrives. Each client remembers
+the turns of at most 256 sessions.
 
 Three scopes exist: a session's graph; one task's agents and their
 descendants (no root); and the overview, which shows every agent with one
@@ -140,8 +153,8 @@ for selection and panes, `graph/canvas.rs` for geometry in cells,
   closes the pane and then returns to chat;
 - placed cards, collapsed cards, and the view are kept per view (session,
   task, or overview) for the TUI session;
-- the root card is the session's chat agent (tag `chat`; `turn running`,
-  `working`, or `idle`; task counts on its bottom border). Its pane lists the
+- the root card is the session's chat agent (tag `chat`; its state as in
+  [Sessions](#sessions); task counts on its bottom border). Its pane lists the
   tasks the session delegated, children under their parent. When this TUI
   runs that chat, Tab goes to the chat's composer to ask it, and Alt+i
   interrupts the running turn as the chat's own interrupt does (cancelling
@@ -174,11 +187,12 @@ for selection and panes, `graph/canvas.rs` for geometry in cells,
 Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
 `index.html` for the view):
 
-- the sidebar lists the chat sessions named by the task list, newest first
-  (title, short id, task count, `working` or `idle`); a session opens its
+- the sidebar lists the chat sessions named by the task list or a turn,
+  newest first (title, short id, task count, root state); a session opens its
   graph. A task's detail panel has `Events | Graph` tabs; the sidebar
   `Overview` button shows every agent under its session's root;
-- the root card is the session's chat agent (tag `chat`). It is view-only:
+- the root card is the session's chat agent (tag `chat`), with its state as
+  in [Sessions](#sessions). It is view-only:
   its pane lists the delegated tasks and says to ask or interrupt the chat
   in the TUI, because chat calls are TCP-only. The toolbar offers no cancel
   or retry for it;
@@ -247,8 +261,9 @@ view):
   a human), the newest step or output, and the step and tool counts with
   tokens and run time;
 - the root card is the session's chat agent (tag `chat`). For a thread of
-  this window it shows the turn (`turn running`, `needs approval`), else
-  `working` while delegated tasks are open, else `idle`;
+  this window it shows the turn (`turn running`, `needs approval`), else its
+  state as in [Sessions](#sessions); the pane of a chat that runs elsewhere
+  names that state too;
 - dragging a card moves it, dragging empty canvas or the wheel pans, and
   `Re-layout` puts every card back. The toggle in a card's top-right corner
   (or `Z`) collapses it to its title row, with its state as a dot; it keeps

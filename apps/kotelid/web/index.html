@@ -114,6 +114,8 @@
   .session-title { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .session-meta { display: flex; gap: 8px; font-size: 11px; color: var(--text-muted); align-items: center; }
   .session-meta .working { color: var(--accent); }
+  .session-meta .failed { color: var(--danger); }
+  .session-meta .interrupted { color: var(--warning); }
   .state-badge {
     font-size: 10px;
     font-weight: 600;
@@ -291,6 +293,9 @@
   .card.root-card .card-tag { background: #10233d; color: var(--accent); }
   .card.root-card .port-in, .card.root-card .card-ports span:first-child { visibility: hidden; }
   .card.state-working .card-state { background: var(--accent); }
+  .card.state-interrupted .card-state { background: var(--warning); }
+  .agent-pane .card-state.state-working { background: var(--accent); }
+  .agent-pane .card-state.state-interrupted { background: var(--warning); }
   .session-tasks { list-style: none; display: flex; flex-direction: column; gap: 6px; }
   .session-tasks li { display: flex; gap: 8px; align-items: center; font-size: 12px; }
   .session-tasks .task-desc { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -501,10 +506,21 @@ function renderList() {
   `).join('');
 }
 
+// A root state's CSS class: its card's, its pane badge's, and the sidebar's.
+function rootStateClass(state) {
+  switch (state) {
+    case 'turn running':
+    case 'working': return 'working';
+    case 'turn failed': return 'failed';
+    case 'interrupted': return 'interrupted';
+    default: return 'idle';
+  }
+}
+
 // Chat sessions, newest first; each opens its graph, rooted at its chat
 // agent (ADR-0012).
 function renderSessions() {
-  const list = KoteliGraph.sessions(tasks).reverse();
+  const list = KoteliGraph.sessions(tasks, agentGraph).reverse();
   document.getElementById('session-section').hidden = list.length === 0;
   document.getElementById('session-list').innerHTML = list.map(s => `
     <li class="${s.session === selectedSession ? 'selected' : ''}" data-session="${escHtml(s.session)}">
@@ -512,7 +528,7 @@ function renderSessions() {
       <div class="session-meta">
         <span class="task-session" title="Session ${escHtml(s.session)}">⧉ ${escHtml(s.session.slice(0, 8))}</span>
         <span>${s.taskIds.length} task(s)</span>
-        <span class="${s.active ? 'working' : ''}">${s.active ? 'working' : 'idle'}</span>
+        <span class="${rootStateClass(s.state)}">${escHtml(s.state)}</span>
       </div>
     </li>
   `).join('');
@@ -669,7 +685,7 @@ function showSession(session) {
   graphScope = { session };
   renderList();
   renderSessions();
-  const root = KoteliGraph.sessions(tasks).find(s => s.session === session);
+  const root = KoteliGraph.sessions(tasks, agentGraph).find(s => s.session === session);
   const panel = document.getElementById('detail-panel');
   panel.innerHTML = `
     <div class="detail-header"><h2>${escHtml(root ? sessionTitle(root) : 'Chat session')}</h2>
@@ -891,8 +907,8 @@ function fillRootCard(card, root) {
   const title = sessionTitle(root);
   const collapsed = canvasState.collapsed.has(root.id);
   const gesture = canvasState.gesture;
-  const state = root.active ? 'working' : 'idle';
-  card.className = `card root-card state-${state}`
+  const state = root.state;
+  card.className = `card root-card state-${rootStateClass(state)}`
     + (root.id === selectedNodeId ? ' selected' : '')
     + (collapsed ? ' collapsed' : '')
     + (gesture && gesture.kind === 'card' && gesture.id === root.id && gesture.moved ? ' dragging' : '');
@@ -1265,7 +1281,7 @@ function renderRootPane(pane, root) {
   pane.hidden = false;
   if (!pane.dataset.bound) bindAgentPane(pane);
   const owned = KoteliGraph.taskTree(sessionTasks(root));
-  const signature = ['root', root.id, sessionTitle(root), root.active,
+  const signature = ['root', root.id, sessionTitle(root), root.state,
     owned.map(({ task }) => task.id + ':' + task.state).join(',')].join('|');
   if (pane.dataset.nodeId === root.id && signature === canvasState.paneSignature) return;
   pane.dataset.nodeId = root.id;
@@ -1275,7 +1291,7 @@ function renderRootPane(pane, root) {
       <div class="agent-pane-title"><h4></h4>
         <button class="tool-btn" data-pane-close aria-label="Close agent" title="Close">✕</button></div>
       <div class="agent-pane-meta">
-        <span class="card-state state-${root.active ? 'tool' : 'done'}">${root.active ? 'working' : 'idle'}</span>
+        <span class="card-state state-${rootStateClass(root.state)}">${escHtml(root.state)}</span>
         <span>chat session ⧉ ${escHtml(root.session.slice(0, 8))}</span>
       </div>
     </div>
@@ -1711,6 +1727,8 @@ function handleEvent(ev) {
   }
   if (KoteliGraph.applyEvent(agentGraph, eventName, payload)) {
     scheduleGraphRender();
+    // A turn changes its session's root, which the sidebar lists too.
+    if (eventName === 'ChatTurnStarted' || eventName === 'ChatTurnEnded') renderSessions();
   }
   // Track thinking state
   let taskId = extractTaskId(ev);

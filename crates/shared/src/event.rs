@@ -66,6 +66,21 @@ pub enum Event {
         state: ApprovalState,
     },
 
+    /// A chat session's agent turn started: the session's root card
+    /// (ADR-0012) is busy. Carries ids only, never chat content.
+    ChatTurnStarted {
+        /// The conversation id, as tasks name it in `session`.
+        session: String,
+        /// The daemon chat session that runs the turn.
+        turn_id: String,
+    },
+    /// That turn ended; published once per started turn.
+    ChatTurnEnded {
+        session: String,
+        turn_id: String,
+        outcome: ChatTurnOutcome,
+    },
+
     AIThinkStarted {
         agent_id: AgentId,
         task_id: TaskId,
@@ -205,6 +220,12 @@ impl Event {
             Event::AgentNodeApproval {
                 id, tool, state, ..
             } => format!("🛂 Agent {id} tool {tool}: {}", state.as_str()),
+            Event::ChatTurnStarted { session, .. } => {
+                format!("💬 Chat session {session}: turn started")
+            }
+            Event::ChatTurnEnded {
+                session, outcome, ..
+            } => format!("💬 Chat session {session}: turn {}", outcome.as_str()),
             Event::AIThinkStarted {
                 agent_id,
                 task_id,
@@ -334,6 +355,26 @@ impl AgentControlMode {
     }
 }
 
+/// How a chat turn ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatTurnOutcome {
+    Completed,
+    Failed,
+    /// A human interrupted it.
+    Interrupted,
+}
+
+impl ChatTurnOutcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Interrupted => "interrupted",
+        }
+    }
+}
+
 /// A controlled worker's tool call, before and after a human decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -446,7 +487,7 @@ pub fn event_line_tone(line: &str) -> EventLineTone {
 
 #[cfg(test)]
 mod tests {
-    use super::{AgentControlMode, AgentMessageRole, ApprovalState, Event};
+    use super::{AgentControlMode, AgentMessageRole, ApprovalState, ChatTurnOutcome, Event};
     use crate::error::SystemError;
     use crate::id::{AgentId, TaskId};
 
@@ -535,5 +576,43 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// Pins the chat-turn wire shape: ids only, a snake_case outcome, and no
+    /// task or agent id, so task and agent filters leave them out.
+    #[test]
+    fn chat_turn_events_keep_their_wire_shape() {
+        let started = Event::ChatTurnStarted {
+            session: "conv".into(),
+            turn_id: "turn".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(&started).unwrap(),
+            serde_json::json!({"ChatTurnStarted": {"session": "conv", "turn_id": "turn"}})
+        );
+        assert_eq!((started.task_id(), started.agent_id()), (None, None));
+        for (outcome, wire) in [
+            (ChatTurnOutcome::Completed, "completed"),
+            (ChatTurnOutcome::Failed, "failed"),
+            (ChatTurnOutcome::Interrupted, "interrupted"),
+        ] {
+            let ended = serde_json::to_value(Event::ChatTurnEnded {
+                session: "conv".into(),
+                turn_id: "turn".into(),
+                outcome,
+            })
+            .unwrap();
+            assert_eq!(ended["ChatTurnEnded"]["outcome"], wire);
+            assert_eq!(outcome.as_str(), wire);
+            let back: Event = serde_json::from_value(ended).unwrap();
+            assert!(matches!(back, Event::ChatTurnEnded { outcome: o, .. } if o == outcome));
+        }
+        assert!(
+            serde_json::from_value::<Event>(serde_json::json!({"ChatTurnEnded": {
+                "session": "conv", "turn_id": "turn", "outcome": "cancelled"
+            }}))
+            .is_err(),
+            "an unknown outcome is refused"
+        );
     }
 }

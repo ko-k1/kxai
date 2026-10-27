@@ -14,6 +14,15 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Chat turns on the event bus** (`crates/shared/src/event.rs`,
+  `crates/application/src/daemon/chat.rs`, `chat/session.rs`): the daemon publishes
+  `ChatTurnStarted { session, turn_id }` when a chat agent turn starts and one
+  `ChatTurnEnded { session, turn_id, outcome }` (`completed`, `failed`, `interrupted`) when it
+  ends. They carry ids only. Every graph (TUI, GUI, web) now shows a session's root card as
+  `turn running`, `working`, `turn failed`, `interrupted`, or `idle` by one rule, also for chats
+  another client runs, and lists a chat from its first turn rather than its first delegated
+  task. Upgrade the TUI and GUI with the daemon: an older client subscribed to all events cannot
+  decode the new variants.
 - **Agent cards show what each agent's model calls cost** (`crates/graph/src/lib.rs`,
   `apps/kotelid/web/graph.js`, the TUI, GUI, and web graph views): a worker's card shows its
   tokens and, once it finishes, its run time (`1.2k tok · 4.1s`); its pane adds the model call

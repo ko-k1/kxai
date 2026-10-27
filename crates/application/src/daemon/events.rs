@@ -6,7 +6,8 @@ use koteli_core::event::{
     EventBus, EventCursor, EventJournalError, EventNotification, EventReplay,
 };
 use koteli_protocol::{EventGap, EventGapReason, SubscribeFilter};
-use koteli_shared::event::EventRecord;
+use koteli_shared::error::SystemError;
+use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::{AgentId, TaskId};
 use tokio::sync::broadcast;
 
@@ -88,6 +89,11 @@ impl EventService {
 
     pub fn active_subscriber_count(&self) -> usize {
         self.active_subscribers.load(Ordering::Acquire)
+    }
+
+    /// Publish `event` on behalf of a daemon service rather than an agent.
+    pub async fn publish(&self, event: Event) -> Result<(), SystemError> {
+        self.event_bus.publish(event, None, None, None).await
     }
 
     pub async fn next_cursor(&self) -> u64 {
