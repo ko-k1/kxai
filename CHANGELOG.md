@@ -475,6 +475,12 @@
   task id the daemon doesn't know (a typo, or another daemon's task) never sends an event, so the
   command waited forever. They now ask the daemon for the task first and fail with
   `task … not found` (exit 2), as `task status` does.
+- **`koteli-cli task retry` names the new task** (`crates/client/src/client.rs`,
+  `apps/cli/src/commands/task/query.rs`): a retry is a new task, and the daemon answered with its
+  `new_task_id`, but `DaemonClient::retry_task` dropped it and the CLI printed only `Retry request
+  sent for task <old id>`, so the retry could not be traced. The CLI now prints `Retried task
+  <old> as <new>`, and its JSON adds `new_task_id`. New `DaemonClient::retry_task_as_new` returns
+  the id; `retry_task` keeps its signature.
 - **`koteli-cli trace` and `log` show a finished task** (`apps/cli/src/gateway/daemon.rs`,
   `apps/cli/src/commands/trace.rs`, `apps/cli/src/output/events.rs`): they subscribed at the
   live tail, so a task that had already ended printed nothing and the command waited forever. They

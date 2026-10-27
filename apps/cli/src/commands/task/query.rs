@@ -93,12 +93,15 @@ pub(super) async fn retry_task(
     task_id: &TaskId,
     output: OutputFormat,
 ) -> CliResult<String> {
-    gateway.retry_task(task_id).await?;
+    // WHY print the new id: a retry is a new task, and only its id lets you
+    // follow it with `trace` or `task status`.
+    let new_task_id = gateway.retry_task(task_id).await?;
     match output {
-        OutputFormat::Text => Ok(format!("Retry request sent for task {task_id}\n")),
+        OutputFormat::Text => Ok(format!("Retried task {task_id} as {new_task_id}\n")),
         OutputFormat::Json => format::render_json(&serde_json::json!({
             "task_id": task_id.to_string(),
-            "action": "retry_requested"
+            "action": "retry_requested",
+            "new_task_id": new_task_id.to_string(),
         })),
     }
 }
@@ -115,6 +118,7 @@ mod tests {
         tasks: Vec<TaskSummary>,
         cancelled: Vec<TaskId>,
         retried: Vec<TaskId>,
+        retry_as: TaskId,
     }
 
     struct FailingTaskGateway;
@@ -138,9 +142,9 @@ mod tests {
             Ok(())
         }
 
-        async fn retry_task(&mut self, task_id: &TaskId) -> CliResult<()> {
+        async fn retry_task(&mut self, task_id: &TaskId) -> CliResult<TaskId> {
             self.retried.push(*task_id);
-            Ok(())
+            Ok(self.retry_as)
         }
     }
 
@@ -158,7 +162,7 @@ mod tests {
             Err(CliError::internal(anyhow::anyhow!("broken response")))
         }
 
-        async fn retry_task(&mut self, _task_id: &TaskId) -> CliResult<()> {
+        async fn retry_task(&mut self, _task_id: &TaskId) -> CliResult<TaskId> {
             Err(CliError::internal(anyhow::anyhow!("broken response")))
         }
     }
@@ -176,6 +180,7 @@ mod tests {
             }],
             cancelled: Vec::new(),
             retried: Vec::new(),
+            retry_as: TaskId::new(),
         }
     }
 
@@ -233,9 +238,20 @@ mod tests {
             cancel,
             format!("Cancellation request sent for task {task_id}\n")
         );
-        assert_eq!(retry, format!("Retry request sent for task {task_id}\n"));
+        assert_eq!(
+            retry,
+            format!("Retried task {task_id} as {}\n", gateway.retry_as)
+        );
         assert_eq!(gateway.cancelled, [task_id]);
         assert_eq!(gateway.retried, [task_id]);
+
+        let json = retry_task(&mut gateway, &task_id, OutputFormat::Json)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(json["task_id"], task_id.to_string());
+        assert_eq!(json["action"], "retry_requested");
+        assert_eq!(json["new_task_id"], gateway.retry_as.to_string());
     }
 
     #[tokio::test]
