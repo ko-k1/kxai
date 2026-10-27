@@ -269,6 +269,7 @@ pub async fn bootstrap_daemon_runtime(
         },
         coding_tasks,
         code_graph,
+        events.clone(),
     );
     let application = Arc::new(DaemonApplication::new(
         runtime_handle,

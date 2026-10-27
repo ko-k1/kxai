@@ -7,8 +7,12 @@ use koteli_protocol::{
     ChatAgentEvent, ChatCompletionParams, ChatCompletionResult, ChatFailure, ChatSessionDelta,
     ChatSessionStatus, ChatStreamDelta,
 };
+use koteli_shared::event::{ChatTurnOutcome, Event};
 use tokio::sync::{Mutex, broadcast, mpsc};
 use tokio::task::JoinHandle;
+use tracing::warn;
+
+use crate::daemon::EventService;
 
 const CHAT_SESSION_REPLAY_CAPACITY: usize = 4_096;
 const CHAT_SESSION_BROADCAST_CAPACITY: usize = 256;
@@ -53,6 +57,15 @@ pub(super) struct ChatSession {
     updates: broadcast::Sender<SessionUpdate>,
     status: AtomicU8,
     task: Mutex<Option<JoinHandle<()>>>,
+    /// Set for agent turns, which announce their end on the event bus.
+    announcer: Option<TurnAnnouncer>,
+}
+
+/// Where an agent turn announces its end (ADR-0012: the session root card).
+pub(super) struct TurnAnnouncer {
+    pub(super) events: EventService,
+    /// The conversation id the turn belongs to.
+    pub(super) session: String,
 }
 
 struct ChatSessionState {
@@ -81,7 +94,14 @@ impl ChatSession {
             updates,
             status: AtomicU8::new(STATUS_RUNNING),
             task: Mutex::new(None),
+            announcer: None,
         }
+    }
+
+    /// Announce this turn's end through `announcer` once it finishes.
+    pub(super) fn announcing(mut self, announcer: TurnAnnouncer) -> Self {
+        self.announcer = Some(announcer);
+        self
     }
 
     pub(super) async fn store_task(&self, handle: JoinHandle<()>) {
@@ -206,6 +226,15 @@ impl ChatSession {
     /// Record the terminal result once. Returns `false` (and drops
     /// `terminal`) when another result was already recorded.
     pub(super) async fn finish(&self, terminal: SessionTerminal) -> bool {
+        let outcome = if terminal.is_ok() {
+            ChatTurnOutcome::Completed
+        } else {
+            ChatTurnOutcome::Failed
+        };
+        self.finish_as(terminal, outcome).await
+    }
+
+    async fn finish_as(&self, terminal: SessionTerminal, outcome: ChatTurnOutcome) -> bool {
         let status = if terminal.is_ok() {
             STATUS_COMPLETED
         } else {
@@ -220,6 +249,19 @@ impl ChatSession {
         }
         self.state.lock().await.terminal = Some(terminal);
         let _ = self.updates.send(SessionUpdate::Terminal);
+        // INVARIANT: only the call that won the status exchange gets here, so
+        // a started turn announces exactly one end — an interrupt included,
+        // which aborts the turn's own task before it could announce anything.
+        if let Some(announcer) = &self.announcer {
+            let ended = Event::ChatTurnEnded {
+                session: announcer.session.clone(),
+                turn_id: self.id.clone(),
+                outcome,
+            };
+            if let Err(error) = announcer.events.publish(ended).await {
+                warn!(turn = %self.id, %error, "could not announce the chat turn's end");
+            }
+        }
         true
     }
 
@@ -233,8 +275,11 @@ impl ChatSession {
         if let Some(handle) = handle {
             handle.abort();
         }
-        self.finish(Err(ChatFailure::invalid("chat session interrupted")))
-            .await
+        self.finish_as(
+            Err(ChatFailure::invalid("chat session interrupted")),
+            ChatTurnOutcome::Interrupted,
+        )
+        .await
     }
 
     async fn replay_from(
@@ -498,6 +543,73 @@ mod tests {
         let result = attachment.await.unwrap();
         assert!(result.is_err());
         assert_eq!(session.status(), ChatSessionStatus::Failed);
+    }
+
+    /// The turn's end events on `bus`, oldest first.
+    async fn turn_ends(bus: &koteli_core::event::EventBus) -> Vec<(String, ChatTurnOutcome)> {
+        bus.replay(koteli_core::event::EventCursor::START)
+            .await
+            .unwrap()
+            .records
+            .into_iter()
+            .filter_map(|record| match record.event {
+                Event::ChatTurnEnded {
+                    session,
+                    turn_id,
+                    outcome,
+                } => {
+                    assert_eq!(session, "conversation");
+                    Some((turn_id, outcome))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn announcing_session(id: &str, bus: &Arc<koteli_core::event::EventBus>) -> ChatSession {
+        ChatSession::new(id.into(), request()).announcing(TurnAnnouncer {
+            events: EventService::new(bus.clone()),
+            session: "conversation".into(),
+        })
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_turn_announces_one_interrupted_end() {
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let session = announcing_session("turn", &bus);
+        session
+            .store_task(tokio::spawn(async {
+                tokio::time::sleep(Duration::from_secs(1000)).await;
+            }))
+            .await;
+
+        assert!(session.interrupt().await);
+        // The aborted turn's own late finish loses the race and stays silent.
+        assert!(!session.finish(Err(ChatFailure::invalid("late"))).await);
+
+        assert_eq!(
+            turn_ends(&bus).await,
+            vec![("turn".to_string(), ChatTurnOutcome::Interrupted)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_finished_turn_announces_its_outcome_once() {
+        let bus = Arc::new(koteli_core::event::EventBus::new());
+        let done = announcing_session("done", &bus);
+        let failed = announcing_session("failed", &bus);
+
+        assert!(done.finish(Ok(completion("done"))).await);
+        assert!(!done.interrupt().await);
+        assert!(failed.finish(Err(ChatFailure::invalid("boom"))).await);
+
+        assert_eq!(
+            turn_ends(&bus).await,
+            vec![
+                ("done".to_string(), ChatTurnOutcome::Completed),
+                ("failed".to_string(), ChatTurnOutcome::Failed),
+            ]
+        );
     }
 
     #[tokio::test]
