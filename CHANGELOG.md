@@ -471,6 +471,14 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **`koteli-cli trace` and `log` show a finished task** (`apps/cli/src/gateway/daemon.rs`,
+  `apps/cli/src/commands/trace.rs`, `apps/cli/src/output/events.rs`): they subscribed at the
+  live tail, so a task that had already ended printed nothing and the command waited forever. They
+  now replay the task's retained events, follow live ones, and stop at the task's end; `log` no
+  longer waits for the daemon to close the stream. When retention dropped the start of the
+  history they begin at the oldest retained event. Model calls, worker messages, steering modes,
+  and tool approvals print as one plain line each instead of a `Debug` dump (one model call
+  printed its whole context manifest), and a step that repeats the reply before it prints once.
 - **Token totals count each worker run once** (`crates/agents/src/worker/mod.rs`,
   `crates/core/src/runtime/outcome.rs`): the worker and then the runtime each published
   `AIThinkCompleted` for the same run, so the TUI's session token count and the usage line of a

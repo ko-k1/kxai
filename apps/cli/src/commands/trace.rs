@@ -1,6 +1,7 @@
 use std::io::Write;
 
 use clap::Args;
+use koteli_shared::event::Event;
 use koteli_shared::id::TaskId;
 
 use crate::commands::ids::parse_task_id;
@@ -55,6 +56,7 @@ async fn stream_task_events(
         .map_err(CliError::internal)?;
     }
 
+    let mut previous = None;
     loop {
         let Some(record) = events.recv().await? else {
             if output_format == OutputFormat::Text {
@@ -77,19 +79,27 @@ async fn stream_task_events(
             }
             OutputFormat::Text => {
                 let message =
-                    display_event(&record.event).unwrap_or_else(|| format!("{:?}", record.event));
-                match mode {
-                    StreamMode::Trace => writeln!(output, "  {message}"),
-                    StreamMode::Log => {
-                        let timestamp = record.timestamp.format("%H:%M:%S%.3f");
-                        writeln!(output, "  [{timestamp}] {message}")
+                    display_event(&record.event).unwrap_or_else(|| record.event.format_readable());
+                // WHY: a worker's reply and the step it makes of it are two
+                // events with the same words when the model gives no
+                // separate reasoning.
+                let repeated = matches!(record.event, Event::AgentNodeThinking { .. })
+                    && previous.as_ref() == Some(&message);
+                if !repeated {
+                    match mode {
+                        StreamMode::Trace => writeln!(output, "  {message}"),
+                        StreamMode::Log => {
+                            let timestamp = record.timestamp.format("%H:%M:%S%.3f");
+                            writeln!(output, "  [{timestamp}] {message}")
+                        }
                     }
+                    .map_err(CliError::internal)?;
                 }
-                .map_err(CliError::internal)?;
+                previous = Some(message);
             }
         }
 
-        if matches!(mode, StreamMode::Trace) && terminal {
+        if terminal {
             return Ok(());
         }
     }
@@ -232,6 +242,67 @@ mod tests {
             .collect::<Result<Vec<_>, _>>()
             .unwrap();
         assert_eq!(records.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_log_ends_with_its_task_and_a_reply_and_its_step_print_once() {
+        use koteli_shared::event::AgentMessageRole;
+        use koteli_shared::id::AgentId;
+
+        let task_id = TaskId::new();
+        let id = AgentId::new();
+        let reply = |content: &str| Event::AgentNodeMessage {
+            id,
+            task_id,
+            role: AgentMessageRole::Assistant,
+            content: content.into(),
+        };
+        let step = |step: &str| Event::AgentNodeThinking {
+            id,
+            task_id,
+            step: step.into(),
+        };
+        let gateway = FakeEventGateway {
+            records: vec![
+                record(reply("Let me read the file first.")),
+                record(step("Let me read the file first.")),
+                record(reply("Done.")),
+                record(step("The file was short, so I stopped.")),
+                record(Event::LLMCallCompleted {
+                    agent_id: id,
+                    task_id,
+                    telemetry: Default::default(),
+                }),
+                record(Event::TaskFailed(
+                    task_id,
+                    koteli_shared::error::SystemError::Internal("boom".into()),
+                )),
+                // A finished task's log ends at its end, not when the
+                // daemon closes the stream.
+                record(Event::TaskStarted(TaskId::new())),
+            ],
+        };
+        let mut output = Vec::new();
+
+        stream_task_events(
+            &gateway,
+            task_id,
+            StreamMode::Log,
+            OutputFormat::Text,
+            &mut output,
+        )
+        .await
+        .unwrap();
+
+        let output = String::from_utf8(output).unwrap();
+        assert_eq!(output.matches("Let me read the file first.").count(), 1);
+        assert!(output.contains("Done."), "{output}");
+        assert!(output.contains("The file was short"), "{output}");
+        assert!(output.contains("model call, ~0 tokens"), "{output}");
+        assert!(!output.contains("LlmCallTelemetry"), "{output}");
+        assert!(output.contains("failed"), "{output}");
+        assert!(!output.contains("started"), "{output}");
+        assert!(!output.contains("end of log"), "{output}");
     }
 
     #[test]
