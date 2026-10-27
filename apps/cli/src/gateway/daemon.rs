@@ -1,11 +1,11 @@
 use std::path::Path;
 
 use async_trait::async_trait;
-use koteli_client::{ClientError, DaemonClient};
+use koteli_client::{ClientError, DaemonClient, SubscriptionCheckpoint};
 use koteli_protocol::{
     ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatSessionDelta,
-    ChatSessionStartResult, DaemonEndpoint, DaemonStatusResult, ProtocolErrorCode, SubscribeFilter,
-    TaskSummary,
+    ChatSessionStartResult, DaemonEndpoint, DaemonStatusResult, EventGapReason, ProtocolErrorCode,
+    SubscribeFilter, TaskSummary,
 };
 use koteli_shared::id::{AgentId, TaskId};
 
@@ -178,11 +178,35 @@ struct DaemonEventSubscription(koteli_client::EventStream);
 #[async_trait]
 impl EventSubscription for DaemonEventSubscription {
     async fn recv(&mut self) -> CliResult<Option<koteli_shared::event::EventRecord>> {
-        self.0
-            .recv()
-            .await
-            .map(|frame| frame.map(|frame| frame.event))
-            .map_err(map_request_error)
+        loop {
+            match self.0.recv().await {
+                // WHY: retention is bounded, so the history's start may be
+                // gone. Before anything was shown, the oldest retained event
+                // is where the history now starts; later, a gap is lost
+                // events and stays an error.
+                Err(ClientError::EventGap(gap))
+                    if gap.reason == EventGapReason::HistoryUnavailable
+                        && self.0.last_cursor().is_none() =>
+                {
+                    let checkpoint = SubscriptionCheckpoint {
+                        filter: self.0.checkpoint().filter,
+                        next_cursor: gap.oldest_available_cursor,
+                    };
+                    let client = DaemonClient::connect_endpoint(self.0.endpoint().clone())
+                        .await
+                        .map_err(map_request_error)?;
+                    self.0 = client
+                        .resume_events(checkpoint)
+                        .await
+                        .map_err(map_request_error)?;
+                }
+                result => {
+                    return result
+                        .map(|frame| frame.map(|frame| frame.event))
+                        .map_err(map_request_error);
+                }
+            }
+        }
     }
 
     async fn reconnect(&mut self) -> CliResult<()> {
@@ -200,10 +224,12 @@ impl EventGateway for DaemonGateway {
         task_id: TaskId,
     ) -> CliResult<Box<dyn EventSubscription + Send>> {
         // WHY typed: the daemon reads the filter as a bare UUID, and a
-        // `TaskId` printed for `task_str` carries the `task-` prefix.
+        // `TaskId` printed for `task_str` carries the `task-` prefix. WHY
+        // from cursor 0: a subscription otherwise starts at the live tail,
+        // and a task that already ended would show nothing.
         let stream = self
             .client
-            .subscribe_events(SubscribeFilter::task(task_id))
+            .subscribe_events_from(SubscribeFilter::task(task_id), Some(0))
             .await
             .map_err(map_request_error)?;
         Ok(Box::new(DaemonEventSubscription(stream)))
@@ -248,6 +274,7 @@ fn map_request_error(error: ClientError) -> CliError {
 #[cfg(test)]
 mod tests {
     use koteli_protocol::{EventGap, EventGapReason};
+    use koteli_shared::event::Event;
 
     use super::*;
 
@@ -392,16 +419,17 @@ mod tests {
         assert_eq!(seen[4].0, RpcMethod::ListTasks.as_str());
     }
 
-    #[tokio::test]
-    async fn a_task_subscription_sends_a_filter_the_daemon_accepts() {
+    mod fake_daemon {
         use koteli_protocol::frame::{recv_frame, send_frame};
         use koteli_protocol::{
-            RequestEnvelope, ResponseEnvelope, RpcMethod, SubscribeParams, SubscribeResult,
+            EventFrame, EventGap, EventGapFrame, EventGapReason, RequestEnvelope, ResponseEnvelope,
+            RpcMethod, SubscribeParams, SubscribeResult, SubscriptionFrame,
         };
+        use koteli_shared::event::{Event, EventRecord};
+        use tokio::net::{TcpListener, TcpStream};
 
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
-        let daemon = tokio::spawn(async move {
+        /// Answers the status probe `DaemonClient::connect_endpoint` sends.
+        pub async fn answer_status(listener: &TcpListener) -> TcpStream {
             let (mut control, _) = listener.accept().await.unwrap();
             let status: RequestEnvelope =
                 serde_json::from_value(recv_frame(&mut control).await.unwrap().unwrap()).unwrap();
@@ -411,34 +439,163 @@ mod tests {
             send_frame(&mut control, &ResponseEnvelope::ok(status.id, result))
                 .await
                 .unwrap();
+            control
+        }
 
+        /// Accepts one subscription as the daemon does (an unreadable filter
+        /// refuses it), then sends `frames`.
+        pub async fn answer_subscription(
+            listener: &TcpListener,
+            subscription_id: u64,
+            frames: Vec<SubscriptionFrame>,
+        ) -> (TcpStream, SubscribeParams) {
             let (mut events, _) = listener.accept().await.unwrap();
             let request: RequestEnvelope =
                 serde_json::from_value(recv_frame(&mut events).await.unwrap().unwrap()).unwrap();
             assert_eq!(request.method, RpcMethod::Subscribe.as_str());
             let params: SubscribeParams = serde_json::from_value(request.params).unwrap();
-            // As the daemon does: an unreadable filter refuses the subscription.
             let response = match params.filter.validate() {
                 Ok(()) => ResponseEnvelope::ok(
                     request.id,
                     serde_json::to_value(SubscribeResult {
-                        subscription_id: 1,
-                        start_cursor: 0,
+                        subscription_id,
+                        start_cursor: params.cursor.unwrap_or_default(),
                     })
                     .unwrap(),
                 ),
                 Err(error) => ResponseEnvelope::err(request.id, error),
             };
             send_frame(&mut events, &response).await.unwrap();
-            (control, events)
+            for frame in frames {
+                send_frame(&mut events, &frame).await.unwrap();
+            }
+            (events, params)
+        }
+
+        pub fn event(subscription_id: u64, cursor: u64, event: Event) -> SubscriptionFrame {
+            SubscriptionFrame::Event(Box::new(EventFrame {
+                subscription_id,
+                cursor,
+                event: EventRecord {
+                    id: koteli_shared::id::EventId::new(),
+                    timestamp: "2026-10-27T00:00:00Z".parse().unwrap(),
+                    agent_id: None,
+                    event,
+                    reasoning: None,
+                    parent_id: None,
+                },
+            }))
+        }
+
+        /// The gap a subscription from `requested` meets once retention
+        /// dropped everything before `oldest`.
+        pub fn history_gap(
+            subscription_id: u64,
+            requested: u64,
+            last_delivered: Option<u64>,
+            oldest: u64,
+        ) -> SubscriptionFrame {
+            SubscriptionFrame::Gap(EventGapFrame {
+                subscription_id,
+                gap: EventGap {
+                    reason: EventGapReason::HistoryUnavailable,
+                    requested_cursor: requested,
+                    last_delivered_cursor: last_delivered,
+                    oldest_available_cursor: oldest,
+                    next_cursor: oldest + 10,
+                    resync_required: true,
+                },
+            })
+        }
+    }
+
+    async fn listen() -> std::sync::Arc<tokio::net::TcpListener> {
+        std::sync::Arc::new(tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap())
+    }
+
+    async fn gateway_on(listener: &tokio::net::TcpListener) -> DaemonGateway {
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        DaemonGateway {
+            client: DaemonClient::connect_endpoint(endpoint).await.unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_task_subscription_replays_history_with_a_filter_the_daemon_accepts() {
+        let listener = listen().await;
+        let task_id = TaskId::new();
+        let daemon = tokio::spawn({
+            let listener = listener.clone();
+            async move {
+                let control = fake_daemon::answer_status(&listener).await;
+                let frames = vec![fake_daemon::event(1, 0, Event::TaskStarted(task_id))];
+                let (events, params) = fake_daemon::answer_subscription(&listener, 1, frames).await;
+                (control, events, params)
+            }
         });
 
-        let gateway = DaemonGateway {
-            client: DaemonClient::connect_endpoint(endpoint).await.unwrap(),
-        };
-        let subscribed = gateway.subscribe_task(TaskId::new()).await;
+        let gateway = gateway_on(&listener).await;
+        let mut subscription = gateway.subscribe_task(task_id).await.unwrap();
+        let first = subscription.recv().await.unwrap().unwrap();
 
-        assert!(subscribed.is_ok(), "{:?}", subscribed.err());
+        assert!(matches!(first.event, Event::TaskStarted(id) if id == task_id));
+        let (_control, _events, params) = daemon.await.unwrap();
+        // From the oldest event, not the live tail: a finished task's
+        // events are all history.
+        assert_eq!(params.cursor, Some(0));
+    }
+
+    #[tokio::test]
+    async fn a_pruned_history_start_restarts_at_the_oldest_retained_event() {
+        let listener = listen().await;
+        let task_id = TaskId::new();
+        let daemon = tokio::spawn({
+            let listener = listener.clone();
+            async move {
+                let first_control = fake_daemon::answer_status(&listener).await;
+                let gap = vec![fake_daemon::history_gap(1, 0, None, 7)];
+                let (first_events, _) = fake_daemon::answer_subscription(&listener, 1, gap).await;
+                let control = fake_daemon::answer_status(&listener).await;
+                let frames = vec![fake_daemon::event(2, 7, Event::TaskStarted(task_id))];
+                let (events, params) = fake_daemon::answer_subscription(&listener, 2, frames).await;
+                (first_control, first_events, control, events, params)
+            }
+        });
+
+        let gateway = gateway_on(&listener).await;
+        let mut subscription = gateway.subscribe_task(task_id).await.unwrap();
+        let first = subscription.recv().await.unwrap().unwrap();
+
+        assert!(matches!(first.event, Event::TaskStarted(id) if id == task_id));
+        let (.., params) = daemon.await.unwrap();
+        assert_eq!(params.cursor, Some(7));
+    }
+
+    #[tokio::test]
+    async fn a_gap_after_events_were_shown_stays_an_error() {
+        let listener = listen().await;
+        let task_id = TaskId::new();
+        let daemon = tokio::spawn({
+            let listener = listener.clone();
+            async move {
+                let control = fake_daemon::answer_status(&listener).await;
+                let frames = vec![
+                    fake_daemon::event(1, 3, Event::TaskStarted(task_id)),
+                    fake_daemon::history_gap(1, 4, Some(3), 9),
+                ];
+                let (events, _) = fake_daemon::answer_subscription(&listener, 1, frames).await;
+                (control, events)
+            }
+        });
+
+        let gateway = gateway_on(&listener).await;
+        let mut subscription = gateway.subscribe_task(task_id).await.unwrap();
+        subscription.recv().await.unwrap().unwrap();
+
+        assert!(matches!(
+            subscription.recv().await,
+            Err(CliError::Unavailable(message)) if message.contains("gap")
+        ));
         daemon.await.unwrap();
     }
 }

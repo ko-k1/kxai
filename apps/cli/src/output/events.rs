@@ -1,4 +1,5 @@
-use koteli_shared::event::Event;
+use koteli_shared::context::LlmUsageStatus;
+use koteli_shared::event::{AgentMessageRole, Event};
 
 /// Single renderer for task-progress and trace/log history output.
 ///
@@ -29,6 +30,35 @@ pub fn format_event_message(event: &Event) -> Option<String> {
         Event::AgentNodeThinking { id, step, .. } => Some(format!("agent {id}: {step}")),
         Event::AgentNodeToolCall { id, tool, .. } => Some(format!("agent {id}: used {tool}")),
         Event::AgentNodeOutput { id, summary, .. } => Some(format!("agent {id}: {summary}")),
+        // WHY the assistant's reply in the step's own words: when the model
+        // gives no separate reasoning the step repeats it, and trace prints
+        // a line that repeats the one before it once.
+        Event::AgentNodeMessage {
+            id, role, content, ..
+        } => Some(match role {
+            AgentMessageRole::Assistant => format!("agent {id}: {content}"),
+            AgentMessageRole::Human => format!("agent {id}: human: {content}"),
+            AgentMessageRole::Task => format!("agent {id}: prompt: {}", first_line(content)),
+        }),
+        Event::AgentNodeControl { id, mode, .. } => Some(format!("agent {id}: {}", mode.as_str())),
+        Event::AgentNodeApproval {
+            id, tool, state, ..
+        } => Some(format!("agent {id}: tool {tool} {}", state.as_str())),
+        Event::LLMCallCompleted {
+            agent_id,
+            telemetry,
+            ..
+        } => {
+            let estimated = if telemetry.usage.status == LlmUsageStatus::Estimated {
+                "~"
+            } else {
+                ""
+            };
+            Some(format!(
+                "agent {agent_id}: model call, {estimated}{} tokens",
+                telemetry.usage.legacy_total()
+            ))
+        }
         Event::AIThinkStarted {
             agent_id, model, ..
         } => Some(format!("agent {agent_id}: thinking with {model}")),
@@ -44,6 +74,18 @@ pub fn format_event_message(event: &Event) -> Option<String> {
         Event::CommitAccepted { id, agent } => Some(format!("commit {id} accepted by {agent}")),
         Event::CommitRejected { id, error } => Some(format!("commit {id} rejected: {error}")),
         _ => None,
+    }
+}
+
+/// A task prompt's first line, cut short: the whole prompt can run to pages.
+fn first_line(text: &str) -> String {
+    const LIMIT: usize = 120;
+    let line = text.trim().lines().next().unwrap_or_default();
+    if line.chars().count() > LIMIT || text.trim().lines().nth(1).is_some() {
+        let cut: String = line.chars().take(LIMIT).collect();
+        format!("{}…", cut.trim_end())
+    } else {
+        line.to_owned()
     }
 }
 
@@ -90,5 +132,91 @@ mod tests {
         assert!(output.contains("failed"));
         assert!(output.contains("worker failed"));
         assert!(!output.contains("completed"));
+    }
+
+    #[test]
+    fn worker_conversation_steering_and_model_calls_read_as_one_line_each() {
+        use koteli_shared::context::{LlmCallTelemetry, LlmUsage};
+        use koteli_shared::event::{AgentControlMode, ApprovalState};
+        use koteli_shared::id::AgentId;
+
+        let id = AgentId::new();
+        let task_id = TaskId::new();
+        let message = |role, content: &str| {
+            format_event_message(&Event::AgentNodeMessage {
+                id,
+                task_id,
+                role,
+                content: content.into(),
+            })
+            .unwrap()
+        };
+        let call = |status| {
+            format_event_message(&Event::LLMCallCompleted {
+                agent_id: id,
+                task_id,
+                telemetry: LlmCallTelemetry {
+                    usage: LlmUsage {
+                        status,
+                        total_tokens: Some(15),
+                        ..LlmUsage::default()
+                    },
+                    ..Default::default()
+                },
+            })
+            .unwrap()
+        };
+
+        assert_eq!(
+            message(AgentMessageRole::Assistant, "Let me read it."),
+            format_event_message(&Event::AgentNodeThinking {
+                id,
+                task_id,
+                step: "Let me read it.".into(),
+            })
+            .unwrap()
+        );
+        assert_eq!(
+            message(AgentMessageRole::Human, "keep it short"),
+            format!("agent {id}: human: keep it short")
+        );
+        let long = format!("Tidy src/lib.rs\n{}", "context ".repeat(100));
+        assert_eq!(
+            message(AgentMessageRole::Task, &long),
+            format!("agent {id}: prompt: Tidy src/lib.rs…")
+        );
+        assert_eq!(
+            message(AgentMessageRole::Task, &"x".repeat(200)),
+            format!("agent {id}: prompt: {}…", "x".repeat(120))
+        );
+        assert_eq!(
+            call(LlmUsageStatus::Exact),
+            format!("agent {id}: model call, 15 tokens")
+        );
+        assert_eq!(
+            call(LlmUsageStatus::Estimated),
+            format!("agent {id}: model call, ~15 tokens")
+        );
+        assert_eq!(
+            format_event_message(&Event::AgentNodeControl {
+                id,
+                task_id,
+                mode: AgentControlMode::Paused,
+            })
+            .unwrap(),
+            format!("agent {id}: paused")
+        );
+        assert_eq!(
+            format_event_message(&Event::AgentNodeApproval {
+                id,
+                task_id,
+                call_id: "c1".into(),
+                tool: "edit_file".into(),
+                args: "{}".into(),
+                state: ApprovalState::Approved,
+            })
+            .unwrap(),
+            format!("agent {id}: tool edit_file approved")
+        );
     }
 }

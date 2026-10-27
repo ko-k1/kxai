@@ -161,6 +161,7 @@ Daemon Control:
 
 System:
   koteli-cli status | koteli-cli trace <task-id> | koteli-cli log <task-id>
+                                       # a task's retained events, then live ones, until it ends
   koteli-cli dashboard                 # login link for the web dashboard
   koteli-cli config show | koteli-cli config validate | koteli-cli metrics
 
