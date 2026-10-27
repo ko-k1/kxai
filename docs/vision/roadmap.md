@@ -25,7 +25,7 @@ labels describe product scope, not release promises:
 |---|---|
 | Phase 0: Foundation | Current; refactor compatibility evidence complete |
 | Phase 1: Chat-First | Partial |
-| Phase 2: Node Graph | Partial; TUI, web, and GUI graphs per session; a daemon-owned graph every client starts from |
+| Phase 2: Node Graph | Done; TUI, web, and GUI graphs per session from a daemon-owned graph; the GUI canvas is not exposed to screen readers |
 | Phase 3: General Tools | Partial; web tools, data summaries/charts, writing recipes |
 | Phase 4: Advanced Orchestration | Future |
 | Semantic World track (S1–S5) | Future; first Context Compiler slice built |
@@ -129,7 +129,11 @@ labels describe product scope, not release promises:
 - [x] Canonical cross-client graph state — the daemon keeps the graph and
   serves it as snapshots (`graph.snapshot`, `GET /api/graph`); the TUI, GUI,
   and dashboard start from it
-- [ ] Complete accessibility and large-graph behavior
+- [x] Accessibility and large-graph behavior — a full graph drops finished
+  agents first; the dashboard canvas walks the tree by keyboard, pans to
+  the focused card, announces workers that need a human, and honours
+  reduced motion. The GUI canvas stays out of screen readers' reach until
+  GPUI has an accessibility API ([gaps](../../dev/gaps.md))
 
 ### 2.3 Web Dashboard Graph
 - [x] Enhance SPA with canvas/SVG node graph — SVG tree per task (with the

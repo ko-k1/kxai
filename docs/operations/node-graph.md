@@ -270,6 +270,15 @@ Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
   `Re-layout` puts every card back in the tree. Arrow keys move a focused
   card (16 px, 64 px with Shift), `+`/`-` zoom, and Escape closes the pane.
   A new card takes its tree position and never moves a card the user placed;
+- Tab walks the cards in tree order (each root, then its children's
+  subtrees from the top), whatever order they arrived in, and a card that
+  keyboard focus reaches out of sight is panned into view; a mouse press
+  does not move the view;
+- a visually hidden status region tells a screen reader `<title> needs you`
+  when a worker starts to wait for a human, once per wait. Waits already
+  under way when the graph loads are not announced, nor any while the page
+  rebuilds its graph from the event history (no snapshot). Under
+  `prefers-reduced-motion: reduce` the page has no transitions;
 - placed cards, collapsed cards, and the view are kept per view (session,
   task, or overview) in `sessionStorage`, so they last for the browser tab;
 - the selected card gets a toolbar: center, collapse, cancel task, retry
@@ -358,7 +367,9 @@ view):
   retained history, resuming once at the oldest kept event when older ones
   are gone. A reconnect starts again. Task events refresh the task list
   (one refresh at a time), which names each task's session;
-- GUI thread ids are UUIDs, so each thread's session has a graph view.
+- GUI thread ids are UUIDs, so each thread's session has a graph view;
+- a screen reader cannot read the canvas: GPUI 0.2 has no accessibility
+  API, so cards are drawn but not exposed. The keys above still work.
 
 ## Related documents
 

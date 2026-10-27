@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **The dashboard's agent canvas works by keyboard and screen reader**
+  (`apps/kotelid/web/index.html`, `apps/kotelid/web/graph.js`): Tab walks the cards in tree order
+  and pans a card it reaches out of sight into view; a visually hidden status region announces
+  `<title> needs you` once when a worker starts to wait for a human; `prefers-reduced-motion`
+  turns the transitions off.
 - **The dashboard starts from the daemon's graph** (`apps/kotelid/web/graph.js`,
   `apps/kotelid/web/index.html`): the page loads `GET /api/graph` and connects SSE at its
   `next_cursor`; opening an agent's pane loads its history from `GET /api/graph/nodes/{id}`, and
@@ -506,6 +511,10 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **Live events reach the dashboard's agents from the snapshot** (`apps/kotelid/web/graph.js`):
+  graph cards name an agent `agent-<uuid>` while events carry the bare uuid, so an agent loaded
+  from `GET /api/graph` took no later step, control change, or approval, and a worker it spawned
+  showed as a root. The page now keys agents by the bare uuid.
 - **The TUI chat scrollbar keeps its drag and its distance** (`apps/tui/src/update/chat.rs`,
   `apps/tui/src/view/chat.rs`): a drag that starts on the scrollbar follows the pointer's row
   until release, even when the pointer leaves the one-column track, rather than stopping as

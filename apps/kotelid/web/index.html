@@ -417,9 +417,17 @@
   ::-webkit-scrollbar { width: 8px; }
   ::-webkit-scrollbar-track { background: var(--bg); }
   ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+  .visually-hidden {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
+    overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
 </style>
 </head>
 <body>
+<div class="visually-hidden" id="graph-announcer" role="status"></div>
 <header>
   <h1>🔧 <span>kotelid</span> dashboard</h1>
   <div id="status-bar">
@@ -733,8 +741,26 @@ function scheduleGraphRender() {
   graphRenderPending = true;
   requestAnimationFrame(() => {
     graphRenderPending = false;
+    announceWaits();
     renderGraph();
   });
+}
+
+// Says, for a screen reader, which agents started to wait for a human. The
+// agents that already wait when the graph is loaded are taken as known; a
+// graph rebuilt from the event history announces nothing, since its replay
+// would report waits that are long over.
+const waitingAgents = new Set();
+let waitsKnown = false;
+function announceWaits() {
+  const fresh = KoteliGraph.newWaits(agentGraph, waitingAgents);
+  if (!waitsKnown || !graphFromSnapshot) {
+    waitsKnown = true;
+    return;
+  }
+  if (fresh.length === 0) return;
+  const said = fresh.map(node => `${nodeTitle(node)} needs you`).join('. ');
+  document.getElementById('graph-announcer').textContent = said + '.';
 }
 
 // A node's label is its task kind, the same for every worker of a
@@ -839,6 +865,7 @@ function renderGraph() {
     else fillCard(card, node);
     placeCard(card, node.id);
   }
+  orderCards(world, KoteliGraph.treeOrder(layout));
   document.getElementById('graph-empty').hidden = layout.nodes.length > 0;
   if (!canvasState.view && layout.nodes.length > 0) {
     canvasState.view = KoteliGraph.fitView(canvasState.positions, canvas.clientWidth, canvas.clientHeight);
@@ -847,6 +874,18 @@ function renderGraph() {
   drawWires();
   placeToolbar();
   renderAgentPane();
+}
+
+// Keeps the cards in tree order in the document, which is the Tab order.
+// A move takes focus from the card it moves, so focus is put back.
+function orderCards(world, order) {
+  const current = [...world.children].filter(child => child.classList.contains('card'));
+  if (current.length === order.length && current.every((card, i) => card.dataset.nodeId === order[i])) return;
+  const focused = document.activeElement;
+  for (const id of order) world.appendChild(canvasState.cards.get(id));
+  if (focused && focused !== document.activeElement && world.contains(focused)) {
+    focused.focus({ preventScroll: true });
+  }
 }
 
 function createCard(id) {
@@ -1101,6 +1140,25 @@ function bindCanvas(canvas) {
   canvasState.scope = undefined; // reload this scope's state into the new element
   canvasState.paneSignature = '';
 
+  // Tab to a card out of sight pans to it (keyboard focus only, so a press
+  // on a card at the edge does not move the view under a drag). The
+  // browser's own scroll into view would shift the clipped canvas instead,
+  // so that is undone.
+  canvas.addEventListener('focusin', (e) => {
+    const card = e.target.closest('.card');
+    if (!card || !e.target.matches(':focus-visible')) return;
+    const bounds = canvas.getBoundingClientRect();
+    const rect = card.getBoundingClientRect();
+    if (rect.left < bounds.left || rect.top < bounds.top
+        || rect.right > bounds.right || rect.bottom > bounds.bottom) {
+      centerOn(card.dataset.nodeId);
+    }
+  });
+  canvas.addEventListener('scroll', () => {
+    canvas.scrollLeft = 0;
+    canvas.scrollTop = 0;
+  });
+
   canvas.addEventListener('click', (e) => {
     const toolbarButton = e.target.closest('[data-toolbar]');
     if (toolbarButton) return runToolbarAction(toolbarButton.dataset.toolbar);
@@ -1246,8 +1304,7 @@ function paneSignature(node) {
 }
 
 function isWaitingForHuman(node) {
-  return node.state !== 'done' && node.state !== 'failed'
-    && (node.control === 'paused' || node.control === 'awaiting');
+  return KoteliGraph.waitingForHuman(node);
 }
 
 function renderAgentPane() {
@@ -1623,6 +1680,9 @@ async function startGraph() {
     backfilling = true;
     connectSSE(0);
   }
+  // The next draw takes the loaded graph's waits as known.
+  waitingAgents.clear();
+  waitsKnown = false;
   scheduleGraphRender();
   renderSessions();
 }

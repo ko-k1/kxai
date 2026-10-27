@@ -76,6 +76,13 @@
     return value.startsWith('task-') ? value.slice('task-'.length) : value;
   }
 
+  // A card names an agent as `agent-<uuid>`, an event by the bare uuid; the
+  // graph keys agents by the bare one.
+  function bareAgentId(id) {
+    const value = String(id);
+    return value.startsWith('agent-') ? value.slice('agent-'.length) : value;
+  }
+
   function sameTask(a, b) {
     return bareTaskId(a) === bareTaskId(b);
   }
@@ -716,8 +723,8 @@
       .slice(-MAX_NODES)
       .map(card => {
         const node = {
-          id: card.id,
-          parentId: isText(card.parent_id) ? card.parent_id : null,
+          id: bareAgentId(card.id),
+          parentId: isText(card.parent_id) ? bareAgentId(card.parent_id) : null,
           label: isText(card.label) ? card.label : '',
           taskId: bareTaskId(card.task_id),
           thinkingSteps: [],
@@ -804,7 +811,7 @@
   // in it. Returns whether the graph has the node.
   function loadDetail(graph, detail, later = []) {
     if (!detail || !detail.card || !isText(detail.card.id)) return false;
-    const node = findNode(graph, detail.card.id);
+    const node = findNode(graph, bareAgentId(detail.card.id));
     if (!node) return false;
     const card = detail.card;
     cardFields(node, card);
@@ -859,9 +866,51 @@
     return Math.min(MAX_TOOL_CALLS, node.toolCalls.length + (node.seed ? node.seed.tools : 0));
   }
 
+  // A layout's cards in reading order: each root, then each child's subtree
+  // from the top, so keyboard focus walks the tree as it is drawn.
+  function treeOrder(view) {
+    const kids = new Map(view.nodes.map(placed => [placed.node.id, []]));
+    const targets = new Set();
+    for (const edge of view.edges) {
+      if (!kids.has(edge.from) || !kids.has(edge.to)) continue;
+      kids.get(edge.from).push(edge.to);
+      targets.add(edge.to);
+    }
+    const order = [];
+    const seen = new Set();
+    const walk = id => {
+      if (seen.has(id)) return;
+      seen.add(id);
+      order.push(id);
+      for (const kid of kids.get(id)) walk(kid);
+    };
+    for (const placed of view.nodes) {
+      if (!targets.has(placed.node.id)) walk(placed.node.id);
+    }
+    for (const placed of view.nodes) walk(placed.node.id);
+    return order;
+  }
+
+  function waitingForHuman(node) {
+    return node.state !== 'done' && node.state !== 'failed'
+      && (node.control === 'paused' || node.control === 'awaiting');
+  }
+
+  // The agents that started to wait for a human since the last call.
+  // `waiting` holds the ids that waited then and is brought up to date, so
+  // a wait is reported once however long it lasts.
+  function newWaits(graph, waiting) {
+    const now = graph.nodes.filter(waitingForHuman);
+    const fresh = now.filter(node => !waiting.has(node.id));
+    waiting.clear();
+    for (const node of now) waiting.add(node.id);
+    return fresh;
+  }
+
   const api = {
     MAX_NODES, MAX_THINKING_STEPS, MAX_TOOL_CALLS, MAX_TIMELINE, MAX_TIMELINE_BYTES,
     loadSnapshot, applyEventAt, loadDetail, latestLine, stepCount, toolCount,
+    treeOrder, waitingForHuman, newWaits,
     CARD_WIDTH, CARD_HEIGHT, CARD_HEADER, PORT_ROW, MIN_SCALE, MAX_SCALE,
     createGraph, applyEvent, layout, sameTask, bareTaskId,
     placeCards, wireEnds, wirePath, zoomAt, fitView, clampScale, middleTruncate, steerActions,
