@@ -1,6 +1,6 @@
 # The daemon keeps the agent graph
 
-Status: draft — 2026-10-27
+Status: in progress — 2026-10-27
 
 ## Goal
 
@@ -127,3 +127,16 @@ including the agents whose spawn left the journal.
 
 - 2026-10-27 — drafted on `feat/daemon-graph-store` from origin/master
   c3781fd. Next: agreement.
+- 2026-10-27 — agreed ("next implementation" after the draft). D1 built.
+  Changes from the draft: `from_snapshot` moves to D2, since cards carry no
+  timeline and a client rebuild needs a design there; the service reads the
+  task list per request instead of refreshing on task events; a malformed
+  node id is invalid input (400), an unknown one not found (404); the fold's
+  subscription stays out of `subscriber_count`. Verified: protocol 3 new
+  tests, `koteli-graph` 26, application daemon 92 (5 new), `kotelid` 43 (2
+  new), GUI check, full gate (10 steps). Live, on a scratch-`HOME` daemon
+  with a `mock` profile: `/api/graph` empty at `next_cursor` 0; after one
+  `koteli-cli ask` turn, `next_cursor` 2 and the session with `last_turn`
+  `completed`; 404 and 400 as above; `subscriber_count` 0; SIGTERM removed
+  `daemon.json`. Not seen live: agent cards and journal rollover, which need
+  a delegating fake model (covered by the application tests). Next: D2.

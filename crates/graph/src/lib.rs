@@ -5,6 +5,7 @@
 //! dashboard's model (`apps/kotelid/web/graph.js`), which is JavaScript.
 
 pub mod layout;
+mod snapshot;
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,6 +23,9 @@ pub const MAX_GRAPH_NODES: usize = 256;
 pub const MAX_NODE_THINKING_STEPS: usize = 100;
 pub const MAX_NODE_TOOL_CALLS: usize = 100;
 pub const MAX_NODE_TIMELINE: usize = 300;
+/// The text a node's timeline holds, about 256 KiB: a message can be 16 KiB,
+/// and the daemon keeps every node for its whole life.
+pub const MAX_NODE_TIMELINE_BYTES: usize = 256 * 1024;
 /// Sessions whose turns the graph remembers; the oldest is forgotten first.
 pub const MAX_SESSION_TURNS: usize = 256;
 
@@ -292,6 +296,35 @@ pub struct GraphNode {
     pub steerable: bool,
     pub control: AgentControlMode,
     pub metrics: AgentMetrics,
+    /// The text bytes of [`Self::timeline`].
+    timeline_bytes: usize,
+}
+
+impl TimelineEntry {
+    /// The text it holds, counted against [`MAX_NODE_TIMELINE_BYTES`].
+    fn text_bytes(&self) -> usize {
+        match self {
+            Self::Thinking(text) | Self::Output(text) | Self::Message { text, .. } => text.len(),
+            Self::Tool(call) => call.tool.len() + call.args.len() + call.result.len(),
+            Self::Approval {
+                call_id,
+                tool,
+                args,
+                ..
+            } => call_id.len() + tool.len() + args.len(),
+            Self::Control(_) | Self::Settled { .. } => 0,
+        }
+    }
+
+    fn is_task_prompt(&self) -> bool {
+        matches!(
+            self,
+            Self::Message {
+                role: AgentMessageRole::Task,
+                ..
+            }
+        )
+    }
 }
 
 impl GraphNode {
@@ -386,11 +419,27 @@ impl GraphNode {
             .or_else(|| self.thinking_steps.last().map(String::as_str))
     }
 
+    /// Appends an entry, dropping the oldest ones to stay within
+    /// [`MAX_NODE_TIMELINE`] entries and [`MAX_NODE_TIMELINE_BYTES`] of text.
+    /// The newest entry always stays.
+    ///
+    /// WHY the task prompt stays: it names the worker ([`Self::title`]).
     fn push_timeline(&mut self, entry: TimelineEntry) {
-        if self.timeline.len() == MAX_NODE_TIMELINE {
-            self.timeline.remove(0);
-        }
+        self.timeline_bytes += entry.text_bytes();
         self.timeline.push(entry);
+        while self.timeline.len() > MAX_NODE_TIMELINE
+            || self.timeline_bytes > MAX_NODE_TIMELINE_BYTES
+        {
+            let newest = self.timeline.len() - 1;
+            let Some(oldest) = self.timeline[..newest]
+                .iter()
+                .position(|entry| !entry.is_task_prompt())
+            else {
+                break;
+            };
+            let dropped = self.timeline.remove(oldest);
+            self.timeline_bytes -= dropped.text_bytes();
+        }
     }
 }
 
@@ -569,6 +618,7 @@ impl AgentGraph {
             steerable: false,
             control: AgentControlMode::Running,
             metrics: AgentMetrics::default(),
+            timeline_bytes: 0,
         });
         evicted
     }
@@ -1354,5 +1404,35 @@ mod tests {
             .map(format_duration_ms)
             .collect();
         assert_eq!(times, ["850ms", "4.1s", "59.9s", "2m 05s"]);
+    }
+
+    #[test]
+    fn a_timeline_keeps_its_text_within_the_byte_budget_and_its_task_prompt() {
+        let mut graph = AgentGraph::new();
+        let id = worker(&mut graph, "task-1");
+        let result = "x".repeat(16 * 1024);
+        for _ in 0..40 {
+            graph.add_tool_call(id, "read_file", "{}", &result);
+        }
+        let node = &graph.nodes[0];
+        let bytes: usize = node.timeline.iter().map(TimelineEntry::text_bytes).sum();
+        assert!(bytes <= MAX_NODE_TIMELINE_BYTES, "{bytes}");
+        assert_eq!(node.timeline_bytes, bytes);
+        assert!(node.timeline.len() < 40);
+        assert!(node.timeline[0].is_task_prompt(), "{:?}", node.timeline[0]);
+        assert_eq!(node.title(), "edit src/lib.rs");
+    }
+
+    #[test]
+    fn an_entry_larger_than_the_budget_still_stays_as_the_newest() {
+        let mut graph = AgentGraph::new();
+        let id = worker(&mut graph, "task-1");
+        graph.set_output(id, &"y".repeat(MAX_NODE_TIMELINE_BYTES + 1));
+        let node = &graph.nodes[0];
+        assert!(matches!(
+            node.timeline.last(),
+            Some(TimelineEntry::Output(_))
+        ));
+        assert_eq!(node.timeline.len(), 2, "the task prompt stays beside it");
     }
 }

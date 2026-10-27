@@ -2,8 +2,9 @@
 
 use koteli_application::daemon::{DaemonApplication, DaemonApplicationError, parse_task_id};
 use koteli_protocol::{
-    AgentIdParams, AgentKilledResult, AgentSteerParams, AuthenticateResult, RequestEnvelope,
-    ResponseEnvelope, RpcMethod, TaskCancelledResult, TaskIdParams, TaskRetriedResult,
+    AgentIdParams, AgentKilledResult, AgentSteerParams, AuthenticateResult, GraphNodeParams,
+    RequestEnvelope, ResponseEnvelope, RpcMethod, TaskCancelledResult, TaskIdParams,
+    TaskRetriedResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 
@@ -34,6 +35,11 @@ pub(super) async fn dispatch(
         Ok(RpcMethod::ListAgents) => list_agents(request, state).await,
         Ok(RpcMethod::KillAgent) => kill_agent(request, state).await,
         Ok(RpcMethod::AgentSteer) => steer_agent(request, state).await,
+        Ok(RpcMethod::GraphSnapshot) => match state.graph().snapshot().await {
+            Ok(snapshot) => serialized_response(request.id, snapshot),
+            Err(error) => service_error_response(request.id, error),
+        },
+        Ok(RpcMethod::GraphNode) => graph_node(request, state).await,
         Ok(RpcMethod::GetAgentProfiles) => {
             serialized_response(request.id, state.agents().profiles())
         }
@@ -163,6 +169,17 @@ async fn steer_agent(request: &RequestEnvelope, state: &DaemonApplication) -> Re
     };
     match state.agents().steer(agent_id, params.steer).await {
         Ok(result) => serialized_response(request.id, result),
+        Err(error) => service_error_response(request.id, error),
+    }
+}
+
+async fn graph_node(request: &RequestEnvelope, state: &DaemonApplication) -> ResponseEnvelope {
+    let params: GraphNodeParams = match parse_params_or_reply(request) {
+        Ok(params) => params,
+        Err(reply) => return *reply,
+    };
+    match state.graph().node(&params.id).await {
+        Ok(detail) => serialized_response(request.id, detail),
         Err(error) => service_error_response(request.id, error),
     }
 }

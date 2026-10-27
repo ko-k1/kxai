@@ -25,7 +25,7 @@ labels describe product scope, not release promises:
 |---|---|
 | Phase 0: Foundation | Current; refactor compatibility evidence complete |
 | Phase 1: Chat-First | Partial |
-| Phase 2: Node Graph | Partial; TUI only |
+| Phase 2: Node Graph | Partial; TUI, web, and GUI graphs per session; a daemon-owned graph clients do not read yet |
 | Phase 3: General Tools | Partial; web tools, data summaries/charts, writing recipes |
 | Phase 4: Advanced Orchestration | Future |
 | Semantic World track (S1–S5) | Future; first Context Compiler slice built |
@@ -127,7 +127,8 @@ labels describe product scope, not release promises:
 - [x] Thinking, tool-call, and output accumulation
 - [x] Live update through the daemon TCP event subscription
 - [ ] Canonical cross-client graph state and complete accessibility/large-graph
-  behavior
+  behavior — the daemon keeps the canonical graph and serves it as snapshots
+  (`graph.snapshot`, `GET /api/graph`); the clients do not start from it yet
 
 ### 2.3 Web Dashboard Graph
 - [x] Enhance SPA with canvas/SVG node graph — SVG tree per task (with the

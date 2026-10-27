@@ -12,7 +12,8 @@ use crate::workspace::WorkspaceService;
 
 use super::tasks::map_runtime_error;
 use super::{
-    AgentService, ChatService, DaemonApplicationError, EventService, ProviderHealth, TaskService,
+    AgentService, ChatService, DaemonApplicationError, EventService, GraphService, ProviderHealth,
+    TaskService,
 };
 
 #[derive(Clone)]
@@ -31,6 +32,7 @@ pub struct DaemonApplication {
     agents: AgentService,
     chat: ChatService,
     events: EventService,
+    graph: GraphService,
     workspaces: WorkspaceService,
     provider_health: Arc<ProviderHealth>,
     behaviors: Arc<ApplicationBehaviorFactory>,
@@ -48,8 +50,10 @@ impl DaemonApplication {
         status: DaemonStatusSettings,
         chat: ChatService,
     ) -> Self {
+        let tasks = TaskService::new(runtime.clone());
         Self {
-            tasks: TaskService::new(runtime.clone()),
+            graph: GraphService::start(events.clone(), tasks.clone()),
+            tasks,
             agents: AgentService::new(runtime.clone(), behaviors.clone()),
             chat,
             runtime,
@@ -90,6 +94,10 @@ impl DaemonApplication {
 
     pub fn events(&self) -> &EventService {
         &self.events
+    }
+
+    pub fn graph(&self) -> &GraphService {
+        &self.graph
     }
 
     pub fn workspaces(&self) -> &WorkspaceService {

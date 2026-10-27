@@ -19,8 +19,9 @@ ALLOWED_INTERNAL_DEPENDENCIES: dict[str, set[str]] = {
     "koteli-protocol": {"koteli-shared"},
     "koteli-client": {"koteli-shared", "koteli-protocol"},
     "koteli-semantic": set(),
-    # WHY: the agent graph is client-side state that the TUI and the GUI
-    # share; it reads task summaries and events and nothing else.
+    # WHY: the agent graph is the daemon's state (it folds the event bus and
+    # serves snapshots) that the TUI and the GUI mirror; it reads task
+    # summaries and events and nothing else.
     "koteli-graph": {"koteli-shared", "koteli-protocol"},
     "koteli-infrastructure": {"koteli-shared", "koteli-core"},
     "koteli-agents": {"koteli-shared", "koteli-core"},
@@ -29,6 +30,7 @@ ALLOWED_INTERNAL_DEPENDENCIES: dict[str, set[str]] = {
         "koteli-core",
         "koteli-protocol",
         "koteli-client",
+        "koteli-graph",
         "koteli-infrastructure",
         "koteli-agents",
         "koteli-semantic",

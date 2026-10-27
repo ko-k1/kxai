@@ -5,6 +5,7 @@ mod chat;
 mod config;
 mod error;
 mod events;
+mod graph;
 mod provider_health;
 mod tasks;
 
@@ -22,6 +23,7 @@ pub use config::{
 };
 pub use error::DaemonApplicationError;
 pub use events::{CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter};
+pub use graph::GraphService;
 pub use provider_health::ProviderHealth;
 pub(crate) use provider_health::{now_rfc3339, record_outcome};
 pub use tasks::{TaskRequest, TaskService, build_task, parse_task_id};

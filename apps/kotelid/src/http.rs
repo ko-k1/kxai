@@ -26,8 +26,9 @@ use koteli_application::daemon::{
     DaemonApplication, DaemonApplicationError, EventServiceError, EventStream, EventStreamFilter,
 };
 use koteli_protocol::{
-    AgentSteeredResult, DaemonStatusResult, EventFrame, EventGap, ProtocolErrorCode,
-    TASKS_COME_FROM_AGENTS, TaskCancelledResult, TaskRetriedResult, TaskSummary,
+    AgentSteeredResult, DaemonStatusResult, EventFrame, EventGap, GraphNodeDetail,
+    GraphSnapshotResult, ProtocolErrorCode, TASKS_COME_FROM_AGENTS, TaskCancelledResult,
+    TaskRetriedResult, TaskSummary,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -139,6 +140,8 @@ fn router(state: HttpState) -> Router {
         .route("/api/tasks/{id}/cancel", post(cancel_task))
         .route("/api/tasks/{id}/retry", post(retry_task))
         .route("/api/agents/{id}/steer", post(steer_agent))
+        .route("/api/graph", get(graph_snapshot))
+        .route("/api/graph/nodes/{id}", get(graph_node))
         .route("/api/status", get(status_handler))
         .route("/api/events", get(event_stream_handler))
         // WHY this order: the last layer runs first, so a foreign origin is
@@ -422,6 +425,31 @@ async fn steer_agent(
         .map_err(ApiError::application)
 }
 
+async fn graph_snapshot(
+    State(state): State<HttpState>,
+) -> Result<Json<GraphSnapshotResult>, ApiError> {
+    state
+        .application
+        .graph()
+        .snapshot()
+        .await
+        .map(Json)
+        .map_err(ApiError::application)
+}
+
+async fn graph_node(
+    State(state): State<HttpState>,
+    Path(id): Path<String>,
+) -> Result<Json<GraphNodeDetail>, ApiError> {
+    state
+        .application
+        .graph()
+        .node(&id)
+        .await
+        .map(Json)
+        .map_err(ApiError::application)
+}
+
 async fn status_handler(
     State(state): State<HttpState>,
 ) -> Result<Json<DaemonStatusResult>, ApiError> {
@@ -682,6 +710,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tcp_and_http_serve_the_same_graph() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let (_shutdown_tx, shutdown) = watch::channel(false);
+        let state = HttpState {
+            application: application.clone(),
+            token: test_support::token(),
+            cookie: test_cookie(),
+            shutdown,
+        };
+        let request = |id: u64, method: RpcMethod, params: serde_json::Value| {
+            RequestEnvelope::new(id, method.to_string(), params)
+        };
+
+        let tcp = dispatch_request(
+            &request(1, RpcMethod::GraphSnapshot, serde_json::Value::Null),
+            &application,
+        )
+        .await;
+        let tcp: koteli_protocol::GraphSnapshotResult = decode_result(tcp);
+        let Json(http) = graph_snapshot(State(state.clone())).await.unwrap();
+        assert_eq!(tcp, http);
+
+        let missing = AgentId::new().to_string();
+        let tcp = dispatch_request(
+            &request(
+                2,
+                RpcMethod::GraphNode,
+                serde_json::json!({ "id": missing }),
+            ),
+            &application,
+        )
+        .await;
+        let http = graph_node(State(state), Path(missing)).await.unwrap_err();
+        assert_eq!(tcp.error_code, Some(ProtocolErrorCode::NotFound));
+        assert_eq!(http.body.code, ProtocolErrorCode::NotFound);
+
+        let no_id = dispatch_request(
+            &request(3, RpcMethod::GraphNode, serde_json::json!({})),
+            &application,
+        )
+        .await;
+        assert_eq!(no_id.error_code, Some(ProtocolErrorCode::InvalidRequest));
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn malformed_identifiers_have_the_same_error_category() {
         let (_project_root, runtime, application) = test_support::daemon().await;
         let (_shutdown_tx, shutdown) = watch::channel(false);
@@ -917,6 +991,68 @@ mod tests {
         let bad_id =
             raw_json_post(address, "/api/agents/nope/steer", r#"{"action":"release"}"#).await;
         assert!(bad_id.starts_with("HTTP/1.1 400"), "{bad_id}");
+
+        shutdown_tx.send(true).unwrap();
+        server.await.unwrap().unwrap();
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_graph_serves_its_cards_and_one_agents_timeline() {
+        let (_project_root, runtime, application) = test_support::daemon().await;
+        let (shutdown_tx, shutdown) = watch::channel(false);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(serve_http(
+            listener,
+            application.clone(),
+            test_support::token(),
+            shutdown,
+        ));
+        let (agent, task) = (AgentId::new(), TaskId::new());
+        application
+            .events()
+            .publish(koteli_shared::event::Event::AgentNodeSpawned {
+                id: agent,
+                parent_id: None,
+                label: "implement".into(),
+                task_id: task,
+            })
+            .await
+            .unwrap();
+
+        let body = |response: &str| -> serde_json::Value {
+            serde_json::from_str(response.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+        };
+        let snapshot = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let response = raw_request(address, "GET", "/api/graph", &[BEARER]).await;
+                assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+                let snapshot = body(&response);
+                if !snapshot["nodes"].as_array().unwrap().is_empty() {
+                    return snapshot;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the graph folded the spawn");
+        assert_eq!(snapshot["nodes"][0]["id"], agent.to_string());
+        assert_eq!(snapshot["nodes"][0]["state"], "thinking");
+        assert!(snapshot["next_cursor"].as_u64().unwrap() >= 1);
+
+        let path = format!("/api/graph/nodes/{agent}");
+        let detail = raw_request(address, "GET", &path, &[BEARER]).await;
+        assert!(detail.starts_with("HTTP/1.1 200"), "{detail}");
+        assert_eq!(body(&detail)["card"]["label"], "implement");
+        assert_eq!(body(&detail)["timeline"], serde_json::json!([]));
+
+        let path = format!("/api/graph/nodes/{}", AgentId::new());
+        let missing = raw_request(address, "GET", &path, &[BEARER]).await;
+        assert!(missing.starts_with("HTTP/1.1 404"), "{missing}");
+
+        let anonymous = raw_request(address, "GET", "/api/graph", &[]).await;
+        assert!(anonymous.starts_with("HTTP/1.1 401"), "{anonymous}");
 
         shutdown_tx.send(true).unwrap();
         server.await.unwrap().unwrap();

@@ -11,10 +11,10 @@ use koteli_protocol::{
     ChatSessionCancelParams, ChatSessionCancelledResult, ChatSessionDeltaFrame,
     ChatSessionIdParams, ChatSessionResolveParams, ChatSessionResolveResult, ChatSessionResult,
     ChatSessionStartResult, ChatStreamDelta, ClientToken, DaemonEndpoint, DaemonStatusResult,
-    ProtocolErrorCode, RequestEnvelope, RpcMethod, SubscribeFilter, SubscribeParams,
-    SubscribeResult, TaskCancelledResult, TaskIdParams, TaskRetriedResult, TaskSummary,
-    WorkspaceCallParams, WorkspaceCallResult, WorkspaceClosedResult, WorkspaceIdParams,
-    WorkspaceOpenParams, WorkspaceOpenResult,
+    GraphNodeDetail, GraphNodeParams, GraphSnapshotResult, ProtocolErrorCode, RequestEnvelope,
+    RpcMethod, SubscribeFilter, SubscribeParams, SubscribeResult, TaskCancelledResult,
+    TaskIdParams, TaskRetriedResult, TaskSummary, WorkspaceCallParams, WorkspaceCallResult,
+    WorkspaceClosedResult, WorkspaceIdParams, WorkspaceOpenParams, WorkspaceOpenResult,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -289,6 +289,25 @@ impl DaemonClient {
             AgentSteerParams {
                 agent_id: agent_id.to_string(),
                 steer,
+            },
+        )
+        .await
+    }
+
+    // Graph operations
+
+    /// The daemon's agent graph: every card and session, and the event
+    /// cursor to subscribe from to keep it current.
+    pub async fn graph_snapshot(&mut self) -> Result<GraphSnapshotResult, ClientError> {
+        self.call(RpcMethod::GraphSnapshot, ()).await
+    }
+
+    /// One agent of the graph with its whole timeline.
+    pub async fn graph_node(&mut self, agent_id: &AgentId) -> Result<GraphNodeDetail, ClientError> {
+        self.call(
+            RpcMethod::GraphNode,
+            GraphNodeParams {
+                id: agent_id.to_string(),
             },
         )
         .await

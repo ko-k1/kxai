@@ -93,6 +93,49 @@
         }
       }
     },
+    "/api/graph": {
+      "get": {
+        "operationId": "graphSnapshot",
+        "summary": "The daemon's agent graph: every card and session",
+        "description": "Start a graph view from this, then subscribe to /api/events?cursor=<next_cursor> for what follows.",
+        "responses": {
+          "200": {
+            "description": "The graph as of the event before next_cursor.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/GraphSnapshot" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "500": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
+    "/api/graph/nodes/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "The agent ID, with or without the `agent-` prefix.",
+          "schema": { "type": "string" }
+        }
+      ],
+      "get": {
+        "operationId": "graphNode",
+        "summary": "One agent of the graph with its whole timeline",
+        "responses": {
+          "200": {
+            "description": "The agent's card and timeline.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/GraphNodeDetail" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/Error" }
+        }
+      }
+    },
     "/api/status": {
       "get": {
         "operationId": "status",
@@ -454,6 +497,96 @@
           "oldest_available_cursor": { "type": "integer" },
           "next_cursor": { "type": "integer" },
           "resync_required": { "type": "boolean" }
+        }
+      },
+      "GraphSnapshot": {
+        "type": "object",
+        "required": ["next_cursor", "complete", "sessions", "nodes"],
+        "properties": {
+          "next_cursor": {
+            "type": "integer",
+            "description": "The first event cursor the snapshot does not reflect."
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "False when the daemon's graph missed events, so some agents may lack steps or be absent."
+          },
+          "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/GraphSession" } },
+          "nodes": { "type": "array", "items": { "$ref": "#/components/schemas/GraphCard" } }
+        }
+      },
+      "GraphSession": {
+        "type": "object",
+        "required": ["session", "title", "tasks", "open_tasks"],
+        "properties": {
+          "session": { "type": "string", "description": "The conversation id." },
+          "title": { "type": "string", "description": "Its first delegated task's description, or empty." },
+          "tasks": { "type": "integer" },
+          "open_tasks": { "type": "integer" },
+          "running_turn": { "type": "string", "description": "The chat turn that started and has not ended." },
+          "last_turn": { "type": "string", "enum": ["completed", "failed", "interrupted"] }
+        }
+      },
+      "GraphCard": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "title",
+          "task_id",
+          "state",
+          "control",
+          "steerable",
+          "metrics"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "label": { "type": "string" },
+          "title": { "type": "string" },
+          "parent_id": { "type": "string" },
+          "task_id": { "type": "string" },
+          "session": { "type": "string" },
+          "state": { "type": "string", "enum": ["thinking", "tool_calling", "completed", "failed"] },
+          "control": {
+            "type": "string",
+            "enum": ["running", "interrupting", "paused", "controlled", "awaiting"]
+          },
+          "steerable": { "type": "boolean" },
+          "latest_line": { "type": "string" },
+          "pending_approval": { "type": "string" },
+          "metrics": {
+            "type": "object",
+            "required": ["model_calls", "tokens", "estimated"],
+            "properties": {
+              "model_calls": { "type": "integer" },
+              "tokens": { "type": "integer" },
+              "estimated": { "type": "boolean" },
+              "model": { "type": "string" },
+              "run_ms": { "type": "integer" }
+            }
+          }
+        }
+      },
+      "GraphNodeDetail": {
+        "type": "object",
+        "required": ["card", "timeline"],
+        "properties": {
+          "card": { "$ref": "#/components/schemas/GraphCard" },
+          "timeline": {
+            "type": "array",
+            "description": "Oldest first, each tagged by kind: thinking, tool, output, message, control, approval, or settled.",
+            "items": {
+              "type": "object",
+              "required": ["kind"],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": ["thinking", "tool", "output", "message", "control", "approval", "settled"]
+                }
+              },
+              "additionalProperties": true
+            }
+          }
         }
       }
     }

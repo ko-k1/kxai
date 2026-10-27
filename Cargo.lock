@@ -3584,6 +3584,7 @@ dependencies = [
  "globset",
  "koteli-agents",
  "koteli-core",
+ "koteli-graph",
  "koteli-infrastructure",
  "koteli-protocol",
  "koteli-semantic",
