@@ -1,6 +1,7 @@
 use std::io::Write;
 
 use clap::Args;
+use koteli_shared::id::TaskId;
 
 use crate::commands::ids::parse_task_id;
 use crate::error::{CliError, CliResult};
@@ -22,28 +23,14 @@ pub async fn handle_trace(args: TraceCommand, output: OutputFormat) -> CliResult
     let task_id = parse_task_id(&args.task_id)?;
     let gateway = DaemonGateway::connect_current_dir().await?;
     let mut stdout = std::io::stdout().lock();
-    stream_task_events(
-        &gateway,
-        &task_id.to_string(),
-        StreamMode::Trace,
-        output,
-        &mut stdout,
-    )
-    .await
+    stream_task_events(&gateway, task_id, StreamMode::Trace, output, &mut stdout).await
 }
 
 pub async fn handle_log(args: LogCommand, output: OutputFormat) -> CliResult<()> {
     let task_id = parse_task_id(&args.task_id)?;
     let gateway = DaemonGateway::connect_current_dir().await?;
     let mut stdout = std::io::stdout().lock();
-    stream_task_events(
-        &gateway,
-        &task_id.to_string(),
-        StreamMode::Log,
-        output,
-        &mut stdout,
-    )
-    .await
+    stream_task_events(&gateway, task_id, StreamMode::Log, output, &mut stdout).await
 }
 
 #[derive(Clone, Copy)]
@@ -54,7 +41,7 @@ enum StreamMode {
 
 async fn stream_task_events(
     gateway: &impl EventGateway,
-    task_id: &str,
+    task_id: TaskId,
     mode: StreamMode,
     output_format: OutputFormat,
     output: &mut impl Write,
@@ -143,7 +130,7 @@ mod tests {
     impl EventGateway for FakeEventGateway {
         async fn subscribe_task(
             &self,
-            _task_id: &str,
+            _task_id: TaskId,
         ) -> CliResult<Box<dyn EventSubscription + Send>> {
             Ok(Box::new(FakeSubscription {
                 records: self.records.clone().into(),
@@ -155,7 +142,7 @@ mod tests {
     impl EventGateway for UnavailableEventGateway {
         async fn subscribe_task(
             &self,
-            _task_id: &str,
+            _task_id: TaskId,
         ) -> CliResult<Box<dyn EventSubscription + Send>> {
             Err(CliError::Unavailable("daemon offline".into()))
         }
@@ -172,7 +159,7 @@ mod tests {
     impl EventGateway for BrokenEventGateway {
         async fn subscribe_task(
             &self,
-            _task_id: &str,
+            _task_id: TaskId,
         ) -> CliResult<Box<dyn EventSubscription + Send>> {
             Ok(Box::new(BrokenSubscription))
         }
@@ -203,7 +190,7 @@ mod tests {
 
         stream_task_events(
             &gateway,
-            &task_id.to_string(),
+            task_id,
             StreamMode::Trace,
             OutputFormat::Text,
             &mut output,
@@ -230,7 +217,7 @@ mod tests {
 
         stream_task_events(
             &gateway,
-            &task_id.to_string(),
+            task_id,
             StreamMode::Trace,
             OutputFormat::Json,
             &mut output,
@@ -269,7 +256,7 @@ mod tests {
         assert!(matches!(
             stream_task_events(
                 &UnavailableEventGateway,
-                &TaskId::new().to_string(),
+                TaskId::new(),
                 StreamMode::Trace,
                 OutputFormat::Text,
                 &mut Vec::new(),
@@ -281,7 +268,7 @@ mod tests {
         assert!(matches!(
             stream_task_events(
                 &BrokenEventGateway,
-                &TaskId::new().to_string(),
+                TaskId::new(),
                 StreamMode::Log,
                 OutputFormat::Text,
                 &mut Vec::new(),
