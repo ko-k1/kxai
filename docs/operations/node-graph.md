@@ -10,7 +10,8 @@ reading_order: 4
 # Node graph — live agent orchestration visualization
 
 Status: **Current bounded TUI, web dashboard, and GUI graphs with steering,
-per session ([ADR-0012](../adr/0012-sessions-own-orchestration.md))** as of
+per session ([ADR-0012](../adr/0012-sessions-own-orchestration.md)), and a
+daemon-owned graph served as snapshots that clients do not read yet** as of
 2026-10-27.
 
 ## Concept
@@ -49,8 +50,9 @@ research/web tools or every depicted agent role exist:
 
 ## Data Model
 
-The node graph is driven entirely by events — there is no central `AgentNodeStore`.
-Consumers accumulate events into their own graph representation. The event types are:
+The node graph is driven entirely by events. The daemon folds them into its
+own graph for its whole life and serves it ([the daemon's graph](#the-daemons-graph));
+each client still folds them into its own representation. The event types are:
 
 ### Event Types (implemented in `Event` enum)
 
@@ -98,8 +100,42 @@ session roots show neither. Nothing aggregates metrics beyond one agent.
 For coordinator children, `AgentNodeSpawned.parent_id` is populated from the
 runtime-validated task owner.
 
-Each consumer builds its own graph model from the event stream. No
-`AgentNodeStore` crate or canonical accumulated graph state currently exists.
+Each client builds its own graph model from the event stream; the daemon
+keeps the canonical one.
+
+## The daemon's graph
+
+The daemon keeps one agent graph (`GraphService` in
+`crates/application/src/daemon/graph.rs`, the `koteli-graph` model). It folds
+every event from the oldest the journal keeps at startup until it stops, so an
+agent stays in it after the journal (4096 events) has dropped the event that
+announced it. It lives in daemon memory and is not persisted.
+
+- `graph.snapshot` (TCP) and `GET /api/graph` (HTTP) return every card and
+  session: `next_cursor`, the first event cursor the snapshot does not
+  reflect; `complete`; `sessions`, each with its title, task counts, running
+  turn, and last turn outcome; and `nodes`, one card per agent with its
+  title, parent, task, session, state, control mode, whether it can be
+  steered, latest line, pending approval, and metrics. To keep a view
+  current, subscribe to events from `next_cursor`: nothing is missed or
+  applied twice.
+- `graph.node { id }` and `GET /api/graph/nodes/{id}` return one agent's card
+  and its timeline (each entry tagged by `kind`: `thinking`, `tool`,
+  `output`, `message`, `control`, `approval`, `settled`). The id is an agent
+  id with or without its `agent-` prefix; an unknown agent is `NotFound`
+  (404), a malformed id invalid input (400).
+- Cards and timelines come apart because a whole graph can hold more text
+  than one frame (16 MiB) carries.
+- `complete` is false when the fold missed events (the journal no longer
+  held them when it got there), so some agents may lack steps or be absent.
+- Sessions and their titles come from the task list, read per request.
+- The bounds are the clients': 256 nodes (the oldest dropped first), 100
+  thinking steps and 100 tool calls per node, and per node a timeline of at
+  most 300 entries and 256 KiB of text, the oldest dropped first except the
+  task prompt, which names the worker.
+
+The TUI, GUI, and dashboard do not read it yet: each still rebuilds its graph
+from the retained journal on connect (below).
 
 ## Sessions
 
@@ -180,7 +216,7 @@ for selection and panes, `graph/canvas.rs` for geometry in cells,
   event. Each connect, reconnects included, starts a fresh graph from that
   history;
 - the graph retains at most 256 nodes, 100 thinking steps, 100 tool calls,
-  and 300 pane entries per node.
+  and 300 pane entries holding at most 256 KiB of text per node.
 
 ### Web Dashboard
 
@@ -241,7 +277,8 @@ Current behavior (`apps/kotelid/web/graph.js` for the model and layout,
   it replays from the oldest one still kept. Reconnects resume after the
   last delivered event;
 - the graph retains at most 256 nodes, 100 thinking steps per node, and 100
-  tool calls per node, as the TUI does.
+  tool calls per node, as the TUI does, but does not yet bound the text of a
+  node's pane.
 
 Each browser tab builds its own graph and keeps its own card positions.
 

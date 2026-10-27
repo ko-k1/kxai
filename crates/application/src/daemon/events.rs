@@ -115,6 +115,27 @@ impl EventService {
         filter: EventStreamFilter,
         requested_cursor: Option<u64>,
     ) -> Result<EventStream, EventServiceError> {
+        let mut stream = self.open(filter, requested_cursor).await?;
+        self.active_subscribers.fetch_add(1, Ordering::AcqRel);
+        stream.active_subscribers = Some(self.active_subscribers.clone());
+        Ok(stream)
+    }
+
+    /// A stream for the daemon's own use, left out of the subscriber count
+    /// that status reports to clients.
+    pub(crate) async fn subscribe_internal(
+        &self,
+        filter: EventStreamFilter,
+        requested_cursor: Option<u64>,
+    ) -> Result<EventStream, EventServiceError> {
+        self.open(filter, requested_cursor).await
+    }
+
+    async fn open(
+        &self,
+        filter: EventStreamFilter,
+        requested_cursor: Option<u64>,
+    ) -> Result<EventStream, EventServiceError> {
         // Subscribe before reading/replaying the journal. Events racing with
         // replay are retained in the receiver and de-duplicated by cursor.
         let receiver = self.event_bus.subscribe_notifications();
@@ -135,7 +156,6 @@ impl EventService {
             }
         };
         let pending = replay_notifications(start_cursor, replay);
-        self.active_subscribers.fetch_add(1, Ordering::AcqRel);
 
         Ok(EventStream {
             event_bus: self.event_bus.clone(),
@@ -145,7 +165,7 @@ impl EventService {
             start_cursor,
             next_cursor: start_cursor,
             last_delivered_cursor: start_cursor.value().checked_sub(1),
-            active_subscribers: self.active_subscribers.clone(),
+            active_subscribers: None,
         })
     }
 }
@@ -158,7 +178,8 @@ pub struct EventStream {
     start_cursor: EventCursor,
     next_cursor: EventCursor,
     last_delivered_cursor: Option<u64>,
-    active_subscribers: Arc<AtomicUsize>,
+    /// The count this stream is in, if it is a client's.
+    active_subscribers: Option<Arc<AtomicUsize>>,
 }
 
 impl EventStream {
@@ -228,7 +249,9 @@ impl EventStream {
 
 impl Drop for EventStream {
     fn drop(&mut self) {
-        self.active_subscribers.fetch_sub(1, Ordering::AcqRel);
+        if let Some(active_subscribers) = &self.active_subscribers {
+            active_subscribers.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 }
 

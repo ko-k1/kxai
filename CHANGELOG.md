@@ -14,6 +14,15 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **The daemon keeps the agent graph** (`crates/application/src/daemon/graph.rs`,
+  `crates/graph/src/snapshot.rs`, `crates/protocol/src/graph.rs`): the daemon folds every event
+  into one agent graph for its whole life, so an agent stays in it after the event journal
+  (4096 events) has dropped its spawn. `graph.snapshot` and `GET /api/graph` return every card
+  and session with `next_cursor`, the cursor to subscribe from to keep it current, and
+  `complete`; `graph.node { id }` and `GET /api/graph/nodes/{id}` return one agent's timeline.
+  `DaemonClient::graph_snapshot` and `graph_node` call them. Additive: clients do not read it
+  yet. Every Rust graph now bounds a node's timeline to 256 KiB of text as well as 300 entries,
+  dropping the oldest first but keeping the task prompt that names a worker.
 - **Chat turns on the event bus** (`crates/shared/src/event.rs`,
   `crates/application/src/daemon/chat.rs`, `chat/session.rs`): the daemon publishes
   `ChatTurnStarted { session, turn_id }` when a chat agent turn starts and one

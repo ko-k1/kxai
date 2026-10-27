@@ -21,6 +21,10 @@ pub enum RpcMethod {
     KillAgent,
     /// Ask, interrupt, or take control of a running worker.
     AgentSteer,
+    /// Read the daemon's agent graph: every card and session.
+    GraphSnapshot,
+    /// Read one agent of the graph with its whole timeline.
+    GraphNode,
     /// List configured agent profiles.
     GetAgentProfiles,
     /// Run a non-streaming chat completion.
@@ -72,6 +76,8 @@ impl RpcMethod {
             Self::ListAgents => "list_agents",
             Self::KillAgent => "kill_agent",
             Self::AgentSteer => "agent.steer",
+            Self::GraphSnapshot => "graph.snapshot",
+            Self::GraphNode => "graph.node",
             Self::GetAgentProfiles => "get_agent_profiles",
             Self::ChatCompletion => "chat_completion",
             Self::ChatCompletionStream => "chat_completion_stream",
@@ -134,6 +140,8 @@ impl FromStr for RpcMethod {
             "list_agents" => Ok(Self::ListAgents),
             "kill_agent" => Ok(Self::KillAgent),
             "agent.steer" => Ok(Self::AgentSteer),
+            "graph.snapshot" => Ok(Self::GraphSnapshot),
+            "graph.node" => Ok(Self::GraphNode),
             "get_agent_profiles" => Ok(Self::GetAgentProfiles),
             "chat_completion" => Ok(Self::ChatCompletion),
             "chat_completion_stream" => Ok(Self::ChatCompletionStream),
@@ -172,6 +180,8 @@ mod tests {
             RpcMethod::ListAgents,
             RpcMethod::KillAgent,
             RpcMethod::AgentSteer,
+            RpcMethod::GraphSnapshot,
+            RpcMethod::GraphNode,
             RpcMethod::GetAgentProfiles,
             RpcMethod::ChatCompletion,
             RpcMethod::ChatCompletionStream,

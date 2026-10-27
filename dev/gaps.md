@@ -90,7 +90,7 @@ and is no longer tracked.
 | Web dashboard canvas/SVG graph | 🟢 Done | Draggable agent cards with ports and wires on a pannable, zoomable canvas, per task and across tasks; an agent pane that steers workers; live over SSE, rebuilt from retained history on load. |
 | Agent steering (ask, interrupt, take control) | 🟢 Done | `agent.steer` and `POST /api/agents/{id}/steer`; workers act at tool-loop boundaries; the web, TUI, and GUI agent panes drive it; the CLI cannot steer; coordinators ignore steering. |
 | gpui graph view in koteli-gui | 🟢 Done | The GUI draws the overview, session, and task graphs from `koteli-graph` with movable, collapsible cards, pan, keys, and an agent pane that steers workers; no zoom. |
-| AgentNodeStore (in-memory graph state) | 🟡 Partial | `koteli-graph` is one Rust model of agent nodes, sessions, and tree placement; the TUI and the GUI use it, and the web keeps its own JS model. Each client builds its graph from the event stream; there is no daemon-side store or graph API. |
+| AgentNodeStore (in-memory graph state) | 🟡 Partial | `koteli-graph` is one Rust model of agent nodes, sessions, and tree placement; the daemon keeps one for its whole life and serves it (`graph.snapshot`, `graph.node`, `GET /api/graph`, `/api/graph/nodes/{id}`), and the TUI and the GUI use it too, while the web keeps its own JS model. The clients still rebuild their graphs from the retained journal instead of starting from the daemon's snapshot, and the web model does not bound pane text. Not persisted across daemon restarts. |
 | Expandable detail panels | 🟢 Done | TUI, web, and GUI cards collapse and open an agent pane. |
 | Live arrow-key navigation | 🟢 Done | TUI selects with j/k and moves cards with H/J/K/L; web and GUI cards are reached with Tab, opened with Enter, and moved with arrow keys. |
 
@@ -179,7 +179,7 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 |-----------|--------|---------|
 | `tracing` spans + structured logging | 🟢 Done | INFO/ERROR spans at key lifecycle points. |
 | Daemon HTTP dashboard | 🟢 Done | SPA with session list, task list + detail, and the agent canvas; no task creation (ADR-0012). |
-| Agent tree visualization | 🟡 Partial | The TUI, web, and GUI render live per-session and per-task node graphs; a canonical daemon-side graph store remains Future. |
+| Agent tree visualization | 🟡 Partial | The TUI, web, and GUI render live per-session and per-task node graphs; the daemon keeps the canonical graph, but the clients do not start from it yet. |
 | Per-agent metrics (tokens, latency, etc.) | 🟡 Partial | The TUI, web, and GUI graphs show each agent's model calls, tokens, model, and run time from `LLMCallCompleted` and `AIThinkCompleted` ([node graph](../docs/operations/node-graph.md#agent-metrics)). No aggregation across agents or query API. |
 | Reasoning log viewer | 🟡 Partial | CLI trace/log and TUI task/graph surfaces expose selected event reasoning; there is no dedicated queryable reasoning-log product. |
 | Distributed tracing (OpenTelemetry) | ⚪ Design | Not implemented. |
