@@ -887,7 +887,7 @@ function fillCard(card, node) {
   // After the tag, which takes header width from the title.
   fitTitle(card.querySelector('.card-title'), title);
   card.querySelector('.card-state').textContent = isWaitingForHuman(node) ? 'needs you' : nodeState(node);
-  const latest = node.output !== null ? node.output : node.thinkingSteps[node.thinkingSteps.length - 1];
+  const latest = KoteliGraph.latestLine(node);
   const step = card.querySelector('.card-step');
   const settled = node.state === 'done' || node.state === 'failed';
   step.textContent = latest || (settled ? 'No steps recorded.' : 'Waiting for the first step…');
@@ -896,7 +896,7 @@ function fillCard(card, node) {
   const metrics = KoteliGraph.metricsSummary(node);
   // Before the last tool, which the ellipsis cuts first.
   card.querySelector('.card-meta').textContent =
-    `${node.thinkingSteps.length} step(s) · ${node.toolCalls.length} tool call(s)`
+    `${KoteliGraph.stepCount(node)} step(s) · ${KoteliGraph.toolCount(node)} tool call(s)`
     + (metrics ? ` · ${metrics}` : '')
     + (lastTool ? ` · last ${lastTool.tool}` : '');
 }
@@ -1241,7 +1241,7 @@ function paneSignature(node) {
   if (!node) return '';
   const last = node.timeline[node.timeline.length - 1];
   const approvals = node.timeline.filter(entry => entry.kind === 'approval').map(entry => entry.state).join(',');
-  return [node.id, node.state, node.control, node.timeline.length, approvals, nodeTitle(node),
+  return [node.id, node.state, node.control, node.partial, node.timeline.length, approvals, nodeTitle(node),
     last ? last.kind + ':' + String(last.text || last.tool || last.state || last.mode || '').length : ''].join('|');
 }
 
@@ -1265,6 +1265,7 @@ function renderAgentPane() {
     return;
   }
   pane.hidden = false;
+  if (node.partial) loadHistory(node.id);
   if (!pane.dataset.bound) bindAgentPane(pane);
   if (pane.dataset.nodeId !== node.id) buildPaneSkeleton(pane, node.id);
   const signature = paneSignature(node);
@@ -1370,10 +1371,12 @@ function renderPaneBody(body, node) {
     || body.scrollTop + body.clientHeight >= body.scrollHeight - 24;
   body.dataset.nodeId = node.id;
   body.textContent = '';
-  if (node.timeline.length === 0) {
+  if (node.partial || node.timeline.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'agent-pane-empty';
-    empty.textContent = 'Nothing yet. Steps appear here as the agent works.';
+    empty.textContent = node.partial
+      ? 'Loading what it did before this page loaded…'
+      : 'Nothing yet. Steps appear here as the agent works.';
     body.appendChild(empty);
   }
   const live = node.state !== 'done' && node.state !== 'failed';
@@ -1592,14 +1595,62 @@ function updateTaskMetadata(task) {
   `;
 }
 
-// SSE connection. The first connect asks for cursor 0 so the agent graph
-// is rebuilt from the daemon's retained history, not only from live events.
+// The agent graph starts from the daemon's (`/api/graph`) and the SSE
+// connection goes on from the snapshot's cursor; a gap starts over from a
+// fresh snapshot. Should the snapshot fail, the page asks for cursor 0 and
+// rebuilds the graph from the daemon's retained history instead.
 // WHY reconnects are manual: a `cursor` query outranks `Last-Event-ID`, so
 // the browser's own reconnect would replay from the original cursor again.
 let eventSource = null;
 let nextCursor = 0;
 let backfilling = true;
 let reconnectTimer = null;
+let graphFromSnapshot = false;
+async function startGraph() {
+  historyLoads.clear();
+  try {
+    const r = await fetch('/api/graph');
+    if (!r.ok) throw new Error(await parseApiError(r));
+    const snapshot = await r.json();
+    KoteliGraph.loadSnapshot(agentGraph, snapshot);
+    graphFromSnapshot = true;
+    backfilling = false;
+    connectSSE(snapshot.next_cursor);
+  } catch (err) {
+    console.warn('Agent graph snapshot failed; rebuilding it from the event history', err);
+    KoteliGraph.loadSnapshot(agentGraph, { next_cursor: 0, nodes: [], sessions: [] });
+    graphFromSnapshot = false;
+    backfilling = true;
+    connectSSE(0);
+  }
+  scheduleGraphRender();
+  renderSessions();
+}
+
+// An agent from the snapshot shows its history once its pane opens. The
+// events that arrive while it loads are kept and applied to it afterwards,
+// past those the history already holds.
+const MAX_HISTORY_WAIT_EVENTS = 5000;
+const historyLoads = new Map(); // agent id -> events seen since the request
+async function loadHistory(id) {
+  if (historyLoads.has(id)) return;
+  const seen = [];
+  historyLoads.set(id, seen);
+  try {
+    const r = await fetch(`/api/graph/nodes/${encodeURIComponent(id)}?min_cursor=${nextCursor}`);
+    if (!r.ok) throw new Error(await parseApiError(r));
+    const detail = await r.json();
+    if (historyLoads.get(id) === seen && seen.length < MAX_HISTORY_WAIT_EVENTS
+        && KoteliGraph.loadDetail(agentGraph, detail, seen)) {
+      scheduleGraphRender();
+    }
+  } catch (err) {
+    console.warn(`Agent history for ${id} failed`, err);
+  } finally {
+    if (historyLoads.get(id) === seen) historyLoads.delete(id);
+  }
+}
+
 function connectSSE(cursor) {
   if (eventSource) eventSource.close();
   clearTimeout(reconnectTimer);
@@ -1613,7 +1664,7 @@ function connectSSE(cursor) {
     try {
       const frame = JSON.parse(e.data);
       if (frame && frame.event && frame.event.event) {
-        handleEvent(frame.event.event);
+        handleEvent(frame.event.event, delivered);
       }
     } catch (err) {
       // ignore parse errors
@@ -1623,6 +1674,12 @@ function connectSSE(cursor) {
     try {
       const gap = JSON.parse(e.data);
       source.close();
+      if (graphFromSnapshot) {
+        console.warn('SSE history gap; starting over from the daemon graph', gap);
+        await refreshTasks();
+        reconnectTimer = setTimeout(startGraph, 250);
+        return;
+      }
       // History older than the journal is gone: replay what is left once,
       // and after that skip to the live head as before.
       const resume = backfilling ? gap.oldest_available_cursor : gap.next_cursor;
@@ -1717,15 +1774,18 @@ function formatEventText(name, payload) {
   }
 }
 
-function handleEvent(ev) {
+function handleEvent(ev, cursor) {
   const eventName = Object.keys(ev)[0] || 'Unknown';
   const payload = ev[eventName];
+  for (const seen of historyLoads.values()) {
+    if (seen.length < MAX_HISTORY_WAIT_EVENTS) seen.push({ cursor, name: eventName, payload });
+  }
   // Update tasks for task-related events
   if (eventName === 'TaskCreated' || eventName === 'TaskStarted'
       || eventName === 'TaskCompleted' || eventName === 'TaskFailed') {
     scheduleRefreshTasks();
   }
-  if (KoteliGraph.applyEvent(agentGraph, eventName, payload)) {
+  if (KoteliGraph.applyEventAt(agentGraph, eventName, payload, cursor)) {
     scheduleGraphRender();
     // A turn changes its session's root, which the sidebar lists too.
     if (eventName === 'ChatTurnStarted' || eventName === 'ChatTurnEnded') renderSessions();
@@ -1971,7 +2031,7 @@ async function parseApiError(r) {
 }
 
 // Init
-connectSSE(0);
+startGraph();
 refreshTasks();
 refreshStatus();
 setInterval(refreshStatus, 5000);

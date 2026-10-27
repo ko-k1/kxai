@@ -10,6 +10,9 @@
   const MAX_THINKING_STEPS = 100;
   const MAX_TOOL_CALLS = 100;
   const MAX_TIMELINE = 300;
+  // The text a node's timeline holds (UTF-8 bytes), as the Rust graph
+  // bounds it.
+  const MAX_TIMELINE_BYTES = 256 * 1024;
   // Sessions whose turns the graph remembers; the oldest is forgotten first.
   const MAX_SESSION_TURNS = 256;
   const TURN_OUTCOMES = ['completed', 'failed', 'interrupted'];
@@ -90,6 +93,26 @@
     list.push(item);
   }
 
+  const utf8 = new TextEncoder();
+  function textBytes(entry) {
+    return ['text', 'tool', 'args', 'result', 'callId']
+      .reduce((sum, key) => sum + (isText(entry[key]) ? utf8.encode(entry[key]).length : 0), 0);
+  }
+
+  // Appends to a node's timeline, dropping the oldest entries to stay within
+  // MAX_TIMELINE entries and MAX_TIMELINE_BYTES of text; the newest entry and
+  // the task prompt (which names the worker) always stay.
+  function pushTimeline(node, entry) {
+    node.timelineBytes = (node.timelineBytes || 0) + textBytes(entry);
+    node.timeline.push(entry);
+    while (node.timeline.length > MAX_TIMELINE || node.timelineBytes > MAX_TIMELINE_BYTES) {
+      const oldest = node.timeline.findIndex((item, at) =>
+        at < node.timeline.length - 1 && !(item.kind === 'message' && item.role === 'task'));
+      if (oldest < 0) break;
+      node.timelineBytes -= textBytes(node.timeline.splice(oldest, 1)[0]);
+    }
+  }
+
   // An agent event moves a node to the state it reports, unless the node
   // settled: a worker can report a step after its task ended (a sibling's
   // failure ends the task mid-turn), and that step is history, not a restart.
@@ -99,14 +122,14 @@
 
   // A task's end settles its nodes: a coordinator never gets an output event,
   // and a worker's output does not say whether its task then failed.
-  function settleTask(graph, payload, failed) {
+  function settleTask(graph, payload, failed, cursor = Infinity) {
     if (!Array.isArray(payload) || !isText(payload[0])) return false;
     const taskId = bareTaskId(payload[0]);
     let changed = false;
     for (const node of graph.nodes) {
-      if (node.taskId !== taskId || node.state === 'failed') continue;
+      if (node.taskId !== taskId || node.state === 'failed' || node.freshFrom > cursor) continue;
       node.state = failed ? 'failed' : 'done';
-      pushBounded(node.timeline, { kind: 'state', state: node.state }, MAX_TIMELINE);
+      pushTimeline(node, { kind: 'state', state: node.state });
       changed = true;
     }
     return changed;
@@ -175,6 +198,13 @@
         steerable: false,
         control: 'running',
         metrics: { modelCalls: 0, tokens: 0, estimated: false, model: null, runMs: null },
+        timelineBytes: 0,
+        // What the daemon's snapshot said, until the timeline holds it.
+        seed: null,
+        // Whether the timeline lacks what happened before the snapshot.
+        partial: false,
+        // Events before this cursor are already in the node (applyEventAt).
+        freshFrom: 0,
       });
       return true;
     }
@@ -188,32 +218,33 @@
         // A turn without reasoning repeats its content as the step.
         const last = node.timeline[node.timeline.length - 1];
         const repeat = last && last.kind === 'message' && last.role === 'assistant' && last.text === payload.step;
-        if (!repeat) pushBounded(node.timeline, { kind: 'thinking', text: payload.step }, MAX_TIMELINE);
+        if (!repeat) pushTimeline(node, { kind: 'thinking', text: payload.step });
         return true;
       }
       case 'AgentNodeMessage':
         if (!isText(payload.content) || !MESSAGE_ROLES.includes(payload.role)) return false;
         if (payload.role === 'task') node.steerable = true;
-        pushBounded(node.timeline, { kind: 'message', role: payload.role, text: payload.content }, MAX_TIMELINE);
+        pushTimeline(node, { kind: 'message', role: payload.role, text: payload.content });
         return true;
       case 'AgentNodeControl':
         if (!CONTROL_MODES.includes(payload.mode)) return false;
         node.control = payload.mode;
-        pushBounded(node.timeline, { kind: 'control', mode: payload.mode }, MAX_TIMELINE);
+        pushTimeline(node, { kind: 'control', mode: payload.mode });
         return true;
       case 'AgentNodeApproval': {
         if (!isText(payload.call_id) || !APPROVAL_STATES.includes(payload.state)) return false;
+        if (node.seed && node.seed.approval === payload.call_id) node.seed.approval = null;
         const entry = node.timeline.find(item => item.kind === 'approval' && item.callId === payload.call_id);
         if (entry) {
           entry.state = payload.state;
         } else {
-          pushBounded(node.timeline, {
+          pushTimeline(node, {
             kind: 'approval',
             callId: payload.call_id,
             tool: isText(payload.tool) ? payload.tool : '',
             args: isText(payload.args) ? payload.args : '',
             state: payload.state,
-          }, MAX_TIMELINE);
+          });
         }
         return true;
       }
@@ -226,14 +257,14 @@
           result: isText(payload.result) ? payload.result : '',
         };
         pushBounded(node.toolCalls, call, MAX_TOOL_CALLS);
-        pushBounded(node.timeline, { kind: 'tool', ...call }, MAX_TIMELINE);
+        pushTimeline(node, { kind: 'tool', ...call });
         return true;
       }
       case 'AgentNodeOutput':
         if (!isText(payload.summary)) return false;
         advance(node, 'done');
         node.output = payload.summary;
-        pushBounded(node.timeline, { kind: 'output', text: payload.summary }, MAX_TIMELINE);
+        pushTimeline(node, { kind: 'output', text: payload.summary });
         return true;
       default:
         return false;
@@ -516,7 +547,10 @@
       controlled: ['ask', 'release'],
       awaiting: ['ask', 'release'],
     };
-    const pending = node.timeline.filter(entry => entry.kind === 'approval' && entry.state === 'pending');
+    let pending = node.timeline.filter(entry => entry.kind === 'approval' && entry.state === 'pending');
+    if (pending.length === 0 && node.seed && node.seed.approval) {
+      pending = [{ kind: 'approval', callId: node.seed.approval, tool: '', args: '', state: 'pending' }];
+    }
     return { actions: byMode[node.control] || byMode.running, pending, reason: null };
   }
 
@@ -645,8 +679,185 @@
     return parts.join(' · ');
   }
 
+  // --- the daemon's graph ---------------------------------------------------
+  // Mirrors `crates/graph/src/snapshot.rs`: a page starts from
+  // `GET /api/graph` and goes on with the events from its `next_cursor`.
+
+  const WIRE_STATES = { thinking: 'thinking', tool_calling: 'tool', completed: 'done', failed: 'failed' };
+
+  function wireMetrics(metrics) {
+    const m = metrics || {};
+    return {
+      modelCalls: Number.isFinite(m.model_calls) ? m.model_calls : 0,
+      tokens: Number.isFinite(m.tokens) ? m.tokens : 0,
+      estimated: m.estimated === true,
+      model: isText(m.model) && m.model ? m.model : null,
+      runMs: Number.isFinite(m.run_ms) ? m.run_ms : null,
+    };
+  }
+
+  function cardFields(node, card) {
+    node.state = WIRE_STATES[card.state] || 'thinking';
+    node.control = CONTROL_MODES.includes(card.control) ? card.control : 'running';
+    node.steerable = card.steerable === true;
+    node.metrics = wireMetrics(card.metrics);
+  }
+
+  // Replaces the graph's agents and turns with a daemon snapshot. Cards
+  // carry no timeline, so each node stays partial until loadDetail.
+  function loadSnapshot(graph, snapshot) {
+    const cursor = Number.isFinite(snapshot.next_cursor) ? snapshot.next_cursor : 0;
+    graph.nodes = (Array.isArray(snapshot.nodes) ? snapshot.nodes : [])
+      .filter(card => card && isText(card.id))
+      .slice(-MAX_NODES)
+      .map(card => {
+        const node = {
+          id: card.id,
+          parentId: isText(card.parent_id) ? card.parent_id : null,
+          label: isText(card.label) ? card.label : '',
+          taskId: bareTaskId(card.task_id),
+          thinkingSteps: [],
+          toolCalls: [],
+          output: null,
+          timeline: [],
+          timelineBytes: 0,
+          seed: {
+            line: isText(card.latest_line) ? card.latest_line : null,
+            approval: isText(card.pending_approval) ? card.pending_approval : null,
+            steps: Number.isFinite(card.steps) ? card.steps : 0,
+            tools: Number.isFinite(card.tool_calls) ? card.tool_calls : 0,
+          },
+          partial: true,
+          freshFrom: cursor,
+        };
+        cardFields(node, card);
+        return node;
+      });
+    graph.turns = (Array.isArray(snapshot.sessions) ? snapshot.sessions : [])
+      .filter(session => session && isText(session.session)
+        && (isText(session.running_turn) || TURN_OUTCOMES.includes(session.last_turn)))
+      .slice(-MAX_SESSION_TURNS)
+      .map(session => ({
+        session: session.session,
+        running: isText(session.running_turn) ? session.running_turn : null,
+        last: TURN_OUTCOMES.includes(session.last_turn) ? session.last_turn : null,
+      }));
+  }
+
+  // The agent an event updates, for the events about one node.
+  function eventAgent(eventName, payload) {
+    if (!payload || typeof payload !== 'object') return null;
+    if (eventName === 'LLMCallCompleted' || eventName === 'AIThinkCompleted') {
+      return isText(payload.agent_id) ? payload.agent_id : null;
+    }
+    return eventName.startsWith('AgentNode') && isText(payload.id) ? payload.id : null;
+  }
+
+  // applyEvent for the event at `cursor`, except to a node that already holds
+  // it: one loaded with loadDetail reflects every event before its cursor.
+  function applyEventAt(graph, eventName, payload, cursor) {
+    const agent = eventAgent(eventName, payload);
+    const node = agent ? findNode(graph, agent) : null;
+    if (node && node.freshFrom > cursor) return false;
+    if (eventName === 'TaskFailed') return settleTask(graph, payload, true, cursor);
+    if (eventName === 'TaskCompleted') {
+      const result = Array.isArray(payload) ? payload[1] : null;
+      const failed = !result || typeof result !== 'object' || !('Ok' in result);
+      return settleTask(graph, payload, failed, cursor);
+    }
+    return applyEvent(graph, eventName, payload);
+  }
+
+  function wireEntry(entry) {
+    if (!entry || typeof entry !== 'object') return null;
+    switch (entry.kind) {
+      case 'thinking':
+      case 'output':
+        return isText(entry.text) ? { kind: entry.kind, text: entry.text } : null;
+      case 'tool':
+        return { kind: 'tool', tool: entry.tool || '', args: entry.args || '', result: entry.result || '' };
+      case 'message':
+        return MESSAGE_ROLES.includes(entry.role) && isText(entry.text)
+          ? { kind: 'message', role: entry.role, text: entry.text } : null;
+      case 'control':
+        return CONTROL_MODES.includes(entry.mode) ? { kind: 'control', mode: entry.mode } : null;
+      case 'approval':
+        return APPROVAL_STATES.includes(entry.state) ? {
+          kind: 'approval', callId: entry.call_id || '', tool: entry.tool || '', args: entry.args || '',
+          state: entry.state,
+        } : null;
+      case 'settled':
+        return { kind: 'state', state: entry.failed ? 'failed' : 'done' };
+      default:
+        return null;
+    }
+  }
+
+  // Replaces a node with the daemon's detail of it (`GET
+  // /api/graph/nodes/{id}`), then applies `later`, the events
+  // ({ cursor, name, payload }) that arrived while the detail was on its
+  // way, to that node alone: those before the detail's cursor are already
+  // in it. Returns whether the graph has the node.
+  function loadDetail(graph, detail, later = []) {
+    if (!detail || !detail.card || !isText(detail.card.id)) return false;
+    const node = findNode(graph, detail.card.id);
+    if (!node) return false;
+    const card = detail.card;
+    cardFields(node, card);
+    node.timeline = [];
+    node.timelineBytes = 0;
+    node.thinkingSteps = [];
+    node.toolCalls = [];
+    node.output = null;
+    for (const wire of Array.isArray(detail.timeline) ? detail.timeline : []) {
+      const entry = wireEntry(wire);
+      if (!entry) continue;
+      if (entry.kind === 'thinking') pushBounded(node.thinkingSteps, entry.text, MAX_THINKING_STEPS);
+      if (entry.kind === 'tool') {
+        pushBounded(node.toolCalls, { tool: entry.tool, args: entry.args, result: entry.result }, MAX_TOOL_CALLS);
+      }
+      if (entry.kind === 'output') node.output = entry.text;
+      pushTimeline(node, entry);
+    }
+    // WHY: a step that repeats the turn's content is left out of the
+    // timeline, so the newest step and the counts come from the card.
+    const line = isText(card.latest_line) ? card.latest_line : null;
+    if (node.output === null && line !== null && node.thinkingSteps[node.thinkingSteps.length - 1] !== line) {
+      pushBounded(node.thinkingSteps, line, MAX_THINKING_STEPS);
+    }
+    node.seed = {
+      line,
+      approval: null,
+      steps: Math.max(0, (Number.isFinite(card.steps) ? card.steps : 0) - node.thinkingSteps.length),
+      tools: Math.max(0, (Number.isFinite(card.tool_calls) ? card.tool_calls : 0) - node.toolCalls.length),
+    };
+    node.partial = false;
+    node.freshFrom = Number.isFinite(detail.next_cursor) ? detail.next_cursor : 0;
+    const solo = { nodes: [node], turns: [] };
+    for (const event of later) applyEventAt(solo, event.name, event.payload, event.cursor);
+    return true;
+  }
+
+  // The card body: the output, else the newest step, else what the
+  // snapshot said.
+  function latestLine(node) {
+    if (node.output !== null) return node.output;
+    const step = node.thinkingSteps[node.thinkingSteps.length - 1];
+    if (step !== undefined) return step;
+    return node.seed ? node.seed.line : null;
+  }
+
+  function stepCount(node) {
+    return Math.min(MAX_THINKING_STEPS, node.thinkingSteps.length + (node.seed ? node.seed.steps : 0));
+  }
+
+  function toolCount(node) {
+    return Math.min(MAX_TOOL_CALLS, node.toolCalls.length + (node.seed ? node.seed.tools : 0));
+  }
+
   const api = {
-    MAX_NODES, MAX_THINKING_STEPS, MAX_TOOL_CALLS, MAX_TIMELINE,
+    MAX_NODES, MAX_THINKING_STEPS, MAX_TOOL_CALLS, MAX_TIMELINE, MAX_TIMELINE_BYTES,
+    loadSnapshot, applyEventAt, loadDetail, latestLine, stepCount, toolCount,
     CARD_WIDTH, CARD_HEIGHT, CARD_HEADER, PORT_ROW, MIN_SCALE, MAX_SCALE,
     createGraph, applyEvent, layout, sameTask, bareTaskId,
     placeCards, wireEnds, wirePath, zoomAt, fitView, clampScale, middleTruncate, steerActions,
