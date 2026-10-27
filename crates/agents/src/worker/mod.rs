@@ -154,6 +154,9 @@ impl AgentBehavior for CodeWorkerAgent {
             .unwrap_or(u64::MAX);
         let changes = observer.into_change_tracker().file_changes().await;
 
+        // WHY only here: this pairs the `AIThinkStarted` above. The runtime
+        // re-published it on completion too, and every token total counted
+        // each run twice.
         if let Err(error) = bus
             .publish(
                 Event::AIThinkCompleted {
@@ -164,7 +167,7 @@ impl AgentBehavior for CodeWorkerAgent {
                     model: self.context.model_name.clone(),
                 },
                 Some(agent_id),
-                None,
+                Some(outcome.final_content.clone()),
                 None,
             )
             .await

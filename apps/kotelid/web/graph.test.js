@@ -497,7 +497,7 @@ describe('agent metrics', () => {
     expect(metricsSummary(graph.nodes[0])).toBe('1k tok');
 
     applyEvent(graph, 'LLMCallCompleted', call('w', 250));
-    // The worker and then the runtime report the same finished run.
+    // An older daemon reports the finished run twice.
     applyEvent(graph, 'AIThinkCompleted', run('w', 1250, 4120));
     applyEvent(graph, 'AIThinkCompleted', run('w', 1250, 4120));
 

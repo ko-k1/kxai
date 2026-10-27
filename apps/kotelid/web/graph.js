@@ -101,7 +101,8 @@
       if (usage && usage.status === 'estimated') metrics.estimated = true;
       return true;
     }
-    // Set, not added: the worker and then the runtime report the same run.
+    // Set, not added: the total covers the calls already added, and older
+    // daemons report each run twice.
     if (Number.isFinite(payload.token_usage)) metrics.tokens = Math.max(metrics.tokens, payload.token_usage);
     if (Number.isFinite(payload.latency_ms)) metrics.runMs = payload.latency_ms;
     metrics.model = isText(payload.model) && payload.model ? payload.model : null;

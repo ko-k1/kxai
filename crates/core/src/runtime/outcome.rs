@@ -102,18 +102,6 @@ impl Runtime {
         }
 
         self.publish_event(
-            Event::AIThinkCompleted {
-                agent_id,
-                task_id,
-                token_usage: output.token_usage,
-                latency_ms: output.latency_ms,
-                model: output.model.clone(),
-            },
-            Some(agent_id),
-            Some(output.reasoning.clone()),
-        )
-        .await;
-        self.publish_event(
             Event::AgentNodeOutput {
                 id: agent_id,
                 task_id,

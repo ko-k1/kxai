@@ -75,8 +75,8 @@ id (each attempt at a task is a new agent):
   count with `~`.
 - `AIThinkCompleted`, once the run finishes: its model and wall time, and
   its token total when that is larger than the summed calls. The values are
-  set, not added, because the worker and then the runtime each publish it
-  for the same run.
+  set, not added: the total covers the calls, and older daemons publish it
+  twice for the same run.
 
 Cards show `1.2k tok · 4.1s`; an agent's pane shows `2 model calls ·
 1.2k tokens · <model> · 4.1s`. Agents that call no model (coordinators) and
