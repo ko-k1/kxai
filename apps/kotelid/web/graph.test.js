@@ -223,6 +223,64 @@ describe('sessions', () => {
     expect(KoteliGraph.sessions([summary(TASK_A, SESSION, { state: 'Cancelled' })])[0].active).toBe(false);
   });
 
+  const started = (graph, session, turn) =>
+    applyEvent(graph, 'ChatTurnStarted', { session, turn_id: turn });
+  const ended = (graph, session, turn, outcome) =>
+    applyEvent(graph, 'ChatTurnEnded', { session, turn_id: turn, outcome });
+  const stateOf = (graph, tasks, session) =>
+    KoteliGraph.sessions(tasks, graph).find(root => root.session === session).state;
+
+  test('a root follows its turns and open work, as SessionRoot::state does', () => {
+    const graph = createGraph();
+    expect(started(graph, SESSION, 't1')).toBe(true);
+    expect(stateOf(graph, [], SESSION)).toBe('turn running');
+
+    ended(graph, SESSION, 't1', 'failed');
+    expect(stateOf(graph, [], SESSION)).toBe('turn failed');
+    // Open delegated work outranks how the last turn ended.
+    expect(stateOf(graph, [summary(TASK_A, SESSION)], SESSION)).toBe('working');
+    expect(stateOf(graph, [summary(TASK_A, SESSION, { state: 'Passed' })], SESSION)).toBe('turn failed');
+
+    started(graph, SESSION, 't2');
+    ended(graph, SESSION, 't2', 'interrupted');
+    expect(stateOf(graph, [], SESSION)).toBe('interrupted');
+    started(graph, SESSION, 't3');
+    ended(graph, SESSION, 't3', 'completed');
+    expect(stateOf(graph, [], SESSION)).toBe('idle');
+  });
+
+  test('an old turn\'s end leaves a newer turn running', () => {
+    const graph = createGraph();
+    started(graph, SESSION, 'new');
+    ended(graph, SESSION, 'old', 'completed');
+    expect(stateOf(graph, [], SESSION)).toBe('turn running');
+  });
+
+  test('a session is listed from its first turn, after those with tasks', () => {
+    const graph = createGraph();
+    started(graph, OTHER, 'turn');
+    const list = KoteliGraph.sessions([summary(TASK_A, SESSION)], graph);
+    expect(list.map(root => root.session)).toEqual([SESSION, OTHER]);
+    expect(list[1]).toMatchObject({ id: `session:${OTHER}`, title: '', turnRunning: true, state: 'turn running' });
+    // Without the graph, only the task list's sessions.
+    expect(KoteliGraph.sessions([summary(TASK_A, SESSION)])).toHaveLength(1);
+  });
+
+  test('turn events are idempotent, malformed ones are ignored, and sessions are bounded', () => {
+    const graph = createGraph();
+    expect(started(graph, SESSION, 't')).toBe(true);
+    expect(started(graph, SESSION, 't')).toBe(false);
+    expect(ended(graph, SESSION, 't', 'cancelled')).toBe(false);
+    expect(applyEvent(graph, 'ChatTurnStarted', { session: '', turn_id: 't' })).toBe(false);
+    expect(applyEvent(graph, 'ChatTurnEnded', null)).toBe(false);
+    expect(stateOf(graph, [], SESSION)).toBe('turn running');
+
+    for (let i = 0; i < KoteliGraph.MAX_SESSION_TURNS + 3; i++) started(graph, `s${i}`, 't');
+    expect(graph.turns).toHaveLength(KoteliGraph.MAX_SESSION_TURNS);
+    // SESSION and s0..s2 were the oldest of MAX + 4 sessions.
+    expect(graph.turns[0].session).toBe('s3');
+  });
+
   test('a session graph hangs its delegated agents from the root, and their workers below', () => {
     const graph = createGraph();
     spawn(graph, 'coordinator', null, TASK_A);

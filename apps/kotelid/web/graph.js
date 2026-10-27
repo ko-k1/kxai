@@ -10,6 +10,9 @@
   const MAX_THINKING_STEPS = 100;
   const MAX_TOOL_CALLS = 100;
   const MAX_TIMELINE = 300;
+  // Sessions whose turns the graph remembers; the oldest is forgotten first.
+  const MAX_SESSION_TURNS = 256;
+  const TURN_OUTCOMES = ['completed', 'failed', 'interrupted'];
 
   // Card geometry, shared with the CSS in index.html.
   const CARD_WIDTH = 240;
@@ -28,8 +31,39 @@
   // Task states (`TaskState` names) that are not settled yet.
   const ACTIVE_TASK_STATES = ['Pending', 'Queued', 'Running', 'Retry', 'Suspended'];
 
+  // `turns`: what the `ChatTurn*` events said about each session, in the
+  // order first seen: `{ session, running, last }`.
   function createGraph() {
-    return { nodes: [] };
+    return { nodes: [], turns: [] };
+  }
+
+  function sessionTurns(graph, session) {
+    let entry = graph.turns.find(turns => turns.session === session);
+    if (!entry) {
+      if (graph.turns.length === MAX_SESSION_TURNS) graph.turns.shift();
+      entry = { session, running: null, last: null };
+      graph.turns.push(entry);
+    }
+    return entry;
+  }
+
+  // A session's chat turn started or ended. An end for an older turn leaves
+  // a newer one running; a replay that starts mid-turn still records how
+  // the turn ended.
+  function applyTurn(graph, eventName, payload) {
+    if (!payload || typeof payload !== 'object') return false;
+    if (!isText(payload.session) || payload.session === '' || !isText(payload.turn_id)) return false;
+    if (eventName === 'ChatTurnStarted') {
+      const turns = sessionTurns(graph, payload.session);
+      if (turns.running === payload.turn_id) return false;
+      turns.running = payload.turn_id;
+      return true;
+    }
+    if (!TURN_OUTCOMES.includes(payload.outcome)) return false;
+    const turns = sessionTurns(graph, payload.session);
+    if (turns.running === payload.turn_id) turns.running = null;
+    turns.last = payload.outcome;
+    return true;
   }
 
   // Event task ids are bare UUIDs; the task API prefixes them with `task-`.
@@ -112,6 +146,9 @@
   function applyEvent(graph, eventName, payload) {
     if (eventName === 'LLMCallCompleted' || eventName === 'AIThinkCompleted') {
       return applyMetrics(graph, eventName, payload);
+    }
+    if (eventName === 'ChatTurnStarted' || eventName === 'ChatTurnEnded') {
+      return applyTurn(graph, eventName, payload);
     }
     if (eventName === 'TaskFailed') return settleTask(graph, payload, true);
     if (eventName === 'TaskCompleted') {
@@ -213,24 +250,43 @@
     return 'session:' + session;
   }
 
-  // The chat sessions the task list names, oldest first, each the root card
-  // of its graph (ADR-0012): titled by its first delegated task, active while
-  // any of its tasks is.
-  function sessions(tasks) {
+  function sessionRoot(session) {
+    return {
+      id: sessionRootId(session),
+      kind: 'session',
+      session,
+      title: '',
+      firstAt: null,
+      taskIds: [],
+      active: false,
+      turnRunning: false,
+      lastTurn: null,
+      state: 'idle',
+    };
+  }
+
+  // What a session's chat agent is doing: a running turn first, then open
+  // work, then how its last turn ended. Mirrors `SessionRoot::state` in
+  // crates/graph.
+  function rootState(root) {
+    if (root.turnRunning) return 'turn running';
+    if (root.active) return 'working';
+    if (root.lastTurn === 'failed') return 'turn failed';
+    if (root.lastTurn === 'interrupted') return 'interrupted';
+    return 'idle';
+  }
+
+  // The chat sessions the task list or a turn names, each the root card of
+  // its graph (ADR-0012): those with tasks oldest first, titled by their
+  // first delegated task and active while any of their tasks is; then those
+  // known only from `graph`'s turns, as first seen.
+  function sessions(tasks, graph) {
     const bySession = new Map();
     for (const task of tasks || []) {
       if (!task || !isText(task.session) || task.session === '') continue;
       let entry = bySession.get(task.session);
       if (!entry) {
-        entry = {
-          id: sessionRootId(task.session),
-          kind: 'session',
-          session: task.session,
-          title: '',
-          firstAt: null,
-          taskIds: [],
-          active: false,
-        };
+        entry = sessionRoot(task.session);
         bySession.set(task.session, entry);
       }
       entry.taskIds.push(bareTaskId(task.id));
@@ -242,7 +298,19 @@
         entry.title = isText(task.description) ? task.description : '';
       }
     }
-    return Array.from(bySession.values()).sort((a, b) => (a.firstAt || '').localeCompare(b.firstAt || ''));
+    const list = Array.from(bySession.values()).sort((a, b) => (a.firstAt || '').localeCompare(b.firstAt || ''));
+    for (const turns of (graph && graph.turns) || []) {
+      let entry = bySession.get(turns.session);
+      if (!entry) {
+        entry = sessionRoot(turns.session);
+        bySession.set(turns.session, entry);
+        list.push(entry);
+      }
+      entry.turnRunning = turns.running !== null;
+      entry.lastTurn = turns.last;
+    }
+    for (const entry of list) entry.state = rootState(entry);
+    return list;
   }
 
   // The nodes a scope shows, each with the parent its card hangs from: the
@@ -250,7 +318,7 @@
   // every agent (grouped under one root per session), a task id for that
   // task's agents, or `{ session }` for one session's graph.
   function scopeEntries(graph, scope, tasks) {
-    const roots = sessions(tasks);
+    const roots = sessions(tasks, graph);
     const sessionOfTask = new Map();
     for (const root of roots) {
       for (const taskId of root.taskIds) sessionOfTask.set(taskId, root);
@@ -264,15 +332,7 @@
       });
       nodes = withDescendants(graph, own);
       const root = roots.find(entry => entry.session === scope.session);
-      shownRoots = [root || {
-        id: sessionRootId(scope.session),
-        kind: 'session',
-        session: scope.session,
-        title: '',
-        firstAt: null,
-        taskIds: [],
-        active: false,
-      }];
+      shownRoots = [root || sessionRoot(scope.session)];
     } else if (scope == null) {
       nodes = graph.nodes.slice();
       shownRoots = roots.filter(root => nodes.some(node => sessionOfTask.get(node.taskId) === root));
@@ -590,7 +650,8 @@
     CARD_WIDTH, CARD_HEIGHT, CARD_HEADER, PORT_ROW, MIN_SCALE, MAX_SCALE,
     createGraph, applyEvent, layout, sameTask, bareTaskId,
     placeCards, wireEnds, wirePath, zoomAt, fitView, clampScale, middleTruncate, steerActions,
-    paneEntries, taskTree, sessionLabel, sessions, sessionRootId, ACTIVE_TASK_STATES,
+    paneEntries, taskTree, sessionLabel, sessions, sessionRootId, rootState, ACTIVE_TASK_STATES,
+    MAX_SESSION_TURNS,
     formatTokens, formatDuration, metricsSummary, metricsDetail,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
