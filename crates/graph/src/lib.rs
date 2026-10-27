@@ -550,7 +550,8 @@ impl AgentGraph {
     }
 
     /// A finished run's model, wall time, and token total. WHY set, not
-    /// added: the worker and then the runtime each report the same run.
+    /// added: the total covers the calls already added, and older daemons
+    /// report each run twice.
     pub fn finish_run(&mut self, id: AgentId, tokens: u64, latency_ms: u64, model: &str) {
         if let Some(node) = self.node_mut(id) {
             let metrics = &mut node.metrics;
@@ -1057,7 +1058,7 @@ mod tests {
         assert_eq!(node.metrics.summary().as_deref(), Some("1k tok"));
 
         graph.apply(&model_call(id, LlmUsageStatus::Exact, 250));
-        // The worker and then the runtime report the same finished run.
+        // An older daemon reports the finished run twice.
         graph.apply(&run_finished(id, 1_250, 4_120));
         graph.apply(&run_finished(id, 1_250, 4_120));
 

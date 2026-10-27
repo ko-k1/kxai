@@ -471,6 +471,12 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **Token totals count each worker run once** (`crates/agents/src/worker/mod.rs`,
+  `crates/core/src/runtime/outcome.rs`): the worker and then the runtime each published
+  `AIThinkCompleted` for the same run, so the TUI's session token count and the usage line of a
+  delegated coding task's report doubled every worker's tokens. The worker, which also publishes
+  `AIThinkStarted`, is now the only publisher and attaches its final reasoning. Coordinators no
+  longer report an empty 0 ms run, and `trace` prints one "thought completed" line per run.
 - **A finished agent stays finished in every graph** (`crates/graph/src/lib.rs`,
   `apps/kotelid/web/graph.js`): a step, tool call, or output a worker reported after its task
   ended (a sibling's failure ends the task mid-turn) turned its card from `failed` back to

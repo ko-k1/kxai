@@ -319,6 +319,18 @@ async fn worker_executes_tool_call() {
                 if tool == "read_file" && result.contains("pub fn old")
         )
     }));
+    // One completion per run, carrying the whole run's tokens and the
+    // final reasoning: token totals add these up.
+    let completions: Vec<_> = events
+        .iter()
+        .filter_map(|record| match record.event {
+            Event::AIThinkCompleted { token_usage, .. } => {
+                Some((token_usage, record.reasoning.as_deref()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(completions, [(8, Some("read done"))]);
 }
 
 #[tokio::test]
