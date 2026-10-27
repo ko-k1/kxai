@@ -475,12 +475,10 @@ impl ChatService {
 
         self.expire_sessions().await;
         let session = Arc::new(
-            ChatSession::new(session_id, agent_turn_request(&params)).announcing(
-                TurnAnnouncer {
-                    events: self.events.clone(),
-                    session: params.conversation_id.clone(),
-                },
-            ),
+            ChatSession::new(session_id, agent_turn_request(&params)).announcing(TurnAnnouncer {
+                events: self.events.clone(),
+                session: params.conversation_id.clone(),
+            }),
         );
         {
             // WHY: a client can lose sight of its turn — a dropped connection
