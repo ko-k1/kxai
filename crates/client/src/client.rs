@@ -302,12 +302,19 @@ impl DaemonClient {
         self.call(RpcMethod::GraphSnapshot, ()).await
     }
 
-    /// One agent of the graph with its whole timeline.
-    pub async fn graph_node(&mut self, agent_id: &AgentId) -> Result<GraphNodeDetail, ClientError> {
+    /// One agent of the graph with its whole timeline. With `min_cursor`, the
+    /// daemon first waits briefly for its graph to reflect every event before
+    /// that cursor; the detail's `next_cursor` says how far it got.
+    pub async fn graph_node(
+        &mut self,
+        agent_id: &AgentId,
+        min_cursor: Option<u64>,
+    ) -> Result<GraphNodeDetail, ClientError> {
         self.call(
             RpcMethod::GraphNode,
             GraphNodeParams {
                 id: agent_id.to_string(),
+                min_cursor,
             },
         )
         .await

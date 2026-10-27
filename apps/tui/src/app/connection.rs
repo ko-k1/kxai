@@ -4,6 +4,7 @@ use std::future::Future;
 use koteli_client::ClientError;
 
 use crate::daemon::DaemonHandle;
+use crate::model::graph::GraphData;
 use crate::model::{Mode, tasks::TaskListModel};
 
 use super::App;
@@ -12,7 +13,7 @@ use super::config::provider_status_message;
 pub(super) type ConnectionResult = Result<(DaemonHandle, Vec<TaskSummary>), ClientError>;
 
 impl App {
-    fn apply_daemon_connection(&mut self, daemon: DaemonHandle, tasks: Vec<TaskSummary>) {
+    fn apply_daemon_connection(&mut self, mut daemon: DaemonHandle, tasks: Vec<TaskSummary>) {
         let return_to_chat = self.mode == Mode::Chat;
         let active_profile = self
             .chat_model()
@@ -22,13 +23,18 @@ impl App {
         self.connection
             .chat_daemon_endpoint
             .replace(daemon.endpoint().cloned());
+        let graph_snapshot = daemon.take_graph_snapshot();
         self.connection.daemon = daemon;
         self.task.list = TaskListModel {
             tasks,
             ..TaskListModel::new()
         };
-        // The replayed history fills the graph; the task list roots each
-        // session's agents at its chat, before the first refresh.
+        // The daemon's graph, or else the replayed history, fills the graph;
+        // the task list roots each session's agents at its chat, before the
+        // first refresh.
+        if let Some(snapshot) = graph_snapshot {
+            self.task.list.graph = GraphData::from_snapshot(&snapshot);
+        }
         self.task.list.graph.set_tasks(&self.task.list.tasks);
         self.rebind_session_store_to_daemon();
         self.refresh_chat_runtime();

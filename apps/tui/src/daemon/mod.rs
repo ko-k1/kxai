@@ -36,6 +36,8 @@ pub struct DaemonHandle {
     auto_compact: bool,
     auto_compact_threshold: u8,
     endpoint: Option<DaemonEndpoint>,
+    /// The daemon's graph at connect, until the app takes it.
+    graph_snapshot: Option<koteli_protocol::GraphSnapshotResult>,
 }
 
 impl DaemonHandle {

@@ -178,7 +178,7 @@ async fn graph_node(request: &RequestEnvelope, state: &DaemonApplication) -> Res
         Ok(params) => params,
         Err(reply) => return *reply,
     };
-    match state.graph().node(&params.id).await {
+    match state.graph().node(&params.id, params.min_cursor).await {
         Ok(detail) => serialized_response(request.id, detail),
         Err(error) => service_error_response(request.id, error),
     }

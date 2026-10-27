@@ -100,6 +100,21 @@ fn steer_target(app: &App) -> Option<String> {
         .or_else(|| graph.selected.clone())
 }
 
+/// Asks the daemon for what an agent did before this TUI took its graph
+/// snapshot, when the pane opens on such an agent.
+fn load_history(app: &App, id: &str) -> Vec<Effect> {
+    let partial = app
+        .task
+        .list
+        .graph
+        .node(id)
+        .is_some_and(|node| node.history_partial());
+    match id.parse::<AgentId>() {
+        Ok(agent_id) if partial => vec![Effect::LoadAgentHistory(agent_id)],
+        _ => Vec::new(),
+    }
+}
+
 fn steer_effect(id: &str, steer: AgentSteer) -> Option<Effect> {
     let agent_id = id.parse::<AgentId>().ok()?;
     Some(Effect::SteerAgent { agent_id, steer })
@@ -121,6 +136,7 @@ pub fn reduce(app: &mut App, action: GraphAction) -> Vec<Effect> {
                 pane.focused = focused;
             }
             reveal_selected(app);
+            return load_history(app, &id);
         }
         GraphAction::AskInChat => {
             if let Some(root) = pane_root(app)
@@ -227,6 +243,7 @@ pub fn reduce(app: &mut App, action: GraphAction) -> Vec<Effect> {
                     if let Some(pane) = graph.pane.as_mut() {
                         pane.focused = false;
                     }
+                    return load_history(app, &id);
                 }
                 Some(None) => graph.selected = None,
                 None => {}
@@ -426,6 +443,7 @@ pub fn on_mouse(app: &mut App, event: &MouseEvent) -> Vec<Effect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::graph::GraphData;
     use koteli_shared::event::{AgentControlMode, AgentMessageRole, ApprovalState};
 
     /// A coordinator at world (0, 0) and its worker one column right, on a
@@ -506,6 +524,30 @@ mod tests {
             app.task.list.graph.pane.is_some(),
             "the pane stays until closed"
         );
+    }
+
+    #[test]
+    fn opening_an_agent_from_the_daemons_snapshot_asks_for_its_history() {
+        let (mut app, _, worker) = app();
+        app.task.list.graph.selected = Some(worker.to_string());
+        assert_eq!(
+            reduce(&mut app, GraphAction::Open),
+            Vec::new(),
+            "an agent seen live has its whole history"
+        );
+
+        let snapshot = app.task.list.graph.snapshot(3, true);
+        let areas = app.task.list.graph.areas;
+        app.task.list.graph = GraphData::from_snapshot(&snapshot);
+        app.task.list.graph.areas = areas;
+        app.task.list.graph.selected = Some(worker.to_string());
+
+        assert_eq!(
+            reduce(&mut app, GraphAction::Open),
+            vec![Effect::LoadAgentHistory(worker)]
+        );
+        let pane = app.task.list.graph.pane.clone().unwrap();
+        assert_eq!(pane.node_id, worker.to_string());
     }
 
     #[test]

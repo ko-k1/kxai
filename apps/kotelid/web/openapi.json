@@ -118,6 +118,13 @@
           "required": true,
           "description": "The agent ID, with or without the `agent-` prefix.",
           "schema": { "type": "string" }
+        },
+        {
+          "name": "min_cursor",
+          "in": "query",
+          "required": false,
+          "description": "Answer once the graph reflects every event before this cursor (waits up to 2 s); the answer's next_cursor says how far it got.",
+          "schema": { "type": "integer" }
         }
       ],
       "get": {
@@ -569,8 +576,12 @@
       },
       "GraphNodeDetail": {
         "type": "object",
-        "required": ["card", "timeline"],
+        "required": ["next_cursor", "card", "timeline"],
         "properties": {
+          "next_cursor": {
+            "type": "integer",
+            "description": "The first event cursor the detail does not reflect."
+          },
           "card": { "$ref": "#/components/schemas/GraphCard" },
           "timeline": {
             "type": "array",

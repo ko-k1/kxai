@@ -39,6 +39,8 @@ pub enum Effect {
         agent_id: koteli_shared::id::AgentId,
         steer: koteli_shared::message::AgentSteer,
     },
+    /// Fill in an agent's pane with what it did before the graph snapshot.
+    LoadAgentHistory(koteli_shared::id::AgentId),
 }
 
 pub fn reduce(app: &mut App, action: Action) -> Vec<Effect> {
@@ -177,6 +179,11 @@ pub fn run_effects(app: &mut App, effects: Vec<Effect>) -> bool {
             Effect::SteerAgent { agent_id, steer } => {
                 if let Err(error) = app.connection.daemon.steer_agent(&agent_id, steer) {
                     app.connection.status_message = format!("Cannot steer agent: {error}");
+                }
+            }
+            Effect::LoadAgentHistory(agent_id) => {
+                if let Err(error) = app.connection.daemon.load_agent_history(&agent_id) {
+                    app.connection.status_message = format!("Cannot load agent history: {error}");
                 }
             }
             Effect::Quit => return true,

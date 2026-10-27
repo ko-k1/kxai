@@ -105,6 +105,11 @@ struct EventQuery {
     cursor: Option<u64>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct GraphNodeQuery {
+    min_cursor: Option<u64>,
+}
+
 enum SseSource {
     Events(EventStream),
     Gap(Option<EventGap>),
@@ -440,11 +445,12 @@ async fn graph_snapshot(
 async fn graph_node(
     State(state): State<HttpState>,
     Path(id): Path<String>,
+    Query(query): Query<GraphNodeQuery>,
 ) -> Result<Json<GraphNodeDetail>, ApiError> {
     state
         .application
         .graph()
-        .node(&id)
+        .node(&id, query.min_cursor)
         .await
         .map(Json)
         .map_err(ApiError::application)
@@ -742,7 +748,13 @@ mod tests {
             &application,
         )
         .await;
-        let http = graph_node(State(state), Path(missing)).await.unwrap_err();
+        let http = graph_node(
+            State(state),
+            Path(missing),
+            Query(GraphNodeQuery::default()),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(tcp.error_code, Some(ProtocolErrorCode::NotFound));
         assert_eq!(http.body.code, ProtocolErrorCode::NotFound);
 

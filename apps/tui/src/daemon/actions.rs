@@ -23,4 +23,10 @@ impl DaemonHandle {
             steer,
         })
     }
+
+    /// Asks the daemon's graph for everything an agent did; the answer
+    /// replaces the graph node when it arrives.
+    pub fn load_agent_history(&self, agent_id: &AgentId) -> Result<(), DaemonCommandError> {
+        self.service.try_send(DaemonCommand::LoadNode(*agent_id))
+    }
 }
