@@ -1454,9 +1454,9 @@ fn draw_chat_pane(
     };
     let input_area = chunks[chunks.len().saturating_sub(1)];
 
-    // WHY: Two gutter columns plus the scrollbar column; wrap width must match
-    // `content_area` or lines clip.
-    let avail = (chat_area.width.saturating_sub(3) as usize).max(1);
+    // WHY: Two gutter columns, the gap before the scrollbar, and the scrollbar
+    // column; wrap width must match `content_area` or lines clip.
+    let avail = (chat_area.width.saturating_sub(4) as usize).max(1);
     let width = chat_area.width;
 
     // WHY: A blank one-cell gutter replaces the frame so the transcript keeps
@@ -1754,17 +1754,20 @@ fn draw_chat_pane(
         }
     }
     let has_scrollbar = max_scroll > 0;
+    // A blank column keeps the transcript off the scrollbar.
+    let scrollbar_columns = if has_scrollbar { 1 } else { 0 };
     let inner_chunks = Layout::default()
         .direction(Direction::Horizontal)
         .constraints([
             Constraint::Min(1),
-            Constraint::Length(if has_scrollbar { 1 } else { 0 }),
+            Constraint::Length(scrollbar_columns),
+            Constraint::Length(scrollbar_columns),
         ])
         .split(transcript_track_area);
 
     let content_area = inner_chunks[0];
     let scrollbar_area = if has_scrollbar {
-        inner_chunks[1]
+        inner_chunks[2]
     } else {
         Rect::default()
     };
@@ -2173,6 +2176,58 @@ mod tests {
             terminal.backend().buffer()[(58, 7)].symbol(),
             " ",
             "the status row must not be part of the scrollbar track"
+        );
+    }
+
+    #[test]
+    fn full_width_lines_leave_a_blank_column_before_the_scrollbar() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+
+        let catalog = SessionCatalogView {
+            sessions: Vec::new(),
+            current_id: None,
+        };
+        let mut chat = chat();
+        chat.notifications.clear();
+        chat.entries = (0..30)
+            .map(|_| ChatEntry {
+                kind: ChatEntryKind::AssistantToken,
+                text: "x".repeat(200),
+                action: None,
+            })
+            .collect();
+        let mut prepare_shell = |_, _, _| None;
+        let mut pane_render = ChatPaneRenderState::default();
+        let mut terminal = Terminal::new(TestBackend::new(60, 12)).unwrap();
+
+        let buffer = terminal
+            .draw(|frame| {
+                draw_chat_pane(
+                    frame,
+                    &mut chat,
+                    &mut pane_render,
+                    &mut prepare_shell,
+                    ChatPaneRenderInput {
+                        area: Rect::new(0, 0, 60, 12),
+                        thinking_wave_phase: 0.0,
+                        sessions: &catalog,
+                        active_shell_session: None,
+                        shell_visible: false,
+                        is_focused: true,
+                    },
+                );
+            })
+            .unwrap()
+            .buffer
+            .clone();
+
+        assert_eq!(pane_render.scrollbar_area.x, 58);
+        let rows = pane_render.scrollbar_area.height;
+        assert_eq!(buffer[(56, 0)].symbol(), "x", "text runs to the gap");
+        assert!(
+            (0..rows).all(|y| buffer[(57, y)].symbol() == " "),
+            "a blank column must separate the transcript from the scrollbar"
         );
     }
 

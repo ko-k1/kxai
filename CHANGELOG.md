@@ -480,6 +480,11 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **The TUI chat scrollbar keeps its drag and its distance** (`apps/tui/src/update/chat.rs`,
+  `apps/tui/src/view/chat.rs`): a drag that starts on the scrollbar follows the pointer's row
+  until release, even when the pointer leaves the one-column track, rather than stopping as
+  soon as it slips off. A blank column now separates the transcript from the scrollbar, so
+  text wraps one column earlier.
 - **`koteli-cli trace` and `log` refuse an unknown task** (`apps/cli/src/commands/trace.rs`): a
   task id the daemon doesn't know (a typo, or another daemon's task) never sends an event, so the
   command waited forever. They now ask the daemon for the task first and fail with
