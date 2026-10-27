@@ -40,7 +40,8 @@ rather than treating the turn as failed. See
 
 Presence is authorization; confirmation is a separate step:
 `read = false` omits search/grep/read/data_analyze, `describe_image`, and the code-graph tools; `write = false` omits edit/write-file;
-`bash = false` omits the shell tool; `run_coding_task` needs both `write`
+`bash = false` omits the shell tool; `create_image` needs both `write` and
+`web`, and a daemon `[image]` section; `run_coding_task` needs both `write`
 and `bash`, because validating a delegated change builds and tests the
 project. A present
 destructive tool still emits `ConfirmRequest` until the session authorizes it —
@@ -66,6 +67,7 @@ itself follows the daemon's configured `[agent_shell].mode`.
 | `bash` | `{ command, timeout_secs? }` | Shell command in the turn workspace (transactional host or OCI sandbox per daemon config); risky commands need confirmation |
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
 | `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached in the daemon's project store |
+| `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written through the turn's overlay, so `/undo` takes it back; overwrites |
 | `run_coding_task` | `{ description, targets, kind? }` | Destructive; 1–8 targets relative to the turn root, never a path the turn already changed; submits one task and waits for its outcome |
 
 `describe_image` never puts the image in the conversation: history, the

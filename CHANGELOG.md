@@ -14,6 +14,13 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Chat turns can generate images** (`crates/application/src/chat_tools/image.rs`,
+  `crates/infrastructure/src/model/image.rs`): an optional `[image]` section in `koteli.toml`
+  (`provider = "openai_compat" | "mock"`, `base_url`, `model`, and `api_key` as a `$env:NAME`
+  reference) offers daemon turns that may write and use the web
+  `create_image { prompt, path, size? }`, which writes one PNG from an OpenAI-compatible
+  `/images/generations` endpoint through the turn's overlay. It is destructive, so each call is
+  confirmed. A literal key, an unset variable, or a missing model stops the daemon at startup.
 - **Chat turns can ask what an image shows** (`crates/application/src/chat_tools/image.rs`):
   daemon turns that may read get `describe_image { path, question? }`, which sends one PNG, JPEG,
   GIF, or WebP file (at most 5 MiB, typed by its bytes) to the turn's own model in a request of its

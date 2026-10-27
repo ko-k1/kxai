@@ -129,6 +129,14 @@ auto_compact_threshold = 80
 # [agent_sandbox]
 # runtime = "auto" # auto, docker, or podman
 # image = "project-selected-local-image"
+
+# Image generation for the create_image chat tool; without it the tool is not
+# offered. The key must be an environment reference; each call costs money.
+# [image]
+# provider = "openai_compat" # or "mock"
+# base_url = "https://api.openai.com/v1"
+# model = "gpt-image-1"
+# api_key = "$env:OPENAI_API_KEY"
 ```
 
 The accepted top-level fields are exactly:
@@ -137,8 +145,16 @@ The accepted top-level fields are exactly:
 port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold,
-sandbox, agent_shell, agent_sandbox, allow_destructive
+sandbox, agent_shell, agent_sandbox, image, allow_destructive
 ```
+
+`[image]` accepts `provider` (`openai_compat` or `mock`, required),
+`base_url` (default `https://api.openai.com/v1`), `model` (required for
+`openai_compat`), and `api_key`, which must be a `$env:NAME` reference: a
+literal key, an unset variable, or a missing model stops the daemon at
+startup with the reason. The endpoint is OpenAI's
+`POST {base_url}/images/generations`; an answer by `b64_json` or by URL is
+accepted, and anything but a PNG is refused.
 
 Unknown fields and malformed TOML are startup errors. The daemon no longer
 logs a warning and silently falls back to defaults, because that can run with a
