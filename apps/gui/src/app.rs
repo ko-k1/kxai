@@ -5,14 +5,14 @@ use std::sync::Arc;
 
 use gpui::*;
 use koteli_protocol::ChatConfirmationAction;
-use koteli_shared::id::TaskId;
+use koteli_shared::id::{AgentId, TaskId};
 use tokio::sync::{mpsc, watch};
 use tracing::error;
 
 use crate::input::{TextInput, TextInputEvent};
 use koteli_gui::gateway::{
     AGENT_EVENT_CAPACITY, ClientDaemonGateway, DaemonGateway, EVENT_FORWARD_CAPACITY, GatewayEvent,
-    forward_events,
+    GraphHistory, forward_events,
 };
 use koteli_gui::model::{Action, ConnectionTarget, Effect, GuiModel, Nav, ThreadId, reduce};
 
@@ -79,10 +79,15 @@ pub fn bind_keys(cx: &mut gpui::App) {
 
 /// How close to the bottom the transcript must be to keep following output.
 const FOLLOW_THRESHOLD: Pixels = px(96.);
+/// Agent histories waiting for the event relay; one pane opens at a time.
+const HISTORY_REQUEST_CAPACITY: usize = 4;
 
 pub struct App {
     pub model: GuiModel,
     gateway: Option<Arc<dyn DaemonGateway>>,
+    /// Agents whose histories the event relay should load, in line with
+    /// the events it relays.
+    history_requests: Option<mpsc::Sender<AgentId>>,
     connection_cancel: Option<watch::Sender<()>>,
     connection_generation: u64,
     pub(crate) focus_handle: FocusHandle,
@@ -152,6 +157,7 @@ impl App {
         Self {
             model: GuiModel::new(show_terminal),
             gateway: None,
+            history_requests: None,
             connection_cancel: None,
             connection_generation: 0,
             focus_handle: cx.focus_handle(),
@@ -343,6 +349,7 @@ impl App {
         }
         if disconnected {
             self.gateway = None;
+            self.history_requests = None;
             self.connection_cancel = None;
         }
         if follow {
@@ -445,6 +452,16 @@ impl App {
                 })
                 .detach();
             }
+            Effect::LoadAgentHistory(agent_id) => {
+                // WHY a full queue is fine: a pane opened again asks again.
+                let queued = self
+                    .history_requests
+                    .as_ref()
+                    .is_some_and(|requests| requests.try_send(agent_id).is_ok());
+                if !queued {
+                    self.dispatch(lost_connection(Effect::LoadAgentHistory(agent_id)), cx);
+                }
+            }
             Effect::SteerAgent { agent_id, steer } => {
                 cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                     let result = gateway
@@ -465,6 +482,7 @@ impl App {
             let _ = cancel.send(());
         }
         self.gateway = None;
+        self.history_requests = None;
         self.connection_generation = self.connection_generation.wrapping_add(1);
         let generation = self.connection_generation;
         let (cancel_tx, cancel_rx) = watch::channel(());
@@ -483,7 +501,22 @@ impl App {
                     return;
                 }
             };
-            let stream = match gateway.subscribe_events().await {
+            let graph = match gateway.graph_snapshot().await {
+                Ok(graph) => graph,
+                Err(error) => {
+                    error!("GUI graph snapshot failed: {error}");
+                    let _ = this.update(cx, |this, cx| {
+                        if this.connection_generation == generation {
+                            this.dispatch(Action::ConnectionFailed(error.to_string()), cx);
+                        }
+                    });
+                    return;
+                }
+            };
+            // The events after the daemon's graph, or all it keeps to
+            // rebuild the graph from.
+            let from = graph.as_ref().map_or(0, |graph| graph.next_cursor);
+            let stream = match gateway.subscribe_events(from).await {
                 Ok(stream) => stream,
                 Err(error) => {
                     error!("GUI event subscription failed: {error}");
@@ -510,14 +543,29 @@ impl App {
 
             let endpoint = gateway.endpoint().clone();
             let (event_tx, mut event_rx) = mpsc::channel(EVENT_FORWARD_CAPACITY);
-            tokio::spawn(forward_events(stream, event_tx, cancel_rx));
+            let (history_tx, requests) = mpsc::channel(HISTORY_REQUEST_CAPACITY);
+            let history = GraphHistory {
+                gateway: gateway.clone(),
+                requests,
+                from,
+            };
+            tokio::spawn(forward_events(stream, event_tx, cancel_rx, history));
 
             let connected = this.update(cx, |this, cx| {
                 if this.connection_generation != generation {
                     return false;
                 }
                 this.gateway = Some(gateway);
-                this.dispatch(Action::Connected { endpoint, tasks }, cx);
+                this.history_requests = Some(history_tx);
+                let graph = graph.map(Box::new);
+                this.dispatch(
+                    Action::Connected {
+                        endpoint,
+                        tasks,
+                        graph,
+                    },
+                    cx,
+                );
                 true
             });
             if !matches!(connected, Ok(true)) {
@@ -532,6 +580,10 @@ impl App {
                     match event {
                         GatewayEvent::Frame(frame) => {
                             this.dispatch(Action::EventReceived(*frame), cx);
+                            true
+                        }
+                        GatewayEvent::AgentHistory(detail) => {
+                            this.dispatch(Action::AgentHistoryLoaded(detail), cx);
                             true
                         }
                         GatewayEvent::Closed(error) => {
@@ -570,6 +622,7 @@ fn lost_connection(effect: Effect) -> Action {
         },
         Effect::CancelTurn { .. } => Action::CancelTurnFinished(Err(LOST.into())),
         Effect::SteerAgent { .. } => Action::SteerFinished(Err(LOST.into())),
+        Effect::LoadAgentHistory(_) => Action::AgentHistoryLoaded(Err(LOST.into())),
         Effect::RefreshTasks | Effect::Connect(_) => {
             Action::EventStreamClosed("Active daemon connection was lost.".into())
         }

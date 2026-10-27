@@ -90,6 +90,11 @@ pub struct GraphCard {
     /// The oldest tool call waiting for a human's decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_approval: Option<String>,
+    /// Its thinking steps and tool calls, each counted up to 100.
+    #[serde(default)]
+    pub steps: usize,
+    #[serde(default)]
+    pub tool_calls: usize,
     pub metrics: GraphMetrics,
 }
 
@@ -97,11 +102,20 @@ pub struct GraphCard {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphNodeParams {
     pub id: String,
+    /// Answer only once the graph reflects every event before this cursor
+    /// (the daemon waits up to 2 s): a client that has applied events up to
+    /// here can then swap its node for the detail without losing a step.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_cursor: Option<u64>,
 }
 
 /// One agent with everything it did, for its pane.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GraphNodeDetail {
+    /// The first event cursor the detail does not reflect: a client that
+    /// takes it applies this agent's events from here on.
+    #[serde(default)]
+    pub next_cursor: u64,
     pub card: GraphCard,
     /// Oldest first; at most 300 entries and about 256 KiB of text, the
     /// oldest dropped first.
@@ -161,6 +175,8 @@ mod tests {
             steerable: true,
             latest_line: None,
             pending_approval: Some("call-1".into()),
+            steps: 3,
+            tool_calls: 1,
             metrics: GraphMetrics {
                 model_calls: 2,
                 tokens: 1200,
@@ -208,6 +224,8 @@ mod tests {
                     "control": "awaiting",
                     "steerable": true,
                     "pending_approval": "call-1",
+                    "steps": 3,
+                    "tool_calls": 1,
                     "metrics": {"model_calls": 2, "tokens": 1200, "estimated": false}
                 }]
             })
@@ -260,5 +278,30 @@ mod tests {
             serde_json::from_value(json!({"model_calls": 0, "tokens": 0, "estimated": false}))
                 .unwrap();
         assert_eq!(metrics, GraphMetrics::default());
+    }
+
+    #[test]
+    fn a_node_request_names_its_cursor_only_when_it_has_one() {
+        let bare = GraphNodeParams {
+            id: "a1".into(),
+            min_cursor: None,
+        };
+        assert_eq!(serde_json::to_value(&bare).unwrap(), json!({"id": "a1"}));
+        let waiting = GraphNodeParams {
+            min_cursor: Some(9),
+            ..bare
+        };
+        assert_eq!(
+            serde_json::to_value(&waiting).unwrap(),
+            json!({"id": "a1", "min_cursor": 9})
+        );
+        let detail: GraphNodeDetail = serde_json::from_value(json!({
+            "card": serde_json::to_value(card()).unwrap(), "timeline": []
+        }))
+        .unwrap();
+        assert_eq!(
+            detail.next_cursor, 0,
+            "a detail without a cursor reflects nothing"
+        );
     }
 }

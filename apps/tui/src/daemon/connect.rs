@@ -5,8 +5,12 @@ use std::time::Instant;
 
 use koteli_client::discovery;
 use koteli_client::{ClientError, DaemonClient};
-use koteli_protocol::{DaemonEndpoint, DaemonStatusResult, SubscribeFilter, TaskSummary};
+use koteli_protocol::{
+    DaemonEndpoint, DaemonStatusResult, ProtocolErrorCode, SubscribeFilter, TaskSummary,
+};
 use tokio::sync::Mutex;
+
+use koteli_protocol::GraphSnapshotResult;
 
 use super::DaemonHandle;
 use super::service::DaemonService;
@@ -28,19 +32,38 @@ impl DaemonHandle {
         Self::finish_connect(client).await
     }
 
-    async fn finish_connect(client: DaemonClient) -> Result<(Self, Vec<TaskSummary>), ClientError> {
+    async fn finish_connect(
+        mut client: DaemonClient,
+    ) -> Result<(Self, Vec<TaskSummary>), ClientError> {
         let endpoint = client.endpoint().clone();
-        // WHY a probe: a live subscription starts where new events begin, so
-        // the replay's frames before that cursor are history, which only
-        // rebuilds the graph, as the web and GUI do.
-        let live_from = client
-            .subscribe_events(SubscribeFilter::all())
-            .await?
-            .start_cursor;
-        let sub = client
-            .subscribe_events_from(SubscribeFilter::all(), Some(0))
-            .await?;
-        let mut client = client;
+        // The daemon's graph, then the events after it.
+        let (graph_snapshot, live_from, sub) = match client.graph_snapshot().await {
+            Ok(snapshot) => {
+                let live_from = snapshot.next_cursor;
+                let sub = client
+                    .subscribe_events_from(SubscribeFilter::all(), Some(live_from))
+                    .await?;
+                (Some(snapshot), live_from, sub)
+            }
+            // WHY: a daemon from before the graph API; its retained history
+            // rebuilds the graph instead. A live subscription starts where
+            // new events begin, so the replay's frames before that cursor
+            // are history, which only rebuilds the graph.
+            Err(ClientError::Daemon {
+                code: Some(ProtocolErrorCode::MethodNotFound),
+                ..
+            }) => {
+                let live_from = client
+                    .subscribe_events(SubscribeFilter::all())
+                    .await?
+                    .start_cursor;
+                let sub = client
+                    .subscribe_events_from(SubscribeFilter::all(), Some(0))
+                    .await?;
+                (None, live_from, sub)
+            }
+            Err(error) => return Err(error),
+        };
         let tasks = client.list_tasks().await?;
         let status = client.daemon_status().await?;
         let agent_profiles = client.get_agent_profiles().await?;
@@ -62,6 +85,7 @@ impl DaemonHandle {
                 auto_compact: status.auto_compact,
                 auto_compact_threshold: status.auto_compact_threshold.unwrap_or(80),
                 endpoint: Some(endpoint),
+                graph_snapshot,
             },
             tasks,
         ))
@@ -82,7 +106,14 @@ impl DaemonHandle {
             auto_compact: true,
             auto_compact_threshold: 80,
             endpoint: None,
+            graph_snapshot: None,
         }
+    }
+
+    /// The daemon's graph as this connection found it, once; none from a
+    /// daemon without the graph API.
+    pub fn take_graph_snapshot(&mut self) -> Option<GraphSnapshotResult> {
+        self.graph_snapshot.take()
     }
 
     /// A disconnected handle reporting one agent profile's context window and
@@ -119,5 +150,108 @@ impl DaemonHandle {
         self.context_window = status.context_window;
         self.auto_compact = status.auto_compact;
         self.auto_compact_threshold = status.auto_compact_threshold.unwrap_or(80);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex as StdMutex;
+
+    use koteli_protocol::frame::{recv_frame, send_frame};
+    use koteli_protocol::{RequestEnvelope, ResponseEnvelope, RpcMethod, SubscribeParams};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    /// The cursors each subscription asked for (`None` for the live tail).
+    type Subscriptions = Arc<StdMutex<Vec<Option<u64>>>>;
+
+    /// A daemon with an empty task list whose graph, when it has the graph
+    /// API, holds one agent as of cursor 5; a live tail starts at 9.
+    async fn fake_daemon(listener: TcpListener, graph_api: bool, subscriptions: Subscriptions) {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let subscriptions = subscriptions.clone();
+            tokio::spawn(async move {
+                while let Ok(Some(value)) = recv_frame(&mut stream).await {
+                    let request: RequestEnvelope = serde_json::from_value(value).unwrap();
+                    let result = match request.method.parse::<RpcMethod>() {
+                        Ok(RpcMethod::GraphSnapshot) if graph_api => serde_json::json!({
+                            "next_cursor": 5,
+                            "complete": true,
+                            "sessions": [],
+                            "nodes": [{
+                                "id": "agent-01a17c86-ca2f-7722-b848-a48832948031",
+                                "label": "implement",
+                                "title": "edit src/lib.rs",
+                                "task_id": "task-01a17c86-ca2f-7722-b848-a4ab6b07f22c",
+                                "state": "thinking",
+                                "control": "running",
+                                "steerable": true,
+                                "latest_line": "reading",
+                                "metrics": {"model_calls": 1, "tokens": 900, "estimated": false}
+                            }]
+                        }),
+                        Ok(RpcMethod::GraphSnapshot) => {
+                            let refused = ResponseEnvelope::coded_err(
+                                request.id,
+                                ProtocolErrorCode::MethodNotFound,
+                                "unknown RPC method \"graph.snapshot\"",
+                            );
+                            send_frame(&mut stream, &refused).await.unwrap();
+                            continue;
+                        }
+                        Ok(RpcMethod::Subscribe) => {
+                            let params: SubscribeParams =
+                                serde_json::from_value(request.params).unwrap();
+                            subscriptions.lock().unwrap().push(params.cursor);
+                            serde_json::json!({
+                                "subscription_id": 1,
+                                "start_cursor": params.cursor.unwrap_or(9)
+                            })
+                        }
+                        Ok(RpcMethod::ListTasks) => serde_json::json!([]),
+                        Ok(RpcMethod::GetAgentProfiles) => serde_json::json!({}),
+                        Ok(RpcMethod::DaemonStatus) => serde_json::json!({
+                            "running_tasks": 0,
+                            "queued_tasks": 0,
+                            "total_events": 9,
+                            "uptime_secs": 0
+                        }),
+                        other => panic!("unexpected request {other:?}"),
+                    };
+                    send_frame(&mut stream, &ResponseEnvelope::ok(request.id, result))
+                        .await
+                        .unwrap();
+                }
+            });
+        }
+    }
+
+    async fn connect(graph_api: bool) -> (DaemonHandle, Vec<Option<u64>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let subscriptions = Subscriptions::default();
+        tokio::spawn(fake_daemon(listener, graph_api, subscriptions.clone()));
+        let (handle, _) = DaemonHandle::connect_to(port).await.unwrap();
+        let asked = subscriptions.lock().unwrap().clone();
+        (handle, asked)
+    }
+
+    #[tokio::test]
+    async fn connecting_starts_from_the_daemons_graph_and_the_events_after_it() {
+        let (mut handle, subscriptions) = connect(true).await;
+
+        assert_eq!(subscriptions, [Some(5)]);
+        let snapshot = handle.take_graph_snapshot().expect("the daemon's graph");
+        assert_eq!(snapshot.nodes.len(), 1);
+        assert!(handle.take_graph_snapshot().is_none(), "taken once");
+    }
+
+    #[tokio::test]
+    async fn a_daemon_without_the_graph_api_is_replayed_from_its_history() {
+        let (mut handle, subscriptions) = connect(false).await;
+
+        assert_eq!(subscriptions, [None, Some(0)]);
+        assert!(handle.take_graph_snapshot().is_none());
     }
 }

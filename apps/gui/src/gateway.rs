@@ -6,7 +6,8 @@ use async_trait::async_trait;
 use koteli_client::{ClientError, DaemonClient, DaemonEndpoint, EventStream};
 use koteli_protocol::{
     ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction, ChatSessionDelta,
-    ChatSessionStartResult, EventFrame, EventGapReason, SubscribeFilter, TaskSummary,
+    ChatSessionStartResult, EventFrame, EventGapReason, GraphNodeDetail, GraphSnapshotResult,
+    ProtocolErrorCode, SubscribeFilter, TaskSummary,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -29,6 +30,9 @@ const REATTACH_BACKOFF: Duration = Duration::from_millis(250);
 
 pub enum GatewayEvent {
     Frame(Box<EventFrame>),
+    /// An agent's history from the daemon's graph, reflecting every frame
+    /// relayed before it.
+    AgentHistory(Result<Box<GraphNodeDetail>, String>),
     Closed(String),
 }
 
@@ -36,12 +40,21 @@ pub enum GatewayEvent {
 pub trait DaemonGateway: Send + Sync {
     fn endpoint(&self) -> &DaemonEndpoint;
 
-    /// Every event, from the oldest the daemon still keeps.
-    ///
-    /// WHY from the start: the agent graph is rebuilt from the retained
-    /// history, as the web dashboard does, so it shows work that began
-    /// before this window connected.
-    async fn subscribe_events(&self) -> Result<EventStream, ClientError>;
+    /// The daemon's agent graph, or none from a daemon without the graph
+    /// API.
+    async fn graph_snapshot(&self) -> Result<Option<GraphSnapshotResult>, ClientError>;
+
+    /// One agent with its whole timeline, once the daemon's graph reflects
+    /// every event before `min_cursor`.
+    async fn graph_node(
+        &self,
+        agent_id: &AgentId,
+        min_cursor: u64,
+    ) -> Result<GraphNodeDetail, ClientError>;
+
+    /// Every event from `cursor`: the snapshot's `next_cursor`, or 0 to
+    /// rebuild the graph from the oldest event the daemon still keeps.
+    async fn subscribe_events(&self, cursor: u64) -> Result<EventStream, ClientError>;
 
     async fn list_tasks(&self) -> Result<Vec<TaskSummary>, ClientError>;
 
@@ -111,10 +124,33 @@ impl DaemonGateway for ClientDaemonGateway {
         &self.endpoint
     }
 
-    async fn subscribe_events(&self) -> Result<EventStream, ClientError> {
+    async fn graph_snapshot(&self) -> Result<Option<GraphSnapshotResult>, ClientError> {
+        match self.client.lock().await.graph_snapshot().await {
+            Ok(snapshot) => Ok(Some(snapshot)),
+            Err(ClientError::Daemon {
+                code: Some(ProtocolErrorCode::MethodNotFound),
+                ..
+            }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn graph_node(
+        &self,
+        agent_id: &AgentId,
+        min_cursor: u64,
+    ) -> Result<GraphNodeDetail, ClientError> {
+        self.client
+            .lock()
+            .await
+            .graph_node(agent_id, Some(min_cursor))
+            .await
+    }
+
+    async fn subscribe_events(&self, cursor: u64) -> Result<EventStream, ClientError> {
         let client = self.client.lock().await;
         client
-            .subscribe_events_from(SubscribeFilter::all(), Some(0))
+            .subscribe_events_from(SubscribeFilter::all(), Some(cursor))
             .await
     }
 
@@ -251,20 +287,46 @@ fn is_lost_attachment(error: &ClientError) -> bool {
     )
 }
 
-/// Relay a subscription's events until it ends or `cancel` fires.
+/// Where the agents' histories come from, for [`forward_events`].
+pub struct GraphHistory {
+    pub gateway: Arc<dyn DaemonGateway>,
+    /// The agents whose panes opened on a partial history.
+    pub requests: mpsc::Receiver<AgentId>,
+    /// The cursor the subscription starts at.
+    pub from: u64,
+}
+
+/// Relay a subscription's events until it ends or `cancel` fires, and
+/// answer each history request in line with them.
 ///
 /// A stream that asked for history older than the daemon keeps gets a gap
 /// before its first event; it resumes once at the oldest event left, as the
 /// web dashboard does. Any later gap closes the stream.
+///
+/// WHY histories come through here: this task relays events in cursor
+/// order, so a detail that reflects every event it relayed lands right
+/// after them, and the graph skips the rest for that agent.
 pub async fn forward_events(
     mut stream: EventStream,
     tx: mpsc::Sender<GatewayEvent>,
     mut cancel: watch::Receiver<()>,
+    mut history: GraphHistory,
 ) {
     let mut backfilling = true;
+    let mut relayed_to = history.from;
     loop {
         tokio::select! {
             _ = cancel.changed() => break,
+            Some(agent_id) = history.requests.recv() => {
+                let detail = match history.gateway.graph_node(&agent_id, relayed_to).await {
+                    Ok(detail) if detail.next_cursor >= relayed_to => Ok(Box::new(detail)),
+                    Ok(_) => Err("the daemon's graph is behind; open the pane again".into()),
+                    Err(error) => Err(error.to_string()),
+                };
+                if tx.send(GatewayEvent::AgentHistory(detail)).await.is_err() {
+                    break;
+                }
+            }
             result = stream.recv() => {
                 let event = match result {
                     Err(ClientError::EventGap(gap))
@@ -283,6 +345,7 @@ pub async fn forward_events(
                     }
                     Ok(Some(frame)) => {
                         backfilling = false;
+                        relayed_to = relayed_to.max(frame.cursor.saturating_add(1));
                         GatewayEvent::Frame(Box::new(frame))
                     }
                     Ok(None) => GatewayEvent::Closed("Daemon event stream closed.".into()),
@@ -549,6 +612,29 @@ mod tests {
                             .unwrap();
                         continue;
                     }
+                    if request.method == RpcMethod::GraphNode.as_str() {
+                        // Echoes `min_cursor` as how far the graph got.
+                        let params: koteli_protocol::GraphNodeParams =
+                            serde_json::from_value(request.params).unwrap();
+                        let detail = serde_json::json!({
+                            "next_cursor": params.min_cursor.unwrap(),
+                            "card": {
+                                "id": params.id,
+                                "label": "implement",
+                                "title": "implement",
+                                "task_id": "task-1",
+                                "state": "thinking",
+                                "control": "running",
+                                "steerable": false,
+                                "metrics": {"model_calls": 0, "tokens": 0, "estimated": false}
+                            },
+                            "timeline": []
+                        });
+                        send_frame(&mut stream, &ResponseEnvelope::ok(request.id, detail))
+                            .await
+                            .unwrap();
+                        continue;
+                    }
                     assert_eq!(request.method, RpcMethod::Subscribe.as_str());
                     let params: koteli_protocol::SubscribeParams =
                         serde_json::from_value(request.params).unwrap();
@@ -600,16 +686,29 @@ mod tests {
             .await
             .unwrap();
 
-        let stream = gateway.subscribe_events().await.unwrap();
+        let stream = gateway.subscribe_events(0).await.unwrap();
         assert_eq!(stream.start_cursor, 0);
         let (tx, mut rx) = mpsc::channel(EVENT_FORWARD_CAPACITY);
         let (_cancel, cancel_rx) = watch::channel(());
-        tokio::spawn(forward_events(stream, tx, cancel_rx));
+        let (history_tx, requests) = mpsc::channel(1);
+        let history = GraphHistory {
+            gateway,
+            requests,
+            from: 0,
+        };
+        tokio::spawn(forward_events(stream, tx, cancel_rx, history));
 
         let Some(GatewayEvent::Frame(frame)) = rx.recv().await else {
             panic!("expected the oldest kept event, not a closed stream");
         };
         assert_eq!(frame.cursor, 5);
+
+        // A history asked now reflects every event relayed so far.
+        history_tx.send(AgentId::new()).await.unwrap();
+        let Some(GatewayEvent::AgentHistory(Ok(detail))) = rx.recv().await else {
+            panic!("expected the agent's history");
+        };
+        assert_eq!(detail.next_cursor, 6);
     }
 
     #[tokio::test]

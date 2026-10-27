@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use koteli_client::{ClientError, DaemonClient, EventStream};
 use koteli_protocol::{
-    DaemonStatusResult, EventFrame, EventGapReason, SubscribeFilter, TaskSummary,
+    DaemonStatusResult, EventFrame, EventGapReason, GraphNodeDetail, SubscribeFilter, TaskSummary,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::AgentSteer;
@@ -22,6 +22,8 @@ pub(super) enum DaemonCommand {
         agent_id: AgentId,
         steer: AgentSteer,
     },
+    /// Everything an agent did, from the daemon's graph.
+    LoadNode(AgentId),
 }
 
 impl DaemonCommand {
@@ -31,6 +33,7 @@ impl DaemonCommand {
             Self::Retry(_) => "retry task",
             Self::Refresh => "refresh daemon",
             Self::Steer { .. } => "steer agent",
+            Self::LoadNode(_) => "load agent history",
         }
     }
 }
@@ -41,6 +44,8 @@ pub(super) enum DaemonServiceEvent {
     /// An event from before this connection, replayed for the graph.
     History(EventFrame),
     TasksRefreshed(Vec<TaskSummary>),
+    /// An agent's detail that reflects every event relayed before it.
+    NodeLoaded(Box<GraphNodeDetail>),
     StatusRefreshed(DaemonStatusResult),
     CommandFailed {
         operation: &'static str,
@@ -147,13 +152,16 @@ impl DaemonService {
         // Until the first frame, the replay may start before the oldest
         // event the daemon still keeps.
         let mut backfilling = true;
+        // The first cursor not relayed yet: the graph holds every event
+        // before it once it has read what this task sent.
+        let mut relayed_to = live_from;
         loop {
             let event = tokio::select! {
                 command = command_rx.recv() => {
                     let Some(command) = command else {
                         break;
                     };
-                    if !Self::execute_command(&client, command, &result_tx).await {
+                    if !Self::execute_command(&client, command, relayed_to, &result_tx).await {
                         break;
                     }
                     continue;
@@ -163,6 +171,7 @@ impl DaemonService {
             let event = match event {
                 Ok(Some(frame)) => {
                     backfilling = false;
+                    relayed_to = relayed_to.max(frame.cursor.saturating_add(1));
                     if frame.cursor < live_from {
                         DaemonServiceEvent::History(frame)
                     } else {
@@ -205,10 +214,35 @@ impl DaemonService {
     async fn execute_command(
         client: &Arc<Mutex<DaemonClient>>,
         command: DaemonCommand,
+        relayed_to: u64,
         result_tx: &mpsc::Sender<DaemonServiceEvent>,
     ) -> bool {
         let operation = command.name();
         let result = match command {
+            // WHY this task asks: it relays events in cursor order, so a
+            // detail that reflects every event it relayed slots in right
+            // after them, and the graph skips the rest for that agent.
+            DaemonCommand::LoadNode(agent_id) => {
+                let loaded = client
+                    .lock()
+                    .await
+                    .graph_node(&agent_id, Some(relayed_to))
+                    .await;
+                let event = match loaded {
+                    Ok(detail) if detail.next_cursor >= relayed_to => {
+                        DaemonServiceEvent::NodeLoaded(Box::new(detail))
+                    }
+                    Ok(_) => DaemonServiceEvent::CommandFailed {
+                        operation,
+                        message: "the daemon's graph is behind; open the pane again".into(),
+                    },
+                    Err(error) => DaemonServiceEvent::CommandFailed {
+                        operation,
+                        message: error.to_string(),
+                    },
+                };
+                return result_tx.send(event).await.is_ok();
+            }
             DaemonCommand::Cancel(id) => client.lock().await.cancel_task(&id).await.map(|_| None),
             DaemonCommand::Retry(id) => client.lock().await.retry_task(&id).await.map(|_| None),
             DaemonCommand::Steer { agent_id, steer } => client
@@ -364,6 +398,96 @@ mod tests {
             panic!("expected the event at the live cursor as live");
         };
         assert_eq!(live.cursor, 6);
+    }
+
+    /// A daemon whose event stream stays quiet and whose graph answers a
+    /// node request at `detail_cursor`, recording each `min_cursor` asked.
+    async fn fake_graph_daemon(
+        listener: TcpListener,
+        detail_cursor: u64,
+        asked: Arc<std::sync::Mutex<Vec<Option<u64>>>>,
+    ) {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let asked = asked.clone();
+            tokio::spawn(async move {
+                while let Ok(Some(value)) = recv_frame(&mut stream).await {
+                    let request: RequestEnvelope = serde_json::from_value(value).unwrap();
+                    let result = if request.method == RpcMethod::DaemonStatus.as_str() {
+                        serde_json::json!({
+                            "running_tasks": 0,
+                            "queued_tasks": 0,
+                            "total_events": 4,
+                            "uptime_secs": 0
+                        })
+                    } else if request.method == RpcMethod::Subscribe.as_str() {
+                        serde_json::json!({"subscription_id": 1, "start_cursor": 4})
+                    } else {
+                        assert_eq!(request.method, RpcMethod::GraphNode.as_str());
+                        let params: koteli_protocol::GraphNodeParams =
+                            serde_json::from_value(request.params).unwrap();
+                        asked.lock().unwrap().push(params.min_cursor);
+                        serde_json::json!({
+                            "next_cursor": detail_cursor,
+                            "card": {
+                                "id": params.id,
+                                "label": "implement",
+                                "title": "implement",
+                                "task_id": "task-1",
+                                "state": "thinking",
+                                "control": "running",
+                                "steerable": false,
+                                "metrics": {"model_calls": 0, "tokens": 0, "estimated": false}
+                            },
+                            "timeline": []
+                        })
+                    };
+                    send_frame(&mut stream, &ResponseEnvelope::ok(request.id, result))
+                        .await
+                        .unwrap();
+                }
+            });
+        }
+    }
+
+    async fn load_node(detail_cursor: u64) -> (DaemonServiceEvent, Vec<Option<u64>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = DaemonEndpoint::new("127.0.0.1", listener.local_addr().unwrap().port());
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        tokio::spawn(fake_graph_daemon(listener, detail_cursor, asked.clone()));
+        let client = DaemonClient::connect_endpoint(endpoint).await.unwrap();
+        let events = client
+            .subscribe_events_from(SubscribeFilter::all(), Some(4))
+            .await
+            .unwrap();
+        let mut service = DaemonService::spawn(Arc::new(Mutex::new(client)), events, 4);
+
+        service
+            .try_send(DaemonCommand::LoadNode(AgentId::new()))
+            .unwrap();
+
+        let answer = service.result_rx.recv().await.unwrap();
+        let asked = asked.lock().unwrap().clone();
+        (answer, asked)
+    }
+
+    #[tokio::test]
+    async fn an_agents_history_is_asked_as_of_the_events_relayed_so_far() {
+        let (answer, asked) = load_node(6).await;
+        assert_eq!(asked, [Some(4)]);
+        let DaemonServiceEvent::NodeLoaded(detail) = answer else {
+            panic!("expected the detail, got {answer:?}");
+        };
+        assert_eq!(detail.next_cursor, 6);
+    }
+
+    #[tokio::test]
+    async fn a_history_behind_the_relayed_events_is_not_applied() {
+        let (answer, _) = load_node(3).await;
+        let DaemonServiceEvent::CommandFailed { operation, message } = answer else {
+            panic!("expected a failure, got {answer:?}");
+        };
+        assert_eq!(operation, "load agent history");
+        assert!(message.contains("behind"), "{message}");
     }
 
     #[test]

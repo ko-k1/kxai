@@ -378,8 +378,8 @@ fn agent_face(node: &GraphNode) -> CardFace {
             }),
         counts: format!(
             " {} · {} ",
-            plural(node.thinking_steps.len(), "step", "steps"),
-            plural(node.tool_calls.len(), "tool", "tools")
+            plural(node.step_count(), "step", "steps"),
+            plural(node.tool_count(), "tool", "tools")
         ),
         has_parent: true,
     }
@@ -591,6 +591,12 @@ fn pane_lines(node: &GraphNode, width: usize) -> Vec<Line<'static>> {
             AgentControlMode::Controlled | AgentControlMode::Awaiting
         )
     };
+    if node.history_partial() {
+        lines.push(Line::from(Span::styled(
+            "Loading what it did before this view connected…",
+            muted,
+        )));
+    }
     for entry in &node.timeline {
         if let TimelineEntry::Message {
             role: AgentMessageRole::Task,

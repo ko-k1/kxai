@@ -43,7 +43,11 @@ impl DaemonHandle {
                 // WHY the graph only: the task list was just fetched, and old
                 // thinking, tokens, and log lines are not this session's.
                 DaemonServiceEvent::History(frame) => {
-                    tasks.graph.apply(&frame.event.event);
+                    tasks.graph.apply_at(&frame.event.event, frame.cursor);
+                    continue;
+                }
+                DaemonServiceEvent::NodeLoaded(detail) => {
+                    tasks.graph.load_detail(&detail);
                     continue;
                 }
                 DaemonServiceEvent::TasksRefreshed(new_tasks) => {
@@ -73,7 +77,7 @@ impl DaemonHandle {
             };
             // Agent events build the graph, and a task's end settles its
             // nodes, as the web does.
-            tasks.graph.apply(&frame.event.event);
+            tasks.graph.apply_at(&frame.event.event, frame.cursor);
             match &frame.event.event {
                 Event::TaskCreated(_)
                 | Event::TaskStarted(_)
@@ -230,6 +234,48 @@ mod tests {
         daemon.poll_events(&mut tasks, &mut tokens);
         assert_eq!(tokens, 7);
         assert!(daemon.pending_error.unwrap().contains("refresh"));
+    }
+
+    #[test]
+    fn a_loaded_agent_history_fills_the_pane_and_skips_events_it_holds() {
+        let (agent, task) = (AgentId::new(), TaskId::new());
+        let mut daemon_graph = koteli_graph::AgentGraph::new();
+        daemon_graph.add_node(agent, None, "implement", &task.to_string());
+        daemon_graph.add_message(
+            agent,
+            koteli_shared::event::AgentMessageRole::Task,
+            "edit src/lib.rs",
+        );
+        let mut tasks = TaskListModel::new();
+        tasks.graph =
+            crate::model::graph::GraphData::from_snapshot(&daemon_graph.snapshot(5, true));
+        let thought = |step: &str| Event::AgentNodeThinking {
+            id: agent,
+            task_id: task,
+            step: step.into(),
+        };
+        daemon_graph.add_thinking_step(agent, "before the pane opened");
+        let detail = daemon_graph.node_detail(&agent.to_string(), 8).unwrap();
+        let mut daemon = DaemonHandle::disconnected();
+        daemon.service = DaemonService::with_events(vec![
+            DaemonServiceEvent::NodeLoaded(Box::new(detail)),
+            DaemonServiceEvent::DaemonEvent(frame(6, thought("before the pane opened"))),
+            DaemonServiceEvent::DaemonEvent(frame(8, thought("after it"))),
+        ]);
+
+        daemon.poll_events(&mut tasks, &mut 0);
+
+        let node = tasks.graph.node(&agent.to_string()).unwrap();
+        assert!(!node.history_partial());
+        let steps: Vec<_> = node
+            .timeline
+            .iter()
+            .filter_map(|entry| match entry {
+                koteli_graph::TimelineEntry::Thinking(step) => Some(step.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(steps, ["before the pane opened", "after it"]);
     }
 
     #[test]

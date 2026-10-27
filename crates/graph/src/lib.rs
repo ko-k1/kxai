@@ -298,6 +298,18 @@ pub struct GraphNode {
     pub metrics: AgentMetrics,
     /// The text bytes of [`Self::timeline`].
     timeline_bytes: usize,
+    /// Its title, latest line, and waiting approval as a daemon snapshot
+    /// gave them, standing in until its timeline or output says otherwise.
+    seed_title: Option<String>,
+    seed_line: Option<String>,
+    seed_approval: Option<String>,
+    /// Its thinking steps and tool calls before the snapshot.
+    seed_steps: usize,
+    seed_tools: usize,
+    /// Whether its timeline lacks what happened before a daemon snapshot.
+    partial_history: bool,
+    /// Events before this cursor are already in it ([`AgentGraph::apply_at`]).
+    fresh_from: u64,
 }
 
 impl TimelineEntry {
@@ -357,14 +369,17 @@ impl GraphNode {
         if self.is_settled() {
             return None;
         }
-        self.timeline.iter().find_map(|entry| match entry {
-            TimelineEntry::Approval {
-                call_id,
-                state: ApprovalState::Pending,
-                ..
-            } => Some(call_id.as_str()),
-            _ => None,
-        })
+        self.timeline
+            .iter()
+            .find_map(|entry| match entry {
+                TimelineEntry::Approval {
+                    call_id,
+                    state: ApprovalState::Pending,
+                    ..
+                } => Some(call_id.as_str()),
+                _ => None,
+            })
+            .or(self.seed_approval.as_deref())
     }
 
     pub fn steer_actions(&self) -> SteerActions {
@@ -394,7 +409,8 @@ impl GraphNode {
     }
 
     /// A worker's title: its task's description is not in the graph, so the
-    /// first line of its task prompt stands in, then the node label.
+    /// first line of its task prompt stands in, then the title a daemon
+    /// snapshot gave, then the node label.
     pub fn title(&self) -> String {
         self.timeline
             .iter()
@@ -409,6 +425,7 @@ impl GraphNode {
                 _ => None,
             })
             .filter(|title| !title.is_empty())
+            .or_else(|| self.seed_title.clone())
             .unwrap_or_else(|| self.label.clone())
     }
 
@@ -417,6 +434,25 @@ impl GraphNode {
         self.output
             .as_deref()
             .or_else(|| self.thinking_steps.last().map(String::as_str))
+            .or(self.seed_line.as_deref())
+    }
+
+    /// Its thinking steps, counted up to [`MAX_NODE_THINKING_STEPS`],
+    /// including those before a daemon snapshot.
+    pub fn step_count(&self) -> usize {
+        (self.seed_steps + self.thinking_steps.len()).min(MAX_NODE_THINKING_STEPS)
+    }
+
+    /// Its tool calls, counted up to [`MAX_NODE_TOOL_CALLS`], including
+    /// those before a daemon snapshot.
+    pub fn tool_count(&self) -> usize {
+        (self.seed_tools + self.tool_calls.len()).min(MAX_NODE_TOOL_CALLS)
+    }
+
+    /// Whether its pane lacks what it did before this client took the
+    /// daemon's snapshot; [`AgentGraph::load_detail`] fills it in.
+    pub fn history_partial(&self) -> bool {
+        self.partial_history
     }
 
     /// Appends an entry, dropping the oldest ones to stay within
@@ -463,9 +499,50 @@ fn same_task(a: &str, b: &str) -> bool {
     a.trim_start_matches("task-") == b.trim_start_matches("task-")
 }
 
+/// The agent an event is about, for the events that update one node.
+fn event_agent(event: &Event) -> Option<AgentId> {
+    match event {
+        Event::AgentNodeSpawned { id, .. }
+        | Event::AgentNodeThinking { id, .. }
+        | Event::AgentNodeToolCall { id, .. }
+        | Event::AgentNodeOutput { id, .. }
+        | Event::AgentNodeMessage { id, .. }
+        | Event::AgentNodeControl { id, .. }
+        | Event::AgentNodeApproval { id, .. } => Some(*id),
+        Event::LLMCallCompleted { agent_id, .. } | Event::AIThinkCompleted { agent_id, .. } => {
+            Some(*agent_id)
+        }
+        _ => None,
+    }
+}
+
 impl AgentGraph {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// [`Self::apply`] for an event delivered at `cursor`, except to a node
+    /// that already holds it: one loaded with [`Self::load_detail`] reflects
+    /// every event before the detail's cursor.
+    pub fn apply_at(&mut self, event: &Event, cursor: u64) -> Option<String> {
+        if let Some(agent_id) = event_agent(event)
+            && self
+                .node(&agent_id.to_string())
+                .is_some_and(|node| node.fresh_from > cursor)
+        {
+            return None;
+        }
+        match event {
+            Event::TaskCompleted(task_id, result) => {
+                self.settle_task_at(*task_id, result.is_err(), cursor);
+                None
+            }
+            Event::TaskFailed(task_id, _) => {
+                self.settle_task_at(*task_id, true, cursor);
+                None
+            }
+            _ => self.apply(event),
+        }
     }
 
     /// Applies one daemon event: the `AgentNode*` events, and a task's end,
@@ -619,6 +696,13 @@ impl AgentGraph {
             control: AgentControlMode::Running,
             metrics: AgentMetrics::default(),
             timeline_bytes: 0,
+            seed_title: None,
+            seed_line: None,
+            seed_approval: None,
+            seed_steps: 0,
+            seed_tools: 0,
+            partial_history: false,
+            fresh_from: 0,
         });
         evicted
     }
@@ -695,6 +779,9 @@ impl AgentGraph {
         let Some(node) = self.node_mut(id) else {
             return;
         };
+        if node.seed_approval.as_deref() == Some(call_id) {
+            node.seed_approval = None;
+        }
         let existing = node.timeline.iter_mut().find_map(|entry| match entry {
             TimelineEntry::Approval {
                 call_id: known,
@@ -738,9 +825,18 @@ impl AgentGraph {
     /// A task's end settles its nodes: a coordinator never gets an output
     /// event, and a worker's output does not say whether its task failed.
     pub fn settle_task(&mut self, task_id: TaskId, failed: bool) {
+        self.settle_task_at(task_id, failed, 0);
+    }
+
+    /// [`Self::settle_task`] for an end delivered at `cursor`, leaving the
+    /// nodes that already hold it.
+    fn settle_task_at(&mut self, task_id: TaskId, failed: bool, cursor: u64) {
         let task_id = task_id.to_string();
         for node in &mut self.nodes {
-            if !same_task(&node.task_id, &task_id) || node.state == GraphNodeState::Failed {
+            if !same_task(&node.task_id, &task_id)
+                || node.state == GraphNodeState::Failed
+                || node.fresh_from > cursor
+            {
                 continue;
             }
             node.state = if failed {

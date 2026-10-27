@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use koteli_graph::{AgentGraph, GraphScope};
 use koteli_protocol::{
     ChatAgentEvent, ChatAgentStartParams, ChatConfirmationAction, ChatFailedTurn, ChatMessage,
-    DaemonEndpoint, EventFrame, TaskSummary,
+    DaemonEndpoint, EventFrame, GraphNodeDetail, GraphSnapshotResult, TaskSummary,
 };
 use koteli_shared::context::ContextManifest;
 use koteli_shared::event::{AgentControlMode, Event};
@@ -439,10 +439,15 @@ pub enum Action {
     Connected {
         endpoint: DaemonEndpoint,
         tasks: Vec<TaskSummary>,
+        /// The daemon's graph; none from a daemon without the graph API,
+        /// whose retained events rebuild it instead.
+        graph: Option<Box<GraphSnapshotResult>>,
     },
     ConnectionFailed(String),
     EventStreamClosed(String),
     EventReceived(EventFrame),
+    /// An agent's history from the daemon's graph, for its pane.
+    AgentHistoryLoaded(Result<Box<GraphNodeDetail>, String>),
     RequestRefresh,
     TasksLoaded(Result<Vec<TaskSummary>, String>),
     RequestCancel(TaskId),
@@ -574,6 +579,8 @@ pub enum Effect {
         agent_id: AgentId,
         steer: AgentSteer,
     },
+    /// Fill in an agent's pane with what it did before the graph snapshot.
+    LoadAgentHistory(AgentId),
 }
 
 /// Where the task list's refresh stands.
@@ -686,13 +693,23 @@ impl GuiModel {
             .map(|card| card.id.clone())
     }
 
-    /// Open the pane on a card, which also selects it.
-    fn open_graph_pane(&mut self, id: String) {
+    /// Open the pane on a card, which also selects it. An agent known only
+    /// from the daemon's snapshot has its history loaded.
+    fn open_graph_pane(&mut self, id: String) -> Vec<Effect> {
         if self.graph_pane.as_ref() != Some(&id) {
             self.graph_sent = None;
         }
+        let partial = self
+            .graph
+            .node(&id)
+            .is_some_and(|node| node.history_partial());
         self.graph_selected = Some(id.clone());
+        let load = match id.parse::<AgentId>() {
+            Ok(agent_id) if partial => vec![Effect::LoadAgentHistory(agent_id)],
+            _ => Vec::new(),
+        };
         self.graph_pane = Some(id);
+        load
     }
 
     fn close_graph_pane(&mut self) {
@@ -727,8 +744,8 @@ impl GuiModel {
 
     /// Feed the graph; task changes refresh the task list, which names each
     /// task's session.
-    fn apply_graph_event(&mut self, event: &Event) -> Vec<Effect> {
-        if let Some(evicted) = self.graph.apply(event) {
+    fn apply_graph_event(&mut self, event: &Event, cursor: u64) -> Vec<Effect> {
+        if let Some(evicted) = self.graph.apply_at(event, cursor) {
             if self.graph_pane.as_deref() == Some(evicted.as_str()) {
                 self.close_graph_pane();
             }
@@ -880,14 +897,21 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             model.operation_error = None;
             vec![Effect::Connect(target)]
         }
-        Action::Connected { endpoint, tasks } => {
+        Action::Connected {
+            endpoint,
+            tasks,
+            graph,
+        } => {
             model.connection = ConnectionStatus::Connected;
             model.active_endpoint = Some(endpoint);
             model.connection_error = None;
-            // WHY a fresh graph: the subscription replays the daemon's
-            // retained events from the start, which would add every step
-            // again. Moved cards stay; agent ids do not change.
-            model.graph = AgentGraph::new();
+            // WHY a fresh graph: the subscription goes on from the daemon's
+            // graph, or replays its retained events from the start, either
+            // of which would add every step again. Moved cards stay; agent
+            // ids do not change.
+            model.graph = graph.map_or_else(AgentGraph::new, |snapshot| {
+                AgentGraph::from_snapshot(&snapshot)
+            });
             model.graph.set_tasks(&tasks);
             model.task_refresh = TaskRefresh::Idle;
             model.tasks = tasks;
@@ -901,8 +925,16 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
             model.connection_error = Some(error);
             Vec::new()
         }
+        Action::AgentHistoryLoaded(Ok(detail)) => {
+            model.graph.load_detail(&detail);
+            Vec::new()
+        }
+        Action::AgentHistoryLoaded(Err(error)) => {
+            model.operation_error = Some(format!("Could not load the agent's history: {error}"));
+            Vec::new()
+        }
         Action::EventReceived(frame) => {
-            let effects = model.apply_graph_event(&frame.event.event);
+            let effects = model.apply_graph_event(&frame.event.event, frame.cursor);
             model.apply_event(frame);
             effects
         }
@@ -1167,7 +1199,7 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
         Action::GraphRelease => {
             if let Nav::Graph(scope) = model.nav {
                 match model.canvas_mut(scope).release() {
-                    Some(Click::Card(id)) => model.open_graph_pane(id),
+                    Some(Click::Card(id)) => return model.open_graph_pane(id),
                     Some(Click::Toggle(id)) => {
                         model.canvas_mut(scope).toggle_collapsed(&id);
                         model.graph_selected = Some(id);
@@ -1224,7 +1256,7 @@ pub fn reduce(model: &mut GuiModel, action: Action) -> Vec<Effect> {
                 if let Some(card) = model.graph_layout(scope).card(&id).cloned() {
                     model.canvas_mut(scope).reveal(&card, viewport);
                 }
-                model.open_graph_pane(id);
+                return model.open_graph_pane(id);
             }
             Vec::new()
         }
@@ -2292,11 +2324,74 @@ mod tests {
             Action::Connected {
                 endpoint: DaemonEndpoint::loopback(42137),
                 tasks: vec![task_in(task, &session)],
+                graph: None,
             },
         );
 
         assert!(model.graph.nodes.is_empty());
         assert_eq!(model.graph.sessions.len(), 1);
+    }
+
+    #[test]
+    fn a_graph_from_the_daemons_snapshot_loads_an_agents_history_when_its_pane_opens() {
+        let (task, agent) = (TaskId::new(), koteli_shared::id::AgentId::new());
+        let mut daemon = AgentGraph::new();
+        daemon.add_node(agent, None, "implement", &task.to_string());
+        daemon.add_message(
+            agent,
+            koteli_shared::event::AgentMessageRole::Task,
+            "edit src/lib.rs",
+        );
+        let mut model = connected();
+        reduce(
+            &mut model,
+            Action::Connected {
+                endpoint: DaemonEndpoint::loopback(42137),
+                tasks: Vec::new(),
+                graph: Some(Box::new(daemon.snapshot(4, true))),
+            },
+        );
+        let id = agent.to_string();
+        assert!(model.graph.node(&id).unwrap().history_partial());
+
+        reduce(&mut model, Action::Navigate(Nav::Graph(GraphScope::All)));
+        model.graph_selected = Some(id.clone());
+        let effects = reduce(
+            &mut model,
+            Action::GraphOpenSelected {
+                viewport: (800., 600.),
+            },
+        );
+        assert!(
+            matches!(effects.as_slice(), [Effect::LoadAgentHistory(asked)] if *asked == agent),
+            "{effects:?}"
+        );
+
+        let thought = |step: &str| Event::AgentNodeThinking {
+            id: agent,
+            task_id: task,
+            step: step.into(),
+        };
+        daemon.add_thinking_step(agent, "reading");
+        let detail = daemon.node_detail(&id, 6).unwrap();
+        reduce(&mut model, Action::AgentHistoryLoaded(Ok(Box::new(detail))));
+        let at = |cursor: u64, event: Event| match frame(event) {
+            Action::EventReceived(frame) => Action::EventReceived(EventFrame { cursor, ..frame }),
+            _ => unreachable!(),
+        };
+        reduce(&mut model, at(5, thought("reading")));
+        reduce(&mut model, at(6, thought("editing")));
+
+        let node = model.graph.node(&id).unwrap();
+        assert!(!node.history_partial());
+        assert_eq!(node.thinking_steps, ["reading", "editing"]);
+        assert_eq!(node.title(), "edit src/lib.rs");
+
+        reduce(
+            &mut model,
+            Action::AgentHistoryLoaded(Err("the daemon's graph is behind".into())),
+        );
+        assert!(model.operation_error.unwrap().contains("behind"));
     }
 
     #[test]

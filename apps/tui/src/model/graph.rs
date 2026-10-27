@@ -7,6 +7,7 @@ pub mod canvas;
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 
+use koteli_protocol::GraphSnapshotResult;
 use koteli_shared::event::Event;
 
 pub use canvas::{CanvasState, PaneState};
@@ -70,9 +71,24 @@ impl GraphData {
     }
 
     /// Applies one daemon event to the graph.
+    #[cfg(test)]
     pub fn apply(&mut self, event: &Event) {
         let evicted = self.store.apply(event);
         self.forget(evicted);
+    }
+
+    /// Applies the daemon event at `cursor` to the graph.
+    pub fn apply_at(&mut self, event: &Event, cursor: u64) {
+        let evicted = self.store.apply_at(event, cursor);
+        self.forget(evicted);
+    }
+
+    /// The graph a daemon snapshot describes, with nothing selected.
+    pub fn from_snapshot(snapshot: &GraphSnapshotResult) -> Self {
+        Self {
+            store: AgentGraph::from_snapshot(snapshot),
+            ..Self::default()
+        }
     }
 
     /// A node dropped to stay within bounds is no longer selected.

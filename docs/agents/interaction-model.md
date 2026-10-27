@@ -96,7 +96,7 @@ release ([migration guide](../migrations/2026-10-session-owned-tasks.md)).
 | `kill_agent` | `agent_id` | `killed` |
 | `agent.steer` | `agent_id`, `steer` (`{action: ask, text}`, `interrupt`, `take_control`, `release`, `{action: approve, call_id}`, `{action: deny, call_id, reason?}`) | `agent_id`, `task_id`; `NotFound` when the agent is not running ([steering](#steering-a-worker)) |
 | `graph.snapshot` | — | `next_cursor`, `complete`, `sessions`, `nodes`: the daemon's agent graph as cards ([node graph](../operations/node-graph.md#the-daemons-graph)) |
-| `graph.node` | `id` (an agent id) | `card`, `timeline`; `NotFound` when the graph has no such agent |
+| `graph.node` | `id` (an agent id), `min_cursor?` (wait up to 2 s for the graph to reach it) | `next_cursor`, `card`, `timeline`; `NotFound` when the graph has no such agent |
 | `get_agent_profiles` | — | `Map<String, AgentProfileEntry>` |
 | `chat_completion` / `chat_completion_stream` | conversation, backend | response / deltas |
 | `chat_session.start` | conversation | opaque session ID |

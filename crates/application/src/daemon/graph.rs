@@ -4,16 +4,21 @@
 //! event journal.
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use koteli_graph::AgentGraph;
 use koteli_protocol::{GraphNodeDetail, GraphSnapshotResult};
 use koteli_shared::id::AgentId;
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use tracing::warn;
 
 use super::{
     DaemonApplicationError, EventService, EventServiceError, EventStreamFilter, TaskService,
 };
+
+/// How long a node request waits for the graph to reach its `min_cursor`.
+const MIN_CURSOR_WAIT: Duration = Duration::from_secs(2);
 
 /// The graph and how far into the event stream it reaches.
 #[derive(Default)]
@@ -27,6 +32,8 @@ struct Folded {
 
 pub struct GraphService {
     folded: Arc<Mutex<Folded>>,
+    /// [`Folded::next_cursor`], for requests that wait for it.
+    folded_to: watch::Receiver<u64>,
     tasks: TaskService,
     fold: JoinHandle<()>,
 }
@@ -39,9 +46,11 @@ impl GraphService {
             complete: true,
             ..Folded::default()
         }));
-        let fold = tokio::spawn(fold_events(events, folded.clone()));
+        let (folded_tx, folded_to) = watch::channel(0);
+        let fold = tokio::spawn(fold_events(events, folded.clone(), folded_tx));
         Self {
             folded,
+            folded_to,
             tasks,
             fold,
         }
@@ -59,17 +68,34 @@ impl GraphService {
     }
 
     /// One agent with its whole timeline, by agent id with or without its
-    /// `agent-` prefix.
-    pub async fn node(&self, id: &str) -> Result<GraphNodeDetail, DaemonApplicationError> {
+    /// `agent-` prefix. With `min_cursor`, it first waits (up to 2 s) until
+    /// the graph has folded every event before that cursor; the detail's
+    /// `next_cursor` says how far it got.
+    pub async fn node(
+        &self,
+        id: &str,
+        min_cursor: Option<u64>,
+    ) -> Result<GraphNodeDetail, DaemonApplicationError> {
         let agent_id = id.parse::<AgentId>().map_err(|error| {
             DaemonApplicationError::InvalidInput(format!("invalid agent id: {error}"))
         })?;
+        if let Some(min_cursor) = min_cursor {
+            let mut folded_to = self.folded_to.clone();
+            // WHY no error past the wait: the cursor in the answer tells the
+            // caller it fell short, and the caller decides.
+            let _ = tokio::time::timeout(
+                MIN_CURSOR_WAIT,
+                folded_to.wait_for(|cursor| *cursor >= min_cursor),
+            )
+            .await;
+        }
         let tasks = self.tasks.list_tasks().await?;
         let mut folded = self.lock();
         folded.graph.set_tasks(&tasks);
+        let next_cursor = folded.next_cursor;
         folded
             .graph
-            .node_detail(&agent_id.to_string())
+            .node_detail(&agent_id.to_string(), next_cursor)
             .ok_or_else(|| DaemonApplicationError::NotFound(format!("graph node {id} not found")))
     }
 
@@ -87,7 +113,11 @@ impl Drop for GraphService {
 /// Applies each event in cursor order. When the journal no longer holds the
 /// next event (the fold fell that far behind), it notes the graph as
 /// incomplete and goes on from the oldest event kept.
-async fn fold_events(events: EventService, folded: Arc<Mutex<Folded>>) {
+async fn fold_events(
+    events: EventService,
+    folded: Arc<Mutex<Folded>>,
+    folded_to: watch::Sender<u64>,
+) {
     let mut from = 0;
     loop {
         let mut stream = match events
@@ -109,10 +139,13 @@ async fn fold_events(events: EventService, folded: Arc<Mutex<Folded>>) {
         loop {
             match stream.recv().await {
                 Ok(Some(event)) => {
-                    let mut folded = folded.lock().unwrap_or_else(PoisonError::into_inner);
-                    folded.graph.apply(&event.record.event);
-                    folded.next_cursor = event.cursor + 1;
-                    from = folded.next_cursor;
+                    {
+                        let mut folded = folded.lock().unwrap_or_else(PoisonError::into_inner);
+                        folded.graph.apply(&event.record.event);
+                        folded.next_cursor = event.cursor + 1;
+                        from = folded.next_cursor;
+                    }
+                    folded_to.send_replace(from);
                 }
                 Ok(None) => return,
                 Err(EventServiceError::Gap(gap)) => {
@@ -263,10 +296,10 @@ mod tests {
         assert_eq!(card.id, agent.to_string());
         assert_eq!(card.latest_line.as_deref(), Some("step 19"));
         assert!(snapshot.complete);
-        let detail = graph.node(&agent.to_string()).await.unwrap();
+        let detail = graph.node(&agent.to_string(), None).await.unwrap();
         assert_eq!(detail.timeline.len(), 20);
         let bare = agent.to_string().trim_start_matches("agent-").to_string();
-        assert_eq!(graph.node(&bare).await.unwrap(), detail);
+        assert_eq!(graph.node(&bare, None).await.unwrap(), detail);
     }
 
     #[tokio::test]
@@ -292,16 +325,41 @@ mod tests {
     async fn an_unknown_node_is_not_found_and_a_malformed_id_is_invalid() {
         let bus = Arc::new(EventBus::with_retention(8));
         let graph = service(&bus);
-        let error = graph.node(&AgentId::new().to_string()).await.unwrap_err();
+        let error = graph
+            .node(&AgentId::new().to_string(), None)
+            .await
+            .unwrap_err();
         assert!(
             matches!(error, DaemonApplicationError::NotFound(_)),
             "{error}"
         );
-        let error = graph.node("missing").await.unwrap_err();
+        let error = graph.node("missing", None).await.unwrap_err();
         assert!(
             matches!(error, DaemonApplicationError::InvalidInput(_)),
             "{error}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_node_request_waits_for_the_graph_to_reach_its_cursor() {
+        let bus = Arc::new(EventBus::with_retention(64));
+        let graph = service(&bus);
+        let (agent, task) = (AgentId::new(), TaskId::new());
+        publish(&bus, spawned(agent, task)).await;
+        publish(
+            &bus,
+            Event::AgentNodeThinking {
+                id: agent,
+                task_id: task,
+                step: "reading".into(),
+            },
+        )
+        .await;
+
+        let detail = graph.node(&agent.to_string(), Some(2)).await.unwrap();
+
+        assert!(detail.next_cursor >= 2, "{}", detail.next_cursor);
+        assert_eq!(detail.timeline.len(), 1);
     }
 
     #[tokio::test]
