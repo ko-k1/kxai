@@ -77,3 +77,5 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-27 | task | drafted the large-graph and accessibility plan (G1 eviction keeps live agents, G2 dashboard keyboard and screen reader); awaiting agreement | used: plan-change | helped: - | misled: - | changed: -
 - 2026-10-27 | task | G1: a full graph drops the oldest settled node first (Rust and web); gate passed | used: plan-change, verify-change | helped: - | misled: - | changed: -
 - 2026-10-27 | task | G2: dashboard canvas by keyboard and screen reader; fixed snapshot agents ignoring live events (D3 id mismatch); Phase 2 complete | used: L1, debug-issue, plan-change, verify-change | helped: L1 | misled: - | changed: L12
+- 2026-10-28 | task | TUI new-session page shows a muted bottom-right version label that brightens on hover and opens a centered About/support pane; gate passed | used: plan-change, verify-change | helped: - | misled: - | changed: -
+- 2026-10-28 | task | Version label inset to one row up and two columns in from the new-session page's bottom-right corner; gate passed | used: verify-change | helped: - | misled: - | changed: -
