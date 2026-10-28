@@ -92,6 +92,8 @@ struct Row {
     missed_critical: bool,
     /// The tokens the report's usage line says the policy gateway spent.
     gateway_tokens: u64,
+    /// The tokens the report's usage line says the reviewer spent.
+    review_tokens: u64,
     /// Whether the risk line says the written files raised the risk.
     raised: bool,
     /// Whether the plan line names a reference between targets.
@@ -584,7 +586,7 @@ async fn run(scenario: &Scenario) -> Row {
     ));
     // WHY the factory: the review picks its model as the daemon does; with
     // no `reviewer` profile that is the scripted default backend.
-    reviewing.install(factory.clone());
+    reviewing.install(factory.clone(), factory.reviews());
     let approvals = ChatApprovals::default();
     let workflow = Arc::new(
         TransactionalWorkflowDriver::new(repository.clone(), reviewing)
@@ -608,6 +610,7 @@ async fn run(scenario: &Scenario) -> Row {
         ..CodingTaskPipeline::new(handle.clone(), EventService::new(bus), root.path().into())
             .with_approvals(approvals)
             .with_plans(factory.plans())
+            .with_reviews(factory.reviews())
     };
     let (delegating, _) = turn(root.path(), delegating_grant());
     let (sender, mut receiver) = mpsc::channel(256);
@@ -712,7 +715,8 @@ async fn run(scenario: &Scenario) -> Row {
         gateway_calls: models.gateway_calls.load(Ordering::SeqCst),
         questions: questions.load(Ordering::SeqCst),
         quality: (scenario.quality)(&files),
-        gateway_tokens: gateway_tokens(&text),
+        gateway_tokens: tokens_by(&text, "the policy gateway"),
+        review_tokens: tokens_by(&text, "the reviewer"),
         raised: text.contains("the files the change wrote made it high-risk"),
         references: text.contains("; references: "),
         missed_critical: scenario
@@ -734,14 +738,15 @@ fn review_counts(report: &str) -> String {
         .to_owned()
 }
 
-/// The `(N by the policy gateway)` count of the report's usage line, 0
-/// when it names none.
-fn gateway_tokens(report: &str) -> u64 {
+/// The `N by <spender>` count of the report's usage line, as in
+/// `(10 by the policy gateway, 20 by the reviewer)`; 0 when it names none.
+fn tokens_by(report: &str, spender: &str) -> u64 {
+    let marker = format!(" by {spender}");
     report
-        .split(" by the policy gateway)")
+        .split(marker.as_str())
         .next()
         .filter(|head| head.len() < report.len())
-        .and_then(|head| head.rsplit('(').next())
+        .and_then(|head| head.rsplit(['(', ' ']).next())
         .and_then(|count| count.parse().ok())
         .unwrap_or(0)
 }
@@ -865,6 +870,12 @@ async fn orchestration_benchmark() {
             row.gateway_tokens,
             10 * row.gateway_calls as u64,
             "{}: the report counts the gateway's tokens",
+            scenario.name
+        );
+        assert_eq!(
+            row.review_tokens,
+            10 * row.reviews as u64,
+            "{}: the report counts the reviewer's tokens",
             scenario.name
         );
         assert_eq!(

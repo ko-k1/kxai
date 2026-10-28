@@ -106,6 +106,9 @@ pub(super) struct TaskStory {
     followed: Followed,
     /// The plan the system compiled for the task, when the factory kept it.
     plan: Option<PlanRecord>,
+    /// The tokens the independent reviews of the task and its sub-tasks
+    /// spent.
+    review_tokens: u64,
 }
 
 impl TaskStory {
@@ -115,6 +118,10 @@ impl TaskStory {
 
     pub(super) fn plan(&mut self, plan: Option<PlanRecord>) {
         self.plan = plan;
+    }
+
+    pub(super) fn reviewed(&mut self, tokens: u64) {
+        self.review_tokens = tokens;
     }
 
     pub(super) fn absorb(&mut self, targets: Option<&[String]>, records: &[EventRecord]) {
@@ -291,18 +298,28 @@ pub(super) fn render(
         decided(settled, REVIEW_CHECK),
     ));
     sections.extend(followed_lines(&story.followed, prefix));
-    // WHY added here: the gateway asks before the task's agent exists, so
-    // no journaled agent event carries its tokens.
+    // WHY added here: the gateway asks before the task's agent exists and
+    // the reviewer is no agent, so no journaled agent event carries their
+    // tokens.
     let gateway_tokens = story.plan.as_ref().map_or(0, |plan| plan.gateway_tokens);
-    if story.model_turns > 0 || story.tool_calls > 0 || story.tokens > 0 || gateway_tokens > 0 {
+    let system_tokens = gateway_tokens.saturating_add(story.review_tokens);
+    if story.model_turns > 0 || story.tool_calls > 0 || story.tokens > 0 || system_tokens > 0 {
         let mut usage = format!(
             "Usage: {}, {}, {} tokens",
             count(story.model_turns, "model turn", "model turns"),
             count(story.tool_calls, "tool call", "tool calls"),
-            story.tokens + gateway_tokens
+            story.tokens.saturating_add(system_tokens)
         );
-        if gateway_tokens > 0 {
-            usage.push_str(&format!(" ({gateway_tokens} by the policy gateway)"));
+        let by: Vec<String> = [
+            (gateway_tokens, "the policy gateway"),
+            (story.review_tokens, "the reviewer"),
+        ]
+        .into_iter()
+        .filter(|(tokens, _)| *tokens > 0)
+        .map(|(tokens, spender)| format!("{tokens} by {spender}"))
+        .collect();
+        if !by.is_empty() {
+            usage.push_str(&format!(" ({})", by.join(", ")));
         }
         sections.push(usage);
     }

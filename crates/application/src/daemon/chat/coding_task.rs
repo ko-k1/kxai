@@ -33,7 +33,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
-use crate::agent::PlanLog;
+use crate::agent::{PlanLog, ReviewSpend};
 use crate::chat_tools::coding_task::{self, CodingTaskArgs, without_covered};
 use crate::chat_tools::paths::{root_prefix, to_inner, to_outer};
 use crate::daemon::{
@@ -308,6 +308,8 @@ pub struct CodingTaskPipeline {
     approvals: ChatApprovals,
     /// The plans the behavior factory compiled for each task.
     plans: PlanLog,
+    /// The tokens each task's independent reviews spent.
+    reviews: ReviewSpend,
 }
 
 /// The turn a delegation tool is built for.
@@ -346,6 +348,7 @@ impl CodingTaskPipeline {
             limits: WaitLimits::default(),
             approvals: ChatApprovals::default(),
             plans: PlanLog::default(),
+            reviews: ReviewSpend::default(),
         }
     }
 
@@ -360,6 +363,13 @@ impl CodingTaskPipeline {
     /// factory writes.
     pub fn with_plans(mut self, plans: PlanLog) -> Self {
         self.plans = plans;
+        self
+    }
+
+    /// Report each delegation's review tokens from `reviews`, which the
+    /// reviewer writes.
+    pub fn with_reviews(mut self, reviews: ReviewSpend) -> Self {
+        self.reviews = reviews;
         self
     }
 
@@ -876,10 +886,13 @@ impl RunCodingTask {
         story.follow(followed);
         // WHY take the children's too: the delegation is their only reader,
         // and the log is bounded, not pruned.
+        let mut review_tokens = self.pipeline.reviews.take(task_id);
         for child in settled.children() {
             self.pipeline.plans.take(child.id);
+            review_tokens = review_tokens.saturating_add(self.pipeline.reviews.take(child.id));
         }
         story.plan(self.pipeline.plans.take(task_id));
+        story.reviewed(review_tokens);
         render(
             &settled,
             task_id,

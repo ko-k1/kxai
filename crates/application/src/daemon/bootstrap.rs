@@ -264,7 +264,7 @@ pub async fn bootstrap_daemon_runtime(
         profiles,
         task_graph,
     );
-    reviewing.install(behaviors.clone());
+    reviewing.install(behaviors.clone(), behaviors.reviews());
     let workspaces = WorkspaceService::new(repository);
 
     let mut runtime = Runtime::new(event_bus.clone(), scheduler, workflow, behaviors.clone());
@@ -277,6 +277,7 @@ pub async fn bootstrap_daemon_runtime(
         CodingTaskPipeline::new(runtime_handle.clone(), events.clone(), root)
             .with_approvals(approvals.clone())
             .with_plans(behaviors.plans())
+            .with_reviews(behaviors.reviews())
     });
     let chat = ChatService::new(
         behaviors.clone(),

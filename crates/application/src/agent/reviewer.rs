@@ -6,8 +6,9 @@
 //! implementer's reasoning. `koteli_core::review` turns the answer into the
 //! `Review` check; only a grounded unmet criterion rejects the change.
 
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -19,10 +20,12 @@ use koteli_core::validation::{
 };
 use koteli_shared::context::truncate_chars;
 use koteli_shared::error::SystemError;
+use koteli_shared::id::TaskId;
 use koteli_shared::task::{RiskLevel, Task};
 use tracing::info;
 
 use super::ApplicationBehaviorFactory;
+use super::plan_log::PLAN_LOG_CAPACITY;
 
 /// How long the reviewer may take before the review is skipped.
 pub const REVIEW_WAIT: Duration = Duration::from_secs(30);
@@ -82,6 +85,68 @@ impl ReviewModels for ApplicationBehaviorFactory {
     }
 }
 
+/// The tokens each task's reviews spent (ADR-0013, AO2), shared by the
+/// reviewer that spends them, the factory that charges them to the task's
+/// next attempt, and the delegation that reports them.
+///
+/// WHY in process: the reviewer is no agent, so no journaled event carries
+/// its tokens, and a new event would be a wire change (as for `PlanLog`).
+#[derive(Clone, Default)]
+pub struct ReviewSpend(Arc<Mutex<Spends>>);
+
+#[derive(Default)]
+struct Spends {
+    tokens: HashMap<TaskId, u64>,
+    /// Insertion order, oldest first, for the bound.
+    order: VecDeque<TaskId>,
+}
+
+impl ReviewSpend {
+    /// Add `tokens` to what `task`'s reviews spent.
+    pub fn add(&self, task: TaskId, tokens: u64) {
+        if tokens == 0 {
+            return;
+        }
+        let mut spends = self.lock();
+        let spent = spends.tokens.entry(task).or_insert(0);
+        let first = *spent == 0;
+        *spent = spent.saturating_add(tokens);
+        if first {
+            spends.order.push_back(task);
+        }
+        // WHY bounded: a task no delegation reports (a `task retry`) would
+        // otherwise stay for the daemon's lifetime.
+        while spends.order.len() > PLAN_LOG_CAPACITY {
+            if let Some(oldest) = spends.order.pop_front() {
+                spends.tokens.remove(&oldest);
+            }
+        }
+    }
+
+    /// What `task`'s reviews spent so far.
+    pub fn spent(&self, task: TaskId) -> u64 {
+        self.lock().tokens.get(&task).copied().unwrap_or(0)
+    }
+
+    /// Remove and return what `task`'s reviews spent.
+    pub fn take(&self, task: TaskId) -> u64 {
+        let mut spends = self.lock();
+        let Some(spent) = spends.tokens.remove(&task) else {
+            return 0;
+        };
+        spends.order.retain(|kept| *kept != task);
+        spent
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Spends> {
+        // WHY recover: the map holds plain numbers, and a panic elsewhere
+        // must not stop every later review from being counted.
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
 /// A validation pipeline that adds the `Review` check to a high-risk change
 /// its inner pipeline accepted.
 pub struct ReviewingPipeline {
@@ -89,8 +154,13 @@ pub struct ReviewingPipeline {
     repository: Arc<dyn Repository>,
     /// Installed once the behavior factory exists: it is built after the
     /// workflow that owns this pipeline.
-    models: OnceLock<Arc<dyn ReviewModels>>,
+    installed: OnceLock<Installed>,
     wait: Duration,
+}
+
+struct Installed {
+    models: Arc<dyn ReviewModels>,
+    spend: ReviewSpend,
 }
 
 impl ReviewingPipeline {
@@ -98,14 +168,15 @@ impl ReviewingPipeline {
         Self {
             inner,
             repository,
-            models: OnceLock::new(),
+            installed: OnceLock::new(),
             wait: REVIEW_WAIT,
         }
     }
 
-    /// Give the reviewer its models; a second call is ignored.
-    pub fn install(&self, models: Arc<dyn ReviewModels>) {
-        let _ = self.models.set(models);
+    /// Give the reviewer its models and the log its tokens go to; a second
+    /// call is ignored.
+    pub fn install(&self, models: Arc<dyn ReviewModels>, spend: ReviewSpend) {
+        let _ = self.installed.set(Installed { models, spend });
     }
 
     async fn review(&self, workspace: &WorkspaceView, task: &Task) -> ValidationResult {
@@ -114,14 +185,15 @@ impl ReviewingPipeline {
                 "no acceptance criteria or specialist checks to review against",
             );
         }
-        let Some(models) = self.models.get() else {
+        let Some(installed) = self.installed.get() else {
             return review::skipped("no reviewer model is installed");
         };
-        let model = match models.model_for(task).await {
+        let model = match installed.models.model_for(task).await {
             Ok(model) => model,
             Err(error) => return review::skipped(format!("no reviewer model: {error}")),
         };
-        let mut result = self.ask(workspace, task, model.backend.as_ref()).await;
+        let (mut result, tokens) = self.ask(workspace, task, model.backend.as_ref()).await;
+        installed.spend.add(task.id, tokens);
         // WHY not on a failure: its message is the implementer's retry
         // feedback, which needs the finding, not who found it.
         if result.status != ValidationStatus::Failed {
@@ -131,12 +203,13 @@ impl ReviewingPipeline {
         result
     }
 
+    /// The review's check and the tokens the provider says it spent.
     async fn ask(
         &self,
         workspace: &WorkspaceView,
         task: &Task,
         model: &dyn SamplingBackend,
-    ) -> ValidationResult {
+    ) -> (ValidationResult, u64) {
         let criteria = checks_for(task);
         let conversation = Conversation::new(
             Some(SYSTEM_PROMPT.into()),
@@ -146,15 +219,25 @@ impl ReviewingPipeline {
             )],
             MAX_ANSWER_TOKENS,
         );
-        let answer = match tokio::time::timeout(self.wait, model.think(conversation)).await {
-            Err(_) => return review::skipped(format!("no answer within {:?}", self.wait)),
-            Ok(Err(error)) => return review::skipped(format!("the reviewer failed: {error}")),
-            Ok(Ok(response)) => response.content,
+        // WHY no tokens on a timeout or an error: the provider reported
+        // none, and an estimate would be charged as if it were spent.
+        let response = match tokio::time::timeout(self.wait, model.think(conversation)).await {
+            Err(_) => {
+                return (
+                    review::skipped(format!("no answer within {:?}", self.wait)),
+                    0,
+                );
+            }
+            Ok(Err(error)) => {
+                return (review::skipped(format!("the reviewer failed: {error}")), 0);
+            }
+            Ok(Ok(response)) => response,
         };
-        match review::parse(&answer, &criteria) {
+        let check = match review::parse(&response.content, &criteria) {
             Ok(findings) => review::check(&review::ground(findings, workspace.changes())),
             Err(error) => review::skipped(format!("the reviewer's {error}")),
-        }
+        };
+        (check, response.token_usage)
     }
 
     /// The task's words and each changed file after and before the change.
@@ -215,6 +298,10 @@ impl ValidationPipeline for ReviewingPipeline {
         info!(
             task = %task.id,
             status = ?result.status,
+            review_tokens = self
+                .installed
+                .get()
+                .map_or(0, |installed| installed.spend.spent(task.id)),
             message = result.message.as_deref().unwrap_or(""),
             "independent review"
         );
@@ -321,14 +408,72 @@ mod tests {
     }
 
     fn pipeline(model: ScriptedBackend) -> (ReviewingPipeline, Arc<Models>) {
+        let (pipeline, models, _) = spending(model);
+        (pipeline, models)
+    }
+
+    fn spending(model: ScriptedBackend) -> (ReviewingPipeline, Arc<Models>, ReviewSpend) {
         let repository = Arc::new(InMemoryRepository::new());
         let pipeline = ReviewingPipeline::new(Arc::new(BaselineValidationPipeline), repository);
         let models = Arc::new(Models {
             model: Arc::new(model),
             asked: AtomicUsize::new(0),
         });
-        pipeline.install(models.clone());
-        (pipeline, models)
+        let spend = ReviewSpend::default();
+        pipeline.install(models.clone(), spend.clone());
+        (pipeline, models, spend)
+    }
+
+    #[tokio::test]
+    async fn every_answered_review_records_its_tokens() {
+        let session_task = task(
+            "src/auth/session.rs",
+            &["a session older than an hour is rejected"],
+        );
+        let changed = workspace("src/auth/session.rs", "pub const TTL: u64 = 7200;\n");
+        for answer in [UNMET, "not json"] {
+            let mut model = ScriptedBackend::answering(answer);
+            model.tokens = 1_500;
+            let (pipeline, _, spend) = spending(model);
+
+            pipeline.validate(&changed, &session_task).await.unwrap();
+            pipeline.validate(&changed, &session_task).await.unwrap();
+
+            assert_eq!(spend.spent(session_task.id), 3_000, "{answer}");
+            assert_eq!(spend.take(session_task.id), 3_000, "{answer}");
+            assert_eq!(spend.spent(session_task.id), 0, "taken: {answer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_review_that_never_asked_records_nothing() {
+        let mut model = ScriptedBackend::answering(UNMET);
+        model.tokens = 1_500;
+        let (pipeline, models, spend) = spending(model);
+        let util = task("src/util.rs", &["it compiles"]);
+
+        pipeline
+            .validate(&workspace("src/util.rs", "pub fn f() {}\n"), &util)
+            .await
+            .unwrap();
+
+        assert_eq!(models.asked.load(Ordering::SeqCst), 0);
+        assert_eq!(spend.spent(util.id), 0);
+    }
+
+    #[test]
+    fn past_its_bound_the_spend_drops_the_oldest_task() {
+        let spend = ReviewSpend::default();
+        let first = TaskId::new();
+        spend.add(first, 10);
+        spend.add(first, 5);
+        assert_eq!(spend.spent(first), 15);
+        for _ in 0..PLAN_LOG_CAPACITY {
+            spend.add(TaskId::new(), 1);
+        }
+
+        assert_eq!(spend.spent(first), 0);
+        assert_eq!(spend.lock().order.len(), PLAN_LOG_CAPACITY);
     }
 
     fn task(target: &str, criteria: &[&str]) -> Task {
