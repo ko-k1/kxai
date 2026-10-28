@@ -1021,3 +1021,6 @@ impl Drop for CancelOnDrop {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod benchmark;

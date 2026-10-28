@@ -207,7 +207,7 @@ lists.
 - [ ] AO5 State delta protocol and Shared State & Evidence Store — system-derived progress, critical, and evidence deltas to a delegating chat, and per-task check evidence in the runtime, built; decision deltas, acknowledgments, and the store open
 - [ ] AO6 Evidence-based verification, completion gates, runtime re-evaluation — system-derived verification states per task and a completion gate that asks the delegating human before a high-risk change below `VERIFIED` merges built, and a once-per-task re-plan that joins coupled steps when a sub-task's failed checks name a sibling's file, built; other re-evaluation triggers and escalation open
 - [ ] AO7 Full Orchestrated: specialist contexts, independent review, conflict resolution — a grounded independent review of high-risk changes against their acceptance criteria built; specialists, a separate reviewer model, and conflict resolution open
-- [ ] AO8 Evaluation and tuning of mode selection against real tasks
+- [ ] AO8 Evaluation and tuning of mode selection against real tasks — an offline end-to-end benchmark of scripted scenarios with a scorecard built; real tasks and models, and tuning, open
 
 ### 4.1 Recursive Agent Spawning
 After AO4: spawning is a `spawn:` grant inside a compiled plan

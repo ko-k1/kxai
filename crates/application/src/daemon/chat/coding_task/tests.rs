@@ -128,7 +128,7 @@ fn fast() -> WaitLimits {
 }
 
 /// Write and execute: what a turn needs to be offered delegation.
-fn delegating_grant() -> ToolPermissions {
+pub(super) fn delegating_grant() -> ToolPermissions {
     ToolPermissions {
         read: true,
         write: true,
@@ -137,7 +137,7 @@ fn delegating_grant() -> ToolPermissions {
     }
 }
 
-fn turn(root: &Path, permissions: ToolPermissions) -> (DelegatingTurn, DelegatedWork) {
+pub(super) fn turn(root: &Path, permissions: ToolPermissions) -> (DelegatingTurn, DelegatedWork) {
     let overlay = Arc::new(WorkspaceRepository::new(Arc::new(
         WorkingTreeRepository::new(root.to_path_buf()),
     )));

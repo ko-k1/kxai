@@ -14,6 +14,12 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **An offline benchmark of the orchestration** (ADR-0013 slice AO8a;
+  `crates/application/src/daemon/chat/coding_task/benchmark.rs`): seven scripted scenarios run end
+  to end through delegation, policy, coordinator, runtime, workflow, review, gate, and re-plan,
+  and `cargo test -p koteli-application orchestration_benchmark -- --nocapture` prints a scorecard
+  of outcome, mode, verification, retries, re-plans, model calls, human questions, quality met,
+  and missed critical errors. The test fails on any row that differs from its expectation.
 - **High-risk changes get an independent review against their acceptance criteria** (ADR-0013
   slice AO7a; `crates/core/src/review.rs`, `crates/application/src/agent/reviewer.rs`): once
   every validation check accepts a high-risk change, the task's model reviews it in a context of
@@ -624,6 +630,11 @@
   `ExperimentalError` stubs are removed.
 
 ### Fixed
+- **A retried worker now sees why its earlier attempt failed** (`crates/agents/src/worker/context.rs`):
+  the runtime recorded each rejected attempt's checks in `task.retry_feedback`, but no worker read
+  it, so a retry repeated the same mistake until its budget ran out — including the independent
+  review's findings, which AO7a meant to send back. Each entry now reaches the worker as untrusted
+  data after its instruction. Found by the orchestration benchmark.
 - **Live events reach the dashboard's agents from the snapshot** (`apps/kotelid/web/graph.js`):
   graph cards name an agent `agent-<uuid>` while events carry the bare uuid, so an agent loaded
   from `GET /api/graph` took no later step, control change, or approval, and a worker it spawned
