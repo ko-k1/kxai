@@ -103,3 +103,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-28 | task | AO7a: high-risk changes get a grounded independent review against their acceptance criteria | used: plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
 - 2026-10-28 | task | AO8a: offline orchestration benchmark (7 scenarios, scorecard); retried workers now see their retry feedback | used: debug-issue, plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
 - 2026-10-28 | review | reject L15 | used: - | helped: - | misled: - | changed: L15
+- 2026-10-28 | task | AO7b: the independent review runs on an optional reviewer profile's model and names the model that reviewed | used: plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
