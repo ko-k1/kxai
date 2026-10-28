@@ -1,6 +1,7 @@
 //! Composition root for code-worker and coordinator behavior.
 
 use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
@@ -15,9 +16,10 @@ use koteli_core::event::EventBus;
 use koteli_core::execution_plan::{self, ExecutionPlan};
 use koteli_core::message::Mailbox;
 use koteli_core::model::SamplingBackend;
+use koteli_core::reference_coupling;
 use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
-use koteli_core::task_policy::{Coupling, ExecutionShape, GatewayAnswer};
+use koteli_core::task_policy::{CallEdge, Coupling, ExecutionShape, GatewayAnswer};
 use koteli_protocol::ProviderStatus;
 use koteli_shared::id::AgentId;
 use koteli_shared::task::{Task, ToolPermissions};
@@ -66,6 +68,9 @@ pub enum ApplicationBehaviorCreationError {
     #[error(transparent)]
     CodeWorker(#[from] CodeWorkerBuildError),
 }
+
+/// The largest target the reference scan reads; a bigger one is skipped.
+const REFERENCE_SCAN_MAX_BYTES: usize = 256 * 1024;
 
 /// Application-owned composition of profiles, providers, repositories, and
 /// agent-owned behavior factories.
@@ -206,7 +211,7 @@ impl ApplicationBehaviorFactory {
         task: &Task,
         agent_id: AgentId,
     ) -> Result<Box<dyn AgentBehavior>, ApplicationBehaviorCreationError> {
-        let (plan, gateway) = self.execution_plan(task).await;
+        let (plan, gateway, references) = self.execution_plan(task).await;
         let decision = &plan.decision;
         info!(
             task = %task.id,
@@ -216,6 +221,7 @@ impl ApplicationBehaviorFactory {
             reasons = %join(&decision.reasons, ToString::to_string),
             unresolved = %join(&decision.unresolved, |item| item.as_str().to_owned()),
             gateway = %gateway,
+            references = %join(&references, |edge| format!("{} -> {}", edge.caller, edge.callee)),
             "execution plan compiled"
         );
         self.plans.record(
@@ -231,6 +237,10 @@ impl ApplicationBehaviorFactory {
                     .map(|item| item.as_str().to_owned())
                     .collect(),
                 gateway: gateway.to_string(),
+                references: references
+                    .iter()
+                    .map(|edge| format!("{} → {}", edge.caller, edge.callee))
+                    .collect(),
             },
         );
         // WHY the factory: it is the system policy's composition root, so
@@ -279,7 +289,7 @@ impl ApplicationBehaviorFactory {
     ///
     /// WHY regardless of the task's read grant: the system analyzes the
     /// structure to decide how the task runs; nothing of it reaches the agent.
-    async fn execution_plan(&self, task: &Task) -> (ExecutionPlan, GatewayOutcome) {
+    async fn execution_plan(&self, task: &Task) -> (ExecutionPlan, GatewayOutcome, Vec<CallEdge>) {
         let targets: Vec<String> = task
             .writable_paths()
             .iter()
@@ -289,25 +299,58 @@ impl ApplicationBehaviorFactory {
             .collect();
         // WHY only for several targets: one target runs on one worker
         // whatever its structure, so the graph is not consulted for it.
-        let coupling = match &self.code_graph {
+        let mut coupling = match &self.code_graph {
             Some(graph) if targets.len() > 1 => graph.target_coupling(&targets).await,
             _ => Coupling::unknown(),
         };
+        // WHY added, never completing: a reference proves two targets change
+        // together, but finding none proves nothing (ADR-0013, AO2d).
+        let references = match targets.len() > 1 {
+            true => self.references(&targets).await,
+            false => Vec::new(),
+        };
+        coupling.edges.extend(references.iter().cloned());
         let plan = execution_plan::compile(task, &coupling);
         if plan.decision.unresolved.is_empty() {
-            return (plan, GatewayOutcome::NotAsked);
+            return (plan, GatewayOutcome::NotAsked, references);
         }
         if targets.len() > MAX_TARGETS {
-            return (plan, GatewayOutcome::TooManyTargets(targets.len()));
+            return (
+                plan,
+                GatewayOutcome::TooManyTargets(targets.len()),
+                references,
+            );
         }
         let answer = match self.ask_gateway(task, &targets).await {
             Ok(answer) => answer,
-            Err(error) => return (plan, GatewayOutcome::Failed(error)),
+            Err(error) => return (plan, GatewayOutcome::Failed(error), references),
         };
         (
             execution_plan::compile_with_answer(task, &coupling, Some(&answer)),
             GatewayOutcome::Answered(answer),
+            references,
         )
+    }
+
+    /// The links and path mentions between `targets` in their own text.
+    ///
+    /// WHY regardless of the task's read grant, as for the code graph: the
+    /// system reads the targets to decide how the task runs; nothing of it
+    /// reaches the agent.
+    async fn references(&self, targets: &[String]) -> Vec<CallEdge> {
+        let mut files = Vec::new();
+        for target in targets.iter().filter(|target| !target.ends_with('/')) {
+            let Ok(bytes) = self.repository.read_file(Path::new(target)).await else {
+                continue;
+            };
+            if bytes.len() > REFERENCE_SCAN_MAX_BYTES {
+                continue;
+            }
+            if let Ok(text) = String::from_utf8(bytes) {
+                files.push((target.clone(), text));
+            }
+        }
+        reference_coupling::references(&files, targets)
     }
 
     /// Ask the task's own model which of its targets must change together.
@@ -611,7 +654,7 @@ mod tests {
         .with_code_graph(graph);
 
         let coupled = task(&["src/lib.rs", "src/parser.rs"]);
-        let (plan, _) = factory.execution_plan(&coupled).await;
+        let (plan, _, _) = factory.execution_plan(&coupled).await;
         assert_eq!(plan.decision.mode, ExecutionMode::Single);
         assert_eq!(plan.runs_as(), ExecutionShape::Worker);
         assert!(
@@ -622,7 +665,7 @@ mod tests {
         );
 
         let mixed = task(&["src/util.rs", "src/parser.rs", "src/lib.rs"]);
-        let (plan, _) = factory.execution_plan(&mixed).await;
+        let (plan, _, _) = factory.execution_plan(&mixed).await;
         assert_eq!(plan.decision.mode, ExecutionMode::SmallMultiAgent);
         assert!(plan.decision.unresolved.is_empty());
         let steps: Vec<Vec<&str>> = plan
@@ -665,7 +708,7 @@ mod tests {
                 HashMap::new(),
             );
 
-            let (plan, gateway) = factory.execution_plan(&docs).await;
+            let (plan, gateway, _) = factory.execution_plan(&docs).await;
 
             if grouped {
                 assert!(matches!(gateway, GatewayOutcome::Answered(_)));

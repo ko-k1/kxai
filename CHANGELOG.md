@@ -14,6 +14,12 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Targets that link to or name each other stay together** (ADR-0013 slice AO2d;
+  `crates/core/src/reference_coupling.rs`): before the policy splits a task, the factory reads its
+  file targets, and a Markdown link that resolves to another target, or another target's whole
+  path written out, couples the two — so linked docs or a config naming its script run in one
+  sub-task whatever the gateway answers or whether it fails. The edges appear in the daemon log
+  and the report's plan line (`references: docs/a.md → docs/b.md`).
 - **A delegation report states the plan the system chose** (ADR-0013 slice AO2c):
   `run_coding_task`'s result adds `Plan (by the system): small-multi-agent (coordinator), 2 steps:
   [src/x.rs] [src/y.rs]; because: …; gateway (its rationale is model output): …`, so the chat sees
@@ -27,7 +33,7 @@
   model: `` `Review` passed (…: 1 of 1 criteria met; reviewed by profile reviewer (<model>)) ``.
   Newly seeded `agents.toml` files carry a commented example.
 - **An offline benchmark of the orchestration** (ADR-0013 slice AO8a;
-  `crates/application/src/daemon/chat/coding_task/benchmark.rs`): seven scripted scenarios run end
+  `crates/application/src/daemon/chat/coding_task/benchmark.rs`): eight scripted scenarios run end
   to end through delegation, policy, coordinator, runtime, workflow, review, gate, and re-plan,
   and `cargo test -p koteli-application orchestration_benchmark -- --nocapture` prints a scorecard
   of outcome, mode, verification, retries, re-plans, model calls, human questions, quality met,

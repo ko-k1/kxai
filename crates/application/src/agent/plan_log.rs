@@ -29,6 +29,9 @@ pub struct PlanRecord {
     pub unresolved: Vec<String>,
     /// What the LLM gateway did; its rationale is model output.
     pub gateway: String,
+    /// Links and path mentions between targets that coupled them, as
+    /// `source → target`.
+    pub references: Vec<String>,
 }
 
 /// The latest plan compiled for each task, shared by the factory that
@@ -86,6 +89,7 @@ mod tests {
             reasons: vec!["one writable target".into()],
             unresolved: Vec::new(),
             gateway: "not asked".into(),
+            references: Vec::new(),
         }
     }
 

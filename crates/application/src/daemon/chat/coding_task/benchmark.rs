@@ -88,6 +88,8 @@ struct Row {
     questions: usize,
     quality: bool,
     missed_critical: bool,
+    /// Whether the plan line names a reference between targets.
+    references: bool,
     millis: u128,
 }
 
@@ -276,6 +278,27 @@ fn scenarios() -> Vec<Scenario> {
                 mode: "small-multi-agent",
                 retries: 0,
                 replans: 1,
+                questions: 0,
+                reviews: 0,
+            },
+        },
+        Scenario {
+            name: "linked docs stay together without asking the gateway",
+            targets: &["docs/a.md", "docs/b.md"],
+            criteria: &[],
+            seed: &[
+                ("docs/a.md", "# A\n\nSee [the guide](b.md).\n"),
+                ("docs/b.md", "# B\n"),
+            ],
+            worker: append,
+            human_allows: true,
+            defect: None,
+            quality: |files| files.values().all(|content| content.contains("helper")),
+            expect: Expected {
+                merged: true,
+                mode: "single",
+                retries: 0,
+                replans: 0,
                 questions: 0,
                 reviews: 0,
             },
@@ -620,6 +643,7 @@ async fn run(scenario: &Scenario) -> Row {
         gateway_calls: models.gateway_calls.load(Ordering::SeqCst),
         questions: questions.load(Ordering::SeqCst),
         quality: (scenario.quality)(&files),
+        references: text.contains("; references: "),
         missed_critical: scenario
             .defect
             .is_some_and(|(file, line)| files[file].contains(line)),
@@ -723,6 +747,12 @@ async fn orchestration_benchmark() {
         };
         assert_eq!(measured, scenario.expect, "{}: {row:?}", scenario.name);
         assert!(row.quality, "{}: quality not met: {row:?}", scenario.name);
+        assert_eq!(
+            row.references,
+            scenario.name.starts_with("linked docs"),
+            "{}: only linked targets name a reference",
+            scenario.name
+        );
         if row.merged && row.reviews > 0 {
             assert_eq!(
                 row.reviewed_by, "the implementer's model (scripted)",
