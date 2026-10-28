@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-070: AO5e — `task status` shows a task's risk, verification state, and checks (ADR-0013)
+- **Status**: ✅ done | **Priority**: medium | **Area**: protocol/application/cli/docs
+- **Desc**: `TaskSummary` gains optional `risk`, `verification`, and `checks` (`TaskCheck`), skipped when empty and defaulted when absent; `RuntimeTaskApi::readings` returns each task with its recorded checks from one snapshot, and `task_summary` derives the state with `verification::assess`. `koteli-cli task status` prints Risk, Verification, and `Check <name>` rows (messages one line, cut at 200 chars); `task list` adds a Verification column (decision A). A project-mode daemon test reads the evidence through `get_task`. TUI and GUI unchanged. Plan: `.agents/plans/2026-10-28-task-status-evidence.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-069: AO2f — the policy gateway's tokens count against the task's budget (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: application/docs
 - **Desc**: `policy_gateway::ask` returns the provider's `token_usage` with its result (malformed answers too); `GatewayOutcome` carries it, and the factory builds the worker or coordinator from a copy of the task whose `max_tokens` is reduced by it, refusing a budget the gateway used up (decision A). `PlanRecord.gateway_tokens` feeds the plan line (`N tokens from the task's budget`) and the report's `Usage:` (`(N by the policy gateway)`); the benchmark asserts both gateway scenarios count them. Plan: `.agents/plans/2026-10-28-gateway-tokens.md`.

@@ -374,8 +374,15 @@ not model quality. Run it with
   failed run and a workflow error clears it. The delegation report reads
   them from the same snapshot as the outcome: `Checks (run by the system):
   `UTF-8` passed, `TypeCheck` skipped (no Cargo.toml: not a Rust
-  workspace)`, per sub-task when the task split. Checks are not journaled,
-  so clients do not show them.
+  workspace)`, per sub-task when the task split. Clients read them too
+  (AO5e): `task.list` / `task.get` summaries carry optional `risk` (above
+  low), `verification` (the state from the task's checks), and `checks`
+  (name, status, message), and `koteli-cli task status` prints a Risk,
+  a Verification, and a `Check <name>` row each (messages on one line, cut
+  at 200 characters) while `task list` adds a Verification column. Each
+  sub-task shows its own; a split parent has no checks of its own, so its
+  aggregate stays in the delegation report. Checks are not journaled, so
+  a restarted daemon shows `-`, and the TUI and GUI do not show them yet.
 - **Verification** — Rust proposals are built, linted, and tested before they
   merge ([workflow](workflow.md)); in a workspace without `Cargo.toml` only
   content checks run (UTF-8, source policy, semantic), and the delegation
