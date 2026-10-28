@@ -58,7 +58,7 @@ Turn and worker tool composition omits tools that are not authorized:
 
 - no `read`: no search, grep, data_analyze, code-graph, or file-read tool;
 - no `write`: no file-write or edit tool;
-- no `bash`: no `bash` shell tool;
+- no `bash`: no `bash` shell tool and no `[[command_tool]]`;
 - `write` and `bash` together are required for `run_coding_task`;
 - `write` and `web` together, and a daemon `[image]` section, are required
   for `create_image`;
@@ -151,6 +151,15 @@ catalog offers it today; agents run processes through `bash` below. Its
 - rejects absolute and parent-relative path-bearing arguments;
 - rejects response-file arguments and compact escape forms;
 - resolves the working directory through `ProjectPathResolver`.
+
+Operator-declared `[[command_tool]]` entries run on the same runner as
+`bash` and need the same grant. The program is fixed by the operator and gets
+its arguments as argv, never through a shell, so a model's value cannot add a
+command or an argument. A value is also refused when it could become a flag
+(a leading `-`), a response file (a leading `@`), or a path outside the
+workspace (absolute or `..`), or when it holds NUL. On the host the program
+runs with the daemon's privileges, as host `bash` does. Each call is confirmed
+unless the operator sets `destructive = false` for that tool.
 
 Profile `bash` takes `{ command, workdir, timeout_secs }`. It is disabled by
 default. `[agent_shell].mode = "oci"` requires `[agent_sandbox].image`, a

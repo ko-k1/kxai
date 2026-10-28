@@ -14,6 +14,14 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Operators declare their own tools** (`crates/infrastructure/src/tools/command_tool.rs`):
+  each `[[command_tool]]` entry in `koteli.toml` (name, description, a bare `program`, an `args`
+  template with `{parameter}` placeholders, string `parameters`, `timeout_secs`, `destructive`)
+  becomes a tool for daemon turns whose profile grants `bash`. It runs on the `bash` runner (host
+  or OCI) in the turn's materialized workspace with changes staged into the overlay, but as argv
+  with no shell; values that could become a flag, a response file, or an outside path are refused.
+  A broken entry stops the daemon at startup, naming it. `bash` now runs through the same
+  `WorkspaceExecutor`, unchanged in behavior.
 - **Chat turns can generate images** (`crates/application/src/chat_tools/image.rs`,
   `crates/infrastructure/src/model/image.rs`): an optional `[image]` section in `koteli.toml`
   (`provider = "openai_compat" | "mock"`, `base_url`, `model`, and `api_key` as a `$env:NAME`
