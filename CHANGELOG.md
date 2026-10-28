@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **The independent review's tokens count against the task's budget** (ADR-0013 slice AO2g):
+  the tokens a high-risk change's review spent come out of the budget of the task's next attempt,
+  as the policy gateway's do, and the delegation report's `Usage:` names them
+  (`N by the reviewer`). Reviews and the gateway that used up the budget fail the attempt with
+  "the policy gateway and earlier reviews spent the task's token budget".
 - **The TUI and GUI task views show a task's risk, verification state, and checks** (ADR-0013
   slice AO5f): both task lists gain the verification state, and both task details show the risk,
   the state, and one line per check, worded as `koteli-cli task status` words them.
@@ -25,8 +30,8 @@
 - **The policy gateway's tokens count against the task's budget** (ADR-0013 slice AO2f): when
   the system asks a model which targets change together, the tokens that question spent come out
   of the task's `max_tokens` before its worker or coordinator starts, and the delegation report's
-  plan line and `Usage:` name them. A tiny explicit budget the question used up fails with "the
-  policy gateway spent the task's token budget".
+  plan line and `Usage:` name them. A tiny explicit budget the question used up fails (worded
+  since AO2g as "the policy gateway and earlier reviews spent the task's token budget").
 - **A change is judged by the files it wrote, not only by its targets** (ADR-0013 slice AO6d):
   before a delegated change commits, its risk is re-assessed with the paths it wrote, so a change
   under a directory target (`src/`, only a broad scope) that writes an authentication, secret,
