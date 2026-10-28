@@ -763,6 +763,51 @@ async fn a_high_risk_task_with_acceptance_criteria_carries_them_and_reports_its_
 }
 
 #[tokio::test]
+async fn a_reviewed_high_risk_merge_says_the_review_is_no_verification() {
+    let merged = TaskReading {
+        checks: vec![
+            check("TypeCheck", ValidationStatus::Passed, None),
+            check(
+                koteli_core::review::REVIEW_CHECK,
+                ValidationStatus::Passed,
+                Some("1 of 1 criteria met"),
+            ),
+        ],
+        ..reading(TaskState::Merged)
+    };
+    let harness = harness(vec![merged], |task_id| {
+        vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+    });
+
+    let result = harness
+        .tool
+        .call(json!({
+            "description": "expire sessions after an hour",
+            "targets": ["src/auth/session.rs"],
+            "acceptance_criteria": ["a session older than an hour is rejected"]
+        }))
+        .await;
+
+    let ToolResult::Text(text) = result else {
+        panic!("the reviewed change merged: {result:?}");
+    };
+    assert!(
+        text.contains("(verification VERIFIED)"),
+        "the review neither raised nor lowered it: {text}"
+    );
+    assert!(
+        text.contains(
+            "`Review` passed (independent model review, not verification: 1 of 1 criteria met)"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("reviewed by an independent model, which is not verification"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
 async fn a_low_risk_report_has_no_risk_line() {
     let harness = harness(vec![reading(TaskState::Merged)], |task_id| {
         vec![(Event::TaskCompleted(task_id, Ok(())), None)]

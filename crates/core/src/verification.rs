@@ -9,6 +9,7 @@
 use std::fmt;
 
 use crate::completion_gate::GATE_CHECK;
+use crate::review::REVIEW_CHECK;
 use crate::validation::{ValidationResult, ValidationStatus};
 
 /// The verification model's result states this runtime can derive today.
@@ -84,12 +85,18 @@ fn distinct<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
 ///
 /// A passed [`GATE_CHECK`] is a human's decision, not evidence, so it is
 /// ignored: an approved change keeps the state its checks earned. A refused
-/// one counts as failed.
+/// one counts as failed. A [`REVIEW_CHECK`] that passed or was skipped is a
+/// model's opinion, so it is ignored too; a failed one counts, because it
+/// rests on a quoted line of the change.
 pub fn assess(checks: &[ValidationResult]) -> Verification {
     let evidence: Vec<_> = checks
         .iter()
         .filter(|check| {
-            !(check.check_name == GATE_CHECK && check.status == ValidationStatus::Passed)
+            let decision =
+                check.check_name == GATE_CHECK && check.status == ValidationStatus::Passed;
+            let opinion =
+                check.check_name == REVIEW_CHECK && check.status != ValidationStatus::Failed;
+            !(decision || opinion)
         })
         .collect();
     let checks = evidence.as_slice();
@@ -168,6 +175,35 @@ mod tests {
         ]);
         assert_eq!(verification.skipped, ["TypeCheck", "Tests"]);
         assert!(verification.failed.is_empty());
+    }
+
+    #[test]
+    fn a_review_never_raises_the_state_and_a_grounded_unmet_fails() {
+        let passed = [
+            check("Tests", ValidationStatus::Skipped),
+            check(REVIEW_CHECK, ValidationStatus::Passed),
+        ];
+        assert_eq!(assess(&passed).state, VerificationState::Partial);
+        assert_eq!(
+            assess(&[check(REVIEW_CHECK, ValidationStatus::Passed)]).state,
+            VerificationState::Unverified,
+            "a review alone verifies nothing"
+        );
+        assert_eq!(
+            assess(&[
+                check("Tests", ValidationStatus::Passed),
+                check(REVIEW_CHECK, ValidationStatus::Skipped),
+            ])
+            .state,
+            VerificationState::Verified,
+            "a review that could not run leaves the checks' state"
+        );
+        let unmet = assess(&[
+            check("Tests", ValidationStatus::Passed),
+            check(REVIEW_CHECK, ValidationStatus::Failed),
+        ]);
+        assert_eq!(unmet.state, VerificationState::Failed);
+        assert_eq!(unmet.failed, [REVIEW_CHECK]);
     }
 
     #[test]

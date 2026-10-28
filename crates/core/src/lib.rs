@@ -9,6 +9,7 @@ pub mod message;
 pub mod model;
 pub mod re_evaluation;
 pub mod repository;
+pub mod review;
 pub mod runtime;
 pub mod scheduler;
 pub mod state_delta;
