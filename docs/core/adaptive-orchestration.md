@@ -309,8 +309,16 @@ not model quality. Run it with
   the task unbuilt ("the policy gateway spent the task's token budget").
   The log line carries `gateway_tokens`, the plan line names them, and
   the report's `Usage:` adds them (`(N by the policy gateway)`); the
-  stored task keeps its declared budget. Not covered: the independent
-  review's tokens, and questions other than coupling.
+  stored task keeps its declared budget. The independent review's tokens
+  are charged the same way (AO2g): the reviewer records each answered
+  review's tokens (a malformed answer too; a timeout or provider error
+  reports none) per task in an in-process `ReviewSpend` (bounded to 1 024
+  tasks), the factory takes them from the budget of the task's next
+  attempt alongside the gateway's, and spends that leave nothing refuse
+  the attempt ("the policy gateway and earlier reviews spent the task's
+  token budget (G + R of B tokens)"). The delegation report takes the
+  task's and its sub-tasks' review tokens into `Usage:`
+  (`(N by the reviewer)`). Not covered: questions other than coupling.
 - **Execution plans (AO3)** — `koteli_core::execution_plan::compile` turns
   the decision into steps: one step with every target for Single, one step
   per group otherwise, in path order. `ApplicationBehaviorFactory`
@@ -449,7 +457,8 @@ not model quality. Run it with
   verification. When `agents.toml` has a `reviewer` profile (AO7b) the review
   runs on its provider and model, else on the implementer's, and its recorded
   message ends `reviewed by …` naming which; a `reviewer` profile that fails
-  to resolve skips the review instead of falling back. The review also
+  to resolve skips the review instead of falling back. Its tokens count
+  against the task's budget (AO2g, see AO2 above). The review also
   carries specialist checks the system writes from the risk factors
   (AO7c, `review::specialist_checks`), numbered after the delegator's
   criteria: a security-sensitive target adds `[security]` checks (no

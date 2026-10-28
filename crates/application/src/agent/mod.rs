@@ -15,4 +15,6 @@ pub use factory::{
 };
 pub use plan_log::{PLAN_LOG_CAPACITY, PlanLog, PlanRecord};
 pub use profile_resolver::ProfileResolutionError;
-pub use reviewer::{REVIEW_WAIT, REVIEWER_PROFILE, ReviewModel, ReviewModels, ReviewingPipeline};
+pub use reviewer::{
+    REVIEW_WAIT, REVIEWER_PROFILE, ReviewModel, ReviewModels, ReviewSpend, ReviewingPipeline,
+};

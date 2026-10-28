@@ -30,6 +30,7 @@ use super::plan_log::{PlanLog, PlanRecord};
 use super::policy_gateway::{self, GATEWAY_WAIT, MAX_TARGETS};
 use super::profile_resolver::{AgentProfileResolver, ProfileResolutionError};
 use super::repository_scope::{PreparedCodeRepository, prepare_code_repository};
+use super::reviewer::ReviewSpend;
 use crate::code_graph::CodeGraphService;
 
 /// Model selection used by the daemon's conversational chat boundary.
@@ -67,8 +68,15 @@ pub enum ApplicationBehaviorCreationError {
     Coordinator(#[from] CoordinatorBuildError),
     #[error(transparent)]
     CodeWorker(#[from] CodeWorkerBuildError),
-    #[error("the policy gateway spent the task's token budget ({spent} of {budget} tokens)")]
-    GatewaySpentBudget { spent: u64, budget: u64 },
+    #[error(
+        "the policy gateway and earlier reviews spent the task's token budget \
+         ({gateway} + {review} of {budget} tokens)"
+    )]
+    SpentBudget {
+        gateway: u64,
+        review: u64,
+        budget: u64,
+    },
 }
 
 /// The largest target the reference scan reads; a bigger one is skipped.
@@ -86,6 +94,9 @@ pub struct ApplicationBehaviorFactory {
     code_graph: Option<CodeGraphService>,
     /// Each task's latest compiled plan.
     plans: PlanLog,
+    /// What each task's independent reviews spent, charged to its next
+    /// attempt.
+    reviews: ReviewSpend,
 }
 
 impl ApplicationBehaviorFactory {
@@ -153,6 +164,7 @@ impl ApplicationBehaviorFactory {
             runtime: OnceLock::new(),
             code_graph: None,
             plans: PlanLog::default(),
+            reviews: ReviewSpend::default(),
         }
     }
 
@@ -160,6 +172,12 @@ impl ApplicationBehaviorFactory {
     /// them.
     pub fn plans(&self) -> PlanLog {
         self.plans.clone()
+    }
+
+    /// The tokens independent reviews spent, for the reviewer that records
+    /// them and the delegation that reports them.
+    pub fn reviews(&self) -> ReviewSpend {
+        self.reviews.clone()
     }
 
     /// Give each code worker a code map of its files from `code_graph`,
@@ -247,7 +265,13 @@ impl ApplicationBehaviorFactory {
                     .collect(),
             },
         );
-        let charged = charged(task, gateway.tokens())?;
+        // WHY the reviews too: a retry after a rejecting review would
+        // otherwise start as if the review had cost nothing.
+        let review_tokens = self.reviews.spent(task.id);
+        if review_tokens > 0 {
+            info!(task = %task.id, review_tokens, "charging earlier reviews to the attempt");
+        }
+        let charged = charged(task, gateway.tokens(), review_tokens)?;
         let task = &charged;
         // WHY the factory: it is the system policy's composition root, so
         // the grants come from the plan, never from the agent itself.
@@ -455,16 +479,25 @@ impl AgentBehavior for Authorized {
     }
 }
 
-/// `task` with the policy gateway's `spent` tokens taken from its budget,
-/// so its worker or coordinator runs on what is left.
+/// `task` with the policy gateway's tokens and its earlier reviews' tokens
+/// taken from its budget, so its worker or coordinator runs on what is left.
 ///
 /// WHY: the budget bounds everything the system spends on the task
 /// (ADR-0013, AO2); the stored task keeps its declared budget.
-fn charged(task: &Task, spent: u64) -> Result<Task, ApplicationBehaviorCreationError> {
+fn charged(
+    task: &Task,
+    gateway: u64,
+    review: u64,
+) -> Result<Task, ApplicationBehaviorCreationError> {
     let budget = task.budget.max_tokens;
+    let spent = gateway.saturating_add(review);
     let remaining = budget.saturating_sub(spent);
     if remaining == 0 && spent > 0 {
-        return Err(ApplicationBehaviorCreationError::GatewaySpentBudget { spent, budget });
+        return Err(ApplicationBehaviorCreationError::SpentBudget {
+            gateway,
+            review,
+            budget,
+        });
     }
     let mut charged = task.clone();
     charged.budget.max_tokens = remaining;
@@ -794,15 +827,63 @@ mod tests {
         let mut docs = task(&["docs/a.md"]);
         docs.budget.max_tokens = 10_000;
 
-        assert_eq!(charged(&docs, 1_500).unwrap().budget.max_tokens, 8_500);
-        assert_eq!(charged(&docs, 0).unwrap().budget.max_tokens, 10_000);
+        assert_eq!(charged(&docs, 1_500, 0).unwrap().budget.max_tokens, 8_500);
+        assert_eq!(charged(&docs, 0, 0).unwrap().budget.max_tokens, 10_000);
         assert!(matches!(
-            charged(&docs, 10_000),
-            Err(ApplicationBehaviorCreationError::GatewaySpentBudget {
-                spent: 10_000,
+            charged(&docs, 10_000, 0),
+            Err(ApplicationBehaviorCreationError::SpentBudget {
+                gateway: 10_000,
+                review: 0,
                 budget: 10_000
             })
         ));
+    }
+
+    #[test]
+    fn earlier_reviews_come_out_of_the_budget_with_the_gateway() {
+        let mut docs = task(&["docs/a.md"]);
+        docs.budget.max_tokens = 10_000;
+
+        assert_eq!(
+            charged(&docs, 1_000, 1_500).unwrap().budget.max_tokens,
+            7_500
+        );
+        assert!(matches!(
+            charged(&docs, 0, 12_000),
+            Err(ApplicationBehaviorCreationError::SpentBudget {
+                gateway: 0,
+                review: 12_000,
+                budget: 10_000
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_retry_after_a_review_starts_with_the_review_charged() {
+        let mut docs = task(&["docs/a.md"]);
+        docs.budget.max_tokens = 1_500;
+        let factory = factory(Arc::new(InMemoryRepository::new()), HashMap::new());
+
+        factory.reviews().add(docs.id, 1_500);
+        let error = factory
+            .create_application_behavior(&docs, AgentId::new())
+            .await
+            .err()
+            .expect("reviews that spent the budget refuse the next attempt");
+        assert_eq!(
+            error.to_string(),
+            "the policy gateway and earlier reviews spent the task's token budget \
+             (0 + 1500 of 1500 tokens)"
+        );
+
+        docs.budget.max_tokens = 32_000;
+        assert!(
+            factory
+                .create_application_behavior(&docs, AgentId::new())
+                .await
+                .is_ok(),
+            "a budget left over builds the attempt"
+        );
     }
 
     #[tokio::test]
@@ -833,7 +914,8 @@ mod tests {
             if !built {
                 assert_eq!(
                     result.err().unwrap().to_string(),
-                    "the policy gateway spent the task's token budget (1000 of 1000 tokens)"
+                    "the policy gateway and earlier reviews spent the task's token budget \
+                     (1000 + 0 of 1000 tokens)"
                 );
             }
             let plan = factory.plans().take(docs.id).expect("the plan is recorded");

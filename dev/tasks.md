@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-072: AO2g — the independent review's tokens count against the task's budget (ADR-0013)
+- **Status**: ✅ done | **Priority**: medium | **Area**: application/docs
+- **Desc**: `ReviewingPipeline` keeps the provider's `token_usage` of every answered review (malformed answers too) and adds it per task to a bounded in-process `ReviewSpend` that the factory owns; the factory charges a task's recorded review tokens with the gateway's to each attempt it builds, refusing a budget they used up (`SpentBudget`, decision A). The delegation takes the task's and its sub-tasks' review tokens into the report's `Usage:` (`(N by the reviewer)`); the benchmark asserts 10 tokens per review in every scenario. Plan: `.agents/plans/2026-10-28-review-tokens-budget.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-071: AO5f — the TUI and GUI task views show risk, verification, and checks (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: protocol/cli/tui/gui/docs
 - **Desc**: `TaskCheck::line` (moved from the CLI's `check_value`) and `TaskSummary::risk_label` in `koteli_protocol` word the evidence for every client. The TUI task list gains a Verified column and its detail a Risk/Verification line and up to 8 check lines (the info block sized to them); the GUI task row gains the state and its detail Risk, Verification, and a checks list (decision A: both clients). Plan: `.agents/plans/2026-10-28-ui-task-evidence.md`.
