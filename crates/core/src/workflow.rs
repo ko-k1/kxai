@@ -11,9 +11,11 @@ use crate::validation::ValidationResult;
 /// The workflow API returns this enum when a task has either been accepted and committed
 /// or rejected because validation did not pass.
 ///
-/// `Committed(CommitId)` indicates a successful commit of the task's changes.
-/// `CommitId` is the identifier assigned to the committed revision or transaction
-/// within the workflow/source state system.
+/// `Committed { commit, checks }` indicates a successful commit of the task's changes.
+/// `commit` is the identifier assigned to the committed revision or transaction
+/// within the workflow/source state system; `checks` are every validation
+/// result the commit was accepted on, skipped checks included, so the
+/// runtime can say what the change was actually checked against.
 ///
 /// `ValidationFailed { results, is_fatal }` indicates one or more validation
 /// checks failed. `results` contains the individual `ValidationResult` entries
@@ -22,7 +24,10 @@ use crate::validation::ValidationResult;
 /// progress, while non-fatal failures may be reported for review or recovery.
 #[derive(Debug, Clone)]
 pub enum WorkflowResult {
-    Committed(CommitId),
+    Committed {
+        commit: CommitId,
+        checks: Vec<ValidationResult>,
+    },
     ValidationFailed {
         results: Vec<ValidationResult>,
         is_fatal: bool,

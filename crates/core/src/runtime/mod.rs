@@ -20,6 +20,7 @@ use crate::event::EventBus;
 use crate::message::Mailbox;
 use crate::scheduler::{Scheduler, SchedulerError};
 use crate::task::TaskStateMachine;
+use crate::validation::ValidationResult;
 use crate::workflow::{WorkflowDriver, WorkflowResult};
 
 const RUNTIME_CHANNEL_CAPACITY: usize = 256;
@@ -76,9 +77,16 @@ pub struct RuntimeSnapshot {
     agent_mailbox_count: usize,
     queued_count: usize,
     running_count: usize,
+    checks: HashMap<TaskId, Vec<ValidationResult>>,
 }
 
 impl RuntimeSnapshot {
+    /// The checks the system ran on `task_id`'s latest validated attempt;
+    /// empty when none ran.
+    pub fn checks(&self, task_id: TaskId) -> &[ValidationResult] {
+        self.checks.get(&task_id).map_or(&[], Vec::as_slice)
+    }
+
     pub fn tasks(&self) -> &HashMap<TaskId, Task> {
         &self.tasks
     }
@@ -253,6 +261,9 @@ pub struct Runtime {
     /// The authority of each running agent whose behavior holds one.
     agent_authority: Arc<RwLock<HashMap<AgentId, Authority>>>,
     retry_counts: Arc<RwLock<HashMap<TaskId, u8>>>,
+    /// Each task's checks from its latest validated attempt: evidence the
+    /// system recorded, kept as long as the task itself (ADR-0013, AO5).
+    task_checks: Arc<RwLock<HashMap<TaskId, Vec<ValidationResult>>>>,
     agent_mailboxes: Arc<RwLock<HashMap<AgentId, mpsc::Sender<Message>>>>,
     task_started_at: HashMap<TaskId, Instant>,
     committing_tasks: HashSet<TaskId>,
@@ -477,11 +488,12 @@ mod tests {
         ) -> Result<WorkflowResult, SystemError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.task_order.lock().unwrap().push(task.id);
-            self.results
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or_else(|| Ok(WorkflowResult::Committed(CommitId::new())))
+            self.results.lock().unwrap().pop_front().unwrap_or_else(|| {
+                Ok(WorkflowResult::Committed {
+                    commit: CommitId::new(),
+                    checks: Vec::new(),
+                })
+            })
         }
     }
 
@@ -842,6 +854,55 @@ mod tests {
             &failures[0],
             SystemError::Task(TaskError::RetryExhausted { attempts: 2, .. })
         ));
+
+        stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    #[tokio::test]
+    async fn the_snapshot_serves_the_checks_of_a_tasks_latest_validated_attempt() {
+        let check = |name: &str, status| ValidationResult {
+            check_name: name.into(),
+            status,
+            is_hard: true,
+            message: (status != ValidationStatus::Passed).then(|| format!("{name} said so")),
+        };
+        let passing = vec![
+            check("TypeCheck", ValidationStatus::Passed),
+            check("Tests", ValidationStatus::Skipped),
+        ];
+        let workflow = Arc::new(ScriptedWorkflow::with_results(vec![
+            Ok(WorkflowResult::ValidationFailed {
+                results: vec![check("TypeCheck", ValidationStatus::Failed)],
+                is_fatal: false,
+            }),
+            Ok(WorkflowResult::Committed {
+                commit: CommitId::new(),
+                checks: passing.clone(),
+            }),
+        ]));
+        let scheduler = Arc::new(RwLock::new(Scheduler::new(1)));
+        let mut runtime = Runtime::new(
+            Arc::new(EventBus::new()),
+            scheduler,
+            workflow.clone(),
+            Arc::new(ImmediateFactory),
+        );
+        let runtime_api = runtime.handle();
+        let mut retrying_task = task();
+        retrying_task.budget.max_retries = 1;
+        let task_id = retrying_task.id;
+        let runtime_handle = tokio::spawn(async move { runtime.run().await });
+
+        runtime_api.submit_task(retrying_task).await.unwrap();
+        wait_for_state(&runtime_api, task_id, TaskState::Merged).await;
+
+        let snapshot = runtime_api.snapshot().await.unwrap();
+        assert_eq!(
+            snapshot.checks(task_id),
+            passing.as_slice(),
+            "the passing retry replaces the failed attempt's checks"
+        );
+        assert!(snapshot.checks(TaskId::new()).is_empty());
 
         stop_runtime(&runtime_api, runtime_handle).await;
     }

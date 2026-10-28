@@ -24,6 +24,7 @@ impl Runtime {
             running_agents: Arc::new(RwLock::new(HashMap::new())),
             agent_authority: Arc::new(RwLock::new(HashMap::new())),
             retry_counts: Arc::new(RwLock::new(HashMap::new())),
+            task_checks: Arc::new(RwLock::new(HashMap::new())),
             agent_mailboxes: Arc::new(RwLock::new(HashMap::new())),
             task_started_at: HashMap::new(),
             committing_tasks: HashSet::new(),
@@ -117,12 +118,16 @@ impl Runtime {
         let running_agents = self.running_agents.read().await.clone();
         let agent_mailbox_count = self.agent_mailboxes.read().await.len();
         let scheduler = self.scheduler.read().await;
+        // WHY after `tasks`: checks are recorded before the task's state
+        // changes, so a task this snapshot shows ended has its checks here.
+        let checks = self.task_checks.read().await.clone();
         RuntimeSnapshot {
             tasks,
             running_agents,
             agent_mailbox_count,
             queued_count: scheduler.queued_count(),
             running_count: scheduler.running_count(),
+            checks,
         }
     }
 

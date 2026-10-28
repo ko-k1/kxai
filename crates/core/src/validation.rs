@@ -15,7 +15,7 @@ pub enum ValidationStatus {
     Skipped,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationResult {
     pub check_name: String,
     pub status: ValidationStatus,

@@ -123,7 +123,10 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
             .await
             .map_err(|error| SystemError::Internal(format!("commit task failed: {error}")))??;
 
-        Ok(WorkflowResult::Committed(commit_id))
+        Ok(WorkflowResult::Committed {
+            commit: commit_id,
+            checks: report.results,
+        })
     }
 
     async fn quiesce(&self) {
@@ -152,7 +155,9 @@ mod tests {
     use chrono::Utc;
     use koteli_core::repository::{Repository, content_hash};
     use koteli_core::validation::ValidationPipeline;
-    use koteli_core::validation::{ValidationReport, ValidationResult, WorkspaceView};
+    use koteli_core::validation::{
+        ValidationReport, ValidationResult, ValidationStatus, WorkspaceView,
+    };
     use koteli_shared::error::SystemError;
 
     use koteli_shared::error::RepoError;
@@ -331,7 +336,19 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(matches!(result, WorkflowResult::Committed(_)));
+        let WorkflowResult::Committed { checks, .. } = result else {
+            panic!("a scoped change commits: {result:?}");
+        };
+        let skipped: Vec<_> = checks
+            .iter()
+            .filter(|check| check.status == ValidationStatus::Skipped)
+            .map(|check| check.check_name.as_str())
+            .collect();
+        assert_eq!(
+            skipped,
+            ["TypeCheck", "Lint", "Tests", "Semantic"],
+            "a commit keeps every check it was accepted on, skipped ones too"
+        );
         assert_eq!(
             repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
             b"content"
@@ -394,7 +411,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert!(matches!(result, WorkflowResult::Committed(_)));
+        assert!(matches!(result, WorkflowResult::Committed { .. }));
         let committed = repo.read_file(Path::new("src/lib.rs")).await.unwrap();
         assert_eq!(committed, validated_content);
         assert_eq!(content_hash(&committed), content_hash(validated_content));

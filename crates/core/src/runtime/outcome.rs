@@ -27,8 +27,9 @@ impl Runtime {
             } => {
                 self.committing_tasks.remove(&task_id);
                 match result {
-                    Ok(WorkflowResult::Committed(commit_id)) => {
-                        self.handle_committed(task_id, agent_id, commit_id).await
+                    Ok(WorkflowResult::Committed { commit, checks }) => {
+                        self.task_checks.write().await.insert(task_id, checks);
+                        self.handle_committed(task_id, agent_id, commit).await
                     }
                     Ok(WorkflowResult::ValidationFailed { results, is_fatal }) => {
                         let reasons = results
@@ -42,6 +43,7 @@ impl Runtime {
                                 )
                             })
                             .collect();
+                        self.task_checks.write().await.insert(task_id, results);
                         self.handle_task_failure(
                             task_id,
                             Some(agent_id),
@@ -50,6 +52,9 @@ impl Runtime {
                         .await
                     }
                     Err(error) => {
+                        // WHY: this attempt validated nothing, so an earlier
+                        // attempt's checks must not read as the latest.
+                        self.task_checks.write().await.remove(&task_id);
                         self.handle_task_failure(task_id, Some(agent_id), error)
                             .await
                     }
