@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-057: AO6a — verification states derived from recorded checks (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
+- **Desc**: `koteli_core::verification::assess` maps a task's recorded checks to `VERIFIED`, `PARTIAL`, `UNVERIFIED`, or `FAILED`, and `Verification::weakest` gives a split task its weakest child's. The runtime logs `task verification`; the delegation report states it in the merged headline and a `Verification (by the system):` line, warns on a high-risk merge below `VERIFIED`, and marks acceptance criteria as not checked. Report only, no refusals (plan A). Plan: `.agents/plans/2026-10-28-verification-state.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-056: AO5b — check results as runtime evidence (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/docs
 - **Desc**: `WorkflowResult::Committed { commit, checks }` keeps every validation result a change was accepted on; the runtime records each task's results from its latest validated attempt and serves them as `RuntimeSnapshot::checks`; the delegation report adds `Checks (run by the system):` per task or sub-task, skipped checks with their reason. Plan: `.agents/plans/2026-10-28-check-evidence.md`.
