@@ -14,6 +14,12 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Execution plans group coupled targets** (ADR-0013 slice AO3; `crates/core/src/execution_plan.rs`):
+  a multi-target task compiles to steps, each a group of targets the code graph shows calling one
+  another, and the coordinator runs one child per step. A task where only some targets are coupled
+  now splits into those groups instead of running everything on one worker, and the delegation
+  report names every target of a child ("src/lib.rs, src/parser.rs merged"). The daemon logs
+  `execution plan compiled` in place of `execution mode decided`.
 - **A rule-based policy picks how each task runs** (ADR-0013 slice AO2;
   `crates/core/src/task_policy.rs`): instead of "more than one writable path means a coordinator",
   the policy chooses Single, Small Multi-Agent, or Full Orchestrated from the task's targets, how

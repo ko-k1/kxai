@@ -356,7 +356,7 @@ async fn a_failed_task_is_an_error_carrying_its_reason_and_committing_nothing() 
 }
 
 #[tokio::test]
-async fn a_failed_split_task_names_the_sub_tasks_that_merged() {
+async fn a_failed_split_task_names_the_sub_tasks_that_merged_with_all_their_targets() {
     let (merged, failed) = (TaskId::new(), TaskId::new());
     let coordinator = AgentId::new();
     let running = TaskReading {
@@ -370,12 +370,12 @@ async fn a_failed_split_task_names_the_sub_tasks_that_merged() {
         children: vec![
             ChildReading {
                 id: merged,
-                target: "src/a.rs".into(),
+                targets: vec!["src/a.rs".into(), "src/c.rs".into()],
                 state: TaskState::Merged,
             },
             ChildReading {
                 id: failed,
-                target: "src/b.rs".into(),
+                targets: vec!["src/b.rs".into()],
                 state: TaskState::Failed,
             },
         ],
@@ -414,20 +414,20 @@ async fn a_failed_split_task_names_the_sub_tasks_that_merged() {
 
     let result = harness
         .tool
-        .call(call_args(json!(["src/a.rs", "src/b.rs"])))
+        .call(call_args(json!(["src/a.rs", "src/b.rs", "src/c.rs"])))
         .await;
 
     let ToolResult::Error(text) = result else {
         panic!("a partly failed task is an error: {result:?}");
     };
-    assert!(text.contains("src/a.rs merged"), "{text}");
+    assert!(text.contains("src/a.rs, src/c.rs merged"), "{text}");
     assert!(text.contains("src/b.rs failed: "), "{text}");
     assert!(text.contains("b: tests failed"), "{text}");
     assert!(
         text.contains("Sub-tasks marked merged are committed"),
         "{text}"
     );
-    assert!(text.contains("[src/a.rs] wrote a"), "{text}");
+    assert!(text.contains("[src/a.rs, src/c.rs] wrote a"), "{text}");
     assert!(
         harness.delegated.committed(),
         "a merged sub-task committed work"

@@ -1,23 +1,23 @@
-//! Whether a task's target files call one another, from the code graph.
+//! Which of a task's target files call one another, from the code graph.
 //!
 //! The structural-analysis input to the routing policy
-//! (`koteli_core::task_policy`): a coordinator gives each target its own
-//! child, which is only safe when no target calls code another one defines.
+//! (`koteli_core::task_policy`) and the execution plan: targets joined by a
+//! call share one plan step, so no child changes one side of a call alone.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::time::Duration;
 
-use koteli_core::task_policy::Coupling;
+use koteli_core::task_policy::{CallEdge, Coupling};
 use koteli_semantic::Direction;
 
 use super::CodeGraphService;
 use super::projection::{Freshness, REFRESH_WAIT};
 
 impl CodeGraphService {
-    /// How `targets`, relative `/`-separated paths, are coupled.
+    /// Every call between `targets`, relative `/`-separated paths.
     ///
-    /// Never fails: when the index cannot answer, the coupling is
-    /// [`Coupling::Unknown`].
+    /// Never fails: when the index cannot answer, the coupling has no edges
+    /// and is not complete.
     pub async fn target_coupling(&self, targets: &[String]) -> Coupling {
         self.target_coupling_within(targets, REFRESH_WAIT).await
     }
@@ -28,17 +28,19 @@ impl CodeGraphService {
         wait: Duration,
     ) -> Coupling {
         let Ok(freshness) = self.refresh_within(wait).await else {
-            return Coupling::Unknown;
+            return Coupling::unknown();
         };
         let index = self.read().await;
         let (overlay, hidden) = (BTreeMap::new(), HashSet::new());
         let view = index.view(&overlay, &hidden);
-        let targets: HashSet<&str> = targets.iter().map(String::as_str).collect();
+        let targets: BTreeSet<&str> = targets.iter().map(String::as_str).collect();
 
+        // WHY only complete on a fresh index: a stale index or a target
+        // outside it can hide a call, so a target without edges is known to
+        // be independent only when every target was analyzed fresh.
         let mut complete = freshness != Freshness::Pending;
-        let mut paths: Vec<&str> = targets.iter().copied().collect();
-        paths.sort_unstable();
-        for callee in paths {
+        let mut edges = BTreeSet::new();
+        for &callee in &targets {
             let Some(definitions) = view
                 .definitions_in(callee)
                 .filter(|_| callee.ends_with(".rs"))
@@ -58,25 +60,25 @@ impl CodeGraphService {
                 // out of the nodes: a method matched by its name alone is
                 // too weak to keep a task from splitting.
                 let callers = view.call_graph(definition, Direction::Callers, 1, usize::MAX);
-                if let Some(caller) = callers.nodes.iter().find(|node| {
-                    node.symbol.file != callee
+                for node in &callers.nodes {
+                    if node.symbol.file != callee
                         && targets.contains(node.symbol.file)
                         && !node.symbol.is_test()
-                }) {
-                    return Coupling::Coupled {
-                        caller: caller.symbol.file.to_owned(),
-                        callee: callee.to_owned(),
-                    };
+                    {
+                        edges.insert((node.symbol.file, callee));
+                    }
                 }
             }
         }
-        // WHY only when complete: a stale index or a target outside it can
-        // hide a call, so finding none proves independence only when every
-        // target was analyzed against a fresh index.
-        if complete {
-            Coupling::Independent
-        } else {
-            Coupling::Unknown
+        Coupling {
+            edges: edges
+                .into_iter()
+                .map(|(caller, callee)| CallEdge {
+                    caller: caller.to_owned(),
+                    callee: callee.to_owned(),
+                })
+                .collect(),
+            complete,
         }
     }
 }
@@ -130,33 +132,46 @@ pub fn len() -> usize { 0 }
             .await
     }
 
+    fn edge(caller: &str, callee: &str) -> CallEdge {
+        CallEdge {
+            caller: caller.into(),
+            callee: callee.into(),
+        }
+    }
+
     #[tokio::test]
-    async fn a_target_calling_another_couples_them() {
+    async fn every_call_between_targets_is_an_edge() {
         let root = project();
 
         assert_eq!(
-            coupling_of(root.path(), &["src/util.rs", "src/parser.rs"]).await,
-            Coupling::Coupled {
-                caller: "src/parser.rs".into(),
-                callee: "src/util.rs".into(),
+            coupling_of(root.path(), &["src/util.rs", "src/parser.rs", "src/lib.rs"]).await,
+            Coupling {
+                edges: vec![
+                    edge("src/lib.rs", "src/parser.rs"),
+                    edge("src/parser.rs", "src/util.rs"),
+                ],
+                complete: true,
             }
         );
     }
 
     #[tokio::test]
-    async fn targets_without_calls_between_them_are_independent() {
+    async fn targets_without_calls_between_them_have_no_edges() {
         let root = project();
 
         // WHY these two: `lib.rs` calls `items.len()`, which matches
         // `util::len` by method name only and must not couple them.
         assert_eq!(
             coupling_of(root.path(), &["src/lib.rs", "src/util.rs"]).await,
-            Coupling::Independent
+            Coupling {
+                edges: Vec::new(),
+                complete: true,
+            }
         );
     }
 
     #[tokio::test]
-    async fn coupling_is_unknown_when_a_target_is_outside_the_index() {
+    async fn coupling_is_incomplete_when_a_target_is_outside_the_index() {
         let root = project();
 
         for targets in [
@@ -166,24 +181,27 @@ pub fn len() -> usize { 0 }
         ] {
             assert_eq!(
                 coupling_of(root.path(), targets).await,
-                Coupling::Unknown,
+                Coupling::unknown(),
                 "{targets:?}"
             );
         }
     }
 
     #[tokio::test]
-    async fn coupling_found_through_an_unindexed_target_still_counts() {
+    async fn edges_found_beside_an_unindexed_target_still_count() {
         let root = project();
 
-        assert!(matches!(
+        assert_eq!(
             coupling_of(
                 root.path(),
                 &["src/parser.rs", "docs/notes.md", "src/util.rs"]
             )
             .await,
-            Coupling::Coupled { .. }
-        ));
+            Coupling {
+                edges: vec![edge("src/parser.rs", "src/util.rs")],
+                complete: false,
+            }
+        );
     }
 
     #[tokio::test]
@@ -192,7 +210,7 @@ pub fn len() -> usize { 0 }
 
         assert_eq!(
             coupling_of(&missing, &["src/a.rs", "src/b.rs"]).await,
-            Coupling::Unknown
+            Coupling::unknown()
         );
     }
 }
