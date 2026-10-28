@@ -111,3 +111,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-28 | task | AO7c: the high-risk review adds system-written specialist checks per risk factor | used: plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
 - 2026-10-28 | task | AO6d: the workflow re-assesses risk from changed files, so a directory change writing an auth file is reviewed and gated; benchmark scenario 10 | used: plan-change, update-docs, verify-change | helped: - | misled: - | changed: -
 - 2026-10-28 | task | AO2f: the policy gateway's tokens come out of the task's budget before its agent is built, and the report counts them | used: plan-change, update-docs, verify-change | helped: - | misled: - | changed: -
+- 2026-10-28 | task | AO5e: task.list/task.get carry risk, verification, and checks; koteli-cli task status and task list show them | used: plan-change, update-docs, verify-change | helped: - | misled: - | changed: -
