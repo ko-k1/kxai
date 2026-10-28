@@ -96,7 +96,11 @@ When the materialized root has no `Cargo.toml`, the three Cargo checks skip
 (a non-Rust workspace has nothing for them to build); content checks
 (`UTF-8`, `SourcePolicy`, `Semantic`) still run.
 Any failed result rejects commit; `is_hard` determines whether the resulting
-`WorkflowResult::ValidationFailed` is marked fatal for retry policy.
+`WorkflowResult::ValidationFailed` is marked fatal for retry policy. An
+accepted change returns `WorkflowResult::Committed { commit, checks }` with
+every result it was accepted on, skipped ones included. The runtime keeps each
+task's results from its latest validated attempt and serves them as
+`RuntimeSnapshot::checks`; the delegation report quotes them.
 
 ## Exact-byte binding
 

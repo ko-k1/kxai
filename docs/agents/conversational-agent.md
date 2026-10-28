@@ -131,7 +131,8 @@ with a count of folded lines; failures and rejections at once as
 the journal gaps; [state deltas](../core/adaptive-orchestration.md#what-exists-today)) — cancels the task 30 s
 past its budget, when the turn is interrupted, or when
 it loses sight of the task, and returns the outcome: sub-task states, failure
-reasons, the commits and critical events the runtime journaled, usage, and
+reasons, the checks the system ran on each task (passed, failed, or skipped
+and why), the commits and critical events the runtime journaled, usage, and
 the agent's report labelled as model output. The commit happens outside the turn's
 transaction, so a failed turn whose delegated work may have merged cannot be
 retried. See [ADR-0006](../adr/0006-chat-delegates-coding-tasks.md).

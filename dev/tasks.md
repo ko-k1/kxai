@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-056: AO5b — check results as runtime evidence (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/docs
+- **Desc**: `WorkflowResult::Committed { commit, checks }` keeps every validation result a change was accepted on; the runtime records each task's results from its latest validated attempt and serves them as `RuntimeSnapshot::checks`; the delegation report adds `Checks (run by the system):` per task or sub-task, skipped checks with their reason. Plan: `.agents/plans/2026-10-28-check-evidence.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-055: AO5a — state deltas to a delegating chat (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
 - **Desc**: `koteli_core::state_delta::classify` sorts journaled events into progress, critical, and evidence deltas; `DeltaLog` numbers them per root by journal cursor and drops duplicates. `run_coding_task`'s wait sends critical lines at once (bounded 1 s send), folds routine progress at 1 Hz, follows the agents that ran its tasks to catch their commits, resyncs after a retention gap, and drains to the journal's end once the outcome is known; the tool result lists evidence and critical events. Plan: `.agents/plans/2026-10-28-state-deltas.md`.
