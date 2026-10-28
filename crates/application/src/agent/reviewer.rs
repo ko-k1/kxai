@@ -15,7 +15,7 @@ use koteli_core::model::{Conversation, Message, SamplingBackend};
 use koteli_core::repository::Repository;
 use koteli_core::review;
 use koteli_core::validation::{
-    ValidationPipeline, ValidationReport, ValidationResult, WorkspaceView,
+    ValidationPipeline, ValidationReport, ValidationResult, ValidationStatus, WorkspaceView,
 };
 use koteli_shared::context::truncate_chars;
 use koteli_shared::error::SystemError;
@@ -39,18 +39,45 @@ copied exactly from that file after the change>\", \"reason\": \"<one sentence>\
 every criterion. For unmet, quote the line of the changed file that shows it is not met; when \
 you cannot point at such a line, say unclear.";
 
-/// Where the reviewer's model comes from: the task profile's.
+/// The profile name whose provider and model review changes when it exists.
+pub const REVIEWER_PROFILE: &str = "reviewer";
+
+/// The model a review runs on, and how the report names it.
+pub struct ReviewModel {
+    pub backend: Arc<dyn SamplingBackend>,
+    /// `profile reviewer (<model>)` or `the implementer's model (<model>)`.
+    pub label: String,
+}
+
+/// Where the reviewer's model comes from.
 #[async_trait]
 pub trait ReviewModels: Send + Sync {
-    async fn model_for(&self, task: &Task) -> Result<Arc<dyn SamplingBackend>, String>;
+    async fn model_for(&self, task: &Task) -> Result<ReviewModel, String>;
 }
 
 #[async_trait]
 impl ReviewModels for ApplicationBehaviorFactory {
-    async fn model_for(&self, task: &Task) -> Result<Arc<dyn SamplingBackend>, String> {
+    /// The `reviewer` profile when one is configured, else the task's own.
+    ///
+    /// WHY no fallback when `reviewer` fails: a review that quietly ran on
+    /// the implementer's model would claim more independence than it had.
+    async fn model_for(&self, task: &Task) -> Result<ReviewModel, String> {
+        if self.profiles().contains_key(REVIEWER_PROFILE) {
+            return self
+                .resolve_chat_backend(Some(REVIEWER_PROFILE))
+                .await
+                .map(|resolved| ReviewModel {
+                    label: format!("profile {REVIEWER_PROFILE} ({})", resolved.model),
+                    backend: resolved.backend,
+                })
+                .map_err(|error| format!("the {REVIEWER_PROFILE} profile failed: {error}"));
+        }
         self.resolve_chat_backend(task.agent_profile.as_deref())
             .await
-            .map(|resolved| resolved.backend)
+            .map(|resolved| ReviewModel {
+                label: format!("the implementer's model ({})", resolved.model),
+                backend: resolved.backend,
+            })
             .map_err(|error| error.to_string())
     }
 }
@@ -93,6 +120,23 @@ impl ReviewingPipeline {
             Ok(model) => model,
             Err(error) => return review::skipped(format!("no reviewer model: {error}")),
         };
+        let mut result = self.ask(workspace, task, model.backend.as_ref()).await;
+        // WHY not on a failure: its message is the implementer's retry
+        // feedback, which needs the finding, not who found it.
+        if result.status != ValidationStatus::Failed {
+            let message = result.message.take().unwrap_or_default();
+            result.message = Some(format!("{message}; reviewed by {}", model.label));
+        }
+        result
+    }
+
+    async fn ask(
+        &self,
+        workspace: &WorkspaceView,
+        task: &Task,
+        model: &dyn SamplingBackend,
+    ) -> ValidationResult {
+        let criteria = &task.brief.acceptance_criteria;
         let conversation = Conversation::new(
             Some(SYSTEM_PROMPT.into()),
             vec![Message::untrusted_user(
@@ -194,10 +238,76 @@ mod tests {
 
     #[async_trait]
     impl ReviewModels for Models {
-        async fn model_for(&self, _task: &Task) -> Result<Arc<dyn SamplingBackend>, String> {
+        async fn model_for(&self, _task: &Task) -> Result<ReviewModel, String> {
             self.asked.fetch_add(1, Ordering::SeqCst);
-            Ok(self.model.clone())
+            Ok(ReviewModel {
+                backend: self.model.clone(),
+                label: "profile reviewer (scripted)".into(),
+            })
         }
+    }
+
+    fn factory(profiles: &[(&str, &str)]) -> ApplicationBehaviorFactory {
+        let profiles = profiles
+            .iter()
+            .map(|(name, provider)| {
+                let profile = koteli_core::agent::AgentProfile {
+                    name: (*name).into(),
+                    description: String::new(),
+                    provider: (*provider).into(),
+                    model: format!("{name}-model"),
+                    api_key: "key".into(),
+                    base_url: None,
+                    temperature: None,
+                    context_window: None,
+                    prompt: String::new(),
+                    tool_permissions: koteli_shared::task::ToolPermissions::default(),
+                };
+                ((*name).to_owned(), profile)
+            })
+            .collect();
+        ApplicationBehaviorFactory::with_profiles_and_context(
+            Arc::new(koteli_infrastructure::model::OfflineBackend),
+            Arc::new(InMemoryRepository::new()),
+            "offline".into(),
+            "implementer-model".into(),
+            None,
+            None,
+            profiles,
+        )
+    }
+
+    #[tokio::test]
+    async fn a_reviewer_profile_reviews_on_its_own_model() {
+        let task = task(
+            "src/auth/session.rs",
+            &["a session older than an hour is rejected"],
+        );
+
+        let separate = factory(&[(REVIEWER_PROFILE, "mock")])
+            .model_for(&task)
+            .await
+            .unwrap();
+        assert_eq!(separate.label, "profile reviewer (mock-backend)");
+
+        let shared = factory(&[]).model_for(&task).await.unwrap();
+        assert_eq!(shared.label, "the implementer's model (offline)");
+    }
+
+    #[tokio::test]
+    async fn a_broken_reviewer_profile_never_falls_back_to_the_implementer() {
+        let task = task(
+            "src/auth/session.rs",
+            &["a session older than an hour is rejected"],
+        );
+
+        let error = factory(&[(REVIEWER_PROFILE, "no-such-provider")])
+            .model_for(&task)
+            .await
+            .err()
+            .expect("a reviewer profile that cannot resolve is an error");
+
+        assert!(error.starts_with("the reviewer profile failed"), "{error}");
     }
 
     fn pipeline(model: ScriptedBackend) -> (ReviewingPipeline, Arc<Models>) {
@@ -285,7 +395,10 @@ mod tests {
 
         let review = review_of(&report).unwrap();
         assert_eq!(review.status, ValidationStatus::Passed);
-        assert_eq!(review.message.as_deref(), Some("1 of 1 criteria met"));
+        assert_eq!(
+            review.message.as_deref(),
+            Some("1 of 1 criteria met; reviewed by profile reviewer (scripted)")
+        );
         let seen = models.model.seen.lock().unwrap();
         let question = &seen[0].messages[0].content;
         assert!(

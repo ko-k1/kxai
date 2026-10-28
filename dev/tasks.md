@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-062: AO7b — the independent review runs on a `reviewer` profile when configured (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: application/infrastructure/docs
+- **Desc**: `ReviewModels for ApplicationBehaviorFactory` uses the `reviewer` profile's provider and model when `agents.toml` defines it, else the task's own; a `reviewer` profile that fails to resolve skips the review rather than fall back. Passed and skipped reviews end `; reviewed by profile reviewer (<model>)` or `the implementer's model (<model>)`. The seeded `agents.toml` has a commented `[agent.reviewer]`; the benchmark installs the factory and asserts the label (decision A, a new reserved profile name). Plan: `.agents/plans/2026-10-28-reviewer-profile.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-061: AO8a — offline orchestration benchmark; retried workers see their feedback (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: agents/application/docs
 - **Desc**: `orchestration_benchmark` runs seven scripted scenarios end to end (delegation, policy, coordinator, runtime, workflow, review, gate, re-plan) and asserts a scorecard row per scenario, zero missed critical errors, and zero wrong modes. Building it found that `task.retry_feedback` never reached a worker; `worker/context.rs` now adds each entry as untrusted data after the instruction (decision A). Plan: `.agents/plans/2026-10-28-orchestration-benchmark.md`.

@@ -398,8 +398,12 @@ not model quality. Run it with
   the finding as retry feedback. A passed or skipped review (timeout,
   provider error, malformed answer, no criteria) never moves the
   verification state; the report calls it an independent model review, not
-  verification. Not covered: specialist implementers, a reviewer on another
-  model, prover/falsifier pairs, conflict resolution.
+  verification. When `agents.toml` has a `reviewer` profile (AO7b) the review
+  runs on its provider and model, else on the implementer's, and its recorded
+  message ends `reviewed by …` naming which; a `reviewer` profile that fails
+  to resolve skips the review instead of falling back. Not covered: specialist
+  implementers, choosing a reviewer per risk factor,
+  prover/falsifier pairs, conflict resolution.
 
 ## Open questions
 
