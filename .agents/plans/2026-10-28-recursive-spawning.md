@@ -1,6 +1,6 @@
 # Workers spawn bounded sub-agents (Roadmap 4.1, AO4b)
 
-Status: draft — 2026-10-28 (redrafted after AO4; see the progress log)
+Status: in progress — 2026-10-29 (R1 agreed)
 
 ## Goal
 
@@ -102,3 +102,21 @@ None for R1: no dependency, schema, config, or file deletion.
 - 2026-10-28 — redrafted after AO4a–AO7c on master: spawning is a
   `spawn:implementer` grant the system compiles for directory steps, and the
   runtime bounds depth. Next: agreement on the three decisions.
+- 2026-10-29 — agreed: directory steps only, handoff, depth 3 as a
+  constant. R1 built on `worktree-recursive-spawning`. The handed-off set
+  lives in `koteli_core::handoff` (a `HandoffLedger` and a `HandoffRepository`
+  decorator over the capability enforcer) instead of the enforcer itself, so
+  infrastructure is unchanged; the depth bound is `AuthorityError::TooDeep`
+  under `ChildOutsideAuthority`. Children take half the parent's tokens; the
+  plan's benchmark scenario became a factory end-to-end test on one runtime
+  slot (the benchmark's scripted worker rewrites shown files only).
+  Verified: authority 9, runtime 23, handoff 2, spawn tool 4, factory and
+  repository-scope end-to-end tests; `koteli-core` 125, `koteli-agents` 86,
+  `koteli-application` 244 passed; full gate (10 steps) and strict Clippy on
+  Rust 1.99.1. Live, with live-check-delegation and a stub variant whose
+  directory worker calls `spawn_subtask` on `TARGETS: src/`: the parent
+  logged `grants=read:** write:src/* network spawn:implementer`, the child
+  `write:src/parser.rs` only; the parent's write to `src/parser.rs` was
+  refused (`write to a handed-off file refused`), the child appended to it,
+  the parent wrote `src/lib.rs`, and both tasks merged. Next: R2 (config
+  for depth and child count, budget carved from what the parent has left).
