@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-073: AO2h — clients show the plan the system chose for a task (ADR-0013)
+- **Status**: ✅ done | **Priority**: medium | **Area**: protocol/application/cli/tui/gui/docs
+- **Desc**: `TaskSummary` gains an optional `plan` (`TaskPlan`: mode, runs_as, steps, reasons, unresolved; no gateway rationale), filled by `TaskService` from the factory's `PlanLog`; `PlanLog::get` lets the delegation read a plan without removing it. `TaskPlan::line` words it for `koteli-cli task status` (Plan row) and the TUI and GUI task details (Plan line) (decision A, taken on "continue impl"). Plan: `.agents/plans/2026-10-28-task-plan-clients.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-072: AO2g — the independent review's tokens count against the task's budget (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: application/docs
 - **Desc**: `ReviewingPipeline` keeps the provider's `token_usage` of every answered review (malformed answers too) and adds it per task to a bounded in-process `ReviewSpend` that the factory owns; the factory charges a task's recorded review tokens with the gateway's to each attempt it builds, refusing a budget they used up (`SpentBudget`, decision A). The delegation takes the task's and its sub-tasks' review tokens into the report's `Usage:` (`(N by the reviewer)`); the benchmark asserts 10 tokens per review in every scenario. Plan: `.agents/plans/2026-10-28-review-tokens-budget.md`.
