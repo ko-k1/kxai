@@ -216,6 +216,15 @@ permissions. Profile resolution and backend health are application-owned.
 Private profile credentials and prompt text are not returned by daemon status
 or profile RPCs.
 
+Two optional profile names have a system role, and both are commented out in
+the seeded `agents.toml`: `compactor` summarizes chat history for
+[smart compaction](smart-compaction.md), and `reviewer` runs the independent
+review of high-risk changes ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today)).
+The review uses only `reviewer`'s provider and model, never its prompt or
+tools; without it the review runs on the implementer's model, and a
+`reviewer` profile that fails to resolve skips the review rather than fall
+back. The report names which model reviewed.
+
 ### `tui.toml`
 
 `~/.koteli/tui.toml` holds the TUI's own settings, edited from

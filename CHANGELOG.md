@@ -14,6 +14,13 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **The independent review can run on its own model** (ADR-0013 slice AO7b): an optional
+  `[agent.reviewer]` profile in `~/.koteli/agents.toml` gives the review of high-risk changes its
+  provider and model (never its prompt or tools), so it no longer shares the implementer's
+  assumptions. Without it the review runs on the implementer's model as before; a `reviewer`
+  profile that fails to resolve skips the review rather than fall back. The report names the
+  model: `` `Review` passed (…: 1 of 1 criteria met; reviewed by profile reviewer (<model>)) ``.
+  Newly seeded `agents.toml` files carry a commented example.
 - **An offline benchmark of the orchestration** (ADR-0013 slice AO8a;
   `crates/application/src/daemon/chat/coding_task/benchmark.rs`): seven scripted scenarios run end
   to end through delegation, policy, coordinator, runtime, workflow, review, gate, and re-plan,
