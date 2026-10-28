@@ -14,11 +14,13 @@ marked Design, Planned, Future, or Not implemented are not capability claims.
 
 ## A
 
-**A2A (Agent-to-Agent)** — Direct MCP communication between peer nodes at the same rank level. Sibling agents can call each other's MCP tools directly without going through a parent.
+**A2A (Agent-to-Agent)** — *(Future)* Direct communication between peer agents without going through a parent: MCP calls between sibling nodes, and in [adaptive orchestration](core/adaptive-orchestration.md#agent-network) messages between authorized agents, each checked by the system against the recipient's grants.
 
 **Action** — A concrete operation produced by an agent (modify file, create file, delete file, send message). The basic unit of agent output.
 
 **Actor** — A computational entity with private state, a mailbox for message receipt, and asynchronous message-driven execution. The agent model is built on actors.
+
+**Adaptive Orchestration Engine (AOE)** — *(Future)* The system component that chooses each task's execution mode under deterministic policy and compiles its execution plan. See [core/adaptive-orchestration.md](core/adaptive-orchestration.md) and ADR-0013.
 
 **ADR (Architecture Decision Record)** — A document capturing an architectural decision, its context, rationale, and consequences. Stored in `docs/adr/`.
 
@@ -41,6 +43,8 @@ transport controller or UI rendering.
 audit or state reconstruction. Current koteli has only a bounded volatile
 `EventJournal` for observation replay; it does not provide rollback or durable
 audit.
+
+**Authority Protocol** — *(Future)* Permission as agent identity × role × task scope × typed capability (`read:`, `write:`, `spawn:`, `approve:`), enforced by the system; see [core/adaptive-orchestration.md](core/adaptive-orchestration.md#authority-protocol).
 
 ## B
 
@@ -179,6 +183,10 @@ volatile journal supports observation replay only.
 
 **Evidence Graph** — *(Future)* How claims are supported, challenged, verified, or left unresolved. See [semantic/evidence-graph.md](semantic/evidence-graph.md).
 
+**Execution Mode** — *(Future)* How a task runs: Single, Small Multi-Agent, or Full Orchestrated, chosen by the Adaptive Orchestration Engine and re-evaluated as work proceeds.
+
+**Execution Plan** — *(Future)* The compiled form of a chosen execution mode: roles, contexts, dependencies, permissions, budget, verification criteria, and stop conditions.
+
 ## F
 
 **Failure Mode** — A specific way the system can fail. Each failure mode has defined detection, recovery, and prevention mechanisms.
@@ -315,6 +323,8 @@ No semantic lock manager exists today.
 
 **Semantic World** — *(Future)* The shared, structured, versioned representation of the environment koteli operates in; context is a projection of it. See [semantic/overview.md](semantic/overview.md) and ADR-0010.
 
+**Shared State & Evidence Store** — *(Future)* Where state history, artifact references, verification results, and audit records live, so agent messages carry references instead of copies; built on the Semantic World state.
+
 **Smart Compaction** — The former name for an uncalled prototype family
 removed in Phase 10. Current TUI compaction performs whole-turn split,
 LLM extraction with structured local fallback, shrink validation, and
@@ -324,6 +334,8 @@ Future, not dormant production code.
 **Snapshot** — An isolated, immutable view of the repository at a point in time, given to a worker for exclusive access.
 
 **Spawn** — The act of creating a new agent instance for a task.
+
+**State Delta** — *(Future)* A small, versioned update an agent sends its root — progress, a decision, a critical event, or an evidence reference — instead of one final report.
 
 **Streamable HTTP** — An MCP transport that uses a single HTTP request with SSE streaming response. Used for peer A2A connections between sibling nodes. Enables bidirectional communication without maintaining two separate connections.
 

@@ -66,7 +66,10 @@ coordinator preemption lifted.
 
 Spawn only when the deterministic pipeline cannot resolve the task. Evaluate:
 complexity score (does it need AI?), estimated file impact, dependency count,
-and parallelizability.
+and parallelizability. [Adaptive Orchestration](../core/adaptive-orchestration.md)
+([ADR-0013](../adr/0013-adaptive-orchestration.md)) owns this decision: a
+deterministic policy picks the execution mode, and spawning is a granted
+capability.
 
 ## Capability Security
 

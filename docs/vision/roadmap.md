@@ -190,11 +190,28 @@ workspace image, and `create_image` generates one through a configured
 
 ## Phase 4: Advanced Orchestration
 
-Status: **Future**.
+Status: **Future**. The orchestration direction is
+[ADR-0013](../adr/0013-adaptive-orchestration.md): the system chooses how
+each task runs. Its slices lead this phase; they depend on the Semantic World
+state, the agent-to-agent permission model, and the cognition model as the
+[design](../core/adaptive-orchestration.md#dependencies-and-delivery-order)
+lists.
 
-**Goal:** Recursive agent spawning, negotiation, persistent memory for complex multi-agent workflows.
+**Goal:** Adaptive orchestration, recursive agent spawning, negotiation, persistent memory for complex multi-agent workflows.
+
+### 4.0 Adaptive Orchestration ([ADR-0013](../adr/0013-adaptive-orchestration.md))
+- [ ] AO1 Task descriptor, risk model, and acceptance criteria
+- [ ] AO2 Decision sequence and deterministic policy engine (replaces the file-count routing rule)
+- [ ] AO3 Execution plans for Single, Small Multi-Agent, and Full Orchestrated
+- [ ] AO4 Authority protocol: agent identity, role, task scope, typed capabilities
+- [ ] AO5 State delta protocol and Shared State & Evidence Store
+- [ ] AO6 Evidence-based verification, completion gates, runtime re-evaluation
+- [ ] AO7 Full Orchestrated: specialist contexts, independent review, conflict resolution
+- [ ] AO8 Evaluation and tuning of mode selection against real tasks
 
 ### 4.1 Recursive Agent Spawning
+After AO4: spawning is a `spawn:` grant inside a compiled plan
+([plan on hold](../../.agents/plans/2026-10-28-recursive-spawning.md)).
 - [ ] Agents can create sub-agents within their capability domain
 - [ ] Bounded recursion depth (configurable)
 - [ ] Parent responsible for sub-agent output
@@ -247,6 +264,7 @@ Agent runtime → orchestration → Semantic World → context compilation
 - [ ] Semantic handoff between agents and [semantic memory](../semantic/semantic-memory.md) with lifecycle management
 
 ### S5 Adaptive orchestration
+Delivered by [Phase 4.0](#40-adaptive-orchestration-adr-0013) ([ADR-0013](../adr/0013-adaptive-orchestration.md)).
 - [ ] Capability profiling and model routing on measured task characteristics
 - [ ] Specialized agents
 - [ ] Lightweight routing for simple interactions; full orchestration only for complex tasks
