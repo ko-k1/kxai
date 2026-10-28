@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-051: AO2 — rule-based policy engine and coupling-aware routing (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: core/agents/application/docs
+- **Desc**: `koteli_core::task_policy::decide(task, coupling)` replaces the file-count routing rule: at most one target or coupled targets → Single on one worker; high risk → Full Orchestrated (runs on the coordinator until AO3/AO7); otherwise Small Multi-Agent on the coordinator. `CodeGraphService::target_coupling` finds confident call edges between target `.rs` files (`Unknown` for directory, non-Rust, unindexed targets or a stale graph, recorded as unresolved). The worker accepts several writable targets. The decision is logged. LLM gateway deferred. Plan: `.agents/plans/2026-10-28-policy-engine.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-050: AO1 — task brief, rule-based risk, and acceptance criteria (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: shared/core/agents/application/docs
 - **Desc**: `Task.brief` holds acceptance criteria, constraints, and a `RiskAssessment` that `koteli_core::task_risk` derives from writable targets (security/secret/key, migration/schema/SQL → high; build/dependency/CI config, directory scopes → elevated). `run_coding_task` takes optional `acceptance_criteria`/`constraints`; a high-risk delegation without criteria is refused before submission; the report names elevated/high risk; workers see the lists; coordinator children and retries inherit the brief. Plan: `.agents/plans/2026-10-28-task-descriptor.md`.

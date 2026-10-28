@@ -9,7 +9,7 @@ last_updated: 2026-09-29
 
 # Worker Agent
 
-Status: **Current file-scoped worker/coordinator behavior** as of 2026-07-26.
+Status: **Current file-scoped worker/coordinator behavior** as of 2026-10-28.
 
 ## Current Implementation
 
@@ -53,8 +53,9 @@ concrete adapters stay outside `koteli-agents`.
 - `koteli-agents` depends only on `koteli-core` and `koteli-shared`. It has no
   provider environment/API-key lookup, filesystem adapter, or daemon client.
 - Empty descriptions, zero token budgets, missing/non-file scope, invalid
-  repository paths, and multiple writable targets fail before execution with
-  `CodeWorkerBuildError`.
+  and repository paths fail before execution with `CodeWorkerBuildError`.
+  A worker accepts any number of writable targets; whether several run on
+  one worker or a coordinator is the routing policy's choice.
 - Worker tools keep the existing names and core argument schemas:
   `read_file`, `write_file`, `search_files`, `grep_code`, and `data_analyze`
   (CSV/JSON summary, read-gated like the other read tools). A worker
@@ -79,8 +80,11 @@ concrete adapters stay outside `koteli-agents`.
 
 ## Coordinator behavior
 
-`ApplicationBehaviorFactory` routes more than one distinct writable path to a
-`CoordinatorAgent`. Shared read-only contexts and execution settings are
+`ApplicationBehaviorFactory` routes a task by the deterministic policy in
+`koteli_core::task_policy` ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today)):
+several distinct writable paths go to a `CoordinatorAgent` unless the code
+graph shows one target calling code another defines, in which case one
+worker changes them together. Shared read-only contexts and execution settings are
 copied to each one-writable-path child.
 
 The coordinator queries reliable runtime snapshots every 50 ms. Observation
