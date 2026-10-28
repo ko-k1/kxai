@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-069: AO2f — the policy gateway's tokens count against the task's budget (ADR-0013)
+- **Status**: ✅ done | **Priority**: medium | **Area**: application/docs
+- **Desc**: `policy_gateway::ask` returns the provider's `token_usage` with its result (malformed answers too); `GatewayOutcome` carries it, and the factory builds the worker or coordinator from a copy of the task whose `max_tokens` is reduced by it, refusing a budget the gateway used up (decision A). `PlanRecord.gateway_tokens` feeds the plan line (`N tokens from the task's budget`) and the report's `Usage:` (`(N by the policy gateway)`); the benchmark asserts both gateway scenarios count them. Plan: `.agents/plans/2026-10-28-gateway-tokens.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-068: AO6d — re-assess risk from the files a change actually writes (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/docs
 - **Desc**: `task_risk::assess_changes` adds each changed path's risk factors to the declared ones (never lowering the level); `TransactionalWorkflowDriver::complete_task` validates (and so reviews) and gates a copy of the task carrying it, logging `changed files raised the task's risk` (decision A: review and gate, not refuse). The delegation report's risk line says when the written files raised it, and its high-risk merge warning also applies when the gate was asked. Benchmark scenario 10: a `src/` change writing `src/auth/session.rs` is reviewed on its two security checks and gated. Plan: `.agents/plans/2026-10-28-changed-file-risk.md`.

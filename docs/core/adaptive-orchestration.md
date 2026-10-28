@@ -302,8 +302,15 @@ not model quality. Run it with
   in-process `PlanLog` (bounded to 1 024 tasks), and the delegation report
   states the root's as `Plan (by the system): <mode> (<shape>), <n> steps:
   [..]; because: <rules>; gateway (its rationale is model output): …`
-  (AO2c). Not covered: gateway tokens counting against the task's
-  budget, and questions other than coupling.
+  (AO2c). The tokens the question spent — answered or malformed; a
+  timeout or provider error reports none — come out of the task's budget
+  before its worker or coordinator is built (AO2f), so the agent runs on
+  `max_tokens` minus them; a gateway that spent the whole budget leaves
+  the task unbuilt ("the policy gateway spent the task's token budget").
+  The log line carries `gateway_tokens`, the plan line names them, and
+  the report's `Usage:` adds them (`(N by the policy gateway)`); the
+  stored task keeps its declared budget. Not covered: the independent
+  review's tokens, and questions other than coupling.
 - **Execution plans (AO3)** — `koteli_core::execution_plan::compile` turns
   the decision into steps: one step with every target for Single, one step
   per group otherwise, in path order. `ApplicationBehaviorFactory`
