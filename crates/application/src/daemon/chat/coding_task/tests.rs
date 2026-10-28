@@ -6,6 +6,7 @@ use koteli_core::event::EventBus;
 use koteli_core::repository::Repository;
 use koteli_core::runtime::Runtime;
 use koteli_core::scheduler::Scheduler;
+use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_infrastructure::model::OfflineBackend;
 use koteli_infrastructure::repository::{InMemoryRepository, WorkingTreeRepository};
 use koteli_infrastructure::validation::BaselineValidationPipeline;
@@ -82,6 +83,16 @@ fn reading(state: TaskState) -> TaskReading {
         state,
         agents: Vec::new(),
         children: Vec::new(),
+        checks: Vec::new(),
+    }
+}
+
+fn check(name: &str, status: ValidationStatus, message: Option<&str>) -> ValidationResult {
+    ValidationResult {
+        check_name: name.into(),
+        status,
+        is_hard: true,
+        message: message.map(Into::into),
     }
 }
 
@@ -364,6 +375,7 @@ async fn a_failed_split_task_names_the_sub_tasks_that_merged_with_all_their_targ
         state: TaskState::Running,
         agents: vec![coordinator],
         children: Vec::new(),
+        checks: Vec::new(),
     };
     let finished = TaskReading {
         state: TaskState::Failed,
@@ -373,13 +385,20 @@ async fn a_failed_split_task_names_the_sub_tasks_that_merged_with_all_their_targ
                 id: merged,
                 targets: vec!["src/a.rs".into(), "src/c.rs".into()],
                 state: TaskState::Merged,
+                checks: vec![check("TypeCheck", ValidationStatus::Passed, None)],
             },
             ChildReading {
                 id: failed,
                 targets: vec!["src/b.rs".into()],
                 state: TaskState::Failed,
+                checks: vec![check(
+                    "Tests",
+                    ValidationStatus::Failed,
+                    Some("b: tests failed"),
+                )],
             },
         ],
+        checks: Vec::new(),
     };
     let harness = harness(vec![running, finished], move |task_id| {
         vec![
@@ -430,9 +449,57 @@ async fn a_failed_split_task_names_the_sub_tasks_that_merged_with_all_their_targ
     );
     assert!(text.contains("[src/a.rs, src/c.rs] wrote a"), "{text}");
     assert!(
+        text.contains(
+            "Checks (run by the system): [src/a.rs, src/c.rs] `TypeCheck` passed; \
+             [src/b.rs] `Tests` failed (b: tests failed)"
+        ),
+        "{text}"
+    );
+    assert!(
         harness.delegated.committed(),
         "a merged sub-task committed work"
     );
+}
+
+#[tokio::test]
+async fn a_merged_report_says_which_checks_ran_and_which_were_skipped() {
+    let merged = TaskReading {
+        checks: vec![
+            check("UTF-8", ValidationStatus::Passed, None),
+            check(
+                "TypeCheck",
+                ValidationStatus::Skipped,
+                Some("no Cargo.toml: not a Rust workspace"),
+            ),
+        ],
+        ..reading(TaskState::Merged)
+    };
+    let harness = harness(vec![merged], |_| Vec::new());
+
+    let result = harness.tool.call(call_args(json!(["notes.md"]))).await;
+
+    let ToolResult::Text(text) = result else {
+        panic!("a merged task is a success: {result:?}");
+    };
+    assert!(
+        text.contains(
+            "Checks (run by the system): `UTF-8` passed, `TypeCheck` skipped (no Cargo.toml: \
+             not a Rust workspace)"
+        ),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_task_without_recorded_checks_has_no_checks_line() {
+    let harness = harness(vec![reading(TaskState::Merged)], |_| Vec::new());
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    let ToolResult::Text(text) = result else {
+        panic!("a merged task is a success: {result:?}");
+    };
+    assert!(!text.contains("Checks"), "{text}");
 }
 
 #[tokio::test]

@@ -14,6 +14,12 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **A delegation report says which checks ran on the change** (ADR-0013 slice AO5b): the runtime
+  keeps each task's validation results from its latest validated attempt, and `run_coding_task`'s
+  result adds `Checks (run by the system):` — for example `` `UTF-8` passed, `TypeCheck` skipped
+  (no Cargo.toml: not a Rust workspace) `` — per sub-task when the task split, so a merge on
+  content checks alone no longer reads like a built and tested one.
+  `WorkflowResult::Committed` now carries `{ commit, checks }` (workspace-internal).
 - **A delegating chat hears critical events at once and sees what an outcome rests on**
   (ADR-0013 slice AO5; `crates/core/src/state_delta.rs`): `run_coding_task` progress now sends
   task and agent failures, rejected commits, rollbacks, conflicts, and denied approvals

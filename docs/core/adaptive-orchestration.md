@@ -314,12 +314,20 @@ or replanned.
   `Evidence (recorded by the runtime):` and `Critical events:` lines, and
   says when the journal lost events. Not covered: decision deltas (the
   plan and gateway outcome stay in the daemon log), deltas to a
-  coordinator, acknowledgments, a persistent evidence store (it waits for
-  the Semantic World state), and build and test evidence — the runtime
-  journals a commit and a failed validation's reasons, not each check.
+  coordinator, acknowledgments, and a persistent evidence store (it waits
+  for the Semantic World state).
+- **Check evidence (AO5b)** — the runtime keeps each task's validation
+  results from its latest validated attempt (`RuntimeSnapshot::checks`,
+  in memory, as long as the task), so a retry that passed replaces the
+  failed run and a workflow error clears it. The delegation report reads
+  them from the same snapshot as the outcome: `Checks (run by the system):
+  `UTF-8` passed, `TypeCheck` skipped (no Cargo.toml: not a Rust
+  workspace)`, per sub-task when the task split. Checks are not journaled,
+  so clients do not show them.
 - **Verification** — Rust proposals are built, linted, and tested before they
   merge ([workflow](workflow.md)); in a workspace without `Cargo.toml` only
-  content checks run (UTF-8, source policy, semantic). Task states record
+  content checks run (UTF-8, source policy, semantic), and the delegation
+  report says which ran and which were skipped. Task states record
   execution (`Passed`, `Merged`), not verification.
 - **Adaptation** — none; the policy decides once, when the task's behavior
   is built, and the gateway is asked at most once per task.

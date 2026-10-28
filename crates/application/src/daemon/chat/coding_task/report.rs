@@ -9,7 +9,9 @@ use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{RiskAssessment, RiskLevel, TaskState};
 
-use super::{ChildReading, Followed, TaskReading, all_in_turn, in_turn};
+use super::{
+    ChildReading, Followed, TaskReading, ValidationResult, ValidationStatus, all_in_turn, in_turn,
+};
 
 /// Longest agent report handed back to the model, in characters.
 const REPORT_MAX_CHARS: usize = 4_000;
@@ -21,6 +23,8 @@ const CHILD_REASON_MAX_CHARS: usize = 300;
 /// fill it with repeats.
 const MAX_EVIDENCE_ITEMS: usize = 12;
 const MAX_CRITICAL_LINES: usize = 5;
+/// Longest check message quoted in a report, in characters.
+const CHECK_MESSAGE_MAX_CHARS: usize = 160;
 const NO_FAILURE_DETAIL: &str = "the runtime retained no failure detail";
 
 /// How a delegated task ended, as far as the runtime can say.
@@ -46,6 +50,16 @@ impl Settled {
             Self::Cancelled { last } | Self::Committing { last } | Self::Lost { last, .. } => last
                 .as_ref()
                 .map_or(&[][..], |reading| reading.children.as_slice()),
+        }
+    }
+
+    /// The checks of the task itself, from its last reading.
+    pub(super) fn checks(&self) -> &[ValidationResult] {
+        match self {
+            Self::Finished(reading) => &reading.checks,
+            Self::Cancelled { last } | Self::Committing { last } | Self::Lost { last, .. } => last
+                .as_ref()
+                .map_or(&[][..], |reading| reading.checks.as_slice()),
         }
     }
 
@@ -218,6 +232,9 @@ pub(super) fn render(
             .to_owned(),
         );
     }
+    if let Some(line) = checks_line(settled, prefix) {
+        sections.push(line);
+    }
     sections.extend(followed_lines(&story.followed, prefix));
     if story.model_turns > 0 || story.tool_calls > 0 || story.tokens > 0 {
         sections.push(format!(
@@ -300,6 +317,60 @@ fn followed_lines(followed: &Followed, prefix: &str) -> Vec<String> {
         ));
     }
     lines
+}
+
+/// The checks the system ran: the task's own, or each sub-task's tagged with
+/// its targets; `None` when the runtime recorded none.
+///
+/// WHY: a merge says the change passed what ran, not what was skipped. A
+/// non-Rust change merges on content checks alone, and the model must see
+/// that `TypeCheck` and `Tests` never ran rather than assume they passed.
+fn checks_line(settled: &Settled, prefix: &str) -> Option<String> {
+    let children: Vec<String> = settled
+        .children()
+        .iter()
+        .filter(|child| !child.checks.is_empty())
+        .map(|child| {
+            format!(
+                "[{}] {}",
+                all_in_turn(prefix, &child.targets),
+                describe_checks(&child.checks)
+            )
+        })
+        .collect();
+    let checks = if children.is_empty() {
+        let own = settled.checks();
+        if own.is_empty() {
+            return None;
+        }
+        describe_checks(own)
+    } else {
+        children.join("; ")
+    };
+    Some(format!("Checks (run by the system): {checks}"))
+}
+
+fn describe_checks(checks: &[ValidationResult]) -> String {
+    checks
+        .iter()
+        .map(|check| {
+            let name = &check.check_name;
+            let message = check
+                .message
+                .as_deref()
+                .map(|message| truncate_chars(message.trim(), CHECK_MESSAGE_MAX_CHARS));
+            match (check.status, message) {
+                (ValidationStatus::Passed, _) => format!("`{name}` passed"),
+                (ValidationStatus::Failed, Some(message)) => format!("`{name}` failed ({message})"),
+                (ValidationStatus::Failed, None) => format!("`{name}` failed"),
+                (ValidationStatus::Skipped, Some(message)) => {
+                    format!("`{name}` skipped ({message})")
+                }
+                (ValidationStatus::Skipped, None) => format!("`{name}` skipped"),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// `" (+N more)"` when `total` exceeds the `shown` items.

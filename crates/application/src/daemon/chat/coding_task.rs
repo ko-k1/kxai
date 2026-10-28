@@ -22,6 +22,7 @@ use koteli_core::repository::WorkspaceRepository;
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
 use koteli_core::state_delta::{DeltaKind, DeltaLog, EvidenceRef};
 use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_core::validation::{ValidationResult, ValidationStatus};
 use koteli_protocol::{EventGap, EventGapReason};
 use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::{AgentId, TaskId};
@@ -185,6 +186,8 @@ pub(super) struct TaskReading {
     pub(super) agents: Vec<AgentId>,
     /// Tasks owned by the agents the read asked about or saw running.
     pub(super) children: Vec<ChildReading>,
+    /// The checks the system ran on the task's latest validated attempt.
+    pub(super) checks: Vec<ValidationResult>,
 }
 
 /// One sub-task a coordinator split a delegated task into.
@@ -194,6 +197,8 @@ pub(super) struct ChildReading {
     /// Repository-relative targets, `/`-separated: one plan step's group.
     pub(super) targets: Vec<String>,
     pub(super) state: TaskState,
+    /// The checks the system ran on the sub-task's latest validated attempt.
+    pub(super) checks: Vec<ValidationResult>,
 }
 
 /// The runtime operations delegation needs.
@@ -252,6 +257,7 @@ impl CodingTaskRuntime for RuntimeHandle {
                     .map(|path| path.to_string_lossy().replace('\\', "/"))
                     .collect(),
                 state: task.state,
+                checks: snapshot.checks(task.id).to_vec(),
             })
             .collect();
         children.sort_by(|left, right| left.targets.cmp(&right.targets));
@@ -259,6 +265,7 @@ impl CodingTaskRuntime for RuntimeHandle {
             state,
             agents,
             children,
+            checks: snapshot.checks(task_id).to_vec(),
         })
     }
 }
