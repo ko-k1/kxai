@@ -1,0 +1,191 @@
+//! Verification state: what the system can say a task's change was checked
+//! against (ADR-0013, slice AO6).
+//!
+//! Derived only from the checks the runtime recorded for the task's latest
+//! validated attempt, never from an agent's report. A passed check proves
+//! nothing beyond what it covers, so a skipped check keeps a change at
+//! `PARTIAL` however much else passed.
+
+use std::fmt;
+
+use crate::validation::{ValidationResult, ValidationStatus};
+
+/// The verification model's result states this runtime can derive today.
+///
+/// Ordered weakest first, so the weakest of several is their `min`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum VerificationState {
+    /// A check failed.
+    Failed,
+    /// No check ran.
+    Unverified,
+    /// Nothing failed, but some checks were skipped.
+    Partial,
+    /// Every check ran and passed.
+    Verified,
+}
+
+impl fmt::Display for VerificationState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Failed => "FAILED",
+            Self::Unverified => "UNVERIFIED",
+            Self::Partial => "PARTIAL",
+            Self::Verified => "VERIFIED",
+        })
+    }
+}
+
+/// A task's verification state and the checks that decided it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Verification {
+    pub state: VerificationState,
+    /// Checks that failed, in pipeline order.
+    pub failed: Vec<String>,
+    /// Checks that were skipped, in pipeline order.
+    pub skipped: Vec<String>,
+}
+
+impl Verification {
+    /// The weakest of `parts`, with each failed and skipped check of the
+    /// parts that share that state named once; `UNVERIFIED` when there are
+    /// none.
+    ///
+    /// WHY: a split task is only as verified as its least verified child.
+    pub fn weakest(parts: &[Verification]) -> Self {
+        let Some(state) = parts.iter().map(|part| part.state).min() else {
+            return assess(&[]);
+        };
+        let deciding = parts.iter().filter(|part| part.state == state);
+        Self {
+            state,
+            failed: distinct(deciding.clone().flat_map(|part| &part.failed)),
+            skipped: distinct(deciding.flat_map(|part| &part.skipped)),
+        }
+    }
+}
+
+/// `names` without repeats, in first-seen order.
+///
+/// WHY: sibling sub-tasks run the same pipeline, so their skipped checks
+/// repeat; the reader needs each check once.
+fn distinct<'a>(names: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let mut seen = Vec::new();
+    for name in names {
+        if !seen.contains(name) {
+            seen.push(name.clone());
+        }
+    }
+    seen
+}
+
+/// The verification state `checks` earn.
+pub fn assess(checks: &[ValidationResult]) -> Verification {
+    let named = |status| {
+        checks
+            .iter()
+            .filter(|check| check.status == status)
+            .map(|check| check.check_name.clone())
+            .collect::<Vec<_>>()
+    };
+    let failed = named(ValidationStatus::Failed);
+    let skipped = named(ValidationStatus::Skipped);
+    let state = if checks.is_empty() {
+        VerificationState::Unverified
+    } else if !failed.is_empty() {
+        VerificationState::Failed
+    } else if !skipped.is_empty() {
+        VerificationState::Partial
+    } else {
+        VerificationState::Verified
+    };
+    Verification {
+        state,
+        failed,
+        skipped,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(name: &str, status: ValidationStatus) -> ValidationResult {
+        ValidationResult {
+            check_name: name.into(),
+            status,
+            is_hard: true,
+            message: None,
+        }
+    }
+
+    #[test]
+    fn checks_decide_the_state() {
+        use ValidationStatus::{Failed, Passed, Skipped};
+        let cases: &[(&[(&str, ValidationStatus)], VerificationState)] = &[
+            (&[], VerificationState::Unverified),
+            (
+                &[("TypeCheck", Passed), ("Tests", Passed)],
+                VerificationState::Verified,
+            ),
+            (
+                &[("UTF-8", Passed), ("Tests", Skipped)],
+                VerificationState::Partial,
+            ),
+            (
+                &[("Tests", Skipped), ("TypeCheck", Failed)],
+                VerificationState::Failed,
+            ),
+            (&[("Tests", Skipped)], VerificationState::Partial),
+        ];
+        for (checks, expected) in cases {
+            let checks: Vec<_> = checks
+                .iter()
+                .map(|(name, status)| check(name, *status))
+                .collect();
+            assert_eq!(assess(&checks).state, *expected, "{checks:?}");
+        }
+    }
+
+    #[test]
+    fn an_assessment_names_the_failed_and_skipped_checks() {
+        let verification = assess(&[
+            check("UTF-8", ValidationStatus::Passed),
+            check("TypeCheck", ValidationStatus::Skipped),
+            check("Tests", ValidationStatus::Skipped),
+        ]);
+        assert_eq!(verification.skipped, ["TypeCheck", "Tests"]);
+        assert!(verification.failed.is_empty());
+    }
+
+    fn partial_twice() -> Verification {
+        assess(&[
+            check("Lint", ValidationStatus::Skipped),
+            check("Tests", ValidationStatus::Skipped),
+        ])
+    }
+
+    #[test]
+    fn the_weakest_part_decides_and_names_its_checks() {
+        let verified = assess(&[check("TypeCheck", ValidationStatus::Passed)]);
+        let partial = assess(&[check("Tests", ValidationStatus::Skipped)]);
+        let unverified = assess(&[]);
+
+        assert_eq!(
+            Verification::weakest(&[verified.clone(), partial.clone()]),
+            partial
+        );
+        assert_eq!(
+            Verification::weakest(&[partial, unverified.clone(), verified]).state,
+            VerificationState::Unverified
+        );
+        assert_eq!(Verification::weakest(&[]), unverified);
+        assert_eq!(
+            Verification::weakest(&[partial_twice(), partial_twice()]).skipped,
+            ["Lint", "Tests"],
+            "siblings that skipped the same checks name each once"
+        );
+        assert!(VerificationState::Failed < VerificationState::Unverified);
+        assert_eq!(VerificationState::Partial.to_string(), "PARTIAL");
+    }
+}

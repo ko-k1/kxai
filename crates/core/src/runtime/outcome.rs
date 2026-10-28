@@ -1,6 +1,7 @@
 //! Agent outcome handling: completion, commit, failure and invariant breaches.
 
 use super::*;
+use crate::verification::assess;
 
 impl Runtime {
     pub(super) async fn handle_outcome(&mut self, outcome: RuntimeOutcome) {
@@ -28,7 +29,7 @@ impl Runtime {
                 self.committing_tasks.remove(&task_id);
                 match result {
                     Ok(WorkflowResult::Committed { commit, checks }) => {
-                        self.task_checks.write().await.insert(task_id, checks);
+                        self.record_checks(task_id, checks).await;
                         self.handle_committed(task_id, agent_id, commit).await
                     }
                     Ok(WorkflowResult::ValidationFailed { results, is_fatal }) => {
@@ -43,7 +44,7 @@ impl Runtime {
                                 )
                             })
                             .collect();
-                        self.task_checks.write().await.insert(task_id, results);
+                        self.record_checks(task_id, results).await;
                         self.handle_task_failure(
                             task_id,
                             Some(agent_id),
@@ -66,6 +67,20 @@ impl Runtime {
             self.handle_invariant_failure(task_id, error).await;
         }
         self.dispatch_pending().await;
+    }
+
+    /// Keep `checks` as `task_id`'s evidence and log the verification state
+    /// they earn (ADR-0013, AO6).
+    async fn record_checks(&self, task_id: TaskId, checks: Vec<ValidationResult>) {
+        let verification = assess(&checks);
+        info!(
+            task = %task_id,
+            state = %verification.state,
+            failed = ?verification.failed,
+            skipped = ?verification.skipped,
+            "task verification"
+        );
+        self.task_checks.write().await.insert(task_id, checks);
     }
 
     async fn handle_agent_completed(&mut self, output: AgentOutput) -> Result<(), SystemError> {

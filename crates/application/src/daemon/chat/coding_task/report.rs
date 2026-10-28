@@ -4,10 +4,11 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use koteli_core::state_delta::EvidenceRef;
+use koteli_core::verification::{Verification, VerificationState, assess};
 use koteli_shared::context::truncate_chars;
 use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::TaskId;
-use koteli_shared::task::{RiskAssessment, RiskLevel, TaskState};
+use koteli_shared::task::{RiskAssessment, RiskLevel, TaskBrief, TaskState};
 
 use super::{
     ChildReading, Followed, TaskReading, ValidationResult, ValidationStatus, all_in_turn, in_turn,
@@ -161,17 +162,20 @@ pub(super) fn render(
     settled: &Settled,
     task_id: TaskId,
     targets: &[String],
-    risk: &RiskAssessment,
+    brief: &TaskBrief,
     prefix: &str,
     story: &TaskStory,
     deadline: Duration,
 ) -> Result<String, String> {
+    let risk = &brief.risk;
     let merged =
         matches!(settled, Settled::Finished(reading) if reading.state == TaskState::Merged);
+    let verification = verification_of(settled);
     let headline = match settled {
-        Settled::Finished(reading) if reading.state == TaskState::Merged => {
-            format!("Coding task {task_id} merged: its change is committed.")
-        }
+        Settled::Finished(reading) if reading.state == TaskState::Merged => format!(
+            "Coding task {task_id} merged: its change is committed (verification {}).",
+            verification.state
+        ),
         Settled::Finished(reading) => format!(
             "Coding task {task_id} {}: {}",
             state_word(reading.state),
@@ -235,6 +239,7 @@ pub(super) fn render(
     if let Some(line) = checks_line(settled, prefix) {
         sections.push(line);
     }
+    sections.extend(verification_lines(&verification, brief, merged));
     sections.extend(followed_lines(&story.followed, prefix));
     if story.model_turns > 0 || story.tool_calls > 0 || story.tokens > 0 {
         sections.push(format!(
@@ -315,6 +320,57 @@ fn followed_lines(followed: &Followed, prefix: &str) -> Vec<String> {
             "The journal no longer held {} of this task's events; evidence may be incomplete.",
             followed.missed
         ));
+    }
+    lines
+}
+
+/// The verification state the system recorded: the task's own, or its
+/// weakest sub-task's when it split.
+fn verification_of(settled: &Settled) -> Verification {
+    let children = settled.children();
+    if children.is_empty() {
+        assess(settled.checks())
+    } else {
+        let parts: Vec<_> = children.iter().map(|child| assess(&child.checks)).collect();
+        Verification::weakest(&parts)
+    }
+}
+
+/// The verification line, and the notes a merge below `VERIFIED` earns.
+///
+/// WHY: the state is the system's, from recorded checks (ADR-0013, AO6); a
+/// high-risk change that merged on partial evidence must say so plainly,
+/// and acceptance criteria are text no check evaluates.
+fn verification_lines(verification: &Verification, brief: &TaskBrief, merged: bool) -> Vec<String> {
+    let mut detail = Vec::new();
+    if !verification.failed.is_empty() {
+        detail.push(format!("failed: {}", verification.failed.join(", ")));
+    }
+    if !verification.skipped.is_empty() {
+        detail.push(format!("skipped: {}", verification.skipped.join(", ")));
+    }
+    let mut lines = vec![match detail.is_empty() {
+        true => format!("Verification (by the system): {}", verification.state),
+        false => format!(
+            "Verification (by the system): {} ({})",
+            verification.state,
+            detail.join("; ")
+        ),
+    }];
+    if merged
+        && brief.risk.level == RiskLevel::High
+        && verification.state < VerificationState::Verified
+    {
+        lines.push(format!(
+            "High-risk change merged without full verification ({}): review it before relying on it.",
+            verification.state
+        ));
+    }
+    if !brief.acceptance_criteria.is_empty() {
+        lines.push(
+            "The acceptance criteria were not checked by the system; confirm them by reading the change."
+                .into(),
+        );
     }
     lines
 }

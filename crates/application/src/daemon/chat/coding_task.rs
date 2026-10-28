@@ -801,7 +801,7 @@ impl RunCodingTask {
         let targets = without_covered(self.with_directory_form(args.targets.clone()).await);
         self.refuse_staged(&targets)?;
         let task = self.task_for(&args, &targets)?;
-        let risk = task.brief.risk.clone();
+        let brief = task.brief.clone();
         self.reserve()?;
         // Captured before submission, so the progress subscription below sees
         // every event the task will publish — including its dispatch.
@@ -843,7 +843,7 @@ impl RunCodingTask {
             &settled,
             task_id,
             &targets,
-            &risk,
+            &brief,
             &self.prefix,
             &story,
             self.pipeline.limits.deadline,

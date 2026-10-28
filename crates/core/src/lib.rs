@@ -16,4 +16,5 @@ pub mod task_risk;
 pub mod tool;
 pub mod tool_loop;
 pub mod validation;
+pub mod verification;
 pub mod workflow;

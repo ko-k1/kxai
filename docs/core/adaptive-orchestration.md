@@ -13,8 +13,9 @@ Status: **Partial — the orchestration direction accepted by
 [ADR-0013](../adr/0013-adaptive-orchestration.md); AO1 (task brief and
 rule-based risk), AO2's rule-based policy and its LLM gateway, AO3's
 execution plans on today's worker and coordinator, AO4's typed grants
-for files, tools, and spawning, and AO5's first state deltas to a
-delegating chat are built** as of 2026-10-28. [What exists today](#what-exists-today)
+for files, tools, and spawning, AO5's first state deltas to a
+delegating chat and check evidence, and AO6's verification states are
+built** as of 2026-10-28. [What exists today](#what-exists-today)
 lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
 tracks each slice.
 
@@ -328,7 +329,21 @@ or replanned.
   merge ([workflow](workflow.md)); in a workspace without `Cargo.toml` only
   content checks run (UTF-8, source policy, semantic), and the delegation
   report says which ran and which were skipped. Task states record
-  execution (`Passed`, `Merged`), not verification.
+  execution (`Passed`, `Merged`).
+- **Verification state (AO6a)** — `koteli_core::verification::assess`
+  derives a task's state from its recorded checks alone: none →
+  `UNVERIFIED`, any failed → `FAILED`, all passed → `VERIFIED`, none failed
+  but some skipped → `PARTIAL`; a split task takes its weakest child's
+  (`FAILED` < `UNVERIFIED` < `PARTIAL` < `VERIFIED`). The runtime logs
+  `task verification` per validated attempt, and the delegation report
+  puts the state in a merged headline and a `Verification (by the
+  system):` line naming failed and skipped checks. A high-risk task that
+  merged below `VERIFIED` gets a warning, and acceptance criteria are
+  marked as not checked by the system. Nothing is refused for its state:
+  the completion gate waits for `approve:` grants, so a human can accept a
+  change the system cannot verify. Not covered: `UNKNOWN`, `CONFLICT`,
+  `STALE`, checking criteria, clients showing the state, and re-evaluating
+  the mode.
 - **Adaptation** — none; the policy decides once, when the task's behavior
   is built, and the gateway is asked at most once per task.
 
