@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Python and JS/TS targets that import each other stay together** (ADR-0013 slice AO2e): a
+  `.py` target's `import a.b` / `from a.b import c` / `from .x import y`, or a `.js`/`.ts`
+  target's relative `import … from './x'`, `require('./x')`, or `import('./x')`, couples it to the
+  target that module resolves to, so a module and its importer run in one sub-task. Python absolute
+  imports match by path suffix (`src/` layouts work); package names and path aliases are ignored.
 - **Targets that link to or name each other stay together** (ADR-0013 slice AO2d;
   `crates/core/src/reference_coupling.rs`): before the policy splits a task, the factory reads its
   file targets, and a Markdown link that resolves to another target, or another target's whole
@@ -33,7 +38,7 @@
   model: `` `Review` passed (…: 1 of 1 criteria met; reviewed by profile reviewer (<model>)) ``.
   Newly seeded `agents.toml` files carry a commented example.
 - **An offline benchmark of the orchestration** (ADR-0013 slice AO8a;
-  `crates/application/src/daemon/chat/coding_task/benchmark.rs`): eight scripted scenarios run end
+  `crates/application/src/daemon/chat/coding_task/benchmark.rs`): nine scripted scenarios run end
   to end through delegation, policy, coordinator, runtime, workflow, review, gate, and re-plan,
   and `cargo test -p koteli-application orchestration_benchmark -- --nocapture` prints a scorecard
   of outcome, mode, verification, retries, re-plans, model calls, human questions, quality met,

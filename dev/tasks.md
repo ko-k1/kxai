@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-065: AO2e — Python and JS/TS targets that import each other stay together (ADR-0013)
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/application/docs
+- **Desc**: `reference_coupling` adds import edges by source extension: Python `import`/`from … import` (absolute modules matched by path suffix, decision A; relative from the package) and JS/TS relative specifiers in `import`/`export … from`, `require`, and `import()`, resolved with the usual extensions and `index` files. Benchmark scenario 9 plans a module and its importer as one step without a gateway call. Plan: `.agents/plans/2026-10-28-import-coupling.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-064: AO2d — targets that link to or name each other stay together (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: core/application/docs
 - **Desc**: `koteli_core::reference_coupling::references` finds Markdown links resolving to another target and whole-path mentions of another target in each file target's text; the factory reads the file targets (≤ 256 KiB, UTF-8) and adds those edges to the coupling before the policy decides, keeping it incomplete (decision A). The edges are logged (`references=`) and named in the plan line; benchmark scenario 8 shows linked docs planned as one step without a gateway call. Plan: `.agents/plans/2026-10-28-reference-coupling.md`.

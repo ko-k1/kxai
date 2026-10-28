@@ -218,14 +218,15 @@ missed critical errors, wrong mode selections, verification reliability,
 cost, completion time, communication volume, and how often work is retried
 or replanned.
 
-The first benchmark task set (AO8a) is offline: eight scripted scenarios
+The first benchmark task set (AO8a) is offline: nine scripted scenarios
 run end to end through the real chat delegation, policy, coordinator,
 runtime, workflow, independent review, completion gate, and re-plan —
 one low-risk file; two independent files; a high-risk change met,
 fixed on retry after a review finding, defective on every attempt, and
 denied by the human; a split rename that breaks a sibling and is
-re-planned; and two linked docs that stay together without asking the
-gateway. Its scorecard reports outcome, mode, verification state,
+re-planned; two linked docs, and a Python module and its importer, that
+stay together without asking the gateway. Its scorecard reports outcome,
+mode, verification state,
 retries, re-plans, model calls by role, human questions, quality met,
 missed critical errors (a planted defect that merged), and time, and the
 test fails on any row that differs from its expectation, on a missed
@@ -267,13 +268,20 @@ not model quality. Run it with
   unresolved, and a target with no edge keeps a group of its own. The
   targets' own text adds edges too (`koteli_core::reference_coupling`,
   AO2d): a Markdown link that resolves to another target, or another
-  target's whole repository path, couples the two. The factory reads each
+  target's whole repository path, couples the two. So do imports (AO2e):
+  in a `.py` file `import a.b`, `from a.b import c`, and relative
+  `from .x import y` — an absolute module matching any target that ends in
+  `a/b.py` or `a/b/__init__.py`, since the import roots are unknown — and
+  in a `.js`/`.jsx`/`.mjs`/`.cjs`/`.ts`/`.tsx` file a relative specifier
+  (`./`, `../`) in `import`/`export … from`, `require(…)`, or `import(…)`,
+  resolved with those extensions and `index` files; package names are
+  ignored. The factory reads each
   file target up to 256 KiB; the edges are logged as `references=` and
   named in the report's plan line. They only join targets — finding none
   proves nothing — so the coupling stays incomplete and the gateway is
   still asked, unless the references already put every target in one
-  group. Not covered: type-only dependencies and language imports in
-  non-Rust targets.
+  group. Not covered: type-only dependencies, imports in other languages,
+  and path aliases (`tsconfig` paths, `sys.path`).
 - **LLM gateway (AO2b)** — when a decision is unresolved and the task has at
   most 12 targets, `ApplicationBehaviorFactory` asks the task's own model one
   question (`crates/application/src/agent/policy_gateway.rs`): which targets
