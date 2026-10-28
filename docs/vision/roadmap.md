@@ -150,9 +150,10 @@ labels describe product scope, not release promises:
 ## Phase 3: General-Purpose Tool Ecosystem
 
 Status: **Partial** — the research tools `web_search` and `web_fetch`, the
-`data_analyze` summaries and text charts, and the `transform_content` /
-`generate_document` recipes exist; dedicated creative tools and integrations
-are Future.
+`data_analyze` summaries and text charts, the `transform_content` /
+`generate_document` recipes, `describe_image` and `create_image`, and
+operator-declared command tools exist; email and calendar integrations are
+Future.
 
 **Goal:** Make koteli useful for non-developers with a rich tool ecosystem.
 
@@ -182,7 +183,9 @@ workspace image, and `create_image` generates one through a configured
 ### 3.3 Integration Tools
 - [ ] `read_email` / `send_email` (optional, with auth)
 - [ ] `read_calendar` / `schedule_event` (optional)
-- [ ] Plugin system for custom tools (future)
+- [x] Plugin system for custom tools — operator-declared `[[command_tool]]`
+  entries run as argv on the `bash` runner; Model Context Protocol servers
+  are not supported
 
 ## Phase 4: Advanced Orchestration
 

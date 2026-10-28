@@ -104,6 +104,33 @@ impl OciSandboxRunner {
         workdir: Option<&Path>,
         timeout: Duration,
     ) -> Result<ProcessOutput, ProcessError> {
+        self.run_in_container(materialization, &shell_command(command), workdir, timeout)
+            .await
+    }
+
+    /// Run `program` with `args` as argv in the container, with no shell.
+    pub async fn run_program(
+        &self,
+        materialization: &Path,
+        program: &str,
+        args: &[String],
+        workdir: Option<&Path>,
+        timeout: Duration,
+    ) -> Result<ProcessOutput, ProcessError> {
+        let command: Vec<String> = std::iter::once(program.to_owned())
+            .chain(args.iter().cloned())
+            .collect();
+        self.run_in_container(materialization, &command, workdir, timeout)
+            .await
+    }
+
+    async fn run_in_container(
+        &self,
+        materialization: &Path,
+        command: &[String],
+        workdir: Option<&Path>,
+        timeout: Duration,
+    ) -> Result<ProcessOutput, ProcessError> {
         let materialization = materialization
             .canonicalize()
             .map_err(|error| ProcessError::Io(error.to_string()))?;
@@ -138,9 +165,9 @@ impl OciSandboxRunner {
         name: &str,
         materialization: &Path,
         workdir: &str,
-        command: &str,
+        command: &[String],
     ) -> Vec<String> {
-        vec![
+        let mut arguments = vec![
             "run".into(),
             "--name".into(),
             name.into(),
@@ -164,11 +191,17 @@ impl OciSandboxRunner {
             "--workdir".into(),
             workdir.into(),
             self.image.clone(),
-            "/bin/sh".into(),
-            "-lc".into(),
-            command.into(),
-        ]
+        ];
+        // WHY after the image: everything after it is the container's
+        // command, which no runtime option can reinterpret.
+        arguments.extend(command.iter().cloned());
+        arguments
     }
+}
+
+/// The container command that runs `command` in the image's shell.
+fn shell_command(command: &str) -> Vec<String> {
+    vec!["/bin/sh".into(), "-lc".into(), command.into()]
 }
 
 fn container_workdir(workdir: Option<&Path>) -> Result<String, ProcessError> {
@@ -256,7 +289,7 @@ mod tests {
             "koteli-test",
             Path::new("/materialized"),
             "/workspace/src",
-            "pwd",
+            &shell_command("pwd"),
         );
         let rendered = args.join(" ");
 
@@ -277,6 +310,29 @@ mod tests {
             );
         }
         assert!(!rendered.contains("pull"));
+    }
+
+    #[test]
+    fn a_program_runs_as_argv_after_the_image_with_no_shell() {
+        let runner = OciSandboxRunner {
+            executable: "docker".into(),
+            image: "local/image:test".into(),
+            pid_limit: 128,
+        };
+        let command = [
+            "python3".to_owned(),
+            "convert.py".into(),
+            "$(touch pwned) 12kg".into(),
+        ];
+        let args = runner.arguments("koteli-test", Path::new("/m"), "/workspace", &command);
+
+        let image = args
+            .iter()
+            .position(|arg| arg == "local/image:test")
+            .unwrap();
+        assert_eq!(&args[image + 1..], &command);
+        assert!(!args.iter().any(|arg| arg == "/bin/sh"), "{args:?}");
+        assert!(args[..image].iter().any(|arg| arg == "--network"));
     }
 
     #[test]

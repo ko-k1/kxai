@@ -137,6 +137,19 @@ auto_compact_threshold = 80
 # base_url = "https://api.openai.com/v1"
 # model = "gpt-image-1"
 # api_key = "$env:OPENAI_API_KEY"
+
+# Operator-declared tools, offered to turns whose profile grants bash. The
+# model fills in the parameters; the program gets them as argv, with no shell.
+# [[command_tool]]
+# name = "convert_units"
+# description = "Convert a quantity between units."
+# program = "python3"                 # a bare program name, no path
+# args = ["scripts/convert.py", "{value}", "--to={unit}"]
+# timeout_secs = 30                   # default 60, at most 120
+# destructive = false                 # default true: each call is confirmed
+# [command_tool.parameters]
+# value = "The quantity, such as 12kg"
+# unit = "The unit to convert to"
 ```
 
 The accepted top-level fields are exactly:
@@ -145,7 +158,7 @@ The accepted top-level fields are exactly:
 port, http_port, workers, repository_mode, repo_path,
 llm_provider, llm_api_key, llm_model, llm_base_url,
 llm_temperature, context_window, auto_compact, auto_compact_threshold,
-sandbox, agent_shell, agent_sandbox, image, allow_destructive
+sandbox, agent_shell, agent_sandbox, image, command_tool, allow_destructive
 ```
 
 `[image]` accepts `provider` (`openai_compat` or `mock`, required),
@@ -155,6 +168,18 @@ literal key, an unset variable, or a missing model stops the daemon at
 startup with the reason. The endpoint is OpenAI's
 `POST {base_url}/images/generations`; an answer by `b64_json` or by URL is
 accepted, and anything but a PNG is refused.
+
+Each `[[command_tool]]` entry declares one tool for daemon chat turns whose
+profile grants `bash`. `name` (lower-case letters, digits, and `_`, at most 48
+characters, not a built-in tool's name), `description`, and `program` (a bare
+name found on `PATH`, or in the sandbox image) are required. `args` is the
+argument template: each `{parameter}` is replaced by the model's value, also
+inside a longer argument. `parameters` maps each name to its description;
+every parameter is a required string and must appear in `args`. The daemon
+refuses to start, naming the tool, on any mistake: a malformed, repeated, or
+built-in name; an empty description; a program with a path; a timeout of 0 or
+over 120; a placeholder with no parameter, or a parameter never used; or a
+fixed argument that is an absolute or parent path.
 
 Unknown fields and malformed TOML are startup errors. The daemon no longer
 logs a warning and silently falls back to defaults, because that can run with a

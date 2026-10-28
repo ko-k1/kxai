@@ -40,7 +40,7 @@ rather than treating the turn as failed. See
 
 Presence is authorization; confirmation is a separate step:
 `read = false` omits search/grep/read/data_analyze, `describe_image`, and the code-graph tools; `write = false` omits edit/write-file;
-`bash = false` omits the shell tool; `create_image` needs both `write` and
+`bash = false` omits the shell tool and every `[[command_tool]]`; `create_image` needs both `write` and
 `web`, and a daemon `[image]` section; `run_coding_task` needs both `write`
 and `bash`, because validating a delegated change builds and tests the
 project. A present
@@ -68,6 +68,7 @@ itself follows the daemon's configured `[agent_shell].mode`.
 | `web_search` | `{ query, max_results? }` | Configured search backend; read-only, no project access |
 | `web_fetch` | `{ url, format?, max_chars?, offset? }` | Public http/https only; private, loopback, and link-local targets refused; page chrome stripped, returned as Markdown or JSON, cached in the daemon's project store |
 | `create_image` | `{ prompt, path, size? }` | Daemon turns with an `[image]` endpoint only; destructive, so each call is confirmed (each costs money); prompt at most 4,000 characters; `path` must end in `.png` and lies under the turn root; `size` is `WIDTHxHEIGHT` or `auto`; written through the turn's overlay, so `/undo` takes it back; overwrites |
+| `[[command_tool]]` entries | the declared parameters, all strings | Daemon turns with `bash` only; run like `bash` (on the host or in the OCI sandbox, in the turn's materialized workspace, changes staged into the overlay) but as the declared program with argv, never a shell; a value starting with `-` or `@`, naming an absolute or parent path, holding NUL, or over 4,096 characters is refused; confirmed unless the entry sets `destructive = false`; output like `bash` |
 | `run_coding_task` | `{ description, targets, kind? }` | Destructive; 1–8 targets relative to the turn root, never a path the turn already changed; submits one task and waits for its outcome |
 
 `describe_image` never puts the image in the conversation: history, the

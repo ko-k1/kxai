@@ -13,7 +13,8 @@ use koteli_core::tool::{AgentToolRuntime, Tool, ToolDef, TurnTransaction};
 use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellMode, OciSandboxRunner};
 use koteli_infrastructure::repository::{FilesystemRepository, WorkingTreeRepository};
 use koteli_infrastructure::tools::{
-    AgentIgnorePolicy, AgentIgnoreRepository, WebFetch, WebSearch, WorkspaceBash,
+    AgentIgnorePolicy, AgentIgnoreRepository, CommandTool, CommandToolConfig, WebFetch, WebSearch,
+    WorkspaceBash, WorkspaceExecutor,
 };
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::task::ToolPermissions;
@@ -83,12 +84,19 @@ pub(crate) struct TurnWorkspace {
     tools: Vec<Arc<dyn Tool>>,
     overlay: Arc<WorkspaceRepository>,
     policy: Arc<AgentIgnorePolicy>,
+    /// The executor behind this turn's `bash`, when the turn has one.
+    shell: Option<Arc<WorkspaceExecutor>>,
 }
 
 impl TurnWorkspace {
     /// The overlay this turn's file and shell tools write into.
     pub(crate) fn overlay(&self) -> &Arc<WorkspaceRepository> {
         &self.overlay
+    }
+
+    /// The executor this turn's `bash` runs on, or `None` without `bash`.
+    pub(crate) fn shell(&self) -> Option<&Arc<WorkspaceExecutor>> {
+        self.shell.as_ref()
     }
 
     /// Offer `tool` in this turn as well.
@@ -133,6 +141,44 @@ pub(crate) struct UndoTarget {
     pub root: std::path::PathBuf,
     /// Whether the turn delegated a coding task, asked at commit.
     pub delegated: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+/// Every built-in tool name a daemon turn can be offered.
+///
+/// WHY a list: an operator's `[[command_tool]]` must not shadow one of
+/// these, and a test keeps it equal to what composition can produce.
+pub const BUILT_IN_TURN_TOOLS: &[&str] = &[
+    "read_file",
+    "search_files",
+    "grep_code",
+    "data_analyze",
+    "edit_file",
+    "write_file",
+    "web_search",
+    "web_fetch",
+    "bash",
+    "find_symbol",
+    "find_references",
+    "call_graph",
+    "describe_image",
+    "create_image",
+    "run_coding_task",
+];
+
+/// The operator's command tools for a turn, offered only when the turn has
+/// `bash`: they run a program on the same runner, which is what `bash`
+/// grants.
+pub(crate) fn command_turn_tools(
+    shell: Option<&Arc<WorkspaceExecutor>>,
+    configs: &[CommandToolConfig],
+) -> Vec<Arc<dyn Tool>> {
+    let Some(shell) = shell else {
+        return Vec::new();
+    };
+    configs
+        .iter()
+        .map(|config| Arc::new(CommandTool::new(config.clone(), shell.clone())) as Arc<dyn Tool>)
+        .collect()
 }
 
 /// One tool a chat turn may be offered, in composition order.
@@ -227,6 +273,7 @@ pub(crate) fn turn_workspace(
     if has(TurnTool::WebSearch) {
         tools.extend(web_tools(true, web_cache_dir));
     }
+    let mut shell = None;
     if permissions.bash {
         match shell_mode {
             AgentShellMode::Disabled => {
@@ -243,21 +290,34 @@ pub(crate) fn turn_workspace(
                 })?;
                 let runner = OciSandboxRunner::detect(config)
                     .map_err(|error| ToolSetupError::Sandbox(error.to_string()))?;
+                shell = Some(WorkspaceExecutor::oci(
+                    workspace.clone(),
+                    policy.clone(),
+                    runner.clone(),
+                ));
                 tools.push(Arc::new(WorkspaceBash::new(
                     workspace.clone(),
                     policy.clone(),
                     runner,
                 )));
             }
-            AgentShellMode::TransactionalHost => tools.push(Arc::new(
-                WorkspaceBash::untrusted_host(workspace.clone(), policy.clone()),
-            )),
+            AgentShellMode::TransactionalHost => {
+                shell = Some(WorkspaceExecutor::untrusted_host(
+                    workspace.clone(),
+                    policy.clone(),
+                ));
+                tools.push(Arc::new(WorkspaceBash::untrusted_host(
+                    workspace.clone(),
+                    policy.clone(),
+                )));
+            }
         }
     }
     Ok(TurnWorkspace {
         tools,
         overlay: workspace,
         policy,
+        shell: shell.map(Arc::new),
     })
 }
 
@@ -589,6 +649,72 @@ mod tests {
 
         assert_eq!(graph_tools(true), 3);
         assert_eq!(graph_tools(false), 0, "the index reads the project");
+    }
+
+    #[test]
+    fn built_in_names_are_every_tool_a_daemon_turn_can_offer() {
+        let mut composable: Vec<String> = planned_names(
+            ToolPermissions {
+                read: true,
+                write: true,
+                bash: true,
+                web: true,
+            },
+            AgentShellMode::TransactionalHost,
+        );
+        composable.extend(
+            crate::code_graph::definitions()
+                .into_iter()
+                .map(|def| def.name),
+        );
+        composable.push(image::definition().name);
+        composable.push("create_image".into());
+        composable.push(coding_task::CODING_TASK_TOOL.to_owned());
+        composable.sort();
+        let mut listed: Vec<String> = BUILT_IN_TURN_TOOLS
+            .iter()
+            .map(|name| (*name).into())
+            .collect();
+        listed.sort();
+
+        assert_eq!(listed, composable);
+    }
+
+    #[test]
+    fn command_tools_come_only_with_bash() {
+        let root = tempfile::tempdir().unwrap();
+        let configs = [CommandToolConfig {
+            name: "convert_units".into(),
+            description: "Convert units.".into(),
+            program: "python3".into(),
+            args: vec!["{value}".into()],
+            parameters: [("value".to_owned(), "A quantity".to_owned())].into(),
+            timeout_secs: None,
+            destructive: None,
+        }];
+        let offered = |bash| {
+            let workspace = turn_workspace(
+                &root.path().to_string_lossy(),
+                ToolPermissions {
+                    read: true,
+                    write: true,
+                    bash,
+                    web: false,
+                },
+                AgentShellMode::TransactionalHost,
+                None,
+                ChatWorkspaceStore::WorkingTreeOnly,
+                None,
+            )
+            .unwrap();
+            command_turn_tools(workspace.shell(), &configs)
+                .iter()
+                .map(|tool| tool.def().name)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(offered(true), ["convert_units"]);
+        assert!(offered(false).is_empty());
     }
 
     #[test]

@@ -34,7 +34,9 @@ use tracing::warn;
 
 use crate::ApplicationBehaviorFactory;
 use crate::chat_tools::image;
-use crate::chat_tools::{ChatWorkspaceStore, TurnWorkspace, UndoTarget, turn_workspace};
+use crate::chat_tools::{
+    ChatWorkspaceStore, TurnWorkspace, UndoTarget, command_turn_tools, turn_workspace,
+};
 use crate::chat_undo::UndoStore;
 use crate::code_graph::{self, CodeGraphService};
 use crate::daemon::EventService;
@@ -42,6 +44,7 @@ use crate::protocol_conversion::{
     chat_failure_from_core, chat_message_to_core, chat_request_to_core, chat_response_from_core,
     chat_stream_delta_from_core, failed_turn_to_core,
 };
+use koteli_infrastructure::tools::CommandToolConfig;
 
 /// Describe an agent turn as the completion request it stands in for.
 ///
@@ -139,6 +142,8 @@ pub struct AgentWorkspaceSettings {
     /// The configured `[image]` endpoint, or `None` when `create_image` is
     /// not offered.
     pub image_generation: Option<image::ImageGeneration>,
+    /// The operator's `[[command_tool]]` entries, already validated.
+    pub command_tools: Vec<CommandToolConfig>,
 }
 
 /// Resolve the workspace an agent turn asked for, refusing anything outside
@@ -429,9 +434,11 @@ impl ChatService {
             workspace.overlay().clone(),
             self.workspace.image_generation.as_ref(),
         );
+        let command_tools = command_turn_tools(workspace.shell(), &self.workspace.command_tools);
         let workspace = image_tool
             .into_iter()
             .chain(create_tool)
+            .chain(command_tools)
             .fold(workspace, TurnWorkspace::with_tool);
         let delegated = coding_task::DelegatedWork::default();
         let progress = coding_task::ProgressSink::default();
