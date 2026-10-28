@@ -8,7 +8,7 @@
 
 use koteli_shared::task::Task;
 
-use crate::task_policy::{self, Coupling, ExecutionShape, ModeDecision};
+use crate::task_policy::{self, Coupling, ExecutionShape, GatewayAnswer, ModeDecision};
 
 /// What runs a task: the mode decision and the steps that carry it out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,8 +37,18 @@ impl ExecutionPlan {
 /// A plan the decision runs on a worker has one step with every target;
 /// otherwise each group of coupled targets is its own step.
 pub fn compile(task: &Task, coupling: &Coupling) -> ExecutionPlan {
-    let decision = task_policy::decide(task, coupling);
-    let groups = task_policy::target_groups(task, coupling);
+    compile_with_answer(task, coupling, None)
+}
+
+/// [`compile`], with the LLM gateway's answer to an incomplete coupling.
+pub fn compile_with_answer(
+    task: &Task,
+    coupling: &Coupling,
+    answer: Option<&GatewayAnswer>,
+) -> ExecutionPlan {
+    let decision = task_policy::decide_with_answer(task, coupling, answer);
+    let answered = task_policy::answered_coupling(coupling, answer);
+    let groups = task_policy::target_groups(task, answered.as_ref().unwrap_or(coupling));
     let steps = match decision.runs_as {
         ExecutionShape::Worker => vec![PlanStep {
             writes: groups.into_iter().flatten().collect(),
@@ -54,8 +64,8 @@ pub fn compile(task: &Task, coupling: &Coupling) -> ExecutionPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task_policy::ExecutionMode;
-    use crate::task_policy::tests::{coupled, task};
+    use crate::task_policy::tests::{answer, coupled, task};
+    use crate::task_policy::{ExecutionMode, Uncertainty};
 
     fn writes(plan: &ExecutionPlan) -> Vec<Vec<&str>> {
         plan.steps
@@ -102,5 +112,20 @@ mod tests {
 
         assert_eq!(writes(&plan), vec![vec!["docs/a.md"], vec!["docs/b.md"]]);
         assert!(!plan.decision.unresolved.is_empty());
+    }
+
+    #[test]
+    fn a_gateway_answer_groups_the_steps_of_an_unknown_coupling() {
+        let plan = compile_with_answer(
+            &task(&["docs/c.md", "docs/b.md", "docs/a.md"]),
+            &Coupling::unknown(),
+            Some(&answer(&[&["docs/c.md", "docs/a.md"]], Uncertainty::Low)),
+        );
+
+        assert_eq!(
+            writes(&plan),
+            vec![vec!["docs/a.md", "docs/c.md"], vec!["docs/b.md"]]
+        );
+        assert!(plan.decision.unresolved.is_empty());
     }
 }

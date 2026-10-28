@@ -4,7 +4,7 @@
 //! slice AO2): rules over the task's brief and its structure pick an
 //! execution mode and the shape that runs it today. The same task and
 //! structure always get the same decision. What the rules cannot settle is
-//! recorded as unresolved, for an LLM gateway to answer later, never guessed.
+//! recorded as unresolved, for the LLM gateway to answer, never guessed.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -88,6 +88,10 @@ pub enum PolicyReason {
     SeparableGroups(usize),
     /// The mode is not built yet; the decision runs on the nearest shape.
     ModeNotBuilt(ExecutionMode),
+    /// The task is one step of its parent's plan, which already grouped it.
+    ParentPlanStep,
+    /// The LLM gateway's grouping completed an unknown coupling.
+    GatewayGrouped,
 }
 
 impl fmt::Display for PolicyReason {
@@ -98,6 +102,8 @@ impl fmt::Display for PolicyReason {
             Self::HighRisk => f.write_str("high risk"),
             Self::SeparableGroups(count) => write!(f, "{count} separable groups"),
             Self::ModeNotBuilt(mode) => write!(f, "{} is not built yet", mode.as_str()),
+            Self::ParentPlanStep => f.write_str("a step of its parent's plan"),
+            Self::GatewayGrouped => f.write_str("the LLM gateway grouped the targets"),
         }
     }
 }
@@ -126,14 +132,113 @@ pub struct ModeDecision {
     pub unresolved: Vec<Unresolved>,
 }
 
+/// How sure the LLM gateway is of its answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Uncertainty {
+    Low,
+    Medium,
+    High,
+}
+
+impl Uncertainty {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+}
+
+/// The LLM gateway's structured answer to a decision's unresolved questions.
+///
+/// Input to the policy, never a decision: only `groups` changes routing, and
+/// only by joining the task's own targets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GatewayAnswer {
+    /// Targets that must change together; a target in no group is
+    /// independent of the others.
+    pub groups: Vec<Vec<String>>,
+    pub uncertainty: Uncertainty,
+    pub rationale: String,
+    /// The mode the model would pick; recorded, never applied.
+    pub recommended_mode: Option<ExecutionMode>,
+    pub missing_information: Vec<String>,
+}
+
+impl GatewayAnswer {
+    /// Whether the policy uses this answer to complete `coupling`.
+    ///
+    /// WHY not on high uncertainty: a guess the model itself doubts must not
+    /// settle what the rules could not.
+    pub fn accepted_for(&self, coupling: &Coupling) -> bool {
+        !coupling.complete && self.uncertainty != Uncertainty::High
+    }
+
+    /// `coupling` completed by this answer's groups.
+    ///
+    /// WHY only added edges: the answer can join targets the analysis did
+    /// not see coupled, never split ones it did.
+    fn complete(&self, coupling: &Coupling) -> Coupling {
+        let mut edges = coupling.edges.clone();
+        // WHY every pair: a path outside the task joins nothing, so it must
+        // not break the chain between the task's targets around it.
+        for group in &self.groups {
+            for (position, first) in group.iter().enumerate() {
+                edges.extend(group[position + 1..].iter().map(|second| CallEdge {
+                    caller: first.clone(),
+                    callee: second.clone(),
+                }));
+            }
+        }
+        Coupling {
+            edges,
+            complete: true,
+        }
+    }
+}
+
 /// Decide how `task` is executed, given how its targets are coupled.
 ///
-/// The first matching rule wins: a single target, then targets that all
-/// form one coupled group, run on one worker; a high-risk task asks for Full
-/// Orchestrated; any other multi-target task is Small Multi-Agent. File
-/// counts only tell one target from several — they never pick between the
-/// multi-agent modes.
+/// The first matching rule wins: a step of a parent's plan, a single target,
+/// then targets that all form one coupled group, run on one worker; a
+/// high-risk task asks for Full Orchestrated; any other multi-target task is
+/// Small Multi-Agent. File counts only tell one target from several — they
+/// never pick between the multi-agent modes.
 pub fn decide(task: &Task, coupling: &Coupling) -> ModeDecision {
+    decide_with_answer(task, coupling, None)
+}
+
+/// [`decide`], with the LLM gateway's answer to an incomplete coupling.
+pub fn decide_with_answer(
+    task: &Task,
+    coupling: &Coupling,
+    answer: Option<&GatewayAnswer>,
+) -> ModeDecision {
+    // WHY first: the parent's plan grouped this task's targets; deciding
+    // again, on a changed index or a different gateway answer, could split
+    // a group that must change together.
+    if task.parent.is_some() {
+        return single(PolicyReason::ParentPlanStep);
+    }
+    match answered_coupling(coupling, answer) {
+        Some(answered) => {
+            let mut decision = rules(task, &answered);
+            decision.reasons.push(PolicyReason::GatewayGrouped);
+            decision
+        }
+        None => rules(task, coupling),
+    }
+}
+
+/// `coupling` completed by `answer`, when the policy accepts the answer.
+pub fn answered_coupling(coupling: &Coupling, answer: Option<&GatewayAnswer>) -> Option<Coupling> {
+    answer
+        .filter(|answer| answer.accepted_for(coupling))
+        .map(|answer| answer.complete(coupling))
+}
+
+fn rules(task: &Task, coupling: &Coupling) -> ModeDecision {
     let groups = target_groups(task, coupling);
     let targets: usize = groups.iter().map(Vec::len).sum();
     if targets < 2 {
@@ -357,6 +462,92 @@ pub(crate) mod tests {
         assert_eq!(decision.mode, ExecutionMode::SmallMultiAgent);
         assert_eq!(decision.runs_as, ExecutionShape::Coordinator);
         assert_eq!(decision.unresolved, vec![Unresolved::CouplingUnknown]);
+    }
+
+    pub(crate) fn answer(groups: &[&[&str]], uncertainty: Uncertainty) -> GatewayAnswer {
+        GatewayAnswer {
+            groups: groups
+                .iter()
+                .map(|group| group.iter().map(|&path| path.to_owned()).collect())
+                .collect(),
+            uncertainty,
+            rationale: "they share a heading".into(),
+            recommended_mode: None,
+            missing_information: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_gateway_answer_joins_targets_and_settles_unknown_coupling() {
+        let targets = task(&["docs/a.md", "docs/b.md", "docs/c.md"]);
+
+        // `docs/x.md` is no target; it must not break the group around it.
+        let decision = decide_with_answer(
+            &targets,
+            &Coupling::unknown(),
+            Some(&answer(
+                &[&["docs/c.md", "docs/x.md", "docs/a.md"]],
+                Uncertainty::Medium,
+            )),
+        );
+
+        assert_eq!(decision.mode, ExecutionMode::SmallMultiAgent);
+        assert_eq!(
+            decision.reasons,
+            vec![
+                PolicyReason::SeparableGroups(2),
+                PolicyReason::GatewayGrouped
+            ]
+        );
+        assert!(decision.unresolved.is_empty());
+
+        let all = decide_with_answer(
+            &targets,
+            &Coupling::unknown(),
+            Some(&answer(
+                &[&["docs/a.md", "docs/b.md", "docs/c.md"]],
+                Uncertainty::Low,
+            )),
+        );
+        assert_eq!(all.mode, ExecutionMode::Single);
+        assert_eq!(
+            all.reasons,
+            vec![
+                PolicyReason::AllTargetsCoupled,
+                PolicyReason::GatewayGrouped
+            ]
+        );
+    }
+
+    #[test]
+    fn a_doubtful_answer_or_a_complete_coupling_ignores_the_gateway() {
+        let targets = task(&["docs/a.md", "docs/b.md"]);
+        let doubtful = answer(&[&["docs/a.md", "docs/b.md"]], Uncertainty::High);
+
+        assert_eq!(
+            decide_with_answer(&targets, &Coupling::unknown(), Some(&doubtful)),
+            decide(&targets, &Coupling::unknown())
+        );
+
+        let sure = answer(&[&["src/a.rs", "src/b.rs"]], Uncertainty::Low);
+        let sources = task(&["src/a.rs", "src/b.rs"]);
+        assert_eq!(
+            decide_with_answer(&sources, &coupled(&[]), Some(&sure)),
+            decide(&sources, &coupled(&[]))
+        );
+    }
+
+    #[test]
+    fn a_step_of_a_parent_plan_runs_on_one_worker() {
+        let mut child = task(&["docs/a.md", "docs/b.md"]);
+        child.parent = Some(TaskId::new());
+
+        let decision = decide(&child, &Coupling::unknown());
+
+        assert_eq!(decision.mode, ExecutionMode::Single);
+        assert_eq!(decision.runs_as, ExecutionShape::Worker);
+        assert_eq!(decision.reasons, vec![PolicyReason::ParentPlanStep]);
+        assert!(decision.unresolved.is_empty());
     }
 
     #[test]
