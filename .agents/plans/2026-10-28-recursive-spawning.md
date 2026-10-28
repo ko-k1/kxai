@@ -1,6 +1,6 @@
 # Workers spawn bounded sub-agents (Roadmap 4.1)
 
-Status: draft — 2026-10-28
+Status: on hold — 2026-10-28 (after ADR-0013 AO4; see the progress log)
 
 ## Goal
 
@@ -102,3 +102,9 @@ None for R1. R2 adds a config section (compatible, optional).
 
 - 2026-10-28 — drafted after the agent-inspect PR. Next: agreement on the
   three decisions.
+- 2026-10-28 — on hold: the owner adopted adaptive orchestration
+  ([ADR-0013](../../docs/adr/0013-adaptive-orchestration.md)). Specialists
+  may spawn only with an explicit `spawn:` grant, and the system compiles the
+  team, so R1 as drafted (every writing worker gets `spawn_subtask`) is
+  withdrawn. It resumes after AO4 (authority protocol) as a grant inside an
+  execution plan; the three decisions are asked again then.
