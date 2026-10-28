@@ -1,4 +1,4 @@
-use koteli_protocol::{TaskCheck, TaskSummary};
+use koteli_protocol::TaskSummary;
 use koteli_shared::id::TaskId;
 
 use crate::error::CliResult;
@@ -53,22 +53,6 @@ fn render_task_list(tasks: Vec<TaskSummary>) -> CliResult<String> {
     ))
 }
 
-/// The longest check message the status table shows.
-const CHECK_MESSAGE_MAX_CHARS: usize = 200;
-
-/// A check's status row value: its status and, when it has one, its
-/// message, cut to [`CHECK_MESSAGE_MAX_CHARS`].
-fn check_value(check: &TaskCheck) -> String {
-    let Some(message) = check.message.as_deref() else {
-        return check.status.clone();
-    };
-    let mut cut: String = message.chars().take(CHECK_MESSAGE_MAX_CHARS).collect();
-    if cut.len() < message.len() {
-        cut.push('…');
-    }
-    format!("{} ({})", check.status, cut.replace('\n', " "))
-}
-
 pub(super) async fn task_status(
     gateway: &mut impl TaskGateway,
     task_id: &TaskId,
@@ -78,6 +62,7 @@ pub(super) async fn task_status(
     if output == OutputFormat::Json {
         return format::render_json(&summary);
     }
+    let risk = summary.risk_label().to_owned();
     let verification = summary.verification_label().to_owned();
     let mut rows = vec![
         vec!["Task ID".into(), summary.id],
@@ -92,15 +77,14 @@ pub(super) async fn task_status(
             "Parent".into(),
             summary.parent_id.unwrap_or_else(|| "-".into()),
         ],
-        // WHY "low" for none: the daemon names a risk only above low.
-        vec!["Risk".into(), summary.risk.unwrap_or_else(|| "low".into())],
+        vec!["Risk".into(), risk],
         vec!["Verification".into(), verification],
     ];
     rows.extend(
         summary
             .checks
             .iter()
-            .map(|check| vec![format!("Check {}", check.name), check_value(check)]),
+            .map(|check| vec![format!("Check {}", check.name), check.line()]),
     );
     Ok(format::render_table(&["Field", "Value"], &rows))
 }
@@ -141,6 +125,7 @@ pub(super) async fn retry_task(
 #[cfg(test)]
 mod tests {
     use async_trait::async_trait;
+    use koteli_protocol::TaskCheck;
 
     use crate::error::CliError;
 

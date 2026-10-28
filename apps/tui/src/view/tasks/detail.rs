@@ -11,21 +11,30 @@ use crate::app::App;
 use crate::model::Mode;
 use crate::theme::*;
 
-pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
-    let chunks = Layout::default()
-        .direction(Direction::Vertical)
-        .constraints([Constraint::Length(6), Constraint::Min(1)])
-        .margin(1)
-        .split(area);
+/// The most check lines the info block shows; the rest are counted.
+const MAX_CHECK_LINES: usize = 8;
 
+pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
     let task = match &app.mode {
         Mode::TaskDetail(id) => app.task.list.detail_task(id),
         _ => None,
     };
+    let info_lines = task.as_ref().map_or(1, |task| {
+        5 + task.checks.len().min(MAX_CHECK_LINES)
+            + usize::from(task.checks.len() > MAX_CHECK_LINES)
+    });
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(info_lines as u16 + 2),
+            Constraint::Min(1),
+        ])
+        .margin(1)
+        .split(area);
 
     if let Some(ref task) = task {
         let state_style = state_color(&task.state);
-        let info = vec![
+        let mut info = vec![
             Line::from(vec![
                 Span::styled("ID: ", Style::default().fg(theme().muted)),
                 Span::raw(&task.id),
@@ -50,7 +59,39 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
                 Span::styled("Created: ", Style::default().fg(theme().muted)),
                 Span::raw(&task.created_at),
             ]),
+            // WHY: the system's evidence, as `koteli-cli task status` shows
+            // it (ADR-0013, AO5).
+            Line::from(vec![
+                Span::styled("Risk: ", Style::default().fg(theme().muted)),
+                Span::raw(task.risk_label()),
+                Span::raw("  "),
+                Span::styled("Verification: ", Style::default().fg(theme().muted)),
+                Span::styled(
+                    task.verification_label(),
+                    Style::default().add_modifier(Modifier::BOLD),
+                ),
+            ]),
         ];
+        info.extend(task.checks.iter().take(MAX_CHECK_LINES).map(|check| {
+            let color = match check.status.as_str() {
+                "passed" => theme().success,
+                "failed" => theme().error,
+                _ => theme().muted,
+            };
+            Line::from(vec![
+                Span::styled(
+                    format!("  {}: ", check.name),
+                    Style::default().fg(theme().muted),
+                ),
+                Span::styled(check.line(), Style::default().fg(color)),
+            ])
+        }));
+        if task.checks.len() > MAX_CHECK_LINES {
+            info.push(Line::from(Span::styled(
+                format!("  … {} more checks", task.checks.len() - MAX_CHECK_LINES),
+                Style::default().fg(theme().muted),
+            )));
+        }
 
         let info_block = Block::default()
             .borders(Borders::ALL)
@@ -119,4 +160,65 @@ pub fn draw_task_detail(f: &mut Frame, area: Rect, app: &App) {
         Paragraph::new(Text::from(event_lines)).block(events_block),
         chunks[1],
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use koteli_protocol::{TaskCheck, TaskSummary};
+    use koteli_shared::id::TaskId;
+    use ratatui::{Terminal, backend::TestBackend};
+
+    use super::*;
+
+    #[test]
+    fn the_detail_shows_the_system_evidence() {
+        let mut app = App::new_disconnected();
+        let id = TaskId::new();
+        let check = |name: &str, status: &str, message: Option<&str>| TaskCheck {
+            name: name.into(),
+            status: status.into(),
+            message: message.map(Into::into),
+        };
+        app.task.list.tasks = vec![TaskSummary {
+            id: id.to_string(),
+            description: "expire sessions".into(),
+            kind: "implement".into(),
+            state: "Merged".into(),
+            risk: Some("high".into()),
+            verification: Some("PARTIAL".into()),
+            checks: vec![
+                check("Syntax", "passed", None),
+                check(
+                    "TypeCheck",
+                    "skipped",
+                    Some("no materialized project checkout"),
+                ),
+            ],
+            ..Default::default()
+        }];
+        app.mode = Mode::TaskDetail(id);
+        let mut terminal = Terminal::new(TestBackend::new(100, 24)).unwrap();
+
+        // WHY the returned frame: the backend buffer can keep stale
+        // symbols a real diff would resend (L4).
+        let frame = terminal
+            .draw(|f| draw_task_detail(f, f.area(), &app))
+            .unwrap();
+        let text: String = (0..24)
+            .map(|y| {
+                (0..100)
+                    .map(|x| frame.buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect();
+
+        assert!(text.contains("Risk: high  Verification: PARTIAL"), "{text}");
+        assert!(text.contains("Syntax: passed"), "{text}");
+        assert!(
+            text.contains("TypeCheck: skipped (no materialized project checkout)"),
+            "{text}"
+        );
+        assert!(text.contains(" Events "), "{text}");
+    }
 }

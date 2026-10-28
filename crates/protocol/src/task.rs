@@ -33,6 +33,27 @@ mod tests {
     }
 
     #[test]
+    fn a_check_reads_as_one_line_its_message_cut() {
+        let check = |message: Option<&str>| TaskCheck {
+            name: "TypeCheck".into(),
+            status: "failed".into(),
+            message: message.map(Into::into),
+        };
+
+        assert_eq!(check(None).line(), "failed");
+        assert_eq!(
+            check(Some("error[E0425]\n --> src/a.rs:2:15")).line(),
+            "failed (error[E0425]  --> src/a.rs:2:15)"
+        );
+        let long = check(Some(&"x".repeat(CHECK_MESSAGE_MAX_CHARS + 1))).line();
+        assert_eq!(
+            long,
+            format!("failed ({}…)", "x".repeat(CHECK_MESSAGE_MAX_CHARS))
+        );
+        assert_eq!(summary("task-1", None).risk_label(), "low");
+    }
+
+    #[test]
     fn a_task_summary_carries_the_system_evidence() {
         let summary = TaskSummary {
             risk: Some("high".into()),
@@ -161,7 +182,31 @@ pub struct TaskCheck {
     pub message: Option<String>,
 }
 
+/// The longest check message a client shows.
+pub const CHECK_MESSAGE_MAX_CHARS: usize = 200;
+
+impl TaskCheck {
+    /// How every client shows the check: its status and, when it has one,
+    /// its message on one line, cut to [`CHECK_MESSAGE_MAX_CHARS`].
+    pub fn line(&self) -> String {
+        let Some(message) = self.message.as_deref() else {
+            return self.status.clone();
+        };
+        let mut cut: String = message.chars().take(CHECK_MESSAGE_MAX_CHARS).collect();
+        if cut.len() < message.len() {
+            cut.push('…');
+        }
+        format!("{} ({})", self.status, cut.replace('\n', " "))
+    }
+}
+
 impl TaskSummary {
+    /// The risk level, `low` when the daemon named none (it names only
+    /// higher ones).
+    pub fn risk_label(&self) -> &str {
+        self.risk.as_deref().unwrap_or("low")
+    }
+
     /// Display category of [`Self::state`].
     pub fn state_category(&self) -> TaskStateCategory {
         TaskStateCategory::from_state(&self.state)
