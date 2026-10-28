@@ -317,7 +317,8 @@ pub(crate) fn map_runtime_error(operation: &str, error: RuntimeError) -> DaemonA
         | RuntimeError::TaskAlreadyTerminal { .. }
         | RuntimeError::CommitInProgress(_)
         | RuntimeError::InvalidChildOwner { .. }
-        | RuntimeError::ChildTaskHasDependencies(_) => {
+        | RuntimeError::ChildTaskHasDependencies(_)
+        | RuntimeError::ChildOutsideAuthority { .. } => {
             DaemonApplicationError::InvalidInput(error.to_string())
         }
         RuntimeError::Unavailable

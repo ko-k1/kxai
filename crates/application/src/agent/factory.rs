@@ -10,7 +10,10 @@ use koteli_agents::{
     build_code_system_prompt,
 };
 use koteli_core::agent::{AgentBehavior, AgentProfile, BehaviorCreationError, BehaviorFactory};
+use koteli_core::authority::Authority;
+use koteli_core::event::EventBus;
 use koteli_core::execution_plan::{self, ExecutionPlan};
+use koteli_core::message::Mailbox;
 use koteli_core::model::SamplingBackend;
 use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
@@ -205,24 +208,26 @@ impl ApplicationBehaviorFactory {
             gateway = %gateway,
             "execution plan compiled"
         );
+        // WHY the factory: it is the system policy's composition root, so
+        // the grants come from the plan, never from the agent itself.
+        let authority = Authority::compile(task, &plan, agent_id);
         if plan.runs_as() == ExecutionShape::Coordinator {
             let runtime = self
                 .runtime
                 .get()
                 .cloned()
                 .ok_or(ApplicationBehaviorCreationError::RuntimeNotInstalled)?;
-            return Ok(Box::new(CoordinatorAgent::new(
-                task.clone(),
-                &plan,
-                agent_id,
-                runtime,
-            )?));
+            let coordinator = CoordinatorAgent::new(task.clone(), &plan, agent_id, runtime)?;
+            return Ok(Box::new(Authorized {
+                inner: Box::new(coordinator),
+                authority,
+            }));
         }
 
         let resolved = self
             .resolve_chat_backend(task.agent_profile.as_deref())
             .await?;
-        let prepared = prepare_code_repository(self.repository.clone(), task, agent_id);
+        let prepared = prepare_code_repository(self.repository.clone(), task, &authority);
         let system_prompt = resolved
             .prompt
             .unwrap_or_else(|| build_code_system_prompt(&task.target_paths()));
@@ -238,7 +243,10 @@ impl ApplicationBehaviorFactory {
             Some(code_map) => input.with_code_map(code_map),
             None => input,
         };
-        Ok(Box::new(self.code_behaviors.create(input).await?))
+        Ok(Box::new(Authorized {
+            inner: Box::new(self.code_behaviors.create(input).await?),
+            authority,
+        }))
     }
 
     /// The execution plan for `task`, with its targets' coupling taken from
@@ -339,6 +347,28 @@ impl ApplicationBehaviorFactory {
     }
 }
 
+/// A behavior with the authority the factory compiled for it, which the
+/// runtime registers and enforces.
+struct Authorized {
+    inner: Box<dyn AgentBehavior>,
+    authority: Authority,
+}
+
+#[async_trait]
+impl AgentBehavior for Authorized {
+    async fn execute(
+        &self,
+        mailbox: &mut Mailbox,
+        bus: &EventBus,
+    ) -> Result<koteli_core::agent::AgentOutput, koteli_shared::error::SystemError> {
+        self.inner.execute(mailbox, bus).await
+    }
+
+    fn authority(&self) -> Option<&Authority> {
+        Some(&self.authority)
+    }
+}
+
 /// What the LLM gateway contributed to a plan, for the daemon log.
 enum GatewayOutcome {
     /// The rules settled the decision.
@@ -390,6 +420,7 @@ impl BehaviorFactory for ApplicationBehaviorFactory {
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
+    use koteli_core::authority::Role;
     use koteli_core::event::EventBus;
     use koteli_core::runtime::Runtime;
     use koteli_core::scheduler::Scheduler;
@@ -433,6 +464,11 @@ mod tests {
             session: None,
             parent: None,
         }
+    }
+
+    fn authority_of(task: &Task) -> Authority {
+        let plan = execution_plan::compile(task, &Coupling::unknown());
+        Authority::compile(task, &plan, AgentId::new())
     }
 
     fn factory(
@@ -641,6 +677,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn every_behavior_carries_the_authority_its_plan_compiles() {
+        let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+        let factory = factory(repository.clone(), HashMap::new());
+        let runtime = runtime_for(factory.clone(), repository);
+        factory.install_runtime(runtime.handle()).unwrap();
+        let grants = |behavior: &dyn AgentBehavior| {
+            let authority = behavior
+                .authority()
+                .expect("the factory attaches authority");
+            let grants: Vec<String> = authority.grants.iter().map(ToString::to_string).collect();
+            (authority.role, grants)
+        };
+
+        let agent = AgentId::new();
+        let coordinator = factory
+            .create_application_behavior(&task(&["src/a.rs", "src/b.rs"]), agent)
+            .await
+            .unwrap();
+        assert_eq!(coordinator.authority().unwrap().agent, agent);
+        assert_eq!(
+            grants(coordinator.as_ref()),
+            (
+                Role::Manager,
+                vec![
+                    "read:**".to_owned(),
+                    "write:src/a.rs".into(),
+                    "write:src/b.rs".into(),
+                    "network".into(),
+                    "spawn:implementer".into(),
+                ]
+            )
+        );
+
+        let worker = factory
+            .create_application_behavior(&task(&["src/a.rs"]), AgentId::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            grants(worker.as_ref()),
+            (
+                Role::Implementer,
+                vec![
+                    "read:**".to_owned(),
+                    "write:src/a.rs".into(),
+                    "network".into()
+                ]
+            )
+        );
+    }
+
+    #[tokio::test]
     async fn coordinator_children_complete_with_a_single_runtime_worker() {
         let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
         let factory = factory(repository.clone(), HashMap::new());
@@ -745,7 +832,7 @@ mod tests {
         .with_code_graph(CodeGraphService::new(root.path().to_path_buf()));
         let task = task(&["src/lib.rs"]);
 
-        let prepared = prepare_code_repository(repository.clone(), &task, AgentId::new());
+        let prepared = prepare_code_repository(repository.clone(), &task, &authority_of(&task));
         // WHY staged, not on disk: a worker's edits stay in its private
         // overlay until the task merges, and its queries must still see them.
         prepared
@@ -770,7 +857,8 @@ fn helper() {}
 
         let mut blind = task.clone();
         blind.tool_permissions.read = false;
-        let blind_prepared = prepare_code_repository(repository.clone(), &blind, AgentId::new());
+        let blind_prepared =
+            prepare_code_repository(repository.clone(), &blind, &authority_of(&blind));
         let names = |tools: Vec<Arc<dyn koteli_core::tool::Tool>>| {
             tools.iter().map(|tool| tool.def().name).collect::<Vec<_>>()
         };

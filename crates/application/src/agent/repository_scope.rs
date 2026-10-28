@@ -2,12 +2,11 @@
 
 use std::sync::Arc;
 
+use koteli_core::authority::Authority;
 use koteli_core::repository::{Repository, WorkspaceRepository};
 use koteli_core::tool::Tool;
 use koteli_infrastructure::repository::CapabilityEnforcer;
-use koteli_shared::capability::{Action, Capability, ResourcePattern};
-use koteli_shared::id::AgentId;
-use koteli_shared::task::{ContextKind, Scope, Task};
+use koteli_shared::task::Task;
 
 pub(crate) struct PreparedCodeRepository {
     pub(crate) repository: Arc<dyn Repository>,
@@ -17,43 +16,19 @@ pub(crate) struct PreparedCodeRepository {
     pub(crate) workspace: Arc<WorkspaceRepository>,
 }
 
+/// The worker's repository, checked against the file grants of the
+/// `authority` the system compiled for it.
 pub(crate) fn prepare_code_repository(
     base: Arc<dyn Repository>,
     task: &Task,
-    agent_id: AgentId,
+    authority: &Authority,
 ) -> PreparedCodeRepository {
     let permissions = task.tool_permissions;
-    let mut capabilities: Vec<Capability> = task
-        .context_refs
-        .iter()
-        .filter(|context| matches!(context.kind, ContextKind::File))
-        .filter_map(|context| {
-            let mut actions = Vec::new();
-            if permissions.read {
-                actions.push(Action::Read);
-            }
-            if permissions.write && context.scope == Scope::ReadWrite {
-                actions.push(Action::Write);
-            }
-            (!actions.is_empty()).then(|| Capability {
-                resource: resource_pattern(&context.id),
-                actions,
-            })
-        })
-        .collect();
-
-    if permissions.read {
-        capabilities.push(Capability {
-            resource: ResourcePattern("**".into()),
-            actions: vec![Action::Read],
-        });
-    }
-
     let workspace = Arc::new(WorkspaceRepository::new(base));
     let repository: Arc<dyn Repository> = Arc::new(CapabilityEnforcer::new(
         workspace.clone() as Arc<dyn Repository>,
-        agent_id,
-        capabilities,
+        authority.agent,
+        authority.file_capabilities(),
     ));
     let writable_paths = if permissions.write {
         task.writable_paths()
@@ -69,23 +44,18 @@ pub(crate) fn prepare_code_repository(
     }
 }
 
-fn resource_pattern(id: &str) -> ResourcePattern {
-    if id == "." {
-        ResourcePattern("**".into())
-    } else if id.ends_with(['/', '\\']) {
-        ResourcePattern(format!("{id}*"))
-    } else {
-        ResourcePattern(id.to_string())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
+    use koteli_core::execution_plan;
     use koteli_core::repository::Repository;
+    use koteli_core::task_policy::Coupling;
     use koteli_infrastructure::repository::InMemoryRepository;
+    use koteli_shared::id::AgentId;
     use koteli_shared::id::TaskId;
-    use koteli_shared::task::{ContextRef, TaskBudget, TaskState, ToolPermissions};
+    use koteli_shared::task::{
+        ContextKind, ContextRef, Scope, TaskBudget, TaskState, ToolPermissions,
+    };
     use std::path::Path;
 
     use super::*;
@@ -122,15 +92,17 @@ mod tests {
         base.write_file(Path::new("src/lib.rs"), b"old")
             .await
             .unwrap();
+        let task = task(ToolPermissions {
+            read: false,
+            write: true,
+            bash: false,
+            web: true,
+        });
+        let plan = execution_plan::compile(&task, &Coupling::unknown());
         let prepared = prepare_code_repository(
             base,
-            &task(ToolPermissions {
-                read: false,
-                write: true,
-                bash: false,
-                web: true,
-            }),
-            AgentId::new(),
+            &task,
+            &Authority::compile(&task, &plan, AgentId::new()),
         );
 
         assert!(

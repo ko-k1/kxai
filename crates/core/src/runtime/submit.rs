@@ -45,6 +45,19 @@ impl Runtime {
                     .await;
                 return Err(error);
             };
+            // WHY the system checks, not the agent: an agent cannot widen
+            // its own grants by handing them to a child (ADR-0013).
+            let admitted = match self.agent_authority.read().await.get(&parent_agent) {
+                Some(authority) => authority.admits_child(&task, Utc::now()),
+                None => Err(AuthorityError::NoSpawnGrant(parent_agent)),
+            };
+            if let Err(source) = admitted {
+                let error = RuntimeError::ChildOutsideAuthority { task_id, source };
+                warn!(task = %task_id, parent = %parent_agent, %error, "child task refused");
+                self.publish_submission_failure(task_id, error.to_string())
+                    .await;
+                return Err(error);
+            }
             Some(parent_task)
         } else {
             None

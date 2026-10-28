@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::error::Error;
 use tokio::sync::mpsc;
 
+use crate::authority::Authority;
 use crate::event::EventBus;
 use crate::message::Mailbox;
 
@@ -112,6 +113,12 @@ pub trait AgentBehavior: Send + Sync {
         mailbox: &mut Mailbox,
         bus: &EventBus,
     ) -> Result<AgentOutput, SystemError>;
+
+    /// The authority the system compiled for this agent, which the runtime
+    /// enforces on the children it submits; `None` holds no spawn grant.
+    fn authority(&self) -> Option<&Authority> {
+        None
+    }
 }
 
 pub type BehaviorCreationError = Box<dyn Error + Send + Sync>;

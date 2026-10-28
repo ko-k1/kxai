@@ -22,6 +22,7 @@ impl Runtime {
             outcome_rx,
             tasks: Arc::new(RwLock::new(HashMap::new())),
             running_agents: Arc::new(RwLock::new(HashMap::new())),
+            agent_authority: Arc::new(RwLock::new(HashMap::new())),
             retry_counts: Arc::new(RwLock::new(HashMap::new())),
             agent_mailboxes: Arc::new(RwLock::new(HashMap::new())),
             task_started_at: HashMap::new(),
@@ -204,6 +205,7 @@ impl Runtime {
         }
 
         self.running_agents.write().await.clear();
+        self.agent_authority.write().await.clear();
         self.agent_mailboxes.write().await.clear();
         self.retry_counts.write().await.clear();
         self.task_started_at.clear();
