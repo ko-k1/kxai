@@ -51,12 +51,27 @@ fn missing_required_argument_uses_clap_invalid_input_exit() {
 #[test]
 fn unsupported_command_is_not_reported_as_success() {
     let output = binary()
-        .args(["agent", "inspect", "agent-placeholder"])
+        .args(["--output", "json", "chat"])
         .output()
         .unwrap();
 
     assert_eq!(output.status.code(), Some(4));
-    assert!(normalized(&output.stderr).contains("agent inspect is unsupported"));
+    assert!(normalized(&output.stderr).contains("does not support JSON output"));
+}
+
+#[test]
+fn agent_inspect_refuses_an_invalid_id_before_connecting() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = workspace_dir(directory.path());
+    let output = binary()
+        .current_dir(&workspace)
+        .envs(isolated_home(directory.path()))
+        .args(["agent", "inspect", "agent-placeholder"])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(2));
+    assert!(normalized(&output.stderr).contains("invalid agent id"));
 }
 
 #[test]

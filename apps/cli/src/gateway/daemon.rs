@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use koteli_client::{ClientError, DaemonClient, SubscriptionCheckpoint};
 use koteli_protocol::{
     ChatAgentConfirmParams, ChatAgentConfirmResult, ChatAgentStartParams, ChatSessionDelta,
-    ChatSessionStartResult, DaemonEndpoint, DaemonStatusResult, EventGapReason, ProtocolErrorCode,
-    SubscribeFilter, TaskSummary,
+    ChatSessionStartResult, DaemonEndpoint, DaemonStatusResult, EventGapReason, GraphNodeDetail,
+    ProtocolErrorCode, SubscribeFilter, TaskSummary,
 };
 use koteli_shared::id::{AgentId, TaskId};
 
@@ -161,6 +161,13 @@ impl AgentGateway for DaemonGateway {
     async fn kill_agent(&mut self, agent_id: &AgentId) -> CliResult<()> {
         self.client
             .kill_agent(agent_id)
+            .await
+            .map_err(map_request_error)
+    }
+
+    async fn inspect_agent(&mut self, agent_id: &AgentId) -> CliResult<GraphNodeDetail> {
+        self.client
+            .graph_node(agent_id, None)
             .await
             .map_err(map_request_error)
     }
