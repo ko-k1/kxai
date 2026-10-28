@@ -355,6 +355,19 @@ auto_compact_threshold = 80
 # base_url = "https://api.openai.com/v1"
 # model = "gpt-image-1"
 # api_key = "$env:OPENAI_API_KEY"
+
+# Operator-declared tools, offered to turns whose profile grants bash. The
+# model fills in the parameters; the program gets them as argv, with no shell.
+# [[command_tool]]
+# name = "convert_units"
+# description = "Convert a quantity between units."
+# program = "python3"                 # a bare program name, no path
+# args = ["scripts/convert.py", "{value}", "--to={unit}"]
+# timeout_secs = 30                   # default 60, at most 120
+# destructive = false                 # default true: each call is confirmed
+# [command_tool.parameters]
+# value = "The quantity, such as 12kg"
+# unit = "The unit to convert to"
 "#;
         match std::fs::write(&template_path, contents) {
             Ok(_) => tracing::info!(

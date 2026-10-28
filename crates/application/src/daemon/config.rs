@@ -6,6 +6,7 @@ pub use koteli_infrastructure::model::image::ImageGenerationConfig;
 use koteli_infrastructure::model::provider;
 pub use koteli_infrastructure::process::{AgentSandboxConfig, AgentShellConfig};
 use koteli_infrastructure::repository::RepositoryStoreConfig;
+pub use koteli_infrastructure::tools::CommandToolConfig;
 use koteli_shared::config_dir;
 use serde::Deserialize;
 
@@ -45,6 +46,8 @@ pub struct DaemonFileConfig {
     pub agent_shell: Option<AgentShellConfig>,
     /// Where `create_image` generates; without it the tool is not offered.
     pub image: Option<ImageGenerationConfig>,
+    /// Operator-declared tools, `[[command_tool]]`, offered to turns with `bash`.
+    pub command_tool: Option<Vec<CommandToolConfig>>,
     /// Run destructive tool calls without asking for confirmation first.
     pub allow_destructive: Option<bool>,
 }
@@ -73,6 +76,7 @@ impl fmt::Debug for DaemonFileConfig {
             .field("agent_sandbox", &self.agent_sandbox)
             .field("agent_shell", &self.agent_shell)
             .field("image", &self.image)
+            .field("command_tool", &self.command_tool)
             .finish()
     }
 }
@@ -136,6 +140,7 @@ pub struct ResolvedDaemonConfig {
     pub agent_sandbox: Option<AgentSandboxConfig>,
     pub agent_shell: Option<AgentShellConfig>,
     pub image: Option<ImageGenerationConfig>,
+    pub command_tools: Vec<CommandToolConfig>,
 }
 
 impl fmt::Debug for ResolvedDaemonConfig {
@@ -163,6 +168,7 @@ impl fmt::Debug for ResolvedDaemonConfig {
             .field("agent_sandbox", &self.agent_sandbox)
             .field("agent_shell", &self.agent_shell)
             .field("image", &self.image)
+            .field("command_tools", &self.command_tools)
             .finish()
     }
 }
@@ -362,6 +368,13 @@ pub fn resolve_daemon_config(
         ));
     }
 
+    let command_tools = file.command_tool.unwrap_or_default();
+    koteli_infrastructure::tools::validate_command_tools(
+        &command_tools,
+        crate::chat_tools::BUILT_IN_TURN_TOOLS,
+    )
+    .map_err(DaemonConfigError::Invalid)?;
+
     let repository_mode = overrides
         .repository_mode
         .or(file.repository_mode)
@@ -403,6 +416,7 @@ pub fn resolve_daemon_config(
         agent_sandbox: file.agent_sandbox,
         agent_shell: file.agent_shell,
         image: file.image,
+        command_tools,
     })
 }
 
@@ -555,6 +569,52 @@ mod tests {
         assert!(
             toml::from_str::<DaemonFileConfig>("[image]\nprovider = \"mock\"\nsize = 1").is_err()
         );
+    }
+
+    #[test]
+    fn command_tools_resolve_and_a_broken_one_stops_startup_naming_it() {
+        let resolve = |toml_text: &str| {
+            resolve_daemon_config(
+                DaemonConfigOverrides::default(),
+                toml::from_str(toml_text).unwrap(),
+                PathBuf::from("/p"),
+            )
+        };
+        let entry = |name: &str, args: &str| {
+            format!(
+                "[[command_tool]]\nname = \"{name}\"\ndescription = \"d\"\nprogram = \"python3\"\nargs = {args}\n[command_tool.parameters]\nvalue = \"v\"\n"
+            )
+        };
+
+        let resolved = resolve(&entry("convert_units", r#"["convert.py", "{value}"]"#)).unwrap();
+        assert_eq!(resolved.command_tools.len(), 1);
+        assert_eq!(resolved.command_tools[0].name, "convert_units");
+        assert!(
+            resolve_daemon_config(
+                DaemonConfigOverrides::default(),
+                DaemonFileConfig::default(),
+                PathBuf::from("/p"),
+            )
+            .unwrap()
+            .command_tools
+            .is_empty()
+        );
+
+        for (text, expected) in [
+            (
+                entry("bash", r#"["{value}"]"#),
+                "'bash': the name belongs to a built-in tool",
+            ),
+            (
+                entry("convert_units", r#"["{other}"]"#),
+                "'convert_units': {other} names no",
+            ),
+        ] {
+            let Err(DaemonConfigError::Invalid(reason)) = resolve(&text) else {
+                panic!("expected a startup error for {expected}");
+            };
+            assert!(reason.contains(expected), "{expected}: {reason}");
+        }
     }
 
     #[test]

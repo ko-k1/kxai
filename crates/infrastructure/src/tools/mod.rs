@@ -1,5 +1,6 @@
 //! Project-scoped tool adapters.
 
+mod command_tool;
 mod edit_fs;
 mod file_ops;
 mod grep;
@@ -12,6 +13,7 @@ mod web;
 mod workspace_bash;
 mod write_fs;
 
+pub use command_tool::{CommandTool, CommandToolConfig, validate_command_tools};
 pub use edit_fs::EditFile;
 pub use file_ops::ReadFile;
 pub use grep::GrepCode;
