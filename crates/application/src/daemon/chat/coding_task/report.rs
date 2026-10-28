@@ -211,12 +211,26 @@ pub(super) fn render(
 
     let children = settled.children();
     let mut sections = vec![headline, format!("Targets: {}", targets.join(", "))];
-    if risk.level > RiskLevel::Low {
-        sections.push(format!(
-            "Risk: {} ({})",
-            risk.level.as_str(),
-            risk_factors(risk, prefix)
-        ));
+    // WHY from the checks: only a high-risk change is reviewed or gated, so
+    // either one under a lower declared risk means its written files raised
+    // it (the workflow re-assesses them; the stored brief keeps the targets').
+    let raised = risk.level < RiskLevel::High
+        && (gate_of(settled).is_some() || decided(settled, REVIEW_CHECK).is_some());
+    if risk.level > RiskLevel::Low || raised {
+        let mut line = match risk.factors.is_empty() {
+            true => format!("Risk: {}", risk.level.as_str()),
+            false => format!(
+                "Risk: {} ({})",
+                risk.level.as_str(),
+                risk_factors(risk, prefix)
+            ),
+        };
+        if raised {
+            line.push_str(
+                "; the files the change wrote made it high-risk, so it was reviewed as one",
+            );
+        }
+        sections.push(line);
     }
     if let Some(plan) = &story.plan {
         sections.push(plan_line(plan, prefix));
@@ -457,7 +471,9 @@ fn verification_lines(
         ),
     }];
     if merged
-        && brief.risk.level == RiskLevel::High
+        // WHY the gate too: it is asked only for a high-risk change, and a
+        // change's written files can raise the risk its targets declared.
+        && (brief.risk.level == RiskLevel::High || gate.is_some())
         && verification.state < VerificationState::Verified
     {
         lines.push(match gate {

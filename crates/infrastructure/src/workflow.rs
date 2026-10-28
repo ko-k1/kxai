@@ -6,6 +6,7 @@ use koteli_core::completion_gate::{
     CompletionGate, GATE_CHECK, GateDecision, RefuseAll, needs_approval,
 };
 use koteli_core::repository::{Repository, enforce_task_scope};
+use koteli_core::task_risk::assess_changes;
 use koteli_core::validation::{
     ValidationPipeline, ValidationResult, ValidationStatus, WorkspaceView,
 };
@@ -78,6 +79,28 @@ impl TransactionalWorkflowDriver {
     }
 }
 
+/// `task` with its risk re-assessed from the paths `changes` write, when
+/// they add a factor; validation (and so the review) and the completion
+/// gate then judge the change by what it wrote, not only by its targets.
+/// The stored task keeps its declared brief.
+fn with_changed_risk(task: &Task, changes: &[FileChange]) -> Option<Task> {
+    let risk = assess_changes(task, changes.iter().map(|change| change.path.as_str()));
+    if risk == task.brief.risk {
+        return None;
+    }
+    if risk.level > task.brief.risk.level {
+        tracing::info!(
+            task = %task.id,
+            from = task.brief.risk.level.as_str(),
+            to = risk.level.as_str(),
+            "changed files raised the task's risk"
+        );
+    }
+    let mut reassessed = task.clone();
+    reassessed.brief.risk = risk;
+    Some(reassessed)
+}
+
 #[async_trait]
 impl WorkflowDriver for TransactionalWorkflowDriver {
     async fn complete_task(
@@ -90,6 +113,8 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
     ) -> Result<WorkflowResult, SystemError> {
         let workspace = WorkspaceView::try_new(changes).map_err(SystemError::Repository)?;
         enforce_task_scope(task, workspace.changes(), agent_id).map_err(SystemError::Repository)?;
+        let reassessed = with_changed_risk(task, workspace.changes());
+        let task = reassessed.as_ref().unwrap_or(task);
         let report = self.validation.validate(&workspace, task).await?;
         if !report.hashes_match(&workspace) {
             return Err(SystemError::Internal(
@@ -566,6 +591,69 @@ mod tests {
         };
         assert_eq!(gate.asked(), 0);
         assert!(checks.iter().all(|check| check.check_name != GATE_CHECK));
+    }
+
+    /// A task on the directory `src/`, assessed as delegation does.
+    fn broad() -> Task {
+        let mut task = task();
+        task.context_refs[0].id = "src/".into();
+        task.brief.risk = koteli_core::task_risk::assess(&task);
+        task
+    }
+
+    fn create(path: &str) -> Vec<FileChange> {
+        vec![FileChange {
+            path: path.into(),
+            old_hash: None,
+            new_content: b"new".to_vec(),
+            change_type: ChangeType::Create,
+        }]
+    }
+
+    async fn complete_broad(gate: Arc<ScriptedGate>, changes: Vec<FileChange>) -> WorkflowResult {
+        let driver = TransactionalWorkflowDriver::new(
+            baseline_repo().await,
+            Arc::new(BaselineValidationPipeline),
+        )
+        .with_gate(gate);
+        driver
+            .complete_task(
+                &broad(),
+                AgentId::new(),
+                SnapshotId::new(),
+                changes,
+                "reason".into(),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_broad_change_that_writes_a_high_risk_file_asks_the_gate() {
+        let gate = ScriptedGate::new(GateDecision::Approved {
+            by: "a human".into(),
+        });
+
+        let result = complete_broad(gate.clone(), create("src/auth/session.rs")).await;
+
+        assert!(matches!(result, WorkflowResult::Committed { .. }));
+        assert_eq!(
+            gate.asked(),
+            1,
+            "the written file made the change high-risk"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_broad_change_that_writes_plain_files_does_not_ask_the_gate() {
+        let gate = ScriptedGate::new(GateDecision::Refused {
+            reason: "denied".into(),
+        });
+
+        let result = complete_broad(gate.clone(), create("src/util.rs")).await;
+
+        assert!(matches!(result, WorkflowResult::Committed { .. }));
+        assert_eq!(gate.asked(), 0);
     }
 
     #[tokio::test]

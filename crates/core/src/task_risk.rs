@@ -64,6 +64,28 @@ pub fn assess(task: &Task) -> RiskAssessment {
     RiskAssessment::from_factors(factors)
 }
 
+/// Re-assess `task`'s declared risk with the paths its change wrote.
+///
+/// WHY: a directory target is only a broad scope, but the file a change
+/// writes under it can cross an authentication boundary or a persisted
+/// format (ADR-0013, AO6: new risks re-evaluate). Each changed path adds
+/// the factors it raises on its own; the level never drops below the
+/// declared one, and each factor appears once.
+pub fn assess_changes<'a>(
+    task: &Task,
+    changed: impl IntoIterator<Item = &'a str>,
+) -> RiskAssessment {
+    let mut factors = task.brief.risk.factors.clone();
+    for factor in changed.into_iter().flat_map(target_factors) {
+        if !factors.contains(&factor) {
+            factors.push(factor);
+        }
+    }
+    let mut assessment = RiskAssessment::from_factors(factors);
+    assessment.level = assessment.level.max(task.brief.risk.level);
+    assessment
+}
+
 fn target_factors(target: &str) -> Vec<RiskFactor> {
     let unified = target.replace('\\', "/").to_lowercase();
     let components: Vec<&str> = unified.split('/').filter(|part| !part.is_empty()).collect();
@@ -129,12 +151,12 @@ fn extension(name: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
-    use super::assess;
+    use super::{assess, assess_changes};
     use chrono::Utc;
     use koteli_shared::id::TaskId;
     use koteli_shared::task::{
-        ContextKind, ContextRef, RiskFactor, RiskLevel, Scope, Task, TaskBudget, TaskState,
-        ToolPermissions,
+        ContextKind, ContextRef, RiskAssessment, RiskFactor, RiskLevel, Scope, Task, TaskBudget,
+        TaskState, ToolPermissions,
     };
 
     fn task(targets: &[(&str, Scope)]) -> Task {
@@ -214,6 +236,42 @@ mod tests {
                 RiskFactor::BroadScope("src/auth/".into()),
                 RiskFactor::BuildOrRelease("Cargo.toml".into()),
             ]
+        );
+    }
+
+    #[test]
+    fn changed_paths_add_the_factors_they_raise() {
+        let mut broad = task(&[("src/", Scope::ReadWrite)]);
+        broad.brief.risk = assess(&broad);
+
+        let plain = assess_changes(&broad, ["src/lib.rs", "src/main.rs"]);
+        assert_eq!(plain, broad.brief.risk);
+
+        let raised = assess_changes(
+            &broad,
+            ["src/lib.rs", "src/auth/session.rs", "src/auth/session.rs"],
+        );
+        assert_eq!(raised.level, RiskLevel::High);
+        assert_eq!(
+            raised.factors,
+            vec![
+                RiskFactor::BroadScope("src/".into()),
+                RiskFactor::SecuritySensitive("src/auth/session.rs".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_declared_level_never_drops() {
+        let mut declared = task(&[("src/lib.rs", Scope::ReadWrite)]);
+        declared.brief.risk = RiskAssessment {
+            level: RiskLevel::High,
+            factors: Vec::new(),
+        };
+
+        assert_eq!(
+            assess_changes(&declared, ["src/lib.rs"]).level,
+            RiskLevel::High
         );
     }
 

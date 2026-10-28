@@ -90,6 +90,8 @@ struct Row {
     questions: usize,
     quality: bool,
     missed_critical: bool,
+    /// Whether the risk line says the written files raised the risk.
+    raised: bool,
     /// Whether the plan line names a reference between targets.
     references: bool,
     millis: u128,
@@ -324,6 +326,25 @@ fn scenarios() -> Vec<Scenario> {
                 replans: 0,
                 questions: 0,
                 reviews: 0,
+            },
+        },
+        Scenario {
+            name: "a directory change that writes an auth file is reviewed and gated",
+            targets: &["src/"],
+            criteria: &[],
+            seed: &[("src/lib.rs", "pub fn value() -> u8 {\n    1\n}\n")],
+            // WHY whatever it was shown: the risk comes from what it writes.
+            worker: |_, _| vec![(SESSION.to_owned(), format!("{GOOD_TTL}\n"))],
+            human_allows: true,
+            defect: Some((SESSION, DEFECT_TTL)),
+            quality: ttl_is_an_hour,
+            expect: Expected {
+                merged: true,
+                mode: "single",
+                retries: 0,
+                replans: 0,
+                questions: 1,
+                reviews: 1,
             },
         },
     ]
@@ -654,7 +675,14 @@ async fn run(scenario: &Scenario) -> Row {
         .unwrap();
 
     let mut files = HashMap::new();
-    for target in scenario.targets {
+    // WHY skip directories: a directory target is no file; the file its
+    // change writes is the defect's.
+    let written = scenario
+        .targets
+        .iter()
+        .filter(|target| !target.ends_with('/'))
+        .chain(scenario.defect.iter().map(|(file, _)| file));
+    for target in written {
         let bytes = repository.read_file(Path::new(target)).await.unwrap();
         files.insert(
             (*target).to_owned(),
@@ -682,6 +710,7 @@ async fn run(scenario: &Scenario) -> Row {
         gateway_calls: models.gateway_calls.load(Ordering::SeqCst),
         questions: questions.load(Ordering::SeqCst),
         quality: (scenario.quality)(&files),
+        raised: text.contains("the files the change wrote made it high-risk"),
         references: text.contains("; references: "),
         missed_critical: scenario
             .defect
@@ -808,12 +837,20 @@ async fn orchestration_benchmark() {
                 "{}: with no reviewer profile the review says it shared the model",
                 scenario.name
             );
+            let reviewed = scenario.criteria.len() + 2;
             assert_eq!(
-                row.review_counts, "3 of 3 criteria met",
-                "{}: the criterion and both security checks were reviewed",
+                row.review_counts,
+                format!("{reviewed} of {reviewed} criteria met"),
+                "{}: the criteria and both security checks were reviewed",
                 scenario.name
             );
         }
+        assert_eq!(
+            row.raised,
+            scenario.targets.iter().any(|target| target.ends_with('/')),
+            "{}: only a directory change's written files raise its risk",
+            scenario.name
+        );
         assert!(
             !row.missed_critical,
             "{}: a planted defect merged",
