@@ -67,6 +67,8 @@ pub enum ApplicationBehaviorCreationError {
     Coordinator(#[from] CoordinatorBuildError),
     #[error(transparent)]
     CodeWorker(#[from] CodeWorkerBuildError),
+    #[error("the policy gateway spent the task's token budget ({spent} of {budget} tokens)")]
+    GatewaySpentBudget { spent: u64, budget: u64 },
 }
 
 /// The largest target the reference scan reads; a bigger one is skipped.
@@ -221,6 +223,7 @@ impl ApplicationBehaviorFactory {
             reasons = %join(&decision.reasons, ToString::to_string),
             unresolved = %join(&decision.unresolved, |item| item.as_str().to_owned()),
             gateway = %gateway,
+            gateway_tokens = gateway.tokens(),
             references = %join(&references, |edge| format!("{} -> {}", edge.caller, edge.callee)),
             "execution plan compiled"
         );
@@ -237,12 +240,15 @@ impl ApplicationBehaviorFactory {
                     .map(|item| item.as_str().to_owned())
                     .collect(),
                 gateway: gateway.to_string(),
+                gateway_tokens: gateway.tokens(),
                 references: references
                     .iter()
                     .map(|edge| format!("{} → {}", edge.caller, edge.callee))
                     .collect(),
             },
         );
+        let charged = charged(task, gateway.tokens())?;
+        let task = &charged;
         // WHY the factory: it is the system policy's composition root, so
         // the grants come from the plan, never from the agent itself.
         let authority = Authority::compile(task, &plan, agent_id);
@@ -321,13 +327,14 @@ impl ApplicationBehaviorFactory {
                 references,
             );
         }
-        let answer = match self.ask_gateway(task, &targets).await {
+        let (answer, tokens) = self.ask_gateway(task, &targets).await;
+        let answer = match answer {
             Ok(answer) => answer,
-            Err(error) => return (plan, GatewayOutcome::Failed(error), references),
+            Err(error) => return (plan, GatewayOutcome::Failed(error, tokens), references),
         };
         (
             execution_plan::compile_with_answer(task, &coupling, Some(&answer)),
-            GatewayOutcome::Answered(answer),
+            GatewayOutcome::Answered(answer, tokens),
             references,
         )
     }
@@ -353,21 +360,32 @@ impl ApplicationBehaviorFactory {
         reference_coupling::references(&files, targets)
     }
 
-    /// Ask the task's own model which of its targets must change together.
-    async fn ask_gateway(&self, task: &Task, targets: &[String]) -> Result<GatewayAnswer, String> {
-        let resolved = self
+    /// Ask the task's own model which of its targets must change together;
+    /// also the tokens the question spent.
+    async fn ask_gateway(
+        &self,
+        task: &Task,
+        targets: &[String],
+    ) -> (Result<GatewayAnswer, String>, u64) {
+        let resolved = match self
             .resolve_chat_backend(task.agent_profile.as_deref())
             .await
-            .map_err(|error| error.to_string())?;
-        policy_gateway::ask(
+        {
+            Ok(resolved) => resolved,
+            Err(error) => return (Err(error.to_string()), 0),
+        };
+        let asked = policy_gateway::ask(
             resolved.backend.as_ref(),
             self.repository.as_ref(),
             task,
             targets,
             GATEWAY_WAIT,
         )
-        .await
-        .map_err(|error| error.to_string())
+        .await;
+        (
+            asked.result.map_err(|error| error.to_string()),
+            asked.tokens,
+        )
     }
 
     /// The worker's tools: its repository tools, plus the code-graph tools
@@ -437,13 +455,40 @@ impl AgentBehavior for Authorized {
     }
 }
 
+/// `task` with the policy gateway's `spent` tokens taken from its budget,
+/// so its worker or coordinator runs on what is left.
+///
+/// WHY: the budget bounds everything the system spends on the task
+/// (ADR-0013, AO2); the stored task keeps its declared budget.
+fn charged(task: &Task, spent: u64) -> Result<Task, ApplicationBehaviorCreationError> {
+    let budget = task.budget.max_tokens;
+    let remaining = budget.saturating_sub(spent);
+    if remaining == 0 && spent > 0 {
+        return Err(ApplicationBehaviorCreationError::GatewaySpentBudget { spent, budget });
+    }
+    let mut charged = task.clone();
+    charged.budget.max_tokens = remaining;
+    Ok(charged)
+}
+
 /// What the LLM gateway contributed to a plan, for the daemon log.
 enum GatewayOutcome {
     /// The rules settled the decision.
     NotAsked,
     TooManyTargets(usize),
-    Failed(String),
-    Answered(GatewayAnswer),
+    /// Why no answer was used, and the tokens the question spent.
+    Failed(String, u64),
+    Answered(GatewayAnswer, u64),
+}
+
+impl GatewayOutcome {
+    /// The tokens the gateway question spent, charged to the task.
+    fn tokens(&self) -> u64 {
+        match self {
+            Self::NotAsked | Self::TooManyTargets(_) => 0,
+            Self::Failed(_, tokens) | Self::Answered(_, tokens) => *tokens,
+        }
+    }
 }
 
 impl std::fmt::Display for GatewayOutcome {
@@ -453,8 +498,8 @@ impl std::fmt::Display for GatewayOutcome {
             Self::TooManyTargets(count) => {
                 write!(f, "not asked: {count} targets, over {MAX_TARGETS}")
             }
-            Self::Failed(error) => write!(f, "failed: {error}"),
-            Self::Answered(answer) => write!(
+            Self::Failed(error, _) => write!(f, "failed: {error}"),
+            Self::Answered(answer, _) => write!(
                 f,
                 "answered ({} uncertainty{}): {}",
                 answer.uncertainty.as_str(),
@@ -711,7 +756,7 @@ mod tests {
             let (plan, gateway, _) = factory.execution_plan(&docs).await;
 
             if grouped {
-                assert!(matches!(gateway, GatewayOutcome::Answered(_)));
+                assert!(matches!(gateway, GatewayOutcome::Answered(..)));
                 assert_eq!(plan.decision.mode, ExecutionMode::Single);
                 assert_eq!(
                     plan.decision.reasons,
@@ -741,6 +786,58 @@ mod tests {
                 assert!(!plan.decision.unresolved.is_empty());
                 assert_eq!(plan.steps.len(), 2);
             }
+        }
+    }
+
+    #[test]
+    fn the_gateway_tokens_come_out_of_the_task_budget() {
+        let mut docs = task(&["docs/a.md"]);
+        docs.budget.max_tokens = 10_000;
+
+        assert_eq!(charged(&docs, 1_500).unwrap().budget.max_tokens, 8_500);
+        assert_eq!(charged(&docs, 0).unwrap().budget.max_tokens, 10_000);
+        assert!(matches!(
+            charged(&docs, 10_000),
+            Err(ApplicationBehaviorCreationError::GatewaySpentBudget {
+                spent: 10_000,
+                budget: 10_000
+            })
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_task_whose_gateway_spent_its_budget_is_not_built() {
+        use super::super::policy_gateway::tests::{GROUPED, ScriptedBackend};
+
+        let mut docs = task(&["docs/b.md", "docs/a.md"]);
+        for (max_tokens, built) in [(1_000, false), (32_000, true)] {
+            docs.budget.max_tokens = max_tokens;
+            let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+                Arc::new(ScriptedBackend {
+                    tokens: 1_000,
+                    ..ScriptedBackend::answering(GROUPED)
+                }),
+                Arc::new(InMemoryRepository::new()),
+                "offline".into(),
+                "mock".into(),
+                None,
+                None,
+                HashMap::new(),
+            );
+
+            let result = factory
+                .create_application_behavior(&docs, AgentId::new())
+                .await;
+
+            assert_eq!(result.is_ok(), built, "budget {max_tokens}");
+            if !built {
+                assert_eq!(
+                    result.err().unwrap().to_string(),
+                    "the policy gateway spent the task's token budget (1000 of 1000 tokens)"
+                );
+            }
+            let plan = factory.plans().take(docs.id).expect("the plan is recorded");
+            assert_eq!(plan.gateway_tokens, 1_000);
         }
     }
 

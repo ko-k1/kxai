@@ -90,6 +90,8 @@ struct Row {
     questions: usize,
     quality: bool,
     missed_critical: bool,
+    /// The tokens the report's usage line says the policy gateway spent.
+    gateway_tokens: u64,
     /// Whether the risk line says the written files raised the risk.
     raised: bool,
     /// Whether the plan line names a reference between targets.
@@ -710,6 +712,7 @@ async fn run(scenario: &Scenario) -> Row {
         gateway_calls: models.gateway_calls.load(Ordering::SeqCst),
         questions: questions.load(Ordering::SeqCst),
         quality: (scenario.quality)(&files),
+        gateway_tokens: gateway_tokens(&text),
         raised: text.contains("the files the change wrote made it high-risk"),
         references: text.contains("; references: "),
         missed_critical: scenario
@@ -729,6 +732,18 @@ fn review_counts(report: &str) -> String {
         .and_then(|rest| rest.split(";").next())
         .unwrap_or("-")
         .to_owned()
+}
+
+/// The `(N by the policy gateway)` count of the report's usage line, 0
+/// when it names none.
+fn gateway_tokens(report: &str) -> u64 {
+    report
+        .split(" by the policy gateway)")
+        .next()
+        .filter(|head| head.len() < report.len())
+        .and_then(|head| head.rsplit('(').next())
+        .and_then(|count| count.parse().ok())
+        .unwrap_or(0)
 }
 
 fn reviewed_by(report: &str) -> String {
@@ -845,6 +860,13 @@ async fn orchestration_benchmark() {
                 scenario.name
             );
         }
+        // WHY 10 each: every scripted answer reports 10 tokens.
+        assert_eq!(
+            row.gateway_tokens,
+            10 * row.gateway_calls as u64,
+            "{}: the report counts the gateway's tokens",
+            scenario.name
+        );
         assert_eq!(
             row.raised,
             scenario.targets.iter().any(|target| target.ends_with('/')),

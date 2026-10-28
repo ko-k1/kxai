@@ -47,6 +47,13 @@ pub(super) enum GatewayError {
     Malformed(String),
 }
 
+/// What one gateway question returned, and the tokens the provider says
+/// it spent (zero when no response came back).
+pub(super) struct Asked {
+    pub(super) result: Result<GatewayAnswer, GatewayError>,
+    pub(super) tokens: u64,
+}
+
 /// Ask `backend` which of `task`'s `targets` must change together.
 ///
 /// The task's words reach the model as untrusted data; file excerpts are
@@ -58,17 +65,32 @@ pub(super) async fn ask(
     task: &Task,
     targets: &[String],
     wait: Duration,
-) -> Result<GatewayAnswer, GatewayError> {
+) -> Asked {
     let question = question(repository, task, targets).await;
     let conversation = Conversation::new(
         Some(SYSTEM_PROMPT.into()),
         vec![Message::untrusted_user(question, "policy_gateway")],
         MAX_ANSWER_TOKENS,
     );
-    let response = tokio::time::timeout(wait, backend.think(conversation))
-        .await
-        .map_err(|_| GatewayError::Timeout(wait))??;
-    parse(&response.content)
+    let response = match tokio::time::timeout(wait, backend.think(conversation)).await {
+        Ok(Ok(response)) => response,
+        Ok(Err(error)) => return Asked::spending_nothing(GatewayError::Provider(error)),
+        Err(_) => return Asked::spending_nothing(GatewayError::Timeout(wait)),
+    };
+    // WHY kept for a malformed answer too: the provider spent them either way.
+    Asked {
+        result: parse(&response.content),
+        tokens: response.token_usage,
+    }
+}
+
+impl Asked {
+    fn spending_nothing(error: GatewayError) -> Self {
+        Self {
+            result: Err(error),
+            tokens: 0,
+        }
+    }
 }
 
 async fn question(repository: &dyn Repository, task: &Task, targets: &[String]) -> String {
@@ -180,6 +202,8 @@ pub(super) mod tests {
         pub(crate) seen: Mutex<Vec<Conversation>>,
         pub(crate) answer: Result<&'static str, LLMError>,
         pub(crate) delay: Duration,
+        /// The `token_usage` each answer reports.
+        pub(crate) tokens: u64,
     }
 
     impl ScriptedBackend {
@@ -188,6 +212,7 @@ pub(super) mod tests {
                 seen: Mutex::new(Vec::new()),
                 answer: Ok(answer),
                 delay: Duration::ZERO,
+                tokens: 0,
             }
         }
     }
@@ -203,7 +228,7 @@ pub(super) mod tests {
                 reasoning: String::new(),
                 reasoning_signature: None,
                 provider_state: None,
-                token_usage: 0,
+                token_usage: self.tokens,
                 usage: LlmUsage::default(),
                 tool_calls: Vec::new(),
             })
@@ -268,6 +293,7 @@ pub(super) mod tests {
             GATEWAY_WAIT,
         )
         .await
+        .result
         .unwrap();
 
         assert_eq!(
@@ -296,6 +322,7 @@ pub(super) mod tests {
                 GATEWAY_WAIT,
             )
             .await
+            .result
             .unwrap();
 
             let seen = backend.seen.lock().unwrap();
@@ -311,6 +338,29 @@ pub(super) mod tests {
                 ContextTrust::UntrustedData,
                 "the task's words are data"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_reports_its_tokens_even_when_malformed() {
+        let repository = repository().await;
+        for (answer, parsed) in [(GROUPED, true), ("I think they belong together.", false)] {
+            let backend = ScriptedBackend {
+                tokens: 1_234,
+                ..ScriptedBackend::answering(answer)
+            };
+
+            let asked = ask(
+                &backend,
+                &*repository,
+                &task(true),
+                &targets(),
+                GATEWAY_WAIT,
+            )
+            .await;
+
+            assert_eq!(asked.result.is_ok(), parsed, "{answer}");
+            assert_eq!(asked.tokens, 1_234, "{answer}");
         }
     }
 
@@ -333,6 +383,7 @@ pub(super) mod tests {
                 GATEWAY_WAIT,
             )
             .await
+            .result
             .unwrap_err();
 
             assert!(
@@ -368,7 +419,8 @@ pub(super) mod tests {
                 &targets(),
                 GATEWAY_WAIT
             )
-            .await,
+            .await
+            .result,
             Err(GatewayError::Provider(_))
         ));
         assert!(matches!(
@@ -379,7 +431,8 @@ pub(super) mod tests {
                 &targets(),
                 Duration::from_millis(10)
             )
-            .await,
+            .await
+            .result,
             Err(GatewayError::Timeout(_))
         ));
     }
