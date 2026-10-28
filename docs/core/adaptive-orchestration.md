@@ -1,0 +1,257 @@
+---
+title: Adaptive Orchestration
+tags: [orchestration, execution-mode, policy, permissions, a2a, verification, evidence]
+related: [../adr/0013-adaptive-orchestration.md, ../adr/0012-sessions-own-orchestration.md, ../adr/0010-semantic-world-direction.md, task-system.md, workflow.md, security-model.md, event-system.md, ../agents/agent-model.md, ../semantic/world-state.md, ../semantic/cognitive-state.md, ../semantic/verification-model.md]
+glossary: [Adaptive Orchestration Engine, Execution Mode, Execution Plan, State Delta, Authority Protocol, Shared State & Evidence Store]
+priority: required
+reading_order: 13
+---
+
+# Adaptive Orchestration
+
+Status: **Future design, accepted as the orchestration direction by
+[ADR-0013](../adr/0013-adaptive-orchestration.md); nothing of it is built** as
+of 2026-10-28. [What exists today](#what-exists-today) lists the substrate it
+builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
+tracks each slice.
+
+## Goal
+
+An **Adaptive Orchestration Engine** (AOE) chooses how a task is executed from
+its nature, complexity, quality requirements, and the impact of its failure.
+It adapts the *structure* of execution — not only how many models or workers
+run — and combines independent agent reasoning with system-level control and
+verification.
+
+Principles: system-first design, agent autonomy, controlled coordination,
+and evidence-based integrity. The smallest effective configuration is the
+default; a team is built only when the task needs one.
+
+Non-goals: majority voting as a proxy for correctness; streaming whole
+reasoning traces between agents; letting an agent widen its own authority.
+
+## Execution modes
+
+| Mode | Use when | Shape |
+|---|---|---|
+| **Single** | Goal and change scope are clear, dependencies are limited, and context and verification are available | The root reasons, executes, and verifies alone; no inter-agent traffic, duplicated context, or integration cost |
+| **Small Multi-Agent** | The task is too large or too complex for one agent to do efficiently or reliably | A few workers for research, implementation, and review; parallel where it helps, with independent verification; the minimum count needed, never fixed in advance |
+| **Full Orchestrated** | Highest difficulty or impact: major architecture decisions, security-sensitive changes, work across several specialist domains | Specialists get separately compiled contexts, reason and act independently, and return evidence; the root manages, coordinates, decides, and integrates instead of redoing their work |
+
+Modes differ in work structure, separation of expertise, independent
+verification, integration cost, and assurance — not only in difficulty or
+worker count. Single mode runs on the same substrate in its minimal
+configuration.
+
+## Decision sequence
+
+The system evaluates structured information under deterministic policy
+first. An LLM is consulted only where rules cannot resolve uncertainty,
+ambiguity, or complex dependencies.
+
+1. **Task normalization** — goal, constraints, deliverables, acceptance
+   criteria, and permitted change scope as a **task descriptor**; missing or
+   ambiguous requirements are detected, not guessed.
+2. **Risk assessment** — impact of failure, security implications,
+   reversibility, external effects, and the criticality of the target.
+3. **Structural analysis** — repository structure, dependency and call
+   relationships (the [code graph](../adr/0007-syntactic-code-graph.md)),
+   context requirements, change scope, parallelism, and verifiability.
+4. **Policy evaluation** — rules produce the candidate modes, the required
+   verification, and constraints.
+5. **Conditional LLM gateway** — for what the rules cannot settle, a
+   structured answer: rationale, uncertainty, recommended mode, missing
+   information. Its answer is input to policy, never a decision by itself.
+6. **Execution plan compilation** — mode, roles, contexts, dependencies,
+   permissions, budget, verification criteria, and stop conditions become an
+   **execution plan** the runtime runs.
+
+File and line counts are input signals only. A one-line change can cross an
+authentication boundary; a large change can be mechanical and easy to verify.
+
+## Agent network
+
+The system assembles a permissioned network of agents for the plan instead
+of a root that hand-delegates everything.
+
+- Agents reason, investigate, and execute independently inside their scope
+  and report rationale, artifacts, unresolved issues, and verification status.
+- The root owns the objective, priorities, dependencies, budget, conflict
+  resolution, design decisions, and integration of artifacts. In koteli the
+  root of a session is its chat agent ([ADR-0012](../adr/0012-sessions-own-orchestration.md)).
+- **A2A** (agent-to-agent) messages may go directly between authorized agents;
+  the system enforces recipient authorization, task scope, data access, and
+  operation permissions on each one. Management stays hierarchical: anything
+  that affects the whole task, and every critical event, also reaches the
+  root and the system's oversight path.
+- Shared facts live in the **Shared State & Evidence Store** — state history,
+  artifact references, verification results, audit — and messages carry
+  references to it rather than copies.
+
+## Authority protocol
+
+Permission is the product of **agent identity × role × task scope ×
+capability**, not of position in the hierarchy. Capabilities are typed
+grants such as `read:src/auth/**`, `write:src/auth/session.py`,
+`spawn:security-reviewer`, and `approve:design-proposal`.
+
+| Role | May |
+|---|---|
+| Root / manager | Plan, delegate, and decide integration inside its explicit grants |
+| Specialist | Investigate, propose, and act inside its scope; never spawn or widen scope without an explicit grant |
+| Verifier | Read and check artifacts and report; read-only by default |
+| System policy | Enforce every grant in the execution layer; no agent changes its own grants or the policy |
+
+Grants are least-privilege, scope-limited, time-bounded, revocable, and
+audited. An instruction an LLM generated carries no authority of its own
+([semantic agent](../semantic/semantic-agent.md#capability)).
+
+## State delta protocol
+
+Agents keep the root current with small, frequent **state deltas** instead of
+one large report at the end. Whole reasoning traces are not streamed by
+default; a delta carries the state a decision needs and references to its
+evidence.
+
+| Delta | Carries | Delivery |
+|---|---|---|
+| Progress event | start, progress, changed responsibility or dependencies | batched |
+| Decision delta | new decisions, changed assumptions, design choices, conflicts with the plan | prompt |
+| Critical event | security findings, permission violations, potentially destructive changes, blockers, failed verification | immediate, high-priority path to root and system |
+| Evidence reference | diffs, test results, logs, files, decision rationale | with the delta it supports |
+
+Each delta has a sequence number, a state version, and the base version it
+was made against; receivers acknowledge, deduplicate, and resynchronize, so
+reordering, duplicates, and updates against stale state are detected. A
+delta is a notification, not proof that its content is correct.
+
+## Integrity and verification
+
+Several agents can share one wrong assumption, so agent count and agreement
+are never evidence of correctness.
+
+- **Context integrity** — the source, version, and freshness of every context
+  a decision used are tracked.
+- **Result integrity** — reported outcomes are checked against actual diffs
+  and execution results.
+- **Reasoning independence** — independent review, differing perspectives,
+  and attempts to falsify assumptions guard against shallow consensus.
+- **Completion integrity** — a task is complete only when its acceptance
+  criteria and required verification are satisfied.
+
+Verification state is set by the system from evidence, using the
+[verification model](../semantic/verification-model.md#result-states)'s
+result states (`VERIFIED`, `FAILED`, `UNVERIFIED`, …). An agent's
+self-report never moves an artifact to `VERIFIED`, and passing tests prove
+nothing beyond their coverage. *Blocked* is an execution condition, kept on
+the execution axis beside `TaskState`, not a verification result
+([ADR-0010](../adr/0010-semantic-world-direction.md) decision 4).
+
+## Runtime adaptation
+
+The mode is re-evaluated as progress, newly found dependencies, failures, or
+risks change it.
+
+- Single → Small Multi-Agent or Full Orchestrated when complex dependencies
+  or missing context appear.
+- Small Multi-Agent → Full Orchestrated on a major design conflict or a
+  security issue.
+- Full Orchestrated drops workers that have not started once independent
+  specialist work is no longer needed.
+- Downgrades are more cautious than escalations: mandatory verification of a
+  high-impact task is never skipped for budget pressure or an LLM's advice.
+
+## Responsibilities
+
+| Component | Owns | Built on today |
+|---|---|---|
+| AOE / policy engine | mode selection, policies, plan generation, re-evaluation conditions | nothing; routing is the fixed rule in `AgentFactory` |
+| Context & evidence system | project structure, dependencies, outcomes, logs, snapshots, provenance | code graph, worker code map ([Context Compiler](../semantic/context-compiler.md) first slice), event journal |
+| Agent runtime | root and specialist agents, model choice, tools, A2A transport | runtime, scheduler, event bus, chat turns, `CodeWorkerAgent`, `CoordinatorAgent` |
+| Verification & state supervisor | state transitions, verification, budgets, retries, stop conditions, completion | `WorkflowDriver`, validation pipeline, `TaskBudget`, retries |
+
+LLM reasoning and execution stay separate from the mechanisms that enforce
+permissions and keep state and evidence, so policy and quality requirements
+hold when a model or runtime changes.
+
+## Dependencies and delivery order
+
+Three designs this one needs, and what each slice takes from them:
+
+- **Semantic World state** ([world state](../semantic/world-state.md),
+  [state model](../semantic/state-model.md), [evidence graph](../semantic/evidence-graph.md)):
+  the authoritative, versioned store behind the Shared State & Evidence
+  Store; the base versions of state deltas; context freshness.
+- **A2A permission model** — this page's authority protocol, extending the
+  [security model](security-model.md#implemented-authorization-layers) and the
+  agent model's [capability security](../agents/agent-model.md#capability-security)
+  from boolean tool grants to typed, scoped, time-bounded capabilities.
+- **Cognition model** ([cognitive state](../semantic/cognitive-state.md),
+  [semantic agent](../semantic/semantic-agent.md)): what an agent reports is
+  cognitive state — claims, hypotheses, plans — never world state; decision
+  deltas are changes to plans and commitments; cognitive integrity going
+  stale is a re-evaluation trigger.
+
+| Slice | Delivers | Needs first |
+|---|---|---|
+| AO1 | Task descriptor, risk model, acceptance criteria | — |
+| AO2 | Decision sequence and policy engine; replaces the file-count routing rule | AO1 |
+| AO3 | Execution plans for the three modes on today's workers and coordinator | AO2 |
+| AO4 | Authority protocol: identity, role, scope, typed capabilities | AO3; the A2A permission model |
+| AO5 | State delta protocol and Shared State & Evidence Store | AO4; Semantic World state (versioned store) |
+| AO6 | Evidence-based verification, completion gates, runtime re-evaluation | AO5; verification model, cognition model |
+| AO7 | Full Orchestrated: specialist contexts, independent review, conflict resolution | AO6; Context Compiler, [negotiation](../vision/roadmap.md#42-agent-negotiation) |
+| AO8 | Evaluation and tuning against real tasks | AO3 onwards, with a benchmark task set |
+
+AO1–AO3 build on what exists and ship before any dependency. Agents that
+spawn sub-agents (Roadmap 4.1) come after AO4, as a `spawn:` grant inside a
+compiled plan.
+
+## Evaluation
+
+Track more than success rate: tasks meeting their quality requirements,
+missed critical errors, wrong mode selections, verification reliability,
+cost, completion time, communication volume, and how often work is retried
+or replanned.
+
+## What exists today
+
+- **Routing** — a task with more than one writable path goes to
+  `CoordinatorAgent`, which splits it one child per file; otherwise one
+  `CodeWorkerAgent` runs it (`crates/application/src/agent/factory.rs`). The
+  number of writable files alone decides.
+- **Permissions** — `ToolPermissions { read, write, bash, web }` per profile
+  and task, plus the task's writable paths; no spawn or approve grant, no
+  expiry, no revocation.
+- **Messages** — agents exchange no messages; a chat delegates through
+  `run_coding_task` and receives the outcome. Humans steer workers with
+  `agent.steer`.
+- **State updates** — the event bus has global cursors, replay, and explicit
+  gaps; a delegated task's progress reaches its chat as display-only lines
+  at 1 Hz. No decision deltas, acknowledgments, or priority path.
+- **Verification** — Rust proposals are built, linted, and tested before they
+  merge ([workflow](workflow.md)); in a workspace without `Cargo.toml` only
+  content checks run (UTF-8, source policy, semantic). Task states record
+  execution (`Passed`, `Merged`), not verification.
+- **Adaptation** — none; the routing decision is final.
+
+## Open questions
+
+- The root of a delegated task's subtree: the session's chat agent for the
+  whole tree, or a lead agent per task that reports to it.
+- The task descriptor's schema, the policy table, and the LLM gateway's
+  answer schema (AO1–AO2 define them).
+- How typed capabilities replace `ToolPermissions` on the persisted `Task`
+  (a compatibility change with a migration guide).
+- Which non-code checks give a non-Rust proposal real verification.
+- The benchmark task set AO8 measures against.
+
+## Related documents
+
+- [ADR-0013: Adaptive orchestration](../adr/0013-adaptive-orchestration.md)
+- [ADR-0012: Sessions own the orchestration](../adr/0012-sessions-own-orchestration.md)
+- [ADR-0010: Semantic World direction](../adr/0010-semantic-world-direction.md)
+- [Task system](task-system.md), [workflow](workflow.md), [security model](security-model.md), [event system](event-system.md)
+- [Agent model](../agents/agent-model.md)
+- [World state](../semantic/world-state.md), [cognitive state](../semantic/cognitive-state.md), [verification model](../semantic/verification-model.md), [interaction routing](../semantic/interaction-routing.md)
+- [Roadmap](../vision/roadmap.md#phase-4-advanced-orchestration)

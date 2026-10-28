@@ -243,6 +243,25 @@ contains_decisions: false
 
 ---
 
+### core/adaptive-orchestration.md
+```yaml
+title: Adaptive Orchestration
+task_type: design
+priority: required
+reading_order: 13
+status: Future (ADR-0013)
+concepts:
+  - Execution modes: Single, Small Multi-Agent, Full Orchestrated
+  - Rules-first decision sequence with a conditional LLM gateway
+  - Authority protocol: identity × role × task scope × typed capability
+  - State delta protocol and Shared State & Evidence Store
+  - Evidence-based verification and runtime re-evaluation
+  - Slices AO1–AO8 and their dependencies on Semantic World state, the A2A permission model, and the cognition model
+depends_on: [adr/0013-adaptive-orchestration.md, adr/0012-sessions-own-orchestration.md, adr/0010-semantic-world-direction.md, core/security-model.md, semantic/world-state.md, semantic/cognitive-state.md, semantic/verification-model.md]
+referenced_by: [adr/0013-adaptive-orchestration.md, agents/agent-model.md, vision/roadmap.md]
+contains_decisions: false
+```
+
 ## Cross-Cutting Documents
 
 ### quality/coding-restriction.md
@@ -1284,6 +1303,24 @@ concepts:
   - Decision: the global task list and all-agents view remain as an overview
 depends_on: [operations/node-graph.md, core/task-system.md, agents/conversational-agent.md, agents/interaction-model.md, adr/0006-chat-delegates-coding-tasks.md]
 referenced_by: []
+contains_decisions: true
+```
+
+### adr/0013-adaptive-orchestration.md
+```yaml
+title: ADR-0013 Adaptive Orchestration Chooses How Each Task Runs
+task_type: decision
+priority: required
+reading_order: 13
+status: Accepted (behavior Future)
+concepts:
+  - Intent: the owner's words, kept verbatim — adopt the proposal as part of the orchestration system; Semantic World state, the A2A permission model, and the cognition model are its dependencies
+  - Decision: the system chooses an execution mode per task and compiles an execution plan
+  - Decision: deterministic rules first; an LLM advises only what rules cannot settle
+  - Decision: authority is granted (typed capabilities, `spawn:` included), never assumed
+  - Decision: completion and verification come from evidence, not agent reports
+depends_on: [core/adaptive-orchestration.md, adr/0012-sessions-own-orchestration.md, adr/0010-semantic-world-direction.md]
+referenced_by: [core/adaptive-orchestration.md, vision/roadmap.md]
 contains_decisions: true
 ```
 

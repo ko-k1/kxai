@@ -115,6 +115,22 @@ task is a unit of work inside a session; only agents create tasks. Planned in
 | Reporting an asked turn's tasks | 🟢 Done | `ask` lists the tasks its turn delegated and exits 5 when one failed. Cancelling the turn (`ask --timeout`, Ctrl+C, a TUI interrupt) cancels the task it was waiting on. |
 | Removed-path guidance | 🟡 Partial | The guidance errors are meant to last one migration release; nothing yet marks when to drop them. |
 
+## Adaptive Orchestration (ADR-0013)
+
+Design: [Adaptive Orchestration](../docs/core/adaptive-orchestration.md); the
+owner's decision is quoted in [ADR-0013](../docs/adr/0013-adaptive-orchestration.md).
+
+| Component | Status | Reality |
+|-----------|--------|---------|
+| Task descriptor and risk model (AO1) | ❌ Not started | `Task` has a description, kind, targets, and budget; no acceptance criteria, risk, or reversibility. |
+| Policy engine and mode selection (AO2) | ❌ Not started | More than one writable path makes a `CoordinatorAgent`, else one worker; file count alone decides. |
+| Execution plans per mode (AO3) | ❌ Not started | Coordinator and worker are the only shapes; no Full Orchestrated mode. |
+| Authority protocol (AO4) | ❌ Not started | `ToolPermissions { read, write, bash, web }` plus writable paths; no `spawn:`/`approve:` grants, expiry, or revocation. |
+| State deltas and evidence store (AO5) | 🟡 Partial | The event bus has cursors, replay, and gaps, and delegated progress streams at 1 Hz; no decision deltas, acknowledgments, priority path, or evidence store. |
+| Evidence-based completion (AO6) | 🟡 Partial | Rust proposals are built, linted, and tested; a non-Rust proposal merges on content checks only; no verification state; the mode is never re-evaluated. |
+| Full Orchestrated specialists (AO7) | ❌ Not started | No specialist contexts or independent review. |
+| Evaluation (AO8) | ❌ Not started | No benchmark task set. |
+
 ## Workflow Pipeline (aspirational: docs/core/workflow.md)
 
 | Component | Status | Reality |
