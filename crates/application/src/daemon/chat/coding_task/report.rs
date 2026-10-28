@@ -381,6 +381,9 @@ fn plan_line(plan: &PlanRecord, prefix: &str) -> String {
     if !plan.unresolved.is_empty() {
         line.push_str(&format!("; unresolved: {}", plan.unresolved.join(", ")));
     }
+    if !plan.references.is_empty() {
+        line.push_str(&format!("; references: {}", plan.references.join(", ")));
+    }
     line.push_str(&format!(
         "; gateway (its rationale is model output): {}",
         truncate_chars(&plan.gateway, GATEWAY_MAX_CHARS)

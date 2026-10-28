@@ -47,7 +47,7 @@ pub fn missed_coupling(
 ///
 /// WHY bounded on both sides: `src/a.rs` must not match `lib/src/a.rs` or
 /// `src/a.rsx`.
-fn names(message: &str, target: &str) -> bool {
+pub(crate) fn names(message: &str, target: &str) -> bool {
     let is_path_char = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/');
     message.match_indices(target).any(|(at, _)| {
         let before = message[..at].chars().next_back();
