@@ -14,6 +14,12 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **The review of a high-risk change adds specialist checks** (ADR-0013 slice AO7c): besides the
+  delegator's acceptance criteria, a security-sensitive target is reviewed for secrets written into
+  source, logs, or errors and for weakened authentication or authorization checks, and a
+  persisted-format target for data that stops being readable. They are graded like criteria — an
+  unmet one must quote a changed line and is then sent back to the implementer — and a high-risk
+  task with no criteria is now reviewed on them.
 - **Python and JS/TS targets that import each other stay together** (ADR-0013 slice AO2e): a
   `.py` target's `import a.b` / `from a.b import c` / `from .x import y`, or a `.js`/`.ts`
   target's relative `import … from './x'`, `require('./x')`, or `import('./x')`, couples it to the

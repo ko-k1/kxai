@@ -426,9 +426,18 @@ not model quality. Run it with
   verification. When `agents.toml` has a `reviewer` profile (AO7b) the review
   runs on its provider and model, else on the implementer's, and its recorded
   message ends `reviewed by …` naming which; a `reviewer` profile that fails
-  to resolve skips the review instead of falling back. Not covered: specialist
-  implementers, choosing a reviewer per risk factor,
-  prover/falsifier pairs, conflict resolution.
+  to resolve skips the review instead of falling back. The review also
+  carries specialist checks the system writes from the risk factors
+  (AO7c, `review::specialist_checks`), numbered after the delegator's
+  criteria: a security-sensitive target adds `[security]` checks (no
+  secret, password, token, or key written into source, logs, or errors;
+  authentication and authorization not removed or weakened), a
+  persisted-format target a `[persisted format]` check (data written
+  before stays readable). They are judged and grounded like criteria, so a
+  grounded unmet one is sent back to the implementer, and a high-risk task
+  without criteria is still reviewed on them. Not covered: specialist
+  implementers, a different model or prompt per specialist, user-defined
+  checklists, prover/falsifier pairs, conflict resolution.
 
 ## Open questions
 

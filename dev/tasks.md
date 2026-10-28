@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-067: AO7c — the review adds specialist checks for why a change is high-risk (ADR-0013)
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/application/docs
+- **Desc**: `review::specialist_checks` writes `[security]` checks for a security-sensitive target and a `[persisted format]` check for a persisted-format one, each kind once; the reviewer numbers them after the delegator's criteria and reviews both, so a high-risk task without criteria is still reviewed. A grounded unmet specialist check is sent back like a criterion (decision A). The benchmark's scripted reviewer answers every numbered check and asserts `3 of 3 criteria met`. Plan: `.agents/plans/2026-10-28-specialist-checks.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-066: AO3b — a split task's sub-tasks share its token budget (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/agents/docs
 - **Desc**: `execution_plan::split_tokens` divides a task's `max_tokens` among its steps by target count (decision A), each at least 16 000, summing to the total (equal shares when the floor cannot hold); `CoordinatorAgent` gives each child its share and a re-plan's joined child the replaced shares, and logs each child's budget. Previously every child copied the full budget. Plan: `.agents/plans/2026-10-28-step-budgets.md`.
