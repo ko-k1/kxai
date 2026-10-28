@@ -303,6 +303,27 @@ fn scenarios() -> Vec<Scenario> {
                 reviews: 0,
             },
         },
+        Scenario {
+            name: "an imported module stays together with its importer",
+            targets: &["app/session.py", "app/views.py"],
+            criteria: &[],
+            seed: &[
+                ("app/session.py", "def current():\n    return None\n"),
+                ("app/views.py", "from .session import current\n"),
+            ],
+            worker: append,
+            human_allows: true,
+            defect: None,
+            quality: |files| files.values().all(|content| content.contains("helper")),
+            expect: Expected {
+                merged: true,
+                mode: "single",
+                retries: 0,
+                replans: 0,
+                questions: 0,
+                reviews: 0,
+            },
+        },
     ]
 }
 
@@ -749,7 +770,7 @@ async fn orchestration_benchmark() {
         assert!(row.quality, "{}: quality not met: {row:?}", scenario.name);
         assert_eq!(
             row.references,
-            scenario.name.starts_with("linked docs"),
+            scenario.name.contains("stay"),
             "{}: only linked targets name a reference",
             scenario.name
         );
