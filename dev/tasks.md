@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-064: AO2d — targets that link to or name each other stay together (ADR-0013)
+- **Status**: ✅ done | **Priority**: medium | **Area**: core/application/docs
+- **Desc**: `koteli_core::reference_coupling::references` finds Markdown links resolving to another target and whole-path mentions of another target in each file target's text; the factory reads the file targets (≤ 256 KiB, UTF-8) and adds those edges to the coupling before the policy decides, keeping it incomplete (decision A). The edges are logged (`references=`) and named in the plan line; benchmark scenario 8 shows linked docs planned as one step without a gateway call. Plan: `.agents/plans/2026-10-28-reference-coupling.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-063: AO2c — the delegation report states the plan the system chose (ADR-0013)
 - **Status**: ✅ done | **Priority**: medium | **Area**: application/docs
 - **Desc**: `ApplicationBehaviorFactory` records each compiled plan (mode, shape, steps, reasons, unresolved, gateway outcome) in an in-process `PlanLog` bounded to 1 024 tasks (decision A, no wire change); the delegation takes its root's and children's records on settle and the report adds `Plan (by the system): …`, the gateway's rationale labelled as model output and cut to 200 characters. The benchmark now reads the mode from that line. Plan: `.agents/plans/2026-10-28-plan-decision.md`.
