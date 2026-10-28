@@ -6,7 +6,7 @@ use std::time::Duration;
 use koteli_shared::context::truncate_chars;
 use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::TaskId;
-use koteli_shared::task::TaskState;
+use koteli_shared::task::{RiskAssessment, RiskLevel, TaskState};
 
 use super::{ChildReading, TaskReading, in_turn};
 
@@ -134,6 +134,7 @@ pub(super) fn render(
     settled: &Settled,
     task_id: TaskId,
     targets: &[String],
+    risk: &RiskAssessment,
     prefix: &str,
     story: &TaskStory,
     deadline: Duration,
@@ -168,6 +169,13 @@ pub(super) fn render(
 
     let children = settled.children();
     let mut sections = vec![headline, format!("Targets: {}", targets.join(", "))];
+    if risk.level > RiskLevel::Low {
+        sections.push(format!(
+            "Risk: {} ({})",
+            risk.level.as_str(),
+            risk_factors(risk, prefix)
+        ));
+    }
     if !children.is_empty() {
         let lines: Vec<String> = children
             .iter()
@@ -218,6 +226,16 @@ pub(super) fn render(
 
     let text = sections.join("\n");
     if merged { Ok(text) } else { Err(text) }
+}
+
+/// The factors behind `risk`, each with its target named as the turn
+/// names it.
+pub(super) fn risk_factors(risk: &RiskAssessment, prefix: &str) -> String {
+    risk.factors
+        .iter()
+        .map(|factor| format!("{}: {}", factor.label(), in_turn(prefix, factor.target())))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 fn count(value: usize, one: &str, many: &str) -> String {

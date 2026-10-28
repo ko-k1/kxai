@@ -315,6 +315,7 @@ fn decompose(task: &Task, owner: AgentId) -> Result<Vec<Task>, CoordinatorBuildE
                 agent_profile: task.agent_profile.clone(),
                 tool_permissions: task.tool_permissions,
                 retry_feedback: task.retry_feedback.clone(),
+                brief: task.brief.clone(),
                 session: task.session.clone(),
                 parent: None,
             }
@@ -473,6 +474,13 @@ mod tests {
                 web: true,
             },
             retry_feedback: vec!["preserve API".into()],
+            brief: koteli_shared::task::TaskBrief {
+                acceptance_criteria: vec!["both files compile".into()],
+                constraints: vec!["no new dependency".into()],
+                risk: koteli_shared::task::RiskAssessment::from_factors(vec![
+                    koteli_shared::task::RiskFactor::BuildOrRelease("Cargo.toml".into()),
+                ]),
+            },
             session: None,
             parent: None,
         }
@@ -498,6 +506,7 @@ mod tests {
         let task = multi_file_task();
         let expected_budget = task.budget.clone();
         let expected_permissions = task.tool_permissions;
+        let expected_brief = task.brief.clone();
         let agent_id = AgentId::new();
         let agent = CoordinatorAgent::with_runtime(task, agent_id, runtime.clone()).unwrap();
         let mut mailbox = Mailbox::new(agent_id);
@@ -512,6 +521,8 @@ mod tests {
             assert_eq!(child.agent_profile.as_deref(), Some("build"));
             assert_eq!(child.tool_permissions, expected_permissions);
             assert_eq!(child.retry_feedback, vec!["preserve API"]);
+            // A child keeps its parent's, more conservative, risk.
+            assert_eq!(child.brief, expected_brief);
         }
     }
 

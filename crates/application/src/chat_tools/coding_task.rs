@@ -26,6 +26,10 @@ pub const MAX_CODING_TASK_TARGETS: usize = 8;
 const MAX_DESCRIPTION_BYTES: usize = 64 * 1024;
 const MAX_KIND_BYTES: usize = 64;
 const DEFAULT_KIND: &str = "implement";
+/// Most acceptance criteria, or constraints, one delegation may list.
+pub const MAX_BRIEF_ITEMS: usize = 8;
+/// Longest one acceptance criterion or constraint may be.
+pub const MAX_BRIEF_ITEM_BYTES: usize = 512;
 
 /// Whether a turn granted `permissions` may delegate coding tasks.
 ///
@@ -66,6 +70,18 @@ pub fn definition() -> ToolDef {
                 "kind": {
                     "type": "string",
                     "description": "Short label for the task, such as implement, fix, refactor, or test. Defaults to implement."
+                },
+                "acceptance_criteria": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": MAX_BRIEF_ITEMS,
+                    "description": "Checkable statements that must hold when the change is done, such as 'parse returns Err on empty input'. Required when a target touches security, secrets, migrations, or schemas."
+                },
+                "constraints": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "maxItems": MAX_BRIEF_ITEMS,
+                    "description": "Limits the change must respect, such as 'keep the public API unchanged'."
                 }
             },
             "required": ["description", "targets"]
@@ -83,6 +99,10 @@ pub struct CodingTaskArgs {
     /// covered by another.
     pub targets: Vec<String>,
     pub kind: String,
+    /// Trimmed, non-empty; empty when the model gave none.
+    pub acceptance_criteria: Vec<String>,
+    /// Trimmed, non-empty; empty when the model gave none.
+    pub constraints: Vec<String>,
 }
 
 impl CodingTaskArgs {
@@ -144,8 +164,37 @@ impl CodingTaskArgs {
             description: description.to_owned(),
             targets: without_covered(targets),
             kind,
+            acceptance_criteria: brief_items(args, "acceptance_criteria")?,
+            constraints: brief_items(args, "constraints")?,
         })
     }
+}
+
+/// Parse an optional list of short statements named `field`.
+fn brief_items(args: &Value, field: &str) -> Result<Vec<String>, String> {
+    let items = match args.get(field) {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Array(items)) => items,
+        Some(_) => return Err(format!("`{field}` must be an array of strings")),
+    };
+    if items.len() > MAX_BRIEF_ITEMS {
+        return Err(format!(
+            "`{field}` lists {} items; one call takes at most {MAX_BRIEF_ITEMS}",
+            items.len()
+        ));
+    }
+    items
+        .iter()
+        .map(|item| match item.as_str().map(str::trim) {
+            Some(text) if !text.is_empty() && text.len() <= MAX_BRIEF_ITEM_BYTES => {
+                Ok(text.to_owned())
+            }
+            _ => Err(format!(
+                "every entry of `{field}` must be a non-empty string of at most \
+                 {MAX_BRIEF_ITEM_BYTES} bytes"
+            )),
+        })
+        .collect()
 }
 
 /// Normalize one target, refusing anything that could leave the turn root.
@@ -263,6 +312,45 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(defaulted.kind, "implement");
+        assert!(defaulted.acceptance_criteria.is_empty());
+        assert!(defaulted.constraints.is_empty());
+    }
+
+    #[test]
+    fn acceptance_criteria_and_constraints_are_trimmed_lists() {
+        let parsed = CodingTaskArgs::parse(&json!({
+            "description": "d",
+            "targets": ["a.rs"],
+            "acceptance_criteria": ["  parse returns Err on empty input ", "tests pass"],
+            "constraints": ["keep the public API"]
+        }))
+        .unwrap();
+
+        assert_eq!(
+            parsed.acceptance_criteria,
+            ["parse returns Err on empty input", "tests pass"]
+        );
+        assert_eq!(parsed.constraints, ["keep the public API"]);
+    }
+
+    #[test]
+    fn malformed_criteria_and_constraints_are_refused() {
+        let too_many: Vec<_> = (0..=MAX_BRIEF_ITEMS).map(|i| format!("c{i}")).collect();
+        let too_long = "c".repeat(MAX_BRIEF_ITEM_BYTES + 1);
+        for field in ["acceptance_criteria", "constraints"] {
+            let cases = [
+                json!("tests pass"),
+                json!([3]),
+                json!(["  "]),
+                json!(too_many),
+                json!([too_long]),
+            ];
+            for value in cases {
+                let args = json!({ "description": "d", "targets": ["a.rs"], field: value });
+                let error = CodingTaskArgs::parse(&args).unwrap_err();
+                assert!(error.contains(field), "{args}: {error}");
+            }
+        }
     }
 
     #[test]

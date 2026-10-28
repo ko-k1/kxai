@@ -23,7 +23,7 @@ use koteli_core::runtime::{RuntimeError, RuntimeHandle};
 use koteli_core::tool::{Tool, ToolDef, ToolResult};
 use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::{AgentId, TaskId};
-use koteli_shared::task::{Task, TaskBudget, TaskState, ToolPermissions};
+use koteli_shared::task::{RiskLevel, Task, TaskBudget, TaskState, ToolPermissions};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -32,7 +32,7 @@ use tracing::{info, warn};
 use crate::chat_tools::coding_task::{self, CodingTaskArgs, without_covered};
 use crate::chat_tools::paths::{root_prefix, to_inner, to_outer};
 use crate::daemon::{EventService, EventStreamFilter, TaskRequest, build_task};
-use report::{Settled, TaskStory, render};
+use report::{Settled, TaskStory, render, risk_factors};
 
 /// Delegations one turn may start.
 ///
@@ -536,6 +536,7 @@ impl RunCodingTask {
         let targets = without_covered(self.with_directory_form(args.targets.clone()).await);
         self.refuse_staged(&targets)?;
         let task = self.task_for(&args, &targets)?;
+        let risk = task.brief.risk.clone();
         self.reserve()?;
         // Captured before submission, so the progress subscription below sees
         // every event the task will publish — including its dispatch.
@@ -576,6 +577,7 @@ impl RunCodingTask {
             &settled,
             task_id,
             &targets,
+            &risk,
             &self.prefix,
             &story,
             self.pipeline.limits.deadline,
@@ -624,9 +626,31 @@ impl RunCodingTask {
         Ok(())
     }
 
+    /// Refuse a high-risk task that names no acceptance criteria.
+    ///
+    /// WHY: adaptive orchestration detects missing requirements instead of
+    /// guessing them (ADR-0013). Where a mistake touches security or
+    /// persisted data, the model must say what "done" means before a worker
+    /// is spent on it; elsewhere the description alone is enough.
+    fn refuse_unspecified_high_risk(&self, task: &Task) -> Result<(), String> {
+        let risk = &task.brief.risk;
+        if risk.level < RiskLevel::High || !task.brief.acceptance_criteria.is_empty() {
+            return Ok(());
+        }
+        Err(format!(
+            "this is a high-risk task ({}), so it needs `acceptance_criteria`: list the \
+             checkable statements that must hold when the change is done, then call \
+             {} again.",
+            risk_factors(risk, &self.prefix),
+            coding_task::CODING_TASK_TOOL
+        ))
+    }
+
     fn task_for(&self, args: &CodingTaskArgs, targets: &[String]) -> Result<Task, String> {
         let params = TaskRequest {
             profile: self.profile.clone(),
+            acceptance_criteria: args.acceptance_criteria.clone(),
+            constraints: args.constraints.clone(),
             ..TaskRequest::new(
                 args.description.as_str(),
                 targets.iter().map(|target| to_outer(&self.prefix, target)),
@@ -635,6 +659,7 @@ impl RunCodingTask {
         };
         let task =
             build_task(params).map_err(|error| format!("the coding task was refused: {error}"))?;
+        self.refuse_unspecified_high_risk(&task)?;
         Ok(Task {
             budget: TaskBudget {
                 max_tokens: TASK_MAX_TOKENS,

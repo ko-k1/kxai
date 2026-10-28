@@ -14,6 +14,13 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Tasks carry a brief and a risk assessment** (ADR-0013 slice AO1; `crates/core/src/task_risk.rs`):
+  `run_coding_task` takes optional `acceptance_criteria` and `constraints` (up to 8 each), which
+  the worker's instruction lists. Each task's risk is derived by rules from its writable targets —
+  high for security, secret, key, migration, schema, or SQL paths, elevated for build, dependency,
+  or CI configuration and directory scopes — and the delegation report names an elevated or high
+  risk. A high-risk delegation without acceptance criteria is refused before it starts.
+  Coordinator children and retries keep the brief.
 - **`koteli-cli agent inspect <agent-id>` works** (`apps/cli/src/commands/agent.rs`): it prints the
   agent's card (task, session, parent, state, control, model, calls and tokens, run time, pending
   approval) and its timeline from the daemon's graph (`graph.node`), or with `--output json` the

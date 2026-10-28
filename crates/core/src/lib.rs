@@ -8,6 +8,7 @@ pub mod repository;
 pub mod runtime;
 pub mod scheduler;
 pub mod task;
+pub mod task_risk;
 pub mod tool;
 pub mod tool_loop;
 pub mod validation;

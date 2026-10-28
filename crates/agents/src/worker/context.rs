@@ -214,7 +214,7 @@ async fn assemble_context(
     code_map: Option<&str>,
 ) -> Result<Vec<ChatMessage>, CodeWorkerBuildError> {
     let mut messages = vec![ChatMessage::user_instruction(
-        format!("task: {}", task.description),
+        task_instruction(task),
         "worker_task_description",
     )];
     let mut total_context_bytes = 0;
@@ -337,4 +337,79 @@ fn track_context_bytes(
         });
     }
     Ok(())
+}
+
+/// The worker's instruction: the task description, then its acceptance
+/// criteria and constraints when the brief has any.
+///
+/// WHY: the criteria come from the same delegating agent as the
+/// description, so they carry the description's trust, not file data's.
+fn task_instruction(task: &Task) -> String {
+    let mut instruction = format!("task: {}", task.description);
+    for (heading, items) in [
+        ("acceptance criteria", &task.brief.acceptance_criteria),
+        ("constraints", &task.brief.constraints),
+    ] {
+        if items.is_empty() {
+            continue;
+        }
+        instruction.push_str(&format!("\n\n{heading}:"));
+        for item in items {
+            instruction.push_str(&format!("\n- {item}"));
+        }
+    }
+    instruction
+}
+
+#[cfg(test)]
+mod tests {
+    use super::task_instruction;
+    use chrono::Utc;
+    use koteli_shared::id::TaskId;
+    use koteli_shared::task::{Task, TaskBrief, TaskBudget, TaskState, ToolPermissions};
+
+    fn task(brief: TaskBrief) -> Task {
+        Task {
+            id: TaskId::new(),
+            description: "add a parser".into(),
+            kind: "implement".into(),
+            state: TaskState::Pending,
+            priority: 0,
+            dependencies: Vec::new(),
+            owner: None,
+            context_refs: Vec::new(),
+            budget: TaskBudget::default(),
+            created_at: Utc::now(),
+            deadline: None,
+            agent_profile: None,
+            tool_permissions: ToolPermissions::default(),
+            retry_feedback: Vec::new(),
+            session: None,
+            parent: None,
+            brief,
+        }
+    }
+
+    #[test]
+    fn the_instruction_lists_criteria_and_constraints_after_the_description() {
+        let instruction = task_instruction(&task(TaskBrief {
+            acceptance_criteria: vec!["empty input is an error".into(), "tests pass".into()],
+            constraints: vec!["no new dependency".into()],
+            ..TaskBrief::default()
+        }));
+
+        assert_eq!(
+            instruction,
+            "task: add a parser\n\nacceptance criteria:\n- empty input is an error\n- tests pass\
+             \n\nconstraints:\n- no new dependency"
+        );
+    }
+
+    #[test]
+    fn without_a_brief_the_instruction_is_the_description_alone() {
+        assert_eq!(
+            task_instruction(&task(TaskBrief::default())),
+            "task: add a parser"
+        );
+    }
 }
