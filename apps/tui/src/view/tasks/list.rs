@@ -14,11 +14,19 @@ pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
         .bg(theme().surface)
         .add_modifier(Modifier::BOLD);
 
-    let header = ["ID", "Session", "Description", "Kind", "State", "Created"]
-        .iter()
-        .map(|h| Cell::from(*h).style(header_style))
-        .collect::<Row>()
-        .height(1);
+    let header = [
+        "ID",
+        "Session",
+        "Description",
+        "Kind",
+        "State",
+        "Verified",
+        "Created",
+    ]
+    .iter()
+    .map(|h| Cell::from(*h).style(header_style))
+    .collect::<Row>()
+    .height(1);
 
     // Rows are kept in tree order (children after their parent); the depth
     // indents a child under it.
@@ -46,6 +54,7 @@ pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
             Cell::from(description),
             Cell::from(task.kind.clone()),
             Cell::from(task.state.clone()).style(Style::default().fg(state_style)),
+            Cell::from(task.verification_label().to_owned()),
             Cell::from(task.created_at.clone()),
         ])
         .style(style)
@@ -59,6 +68,8 @@ pub fn draw_task_list(f: &mut Frame, area: Rect, app: &App) {
             Constraint::Length(9),
             Constraint::Fill(1),
             Constraint::Length(8),
+            Constraint::Length(10),
+            // WHY 10: the longest state, `UNVERIFIED`.
             Constraint::Length(10),
             Constraint::Length(16),
         ],

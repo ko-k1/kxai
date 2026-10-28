@@ -382,7 +382,7 @@ not model quality. Run it with
   at 200 characters) while `task list` adds a Verification column. Each
   sub-task shows its own; a split parent has no checks of its own, so its
   aggregate stays in the delegation report. Checks are not journaled, so
-  a restarted daemon shows `-`, and the TUI and GUI do not show them yet.
+  a restarted daemon shows `-`. The TUI and GUI show the same (AO5f): a Verified column or label in their task lists, and Risk, Verification, and one line per check in their task details, all formatted by `TaskCheck::line` as the CLI is (the TUI shows at most 8 checks and counts the rest).
 - **Verification** — Rust proposals are built, linted, and tested before they
   merge ([workflow](workflow.md)); in a workspace without `Cargo.toml` only
   content checks run (UTF-8, source policy, semantic), and the delegation

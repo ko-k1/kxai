@@ -14,6 +14,9 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **The TUI and GUI task views show a task's risk, verification state, and checks** (ADR-0013
+  slice AO5f): both task lists gain the verification state, and both task details show the risk,
+  the state, and one line per check, worded as `koteli-cli task status` words them.
 - **`koteli-cli task status` shows a task's risk, verification state, and checks** (ADR-0013 slice
   AO5e): the `task.list` / `task.get` summary gains optional `risk`, `verification`, and `checks`
   fields (omitted when empty, so older clients and daemons keep working), `task status` prints a

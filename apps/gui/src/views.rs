@@ -860,8 +860,31 @@ impl App {
                     .text_color(theme::TEXT_SECONDARY)
                     .child(format!("Kind: {}", task.kind))
                     .child(format!("Created: {}", task.created_at))
+                    .child(format!("Risk: {}", task.risk_label()))
+                    .child(format!("Verification: {}", task.verification_label()))
                     .child(div().font_family(theme::MONO_FONT).child(task.id.clone())),
             )
+            // WHY: the system's evidence, as `koteli-cli task status` shows
+            // it (ADR-0013, AO5).
+            .when(!task.checks.is_empty(), |detail| {
+                detail.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .px(px(20.))
+                        .py(px(8.))
+                        .border_b_1()
+                        .border_color(theme::BORDER_SUBTLE)
+                        .text_size(px(12.))
+                        .text_color(theme::TEXT_SECONDARY)
+                        .children(task.checks.iter().map(|check| {
+                            div()
+                                .truncate()
+                                .child(format!("{}: {}", check.name, check.line()))
+                        })),
+                )
+            })
             .child(log)
     }
 
@@ -1271,6 +1294,13 @@ fn render_task_row(task: &TaskSummary, depth: usize, cx: &mut Context<App>) -> S
                 .text_size(px(12.))
                 .text_color(theme::TEXT_SECONDARY)
                 .child(task.kind.clone()),
+        )
+        .child(
+            div()
+                .w(px(90.))
+                .text_size(px(12.))
+                .text_color(theme::TEXT_SECONDARY)
+                .child(task.verification_label().to_owned()),
         )
         .child(
             div()
