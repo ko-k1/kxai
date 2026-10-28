@@ -61,10 +61,98 @@ pub fn compile_with_answer(
     ExecutionPlan { decision, steps }
 }
 
+/// The fewest tokens a step gets, so a one-file step can still answer.
+pub const STEP_TOKEN_FLOOR: u64 = 16_000;
+
+/// `total` tokens divided among steps by their `weights` (their target
+/// counts), each at least [`STEP_TOKEN_FLOOR`] (or `total`, if smaller).
+///
+/// WHY divided: every step's worker enforces its budget alone, so copying
+/// the parent's budget into each would let a split task spend a multiple
+/// of what it was granted (ADR-0013, AO3). The shares sum to `total`;
+/// when the floor cannot hold for every step, they are equal.
+pub fn split_tokens(total: u64, weights: &[usize]) -> Vec<u64> {
+    let count = weights.len() as u64;
+    if count == 0 {
+        return Vec::new();
+    }
+    let floor = STEP_TOKEN_FLOOR.min(total);
+    if floor.saturating_mul(count) > total {
+        let each = total / count;
+        let mut shares = vec![each; weights.len()];
+        shares[0] += total - each * count;
+        return shares;
+    }
+    // WHY repeat: raising a step to the floor takes tokens from the others,
+    // which can push another below it.
+    let mut floored = vec![false; weights.len()];
+    let mut shares = vec![floor; weights.len()];
+    loop {
+        let fixed = floored.iter().filter(|fixed| **fixed).count() as u64;
+        let free = total - floor * fixed;
+        let weight: u128 = weights
+            .iter()
+            .zip(&floored)
+            .filter(|(_, fixed)| !**fixed)
+            .map(|(weight, _)| *weight as u128)
+            .sum::<u128>()
+            .max(1);
+        let mut raised = false;
+        for (index, weight_of) in weights.iter().enumerate() {
+            if floored[index] {
+                continue;
+            }
+            let share = (free as u128 * *weight_of as u128 / weight) as u64;
+            if share < floor {
+                floored[index] = true;
+                raised = true;
+            } else {
+                shares[index] = share;
+            }
+        }
+        if !raised {
+            break;
+        }
+        shares.fill(floor);
+    }
+    let spent: u64 = shares.iter().sum();
+    shares[0] += total - spent;
+    shares
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::task_policy::tests::{answer, coupled, task};
+
+    #[test]
+    fn a_split_shares_its_budget_by_targets() {
+        assert_eq!(split_tokens(200_000, &[2, 1, 1]), [100_000, 50_000, 50_000]);
+        assert_eq!(split_tokens(200_000, &[1]), [200_000]);
+        assert_eq!(split_tokens(100_000, &[1, 1, 1]), [33_334, 33_333, 33_333]);
+        assert!(split_tokens(200_000, &[]).is_empty());
+    }
+
+    #[test]
+    fn no_step_falls_below_the_floor_and_the_total_holds() {
+        let shares = split_tokens(200_000, &[18, 1, 1]);
+        assert_eq!(shares[1..], [STEP_TOKEN_FLOOR, STEP_TOKEN_FLOOR]);
+        assert_eq!(shares.iter().sum::<u64>(), 200_000);
+
+        let many = split_tokens(200_000, &[1; 20]);
+        assert_eq!(
+            many.iter().sum::<u64>(),
+            200_000,
+            "too many steps for the floor"
+        );
+        assert!(many.iter().all(|share| *share >= 10_000));
+
+        assert_eq!(
+            split_tokens(10_000, &[1, 1]),
+            [5_000, 5_000],
+            "a small total"
+        );
+    }
     use crate::task_policy::{ExecutionMode, Uncertainty};
 
     fn writes(plan: &ExecutionPlan) -> Vec<Vec<&str>> {

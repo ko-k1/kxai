@@ -9,7 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use koteli_core::agent::{AgentBehavior, AgentOutput};
 use koteli_core::event::EventBus;
-use koteli_core::execution_plan::{ExecutionPlan, PlanStep};
+use koteli_core::execution_plan::{ExecutionPlan, PlanStep, split_tokens};
 use koteli_core::message::Mailbox;
 use koteli_core::re_evaluation::{ReEvaluation, missed_coupling};
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
@@ -17,7 +17,7 @@ use koteli_core::validation::ValidationResult;
 use koteli_shared::error::{AgentError, RepoError, SystemError};
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::Message as MailboxMessage;
-use koteli_shared::task::{ContextKind, ContextRef, Scope, Task, TaskState};
+use koteli_shared::task::{ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState};
 
 use crate::task_shape::{FileContextError, validate_file_context_refs};
 use tracing::{info, warn};
@@ -213,6 +213,12 @@ impl CoordinatorAgent {
         // a query covers them all.
         let mut submitted = Vec::with_capacity(self.sub_tasks.len());
         let mut steps = self.steps.to_vec();
+        // Each step's token share, by step index.
+        let mut budgets: Vec<u64> = self
+            .sub_tasks
+            .iter()
+            .map(|sub_task| sub_task.budget.max_tokens)
+            .collect();
         let mut step_of = HashMap::new();
         let mut superseded = HashSet::new();
         let mut re_planned: Option<ReEvaluation> = None;
@@ -221,6 +227,7 @@ impl CoordinatorAgent {
             info!(
                 agent = %self.agent_id,
                 sub_task = %sub_task.id,
+                budget = sub_task.budget.max_tokens,
                 "coordinator submitting child task"
             );
             match self
@@ -305,9 +312,19 @@ impl CoordinatorAgent {
                                 .copied()
                                 .collect();
                             self.cancel_children(&running).await;
+                            // WHY the replaced shares: the joined step does
+                            // their work, so it gets their tokens, never more
+                            // than the whole task's.
+                            let share = replaced
+                                .iter()
+                                .map(|task_id| budgets[step_of[task_id]])
+                                .sum::<u64>()
+                                .min(self.task.budget.max_tokens);
                             superseded.extend(replaced);
                             steps.push(re_evaluation.joined.clone());
-                            let joined = child_for(&self.task, &re_evaluation.joined, self.agent_id);
+                            budgets.push(share);
+                            let joined =
+                                child_for(&self.task, &re_evaluation.joined, self.agent_id, share);
                             info!(
                                 agent = %self.agent_id,
                                 task = %self.task.id,
@@ -431,16 +448,20 @@ fn decompose(
             target: target.clone(),
         });
     }
+    let weights: Vec<usize> = plan.steps.iter().map(|step| step.writes.len()).collect();
+    let shares = split_tokens(task.budget.max_tokens, &weights);
     Ok(plan
         .steps
         .iter()
-        .map(|step| child_for(task, step, owner))
+        .zip(shares)
+        .map(|(step, share)| child_for(task, step, owner, share))
         .collect())
 }
 
-/// The child task that runs `step` of `task`'s plan: its targets writable,
-/// the task's read-only context shared, and everything else inherited.
-fn child_for(task: &Task, step: &PlanStep, owner: AgentId) -> Task {
+/// The child task that runs `step` of `task`'s plan with `max_tokens` of
+/// its budget: its targets writable, the task's read-only context shared,
+/// and everything else inherited.
+fn child_for(task: &Task, step: &PlanStep, owner: AgentId, max_tokens: u64) -> Task {
     let mut context_refs: Vec<ContextRef> = step
         .writes
         .iter()
@@ -465,7 +486,10 @@ fn child_for(task: &Task, step: &PlanStep, owner: AgentId) -> Task {
         dependencies: Vec::new(),
         owner: Some(owner),
         context_refs,
-        budget: task.budget.clone(),
+        budget: TaskBudget {
+            max_tokens,
+            ..task.budget.clone()
+        },
         created_at: task.created_at,
         deadline: task.deadline,
         agent_profile: task.agent_profile.clone(),
@@ -983,13 +1007,60 @@ mod tests {
         for child in submitted.iter() {
             assert_eq!(child.writable_paths().len(), 1);
             assert!(child.target_paths().contains(&PathBuf::from("Cargo.toml")));
-            assert_eq!(child.budget.max_tokens, expected_budget.max_tokens);
+            assert_eq!(
+                child.budget.max_duration_secs,
+                expected_budget.max_duration_secs
+            );
+            assert_eq!(child.budget.max_retries, expected_budget.max_retries);
             assert_eq!(child.agent_profile.as_deref(), Some("build"));
             assert_eq!(child.tool_permissions, expected_permissions);
             assert_eq!(child.retry_feedback, vec!["preserve API"]);
             // A child keeps its parent's, more conservative, risk.
             assert_eq!(child.brief, expected_brief);
         }
+        assert_eq!(
+            submitted
+                .iter()
+                .map(|child| child.budget.max_tokens)
+                .sum::<u64>(),
+            expected_budget.max_tokens,
+            "the children share the parent's tokens instead of each copying them"
+        );
+    }
+
+    #[tokio::test]
+    async fn steps_share_the_budget_by_targets_and_a_joined_step_takes_the_replaced_shares() {
+        let mut task = three_file_task();
+        task.context_refs.push(ContextRef {
+            kind: ContextKind::File,
+            id: "src/d.rs".into(),
+            scope: Scope::ReadWrite,
+        });
+        task.budget.max_tokens = 200_000;
+        let runtime = Arc::new(FakeChildRuntime::scripted(
+            &[
+                (&["src/a.rs"], &[TaskState::Failed]),
+                (&["src/b.rs"], &[TaskState::Running]),
+                (&["src/c.rs", "src/d.rs"], &[TaskState::Merged]),
+                (&["src/a.rs", "src/b.rs"], &[TaskState::Merged]),
+            ],
+            &[(&["src/a.rs"], type_check_failed(" --> src/b.rs:3:5"))],
+        ));
+        let plan = plan_of(
+            &task,
+            &[&["src/a.rs"], &["src/b.rs"], &["src/c.rs", "src/d.rs"]],
+        );
+
+        run(runtime.clone(), task, &plan).await.unwrap();
+
+        let budgets: Vec<u64> = runtime
+            .submitted
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|child| child.budget.max_tokens)
+            .collect();
+        assert_eq!(budgets, [50_000, 50_000, 100_000, 100_000]);
     }
 
     #[tokio::test]
