@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-053: AO2b — the policy's LLM gateway (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
+- **Desc**: when a decision is unresolved (unknown coupling, 2–12 targets), the factory asks the task's model which targets must change together (`crates/application/src/agent/policy_gateway.rs`); `task_policy::decide_with_answer` uses the answer's groups only to join the task's own targets, ignoring a high-uncertainty answer. A task with a parent runs its plan step on one worker. The outcome is logged. Plan: `.agents/plans/2026-10-28-policy-gateway.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-052: AO3 — execution plans grouped by coupling (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/agents/application/docs
 - **Desc**: `koteli_core::execution_plan::compile` turns the mode decision into steps; targets joined by call edges (`Coupling { edges, complete }` from the code graph) share a step. `CoordinatorAgent` runs one child per step and refuses a plan that does not cover each writable target exactly once. The delegation report names every target of a child. Plan: `.agents/plans/2026-10-28-execution-plans.md`.

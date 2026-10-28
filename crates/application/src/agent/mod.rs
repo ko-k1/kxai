@@ -2,6 +2,7 @@
 
 mod backend_registry;
 mod factory;
+mod policy_gateway;
 mod profile_resolver;
 mod repository_scope;
 

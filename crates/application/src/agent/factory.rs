@@ -14,13 +14,14 @@ use koteli_core::execution_plan::{self, ExecutionPlan};
 use koteli_core::model::SamplingBackend;
 use koteli_core::repository::Repository;
 use koteli_core::runtime::RuntimeHandle;
-use koteli_core::task_policy::{Coupling, ExecutionShape};
+use koteli_core::task_policy::{Coupling, ExecutionShape, GatewayAnswer};
 use koteli_protocol::ProviderStatus;
 use koteli_shared::id::AgentId;
 use koteli_shared::task::{Task, ToolPermissions};
 use tracing::info;
 
 use super::backend_registry::{BackendRegistry, BackendResolutionError};
+use super::policy_gateway::{self, GATEWAY_WAIT, MAX_TARGETS};
 use super::profile_resolver::{AgentProfileResolver, ProfileResolutionError};
 use super::repository_scope::{PreparedCodeRepository, prepare_code_repository};
 use crate::code_graph::CodeGraphService;
@@ -192,7 +193,7 @@ impl ApplicationBehaviorFactory {
         task: &Task,
         agent_id: AgentId,
     ) -> Result<Box<dyn AgentBehavior>, ApplicationBehaviorCreationError> {
-        let plan = self.execution_plan(task).await;
+        let (plan, gateway) = self.execution_plan(task).await;
         let decision = &plan.decision;
         info!(
             task = %task.id,
@@ -201,6 +202,7 @@ impl ApplicationBehaviorFactory {
             steps = %join(&plan.steps, |step| step.writes.join(", ")),
             reasons = %join(&decision.reasons, ToString::to_string),
             unresolved = %join(&decision.unresolved, |item| item.as_str().to_owned()),
+            gateway = %gateway,
             "execution plan compiled"
         );
         if plan.runs_as() == ExecutionShape::Coordinator {
@@ -244,22 +246,52 @@ impl ApplicationBehaviorFactory {
     ///
     /// WHY regardless of the task's read grant: the system analyzes the
     /// structure to decide how the task runs; nothing of it reaches the agent.
-    async fn execution_plan(&self, task: &Task) -> ExecutionPlan {
-        let targets: BTreeSet<String> = task
+    async fn execution_plan(&self, task: &Task) -> (ExecutionPlan, GatewayOutcome) {
+        let targets: Vec<String> = task
             .writable_paths()
             .iter()
             .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
             .collect();
         // WHY only for several targets: one target runs on one worker
         // whatever its structure, so the graph is not consulted for it.
         let coupling = match &self.code_graph {
-            Some(graph) if targets.len() > 1 => {
-                let targets: Vec<String> = targets.into_iter().collect();
-                graph.target_coupling(&targets).await
-            }
+            Some(graph) if targets.len() > 1 => graph.target_coupling(&targets).await,
             _ => Coupling::unknown(),
         };
-        execution_plan::compile(task, &coupling)
+        let plan = execution_plan::compile(task, &coupling);
+        if plan.decision.unresolved.is_empty() {
+            return (plan, GatewayOutcome::NotAsked);
+        }
+        if targets.len() > MAX_TARGETS {
+            return (plan, GatewayOutcome::TooManyTargets(targets.len()));
+        }
+        let answer = match self.ask_gateway(task, &targets).await {
+            Ok(answer) => answer,
+            Err(error) => return (plan, GatewayOutcome::Failed(error)),
+        };
+        (
+            execution_plan::compile_with_answer(task, &coupling, Some(&answer)),
+            GatewayOutcome::Answered(answer),
+        )
+    }
+
+    /// Ask the task's own model which of its targets must change together.
+    async fn ask_gateway(&self, task: &Task, targets: &[String]) -> Result<GatewayAnswer, String> {
+        let resolved = self
+            .resolve_chat_backend(task.agent_profile.as_deref())
+            .await
+            .map_err(|error| error.to_string())?;
+        policy_gateway::ask(
+            resolved.backend.as_ref(),
+            self.repository.as_ref(),
+            task,
+            targets,
+            GATEWAY_WAIT,
+        )
+        .await
+        .map_err(|error| error.to_string())
     }
 
     /// The worker's tools: its repository tools, plus the code-graph tools
@@ -304,6 +336,37 @@ impl ApplicationBehaviorFactory {
             .map(|path| path.to_string_lossy().replace('\\', "/"))
             .collect();
         graph.code_map(&targets).await
+    }
+}
+
+/// What the LLM gateway contributed to a plan, for the daemon log.
+enum GatewayOutcome {
+    /// The rules settled the decision.
+    NotAsked,
+    TooManyTargets(usize),
+    Failed(String),
+    Answered(GatewayAnswer),
+}
+
+impl std::fmt::Display for GatewayOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NotAsked => f.write_str("not asked"),
+            Self::TooManyTargets(count) => {
+                write!(f, "not asked: {count} targets, over {MAX_TARGETS}")
+            }
+            Self::Failed(error) => write!(f, "failed: {error}"),
+            Self::Answered(answer) => write!(
+                f,
+                "answered ({} uncertainty{}): {}",
+                answer.uncertainty.as_str(),
+                answer
+                    .recommended_mode
+                    .map(|mode| format!(", recommends {}", mode.as_str()))
+                    .unwrap_or_default(),
+                answer.rationale
+            ),
+        }
     }
 }
 
@@ -487,7 +550,7 @@ mod tests {
         .with_code_graph(graph);
 
         let coupled = task(&["src/lib.rs", "src/parser.rs"]);
-        let plan = factory.execution_plan(&coupled).await;
+        let (plan, _) = factory.execution_plan(&coupled).await;
         assert_eq!(plan.decision.mode, ExecutionMode::Single);
         assert_eq!(plan.runs_as(), ExecutionShape::Worker);
         assert!(
@@ -498,7 +561,7 @@ mod tests {
         );
 
         let mixed = task(&["src/util.rs", "src/parser.rs", "src/lib.rs"]);
-        let plan = factory.execution_plan(&mixed).await;
+        let (plan, _) = factory.execution_plan(&mixed).await;
         assert_eq!(plan.decision.mode, ExecutionMode::SmallMultiAgent);
         assert!(plan.decision.unresolved.is_empty());
         let steps: Vec<Vec<&str>> = plan
@@ -516,6 +579,65 @@ mod tests {
                 .await,
             Err(ApplicationBehaviorCreationError::RuntimeNotInstalled)
         ));
+    }
+
+    #[tokio::test]
+    async fn the_gateway_groups_targets_the_code_graph_cannot_couple() {
+        use super::super::policy_gateway::tests::{GROUPED, ScriptedBackend};
+        use koteli_core::task_policy::PolicyReason;
+
+        let docs = task(&["docs/b.md", "docs/a.md"]);
+        for (backend, grouped) in [
+            (
+                Arc::new(ScriptedBackend::answering(GROUPED)) as Arc<dyn SamplingBackend>,
+                true,
+            ),
+            (Arc::new(OfflineBackend), false),
+        ] {
+            let factory = ApplicationBehaviorFactory::with_profiles_and_context(
+                backend,
+                Arc::new(InMemoryRepository::new()),
+                "offline".into(),
+                "mock".into(),
+                None,
+                None,
+                HashMap::new(),
+            );
+
+            let (plan, gateway) = factory.execution_plan(&docs).await;
+
+            if grouped {
+                assert!(matches!(gateway, GatewayOutcome::Answered(_)));
+                assert_eq!(plan.decision.mode, ExecutionMode::Single);
+                assert_eq!(
+                    plan.decision.reasons,
+                    vec![
+                        PolicyReason::AllTargetsCoupled,
+                        PolicyReason::GatewayGrouped
+                    ]
+                );
+                assert!(plan.decision.unresolved.is_empty());
+                assert_eq!(plan.steps.len(), 1);
+                // WHY no runtime: a build that succeeds without one ran on
+                // a worker.
+                assert!(
+                    factory
+                        .create_application_behavior(&docs, AgentId::new())
+                        .await
+                        .is_ok()
+                );
+            } else {
+                // The offline model answers in prose, so the question stays
+                // open and each target keeps its own step.
+                assert!(
+                    gateway.to_string().starts_with("failed: malformed answer"),
+                    "{gateway}"
+                );
+                assert_eq!(plan.decision.mode, ExecutionMode::SmallMultiAgent);
+                assert!(!plan.decision.unresolved.is_empty());
+                assert_eq!(plan.steps.len(), 2);
+            }
+        }
     }
 
     #[tokio::test]
