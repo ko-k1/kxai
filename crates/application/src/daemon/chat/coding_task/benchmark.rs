@@ -35,7 +35,7 @@ use tokio::sync::{RwLock, mpsc};
 use super::tests::{delegating_grant, turn};
 use super::*;
 use crate::ApplicationBehaviorFactory;
-use crate::agent::{ReviewModels, ReviewingPipeline};
+use crate::agent::ReviewingPipeline;
 
 /// What a scripted worker writes: each target's new content, given the
 /// files it was shown and whether it was told why an earlier attempt failed.
@@ -78,6 +78,8 @@ struct Row {
     merged: bool,
     mode: &'static str,
     verification: String,
+    /// The model the independent review named, `-` when none ran.
+    reviewed_by: String,
     retries: usize,
     replans: usize,
     worker_calls: usize,
@@ -403,15 +405,6 @@ impl SamplingBackend for ScriptedModels {
     }
 }
 
-struct Models(Arc<ScriptedModels>);
-
-#[async_trait]
-impl ReviewModels for Models {
-    async fn model_for(&self, _task: &Task) -> Result<Arc<dyn SamplingBackend>, String> {
-        Ok(self.0.clone())
-    }
-}
-
 /// Stands in for cargo's `TypeCheck`: a `crate::b::<name>()` call in
 /// `src/a.rs` needs `fn <name>(` in `src/b.rs`, and a broken call fails
 /// with cargo's `--> path:line:col` naming `src/a.rs`.
@@ -505,7 +498,9 @@ async fn run(scenario: &Scenario) -> Row {
         }),
         repository.clone(),
     ));
-    reviewing.install(Arc::new(Models(models.clone())));
+    // WHY the factory: the review picks its model as the daemon does; with
+    // no `reviewer` profile that is the scripted default backend.
+    reviewing.install(factory.clone());
     let approvals = ChatApprovals::default();
     let workflow = Arc::new(
         TransactionalWorkflowDriver::new(repository.clone(), reviewing)
@@ -621,6 +616,7 @@ async fn run(scenario: &Scenario) -> Row {
         merged,
         mode,
         verification: verification_of(&text),
+        reviewed_by: reviewed_by(&text),
         retries: attempts.saturating_sub(worker_tasks),
         replans,
         worker_calls: models.worker_calls.load(Ordering::SeqCst),
@@ -636,6 +632,15 @@ async fn run(scenario: &Scenario) -> Row {
 }
 
 /// The state the report's `Verification (by the system):` line names.
+/// The model a review named in its `; reviewed by …` suffix.
+fn reviewed_by(report: &str) -> String {
+    report
+        .split("; reviewed by ")
+        .nth(1)
+        .and_then(|rest| rest.split(")").next())
+        .map_or_else(|| "-".to_owned(), |label| format!("{label})"))
+}
+
 fn verification_of(report: &str) -> String {
     report
         .split("Verification (by the system): ")
@@ -648,12 +653,12 @@ fn verification_of(report: &str) -> String {
 fn print(rows: &[Row]) {
     println!(
         "\n| # | scenario | outcome | mode | verification | retries | re-plans | model calls \
-         (worker/review/gateway) | human questions | quality met | missed critical | ms |"
+         (worker/review/gateway) | reviewed by | human questions | quality met | missed critical | ms |"
     );
-    println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     for (index, row) in rows.iter().enumerate() {
         println!(
-            "| {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} | {} | {} | {} |",
+            "| {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} | {} | {} | {} | {} |",
             index + 1,
             row.name,
             if row.merged { "merged" } else { "not merged" },
@@ -664,6 +669,7 @@ fn print(rows: &[Row]) {
             row.worker_calls,
             row.reviews,
             row.gateway_calls,
+            row.reviewed_by,
             row.questions,
             if row.quality { "yes" } else { "no" },
             if row.missed_critical { "YES" } else { "no" },
@@ -707,6 +713,13 @@ async fn orchestration_benchmark() {
         };
         assert_eq!(measured, scenario.expect, "{}: {row:?}", scenario.name);
         assert!(row.quality, "{}: quality not met: {row:?}", scenario.name);
+        if row.merged && row.reviews > 0 {
+            assert_eq!(
+                row.reviewed_by, "the implementer's model (scripted)",
+                "{}: with no reviewer profile the review says it shared the model",
+                scenario.name
+            );
+        }
         assert!(
             !row.missed_critical,
             "{}: a planted defect merged",

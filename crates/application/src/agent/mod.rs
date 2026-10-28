@@ -13,4 +13,4 @@ pub use factory::{
     ResolvedChatBackend, RuntimeInstallError,
 };
 pub use profile_resolver::ProfileResolutionError;
-pub use reviewer::{REVIEW_WAIT, ReviewModels, ReviewingPipeline};
+pub use reviewer::{REVIEW_WAIT, REVIEWER_PROFILE, ReviewModel, ReviewModels, ReviewingPipeline};
