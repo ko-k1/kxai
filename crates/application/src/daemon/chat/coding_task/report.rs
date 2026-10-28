@@ -3,17 +3,24 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use koteli_core::state_delta::EvidenceRef;
 use koteli_shared::context::truncate_chars;
 use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{RiskAssessment, RiskLevel, TaskState};
 
-use super::{ChildReading, TaskReading, all_in_turn, in_turn};
+use super::{ChildReading, Followed, TaskReading, all_in_turn, in_turn};
 
 /// Longest agent report handed back to the model, in characters.
 const REPORT_MAX_CHARS: usize = 4_000;
 /// Longest failure reason quoted per sub-task, in characters.
 const CHILD_REASON_MAX_CHARS: usize = 300;
+/// Evidence items and critical lines quoted in a report; the rest are counted.
+///
+/// WHY: the report enters the chat's context; a long retry loop must not
+/// fill it with repeats.
+const MAX_EVIDENCE_ITEMS: usize = 12;
+const MAX_CRITICAL_LINES: usize = 5;
 const NO_FAILURE_DETAIL: &str = "the runtime retained no failure detail";
 
 /// How a delegated task ended, as far as the runtime can say.
@@ -75,9 +82,15 @@ pub(super) struct TaskStory {
     /// delegated task's own report has none.
     reports: Vec<(Option<Vec<String>>, String)>,
     failures: HashMap<TaskId, String>,
+    /// What the delegation's state deltas left: evidence and critical lines.
+    followed: Followed,
 }
 
 impl TaskStory {
+    pub(super) fn follow(&mut self, followed: Followed) {
+        self.followed = followed;
+    }
+
     pub(super) fn absorb(&mut self, targets: Option<&[String]>, records: &[EventRecord]) {
         let mut report = None;
         for record in records {
@@ -205,6 +218,7 @@ pub(super) fn render(
             .to_owned(),
         );
     }
+    sections.extend(followed_lines(&story.followed, prefix));
     if story.model_turns > 0 || story.tool_calls > 0 || story.tokens > 0 {
         sections.push(format!(
             "Usage: {}, {}, {} tokens",
@@ -236,6 +250,64 @@ pub(super) fn risk_factors(risk: &RiskAssessment, prefix: &str) -> String {
         .map(|factor| format!("{}: {}", factor.label(), in_turn(prefix, factor.target())))
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+/// The report lines the delegation's state deltas earned: the evidence the
+/// runtime journaled, the critical events, and any events the journal lost.
+///
+/// WHY: the outcome comes from the runtime snapshot; these say what it rests
+/// on, so the model can tell a verified commit from an agent's claim.
+fn followed_lines(followed: &Followed, prefix: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    if !followed.evidence.is_empty() {
+        let items: Vec<String> = followed
+            .evidence
+            .iter()
+            .take(MAX_EVIDENCE_ITEMS)
+            .map(|evidence| match evidence {
+                EvidenceRef::Commit { id, .. } => format!("commit {id}"),
+                EvidenceRef::Proposal { files, .. } => {
+                    format!("proposal for {}", all_in_turn(prefix, files))
+                }
+                EvidenceRef::Check { name, passed } => {
+                    format!("`{name}` {}", if *passed { "passed" } else { "failed" })
+                }
+            })
+            .collect();
+        lines.push(format!(
+            "Evidence (recorded by the runtime): {}{}",
+            items.join("; "),
+            more(followed.evidence.len(), MAX_EVIDENCE_ITEMS)
+        ));
+    }
+    if !followed.critical.is_empty() {
+        let quoted: Vec<&str> = followed
+            .critical
+            .iter()
+            .take(MAX_CRITICAL_LINES)
+            .map(String::as_str)
+            .collect();
+        lines.push(format!(
+            "Critical events: {}{}",
+            quoted.join("; "),
+            more(followed.critical.len(), MAX_CRITICAL_LINES)
+        ));
+    }
+    if followed.missed > 0 {
+        lines.push(format!(
+            "The journal no longer held {} of this task's events; evidence may be incomplete.",
+            followed.missed
+        ));
+    }
+    lines
+}
+
+/// `" (+N more)"` when `total` exceeds the `shown` items.
+fn more(total: usize, shown: usize) -> String {
+    match total.saturating_sub(shown) {
+        0 => String::new(),
+        hidden => format!(" (+{hidden} more)"),
+    }
 }
 
 fn count(value: usize, one: &str, many: &str) -> String {
