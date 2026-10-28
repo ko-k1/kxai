@@ -7,6 +7,8 @@ use koteli_core::completion_gate::GATE_CHECK;
 use koteli_core::review::REVIEW_CHECK;
 use koteli_core::state_delta::EvidenceRef;
 use koteli_core::verification::{Verification, VerificationState, assess};
+
+use crate::agent::PlanRecord;
 use koteli_shared::context::truncate_chars;
 use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::TaskId;
@@ -18,6 +20,7 @@ use super::{
 
 /// Longest agent report handed back to the model, in characters.
 const REPORT_MAX_CHARS: usize = 4_000;
+const GATEWAY_MAX_CHARS: usize = 200;
 /// Longest failure reason quoted per sub-task, in characters.
 const CHILD_REASON_MAX_CHARS: usize = 300;
 /// Evidence items and critical lines quoted in a report; the rest are counted.
@@ -101,11 +104,17 @@ pub(super) struct TaskStory {
     failures: HashMap<TaskId, String>,
     /// What the delegation's state deltas left: evidence and critical lines.
     followed: Followed,
+    /// The plan the system compiled for the task, when the factory kept it.
+    plan: Option<PlanRecord>,
 }
 
 impl TaskStory {
     pub(super) fn follow(&mut self, followed: Followed) {
         self.followed = followed;
+    }
+
+    pub(super) fn plan(&mut self, plan: Option<PlanRecord>) {
+        self.plan = plan;
     }
 
     pub(super) fn absorb(&mut self, targets: Option<&[String]>, records: &[EventRecord]) {
@@ -208,6 +217,9 @@ pub(super) fn render(
             risk.level.as_str(),
             risk_factors(risk, prefix)
         ));
+    }
+    if let Some(plan) = &story.plan {
+        sections.push(plan_line(plan, prefix));
     }
     if !children.is_empty() {
         let lines: Vec<String> = children
@@ -346,6 +358,34 @@ fn followed_lines(followed: &Followed, prefix: &str) -> Vec<String> {
         ));
     }
     lines
+}
+
+/// How the system decided to run the task (ADR-0013, AO2).
+///
+/// WHY the gateway's words are marked: its rationale is model output, so
+/// the chat reads it as data, cut short, never as the decision.
+fn plan_line(plan: &PlanRecord, prefix: &str) -> String {
+    let steps: Vec<String> = plan
+        .steps
+        .iter()
+        .map(|step| format!("[{}]", all_in_turn(prefix, step)))
+        .collect();
+    let mut line = format!(
+        "Plan (by the system): {} ({}), {}: {}; because: {}",
+        plan.mode,
+        plan.runs_as,
+        count(plan.steps.len(), "step", "steps"),
+        steps.join(" "),
+        plan.reasons.join(", ")
+    );
+    if !plan.unresolved.is_empty() {
+        line.push_str(&format!("; unresolved: {}", plan.unresolved.join(", ")));
+    }
+    line.push_str(&format!(
+        "; gateway (its rationale is model output): {}",
+        truncate_chars(&plan.gateway, GATEWAY_MAX_CHARS)
+    ));
+    line
 }
 
 /// Whether `joined` replaced `child`: it runs every target of `child` and

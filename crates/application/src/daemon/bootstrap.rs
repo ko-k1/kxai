@@ -276,6 +276,7 @@ pub async fn bootstrap_daemon_runtime(
     let coding_tasks = config.repo_path.clone().map(|root| {
         CodingTaskPipeline::new(runtime_handle.clone(), events.clone(), root)
             .with_approvals(approvals.clone())
+            .with_plans(behaviors.plans())
     });
     let chat = ChatService::new(
         behaviors.clone(),
