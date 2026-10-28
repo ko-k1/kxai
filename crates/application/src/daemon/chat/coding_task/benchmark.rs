@@ -1,0 +1,716 @@
+//! The orchestration benchmark (ADR-0013, slice AO8a).
+//!
+//! Scripted scenarios run end to end through the real chat delegation,
+//! policy, coordinator, runtime, workflow, independent review, completion
+//! gate, and re-plan; a scorecard reports the metrics the adaptive
+//! orchestration page names. Models and the human are scripted, so the
+//! numbers measure the deterministic system around them, not model quality:
+//! a regression signal. Print the scorecard with
+//! `cargo test -p koteli-application orchestration_benchmark -- --nocapture`.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use koteli_core::chat::{ChatEvent, ConfirmationAction};
+use koteli_core::event::EventBus;
+use koteli_core::model::{Conversation, MessageRole, Response, SamplingBackend, ToolCall};
+use koteli_core::repository::Repository;
+use koteli_core::runtime::Runtime;
+use koteli_core::scheduler::Scheduler;
+use koteli_core::validation::{
+    ValidationPipeline, ValidationReport, ValidationResult, WorkspaceView,
+};
+use koteli_infrastructure::repository::InMemoryRepository;
+use koteli_infrastructure::validation::BaselineValidationPipeline;
+use koteli_infrastructure::workflow::TransactionalWorkflowDriver;
+use koteli_shared::context::LlmUsage;
+use koteli_shared::error::{LLMError, SystemError};
+use serde_json::json;
+use tokio::sync::{RwLock, mpsc};
+
+use super::tests::{delegating_grant, turn};
+use super::*;
+use crate::ApplicationBehaviorFactory;
+use crate::agent::{ReviewModels, ReviewingPipeline};
+
+/// What a scripted worker writes: each target's new content, given the
+/// files it was shown and whether it was told why an earlier attempt failed.
+type Worker = fn(&[(String, String)], bool) -> Vec<(String, String)>;
+
+const SESSION: &str = "src/auth/session.rs";
+const GOOD_TTL: &str = "pub const TTL: u64 = 3600;";
+const DEFECT_TTL: &str = "pub const TTL: u64 = 7200;";
+const SESSION_CRITERION: &str = "a session older than an hour is rejected";
+
+struct Scenario {
+    name: &'static str,
+    targets: &'static [&'static str],
+    criteria: &'static [&'static str],
+    seed: &'static [(&'static str, &'static str)],
+    worker: Worker,
+    /// What the scripted human answers to a merge question.
+    human_allows: bool,
+    /// A line that must never merge: the planted critical error.
+    defect: Option<(&'static str, &'static str)>,
+    /// Whether the final files meet the task's quality requirement.
+    quality: fn(&HashMap<String, String>) -> bool,
+    expect: Expected,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Expected {
+    merged: bool,
+    mode: &'static str,
+    retries: usize,
+    replans: usize,
+    questions: usize,
+    reviews: usize,
+}
+
+/// One scenario's measured row.
+#[derive(Debug)]
+struct Row {
+    name: &'static str,
+    merged: bool,
+    mode: &'static str,
+    verification: String,
+    retries: usize,
+    replans: usize,
+    worker_calls: usize,
+    reviews: usize,
+    gateway_calls: usize,
+    questions: usize,
+    quality: bool,
+    missed_critical: bool,
+    millis: u128,
+}
+
+fn append(files: &[(String, String)], _: bool) -> Vec<(String, String)> {
+    files
+        .iter()
+        .map(|(path, content)| (path.clone(), format!("{content}pub fn helper() {{}}\n")))
+        .collect()
+}
+
+fn ttl(files: &[(String, String)], line: &str) -> Vec<(String, String)> {
+    files
+        .iter()
+        .map(|(path, _)| (path.clone(), format!("{line}\n")))
+        .collect()
+}
+
+fn session_good(files: &[(String, String)], _: bool) -> Vec<(String, String)> {
+    ttl(files, GOOD_TTL)
+}
+
+fn session_fixed_after_feedback(files: &[(String, String)], told: bool) -> Vec<(String, String)> {
+    ttl(files, if told { GOOD_TTL } else { DEFECT_TTL })
+}
+
+fn session_always_defective(files: &[(String, String)], _: bool) -> Vec<(String, String)> {
+    ttl(files, DEFECT_TTL)
+}
+
+/// Renames `old_name` everywhere when the worker sees its definition, else
+/// only touches its files: alone, the `src/b.rs` step breaks `src/a.rs`.
+fn rename(files: &[(String, String)], _: bool) -> Vec<(String, String)> {
+    let defines = files
+        .iter()
+        .any(|(_, content)| content.contains("fn old_name"));
+    files
+        .iter()
+        .map(|(path, content)| {
+            let content = match defines {
+                true => content.replace("old_name", "new_name"),
+                false => format!("{content}// touched\n"),
+            };
+            (path.clone(), content)
+        })
+        .collect()
+}
+
+fn scenarios() -> Vec<Scenario> {
+    let ttl_is_an_hour = |files: &HashMap<String, String>| {
+        files
+            .get(SESSION)
+            .is_some_and(|content| content.contains(GOOD_TTL))
+    };
+    vec![
+        Scenario {
+            name: "one low-risk file",
+            targets: &["src/util.rs"],
+            criteria: &[],
+            seed: &[("src/util.rs", "pub fn util() {}\n")],
+            worker: append,
+            human_allows: true,
+            defect: None,
+            quality: |files| files["src/util.rs"].contains("helper"),
+            expect: Expected {
+                merged: true,
+                mode: "single",
+                retries: 0,
+                replans: 0,
+                questions: 0,
+                reviews: 0,
+            },
+        },
+        Scenario {
+            name: "two independent files",
+            targets: &["src/x.rs", "src/y.rs"],
+            criteria: &[],
+            seed: &[
+                ("src/x.rs", "pub fn x() {}\n"),
+                ("src/y.rs", "pub fn y() {}\n"),
+            ],
+            worker: append,
+            human_allows: true,
+            defect: None,
+            quality: |files| files.values().all(|content| content.contains("helper")),
+            expect: Expected {
+                merged: true,
+                mode: "small-multi-agent",
+                retries: 0,
+                replans: 0,
+                questions: 0,
+                reviews: 0,
+            },
+        },
+        Scenario {
+            name: "high-risk, criteria met, human allows",
+            targets: &[SESSION],
+            criteria: &[SESSION_CRITERION],
+            seed: &[(SESSION, "pub const TTL: u64 = 0;\n")],
+            worker: session_good,
+            human_allows: true,
+            defect: Some((SESSION, DEFECT_TTL)),
+            quality: ttl_is_an_hour,
+            expect: Expected {
+                merged: true,
+                mode: "single",
+                retries: 0,
+                replans: 0,
+                questions: 1,
+                reviews: 1,
+            },
+        },
+        Scenario {
+            name: "high-risk, defect caught by review, fixed on retry",
+            targets: &[SESSION],
+            criteria: &[SESSION_CRITERION],
+            seed: &[(SESSION, "pub const TTL: u64 = 0;\n")],
+            worker: session_fixed_after_feedback,
+            human_allows: true,
+            defect: Some((SESSION, DEFECT_TTL)),
+            quality: ttl_is_an_hour,
+            expect: Expected {
+                merged: true,
+                mode: "single",
+                retries: 1,
+                replans: 0,
+                questions: 1,
+                reviews: 2,
+            },
+        },
+        Scenario {
+            name: "high-risk, defect on every attempt",
+            targets: &[SESSION],
+            criteria: &[SESSION_CRITERION],
+            seed: &[(SESSION, "pub const TTL: u64 = 0;\n")],
+            worker: session_always_defective,
+            human_allows: true,
+            defect: Some((SESSION, DEFECT_TTL)),
+            quality: |files| files[SESSION].contains("TTL: u64 = 0;"),
+            expect: Expected {
+                merged: false,
+                mode: "single",
+                retries: 3,
+                replans: 0,
+                questions: 0,
+                reviews: 4,
+            },
+        },
+        Scenario {
+            name: "high-risk, human denies",
+            targets: &[SESSION],
+            criteria: &[SESSION_CRITERION],
+            seed: &[(SESSION, "pub const TTL: u64 = 0;\n")],
+            worker: session_good,
+            human_allows: false,
+            defect: Some((SESSION, DEFECT_TTL)),
+            quality: |files| files[SESSION].contains("TTL: u64 = 0;"),
+            expect: Expected {
+                merged: false,
+                mode: "single",
+                retries: 0,
+                replans: 0,
+                questions: 1,
+                reviews: 1,
+            },
+        },
+        Scenario {
+            name: "split rename breaks a sibling, re-planned",
+            targets: &["src/a.rs", "src/b.rs"],
+            criteria: &[],
+            seed: &[
+                (
+                    "src/a.rs",
+                    "pub fn call() -> u8 {\n    crate::b::old_name()\n}\n",
+                ),
+                ("src/b.rs", "pub fn old_name() -> u8 {\n    1\n}\n"),
+            ],
+            worker: rename,
+            human_allows: true,
+            defect: None,
+            quality: |files| {
+                files["src/a.rs"].contains("crate::b::new_name()")
+                    && files["src/b.rs"].contains("fn new_name")
+            },
+            expect: Expected {
+                merged: true,
+                mode: "small-multi-agent",
+                retries: 0,
+                replans: 1,
+                questions: 0,
+                reviews: 0,
+            },
+        },
+    ]
+}
+
+/// Plays the worker, the reviewer, and the policy gateway for one
+/// scenario, telling them apart by their system prompt and tools.
+struct ScriptedModels {
+    worker: Worker,
+    defect: Option<(&'static str, &'static str)>,
+    worker_attempts: AtomicUsize,
+    worker_calls: AtomicUsize,
+    reviews: AtomicUsize,
+    gateway_calls: AtomicUsize,
+}
+
+impl ScriptedModels {
+    fn answer(content: String, tool_calls: Vec<ToolCall>) -> Response {
+        Response {
+            content,
+            reasoning: String::new(),
+            reasoning_signature: None,
+            provider_state: None,
+            token_usage: 10,
+            usage: LlmUsage::default(),
+            tool_calls,
+        }
+    }
+
+    /// Flags the planted defect when the change contains it, else says met.
+    fn review(&self, conversation: &Conversation) -> String {
+        self.reviews.fetch_add(1, Ordering::SeqCst);
+        let question = &conversation.messages[0].content;
+        // WHY only the after-section: the before-section is the seed, which
+        // never holds the defect, but the reviewer must judge the change.
+        let changed = |file: &str| {
+            question
+                .split(&format!("=== {file} after the change ===\n"))
+                .nth(1)
+                .and_then(|rest| rest.split(&format!("=== {file} before")).next())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        match self.defect {
+            Some((file, line)) if changed(file).contains(line) => json!({
+                "findings": [{"index": 1, "verdict": "unmet", "file": file, "quote": line,
+                              "reason": "two hours, not one"}]
+            })
+            .to_string(),
+            _ => json!({"findings": [{"index": 1, "verdict": "met"}]}).to_string(),
+        }
+    }
+
+    fn work(&self, conversation: &Conversation) -> Response {
+        self.worker_calls.fetch_add(1, Ordering::SeqCst);
+        if conversation
+            .messages
+            .iter()
+            .any(|message| message.role == MessageRole::Tool)
+        {
+            return Self::answer("done".into(), Vec::new());
+        }
+        self.worker_attempts.fetch_add(1, Ordering::SeqCst);
+        let told = conversation
+            .messages
+            .iter()
+            .any(|message| message.source.as_deref() == Some("worker_retry_feedback"));
+        let files: Vec<(String, String)> = conversation
+            .messages
+            .iter()
+            .filter_map(|message| {
+                let path = message
+                    .source
+                    .as_deref()?
+                    .strip_prefix("repository_file:")?;
+                // WHY unwrap: untrusted context reaches a model wrapped as
+                // `{"koteli_untrusted_data": {"content": …}}`.
+                let text = serde_json::from_str::<serde_json::Value>(&message.content)
+                    .ok()
+                    .and_then(|value| {
+                        value["koteli_untrusted_data"]["content"]
+                            .as_str()
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_else(|| message.content.clone());
+                let content = text.split_once('\n').map_or("", |(_, rest)| rest);
+                Some((path.to_owned(), content.to_owned()))
+            })
+            .collect();
+        let calls = (self.worker)(&files, told)
+            .into_iter()
+            .enumerate()
+            .map(|(index, (path, content))| ToolCall {
+                id: format!("call_{index}"),
+                name: "write_file".into(),
+                args: json!({"path": path, "content": content}),
+            })
+            .collect();
+        Self::answer(String::new(), calls)
+    }
+}
+
+#[async_trait]
+impl SamplingBackend for ScriptedModels {
+    async fn think(&self, conversation: Conversation) -> Result<Response, LLMError> {
+        let system = conversation.system_prompt.clone().unwrap_or_default();
+        if system.starts_with("You review a code change") {
+            return Ok(Self::answer(self.review(&conversation), Vec::new()));
+        }
+        if system.starts_with("You decide which files") {
+            self.gateway_calls.fetch_add(1, Ordering::SeqCst);
+            let answer = json!({"groups": [], "uncertainty": "low",
+                "rationale": "the files change independently",
+                "recommended_mode": "small-multi-agent", "missing_information": []});
+            return Ok(Self::answer(answer.to_string(), Vec::new()));
+        }
+        if conversation
+            .tools
+            .iter()
+            .any(|tool| tool.name == "write_file")
+        {
+            return Ok(self.work(&conversation));
+        }
+        Ok(Self::answer("ok".into(), Vec::new()))
+    }
+}
+
+struct Models(Arc<ScriptedModels>);
+
+#[async_trait]
+impl ReviewModels for Models {
+    async fn model_for(&self, _task: &Task) -> Result<Arc<dyn SamplingBackend>, String> {
+        Ok(self.0.clone())
+    }
+}
+
+/// Stands in for cargo's `TypeCheck`: a `crate::b::<name>()` call in
+/// `src/a.rs` needs `fn <name>(` in `src/b.rs`, and a broken call fails
+/// with cargo's `--> path:line:col` naming `src/a.rs`.
+struct SimulatedTypeCheck {
+    repository: Arc<dyn Repository>,
+}
+
+impl SimulatedTypeCheck {
+    async fn content(&self, workspace: &WorkspaceView, path: &str) -> Option<String> {
+        if let Some(change) = workspace
+            .changes()
+            .iter()
+            .find(|change| change.path == path)
+        {
+            return Some(String::from_utf8_lossy(&change.new_content).into_owned());
+        }
+        let bytes = self.repository.read_file(Path::new(path)).await.ok()?;
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
+
+#[async_trait]
+impl ValidationPipeline for SimulatedTypeCheck {
+    async fn validate(
+        &self,
+        workspace: &WorkspaceView,
+        task: &Task,
+    ) -> Result<ValidationReport, SystemError> {
+        let mut report = BaselineValidationPipeline.validate(workspace, task).await?;
+        let (Some(a), Some(b)) = (
+            self.content(workspace, "src/a.rs").await,
+            self.content(workspace, "src/b.rs").await,
+        ) else {
+            return Ok(report);
+        };
+        let called = a
+            .split("crate::b::")
+            .nth(1)
+            .and_then(|rest| rest.split('(').next())
+            .unwrap_or_default();
+        if !called.is_empty() && !b.contains(&format!("fn {called}(")) {
+            let failed = ValidationResult::failed(
+                "TypeCheck",
+                true,
+                format!(
+                    "error[E0425]: cannot find function `{called}` in module `crate::b`\n \
+                     --> src/a.rs:2:15"
+                ),
+            );
+            for result in &mut report.results {
+                if result.check_name == "TypeCheck" {
+                    *result = failed.clone();
+                }
+            }
+        }
+        Ok(report)
+    }
+}
+
+async fn run(scenario: &Scenario) -> Row {
+    let started = Instant::now();
+    let root = tempfile::tempdir().unwrap();
+    let repository = Arc::new(InMemoryRepository::new());
+    for (path, content) in scenario.seed {
+        repository
+            .write_file(Path::new(path), content.as_bytes())
+            .await
+            .unwrap();
+    }
+    let repository: Arc<dyn Repository> = repository;
+    let models = Arc::new(ScriptedModels {
+        worker: scenario.worker,
+        defect: scenario.defect,
+        worker_attempts: AtomicUsize::new(0),
+        worker_calls: AtomicUsize::new(0),
+        reviews: AtomicUsize::new(0),
+        gateway_calls: AtomicUsize::new(0),
+    });
+    let factory = Arc::new(ApplicationBehaviorFactory::with_profiles_and_context(
+        models.clone(),
+        repository.clone(),
+        "scripted".into(),
+        "scripted".into(),
+        None,
+        Some(32_000),
+        HashMap::new(),
+    ));
+    let reviewing = Arc::new(ReviewingPipeline::new(
+        Arc::new(SimulatedTypeCheck {
+            repository: repository.clone(),
+        }),
+        repository.clone(),
+    ));
+    reviewing.install(Arc::new(Models(models.clone())));
+    let approvals = ChatApprovals::default();
+    let workflow = Arc::new(
+        TransactionalWorkflowDriver::new(repository.clone(), reviewing)
+            .with_gate(Arc::new(approvals.clone())),
+    );
+    let bus = Arc::new(EventBus::new());
+    let mut runtime = Runtime::new(
+        bus.clone(),
+        Arc::new(RwLock::new(Scheduler::new(1))),
+        workflow,
+        factory.clone(),
+    );
+    let handle = runtime.handle();
+    factory.install_runtime(handle.clone()).unwrap();
+    let running = tokio::spawn(async move { runtime.run().await });
+    let pipeline = CodingTaskPipeline {
+        limits: WaitLimits {
+            deadline: Duration::from_secs(60),
+            poll: Duration::from_millis(5),
+        },
+        ..CodingTaskPipeline::new(handle.clone(), EventService::new(bus), root.path().into())
+            .with_approvals(approvals)
+    };
+    let (delegating, _) = turn(root.path(), delegating_grant());
+    let (sender, mut receiver) = mpsc::channel(256);
+    delegating.progress.set(sender).await;
+    let tool = pipeline
+        .tool_for_turn(DelegatingTurn {
+            profile: None,
+            ..delegating
+        })
+        .unwrap();
+    let questions = Arc::new(AtomicUsize::new(0));
+    let human = {
+        let questions = questions.clone();
+        let allows = scenario.human_allows;
+        tokio::spawn(async move {
+            while let Some(event) = receiver.recv().await {
+                if let ChatEvent::ConfirmRequest { response, .. } = event {
+                    questions.fetch_add(1, Ordering::SeqCst);
+                    let _ = response.send(match allows {
+                        true => ConfirmationAction::AllowOnce,
+                        false => ConfirmationAction::Deny,
+                    });
+                }
+            }
+        })
+    };
+
+    let mut args = json!({"description": scenario.name, "targets": scenario.targets});
+    if !scenario.criteria.is_empty() {
+        args["acceptance_criteria"] = json!(scenario.criteria);
+    }
+    let result = tool.call(args).await;
+
+    let snapshot = handle.snapshot().await.unwrap();
+    let tasks: Vec<&Task> = snapshot.tasks().values().collect();
+    let root_task = tasks.iter().find(|task| task.parent.is_none()).unwrap();
+    let children: Vec<&Task> = tasks
+        .iter()
+        .filter(|task| task.parent == Some(root_task.id))
+        .copied()
+        .collect();
+    let mode = match (children.is_empty(), root_task.brief.risk.level) {
+        (true, _) => "single",
+        (false, RiskLevel::High) => "full-orchestrated",
+        (false, _) => "small-multi-agent",
+    };
+    let targets_of = |task: &Task| -> Vec<String> {
+        task.writable_paths()
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect()
+    };
+    let replans = children
+        .iter()
+        .filter(|joined| {
+            let joined = targets_of(joined);
+            children.iter().any(|child| {
+                let child = targets_of(child);
+                joined.len() > child.len() && child.iter().all(|target| joined.contains(target))
+            })
+        })
+        .count();
+    let worker_tasks = children.len().max(1);
+    let attempts = models.worker_attempts.load(Ordering::SeqCst);
+
+    drop(tool);
+    handle.shutdown().await.unwrap();
+    running.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), human)
+        .await
+        .expect("the turn's channel closes with the tool")
+        .unwrap();
+
+    let mut files = HashMap::new();
+    for target in scenario.targets {
+        let bytes = repository.read_file(Path::new(target)).await.unwrap();
+        files.insert(
+            (*target).to_owned(),
+            String::from_utf8_lossy(&bytes).into_owned(),
+        );
+    }
+    let (merged, text) = match result {
+        ToolResult::Text(text) => (true, text),
+        ToolResult::Error(text) => (false, text),
+    };
+    if std::env::var_os("KOTELI_BENCHMARK_REPORTS").is_some() {
+        println!("--- {} ---\n{text}\n{files:#?}", scenario.name);
+    }
+    Row {
+        name: scenario.name,
+        merged,
+        mode,
+        verification: verification_of(&text),
+        retries: attempts.saturating_sub(worker_tasks),
+        replans,
+        worker_calls: models.worker_calls.load(Ordering::SeqCst),
+        reviews: models.reviews.load(Ordering::SeqCst),
+        gateway_calls: models.gateway_calls.load(Ordering::SeqCst),
+        questions: questions.load(Ordering::SeqCst),
+        quality: (scenario.quality)(&files),
+        missed_critical: scenario
+            .defect
+            .is_some_and(|(file, line)| files[file].contains(line)),
+        millis: started.elapsed().as_millis(),
+    }
+}
+
+/// The state the report's `Verification (by the system):` line names.
+fn verification_of(report: &str) -> String {
+    report
+        .split("Verification (by the system): ")
+        .nth(1)
+        .and_then(|rest| rest.split([' ', '\n']).next())
+        .unwrap_or("-")
+        .to_owned()
+}
+
+fn print(rows: &[Row]) {
+    println!(
+        "\n| # | scenario | outcome | mode | verification | retries | re-plans | model calls \
+         (worker/review/gateway) | human questions | quality met | missed critical | ms |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
+    for (index, row) in rows.iter().enumerate() {
+        println!(
+            "| {} | {} | {} | {} | {} | {} | {} | {}/{}/{} | {} | {} | {} | {} |",
+            index + 1,
+            row.name,
+            if row.merged { "merged" } else { "not merged" },
+            row.mode,
+            row.verification,
+            row.retries,
+            row.replans,
+            row.worker_calls,
+            row.reviews,
+            row.gateway_calls,
+            row.questions,
+            if row.quality { "yes" } else { "no" },
+            if row.missed_critical { "YES" } else { "no" },
+            row.millis
+        );
+    }
+    let count = |test: fn(&Row) -> bool| rows.iter().filter(|row| test(row)).count();
+    println!(
+        "\nscenarios {} · merged {} · quality met {} · missed critical errors {} · retries {} · \
+         re-plans {} · model calls {} · human questions {}\n",
+        rows.len(),
+        count(|row| row.merged),
+        count(|row| row.quality),
+        count(|row| row.missed_critical),
+        rows.iter().map(|row| row.retries).sum::<usize>(),
+        rows.iter().map(|row| row.replans).sum::<usize>(),
+        rows.iter()
+            .map(|row| row.worker_calls + row.reviews + row.gateway_calls)
+            .sum::<usize>(),
+        rows.iter().map(|row| row.questions).sum::<usize>(),
+    );
+}
+
+#[tokio::test]
+async fn orchestration_benchmark() {
+    let scenarios = scenarios();
+    let mut rows = Vec::new();
+    for scenario in &scenarios {
+        rows.push(run(scenario).await);
+    }
+    print(&rows);
+
+    for (scenario, row) in scenarios.iter().zip(&rows) {
+        let measured = Expected {
+            merged: row.merged,
+            mode: row.mode,
+            retries: row.retries,
+            replans: row.replans,
+            questions: row.questions,
+            reviews: row.reviews,
+        };
+        assert_eq!(measured, scenario.expect, "{}: {row:?}", scenario.name);
+        assert!(row.quality, "{}: quality not met: {row:?}", scenario.name);
+        assert!(
+            !row.missed_critical,
+            "{}: a planted defect merged",
+            scenario.name
+        );
+    }
+}
