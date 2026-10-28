@@ -55,6 +55,8 @@ impl Runtime {
         let event_bus = self.event_bus.clone();
         let outcome_tx = self.outcome_tx.clone();
         let behavior_factory = self.behavior_factory.clone();
+        let agent_authority = self.agent_authority.clone();
+        let running_agents = self.running_agents.clone();
         let remaining = self.remaining_task_time(&task);
         // WHY create inside the agent's task: creation awaits provider
         // resolution and a code-map refresh. Awaited here, it held the
@@ -82,6 +84,29 @@ impl Runtime {
                     ))),
                 },
                 Ok(Ok(behavior)) => {
+                    // WHY before executing: the agent submits children only
+                    // while it executes, so its authority is in place first.
+                    if let Some(authority) = behavior.authority() {
+                        info!(
+                            task = %task_id,
+                            agent = %agent_id,
+                            role = authority.role.as_str(),
+                            grants = %authority
+                                .grants
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                            "authority granted"
+                        );
+                        // INVARIANT: removal takes `running_agents` and then
+                        // this map, one at a time; checking under this map's
+                        // lock keeps a cancelled agent's authority out.
+                        let mut registered = agent_authority.write().await;
+                        if running_agents.read().await.contains_key(&agent_id) {
+                            registered.insert(agent_id, authority.clone());
+                        }
+                    }
                     // Time the agent spends waiting for a human (steering)
                     // does not count against its deadline.
                     let wait_clock = mailbox.wait_clock();
@@ -138,6 +163,14 @@ impl Runtime {
             agents.retain(|_, registered_task| *registered_task != task_id);
             ids
         };
+        // WHY here: an agent's authority ends with it, so a late child of a
+        // finished or cancelled agent finds nothing to admit it.
+        {
+            let mut authority = self.agent_authority.write().await;
+            for agent_id in &agent_ids {
+                authority.remove(agent_id);
+            }
+        }
         let mut mailboxes = self.agent_mailboxes.write().await;
         agent_ids
             .into_iter()

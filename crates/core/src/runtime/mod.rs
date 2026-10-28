@@ -15,6 +15,7 @@ use tokio::time::Instant;
 use tracing::{error, info, warn};
 
 use crate::agent::{AgentOutput, BehaviorFactory};
+use crate::authority::{Authority, AuthorityError};
 use crate::event::EventBus;
 use crate::message::Mailbox;
 use crate::scheduler::{Scheduler, SchedulerError};
@@ -59,6 +60,11 @@ pub enum RuntimeError {
     },
     #[error("child task {0} cannot declare dependencies")]
     ChildTaskHasDependencies(TaskId),
+    #[error("child task {task_id} is outside its parent's authority: {source}")]
+    ChildOutsideAuthority {
+        task_id: TaskId,
+        source: AuthorityError,
+    },
     #[error("runtime invariant failed: {0}")]
     Invariant(String),
 }
@@ -244,6 +250,8 @@ pub struct Runtime {
     outcome_rx: mpsc::Receiver<RuntimeOutcome>,
     tasks: Arc<RwLock<HashMap<TaskId, Task>>>,
     running_agents: Arc<RwLock<HashMap<AgentId, TaskId>>>,
+    /// The authority of each running agent whose behavior holds one.
+    agent_authority: Arc<RwLock<HashMap<AgentId, Authority>>>,
     retry_counts: Arc<RwLock<HashMap<TaskId, u8>>>,
     agent_mailboxes: Arc<RwLock<HashMap<AgentId, mpsc::Sender<Message>>>>,
     task_started_at: HashMap<TaskId, Instant>,
@@ -300,7 +308,9 @@ mod tests {
 
     use super::*;
     use crate::agent::{AgentBehavior, BehaviorCreationError};
+    use crate::execution_plan::ExecutionPlan;
     use crate::message::Mailbox;
+    use crate::task_policy::{ExecutionMode, ExecutionShape, ModeDecision};
     use crate::validation::{ValidationResult, ValidationStatus};
 
     struct WaitingBehavior;
@@ -336,6 +346,55 @@ mod tests {
             _agent_id: AgentId,
         ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
             Ok(Box::new(WaitingBehavior))
+        }
+    }
+
+    /// Waits like [`WaitingBehavior`], holding the authority a coordinator
+    /// plan compiles for its task; says when it starts executing, which the
+    /// runtime lets it do only once its authority is registered.
+    struct ManagingBehavior(Authority, Arc<tokio::sync::Notify>);
+
+    #[async_trait]
+    impl AgentBehavior for ManagingBehavior {
+        async fn execute(
+            &self,
+            mailbox: &mut Mailbox,
+            bus: &EventBus,
+        ) -> Result<AgentOutput, SystemError> {
+            self.1.notify_one();
+            WaitingBehavior.execute(mailbox, bus).await
+        }
+
+        fn authority(&self) -> Option<&Authority> {
+            Some(&self.0)
+        }
+    }
+
+    #[derive(Default)]
+    struct ManagingFactory {
+        executing: Arc<tokio::sync::Notify>,
+    }
+
+    #[async_trait]
+    impl BehaviorFactory for ManagingFactory {
+        async fn create_behavior(
+            &self,
+            task: &Task,
+            agent_id: AgentId,
+        ) -> Result<Box<dyn AgentBehavior>, BehaviorCreationError> {
+            let plan = ExecutionPlan {
+                decision: ModeDecision {
+                    mode: ExecutionMode::SmallMultiAgent,
+                    runs_as: ExecutionShape::Coordinator,
+                    reasons: Vec::new(),
+                    unresolved: Vec::new(),
+                },
+                steps: Vec::new(),
+            };
+            Ok(Box::new(ManagingBehavior(
+                Authority::compile(task, &plan, agent_id),
+                self.executing.clone(),
+            )))
         }
     }
 
@@ -914,23 +973,16 @@ mod tests {
         let event_bus = Arc::new(EventBus::new());
         let scheduler = Arc::new(RwLock::new(Scheduler::new(2)));
         let workflow = Arc::new(ScriptedWorkflow::committed());
-        let mut runtime = Runtime::new(event_bus, scheduler, workflow, Arc::new(WaitingFactory));
+        let factory = Arc::new(ManagingFactory::default());
+        let executing = factory.executing.clone();
+        let mut runtime = Runtime::new(event_bus, scheduler, workflow, factory);
         let runtime_api = runtime.handle();
         let runtime_handle = tokio::spawn(async move { runtime.run().await });
 
         let mut parent = task();
         parent.session = Some("conversation-1".into());
         let parent_id = parent.id;
-        runtime_api.submit_task(parent).await.unwrap();
-        wait_for_state(&runtime_api, parent_id, TaskState::Running).await;
-        let parent_agent = runtime_api
-            .snapshot()
-            .await
-            .unwrap()
-            .running_agents()
-            .iter()
-            .find_map(|(agent, task)| (*task == parent_id).then_some(*agent))
-            .expect("the parent runs on an agent");
+        let parent_agent = running_parent(&runtime_api, parent, Some(&executing)).await;
 
         let mut child = task();
         child.owner = Some(parent_agent);
@@ -948,6 +1000,84 @@ mod tests {
         assert_eq!(child.session.as_deref(), Some("conversation-1"));
 
         stop_runtime(&runtime_api, runtime_handle).await;
+    }
+
+    /// Start `parent` and return its agent, once its behavior executes when
+    /// `executing` is given.
+    async fn running_parent(
+        runtime_api: &RuntimeHandle,
+        parent: Task,
+        executing: Option<&tokio::sync::Notify>,
+    ) -> AgentId {
+        let parent_id = parent.id;
+        runtime_api.submit_task(parent).await.unwrap();
+        wait_for_state(runtime_api, parent_id, TaskState::Running).await;
+        if let Some(executing) = executing {
+            tokio::time::timeout(Duration::from_secs(2), executing.notified())
+                .await
+                .expect("the parent executes");
+        }
+        runtime_api
+            .snapshot()
+            .await
+            .unwrap()
+            .running_agents()
+            .iter()
+            .find_map(|(agent, task)| (*task == parent_id).then_some(*agent))
+            .expect("the parent runs on an agent")
+    }
+
+    #[tokio::test]
+    async fn a_child_outside_its_parent_authority_is_refused() {
+        let managing = Arc::new(ManagingFactory::default());
+        let executing = managing.executing.clone();
+        for (factory, parent) in [
+            (managing as Arc<dyn BehaviorFactory>, "manager"),
+            (Arc::new(WaitingFactory), "no authority"),
+        ] {
+            let scheduler = Arc::new(RwLock::new(Scheduler::new(2)));
+            let workflow = Arc::new(ScriptedWorkflow::committed());
+            let mut runtime = Runtime::new(Arc::new(EventBus::new()), scheduler, workflow, factory);
+            let runtime_api = runtime.handle();
+            let runtime_handle = tokio::spawn(async move { runtime.run().await });
+            let executes = (parent == "manager").then_some(&*executing);
+            let parent_agent = running_parent(&runtime_api, task(), executes).await;
+
+            let mut shell = task();
+            shell.tool_permissions.bash = true;
+            let mut foreign = task();
+            foreign.context_refs.push(koteli_shared::task::ContextRef {
+                kind: koteli_shared::task::ContextKind::File,
+                id: "src/x.rs".into(),
+                scope: koteli_shared::task::Scope::ReadWrite,
+            });
+            for mut child in [shell, foreign] {
+                child.owner = Some(parent_agent);
+                let child_id = child.id;
+
+                let refused = runtime_api.submit_child_task(parent_agent, child).await;
+
+                let Err(RuntimeError::ChildOutsideAuthority { task_id, source }) = refused else {
+                    panic!("{parent}: expected a refusal, got {refused:?}");
+                };
+                assert_eq!(task_id, child_id);
+                if parent == "no authority" {
+                    assert_eq!(source, AuthorityError::NoSpawnGrant(parent_agent));
+                } else {
+                    assert!(matches!(source, AuthorityError::Widens { .. }), "{source}");
+                }
+                assert!(
+                    !runtime_api
+                        .snapshot()
+                        .await
+                        .unwrap()
+                        .tasks()
+                        .contains_key(&child_id)
+                );
+            }
+
+            stop_runtime(&runtime_api, runtime_handle).await;
+        }
     }
 
     #[tokio::test]

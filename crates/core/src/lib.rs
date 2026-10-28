@@ -1,4 +1,5 @@
 pub mod agent;
+pub mod authority;
 pub mod chat;
 pub mod event;
 pub mod execution_plan;

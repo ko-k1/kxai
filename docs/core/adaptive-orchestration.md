@@ -11,9 +11,9 @@ reading_order: 13
 
 Status: **Partial — the orchestration direction accepted by
 [ADR-0013](../adr/0013-adaptive-orchestration.md); AO1 (task brief and
-rule-based risk), AO2's rule-based policy and its LLM gateway, and AO3's
-execution plans on today's worker and coordinator are built** as of
-2026-10-28. [What exists today](#what-exists-today)
+rule-based risk), AO2's rule-based policy and its LLM gateway, AO3's
+execution plans on today's worker and coordinator, and AO4's typed grants
+for files, tools, and spawning are built** as of 2026-10-28. [What exists today](#what-exists-today)
 lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
 tracks each slice.
 
@@ -278,9 +278,21 @@ or replanned.
   carry only their targets: roles, per-step permissions, budgets, and stop
   conditions beyond "a failed child cancels its siblings" wait for AO4, AO6,
   and AO7.
-- **Permissions** — `ToolPermissions { read, write, bash, web }` per profile
-  and task, plus the task's writable paths; no spawn or approve grant, no
-  expiry, no revocation.
+- **Authority (AO4)** — `koteli_core::authority::Authority::compile` gives
+  each agent a role and typed grants from its task and plan: `read:**` when
+  the task may read, `write:<target>` per writable target, `execute` for
+  `bash`, `network` for `web`, and `spawn:implementer` only for a
+  coordinator (role manager); a worker is an implementer. The grants expire
+  at the task's deadline. The factory attaches the authority to the behavior
+  it builds, the worker's repository is checked against its file grants, and
+  the runtime logs `authority granted` and registers it while the agent
+  runs. A child task is admitted only inside its parent's authority —
+  spawn grant held, not expired, every file and tool grant held by the
+  parent — and the authority is dropped when the agent ends, which revokes
+  it. `ToolPermissions { read, write, bash, web }` per profile and task
+  stays the input. Not covered: `approve:` grants, grants for messages
+  between agents, an authority object for the session's chat (it keeps
+  `ToolPermissions`), and reads narrower than the whole workspace.
 - **Messages** — agents exchange no messages; a chat delegates through
   `run_coding_task` and receives the outcome. Humans steer workers with
   `agent.steer`.
@@ -298,8 +310,8 @@ or replanned.
 
 - The root of a delegated task's subtree: the session's chat agent for the
   whole tree, or a lead agent per task that reports to it.
-- How typed capabilities replace `ToolPermissions` on the persisted `Task`
-  (a compatibility change with a migration guide).
+- Whether typed grants replace `ToolPermissions` on `Task` itself; `Task`
+  is held in memory only, so the change is workspace-internal.
 - Which non-code checks give a non-Rust proposal real verification.
 - The benchmark task set AO8 measures against.
 

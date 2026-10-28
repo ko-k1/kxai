@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-054: AO4a — typed authority and child admission (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
+- **Desc**: `koteli_core::authority::Authority::compile(task, plan, agent)` gives each agent a role (manager for a coordinator, implementer for a worker) and typed grants (`read:**`, `write:<target>`, `execute`, `network`, `spawn:implementer`) expiring at the task's deadline. The factory attaches it to each behavior; the worker's repository enforces its file grants; the runtime registers it and refuses a child outside it (`RuntimeError::ChildOutsideAuthority`), dropping it when the agent ends. Plan: `.agents/plans/2026-10-28-authority-protocol.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-053: AO2b — the policy's LLM gateway (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
 - **Desc**: when a decision is unresolved (unknown coupling, 2–12 targets), the factory asks the task's model which targets must change together (`crates/application/src/agent/policy_gateway.rs`); `task_policy::decide_with_answer` uses the answer's groups only to join the task's own targets, ignoring a high-uncertainty answer. A task with a parent runs its plan step on one worker. The outcome is logged. Plan: `.agents/plans/2026-10-28-policy-gateway.md`.
