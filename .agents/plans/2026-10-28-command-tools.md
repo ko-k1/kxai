@@ -1,6 +1,6 @@
 # Operators declare their own tools as commands
 
-Status: draft — 2026-10-28
+Status: complete — 2026-10-28
 
 ## Goal
 
@@ -141,3 +141,25 @@ model calling it:
 
 - 2026-10-28 — drafted on master 8616cef after #65, after the user chose
   "command-defined tools" for Phase 3.3. Next: agreement.
+- 2026-10-28 — agreed ("go ahead"). Built on `feat/command-tools`.
+  Changes from the draft: no test exercised `bash` staging, so a host
+  characterization test was added first and passed on the original and the
+  extracted code, and the extraction was committed alone; host runs use a
+  new `CommandPolicy::single_program`; `TurnWorkspace` keeps the executor
+  behind its `bash` (one detected OCI runner serves both), so a turn gets
+  command tools exactly when it gets `bash`; fixed arguments are checked
+  at startup against the same absolute/parent rule the host policy
+  applies to every argument; a value starting with `@` (a response file)
+  is refused too; the Phase 3 status line, stale since I2, now names the
+  image tools and command tools. Verified: 1 characterization and 1 argv
+  test in `koteli-infrastructure` plus 6 command-tool tests; 2
+  `chat_tools` tests (built-in names, the `bash` gate) and 1 config test
+  in `koteli-application`; full gate (10 steps); strict Clippy on Rust
+  1.99.0. Live, scratch daemon on a stub model, `count_words` running
+  `python3 scripts/count.py {text}`: offered with its schema; denied
+  without `--yes`; with `--yes` the script got
+  `$(touch pwned) hello \`id\` world` as one argument, no `pwned` file
+  appeared, and `counts.txt` reached the project through the turn's
+  commit; a `[[command_tool]]` named `bash` stopped the daemon naming it.
+  Not live: OCI mode (argv form tested as arguments; no container runtime
+  used). The plan is complete.
