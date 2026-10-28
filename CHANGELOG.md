@@ -14,6 +14,13 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **Each delegated task gets a verification state from its checks** (ADR-0013 slice AO6a;
+  `crates/core/src/verification.rs`): `VERIFIED` when every check ran and passed, `PARTIAL` when
+  some were skipped, `FAILED` when one failed, `UNVERIFIED` when none ran; a split task takes its
+  weakest sub-task's. `run_coding_task`'s merged headline reads `(verification PARTIAL)` and a
+  `Verification (by the system):` line names failed and skipped checks; a high-risk change that
+  merged below `VERIFIED` is flagged, and acceptance criteria are marked as not checked by the
+  system. The daemon logs `task verification`. Nothing is refused for its state.
 - **A delegation report says which checks ran on the change** (ADR-0013 slice AO5b): the runtime
   keeps each task's validation results from its latest validated attempt, and `run_coding_task`'s
   result adds `Checks (run by the system):` — for example `` `UTF-8` passed, `TypeCheck` skipped

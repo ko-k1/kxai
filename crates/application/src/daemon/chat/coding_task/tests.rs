@@ -456,6 +456,10 @@ async fn a_failed_split_task_names_the_sub_tasks_that_merged_with_all_their_targ
         "{text}"
     );
     assert!(
+        text.contains("Verification (by the system): FAILED (failed: Tests)"),
+        "a split task is as verified as its weakest sub-task: {text}"
+    );
+    assert!(
         harness.delegated.committed(),
         "a merged sub-task committed work"
     );
@@ -488,6 +492,41 @@ async fn a_merged_report_says_which_checks_ran_and_which_were_skipped() {
         ),
         "{text}"
     );
+    assert!(
+        text.contains("merged: its change is committed (verification PARTIAL)."),
+        "{text}"
+    );
+    assert!(
+        text.contains("Verification (by the system): PARTIAL (skipped: TypeCheck)"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("High-risk") && !text.contains("acceptance criteria"),
+        "a low-risk task without criteria earns no notes: {text}"
+    );
+}
+
+#[tokio::test]
+async fn a_task_whose_every_check_passed_is_verified() {
+    let merged = TaskReading {
+        checks: vec![
+            check("TypeCheck", ValidationStatus::Passed, None),
+            check("Tests", ValidationStatus::Passed, None),
+        ],
+        ..reading(TaskState::Merged)
+    };
+    let harness = harness(vec![merged], |_| Vec::new());
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    let ToolResult::Text(text) = result else {
+        panic!("a merged task is a success: {result:?}");
+    };
+    assert!(text.contains("(verification VERIFIED)."), "{text}");
+    assert!(
+        text.contains("Verification (by the system): VERIFIED\n"),
+        "{text}"
+    );
 }
 
 #[tokio::test]
@@ -500,6 +539,10 @@ async fn a_task_without_recorded_checks_has_no_checks_line() {
         panic!("a merged task is a success: {result:?}");
     };
     assert!(!text.contains("Checks"), "{text}");
+    assert!(
+        text.contains("Verification (by the system): UNVERIFIED"),
+        "no recorded check verifies nothing: {text}"
+    );
 }
 
 #[tokio::test]
@@ -600,6 +643,14 @@ async fn a_high_risk_task_with_acceptance_criteria_carries_them_and_reports_its_
     };
     assert!(
         text.contains("Risk: high (security-sensitive: src/auth/session.rs)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("High-risk change merged without full verification (UNVERIFIED)"),
+        "a high-risk merge below VERIFIED says so: {text}"
+    );
+    assert!(
+        text.contains("The acceptance criteria were not checked by the system"),
         "{text}"
     );
     let submitted = harness.runtime.submitted.lock().unwrap();
