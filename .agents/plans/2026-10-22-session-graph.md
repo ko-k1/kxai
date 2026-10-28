@@ -1,6 +1,6 @@
 # Sessions own the graph; tasks come only from agents
 
-Status: agreed — 2026-10-22
+Status: complete — 2026-10-26 (S1–S3; S3 merged in #40)
 
 ## Goal
 

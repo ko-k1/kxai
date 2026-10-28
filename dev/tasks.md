@@ -1,11 +1,16 @@
 ---
 title: Project Tasks
-last_updated: 2026-10-13
+last_updated: 2026-10-28
 ---
 
 # Project Tasks
 
 ## Active
+
+### T-049: Sessions own orchestration; scripted ask; Phase 3 image and command tools
+- **Status**: ✅ done | **Priority**: high | **Area**: core/protocol/application/daemon/clients/docs
+- **Desc**: Landed through PRs #40–#66, each with a plan in `.agents/plans/`. Tasks record their session and only agents create them (ADR-0012, `2026-10-22-session-graph.md`); `koteli-cli ask` runs one daemon turn for scripts and reports its tasks (`2026-10-26-scripted-ask.md`, `2026-10-26-ask-owns-its-tasks.md`); the daemon keeps the agent graph and the TUI, GUI, and dashboard show it per session (`2026-10-27-daemon-graph-store.md`, `2026-10-26-gui-session-graph.md`, `2026-10-27-graph-large-and-accessible.md`); `describe_image`/`create_image` (`2026-10-28-images.md`) and operator `[[command_tool]]` entries (`2026-10-28-command-tools.md`).
+- **Acceptance passed**: each PR's gate and live checks are recorded in its plan's progress log.
 
 ### T-048: Repository-wide quality pass (bugs, duplication, process, docs)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/daemon/clients/ci/docs
