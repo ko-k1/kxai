@@ -123,7 +123,7 @@ owner's decision is quoted in [ADR-0013](../docs/adr/0013-adaptive-orchestration
 | Component | Status | Reality |
 |-----------|--------|---------|
 | Task descriptor and risk model (AO1) | ✅ Done | `Task.brief`: acceptance criteria, constraints, and a rule-based risk from writable targets; a high-risk delegation without criteria is refused; workers see the criteria. Not assessed: reversibility, external effects, ambiguous descriptions. |
-| Policy engine and mode selection (AO2) | ❌ Not started | More than one writable path makes a `CoordinatorAgent`, else one worker; file count alone decides. |
+| Policy engine and mode selection (AO2) | 🟡 Partial | `koteli_core::task_policy` picks Single, Small Multi-Agent, or Full Orchestrated from target count, code-graph coupling, and risk; coupled Rust targets run on one worker. Missing: the LLM gateway (unresolved questions are only logged), coupling for non-Rust targets, type-only dependencies, and showing the decision outside the daemon log. |
 | Execution plans per mode (AO3) | ❌ Not started | Coordinator and worker are the only shapes; no Full Orchestrated mode. |
 | Authority protocol (AO4) | ❌ Not started | `ToolPermissions { read, write, bash, web }` plus writable paths; no `spawn:`/`approve:` grants, expiry, or revocation. |
 | State deltas and evidence store (AO5) | 🟡 Partial | The event bus has cursors, replay, and gaps, and delegated progress streams at 1 Hz; no decision deltas, acknowledgments, priority path, or evidence store. |

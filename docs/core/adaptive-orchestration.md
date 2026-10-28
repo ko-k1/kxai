@@ -10,8 +10,9 @@ reading_order: 13
 # Adaptive Orchestration
 
 Status: **Partial — the orchestration direction accepted by
-[ADR-0013](../adr/0013-adaptive-orchestration.md); only AO1 (task brief and
-rule-based risk) is built** as of 2026-10-28. [What exists today](#what-exists-today)
+[ADR-0013](../adr/0013-adaptive-orchestration.md); AO1 (task brief and
+rule-based risk) and AO2's rule-based policy are built; the LLM gateway is
+not** as of 2026-10-28. [What exists today](#what-exists-today)
 lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
 tracks each slice.
 
@@ -165,7 +166,7 @@ risks change it.
 
 | Component | Owns | Built on today |
 |---|---|---|
-| AOE / policy engine | mode selection, policies, plan generation, re-evaluation conditions | nothing; routing is the fixed rule in `AgentFactory` |
+| AOE / policy engine | mode selection, policies, plan generation, re-evaluation conditions | `koteli_core::task_policy` (mode selection only) |
 | Context & evidence system | project structure, dependencies, outcomes, logs, snapshots, provenance | code graph, worker code map ([Context Compiler](../semantic/context-compiler.md) first slice), event journal |
 | Agent runtime | root and specialist agents, model choice, tools, A2A transport | runtime, scheduler, event bus, chat turns, `CodeWorkerAgent`, `CoordinatorAgent` |
 | Verification & state supervisor | state transitions, verification, budgets, retries, stop conditions, completion | `WorkflowDriver`, validation pipeline, `TaskBudget`, retries |
@@ -223,13 +224,29 @@ or replanned.
   dependency, or CI configuration and directory scopes; otherwise low
   ([task contract](task-system.md#task-contract)). A high-risk delegation
   without acceptance criteria is refused, so missing requirements are
-  detected rather than guessed. Workers see the criteria; nothing routes on
-  the risk yet. Not covered: reversibility and external effects, and
+  detected rather than guessed. Workers see the criteria, and the policy
+  reads the risk. Not covered: reversibility and external effects, and
   ambiguity in a description.
-- **Routing** — a task with more than one writable path goes to
-  `CoordinatorAgent`, which splits it one child per file; otherwise one
-  `CodeWorkerAgent` runs it (`crates/application/src/agent/factory.rs`). The
-  number of writable files alone decides.
+- **Policy (AO2)** — `koteli_core::task_policy::decide` picks the mode from
+  the task's distinct writable targets, how they are coupled, and its risk;
+  `ApplicationBehaviorFactory` (`crates/application/src/agent/factory.rs`)
+  runs the decision and logs it (`execution mode decided`, with mode, shape,
+  reasons, and unresolved questions). The first matching rule wins:
+
+  | Rule | Mode | Runs as |
+  |---|---|---|
+  | At most one writable target | Single | one `CodeWorkerAgent` |
+  | A target calls code another target defines | Single | one `CodeWorkerAgent` |
+  | High risk ([AO1](#what-exists-today)) | Full Orchestrated | `CoordinatorAgent`, until AO3/AO7 build the mode |
+  | Otherwise | Small Multi-Agent | `CoordinatorAgent`, one child per target |
+
+  Coupling comes from the code graph (`CodeGraphService::target_coupling`):
+  confidently matched call edges between definitions in two target `.rs`
+  files; tests and method calls matched by name alone do not count. It is
+  `Unknown` for directory, non-Rust, or unindexed targets, a graph that is
+  not refreshed within 1 s, or no graph — and an unknown coupling is recorded
+  as unresolved, the input the LLM gateway will answer. Not covered: the
+  gateway itself, type-only dependencies, and coupling of non-Rust targets.
 - **Permissions** — `ToolPermissions { read, write, bash, web }` per profile
   and task, plus the task's writable paths; no spawn or approve grant, no
   expiry, no revocation.
@@ -243,7 +260,8 @@ or replanned.
   merge ([workflow](workflow.md)); in a workspace without `Cargo.toml` only
   content checks run (UTF-8, source policy, semantic). Task states record
   execution (`Passed`, `Merged`), not verification.
-- **Adaptation** — none; the routing decision is final.
+- **Adaptation** — none; the policy decides once, when the task's behavior
+  is built.
 
 ## Open questions
 

@@ -14,6 +14,15 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **A rule-based policy picks how each task runs** (ADR-0013 slice AO2;
+  `crates/core/src/task_policy.rs`): instead of "more than one writable path means a coordinator",
+  the policy chooses Single, Small Multi-Agent, or Full Orchestrated from the task's targets, how
+  they are coupled, and its risk, and the daemon logs the decision with its reasons. Behavior
+  change: when the code graph shows one Rust target calling code another target defines, one
+  worker changes them together instead of a coordinator splitting them per file, and a code
+  worker now accepts several writable targets (`CodeWorkerBuildError::MultipleWritableTargets` is
+  gone). Other multi-target tasks still run on the coordinator; Full Orchestrated runs there until
+  it is built.
 - **Tasks carry a brief and a risk assessment** (ADR-0013 slice AO1; `crates/core/src/task_risk.rs`):
   `run_coding_task` takes optional `acceptance_criteria` and `constraints` (up to 8 each), which
   the worker's instruction lists. Each task's risk is derived by rules from its writable targets —
