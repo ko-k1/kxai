@@ -122,7 +122,7 @@ owner's decision is quoted in [ADR-0013](../docs/adr/0013-adaptive-orchestration
 
 | Component | Status | Reality |
 |-----------|--------|---------|
-| Task descriptor and risk model (AO1) | ❌ Not started | `Task` has a description, kind, targets, and budget; no acceptance criteria, risk, or reversibility. |
+| Task descriptor and risk model (AO1) | ✅ Done | `Task.brief`: acceptance criteria, constraints, and a rule-based risk from writable targets; a high-risk delegation without criteria is refused; workers see the criteria. Not assessed: reversibility, external effects, ambiguous descriptions. |
 | Policy engine and mode selection (AO2) | ❌ Not started | More than one writable path makes a `CoordinatorAgent`, else one worker; file count alone decides. |
 | Execution plans per mode (AO3) | ❌ Not started | Coordinator and worker are the only shapes; no Full Orchestrated mode. |
 | Authority protocol (AO4) | ❌ Not started | `ToolPermissions { read, write, bash, web }` plus writable paths; no `spawn:`/`approve:` grants, expiry, or revocation. |

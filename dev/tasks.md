@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-050: AO1 — task brief, rule-based risk, and acceptance criteria (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: shared/core/agents/application/docs
+- **Desc**: `Task.brief` holds acceptance criteria, constraints, and a `RiskAssessment` that `koteli_core::task_risk` derives from writable targets (security/secret/key, migration/schema/SQL → high; build/dependency/CI config, directory scopes → elevated). `run_coding_task` takes optional `acceptance_criteria`/`constraints`; a high-risk delegation without criteria is refused before submission; the report names elevated/high risk; workers see the lists; coordinator children and retries inherit the brief. Plan: `.agents/plans/2026-10-28-task-descriptor.md`.
+- **Acceptance passed**: focused tests per crate (assessor table, argument parse/refuse, gate refuse/accept, prompt, inheritance, serde compatibility); full gate (10 steps); strict Clippy on Rust 1.99.1; live on a stub model (refused without criteria, merged with them, worker prompt lists both).
+
 ### T-049: Sessions own orchestration; scripted ask; Phase 3 image and command tools
 - **Status**: ✅ done | **Priority**: high | **Area**: core/protocol/application/daemon/clients/docs
 - **Desc**: Landed through PRs #40–#66, each with a plan in `.agents/plans/`. Tasks record their session and only agents create them (ADR-0012, `2026-10-22-session-graph.md`); `koteli-cli ask` runs one daemon turn for scripts and reports its tasks (`2026-10-26-scripted-ask.md`, `2026-10-26-ask-owns-its-tasks.md`); the daemon keeps the agent graph and the TUI, GUI, and dashboard show it per session (`2026-10-27-daemon-graph-store.md`, `2026-10-26-gui-session-graph.md`, `2026-10-27-graph-large-and-accessible.md`); `describe_image`/`create_image` (`2026-10-28-images.md`) and operator `[[command_tool]]` entries (`2026-10-28-command-tools.md`).

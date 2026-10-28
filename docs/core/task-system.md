@@ -25,7 +25,18 @@ and protocol adapters. Its current fields are:
 - scoped context references and tool permissions;
 - token, duration, and retry budgets;
 - creation time, optional deadline, and optional agent profile;
-- runtime-only retry feedback.
+- runtime-only retry feedback;
+- a `brief` ([adaptive orchestration](adaptive-orchestration.md) slice AO1):
+  acceptance criteria and constraints from the delegating agent, and a
+  `RiskAssessment` (`low`, `elevated`, or `high`, with the factors that set
+  it). Coordinator children and retries inherit their task's brief; a task
+  serialized without one reads as empty and low risk.
+
+`build_task` assesses risk once, from the writable targets, with
+`koteli_core::task_risk::assess`. Security, secret, and key paths and
+persisted formats (migrations, schemas, SQL) are high; build, dependency,
+and CI configuration and directory or whole-workspace targets are elevated;
+anything else is low. File counts are not a factor.
 
 File context references use `ReadOnly` or `ReadWrite` scope. `ToolPermissions`
 separately control read, write, and shell execution. Legacy serialized
