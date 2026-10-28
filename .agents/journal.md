@@ -100,3 +100,4 @@ Format: `- <date> | <task, curate, or review> | <outcome> | used: <names> | help
 - 2026-10-28 | review | approve change P11, applied by hand | used: - | helped: - | misled: - | changed: P11
 - 2026-10-28 | task | AO4b/AO6b: approve:unverified-merge and a completion gate that asks the delegating human before a high-risk change below VERIFIED merges | used: live-check-delegation, plan-change, update-docs, verify-change | helped: live-check-delegation, plan-change | misled: live-check-delegation | changed: -
 - 2026-10-28 | task | AO6c: a split task re-plans once, joining coupled steps, when a sub-task's failed checks name a sibling's target | used: live-check-delegation, plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
+- 2026-10-28 | task | AO7a: high-risk changes get a grounded independent review against their acceptance criteria | used: plan-change, update-docs, verify-change | helped: plan-change | misled: - | changed: -
