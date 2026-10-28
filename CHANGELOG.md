@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **A delegation report states the plan the system chose** (ADR-0013 slice AO2c):
+  `run_coding_task`'s result adds `Plan (by the system): small-multi-agent (coordinator), 2 steps:
+  [src/x.rs] [src/y.rs]; because: …; gateway (its rationale is model output): …`, so the chat sees
+  the mode, steps, deciding rules, and the gateway's answer that were only in the daemon log. Kept
+  in process (bounded to 1 024 tasks); nothing on the wire changes.
 - **The independent review can run on its own model** (ADR-0013 slice AO7b): an optional
   `[agent.reviewer]` profile in `~/.koteli/agents.toml` gives the review of high-risk changes its
   provider and model (never its prompt or tools), so it no longer shares the implementer's

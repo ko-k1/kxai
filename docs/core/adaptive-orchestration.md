@@ -281,7 +281,11 @@ not model quality. Run it with
   ask: the parent's plan already grouped them, so a second, different answer
   cannot re-split a group. The daemon log line `execution plan compiled`
   carries the outcome (`gateway=answered (low uncertainty, recommends
-  single): …`). Not covered: gateway tokens counting against the task's
+  single): …`). The factory also keeps each task's latest plan in an
+  in-process `PlanLog` (bounded to 1 024 tasks), and the delegation report
+  states the root's as `Plan (by the system): <mode> (<shape>), <n> steps:
+  [..]; because: <rules>; gateway (its rationale is model output): …`
+  (AO2c). Not covered: gateway tokens counting against the task's
   budget, and questions other than coupling.
 - **Execution plans (AO3)** — `koteli_core::execution_plan::compile` turns
   the decision into steps: one step with every target for Single, one step

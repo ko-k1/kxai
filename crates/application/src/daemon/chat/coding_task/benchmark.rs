@@ -523,6 +523,7 @@ async fn run(scenario: &Scenario) -> Row {
         },
         ..CodingTaskPipeline::new(handle.clone(), EventService::new(bus), root.path().into())
             .with_approvals(approvals)
+            .with_plans(factory.plans())
     };
     let (delegating, _) = turn(root.path(), delegating_grant());
     let (sender, mut receiver) = mpsc::channel(256);
@@ -564,11 +565,6 @@ async fn run(scenario: &Scenario) -> Row {
         .filter(|task| task.parent == Some(root_task.id))
         .copied()
         .collect();
-    let mode = match (children.is_empty(), root_task.brief.risk.level) {
-        (true, _) => "single",
-        (false, RiskLevel::High) => "full-orchestrated",
-        (false, _) => "small-multi-agent",
-    };
     let targets_of = |task: &Task| -> Vec<String> {
         task.writable_paths()
             .iter()
@@ -614,7 +610,7 @@ async fn run(scenario: &Scenario) -> Row {
     Row {
         name: scenario.name,
         merged,
-        mode,
+        mode: plan_mode(&text),
         verification: verification_of(&text),
         reviewed_by: reviewed_by(&text),
         retries: attempts.saturating_sub(worker_tasks),
@@ -639,6 +635,20 @@ fn reviewed_by(report: &str) -> String {
         .nth(1)
         .and_then(|rest| rest.split(")").next())
         .map_or_else(|| "-".to_owned(), |label| format!("{label})"))
+}
+
+/// The mode the policy chose, from the report's `Plan (by the system):`
+/// line; `unknown` when the report has none.
+fn plan_mode(report: &str) -> &'static str {
+    let mode = report
+        .split("Plan (by the system): ")
+        .nth(1)
+        .and_then(|rest| rest.split(' ').next())
+        .unwrap_or_default();
+    ["single", "small-multi-agent", "full-orchestrated"]
+        .into_iter()
+        .find(|known| *known == mode)
+        .unwrap_or("unknown")
 }
 
 fn verification_of(report: &str) -> String {

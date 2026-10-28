@@ -33,6 +33,7 @@ use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 use tracing::{debug, info, warn};
 
+use crate::agent::PlanLog;
 use crate::chat_tools::coding_task::{self, CodingTaskArgs, without_covered};
 use crate::chat_tools::paths::{root_prefix, to_inner, to_outer};
 use crate::daemon::{
@@ -305,6 +306,8 @@ pub struct CodingTaskPipeline {
     limits: WaitLimits,
     /// Where the completion gate finds the human to ask for each delegation.
     approvals: ChatApprovals,
+    /// The plans the behavior factory compiled for each task.
+    plans: PlanLog,
 }
 
 /// The turn a delegation tool is built for.
@@ -342,6 +345,7 @@ impl CodingTaskPipeline {
             repository_root,
             limits: WaitLimits::default(),
             approvals: ChatApprovals::default(),
+            plans: PlanLog::default(),
         }
     }
 
@@ -349,6 +353,13 @@ impl CodingTaskPipeline {
     /// gate the runtime's workflow asks.
     pub fn with_approvals(mut self, approvals: ChatApprovals) -> Self {
         self.approvals = approvals;
+        self
+    }
+
+    /// Report each delegation's plan from `plans`, which the behavior
+    /// factory writes.
+    pub fn with_plans(mut self, plans: PlanLog) -> Self {
+        self.plans = plans;
         self
     }
 
@@ -863,6 +874,12 @@ impl RunCodingTask {
 
         let mut story = self.pipeline.story(task_id, settled.children()).await;
         story.follow(followed);
+        // WHY take the children's too: the delegation is their only reader,
+        // and the log is bounded, not pruned.
+        for child in settled.children() {
+            self.pipeline.plans.take(child.id);
+        }
+        story.plan(self.pipeline.plans.take(task_id));
         render(
             &settled,
             task_id,

@@ -130,7 +130,8 @@ with a count of folded lines; failures and rejections at once as
 `critical: …`; never into history; resynced at the oldest retained event when
 the journal gaps; [state deltas](../core/adaptive-orchestration.md#what-exists-today)) — cancels the task 30 s
 past its budget, when the turn is interrupted, or when
-it loses sight of the task, and returns the outcome: sub-task states, failure
+it loses sight of the task, and returns the outcome: the plan the system
+chose (mode, steps, deciding rules, the gateway's answer), sub-task states, failure
 reasons, the checks the system ran on each task (passed, failed, or skipped
 and why), the commits and critical events the runtime journaled, usage, and
 the agent's report labelled as model output. A high-risk change whose checks

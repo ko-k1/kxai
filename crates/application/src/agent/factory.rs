@@ -24,6 +24,7 @@ use koteli_shared::task::{Task, ToolPermissions};
 use tracing::info;
 
 use super::backend_registry::{BackendRegistry, BackendResolutionError};
+use super::plan_log::{PlanLog, PlanRecord};
 use super::policy_gateway::{self, GATEWAY_WAIT, MAX_TARGETS};
 use super::profile_resolver::{AgentProfileResolver, ProfileResolutionError};
 use super::repository_scope::{PreparedCodeRepository, prepare_code_repository};
@@ -76,6 +77,8 @@ pub struct ApplicationBehaviorFactory {
     runtime: OnceLock<RuntimeHandle>,
     /// The code graph of `repository`'s files, when they are on disk.
     code_graph: Option<CodeGraphService>,
+    /// Each task's latest compiled plan.
+    plans: PlanLog,
 }
 
 impl ApplicationBehaviorFactory {
@@ -142,7 +145,14 @@ impl ApplicationBehaviorFactory {
             code_behaviors: CodeBehaviorFactory::default(),
             runtime: OnceLock::new(),
             code_graph: None,
+            plans: PlanLog::default(),
         }
+    }
+
+    /// The plans this factory compiled, for the delegation that reports
+    /// them.
+    pub fn plans(&self) -> PlanLog {
+        self.plans.clone()
     }
 
     /// Give each code worker a code map of its files from `code_graph`,
@@ -207,6 +217,21 @@ impl ApplicationBehaviorFactory {
             unresolved = %join(&decision.unresolved, |item| item.as_str().to_owned()),
             gateway = %gateway,
             "execution plan compiled"
+        );
+        self.plans.record(
+            task.id,
+            PlanRecord {
+                mode: decision.mode.as_str().to_owned(),
+                runs_as: decision.runs_as.as_str().to_owned(),
+                steps: plan.steps.iter().map(|step| step.writes.clone()).collect(),
+                reasons: decision.reasons.iter().map(ToString::to_string).collect(),
+                unresolved: decision
+                    .unresolved
+                    .iter()
+                    .map(|item| item.as_str().to_owned())
+                    .collect(),
+                gateway: gateway.to_string(),
+            },
         );
         // WHY the factory: it is the system policy's composition root, so
         // the grants come from the plan, never from the agent itself.

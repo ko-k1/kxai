@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-063: AO2c — the delegation report states the plan the system chose (ADR-0013)
+- **Status**: ✅ done | **Priority**: medium | **Area**: application/docs
+- **Desc**: `ApplicationBehaviorFactory` records each compiled plan (mode, shape, steps, reasons, unresolved, gateway outcome) in an in-process `PlanLog` bounded to 1 024 tasks (decision A, no wire change); the delegation takes its root's and children's records on settle and the report adds `Plan (by the system): …`, the gateway's rationale labelled as model output and cut to 200 characters. The benchmark now reads the mode from that line. Plan: `.agents/plans/2026-10-28-plan-decision.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-062: AO7b — the independent review runs on a `reviewer` profile when configured (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: application/infrastructure/docs
 - **Desc**: `ReviewModels for ApplicationBehaviorFactory` uses the `reviewer` profile's provider and model when `agents.toml` defines it, else the task's own; a `reviewer` profile that fails to resolve skips the review rather than fall back. Passed and skipped reviews end `; reviewed by profile reviewer (<model>)` or `the implementer's model (<model>)`. The seeded `agents.toml` has a commented `[agent.reviewer]`; the benchmark installs the factory and asserts the label (decision A, a new reserved profile name). Plan: `.agents/plans/2026-10-28-reviewer-profile.md`.
