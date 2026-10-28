@@ -9,6 +9,7 @@ pub mod model;
 pub mod repository;
 pub mod runtime;
 pub mod scheduler;
+pub mod state_delta;
 pub mod task;
 pub mod task_policy;
 pub mod task_risk;

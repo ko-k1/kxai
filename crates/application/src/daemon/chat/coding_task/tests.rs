@@ -11,6 +11,7 @@ use koteli_infrastructure::repository::{InMemoryRepository, WorkingTreeRepositor
 use koteli_infrastructure::validation::BaselineValidationPipeline;
 use koteli_infrastructure::workflow::TransactionalWorkflowDriver;
 use koteli_shared::error::{SystemError, TaskError};
+use koteli_shared::id::CommitId;
 use serde_json::json;
 use tokio::sync::RwLock;
 use tokio::sync::mpsc;
@@ -878,7 +879,7 @@ async fn a_silent_task_streams_nothing_but_still_settles() {
 }
 
 #[tokio::test]
-async fn a_lost_journal_silences_progress_without_losing_the_outcome() {
+async fn a_lost_journal_resyncs_progress_without_losing_the_outcome() {
     // Five journal records in a retention of two: the progress subscription
     // starts past the oldest available cursor and fails with an explicit gap.
     let history = |task_id: TaskId| {
@@ -900,13 +901,22 @@ async fn a_lost_journal_silences_progress_without_losing_the_outcome() {
 
     let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
 
-    assert!(
-        matches!(result, ToolResult::Text(_)),
-        "a retention gap only silences progress: {result:?}"
+    let ToolResult::Text(text) = result else {
+        panic!("a retention gap never loses the outcome: {result:?}");
+    };
+    let lines = drain_progress(&mut progress);
+    assert_eq!(
+        lines.first().map(|(_, line)| line.as_str()),
+        Some("progress resynced: 3 earlier events were no longer retained"),
+        "{lines:?}"
     );
     assert!(
-        drain_progress(&mut progress).is_empty(),
-        "a gapped subscription streams nothing"
+        lines.iter().any(|(_, line)| line.contains("step 3")),
+        "the stream resumes at the oldest retained event: {lines:?}"
+    );
+    assert!(
+        text.contains("The journal no longer held 3 of this task's events"),
+        "{text}"
     );
 }
 
@@ -937,12 +947,11 @@ async fn a_full_progress_channel_drops_lines_never_the_delegation() {
 }
 
 #[test]
-fn progress_lines_skip_noise_foreign_tasks_and_truncate() {
+fn progress_lines_skip_noise_and_truncate() {
     use chrono::Utc;
     use koteli_shared::id::EventId;
 
     let task = TaskId::new();
-    let relevant = HashSet::from([task]);
     let record = |event: Event| EventRecord {
         id: EventId::new(),
         timestamp: Utc::now(),
@@ -951,7 +960,7 @@ fn progress_lines_skip_noise_foreign_tasks_and_truncate() {
         reasoning: None,
         parent_id: None,
     };
-    let line = |event: Event| progress_line(&record(event), &relevant);
+    let line = |event: Event| progress_line(&record(event));
 
     assert!(line(Event::Tick).is_none());
     assert!(
@@ -974,15 +983,6 @@ fn progress_lines_skip_noise_foreign_tasks_and_truncate() {
     );
     assert!(line(Event::TaskCreated(task)).is_none());
     assert!(line(Event::TaskStarted(task)).is_none());
-    assert!(
-        line(Event::AgentNodeThinking {
-            id: AgentId::new(),
-            task_id: TaskId::new(),
-            step: "another task".into(),
-        })
-        .is_none(),
-        "the shared subscription sees every task"
-    );
     let thinking = line(Event::AgentNodeThinking {
         id: AgentId::new(),
         task_id: task,
@@ -1042,4 +1042,213 @@ async fn a_set_sink_delivers_until_its_receiver_is_gone() {
 
     drop(receiver);
     sink.publish(task_id, "gone".into()).await;
+}
+
+fn retried_validation_failure(task_id: TaskId) -> Event {
+    Event::TaskFailed(
+        task_id,
+        SystemError::Task(TaskError::ValidationFailed {
+            reasons: vec!["cargo build: boom".into()],
+            is_fatal: false,
+        }),
+    )
+}
+
+#[tokio::test]
+async fn a_critical_event_streams_at_once_after_routine_progress() {
+    let history = |task_id: TaskId| {
+        let mut history = worker_history(task_id);
+        // Published within the progress interval of the first line.
+        history.insert(2, (retried_validation_failure(task_id), None));
+        history
+    };
+    let (harness, _sender, mut progress) = harness_with_sink(slow_merge(), history, 256, 64).await;
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    let ToolResult::Text(text) = result else {
+        panic!("the retry merged: {result:?}");
+    };
+    let lines = drain_progress(&mut progress);
+    let critical: Vec<_> = lines
+        .iter()
+        .filter(|(_, line)| line.starts_with("critical: "))
+        .collect();
+    assert_eq!(critical.len(), 1, "{lines:?}");
+    assert!(critical[0].1.contains("cargo build: boom"), "{lines:?}");
+    assert!(
+        text.contains("Critical events: ❌ Task failed:") && text.contains("cargo build: boom"),
+        "a merged report still names the failed attempt: {text}"
+    );
+}
+
+#[tokio::test]
+async fn a_full_channel_takes_a_critical_line_once_the_turn_reads() {
+    let (harness, sender, mut progress) = harness_with_sink(
+        slow_merge(),
+        |task_id| vec![(retried_validation_failure(task_id), None)],
+        256,
+        1,
+    )
+    .await;
+    sender
+        .try_send(ChatEvent::ToolProgress {
+            task_id: TaskId::new(),
+            text: "older".into(),
+        })
+        .expect("the channel starts empty");
+    let tool = harness.tool.clone();
+    let call = tokio::spawn(async move { tool.call(call_args(json!(["src/lib.rs"]))).await });
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let older = progress.recv().await.expect("the older line");
+    let critical = tokio::time::timeout(CRITICAL_SEND_LIMIT, progress.recv())
+        .await
+        .expect("the critical line waits for room instead of being dropped")
+        .expect("the channel is open");
+
+    assert!(matches!(older, ChatEvent::ToolProgress { text, .. } if text == "older"));
+    let ChatEvent::ToolProgress { text, .. } = critical else {
+        panic!("only progress streams here: {critical:?}");
+    };
+    assert!(text.starts_with("critical: "), "{text}");
+    assert!(matches!(call.await.unwrap(), ToolResult::Text(_)));
+}
+
+#[tokio::test]
+async fn a_merged_report_names_the_commit_its_agent_made_and_no_other() {
+    let ours = CommitId::new();
+    let foreign = CommitId::new();
+    let history = move |task_id: TaskId| {
+        let agent = AgentId::new();
+        vec![
+            (
+                Event::AgentNodeThinking {
+                    id: agent,
+                    task_id,
+                    step: "write it".into(),
+                },
+                None,
+            ),
+            (
+                Event::CommitAccepted {
+                    id: foreign,
+                    agent: AgentId::new(),
+                },
+                None,
+            ),
+            (Event::CommitAccepted { id: ours, agent }, None),
+            (Event::TaskCompleted(task_id, Ok(())), None),
+        ]
+    };
+    // Merged at the first read: the commit is heard only by the drain.
+    let harness = harness(vec![reading(TaskState::Merged)], history);
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    let ToolResult::Text(text) = result else {
+        panic!("a merged task is a success: {result:?}");
+    };
+    assert!(
+        text.contains(&format!(
+            "Evidence (recorded by the runtime): commit {ours}"
+        )),
+        "{text}"
+    );
+    assert!(!text.contains(&foreign.to_string()), "{text}");
+    assert!(!text.contains("Critical events"), "{text}");
+}
+
+#[tokio::test]
+async fn routine_lines_inside_the_interval_are_folded_into_the_next() {
+    let bus = Arc::new(EventBus::with_retention(64));
+    let events = EventService::new(bus.clone());
+    let (sender, mut receiver) = mpsc::channel(16);
+    let sink = ProgressSink::default();
+    sink.set(sender).await;
+    let task_id = TaskId::new();
+    let agent = AgentId::new();
+    let step = |step: &str| Event::AgentNodeThinking {
+        id: agent,
+        task_id,
+        step: step.into(),
+    };
+    let start = events.next_cursor().await;
+    let mut follower = DeltaFollower::open(&events, task_id, start, &sink).await;
+    follower.interval = Duration::from_millis(30);
+
+    for name in ["one", "two", "three"] {
+        bus.publish(step(name), Some(agent), None, None)
+            .await
+            .unwrap();
+        let frame = follower.recv().await;
+        follower.on_frame(frame, &events, &sink).await;
+    }
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    bus.publish(step("four"), Some(agent), None, None)
+        .await
+        .unwrap();
+    let frame = follower.recv().await;
+    follower.on_frame(frame, &events, &sink).await;
+
+    let lines = drain_progress(&mut receiver);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].1.contains("one"), "{lines:?}");
+    assert!(
+        lines[1].1.contains("four") && lines[1].1.ends_with("(+2 folded)"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_delegation_hears_its_tasks_and_their_agents_only() {
+    use chrono::Utc;
+    use koteli_shared::id::EventId;
+
+    let task = TaskId::new();
+    let agent = AgentId::new();
+    let record = |event: Event, agent_id: Option<AgentId>| EventRecord {
+        id: EventId::new(),
+        timestamp: Utc::now(),
+        agent_id,
+        event,
+        reasoning: None,
+        parent_id: None,
+    };
+    let commit = |agent| Event::CommitAccepted {
+        id: CommitId::new(),
+        agent,
+    };
+    let mut relevance = Relevance::new(task);
+
+    assert!(
+        !relevance.concerns(&record(commit(agent), Some(agent))),
+        "an agent is unknown until it runs one of the tasks"
+    );
+    assert!(relevance.concerns(&record(
+        Event::AgentNodeSpawned {
+            id: agent,
+            parent_id: None,
+            label: "worker".into(),
+            task_id: task,
+        },
+        None,
+    )));
+    assert!(relevance.concerns(&record(commit(agent), Some(agent))));
+    assert!(
+        relevance.concerns(&record(commit(agent), None)),
+        "a commit names its agent itself"
+    );
+    assert!(!relevance.concerns(&record(commit(AgentId::new()), None)));
+    assert!(
+        !relevance.concerns(&record(
+            Event::AgentNodeThinking {
+                id: AgentId::new(),
+                task_id: TaskId::new(),
+                step: "another task".into(),
+            },
+            None,
+        )),
+        "the shared subscription sees every task"
+    );
 }

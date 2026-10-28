@@ -12,8 +12,9 @@ reading_order: 13
 Status: **Partial — the orchestration direction accepted by
 [ADR-0013](../adr/0013-adaptive-orchestration.md); AO1 (task brief and
 rule-based risk), AO2's rule-based policy and its LLM gateway, AO3's
-execution plans on today's worker and coordinator, and AO4's typed grants
-for files, tools, and spawning are built** as of 2026-10-28. [What exists today](#what-exists-today)
+execution plans on today's worker and coordinator, AO4's typed grants
+for files, tools, and spawning, and AO5's first state deltas to a
+delegating chat are built** as of 2026-10-28. [What exists today](#what-exists-today)
 lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
 tracks each slice.
 
@@ -296,9 +297,26 @@ or replanned.
 - **Messages** — agents exchange no messages; a chat delegates through
   `run_coding_task` and receives the outcome. Humans steer workers with
   `agent.steer`.
-- **State updates** — the event bus has global cursors, replay, and explicit
-  gaps; a delegated task's progress reaches its chat as display-only lines
-  at 1 Hz. No decision deltas, acknowledgments, or priority path.
+- **State deltas (AO5)** — the chat that delegated a task is its root.
+  `koteli_core::state_delta::classify` sorts each journaled event of the
+  task, its sub-tasks, and the agents that ran them into progress, critical
+  (task or agent failures, rejected commits, rollbacks, conflicts, denied
+  approvals, failed checks), or evidence (commits, proposals, passed
+  checks); the system derives every delta, so an agent's own report is
+  never one. `DeltaLog` numbers them per root from the journal cursors —
+  the cursor is the state version, the delegation's start cursor the base —
+  and drops duplicates and reordered events. In the chat
+  (`daemon/chat/coding_task.rs`) routine progress is sampled at 1 Hz and
+  says how many lines it folded (`(+4 folded)`); a critical delta goes out
+  at once as `critical: …`, waiting up to 1 s for room in a full channel. A
+  retention gap reopens the stream at the oldest retained event, at most
+  three times, with a `progress resynced` line. The tool result adds
+  `Evidence (recorded by the runtime):` and `Critical events:` lines, and
+  says when the journal lost events. Not covered: decision deltas (the
+  plan and gateway outcome stay in the daemon log), deltas to a
+  coordinator, acknowledgments, a persistent evidence store (it waits for
+  the Semantic World state), and build and test evidence — the runtime
+  journals a commit and a failed validation's reasons, not each check.
 - **Verification** — Rust proposals are built, linted, and tested before they
   merge ([workflow](workflow.md)); in a workspace without `Cargo.toml` only
   content checks run (UTF-8, source policy, semantic). Task states record

@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-055: AO5a — state deltas to a delegating chat (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
+- **Desc**: `koteli_core::state_delta::classify` sorts journaled events into progress, critical, and evidence deltas; `DeltaLog` numbers them per root by journal cursor and drops duplicates. `run_coding_task`'s wait sends critical lines at once (bounded 1 s send), folds routine progress at 1 Hz, follows the agents that ran its tasks to catch their commits, resyncs after a retention gap, and drains to the journal's end once the outcome is known; the tool result lists evidence and critical events. Plan: `.agents/plans/2026-10-28-state-deltas.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-054: AO4a — typed authority and child admission (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
 - **Desc**: `koteli_core::authority::Authority::compile(task, plan, agent)` gives each agent a role (manager for a coordinator, implementer for a worker) and typed grants (`read:**`, `write:<target>`, `execute`, `network`, `spawn:implementer`) expiring at the task's deadline. The factory attaches it to each behavior; the worker's repository enforces its file grants; the runtime registers it and refuses a child outside it (`RuntimeError::ChildOutsideAuthority`), dropping it when the agent ends. Plan: `.agents/plans/2026-10-28-authority-protocol.md`.

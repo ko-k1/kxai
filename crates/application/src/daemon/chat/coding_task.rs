@@ -20,18 +20,23 @@ use async_trait::async_trait;
 use koteli_core::chat::ChatEvent;
 use koteli_core::repository::WorkspaceRepository;
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
+use koteli_core::state_delta::{DeltaKind, DeltaLog, EvidenceRef};
 use koteli_core::tool::{Tool, ToolDef, ToolResult};
+use koteli_protocol::{EventGap, EventGapReason};
 use koteli_shared::event::{Event, EventRecord};
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::task::{RiskLevel, Task, TaskBudget, TaskState, ToolPermissions};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
 use crate::chat_tools::coding_task::{self, CodingTaskArgs, without_covered};
 use crate::chat_tools::paths::{root_prefix, to_inner, to_outer};
-use crate::daemon::{EventService, EventStreamFilter, TaskRequest, build_task};
+use crate::daemon::{
+    CursorEvent, EventService, EventServiceError, EventStream, EventStreamFilter, TaskRequest,
+    build_task,
+};
 use report::{Settled, TaskStory, render, risk_factors};
 
 /// Delegations one turn may start.
@@ -74,6 +79,24 @@ const PROGRESS_LINE_CHARS: usize = 200;
 /// is sampled, not forwarded wholesale.
 const PROGRESS_MIN_INTERVAL: Duration = Duration::from_secs(1);
 
+/// Longest a critical line waits for room in a full turn channel.
+///
+/// WHY: a critical delta must not be dropped like routine progress, but a
+/// turn that stopped reading must not stall the wait for its outcome.
+const CRITICAL_SEND_LIMIT: Duration = Duration::from_secs(1);
+
+/// How often one delegation reopens its journal stream after a retention gap.
+///
+/// WHY: a journal evicting faster than the turn reads would otherwise make the
+/// follower chase the oldest cursor forever.
+const MAX_RESYNCS: usize = 3;
+
+/// Longest the follower reads on once the outcome is known.
+///
+/// WHY: the runtime records a task merged before it journals the commit, so
+/// the commit's evidence can trail the snapshot that ended the wait.
+const DRAIN_LIMIT: Duration = Duration::from_millis(200);
+
 /// Whether a turn's delegated work may have reached the workspace.
 ///
 /// WHY: the task pipeline commits a delegated change itself, outside the
@@ -114,6 +137,22 @@ impl ProgressSink {
         let guard = self.0.lock().await;
         if let Some(sender) = guard.as_ref() {
             let _ = sender.try_send(ChatEvent::ToolProgress { task_id, text });
+        }
+    }
+
+    /// Hand one critical line to the turn, waiting up to
+    /// [`CRITICAL_SEND_LIMIT`] for room in a full channel.
+    async fn publish_now(&self, task_id: TaskId, text: String) {
+        // WHY a clone: `clear` takes the lock, so it is not held while waiting.
+        let Some(sender) = self.0.lock().await.clone() else {
+            return;
+        };
+        let event = ChatEvent::ToolProgress { task_id, text };
+        match tokio::time::timeout(CRITICAL_SEND_LIMIT, sender.send(event)).await {
+            Ok(_) => {}
+            Err(_) => {
+                warn!(task = %task_id, "a critical delegation line was dropped: the turn channel stayed full")
+            }
         }
     }
 
@@ -320,21 +359,28 @@ impl CodingTaskPipeline {
 
     /// Wait for `task_id` to end, cancelling it if the deadline passes first.
     ///
-    /// Progress lines from the task's own events stream into the turn while it
-    /// waits; a lost or lagged journal only silences progress, never the
+    /// The task's state deltas stream into the turn while it waits (see
+    /// [`DeltaFollower`]); a lost or lagged journal only thins them, never the
     /// outcome, which still comes from the runtime snapshot.
-    async fn settle(&self, task_id: TaskId, start_cursor: u64, progress: &ProgressSink) -> Settled {
+    async fn settle(
+        &self,
+        task_id: TaskId,
+        start_cursor: u64,
+        progress: &ProgressSink,
+    ) -> (Settled, Followed) {
+        let mut follower = DeltaFollower::open(&self.events, task_id, start_cursor, progress).await;
+        let settled = self.wait(task_id, &mut follower, progress).await;
+        follower.drain(&self.events, progress).await;
+        (settled, follower.finish())
+    }
+
+    async fn wait(
+        &self,
+        task_id: TaskId,
+        follower: &mut DeltaFollower,
+        progress: &ProgressSink,
+    ) -> Settled {
         let mut owners = HashSet::new();
-        let mut relevant = HashSet::from([task_id]);
-        let mut stream = self
-            .events
-            .subscribe(EventStreamFilter::All, Some(start_cursor))
-            .await
-            .map_err(|error| {
-                warn!(task = %task_id, "delegation progress unavailable: {error}");
-            })
-            .ok();
-        let mut last_progress: Option<Instant> = None;
         let mut last = None;
         let deadline = Instant::now() + self.limits.deadline;
         let mut poll = tokio::time::interval(self.limits.poll);
@@ -343,40 +389,22 @@ impl CodingTaskPipeline {
             tokio::select! {
                 _ = poll.tick() => {}
                 () = tokio::time::sleep_until(deadline) => break,
-                frame = async {
-                    stream.as_mut().expect("progress arm is guarded").recv().await
-                }, if stream.is_some() => {
-                    match frame {
-                        Ok(Some(frame)) => {
-                            if let Some(line) = progress_line(&frame.record, &relevant) {
-                                let due = last_progress.is_none_or(|sent| {
-                                    sent.elapsed() >= PROGRESS_MIN_INTERVAL
-                                });
-                                if due {
-                                    progress.publish(task_id, line).await;
-                                    last_progress = Some(Instant::now());
-                                }
-                            }
-                        }
-                        Ok(None) => stream = None,
-                        Err(error) => {
-                            warn!(task = %task_id, "delegation progress stopped: {error}");
-                            stream = None;
-                        }
-                    }
+                frame = follower.recv(), if follower.is_open() => {
+                    follower.on_frame(frame, &self.events, progress).await;
                     continue;
                 }
             }
             match self.runtime.read_task(task_id, &owners).await {
                 Ok(reading) => {
                     owners.extend(reading.agents.iter().copied());
-                    relevant.extend(reading.children.iter().map(|child| child.id));
+                    follower.learn(&reading);
                     if reading.state.is_terminal() {
                         let reading = self
                             .final_reading(task_id, owners)
                             .await
                             .filter(|reread| reread.state.is_terminal())
                             .unwrap_or(reading);
+                        follower.learn(&reading);
                         return Settled::Finished(reading);
                     }
                     last = Some(reading);
@@ -455,29 +483,250 @@ impl CodingTaskPipeline {
     }
 }
 
-/// One display line for a delegated task's event, or `None` when the event is
-/// too noisy, too internal, or about another task.
+/// What one delegation's deltas left for its report.
+#[derive(Debug, Default)]
+pub(super) struct Followed {
+    /// Distinct evidence the runtime journaled, in the order it was heard.
+    pub(super) evidence: Vec<EvidenceRef>,
+    /// Every critical line, in order.
+    pub(super) critical: Vec<String>,
+    /// Journal events lost to retention gaps.
+    pub(super) missed: u64,
+}
+
+/// The tasks and agents whose journal records concern one delegation.
 ///
-/// WHY: per-token and telemetry events would flood the turn at dozens per
-/// second, and unrelated tasks share the same `All` subscription. What remains
-/// — thinking steps, tool calls, outputs, build and test results, terminal
-/// states — is what a watcher wants to see.
-fn progress_line(record: &EventRecord, relevant: &HashSet<TaskId>) -> Option<String> {
-    if record
-        .event
-        .task_id()
-        .is_none_or(|id| !relevant.contains(&id))
-    {
-        return None;
-    }
-    match &record.event {
-        Event::AIThinkToken { .. } | Event::LLMCallCompleted { .. } | Event::Tick => None,
-        Event::TaskCreated(_) | Event::TaskStarted(_) => None,
-        _ => {
-            let line = truncate_chars(&record.event.format_readable(), PROGRESS_LINE_CHARS);
-            (!line.is_empty()).then_some(line)
+/// WHY agents too: a commit names the agent that made it, not its task, so
+/// the agents seen running the delegation's tasks carry its evidence.
+#[derive(Debug)]
+struct Relevance {
+    tasks: HashSet<TaskId>,
+    agents: HashSet<AgentId>,
+}
+
+impl Relevance {
+    fn new(task_id: TaskId) -> Self {
+        Self {
+            tasks: HashSet::from([task_id]),
+            agents: HashSet::new(),
         }
     }
+
+    /// Whether `record` concerns the delegation, learning the agents that run
+    /// its tasks.
+    fn concerns(&mut self, record: &EventRecord) -> bool {
+        let agent = record
+            .agent_id
+            .or_else(|| record.event.agent_id())
+            .or(match record.event {
+                Event::CommitAccepted { agent, .. } => Some(agent),
+                _ => None,
+            });
+        match record.event.task_id() {
+            Some(task) if self.tasks.contains(&task) => {
+                self.agents.extend(agent);
+                true
+            }
+            Some(_) => false,
+            None => agent.is_some_and(|agent| self.agents.contains(&agent)),
+        }
+    }
+}
+
+/// Turns one delegation's journal records into state deltas for its turn
+/// (ADR-0013, AO5).
+///
+/// WHY: the turn is the delegation's root. Routine progress is sampled at
+/// [`PROGRESS_MIN_INTERVAL`] and says how many lines it folded; a critical
+/// delta — a failure, rejection, rollback, conflict, or denial — goes out at
+/// once, so a failed attempt that is retried is still heard. A retention gap
+/// reopens the stream at the oldest retained event and says what was missed.
+struct DeltaFollower {
+    task_id: TaskId,
+    stream: Option<EventStream>,
+    /// The cursor the stream delivers next; every cursor arrives in order.
+    next: u64,
+    log: DeltaLog,
+    relevance: Relevance,
+    /// Minimum gap between two routine lines: [`PROGRESS_MIN_INTERVAL`].
+    interval: Duration,
+    last_progress: Option<Instant>,
+    folded: usize,
+    critical: Vec<String>,
+    resyncs: usize,
+}
+
+impl DeltaFollower {
+    async fn open(
+        events: &EventService,
+        task_id: TaskId,
+        start_cursor: u64,
+        progress: &ProgressSink,
+    ) -> Self {
+        let mut follower = Self {
+            task_id,
+            stream: None,
+            next: start_cursor,
+            log: DeltaLog::new(start_cursor),
+            relevance: Relevance::new(task_id),
+            interval: PROGRESS_MIN_INTERVAL,
+            last_progress: None,
+            folded: 0,
+            critical: Vec::new(),
+            resyncs: 0,
+        };
+        match events
+            .subscribe(EventStreamFilter::All, Some(start_cursor))
+            .await
+        {
+            Ok(stream) => follower.stream = Some(stream),
+            Err(EventServiceError::Gap(gap)) => follower.resync(gap, events, progress).await,
+            Err(error) => warn!(task = %task_id, "delegation progress unavailable: {error}"),
+        }
+        follower
+    }
+
+    fn is_open(&self) -> bool {
+        self.stream.is_some()
+    }
+
+    async fn recv(&mut self) -> Result<Option<CursorEvent>, EventServiceError> {
+        self.stream
+            .as_mut()
+            .expect("the follower's arm is guarded by is_open")
+            .recv()
+            .await
+    }
+
+    /// Follow the sub-tasks a snapshot shows.
+    fn learn(&mut self, reading: &TaskReading) {
+        self.relevance
+            .tasks
+            .extend(reading.children.iter().map(|child| child.id));
+        self.relevance.agents.extend(reading.agents.iter().copied());
+    }
+
+    async fn on_frame(
+        &mut self,
+        frame: Result<Option<CursorEvent>, EventServiceError>,
+        events: &EventService,
+        progress: &ProgressSink,
+    ) {
+        match frame {
+            Ok(Some(event)) => self.take(event, progress).await,
+            Ok(None) => self.stream = None,
+            Err(EventServiceError::Gap(gap)) => self.resync(gap, events, progress).await,
+            Err(error) => {
+                warn!(task = %self.task_id, "delegation progress stopped: {error}");
+                self.stream = None;
+            }
+        }
+    }
+
+    async fn take(&mut self, event: CursorEvent, progress: &ProgressSink) {
+        self.next = event.cursor.saturating_add(1);
+        if !self.relevance.concerns(&event.record) {
+            return;
+        }
+        let Some(delta) = self.log.admit(event.cursor, &event.record.event) else {
+            return;
+        };
+        debug!(
+            task = %self.task_id,
+            seq = delta.seq,
+            version = delta.version,
+            base = delta.base,
+            kind = ?delta.kind,
+            "delegation state delta"
+        );
+        let Some(line) = progress_line(&event.record) else {
+            return;
+        };
+        if delta.kind == DeltaKind::Critical {
+            self.critical.push(line.clone());
+            progress
+                .publish_now(self.task_id, format!("critical: {line}"))
+                .await;
+            return;
+        }
+        let due = self
+            .last_progress
+            .is_none_or(|sent| sent.elapsed() >= self.interval);
+        if !due {
+            self.folded += 1;
+            return;
+        }
+        let text = match std::mem::take(&mut self.folded) {
+            0 => line,
+            folded => format!("{line} (+{folded} folded)"),
+        };
+        progress.publish(self.task_id, text).await;
+        self.last_progress = Some(Instant::now());
+    }
+
+    /// Reopen the stream at the oldest retained event after a retention gap.
+    async fn resync(&mut self, gap: EventGap, events: &EventService, progress: &ProgressSink) {
+        self.stream = None;
+        if gap.reason != EventGapReason::HistoryUnavailable
+            || !gap.resync_required
+            || self.resyncs >= MAX_RESYNCS
+        {
+            warn!(task = %self.task_id, ?gap, "delegation progress stopped at a journal gap");
+            return;
+        }
+        self.resyncs += 1;
+        let resume = gap.oldest_available_cursor.max(self.next);
+        match events.subscribe(EventStreamFilter::All, Some(resume)).await {
+            Ok(stream) => {
+                let missed = self.log.resynced(self.next, resume);
+                self.stream = Some(stream);
+                self.next = resume;
+                progress
+                    .publish(
+                        self.task_id,
+                        format!(
+                            "progress resynced: {missed} earlier events were no longer retained"
+                        ),
+                    )
+                    .await;
+            }
+            Err(error) => {
+                warn!(task = %self.task_id, "delegation progress could not resync: {error}");
+            }
+        }
+    }
+
+    /// Read on, briefly, up to the journal's current end.
+    async fn drain(&mut self, events: &EventService, progress: &ProgressSink) {
+        let end = events.next_cursor().await;
+        let deadline = Instant::now() + DRAIN_LIMIT;
+        while self.is_open() && self.next < end {
+            match tokio::time::timeout_at(deadline, self.recv()).await {
+                Ok(frame) => self.on_frame(frame, events, progress).await,
+                Err(_) => break,
+            }
+        }
+    }
+
+    fn finish(self) -> Followed {
+        Followed {
+            evidence: self.log.evidence().to_vec(),
+            critical: self.critical,
+            missed: self.log.missed(),
+        }
+    }
+}
+
+/// One display line for a delegated task's event, or `None` when the event is
+/// noise ([`koteli_core::state_delta::classify`]).
+///
+/// WHY: per-token and telemetry events would flood the turn at dozens per
+/// second. What remains — thinking steps, tool calls, outputs, commits,
+/// build and test results, terminal states — is what a watcher wants to see.
+fn progress_line(record: &EventRecord) -> Option<String> {
+    koteli_core::state_delta::classify(&record.event)?;
+    let line = truncate_chars(&record.event.format_readable(), PROGRESS_LINE_CHARS);
+    (!line.is_empty()).then_some(line)
 }
 
 /// Whether delegating `target` reaches `path`: the path itself, or anything
@@ -564,7 +813,7 @@ impl RunCodingTask {
             task_id,
             armed: true,
         };
-        let settled = self
+        let (settled, followed) = self
             .pipeline
             .settle(task_id, start_cursor, &self.progress)
             .await;
@@ -581,7 +830,8 @@ impl RunCodingTask {
         }
         info!(task = %task_id, outcome = settled.label(), "delegated coding task settled");
 
-        let story = self.pipeline.story(task_id, settled.children()).await;
+        let mut story = self.pipeline.story(task_id, settled.children()).await;
+        story.follow(followed);
         render(
             &settled,
             task_id,

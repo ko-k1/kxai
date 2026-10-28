@@ -14,6 +14,14 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **A delegating chat hears critical events at once and sees what an outcome rests on**
+  (ADR-0013 slice AO5; `crates/core/src/state_delta.rs`): `run_coding_task` progress now sends
+  task and agent failures, rejected commits, rollbacks, conflicts, and denied approvals
+  immediately as `critical: …` lines instead of sampling them away, says how many routine lines
+  it folded (`(+N folded)`), and resumes at the oldest retained event after a journal gap instead
+  of going silent. The tool result adds `Evidence (recorded by the runtime):` with the commits the
+  task's agents made, `Critical events:`, and a note when the journal lost events. Text only:
+  `ToolProgress` is unchanged on the wire.
 - **Agents hold typed authority, and children stay inside their parent's** (ADR-0013 slice AO4;
   `crates/core/src/authority.rs`): each agent gets a role and grants compiled from its task and
   plan — `read:**`, `write:<target>`, `execute`, `network`, and `spawn:implementer` for a
