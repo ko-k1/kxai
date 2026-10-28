@@ -212,6 +212,7 @@ async fn assemble_context(
         task_instruction(task),
         "worker_task_description",
     )];
+    messages.extend(retry_feedback(task));
     let mut total_context_bytes = 0;
 
     for context in &task.context_refs {
@@ -356,9 +357,20 @@ fn task_instruction(task: &Task) -> String {
     instruction
 }
 
+/// Why the task's earlier attempts were rejected, one message each.
+///
+/// WHY: a retry that does not know what failed repeats it. WHY untrusted:
+/// the feedback quotes validator output and a reviewer model's findings,
+/// so it informs the worker but cannot instruct it.
+fn retry_feedback(task: &Task) -> impl Iterator<Item = ChatMessage> + '_ {
+    task.retry_feedback
+        .iter()
+        .map(|feedback| ChatMessage::untrusted_user(feedback.clone(), "worker_retry_feedback"))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::task_instruction;
+    use super::{retry_feedback, task_instruction};
     use chrono::Utc;
     use koteli_shared::id::TaskId;
     use koteli_shared::task::{Task, TaskBrief, TaskBudget, TaskState, ToolPermissions};
@@ -398,6 +410,24 @@ mod tests {
             "task: add a parser\n\nacceptance criteria:\n- empty input is an error\n- tests pass\
              \n\nconstraints:\n- no new dependency"
         );
+    }
+
+    #[test]
+    fn a_retry_sees_why_each_earlier_attempt_failed_as_untrusted_data() {
+        let mut retried = task(TaskBrief::default());
+        retried.retry_feedback =
+            vec!["Your previous attempt failed validation:\n- Review: criterion not met".into()];
+
+        let messages: Vec<_> = retry_feedback(&retried).collect();
+
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].content.contains("Review: criterion not met"));
+        assert_eq!(
+            messages[0].trust,
+            koteli_shared::context::ContextTrust::UntrustedData,
+            "feedback quotes tool and model output"
+        );
+        assert_eq!(retry_feedback(&task(TaskBrief::default())).count(), 0);
     }
 
     #[test]
