@@ -231,6 +231,7 @@ mod tests {
                 created_at: "now".into(),
                 session: None,
                 parent_id: None,
+                ..Default::default()
             })
         }
 

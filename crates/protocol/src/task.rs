@@ -20,12 +20,40 @@ mod tests {
         let owned = TaskSummary {
             session: Some("conversation-1".into()),
             parent_id: Some("task-0".into()),
-            ..summary
+            ..summary.clone()
         };
         let value = serde_json::to_value(&owned).unwrap();
         assert_eq!(value["session"], "conversation-1");
         assert_eq!(value["parent_id"], "task-0");
         assert_eq!(owned.session_label(), "conversa");
+        assert_eq!(summary.risk, None);
+        assert_eq!(summary.verification, None);
+        assert!(summary.checks.is_empty());
+        assert_eq!(summary.verification_label(), "-");
+    }
+
+    #[test]
+    fn a_task_summary_carries_the_system_evidence() {
+        let summary = TaskSummary {
+            risk: Some("high".into()),
+            verification: Some("PARTIAL".into()),
+            checks: vec![TaskCheck {
+                name: "TypeCheck".into(),
+                status: "skipped".into(),
+                message: Some("no materialized project checkout".into()),
+            }],
+            ..summary("task-1", None)
+        };
+
+        let value = serde_json::to_value(&summary).unwrap();
+        assert_eq!(value["risk"], "high");
+        assert_eq!(value["verification"], "PARTIAL");
+        assert_eq!(value["checks"][0]["status"], "skipped");
+        assert_eq!(
+            serde_json::from_value::<TaskSummary>(value).unwrap(),
+            summary
+        );
+        assert_eq!(summary.verification_label(), "PARTIAL");
     }
 
     fn summary(id: &str, parent: Option<&str>) -> TaskSummary {
@@ -37,6 +65,7 @@ mod tests {
             created_at: String::new(),
             session: None,
             parent_id: parent.map(Into::into),
+            ..TaskSummary::default()
         }
     }
 
@@ -96,7 +125,7 @@ pub struct TaskRetriedResult {
 }
 
 /// Transport-safe immutable task summary.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TaskSummary {
     pub id: String,
     pub description: String,
@@ -109,12 +138,38 @@ pub struct TaskSummary {
     /// The task this one was split from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
+    /// The system's risk level when above low (ADR-0013, AO1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub risk: Option<String>,
+    /// The system's verification state from the task's recorded checks
+    /// (ADR-0013, AO6); absent when none were recorded, or the daemon
+    /// restarted since (checks live in memory).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification: Option<String>,
+    /// The checks the system ran on the task's last attempt, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<TaskCheck>,
+}
+
+/// One check the system recorded for a task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskCheck {
+    pub name: String,
+    /// `passed`, `failed`, or `skipped`.
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 impl TaskSummary {
     /// Display category of [`Self::state`].
     pub fn state_category(&self) -> TaskStateCategory {
         TaskStateCategory::from_state(&self.state)
+    }
+
+    /// The verification state for a list column, or `-` without one.
+    pub fn verification_label(&self) -> &str {
+        self.verification.as_deref().unwrap_or("-")
     }
 
     /// The task's session for a list column: its first eight characters,

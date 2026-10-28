@@ -312,6 +312,7 @@ mod tests {
             created_at: "2026-10-27T00:00:00Z".into(),
             session: Some(session.to_string()),
             parent_id: None,
+            ..Default::default()
         }]);
         graph.apply(&Event::ChatTurnStarted {
             session: session.to_string(),
@@ -430,6 +431,7 @@ mod tests {
             created_at: "2026-10-27T00:00:00Z".into(),
             session: Some(session.to_string()),
             parent_id: parent.map(|parent| format!("task-{parent}")),
+            ..Default::default()
         };
         graph.set_tasks(&[summary(task, None), summary(child, Some(task))]);
         graph.apply(&Event::ChatTurnStarted {

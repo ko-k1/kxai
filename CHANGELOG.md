@@ -14,6 +14,11 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **`koteli-cli task status` shows a task's risk, verification state, and checks** (ADR-0013 slice
+  AO5e): the `task.list` / `task.get` summary gains optional `risk`, `verification`, and `checks`
+  fields (omitted when empty, so older clients and daemons keep working), `task status` prints a
+  Risk, a Verification, and one `Check <name>` row each, and `task list` adds a Verification
+  column. Checks live in the daemon's memory, so a restarted daemon shows `-`.
 - **The policy gateway's tokens count against the task's budget** (ADR-0013 slice AO2f): when
   the system asks a model which targets change together, the tokens that question spent come out
   of the task's `max_tokens` before its worker or coordinator starts, and the delegation report's

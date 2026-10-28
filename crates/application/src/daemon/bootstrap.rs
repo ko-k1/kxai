@@ -545,6 +545,10 @@ mod tests {
             !events.iter().any(|event| event.contains("SpawnFailed")),
             "{events:#?}"
         );
+        // The task's evidence reaches clients from the runtime's checks.
+        let summary = application.tasks().get_task(task_id).await.unwrap();
+        assert!(!summary.checks.is_empty(), "{summary:#?}");
+        assert!(summary.verification.is_some(), "{summary:#?}");
         runtime.shutdown().await.unwrap();
     }
 
