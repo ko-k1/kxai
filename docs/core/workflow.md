@@ -102,6 +102,14 @@ every result it was accepted on, skipped ones included. The runtime keeps each
 task's results from its latest validated attempt and serves them as
 `RuntimeSnapshot::checks`; the delegation report quotes them.
 
+Between an accepted validation and the commit, a task whose risk is high and
+whose checks assess below `VERIFIED` asks the driver's `CompletionGate`
+(`koteli_core::completion_gate`). An approval adds a passed `CompletionGate`
+result naming the approver and commits; a refusal adds a failed hard one with
+the reason and returns a fatal `ValidationFailed`, so no retry asks again. A
+driver built without a gate refuses (`RefuseAll`); the daemon's gate asks the
+human whose chat delegated the task ([adaptive orchestration](adaptive-orchestration.md#what-exists-today)).
+
 ## Exact-byte binding
 
 After checks run, the materialized proposed files are hashed. Workflow accepts

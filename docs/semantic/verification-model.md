@@ -72,6 +72,9 @@ Deterministic verification of code changes is current: the
 proposal before it can merge, and `koteli_core::verification` derives
 `VERIFIED`, `PARTIAL`, `UNVERIFIED`, or `FAILED` for each task from the
 checks the runtime recorded ([adaptive orchestration](../core/adaptive-orchestration.md#what-exists-today)).
+A high-risk change below `VERIFIED` merges only when a human approves it
+(the completion gate); the approval is recorded beside the checks and never
+raises the state.
 There is no prover/falsifier arrangement and no verification state for
 claims; `UNKNOWN`, `CONFLICT`, and `STALE` are not derived.
 

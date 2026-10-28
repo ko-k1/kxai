@@ -1,7 +1,7 @@
 ---
 title: Implementation Gaps
 subtitle: What the docs describe vs. what actually exists
-last_updated: 2026-10-13
+last_updated: 2026-10-28
 ---
 
 # Implementation Gaps
@@ -125,9 +125,9 @@ owner's decision is quoted in [ADR-0013](../docs/adr/0013-adaptive-orchestration
 | Task descriptor and risk model (AO1) | ✅ Done | `Task.brief`: acceptance criteria, constraints, and a rule-based risk from writable targets; a high-risk delegation without criteria is refused; workers see the criteria. Not assessed: reversibility, external effects, ambiguous descriptions. |
 | Policy engine and mode selection (AO2) | 🟡 Partial | `koteli_core::task_policy` picks Single, Small Multi-Agent, or Full Orchestrated from target count, code-graph coupling groups, and risk. An LLM gateway answers unknown coupling with groups of targets that the policy may only join. Missing: structural coupling for non-Rust targets, type-only dependencies, gateway tokens in the task budget, and showing the decision outside the daemon log. |
 | Execution plans per mode (AO3) | 🟡 Partial | `koteli_core::execution_plan` compiles one step per group of coupled targets; the coordinator runs one child per step. Steps carry targets only: no roles, per-step permissions or budgets, or Full Orchestrated shape. |
-| Authority protocol (AO4) | 🟡 Partial | `koteli_core::authority` compiles each agent's role and typed grants (`read:`, `write:`, `execute`, `network`, `spawn:implementer`) from its task and plan; the repository enforces the file grants, and the runtime admits a child only inside its parent's authority, until the task's deadline or the agent's end. Missing: `approve:` grants, A2A message grants, a chat-root authority, narrower reads. |
+| Authority protocol (AO4) | 🟡 Partial | `koteli_core::authority` compiles each agent's role and typed grants (`read:`, `write:`, `execute`, `network`, `spawn:implementer`) from its task and plan; the repository enforces the file grants, and the runtime admits a child only inside its parent's authority, until the task's deadline or the agent's end. `approve:unverified-merge` exists and only the completion gate's human approver holds it. Missing: other `approve:` grants, A2A message grants, a chat-root authority, narrower reads. |
 | State deltas and evidence store (AO5) | 🟡 Partial | `koteli_core::state_delta` classifies a delegated task's journaled events into progress, critical, and evidence deltas, numbered per root by journal cursor; the delegating chat gets critical lines at once, folded routine progress at 1 Hz, a resync after a retention gap, and evidence and critical lines in the tool result. The runtime keeps each task's check results (`RuntimeSnapshot::checks`) and the report quotes them, skipped checks with their reason. Missing: decision deltas, deltas to a coordinator, acknowledgments, journaled checks for clients, a persistent evidence store. |
-| Evidence-based completion (AO6) | 🟡 Partial | `koteli_core::verification` derives `VERIFIED`, `PARTIAL`, `UNVERIFIED`, or `FAILED` per task from recorded checks (a split task takes its weakest child's); the runtime logs it and the delegation report states it, warning on a high-risk merge below `VERIFIED`. Missing: a completion gate (waits for `approve:` grants), checking acceptance criteria, `UNKNOWN`/`CONFLICT`/`STALE`, re-evaluating the mode. |
+| Evidence-based completion (AO6) | 🟡 Partial | `koteli_core::verification` derives `VERIFIED`, `PARTIAL`, `UNVERIFIED`, or `FAILED` per task from recorded checks (a split task takes its weakest child's); the runtime logs it and the delegation report states it, warning on a high-risk merge below `VERIFIED`. Before a high-risk change below `VERIFIED` commits, the workflow's completion gate asks the human whose chat delegated it (a `merge_unverified` confirmation); a deny, a timeout, or no human to ask discards it. Missing: checking acceptance criteria, `UNKNOWN`/`CONFLICT`/`STALE`, re-evaluating the mode. |
 | Full Orchestrated specialists (AO7) | ❌ Not started | No specialist contexts or independent review. |
 | Evaluation (AO8) | ❌ Not started | No benchmark task set. |
 

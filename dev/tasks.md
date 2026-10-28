@@ -7,6 +7,11 @@ last_updated: 2026-10-28
 
 ## Active
 
+### T-058: AO4b/AO6b — `approve:unverified-merge` and the completion gate (ADR-0013)
+- **Status**: ✅ done | **Priority**: high | **Area**: core/infrastructure/application/docs
+- **Desc**: `Grant::Approve(Approval::UnverifiedMerge)` exists and `Authority::compile` never issues it. Between an accepted validation and the commit, `TransactionalWorkflowDriver` asks its `CompletionGate` about a high-risk task whose checks assess below `VERIFIED`; the daemon's `ChatApprovals` asks the delegating chat's human with a `merge_unverified` confirmation. Allow merges and records a passed `CompletionGate` result; deny, timeout, or no human (`RefuseAll`, decision 1A) is a fatal validation failure. `ask --yes` counts as approval (decision 2A). Plan: `.agents/plans/2026-10-28-completion-gate.md`.
+- **Acceptance passed**: see the plan's progress log.
+
 ### T-057: AO6a — verification states derived from recorded checks (ADR-0013)
 - **Status**: ✅ done | **Priority**: high | **Area**: core/application/docs
 - **Desc**: `koteli_core::verification::assess` maps a task's recorded checks to `VERIFIED`, `PARTIAL`, `UNVERIFIED`, or `FAILED`, and `Verification::weakest` gives a split task its weakest child's. The runtime logs `task verification`; the delegation report states it in the merged headline and a `Verification (by the system):` line, warns on a high-risk merge below `VERIFIED`, and marks acceptance criteria as not checked. Report only, no refusals (plan A). Plan: `.agents/plans/2026-10-28-verification-state.md`.
