@@ -14,6 +14,12 @@
   out of `apps/` and `crates/client`.
 
 ### Added
+- **A change is judged by the files it wrote, not only by its targets** (ADR-0013 slice AO6d):
+  before a delegated change commits, its risk is re-assessed with the paths it wrote, so a change
+  under a directory target (`src/`, only a broad scope) that writes an authentication, secret,
+  key, migration, or schema file is reviewed on the specialist checks and, below `VERIFIED`, needs
+  the delegating human's approval like any high-risk change. The delegation report says the
+  written files raised the risk.
 - **The review of a high-risk change adds specialist checks** (ADR-0013 slice AO7c): besides the
   delegator's acceptance criteria, a security-sensitive target is reviewed for secrets written into
   source, logs, or errors and for weakened authentication or authorization checks, and a
@@ -44,7 +50,7 @@
   model: `` `Review` passed (…: 1 of 1 criteria met; reviewed by profile reviewer (<model>)) ``.
   Newly seeded `agents.toml` files carry a commented example.
 - **An offline benchmark of the orchestration** (ADR-0013 slice AO8a;
-  `crates/application/src/daemon/chat/coding_task/benchmark.rs`): nine scripted scenarios run end
+  `crates/application/src/daemon/chat/coding_task/benchmark.rs`): ten scripted scenarios run end
   to end through delegation, policy, coordinator, runtime, workflow, review, gate, and re-plan,
   and `cargo test -p koteli-application orchestration_benchmark -- --nocapture` prints a scorecard
   of outcome, mode, verification, retries, re-plans, model calls, human questions, quality met,

@@ -15,7 +15,7 @@ rule-based risk), AO2's rule-based policy and its LLM gateway, AO3's
 execution plans on today's worker and coordinator, AO4's typed grants
 for files, tools, and spawning and its `approve:unverified-merge` grant,
 AO5's first state deltas to a delegating chat and check evidence, and AO6's
-verification states, completion gate, and first plan re-evaluation, and AO7's independent review of high-risk changes are built** as of 2026-10-28. [What exists today](#what-exists-today)
+verification states, completion gate, plan re-evaluation, and re-assessment of risk from changed files, and AO7's independent review of high-risk changes are built** as of 2026-10-28. [What exists today](#what-exists-today)
 lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
 tracks each slice.
 
@@ -218,14 +218,15 @@ missed critical errors, wrong mode selections, verification reliability,
 cost, completion time, communication volume, and how often work is retried
 or replanned.
 
-The first benchmark task set (AO8a) is offline: nine scripted scenarios
+The first benchmark task set (AO8a) is offline: ten scripted scenarios
 run end to end through the real chat delegation, policy, coordinator,
 runtime, workflow, independent review, completion gate, and re-plan —
 one low-risk file; two independent files; a high-risk change met,
 fixed on retry after a review finding, defective on every attempt, and
 denied by the human; a split rename that breaks a sibling and is
 re-planned; two linked docs, and a Python module and its importer, that
-stay together without asking the gateway. Its scorecard reports outcome,
+stay together without asking the gateway; and a directory change that
+writes an auth file, reviewed and gated as high-risk. Its scorecard reports outcome,
 mode, verification state,
 retries, re-plans, model calls by role, human questions, quality met,
 missed critical errors (a planted defect that merged), and time, and the
@@ -409,9 +410,17 @@ not model quality. Run it with
   daemon logs `plan re-evaluated`, and the delegation report marks the
   replaced sub-tasks `superseded`, leaves them out of the verification
   state and the checks line, and adds `Plan re-evaluated by the system: …`.
+  A second trigger is new risk (AO6d): before a change commits, the
+  workflow re-assesses the task's risk with the paths it wrote
+  (`task_risk::assess_changes`), so a change under a directory target
+  (`src/`, only a broad scope) that writes `src/auth/session.rs` or a
+  migration is validated, reviewed (on its specialist checks), and gated
+  as high-risk. The daemon logs `changed files raised the task's risk`;
+  the stored task keeps its declared risk, and the delegation report's
+  risk line adds that the written files made it high-risk.
   Not covered: escalation to Full Orchestrated, splitting a Single task,
-  widening targets, triggers from progress, budget, or new risks, and more
-  than one re-plan per task.
+  widening targets, triggers from progress or budget, and more than one
+  re-plan per task.
 - **Independent review (AO7a)** — after every validation check accepted a
   high-risk change, `ReviewingPipeline` asks the task profile's model, in a
   context of its own (the task's words, numbered criteria, constraints, and
