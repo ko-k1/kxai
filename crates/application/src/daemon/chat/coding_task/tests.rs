@@ -920,6 +920,136 @@ async fn a_delegated_task_runs_through_the_runtime_to_a_merge() {
     running.await.unwrap();
 }
 
+/// Delegate a high-risk change through a real runtime whose workflow asks
+/// the delegating turn, answering every question with `allow`; returns the
+/// tool result and the questions' names.
+///
+/// The offline worker proposes no file change, so what reached the
+/// repository is read from the report's merged or discarded lines.
+async fn delegate_high_risk_answering(allow: bool) -> (ToolResult, Vec<String>) {
+    let root = tempfile::tempdir().unwrap();
+    let repository: Arc<dyn Repository> = Arc::new(InMemoryRepository::new());
+    let factory = Arc::new(ApplicationBehaviorFactory::with_profiles_and_context(
+        Arc::new(OfflineBackend),
+        repository.clone(),
+        "offline".into(),
+        "mock".into(),
+        None,
+        Some(32_000),
+        HashMap::new(),
+    ));
+    let bus = Arc::new(EventBus::new());
+    let approvals = ChatApprovals::default();
+    let workflow = Arc::new(
+        TransactionalWorkflowDriver::new(repository.clone(), Arc::new(BaselineValidationPipeline))
+            .with_gate(Arc::new(approvals.clone())),
+    );
+    let mut runtime = Runtime::new(
+        bus.clone(),
+        Arc::new(RwLock::new(Scheduler::new(1))),
+        workflow,
+        factory.clone(),
+    );
+    let handle = runtime.handle();
+    factory.install_runtime(handle.clone()).unwrap();
+    let running = tokio::spawn(async move { runtime.run().await });
+    let pipeline = CodingTaskPipeline {
+        limits: WaitLimits {
+            deadline: Duration::from_secs(30),
+            poll: Duration::from_millis(5),
+        },
+        ..CodingTaskPipeline::new(
+            handle.clone(),
+            EventService::new(bus),
+            root.path().to_path_buf(),
+        )
+        .with_approvals(approvals)
+    };
+    let (delegating, _delegated) = turn(root.path(), delegating_grant());
+    let (sender, mut receiver) = mpsc::channel(64);
+    delegating.progress.set(sender).await;
+    let tool = pipeline
+        .tool_for_turn(DelegatingTurn {
+            profile: None,
+            ..delegating
+        })
+        .unwrap();
+    let human = tokio::spawn(async move {
+        let mut asked = Vec::new();
+        while let Some(event) = receiver.recv().await {
+            if let ChatEvent::ConfirmRequest { name, response, .. } = event {
+                asked.push(name);
+                let _ = response.send(match allow {
+                    true => koteli_core::chat::ConfirmationAction::AllowOnce,
+                    false => koteli_core::chat::ConfirmationAction::Deny,
+                });
+            }
+        }
+        asked
+    });
+
+    let result = tool
+        .call(json!({
+            "description": "expire sessions after an hour",
+            "targets": ["src/auth/session.rs"],
+            "acceptance_criteria": ["a session older than an hour is rejected"]
+        }))
+        .await;
+
+    // WHY dropped first: the tool holds the turn's sender, and the human
+    // stops listening only once the channel closes.
+    drop(tool);
+    handle.shutdown().await.unwrap();
+    running.await.unwrap();
+    let asked = tokio::time::timeout(Duration::from_secs(5), human)
+        .await
+        .expect("the turn's channel closes with the tool")
+        .unwrap();
+    (result, asked)
+}
+
+#[tokio::test]
+async fn a_high_risk_change_below_verified_merges_once_the_human_approves() {
+    let (result, asked) = delegate_high_risk_answering(true).await;
+
+    assert_eq!(asked, [approval::GATE_CONFIRMATION], "asked once");
+
+    let ToolResult::Text(text) = result else {
+        panic!("the human approved the merge: {result:?}");
+    };
+    assert!(
+        text.contains("merged: its change is committed (verification PARTIAL)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("`CompletionGate` passed (approved by the human in chat session conversation-1 at PARTIAL)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("merged at PARTIAL because a human approved it (approve:unverified-merge)"),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn a_high_risk_change_below_verified_is_discarded_when_the_human_denies() {
+    let (result, asked) = delegate_high_risk_answering(false).await;
+
+    assert_eq!(asked, [approval::GATE_CONFIRMATION], "asked once");
+
+    let ToolResult::Error(text) = result else {
+        panic!("the human refused the merge: {result:?}");
+    };
+    assert!(
+        text.contains("high-risk change at PARTIAL not approved: the human declined"),
+        "{text}"
+    );
+    assert!(
+        text.contains("it was not approved, so it was discarded"),
+        "{text}"
+    );
+}
+
 fn worker_history(task_id: TaskId) -> Vec<(Event, Option<String>)> {
     let agent = AgentId::new();
     vec![

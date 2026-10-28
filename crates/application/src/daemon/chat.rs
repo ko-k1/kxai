@@ -4,7 +4,7 @@ mod agent;
 mod coding_task;
 mod session;
 
-pub use coding_task::CodingTaskPipeline;
+pub use coding_task::{ChatApprovals, CodingTaskPipeline};
 pub use session::ChatSessionError;
 
 use std::collections::{HashMap, HashSet};

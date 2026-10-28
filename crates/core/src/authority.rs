@@ -48,6 +48,26 @@ pub enum Grant {
     Network,
     /// Start child agents in this role.
     Spawn(Role),
+    /// Accept what the system could not decide on its own.
+    ///
+    /// INVARIANT: [`Authority::compile`] never issues it — only a human
+    /// approver holds it, so no agent approves its own or a sibling's work.
+    Approve(Approval),
+}
+
+/// What an `approve:` grant lets its holder accept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Approval {
+    /// Merging a high-risk change the system verified below `VERIFIED`.
+    UnverifiedMerge,
+}
+
+impl Approval {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::UnverifiedMerge => "unverified-merge",
+        }
+    }
 }
 
 impl fmt::Display for Grant {
@@ -58,6 +78,7 @@ impl fmt::Display for Grant {
             Self::Execute => f.write_str("execute"),
             Self::Network => f.write_str("network"),
             Self::Spawn(role) => write!(f, "spawn:{}", role.as_str()),
+            Self::Approve(approval) => write!(f, "approve:{}", approval.as_str()),
         }
     }
 }
@@ -252,6 +273,31 @@ mod tests {
         let worker = Authority::compile(&one, &compile(&one, &Coupling::unknown()), AgentId::new());
         assert_eq!(worker.role, Role::Implementer);
         assert_eq!(shown(&worker), vec!["write:src/*", "execute"]);
+    }
+
+    #[test]
+    fn no_compiled_authority_may_approve() {
+        let mut one = task(&["src/auth/session.rs"]);
+        one.tool_permissions = ToolPermissions {
+            bash: true,
+            web: true,
+            ..ToolPermissions::default()
+        };
+        let worker = Authority::compile(&one, &compile(&one, &Coupling::unknown()), AgentId::new());
+        for authority in [manager(&["src/a.rs", "src/b.rs"]), worker] {
+            assert!(
+                !authority
+                    .grants
+                    .iter()
+                    .any(|grant| matches!(grant, Grant::Approve(_))),
+                "{:?}",
+                shown(&authority)
+            );
+        }
+        assert_eq!(
+            Grant::Approve(Approval::UnverifiedMerge).to_string(),
+            "approve:unverified-merge"
+        );
     }
 
     #[test]

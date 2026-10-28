@@ -2,8 +2,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use koteli_core::completion_gate::{
+    CompletionGate, GATE_CHECK, GateDecision, RefuseAll, needs_approval,
+};
 use koteli_core::repository::{Repository, enforce_task_scope};
-use koteli_core::validation::{ValidationPipeline, WorkspaceView};
+use koteli_core::validation::{
+    ValidationPipeline, ValidationResult, ValidationStatus, WorkspaceView,
+};
+use koteli_core::verification::assess;
 pub use koteli_core::workflow::{WorkflowDriver, WorkflowResult};
 use koteli_shared::error::SystemError;
 use koteli_shared::event::{ChangeProposal, FileChange};
@@ -21,6 +27,8 @@ pub struct TransactionalWorkflowDriver {
     /// `true` once [`WorkflowDriver::quiesce`] closed the gate. Each commit
     /// holds a read guard for its whole duration; quiesce takes the write lock.
     commit_gate: Arc<RwLock<bool>>,
+    /// Asked before a high-risk change below `VERIFIED` commits.
+    completion: Arc<dyn CompletionGate>,
 }
 
 impl TransactionalWorkflowDriver {
@@ -30,6 +38,7 @@ impl TransactionalWorkflowDriver {
             validation,
             capabilities: vec![],
             commit_gate: Arc::new(RwLock::new(false)),
+            completion: Arc::new(RefuseAll),
         }
     }
 
@@ -43,7 +52,17 @@ impl TransactionalWorkflowDriver {
             validation,
             capabilities,
             commit_gate: Arc::new(RwLock::new(false)),
+            completion: Arc::new(RefuseAll),
         }
+    }
+
+    /// Ask `gate` before a change that needs approval commits.
+    ///
+    /// WHY a default that refuses: with no one to ask, a high-risk change
+    /// the system could not verify must not merge on an agent's word.
+    pub fn with_gate(mut self, gate: Arc<dyn CompletionGate>) -> Self {
+        self.completion = gate;
+        self
     }
 
     fn repo_for_agent(&self, agent_id: AgentId) -> Arc<dyn Repository> {
@@ -87,6 +106,43 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
                 is_fatal,
             });
         }
+        let mut checks = report.results;
+        let verification = assess(&checks);
+        if needs_approval(task, &verification) {
+            let decision = self.completion.decide(task, &verification).await;
+            let state = verification.state;
+            let (status, message) = match decision {
+                GateDecision::Approved { by } => {
+                    tracing::info!(task = %task.id, %state, %by, "unverified merge approved");
+                    (
+                        ValidationStatus::Passed,
+                        format!("approved by {by} at {state}"),
+                    )
+                }
+                GateDecision::Refused { reason } => {
+                    tracing::warn!(task = %task.id, %state, %reason, "unverified merge refused");
+                    (
+                        ValidationStatus::Failed,
+                        format!("high-risk change at {state} not approved: {reason}"),
+                    )
+                }
+            };
+            let refused = status == ValidationStatus::Failed;
+            checks.push(ValidationResult {
+                check_name: GATE_CHECK.into(),
+                status,
+                is_hard: true,
+                message: Some(message),
+            });
+            // WHY fatal: a retry would reach the same gate with the same
+            // checks, and the human already answered.
+            if refused {
+                return Ok(WorkflowResult::ValidationFailed {
+                    results: checks,
+                    is_fatal: true,
+                });
+            }
+        }
 
         let changes = workspace.changes().to_vec();
         let proposal_id = ProposalId::new();
@@ -125,7 +181,7 @@ impl WorkflowDriver for TransactionalWorkflowDriver {
 
         Ok(WorkflowResult::Committed {
             commit: commit_id,
-            checks: report.results,
+            checks,
         })
     }
 
@@ -171,6 +227,10 @@ mod tests {
     use crate::validation::{
         BaselineValidationPipeline, CommandValidationPipeline, ValidationConfig,
     };
+
+    use koteli_core::completion_gate::{CompletionGate, GATE_CHECK, GateDecision, NO_APPROVER};
+    use koteli_core::verification::{Verification, VerificationState};
+    use koteli_shared::task::{RiskAssessment, RiskFactor};
 
     use super::{TransactionalWorkflowDriver, WorkflowDriver, WorkflowResult};
 
@@ -353,6 +413,159 @@ mod tests {
             repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
             b"content"
         );
+    }
+
+    /// A gate that answers with `decision` and counts how often it is asked.
+    struct ScriptedGate {
+        decision: GateDecision,
+        asked: std::sync::atomic::AtomicUsize,
+    }
+
+    impl ScriptedGate {
+        fn new(decision: GateDecision) -> Arc<Self> {
+            Arc::new(Self {
+                decision,
+                asked: std::sync::atomic::AtomicUsize::new(0),
+            })
+        }
+
+        fn asked(&self) -> usize {
+            self.asked.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    #[async_trait]
+    impl CompletionGate for ScriptedGate {
+        async fn decide(&self, _task: &Task, verification: &Verification) -> GateDecision {
+            assert_eq!(verification.state, VerificationState::Partial);
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.decision.clone()
+        }
+    }
+
+    fn high_risk() -> Task {
+        let mut task = task();
+        task.brief.risk =
+            RiskAssessment::from_factors(vec![RiskFactor::SecuritySensitive("src/lib.rs".into())]);
+        task
+    }
+
+    async fn complete(driver: &TransactionalWorkflowDriver, task: &Task) -> WorkflowResult {
+        driver
+            .complete_task(
+                task,
+                AgentId::new(),
+                SnapshotId::new(),
+                modify_lib(b"before", b"after"),
+                "reason".into(),
+            )
+            .await
+            .unwrap()
+    }
+
+    async fn baseline_repo() -> Arc<InMemoryRepository> {
+        let repo = Arc::new(InMemoryRepository::new());
+        repo.write_file(Path::new("src/lib.rs"), b"before")
+            .await
+            .unwrap();
+        repo
+    }
+
+    fn gate_result(checks: &[ValidationResult]) -> &ValidationResult {
+        checks
+            .iter()
+            .find(|check| check.check_name == GATE_CHECK)
+            .expect("the gate records its decision")
+    }
+
+    #[tokio::test]
+    async fn an_approved_high_risk_change_below_verified_commits() {
+        let repo = baseline_repo().await;
+        let gate = ScriptedGate::new(GateDecision::Approved {
+            by: "a human".into(),
+        });
+        let driver =
+            TransactionalWorkflowDriver::new(repo.clone(), Arc::new(BaselineValidationPipeline))
+                .with_gate(gate.clone());
+
+        let WorkflowResult::Committed { checks, .. } = complete(&driver, &high_risk()).await else {
+            panic!("an approved change commits");
+        };
+        assert_eq!(gate.asked(), 1);
+        let approval = gate_result(&checks);
+        assert_eq!(approval.status, ValidationStatus::Passed);
+        assert_eq!(
+            approval.message.as_deref(),
+            Some("approved by a human at PARTIAL")
+        );
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"after"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_high_risk_change_fails_fatally_and_is_not_committed() {
+        let repo = baseline_repo().await;
+        let gate = ScriptedGate::new(GateDecision::Refused {
+            reason: "denied".into(),
+        });
+        let driver =
+            TransactionalWorkflowDriver::new(repo.clone(), Arc::new(BaselineValidationPipeline))
+                .with_gate(gate.clone());
+
+        let WorkflowResult::ValidationFailed { results, is_fatal } =
+            complete(&driver, &high_risk()).await
+        else {
+            panic!("a refused change does not commit");
+        };
+        assert!(is_fatal, "a retry would meet the same answer");
+        let refusal = gate_result(&results);
+        assert_eq!(refusal.status, ValidationStatus::Failed);
+        assert_eq!(
+            refusal.message.as_deref(),
+            Some("high-risk change at PARTIAL not approved: denied")
+        );
+        assert_eq!(
+            repo.read_file(Path::new("src/lib.rs")).await.unwrap(),
+            b"before"
+        );
+    }
+
+    #[tokio::test]
+    async fn with_no_gate_a_high_risk_change_below_verified_is_refused() {
+        let repo = baseline_repo().await;
+        let driver =
+            TransactionalWorkflowDriver::new(repo.clone(), Arc::new(BaselineValidationPipeline));
+
+        let WorkflowResult::ValidationFailed { results, .. } =
+            complete(&driver, &high_risk()).await
+        else {
+            panic!("no one could approve the change");
+        };
+        assert!(
+            gate_result(&results)
+                .message
+                .as_deref()
+                .is_some_and(|message| message.ends_with(NO_APPROVER))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_change_that_is_not_high_risk_never_asks_the_gate() {
+        let repo = baseline_repo().await;
+        let gate = ScriptedGate::new(GateDecision::Refused {
+            reason: "denied".into(),
+        });
+        let driver =
+            TransactionalWorkflowDriver::new(repo.clone(), Arc::new(BaselineValidationPipeline))
+                .with_gate(gate.clone());
+
+        let WorkflowResult::Committed { checks, .. } = complete(&driver, &task()).await else {
+            panic!("a low-risk change merges below VERIFIED");
+        };
+        assert_eq!(gate.asked(), 0);
+        assert!(checks.iter().all(|check| check.check_name != GATE_CHECK));
     }
 
     #[tokio::test]

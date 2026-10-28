@@ -37,7 +37,7 @@ use super::provider_health::{
     HealthTrackingBackend, ProviderHealth, UnavailableBackend, initial_status,
 };
 use super::{
-    AgentWorkspaceSettings, ChatService, CodingTaskPipeline, DaemonApplication,
+    AgentWorkspaceSettings, ChatApprovals, ChatService, CodingTaskPipeline, DaemonApplication,
     DaemonStatusSettings, EventService,
 };
 
@@ -199,10 +199,13 @@ pub async fn bootstrap_daemon_runtime(
         )),
         super::RepositoryMode::Memory => Arc::new(BaselineValidationPipeline),
     };
-    let workflow: Arc<dyn WorkflowDriver> = Arc::new(TransactionalWorkflowDriver::new(
-        repository.clone(),
-        validation,
-    ));
+    // One registry: the pipeline registers each delegation's human, and the
+    // workflow's completion gate asks them.
+    let approvals = ChatApprovals::default();
+    let workflow: Arc<dyn WorkflowDriver> = Arc::new(
+        TransactionalWorkflowDriver::new(repository.clone(), validation)
+            .with_gate(Arc::new(approvals.clone())),
+    );
 
     let mut profiles = koteli_infrastructure::agent_profiles::load_user_agent_profiles();
     for profile in profiles.values_mut() {
@@ -264,10 +267,10 @@ pub async fn bootstrap_daemon_runtime(
     let runtime_task = tokio::spawn(async move { runtime.run().await });
     let events = EventService::new(event_bus);
     // `None` in memory mode, so turns there are not offered delegation.
-    let coding_tasks = config
-        .repo_path
-        .clone()
-        .map(|root| CodingTaskPipeline::new(runtime_handle.clone(), events.clone(), root));
+    let coding_tasks = config.repo_path.clone().map(|root| {
+        CodingTaskPipeline::new(runtime_handle.clone(), events.clone(), root)
+            .with_approvals(approvals.clone())
+    });
     let chat = ChatService::new(
         behaviors.clone(),
         AgentWorkspaceSettings {

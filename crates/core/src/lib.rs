@@ -1,6 +1,7 @@
 pub mod agent;
 pub mod authority;
 pub mod chat;
+pub mod completion_gate;
 pub mod event;
 pub mod execution_plan;
 pub mod memory;
