@@ -6,10 +6,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use koteli_core::repository::validate_workspace_path;
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
+use koteli_core::task_risk;
 use koteli_protocol::TaskSummary;
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{
-    ContextKind, ContextRef, Scope, Task, TaskBudget, TaskState, ToolPermissions,
+    ContextKind, ContextRef, RiskAssessment, Scope, Task, TaskBrief, TaskBudget, TaskState,
+    ToolPermissions,
 };
 use tracing::info;
 
@@ -25,6 +27,10 @@ pub struct TaskRequest {
     /// The agent profile the task's worker runs with.
     pub profile: Option<String>,
     pub retry_limit: Option<u8>,
+    /// Statements that must hold when the task is done.
+    pub acceptance_criteria: Vec<String>,
+    /// Limits the work must respect.
+    pub constraints: Vec<String>,
 }
 
 impl TaskRequest {
@@ -41,6 +47,8 @@ impl TaskRequest {
             kind: kind.into(),
             profile: None,
             retry_limit: None,
+            acceptance_criteria: Vec::new(),
+            constraints: Vec::new(),
         }
     }
 }
@@ -200,7 +208,7 @@ pub fn build_task(params: TaskRequest) -> Result<Task, DaemonApplicationError> {
         .map(|profile| profile.trim().to_owned())
         .filter(|profile| !profile.is_empty());
 
-    Ok(Task {
+    let mut task = Task {
         id: TaskId::new(),
         description,
         kind,
@@ -224,7 +232,17 @@ pub fn build_task(params: TaskRequest) -> Result<Task, DaemonApplicationError> {
         retry_feedback: Vec::new(),
         session: None,
         parent: None,
-    })
+        brief: TaskBrief {
+            acceptance_criteria: params.acceptance_criteria,
+            constraints: params.constraints,
+            risk: RiskAssessment::default(),
+        },
+    };
+    // WHY: assessed once, from the validated targets, so every consumer of
+    // the task — the delegation gate now, the policy engine later — reads
+    // one answer instead of re-deriving it.
+    task.brief.risk = task_risk::assess(&task);
+    Ok(task)
 }
 
 /// Parse a task id received from any transport.
@@ -283,6 +301,7 @@ fn clone_for_retry(original: Task) -> Task {
         agent_profile: original.agent_profile,
         tool_permissions: original.tool_permissions,
         retry_feedback: Vec::new(),
+        brief: original.brief,
         session: original.session,
         parent: None,
     }
@@ -363,6 +382,26 @@ mod tests {
         assert_eq!(task.agent_profile.as_deref(), Some("build"));
         assert_eq!(task.budget.max_retries, 5);
         assert_eq!(task.context_refs[0].id, "src/lib.rs");
+        assert_eq!(task.brief, TaskBrief::default());
+    }
+
+    #[test]
+    fn a_request_carries_its_brief_and_is_assessed() {
+        let mut params = TaskRequest::new("rotate keys", ["src/auth/keys.rs"], "fix");
+        params.acceptance_criteria = vec!["old keys are rejected".into()];
+        params.constraints = vec!["keep the token format".into()];
+
+        let task = build_task(params).unwrap();
+
+        assert_eq!(task.brief.acceptance_criteria, ["old keys are rejected"]);
+        assert_eq!(task.brief.constraints, ["keep the token format"]);
+        assert_eq!(task.brief.risk.level, koteli_shared::task::RiskLevel::High);
+        assert_eq!(
+            task.brief.risk.factors,
+            [koteli_shared::task::RiskFactor::SecuritySensitive(
+                "src/auth/keys.rs".into()
+            )]
+        );
     }
 
     #[test]
@@ -394,8 +433,10 @@ mod tests {
     async fn retry_preserves_execution_contract_with_fresh_identity() {
         let runtime = Arc::new(FakeRuntime::default());
         let service = TaskService::with_runtime(runtime.clone());
+        let mut params = TaskRequest::new("work", ["src/lib.rs"], "implement");
+        params.acceptance_criteria = vec!["tests pass".into()];
         let original_id = runtime
-            .submit_task(build_task(TaskRequest::new("work", ["src/lib.rs"], "implement")).unwrap())
+            .submit_task(build_task(params).unwrap())
             .await
             .unwrap();
 
@@ -405,6 +446,7 @@ mod tests {
         assert_ne!(retry_id, original_id);
         assert_eq!(submitted.len(), 2);
         assert_eq!(submitted[1].description, submitted[0].description);
+        assert_eq!(submitted[1].brief, submitted[0].brief);
         assert!(submitted[1].dependencies.is_empty());
         assert!(submitted[1].owner.is_none());
     }

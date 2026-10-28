@@ -294,6 +294,7 @@ mod tests {
                 web: true,
             },
             retry_feedback: Vec::new(),
+            brief: Default::default(),
             session: None,
             parent: None,
         }

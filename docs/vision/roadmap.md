@@ -200,7 +200,7 @@ lists.
 **Goal:** Adaptive orchestration, recursive agent spawning, negotiation, persistent memory for complex multi-agent workflows.
 
 ### 4.0 Adaptive Orchestration ([ADR-0013](../adr/0013-adaptive-orchestration.md))
-- [ ] AO1 Task descriptor, risk model, and acceptance criteria
+- [x] AO1 Task descriptor, risk model, and acceptance criteria
 - [ ] AO2 Decision sequence and deterministic policy engine (replaces the file-count routing rule)
 - [ ] AO3 Execution plans for Single, Small Multi-Agent, and Full Orchestrated
 - [ ] AO4 Authority protocol: agent identity, role, task scope, typed capabilities

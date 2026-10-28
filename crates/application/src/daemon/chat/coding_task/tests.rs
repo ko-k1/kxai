@@ -497,6 +497,70 @@ async fn malformed_arguments_are_refused_before_submission() {
 }
 
 #[tokio::test]
+async fn a_high_risk_task_without_acceptance_criteria_is_refused_before_submission() {
+    let harness = harness(vec![reading(TaskState::Merged)], |_| Vec::new());
+
+    for targets in [json!(["src/auth/session.rs"]), json!(["db/migrations/"])] {
+        let result = harness.tool.call(call_args(targets.clone())).await;
+        let ToolResult::Error(text) = result else {
+            panic!("{targets} is high risk: {result:?}");
+        };
+        assert!(text.contains("high-risk"), "{text}");
+        assert!(text.contains("acceptance_criteria"), "{text}");
+    }
+    assert!(submitted_ids(&harness.runtime).is_empty());
+}
+
+#[tokio::test]
+async fn a_high_risk_task_with_acceptance_criteria_carries_them_and_reports_its_risk() {
+    let harness = harness(vec![reading(TaskState::Merged)], |task_id| {
+        vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+    });
+
+    let result = harness
+        .tool
+        .call(json!({
+            "description": "expire sessions after an hour",
+            "targets": ["src/auth/session.rs"],
+            "acceptance_criteria": ["a session older than an hour is rejected"],
+            "constraints": ["keep the cookie name"]
+        }))
+        .await;
+
+    let ToolResult::Text(text) = result else {
+        panic!("criteria were given: {result:?}");
+    };
+    assert!(
+        text.contains("Risk: high (security-sensitive: src/auth/session.rs)"),
+        "{text}"
+    );
+    let submitted = harness.runtime.submitted.lock().unwrap();
+    assert_eq!(
+        submitted[0].brief.acceptance_criteria,
+        ["a session older than an hour is rejected"]
+    );
+    assert_eq!(submitted[0].brief.constraints, ["keep the cookie name"]);
+    assert_eq!(
+        submitted[0].brief.risk.level,
+        koteli_shared::task::RiskLevel::High
+    );
+}
+
+#[tokio::test]
+async fn a_low_risk_report_has_no_risk_line() {
+    let harness = harness(vec![reading(TaskState::Merged)], |task_id| {
+        vec![(Event::TaskCompleted(task_id, Ok(())), None)]
+    });
+
+    let result = harness.tool.call(call_args(json!(["src/lib.rs"]))).await;
+
+    let ToolResult::Text(text) = result else {
+        panic!("a merged task is a success: {result:?}");
+    };
+    assert!(!text.contains("Risk:"), "{text}");
+}
+
+#[tokio::test]
 async fn a_turn_stops_delegating_at_its_cap() {
     let harness = harness(vec![reading(TaskState::Merged)], |_| Vec::new());
 

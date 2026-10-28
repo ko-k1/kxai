@@ -9,10 +9,10 @@ reading_order: 13
 
 # Adaptive Orchestration
 
-Status: **Future design, accepted as the orchestration direction by
-[ADR-0013](../adr/0013-adaptive-orchestration.md); nothing of it is built** as
-of 2026-10-28. [What exists today](#what-exists-today) lists the substrate it
-builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
+Status: **Partial — the orchestration direction accepted by
+[ADR-0013](../adr/0013-adaptive-orchestration.md); only AO1 (task brief and
+rule-based risk) is built** as of 2026-10-28. [What exists today](#what-exists-today)
+lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
 tracks each slice.
 
 ## Goal
@@ -216,6 +216,16 @@ or replanned.
 
 ## What exists today
 
+- **Task descriptor (AO1)** — a task's `brief` holds acceptance criteria and
+  constraints from `run_coding_task`, and a risk assessment that
+  `koteli_core::task_risk` derives from its writable targets: high for
+  security, secret, key, migration, schema, or SQL paths; elevated for build,
+  dependency, or CI configuration and directory scopes; otherwise low
+  ([task contract](task-system.md#task-contract)). A high-risk delegation
+  without acceptance criteria is refused, so missing requirements are
+  detected rather than guessed. Workers see the criteria; nothing routes on
+  the risk yet. Not covered: reversibility and external effects, and
+  ambiguity in a description.
 - **Routing** — a task with more than one writable path goes to
   `CoordinatorAgent`, which splits it one child per file; otherwise one
   `CodeWorkerAgent` runs it (`crates/application/src/agent/factory.rs`). The
