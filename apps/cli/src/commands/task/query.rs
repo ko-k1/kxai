@@ -1,4 +1,4 @@
-use koteli_protocol::TaskSummary;
+use koteli_protocol::{TaskCheck, TaskSummary};
 use koteli_shared::id::TaskId;
 
 use crate::error::CliResult;
@@ -36,13 +36,37 @@ fn render_task_list(tasks: Vec<TaskSummary>) -> CliResult<String> {
                 description,
                 task.kind.clone(),
                 task.state.clone(),
+                task.verification_label().to_owned(),
             ]
         })
         .collect::<Vec<_>>();
     Ok(format::render_table(
-        &["ID", "Session", "Description", "Kind", "State"],
+        &[
+            "ID",
+            "Session",
+            "Description",
+            "Kind",
+            "State",
+            "Verification",
+        ],
         &rows,
     ))
+}
+
+/// The longest check message the status table shows.
+const CHECK_MESSAGE_MAX_CHARS: usize = 200;
+
+/// A check's status row value: its status and, when it has one, its
+/// message, cut to [`CHECK_MESSAGE_MAX_CHARS`].
+fn check_value(check: &TaskCheck) -> String {
+    let Some(message) = check.message.as_deref() else {
+        return check.status.clone();
+    };
+    let mut cut: String = message.chars().take(CHECK_MESSAGE_MAX_CHARS).collect();
+    if cut.len() < message.len() {
+        cut.push('…');
+    }
+    format!("{} ({})", check.status, cut.replace('\n', " "))
 }
 
 pub(super) async fn task_status(
@@ -54,23 +78,31 @@ pub(super) async fn task_status(
     if output == OutputFormat::Json {
         return format::render_json(&summary);
     }
-    Ok(format::render_table(
-        &["Field", "Value"],
-        &[
-            vec!["Task ID".into(), summary.id],
-            vec!["Description".into(), summary.description],
-            vec!["Kind".into(), summary.kind],
-            vec!["State".into(), summary.state],
-            vec![
-                "Session".into(),
-                summary.session.unwrap_or_else(|| "-".into()),
-            ],
-            vec![
-                "Parent".into(),
-                summary.parent_id.unwrap_or_else(|| "-".into()),
-            ],
+    let verification = summary.verification_label().to_owned();
+    let mut rows = vec![
+        vec!["Task ID".into(), summary.id],
+        vec!["Description".into(), summary.description],
+        vec!["Kind".into(), summary.kind],
+        vec!["State".into(), summary.state],
+        vec![
+            "Session".into(),
+            summary.session.unwrap_or_else(|| "-".into()),
         ],
-    ))
+        vec![
+            "Parent".into(),
+            summary.parent_id.unwrap_or_else(|| "-".into()),
+        ],
+        // WHY "low" for none: the daemon names a risk only above low.
+        vec!["Risk".into(), summary.risk.unwrap_or_else(|| "low".into())],
+        vec!["Verification".into(), verification],
+    ];
+    rows.extend(
+        summary
+            .checks
+            .iter()
+            .map(|check| vec![format!("Check {}", check.name), check_value(check)]),
+    );
+    Ok(format::render_table(&["Field", "Value"], &rows))
 }
 
 pub(super) async fn cancel_task(
@@ -177,6 +209,20 @@ mod tests {
                 created_at: "2026-07-26T00:00:00Z".into(),
                 session: None,
                 parent_id: None,
+                risk: Some("high".into()),
+                verification: Some("PARTIAL".into()),
+                checks: vec![
+                    TaskCheck {
+                        name: "Syntax".into(),
+                        status: "passed".into(),
+                        message: None,
+                    },
+                    TaskCheck {
+                        name: "TypeCheck".into(),
+                        status: "skipped".into(),
+                        message: Some(format!("no checkout\n{}", "x".repeat(300))),
+                    },
+                ],
             }],
             cancelled: Vec::new(),
             retried: Vec::new(),
@@ -194,6 +240,7 @@ mod tests {
             created_at: String::new(),
             session: Some("0123456789abcdef".into()),
             parent_id: parent.map(Into::into),
+            ..Default::default()
         };
         let list = render_task_list(vec![
             task("task-a", "touch both files", None),
@@ -233,7 +280,31 @@ mod tests {
             .unwrap();
 
         assert!(list.contains("Refactor CLI"));
+        assert!(
+            list.lines().any(|line| line.contains("| Verification")),
+            "{list}"
+        );
+        assert!(
+            list.lines()
+                .any(|line| line.contains("Refactor CLI") && line.contains("PARTIAL")),
+            "{list}"
+        );
         assert!(status.contains("Running"));
+        let row = |field: &str| {
+            status
+                .lines()
+                .find(|line| line.trim_start().starts_with(&format!("{field} ")))
+                .unwrap_or_else(|| panic!("no {field} row: {status}"))
+                .to_owned()
+        };
+        assert!(row("Risk").contains("high"), "{status}");
+        assert!(row("Verification").contains("PARTIAL"), "{status}");
+        assert!(row("Check Syntax").contains("passed"), "{status}");
+        let type_check = row("Check TypeCheck");
+        assert!(
+            type_check.contains("skipped (no checkout xxx") && type_check.contains("…)"),
+            "the message is on one line and cut: {type_check}"
+        );
         assert_eq!(
             cancel,
             format!("Cancellation request sent for task {task_id}\n")

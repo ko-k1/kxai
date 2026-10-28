@@ -480,6 +480,7 @@ mod tests {
             created_at: String::new(),
             session: None,
             parent_id: None,
+            ..Default::default()
         }
     }
 

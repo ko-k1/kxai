@@ -1152,6 +1152,7 @@ mod tests {
             created_at: String::new(),
             session: Some(session.to_string()),
             parent_id: None,
+            ..Default::default()
         }];
         let tasks = app.task.list.tasks.clone();
         app.task.list.graph.set_tasks(&tasks);

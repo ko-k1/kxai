@@ -7,11 +7,13 @@ use async_trait::async_trait;
 use koteli_core::repository::validate_workspace_path;
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
 use koteli_core::task_risk;
-use koteli_protocol::TaskSummary;
+use koteli_core::validation::{ValidationResult, ValidationStatus};
+use koteli_core::verification::assess;
+use koteli_protocol::{TaskCheck, TaskSummary};
 use koteli_shared::id::TaskId;
 use koteli_shared::task::{
-    ContextKind, ContextRef, RiskAssessment, Scope, Task, TaskBrief, TaskBudget, TaskState,
-    ToolPermissions,
+    ContextKind, ContextRef, RiskAssessment, RiskLevel, Scope, Task, TaskBrief, TaskBudget,
+    TaskState, ToolPermissions,
 };
 use tracing::info;
 
@@ -58,6 +60,17 @@ pub trait RuntimeTaskApi: Send + Sync {
     async fn submit_task(&self, task: Task) -> Result<TaskId, RuntimeError>;
     async fn cancel_task(&self, task_id: TaskId) -> Result<(), RuntimeError>;
     async fn tasks(&self) -> Result<Vec<Task>, RuntimeError>;
+
+    /// Each task with the checks the runtime recorded for its last attempt,
+    /// from one snapshot; without a runtime that records checks, none.
+    async fn readings(&self) -> Result<Vec<(Task, Vec<ValidationResult>)>, RuntimeError> {
+        Ok(self
+            .tasks()
+            .await?
+            .into_iter()
+            .map(|task| (task, Vec::new()))
+            .collect())
+    }
 }
 
 #[async_trait]
@@ -78,6 +91,15 @@ impl RuntimeTaskApi for RuntimeHandle {
             .cloned()
             .collect())
     }
+
+    async fn readings(&self) -> Result<Vec<(Task, Vec<ValidationResult>)>, RuntimeError> {
+        let snapshot = RuntimeHandle::snapshot(self).await?;
+        Ok(snapshot
+            .tasks()
+            .values()
+            .map(|task| (task.clone(), snapshot.checks(task.id).to_vec()))
+            .collect())
+    }
 }
 
 #[derive(Clone)]
@@ -95,12 +117,15 @@ impl TaskService {
     }
 
     pub async fn list_tasks(&self) -> Result<Vec<TaskSummary>, DaemonApplicationError> {
-        let tasks = self
+        let readings = self
             .runtime
-            .tasks()
+            .readings()
             .await
             .map_err(|error| map_runtime_error("list tasks", error))?;
-        let mut summaries: Vec<_> = tasks.iter().map(task_summary).collect();
+        let mut summaries: Vec<_> = readings
+            .iter()
+            .map(|(task, checks)| task_summary(task, checks))
+            .collect();
         summaries.sort_by(|left, right| {
             left.created_at
                 .cmp(&right.created_at)
@@ -111,12 +136,12 @@ impl TaskService {
 
     pub async fn get_task(&self, task_id: TaskId) -> Result<TaskSummary, DaemonApplicationError> {
         self.runtime
-            .tasks()
+            .readings()
             .await
             .map_err(|error| map_runtime_error("get task", error))?
             .iter()
-            .find(|task| task.id == task_id)
-            .map(task_summary)
+            .find(|(task, _)| task.id == task_id)
+            .map(|(task, checks)| task_summary(task, checks))
             .ok_or_else(|| DaemonApplicationError::NotFound(format!("task {task_id} not found")))
     }
 
@@ -273,7 +298,13 @@ fn validate_target(index: usize, target: String) -> Result<String, DaemonApplica
     Ok(target.to_owned())
 }
 
-fn task_summary(task: &Task) -> TaskSummary {
+/// `task` for clients, with the system's evidence about it: its risk above
+/// low, and the verification state and checks of its last attempt.
+///
+/// WHY here too: the delegation report reaches only the delegating chat
+/// (ADR-0013, AO5); a human reading the task later needs the same evidence.
+fn task_summary(task: &Task, checks: &[ValidationResult]) -> TaskSummary {
+    let risk = &task.brief.risk;
     TaskSummary {
         id: task.id.to_string(),
         description: task.description.clone(),
@@ -282,6 +313,21 @@ fn task_summary(task: &Task) -> TaskSummary {
         created_at: task.created_at.to_rfc3339(),
         session: task.session.clone(),
         parent_id: task.parent.map(|parent| parent.to_string()),
+        risk: (risk.level > RiskLevel::Low).then(|| risk.level.as_str().to_owned()),
+        verification: (!checks.is_empty()).then(|| assess(checks).state.to_string()),
+        checks: checks
+            .iter()
+            .map(|check| TaskCheck {
+                name: check.check_name.clone(),
+                status: match check.status {
+                    ValidationStatus::Passed => "passed",
+                    ValidationStatus::Failed => "failed",
+                    ValidationStatus::Skipped => "skipped",
+                }
+                .into(),
+                message: check.message.clone(),
+            })
+            .collect(),
     }
 }
 
@@ -466,8 +512,46 @@ mod tests {
 
         let submitted = runtime.submitted.lock().unwrap();
         assert_eq!(submitted[0].session.as_deref(), Some("conversation-1"));
-        let summary = task_summary(&submitted[0]);
+        let summary = task_summary(&submitted[0], &[]);
         assert_eq!(summary.session.as_deref(), Some("conversation-1"));
         assert_eq!(summary.parent_id, None);
+    }
+
+    #[test]
+    fn a_summary_carries_the_risk_verification_and_checks() {
+        let mut request = TaskRequest::new("expire sessions", ["src/auth/session.rs"], "implement");
+        request.acceptance_criteria = vec!["a session older than an hour is rejected".into()];
+        let task = build_task(request).unwrap();
+        let checks = [
+            ValidationResult::passed("Syntax", true),
+            ValidationResult::skipped("TypeCheck", true, "no materialized project checkout"),
+        ];
+
+        let summary = task_summary(&task, &checks);
+
+        assert_eq!(summary.risk.as_deref(), Some("high"));
+        assert_eq!(summary.verification.as_deref(), Some("PARTIAL"));
+        assert_eq!(
+            summary.checks,
+            vec![
+                TaskCheck {
+                    name: "Syntax".into(),
+                    status: "passed".into(),
+                    message: None,
+                },
+                TaskCheck {
+                    name: "TypeCheck".into(),
+                    status: "skipped".into(),
+                    message: Some("no materialized project checkout".into()),
+                },
+            ]
+        );
+
+        let quiet = task_summary(
+            &build_task(TaskRequest::new("work", ["src/lib.rs"], "implement")).unwrap(),
+            &[],
+        );
+        assert_eq!((quiet.risk, quiet.verification), (None, None));
+        assert!(quiet.checks.is_empty());
     }
 }

@@ -1036,6 +1036,7 @@ mod tests {
             created_at: "2026-10-24T00:00:00Z".into(),
             session: session.map(|session| session.to_string()),
             parent_id: parent.map(|parent| format!("task-{parent}")),
+            ..Default::default()
         }
     }
 

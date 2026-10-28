@@ -463,6 +463,7 @@ mod tests {
             created_at: "2026-10-26T00:00:00Z".into(),
             session: Some(session.into()),
             parent_id: parent.map(id_of),
+            ..Default::default()
         }
     }
 

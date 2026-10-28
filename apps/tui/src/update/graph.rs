@@ -718,6 +718,7 @@ mod tests {
             created_at: String::new(),
             session: Some(session.to_string()),
             parent_id: None,
+            ..Default::default()
         }]);
         (app, session)
     }

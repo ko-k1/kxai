@@ -186,6 +186,7 @@ mod tests {
             created_at: "2026-10-27T01:00:00Z".into(),
             session: Some(session.clone()),
             parent_id: None,
+            ..Default::default()
         };
 
         app.apply_daemon_connection(DaemonHandle::disconnected(), vec![task]);
