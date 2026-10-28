@@ -1,7 +1,7 @@
 //! Running an execution plan's steps as child tasks, and reconciling their
 //! outcomes.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,9 +9,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use koteli_core::agent::{AgentBehavior, AgentOutput};
 use koteli_core::event::EventBus;
-use koteli_core::execution_plan::ExecutionPlan;
+use koteli_core::execution_plan::{ExecutionPlan, PlanStep};
 use koteli_core::message::Mailbox;
+use koteli_core::re_evaluation::{ReEvaluation, missed_coupling};
 use koteli_core::runtime::{RuntimeError, RuntimeHandle};
+use koteli_core::validation::ValidationResult;
 use koteli_shared::error::{AgentError, RepoError, SystemError};
 use koteli_shared::id::{AgentId, TaskId};
 use koteli_shared::message::Message as MailboxMessage;
@@ -37,6 +39,9 @@ pub trait ChildTaskRuntime: Send + Sync {
         &self,
         task_ids: &[TaskId],
     ) -> Result<HashMap<TaskId, TaskState>, RuntimeError>;
+    /// The checks the runtime recorded for `task_id`'s latest validated
+    /// attempt; empty when none ran.
+    async fn task_checks(&self, task_id: TaskId) -> Result<Vec<ValidationResult>, RuntimeError>;
     async fn cancel_task(&self, task_id: TaskId) -> Result<(), RuntimeError>;
 }
 
@@ -64,6 +69,10 @@ impl ChildTaskRuntime for RuntimeHandle {
                     .ok_or(RuntimeError::TaskNotFound(*task_id))
             })
             .collect()
+    }
+
+    async fn task_checks(&self, task_id: TaskId) -> Result<Vec<ValidationResult>, RuntimeError> {
+        Ok(self.snapshot().await?.checks(task_id).to_vec())
     }
 
     async fn cancel_task(&self, task_id: TaskId) -> Result<(), RuntimeError> {
@@ -111,6 +120,8 @@ pub struct CoordinatorAgent {
     agent_id: AgentId,
     runtime: Arc<dyn ChildTaskRuntime>,
     sub_tasks: Arc<[Task]>,
+    /// The plan's steps; `sub_tasks[i]` runs `steps[i]`.
+    steps: Arc<[PlanStep]>,
 }
 
 impl CoordinatorAgent {
@@ -135,6 +146,7 @@ impl CoordinatorAgent {
             agent_id,
             runtime,
             sub_tasks: sub_tasks.into(),
+            steps: plan.steps.clone().into(),
         })
     }
 
@@ -155,6 +167,41 @@ impl CoordinatorAgent {
         }
     }
 
+    /// The re-plan `failed` calls for: the first failure's checks must name
+    /// other steps, and every other failure must be one of them. `None`
+    /// fails the coordinator as before.
+    ///
+    /// WHY no re-plan for a cancellation: a human or the deadline stopped
+    /// the work, and its checks say nothing about coupling.
+    async fn re_plan(
+        &self,
+        steps: &[PlanStep],
+        step_of: &HashMap<TaskId, usize>,
+        failed: &[(TaskId, TaskState)],
+    ) -> Option<(ReEvaluation, Vec<usize>)> {
+        let (first, _) = failed.first()?;
+        if failed
+            .iter()
+            .any(|(_, state)| !matches!(state, TaskState::Failed | TaskState::RetryExhausted))
+        {
+            return None;
+        }
+        let checks = match self.runtime.task_checks(*first).await {
+            Ok(checks) => checks,
+            Err(error) => {
+                warn!(agent = %self.agent_id, child_task = %first, "could not read a failed child's checks: {error}");
+                return None;
+            }
+        };
+        let named = missed_coupling(&checks, steps, step_of[first]);
+        let covered = failed
+            .iter()
+            .skip(1)
+            .all(|(task_id, _)| named.contains(&step_of[task_id]));
+        (!named.is_empty() && covered)
+            .then(|| (ReEvaluation::join(steps, step_of[first], &named), named))
+    }
+
     async fn execute_inner(
         &self,
         mailbox: &mut Mailbox,
@@ -162,9 +209,15 @@ impl CoordinatorAgent {
         let mut mailbox_rx = mailbox
             .receiver()
             .ok_or(CoordinatorExecutionError::MailboxUnavailable)?;
+        // Every child submitted, superseded ones included, so a shutdown or
+        // a query covers them all.
         let mut submitted = Vec::with_capacity(self.sub_tasks.len());
+        let mut steps = self.steps.to_vec();
+        let mut step_of = HashMap::new();
+        let mut superseded = HashSet::new();
+        let mut re_planned: Option<ReEvaluation> = None;
 
-        for sub_task in self.sub_tasks.iter() {
+        for (step, sub_task) in self.sub_tasks.iter().enumerate() {
             info!(
                 agent = %self.agent_id,
                 sub_task = %sub_task.id,
@@ -175,7 +228,10 @@ impl CoordinatorAgent {
                 .submit_child_task(self.agent_id, sub_task.clone())
                 .await
             {
-                Ok(task_id) => submitted.push(task_id),
+                Ok(task_id) => {
+                    submitted.push(task_id);
+                    step_of.insert(task_id, step);
+                }
                 Err(error) => {
                     self.cancel_children(&submitted).await;
                     return Err(CoordinatorExecutionError::Submit(error));
@@ -185,7 +241,7 @@ impl CoordinatorAgent {
 
         let mut interval = tokio::time::interval(OUTCOME_RECONCILE_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let terminal_states = loop {
+        let merged = loop {
             tokio::select! {
                 message = mailbox_rx.recv() => {
                     match message {
@@ -213,7 +269,12 @@ impl CoordinatorAgent {
                             actual: states.len(),
                         });
                     }
-                    let failed: Vec<_> = submitted
+                    let live: Vec<TaskId> = submitted
+                        .iter()
+                        .filter(|task_id| !superseded.contains(*task_id))
+                        .copied()
+                        .collect();
+                    let failed: Vec<_> = live
                         .iter()
                         .filter_map(|task_id| {
                             let state = states[task_id];
@@ -222,7 +283,52 @@ impl CoordinatorAgent {
                         })
                         .collect();
                     if !failed.is_empty() {
-                        let unfinished: Vec<_> = submitted
+                        let replan = match re_planned {
+                            None => self.re_plan(&steps, &step_of, &failed).await,
+                            Some(_) => None,
+                        };
+                        if let Some((re_evaluation, named)) = replan {
+                            // Supersede the failed step and the steps it
+                            // named; stop the named ones still running.
+                            let replaced: Vec<TaskId> = live
+                                .iter()
+                                .filter(|task_id| {
+                                    let step = step_of[*task_id];
+                                    named.contains(&step)
+                                        || failed.iter().any(|(id, _)| id == *task_id)
+                                })
+                                .copied()
+                                .collect();
+                            let running: Vec<TaskId> = replaced
+                                .iter()
+                                .filter(|task_id| !states[*task_id].is_terminal())
+                                .copied()
+                                .collect();
+                            self.cancel_children(&running).await;
+                            superseded.extend(replaced);
+                            steps.push(re_evaluation.joined.clone());
+                            let joined = child_for(&self.task, &re_evaluation.joined, self.agent_id);
+                            info!(
+                                agent = %self.agent_id,
+                                task = %self.task.id,
+                                sub_task = %joined.id,
+                                re_evaluation = %re_evaluation,
+                                "plan re-evaluated"
+                            );
+                            match self.runtime.submit_child_task(self.agent_id, joined).await {
+                                Ok(task_id) => {
+                                    submitted.push(task_id);
+                                    step_of.insert(task_id, steps.len() - 1);
+                                }
+                                Err(error) => {
+                                    self.cancel_children(&submitted).await;
+                                    return Err(CoordinatorExecutionError::Submit(error));
+                                }
+                            }
+                            re_planned = Some(re_evaluation);
+                            continue;
+                        }
+                        let unfinished: Vec<_> = live
                             .iter()
                             .filter(|task_id| !states[*task_id].is_terminal())
                             .copied()
@@ -230,11 +336,11 @@ impl CoordinatorAgent {
                         self.cancel_children(&unfinished).await;
                         return Err(CoordinatorExecutionError::ChildFailures(failed));
                     }
-                    if submitted
+                    if live
                         .iter()
                         .all(|task_id| states[task_id] == TaskState::Merged)
                     {
-                        break states;
+                        break live.len();
                     }
                 }
             }
@@ -243,17 +349,21 @@ impl CoordinatorAgent {
         info!(
             agent = %self.agent_id,
             task = %self.task.id,
-            completed = terminal_states.len(),
+            completed = merged,
             "coordinator reconciled all child outcomes"
         );
+        let reasoning = match &re_planned {
+            None => format!("Coordinated {merged} child tasks; all merged successfully"),
+            Some(re_evaluation) => format!(
+                "Coordinated {merged} child tasks; all merged successfully after one re-plan: \
+                 {re_evaluation}"
+            ),
+        };
         Ok(AgentOutput {
             task_id: self.task.id,
             agent_id: self.agent_id,
             changes: Vec::new(),
-            reasoning: format!(
-                "Coordinated {} child tasks; all merged successfully",
-                terminal_states.len()
-            ),
+            reasoning,
             token_usage: 0,
             latency_ms: 0,
             model: String::new(),
@@ -321,48 +431,50 @@ fn decompose(
             target: target.clone(),
         });
     }
-    let shared_read_only: Vec<ContextRef> = task
-        .context_refs
-        .iter()
-        .filter(|context| context.scope == Scope::ReadOnly)
-        .cloned()
-        .collect();
-
     Ok(plan
         .steps
         .iter()
-        .map(|step| {
-            let mut context_refs: Vec<ContextRef> = step
-                .writes
-                .iter()
-                .map(|target| ContextRef {
-                    kind: ContextKind::File,
-                    id: target.clone(),
-                    scope: Scope::ReadWrite,
-                })
-                .collect();
-            context_refs.extend(shared_read_only.clone());
-            Task {
-                id: TaskId::new(),
-                description: format!("{} — {}", task.description, step.writes.join(", ")),
-                kind: task.kind.clone(),
-                state: TaskState::Pending,
-                priority: task.priority,
-                dependencies: Vec::new(),
-                owner: Some(owner),
-                context_refs,
-                budget: task.budget.clone(),
-                created_at: task.created_at,
-                deadline: task.deadline,
-                agent_profile: task.agent_profile.clone(),
-                tool_permissions: task.tool_permissions,
-                retry_feedback: task.retry_feedback.clone(),
-                brief: task.brief.clone(),
-                session: task.session.clone(),
-                parent: None,
-            }
-        })
+        .map(|step| child_for(task, step, owner))
         .collect())
+}
+
+/// The child task that runs `step` of `task`'s plan: its targets writable,
+/// the task's read-only context shared, and everything else inherited.
+fn child_for(task: &Task, step: &PlanStep, owner: AgentId) -> Task {
+    let mut context_refs: Vec<ContextRef> = step
+        .writes
+        .iter()
+        .map(|target| ContextRef {
+            kind: ContextKind::File,
+            id: target.clone(),
+            scope: Scope::ReadWrite,
+        })
+        .collect();
+    context_refs.extend(
+        task.context_refs
+            .iter()
+            .filter(|context| context.scope == Scope::ReadOnly)
+            .cloned(),
+    );
+    Task {
+        id: TaskId::new(),
+        description: format!("{} — {}", task.description, step.writes.join(", ")),
+        kind: task.kind.clone(),
+        state: TaskState::Pending,
+        priority: task.priority,
+        dependencies: Vec::new(),
+        owner: Some(owner),
+        context_refs,
+        budget: task.budget.clone(),
+        created_at: task.created_at,
+        deadline: task.deadline,
+        agent_profile: task.agent_profile.clone(),
+        tool_permissions: task.tool_permissions,
+        retry_feedback: task.retry_feedback.clone(),
+        brief: task.brief.clone(),
+        session: task.session.clone(),
+        parent: None,
+    }
 }
 
 #[cfg(test)]
@@ -385,6 +497,12 @@ mod tests {
         fail_submission_at: Option<usize>,
         query_error: bool,
         incomplete_query: bool,
+        /// When set, each child's states by poll, keyed by its sorted
+        /// writable targets; a child it does not name keeps running.
+        scripted: HashMap<Vec<String>, Vec<TaskState>>,
+        /// Each child's recorded checks, keyed like `scripted`.
+        checks: HashMap<Vec<String>, Vec<ValidationResult>>,
+        polls: Mutex<usize>,
     }
 
     impl FakeChildRuntime {
@@ -396,7 +514,54 @@ mod tests {
                 fail_submission_at: None,
                 query_error: false,
                 incomplete_query: false,
+                scripted: HashMap::new(),
+                checks: HashMap::new(),
+                polls: Mutex::new(0),
             }
+        }
+
+        /// Children whose states follow `script` by poll and whose checks
+        /// are `checks`, both keyed by targets.
+        fn scripted(
+            script: &[(&[&str], &[TaskState])],
+            checks: &[(&[&str], Vec<ValidationResult>)],
+        ) -> Self {
+            let key = |targets: &[&str]| targets.iter().map(|t| (*t).to_owned()).collect();
+            Self {
+                scripted: script
+                    .iter()
+                    .map(|(targets, states)| (key(targets), states.to_vec()))
+                    .collect(),
+                checks: checks
+                    .iter()
+                    .map(|(targets, checks)| (key(targets), checks.clone()))
+                    .collect(),
+                ..Self::new(TaskState::Running)
+            }
+        }
+
+        fn targets_of(&self, task_id: TaskId) -> Vec<String> {
+            let submitted = self.submitted.lock().unwrap();
+            let task = submitted.iter().find(|task| task.id == task_id).unwrap();
+            let mut targets: Vec<String> = task
+                .context_refs
+                .iter()
+                .filter(|context| context.scope == Scope::ReadWrite)
+                .map(|context| context.id.clone())
+                .collect();
+            targets.sort();
+            targets
+        }
+
+        fn submitted_targets(&self) -> Vec<Vec<String>> {
+            let ids: Vec<TaskId> = self
+                .submitted
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|t| t.id)
+                .collect();
+            ids.into_iter().map(|id| self.targets_of(id)).collect()
         }
 
         fn with_states(states: Vec<TaskState>) -> Self {
@@ -456,6 +621,25 @@ mod tests {
                     "scripted child outcome query failure".into(),
                 ));
             }
+            if !self.scripted.is_empty() {
+                let poll = {
+                    let mut polls = self.polls.lock().unwrap();
+                    *polls += 1;
+                    *polls - 1
+                };
+                return Ok(task_ids
+                    .iter()
+                    .map(|task_id| {
+                        let state = self
+                            .scripted
+                            .get(&self.targets_of(*task_id))
+                            .map_or(TaskState::Running, |states| {
+                                states[poll.min(states.len() - 1)]
+                            });
+                        (*task_id, state)
+                    })
+                    .collect());
+            }
             let take = task_ids
                 .len()
                 .saturating_sub(usize::from(self.incomplete_query));
@@ -475,10 +659,149 @@ mod tests {
                 .collect())
         }
 
+        async fn task_checks(
+            &self,
+            task_id: TaskId,
+        ) -> Result<Vec<ValidationResult>, RuntimeError> {
+            Ok(self
+                .checks
+                .get(&self.targets_of(task_id))
+                .cloned()
+                .unwrap_or_default())
+        }
+
         async fn cancel_task(&self, task_id: TaskId) -> Result<(), RuntimeError> {
             self.cancelled.lock().unwrap().push(task_id);
             Ok(())
         }
+    }
+
+    fn type_check_failed(message: &str) -> Vec<ValidationResult> {
+        vec![
+            ValidationResult::passed("UTF-8", true),
+            ValidationResult::failed("TypeCheck", true, message),
+        ]
+    }
+
+    fn targets(groups: &[&[&str]]) -> Vec<Vec<String>> {
+        groups
+            .iter()
+            .map(|group| group.iter().map(|target| (*target).to_owned()).collect())
+            .collect()
+    }
+
+    async fn run(
+        runtime: Arc<FakeChildRuntime>,
+        task: Task,
+        plan: &ExecutionPlan,
+    ) -> Result<AgentOutput, CoordinatorExecutionError> {
+        let coordinator =
+            CoordinatorAgent::with_runtime(task, plan, AgentId::new(), runtime).unwrap();
+        let mut mailbox = Mailbox::new(AgentId::new());
+        coordinator.execute_inner(&mut mailbox).await
+    }
+
+    #[tokio::test]
+    async fn a_failure_naming_a_sibling_joins_them_once_and_the_other_step_runs_on() {
+        use TaskState::{Merged, Running};
+        let runtime = Arc::new(FakeChildRuntime::scripted(
+            &[
+                (&["src/a.rs"], &[TaskState::Failed]),
+                (&["src/b.rs"], &[Running]),
+                (&["src/c.rs"], &[Running, Running, Merged]),
+                (&["src/a.rs", "src/b.rs"], &[Merged]),
+            ],
+            &[(
+                &["src/a.rs"],
+                type_check_failed("error[E0425]: cannot find function `old`\n --> src/b.rs:3:5"),
+            )],
+        ));
+        let task = three_file_task();
+        let plan = plan_of(&task, &[&["src/a.rs"], &["src/b.rs"], &["src/c.rs"]]);
+
+        let output = run(runtime.clone(), task, &plan).await.unwrap();
+
+        assert_eq!(
+            runtime.submitted_targets(),
+            targets(&[
+                &["src/a.rs"],
+                &["src/b.rs"],
+                &["src/c.rs"],
+                &["src/a.rs", "src/b.rs"]
+            ])
+        );
+        let submitted = runtime.submitted.lock().unwrap().clone();
+        let joined = submitted.last().unwrap();
+        assert!(
+            joined
+                .context_refs
+                .iter()
+                .any(|context| context.id == "Cargo.toml" && context.scope == Scope::ReadOnly),
+            "the joined child shares the parent's read-only context"
+        );
+        assert_eq!(joined.agent_profile.as_deref(), Some("build"));
+        assert_eq!(
+            *runtime.cancelled.lock().unwrap(),
+            [submitted[1].id],
+            "only the named, unfinished sibling is stopped"
+        );
+        assert!(
+            output.reasoning.ends_with(
+                "after one re-plan: [src/a.rs] failed naming src/b.rs; joined [src/a.rs, src/b.rs]"
+            ),
+            "{}",
+            output.reasoning
+        );
+    }
+
+    #[tokio::test]
+    async fn a_joined_step_that_fails_again_fails_the_coordinator() {
+        let failing = type_check_failed(" --> src/b.rs:3:5");
+        let runtime = Arc::new(FakeChildRuntime::scripted(
+            &[
+                (&["src/a.rs"], &[TaskState::Failed]),
+                (&["src/b.rs"], &[TaskState::Merged]),
+                (&["src/a.rs", "src/b.rs"], &[TaskState::Failed]),
+            ],
+            &[
+                (&["src/a.rs"], failing.clone()),
+                (&["src/a.rs", "src/b.rs"], failing),
+            ],
+        ));
+        let task = multi_file_task();
+
+        let error = run(runtime.clone(), task.clone(), &per_file_plan(&task))
+            .await
+            .unwrap_err();
+
+        let submitted = runtime.submitted.lock().unwrap().clone();
+        assert_eq!(submitted.len(), 3, "re-planned once, never twice");
+        assert!(
+            matches!(&error, CoordinatorExecutionError::ChildFailures(failed)
+                if failed == &[(submitted[2].id, TaskState::Failed)]),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failure_naming_no_sibling_fails_the_coordinator_as_before() {
+        let runtime = Arc::new(FakeChildRuntime::scripted(
+            &[
+                (&["src/a.rs"], &[TaskState::RetryExhausted]),
+                (&["src/b.rs"], &[TaskState::Running]),
+            ],
+            &[(&["src/a.rs"], type_check_failed(" --> src/a.rs:1:1"))],
+        ));
+        let task = multi_file_task();
+
+        let error = run(runtime.clone(), task.clone(), &per_file_plan(&task))
+            .await
+            .unwrap_err();
+
+        assert!(matches!(error, CoordinatorExecutionError::ChildFailures(_)));
+        let submitted = runtime.submitted.lock().unwrap().clone();
+        assert_eq!(submitted.len(), 2);
+        assert_eq!(*runtime.cancelled.lock().unwrap(), [submitted[1].id]);
     }
 
     fn multi_file_task() -> Task {

@@ -15,7 +15,7 @@ rule-based risk), AO2's rule-based policy and its LLM gateway, AO3's
 execution plans on today's worker and coordinator, AO4's typed grants
 for files, tools, and spawning and its `approve:unverified-merge` grant,
 AO5's first state deltas to a delegating chat and check evidence, and AO6's
-verification states and completion gate are built** as of 2026-10-28. [What exists today](#what-exists-today)
+verification states, completion gate, and first plan re-evaluation are built** as of 2026-10-28. [What exists today](#what-exists-today)
 lists the substrate it builds on, and [`dev/gaps.md`](../../dev/gaps.md#adaptive-orchestration-adr-0013)
 tracks each slice.
 
@@ -359,8 +359,19 @@ or replanned.
   validation failure. Lower-risk and `VERIFIED` changes are never asked
   about. Not covered: approvers other than the delegating human, and
   approving anything but this merge.
-- **Adaptation** — none; the policy decides once, when the task's behavior
-  is built, and the gateway is asked at most once per task.
+- **Adaptation (AO6c)** — the policy decides once, when the task's behavior
+  is built, and the gateway is asked at most once per task. One runtime
+  re-evaluation exists: when a split task's sub-task fails and its recorded
+  failed checks name another step's target (`koteli_core::re_evaluation::missed_coupling`;
+  a refused completion gate never counts), the coordinator re-plans once —
+  the failed and named steps' targets run as one joined sub-task, the named
+  unfinished siblings are cancelled, and unrelated steps keep running. The
+  daemon logs `plan re-evaluated`, and the delegation report marks the
+  replaced sub-tasks `superseded`, leaves them out of the verification
+  state and the checks line, and adds `Plan re-evaluated by the system: …`.
+  Not covered: escalation to Full Orchestrated, splitting a Single task,
+  widening targets, triggers from progress, budget, or new risks, and more
+  than one re-plan per task.
 
 ## Open questions
 

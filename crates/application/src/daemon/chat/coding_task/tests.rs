@@ -466,6 +466,103 @@ async fn a_failed_split_task_names_the_sub_tasks_that_merged_with_all_their_targ
 }
 
 #[tokio::test]
+async fn a_re_planned_task_reads_merged_with_its_superseded_sub_tasks_marked() {
+    let (failed, cancelled, joined, other) =
+        (TaskId::new(), TaskId::new(), TaskId::new(), TaskId::new());
+    let coordinator = AgentId::new();
+    let running = TaskReading {
+        state: TaskState::Running,
+        agents: vec![coordinator],
+        children: Vec::new(),
+        checks: Vec::new(),
+    };
+    let passed = vec![check("TypeCheck", ValidationStatus::Passed, None)];
+    let finished = TaskReading {
+        state: TaskState::Merged,
+        agents: Vec::new(),
+        children: vec![
+            ChildReading {
+                id: failed,
+                targets: vec!["src/a.rs".into()],
+                state: TaskState::Failed,
+                checks: vec![check(
+                    "TypeCheck",
+                    ValidationStatus::Failed,
+                    Some(" --> src/b.rs:3:5"),
+                )],
+            },
+            ChildReading {
+                id: joined,
+                targets: vec!["src/a.rs".into(), "src/b.rs".into()],
+                state: TaskState::Merged,
+                checks: passed.clone(),
+            },
+            ChildReading {
+                id: cancelled,
+                targets: vec!["src/b.rs".into()],
+                state: TaskState::Cancelled,
+                checks: Vec::new(),
+            },
+            ChildReading {
+                id: other,
+                targets: vec!["src/c.rs".into()],
+                state: TaskState::Merged,
+                checks: passed,
+            },
+        ],
+        checks: Vec::new(),
+    };
+    let harness = harness(vec![running, finished], move |task_id| {
+        vec![
+            (
+                Event::TaskFailed(
+                    failed,
+                    SystemError::Task(TaskError::ValidationFailed {
+                        reasons: vec!["TypeCheck: --> src/b.rs:3:5".into()],
+                        is_fatal: true,
+                    }),
+                ),
+                None,
+            ),
+            (Event::TaskCompleted(task_id, Ok(())), None),
+        ]
+    });
+
+    let result = harness
+        .tool
+        .call(call_args(json!(["src/a.rs", "src/b.rs", "src/c.rs"])))
+        .await;
+
+    let ToolResult::Text(text) = result else {
+        panic!("the re-planned task merged: {result:?}");
+    };
+    assert!(
+        text.contains("merged: its change is committed (verification VERIFIED)"),
+        "the superseded failure does not weaken the outcome: {text}"
+    );
+    assert!(
+        text.contains("src/a.rs superseded by a re-planned sub-task (it failed): "),
+        "{text}"
+    );
+    assert!(
+        text.contains("src/b.rs superseded by a re-planned sub-task (it was cancelled)"),
+        "{text}"
+    );
+    assert!(text.contains("src/a.rs, src/b.rs merged"), "{text}");
+    assert!(
+        text.contains(
+            "Plan re-evaluated by the system: a sub-task's failed checks named another \
+             sub-task's file, so [src/a.rs, src/b.rs] ran as one sub-task."
+        ),
+        "{text}"
+    );
+    assert!(
+        !text.contains("[src/a.rs] `TypeCheck` failed"),
+        "a superseded sub-task's checks are not the outcome's: {text}"
+    );
+}
+
+#[tokio::test]
 async fn a_merged_report_says_which_checks_ran_and_which_were_skipped() {
     let merged = TaskReading {
         checks: vec![

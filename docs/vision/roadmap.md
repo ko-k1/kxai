@@ -205,7 +205,7 @@ lists.
 - [ ] AO3 Execution plans for Single, Small Multi-Agent, and Full Orchestrated — steps grouped by coupling built; roles, per-step permissions, and budgets open
 - [ ] AO4 Authority protocol: agent identity, role, task scope, typed capabilities — typed grants, spawn admission, expiry and revocation, and the human-only `approve:unverified-merge` grant built; other `approve:` grants and A2A messages open
 - [ ] AO5 State delta protocol and Shared State & Evidence Store — system-derived progress, critical, and evidence deltas to a delegating chat, and per-task check evidence in the runtime, built; decision deltas, acknowledgments, and the store open
-- [ ] AO6 Evidence-based verification, completion gates, runtime re-evaluation — system-derived verification states per task and a completion gate that asks the delegating human before a high-risk change below `VERIFIED` merges built; re-evaluation open
+- [ ] AO6 Evidence-based verification, completion gates, runtime re-evaluation — system-derived verification states per task and a completion gate that asks the delegating human before a high-risk change below `VERIFIED` merges built, and a once-per-task re-plan that joins coupled steps when a sub-task's failed checks name a sibling's file, built; other re-evaluation triggers and escalation open
 - [ ] AO7 Full Orchestrated: specialist contexts, independent review, conflict resolution
 - [ ] AO8 Evaluation and tuning of mode selection against real tasks
 
